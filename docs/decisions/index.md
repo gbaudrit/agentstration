@@ -431,3 +431,19 @@ Use **Proposed** when implementation or repository evidence does not establish a
 316. [ADR-0316 — Namespace and Storage revision in Store resolution](0316-namespace-and-storage-revision-in-store-resolution.md)
 
 317. [ADR-0317 — ASC Store governs automatic StoreInstance provisioning](0317-asc-store-governs-automatic-store-instance-provisioning.md)
+
+299. [ADR-0299 — SystemGraph is an authorized rebuildable semantic projection](0299-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
+
+300. [ADR-0300 — SystemGraph impact uses authorized family evidence](0300-system-graph-impact-uses-authorized-family-evidence.md)
+
+301. [ADR-0301 — Authored systems and replaceable Explorer rendering](0301-authored-systems-and-replaceable-explorer-rendering.md)
+
+302. [ADR-0302 — Reconciliation preview reviews selected authorized evidence](0302-reconciliation-preview-reviews-selected-authorized-evidence.md)
+
+303. [ADR-0303 — System operations is a separate authorized volatile overlay](0303-system-operations-is-a-separate-authorized-volatile-overlay.md)
+
+304. [ADR-0304 — System Explorer streams provisional authorized observations](0304-system-explorer-streams-provisional-authorized-observations.md)
+
+305. [ADR-0305 — Agent deployments record exact durable assignments](0305-agent-deployments-record-exact-durable-assignments.md)
+
+306. [ADR-0306 — Tool access summaries preserve authorized provenance](0306-tool-access-summaries-preserve-authorized-provenance.md)
