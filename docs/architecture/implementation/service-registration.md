@@ -145,6 +145,10 @@ Testing disables the optional application/scheduler worker set by default; `Agen
 
 Descriptor tests inspect service type, lifetime, selection and cardinality before provider construction, then validate SQLite/PostgreSQL and deterministic/Managed graphs with `ValidateOnBuild` and `ValidateScopes`. Host lifecycle tests cover workers/telemetry. New registrations belong in the appropriate owner and must update tests when these contracts change.
 
+## Additional startup configuration
+
+The authoritative host loads and validates the frozen additional-settings selection before diagnostics/options/service composition. Core and selected GUID Bootstrap applications then reuse the existing fenced phases and catalogue validation with independent directory references. See [ADR-0274](../../decisions/0274-additional-settings-compose-independent-startup-bootstrap.md).
+
 ## SystemGraph metadata projection
 
 `Infrastructure/Composition/SystemGraphServiceCollectionExtensions.cs` registers
@@ -160,7 +164,9 @@ NDJSON exploration; strict observation/cursor contracts remain separate.
 `Systems` owns logical grouping commands and its contributor, composed as a singleton
 with the resource store, scope operations and current authorization. `Systems.Api`
 maps its scoped command surface. Console hosts register `SystemExplorerApiClient`;
-the optional `Web.SystemExplorer` island has no application authority.
+the optional `Web.SystemExplorer` island has no application authority. Both hosts
+also expose the scoped `ISystemGraphStreamClient` alias of that same client for
+`ResourceRelations`; actor context and authenticated HTTP delegation are retained.
 There is no graph database or hosted collector.
 See [Semantic SystemGraph](../data/system-graph.md) and ADR-0299/0300/0301.
 

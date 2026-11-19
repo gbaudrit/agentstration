@@ -320,3 +320,14 @@ The summary contracts typed ToolDefinition paths with their original steps retai
 for inspection. It changes no executable closure or resource. A ToolSet is an access
 grouping; C4 container boundaries require actual execution units. See
 [ADR-0306](../../decisions/0306-tool-access-summaries-preserve-authorized-provenance.md).
+
+### Resource-centered component
+
+`ResourceRelations` prepares later resource-screen adoption using the same LikeC4
+adapter and authorized stream, with outgoing dependencies or incoming usages.
+Generation grouping, selected ToolSet provenance and exact publication identities
+are preserved. Visual depth is applied after summary contraction within an
+80-node window. Actor context stays independent of resource ownership while
+recentering across namespaces. Local icons, root emphasis, theme and viewport
+remain renderer concerns. No resource screen is automatically changed. See the
+[integration contract](../../reference/resource-relations.md).
