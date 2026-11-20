@@ -312,6 +312,7 @@ else
     }
     private async Task LoadMetadataAsync(ModelProviderResource saved, long request)
     {
+        if (!CanWrite || !ResourceOwnershipContext.CanManage(saved.ScopeRef, Services)) return;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3), Clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token, deadline.Token);
         try
