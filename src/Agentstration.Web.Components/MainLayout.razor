@@ -133,7 +133,11 @@
         </header>
         @NoticeContent
         <main class="content" id="main-content">
-            @if (ContextState.Error is not null)
+            @if (StatusContent is not null)
+            {
+                @Body
+            }
+            else if (ContextState.Error is not null)
             {
                 <ErrorState Title="@T("ContextChangeFailed")" Message="@T("ContextChangeFailedMessage")">
                     <button type="button" class="button-secondary" @onclick="RetryContextAsync">@T("RetryContext")</button>

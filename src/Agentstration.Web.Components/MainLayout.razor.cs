@@ -207,7 +207,6 @@ public partial class MainLayout
         PlatformStatus.Changed += OnPlatformStatusChanged;
         ContextState.Changed += OnContextChanged;
         NavigationManager.LocationChanged += OnLocationChanged;
-        if (StatusContent is null) platformStatusRefresh = PlatformStatus.RefreshAsync(lifetimeCancellation.Token);
         await Task.WhenAll(
             ContextState.LoadAsync(ConsoleNavigationContext.GetScopeRef(NavigationManager.Uri), lifetimeCancellation.Token),
             Preferences.LoadAsync(lifetimeCancellation.Token));
@@ -433,6 +432,8 @@ public partial class MainLayout
     private void OnContextChanged()
     {
         NavigationContext.SetSelectedScopeRef(ContextState.Current?.SelectedScopeRef);
+        if (StatusContent is null && ContextState.Current is not null && ContextState.Error is null)
+            platformStatusRefresh = PlatformStatus.RefreshAsync(lifetimeCancellation.Token);
         _ = InvokeAsync(StateHasChanged);
     }
     private void OnPlatformStatusChanged() => _ = InvokeAsync(StateHasChanged);
