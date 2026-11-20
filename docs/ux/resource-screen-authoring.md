@@ -304,3 +304,9 @@ The [#1257 adoption matrix](collection-previews-1257.md) records all 42 adopted 
 Wrap new family Summaries in `ResourceSummary` to share section spacing, bounded configuration columns and long-value wrapping across full details and the Preview panel. This presentation wrapper owns no data, commands or disclosure state.
 
 Configure Identity and Configuration disclosure independently. Preview starts both open, keeps children mounted when folded and hides the configuration selector without suppressing automatic mobile cards. The initial authentication/loading phase preserves an exact incoming fragment; enabled context replacement closes its old Preview. Embedded hosts mount outside lazy section content. The shared navigation bridge routes native Preview pushes through guarded Blazor navigation and observes accepted entries; never fill a Preview by scanning collection pages or copying a draft into URL state.
+
+## Changing Console context from a resource
+
+The shared Console adapter registers the already loaded resource identity for context navigation: actual UID, owner, namespace, kind, name and optional collection destination. Supply the saved resource and its blocking load/error states through the existing template contract. Presentation scope never replaces the saved owner.
+
+The context switch preserves the resource path and fragment and pins that saved owner. It does not pre-read a family endpoint. The destination page retains responsibility for its normal API authorization and loading. The shared frame observes Forbidden/NotFound or a replacement identity and requests a safe collection fallback with an explicit previous-context link; it suppresses rejected content while navigating. Technical failures retain the page's normal retry state. No family-specific switch resolver or route catalog is required.
