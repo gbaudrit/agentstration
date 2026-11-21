@@ -46,4 +46,5 @@
   <data name="OperationProgress.Error.data_space_provider_timeout" xml:space="preserve"><value>L’extension du Storage n’a pas répondu dans le délai imparti.</value></data>
   <data name="OperationProgress.Documents" xml:space="preserve"><value>{0} documents préparés sur {1}</value></data>
   <data name="OperationProgress.Phase.publication" xml:space="preserve"><value>Publier le snapshot</value></data>
+  <data name="ResourceSection.Relations" xml:space="preserve"><value>Relations</value></data>
 </root>
