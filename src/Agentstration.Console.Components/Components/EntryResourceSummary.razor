@@ -16,7 +16,7 @@
             Description="@Resource.Description" CopyFacts Collapsible="true" InitiallyCollapsed="false" TestId="entry-identity-summary">
             <Scope><ResourceScopeBadge ScopeRef="@(PresentationScopeRef ?? ResourceScopeRef.Workspace(Resource.WorkspaceId.Value))" /></Scope>
             <Badges><ManagedResourceBadge IsManaged="@(ManagedByPack == true)" IsReadOnly="ReadOnly" /></Badges>
-
+            <AdditionalContent><BootstrapResourceProvenance AppliedBy="Resource.AppliedBy" Origin="Resource.Origin" /></AdditionalContent>
         </ResourceIdentitySummary>
     }
     <FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary" Collapsible InitiallyCollapsed="ConfigurationInitiallyCollapsed" TestId="entry-configuration-summary">
