@@ -280,6 +280,7 @@ public sealed partial class WorkPlanTests
     {
         public Dictionary<string, ExternalTaskSnapshot> Tasks { get; } = [];
         public HashSet<string> Denied { get; } = [];
+        public Dictionary<string, IReadOnlyList<WorkTrackingRelation>> TrackingRelations { get; } = [];
         public int Writes { get; private set; }
         public bool LoseWriteResponse { get; set; }
         public bool Incomplete { get; set; }
@@ -291,26 +292,29 @@ public sealed partial class WorkPlanTests
                 new("1.0", [ExternalTaskOperationKind.Read, ExternalTaskOperationKind.Update], true, true))));
         public Task<ExternalTaskProviderResponse> InvokeAsync(WorkTaskOperation operation, bool recover, CancellationToken token)
         {
-            token.ThrowIfCancellationRequested(); var id = operation.Input.TaskId!;
-            ExternalTaskProviderResponse Response(ExternalTaskProviderStatus status, ExternalTaskSnapshot? task = null, string? error = null) => new(operation.OperationKey, operation.IntentDigest, status,
-                task is null ? null : task with
-                {
-                    Repository = "",
-                    Tracking = new(new(operation.Input.Tracking!.ProviderId, operation.Input.Tracking.TargetId, task.TaskId), !Incomplete,
-                        task.Relations.Select(relation => new WorkTrackingRelation(relation.Kind switch
-                        { "blocked-by" => WorkTrackingRelationKind.BlockedBy, "parent" => WorkTrackingRelationKind.Parent, _ => WorkTrackingRelationKind.Child },
-                            new(operation.Input.Tracking.ProviderId, operation.Input.Tracking.TargetId, relation.TaskId))).ToArray(), [], [])
-                }, error);
-            if (Denied.Contains(id) || !Tasks.TryGetValue(id, out var task)) return Task.FromResult(Response(ExternalTaskProviderStatus.Rejected, error: "native_access_denied"));
-            task = task with { Revision = WorkPlanDefinition.Digest(task with { Revision = "" }) }; Tasks[id] = task;
-            if (operation.Input.Operation == ExternalTaskOperationKind.Read) return Task.FromResult(Response(ExternalTaskProviderStatus.Succeeded, task));
-            if (receipts.TryGetValue(operation.OperationKey, out var receipt)) return Task.FromResult(receipt);
-            if (recover) return Task.FromResult(Response(ExternalTaskProviderStatus.Missing));
-            if (operation.Input.ExpectedRevision != task.Revision) return Task.FromResult(Response(ExternalTaskProviderStatus.Rejected, error: "native_revision_changed"));
-            task = task with { Labels = [.. task.Labels.Union(operation.Input.Labels!, StringComparer.Ordinal)] }; Tasks[id] = task; Writes++;
-            receipt = Response(ExternalTaskProviderStatus.Succeeded, task); receipts[operation.OperationKey] = receipt;
-            if (LoseWriteResponse) { LoseWriteResponse = false; return Task.FromResult(Response(ExternalTaskProviderStatus.Uncertain)); }
-            return Task.FromResult(receipt);
+            lock (receipts)
+            {
+                token.ThrowIfCancellationRequested(); var id = operation.Input.TaskId!;
+                ExternalTaskProviderResponse Response(ExternalTaskProviderStatus status, ExternalTaskSnapshot? task = null, string? error = null) => new(operation.OperationKey, operation.IntentDigest, status,
+                    task is null ? null : task with
+                    {
+                        Repository = "",
+                        Tracking = new(new(operation.Input.Tracking!.ProviderId, operation.Input.Tracking.TargetId, task.TaskId), !Incomplete,
+                            TrackingRelations.TryGetValue(id, out var declared) ? declared : task.Relations.Select(relation => new WorkTrackingRelation(relation.Kind switch
+                            { "blocked-by" => WorkTrackingRelationKind.BlockedBy, "parent" => WorkTrackingRelationKind.Parent, _ => WorkTrackingRelationKind.Child },
+                                new(operation.Input.Tracking.ProviderId, operation.Input.Tracking.TargetId, relation.TaskId))).ToArray(), [], [])
+                    }, error);
+                if (Denied.Contains(id) || !Tasks.TryGetValue(id, out var task)) return Task.FromResult(Response(ExternalTaskProviderStatus.Rejected, error: "native_access_denied"));
+                task = task with { Revision = WorkPlanDefinition.Digest(task with { Revision = "" }) }; Tasks[id] = task;
+                if (operation.Input.Operation == ExternalTaskOperationKind.Read) return Task.FromResult(Response(ExternalTaskProviderStatus.Succeeded, task));
+                if (receipts.TryGetValue(operation.OperationKey, out var receipt)) return Task.FromResult(receipt);
+                if (recover) return Task.FromResult(Response(ExternalTaskProviderStatus.Missing));
+                if (operation.Input.ExpectedRevision != task.Revision) return Task.FromResult(Response(ExternalTaskProviderStatus.Rejected, error: "native_revision_changed"));
+                task = task with { Labels = [.. task.Labels.Union(operation.Input.Labels!, StringComparer.Ordinal)] }; Tasks[id] = task; Writes++;
+                receipt = Response(ExternalTaskProviderStatus.Succeeded, task); receipts[operation.OperationKey] = receipt;
+                if (LoseWriteResponse) { LoseWriteResponse = false; return Task.FromResult(Response(ExternalTaskProviderStatus.Uncertain)); }
+                return Task.FromResult(receipt);
+            }
         }
     }
 }

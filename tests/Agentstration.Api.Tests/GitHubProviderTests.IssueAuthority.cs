@@ -76,6 +76,10 @@ public sealed partial class GitHubProviderTests
         var readinessRoute = prefix + $"/plans/{downstream.Plan.Id}/issue-readiness";
         var blocked = (await client.GetFromJsonAsync<CodingIssueReadiness>(readinessRoute))!;
         Assert.IsFalse(blocked.Eligible); Assert.AreEqual(upstream.Plan.Id.Value, blocked.Waits.Single().PlanId);
+        Assert.IsNotNull(blocked.Tracking);
+        Assert.AreEqual("2", blocked.Tracking.ItemId);
+        Assert.AreEqual(blocked.Tracking with { ItemId = "1" }, blocked.Waits.Single().Tracking);
+        Assert.AreEqual(blocked.Waits.Single().Tracking, blocked.Prerequisites.Single().Tracking);
         fixture.Native.Issues[1].State = "closed"; fixture.Native.Issues[1].CompletionReason = "not_planned";
         Assert.IsFalse((await client.GetFromJsonAsync<CodingIssueReadiness>(readinessRoute))!.Eligible);
         fixture.Native.Issues[1].CompletionReason = "completed";
