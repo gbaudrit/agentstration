@@ -31,8 +31,5 @@
     "connectedServiceOperationTypes": [
       "openapi-operation"
     ]
-  },
-  "smokeEnvironment": {
-    "OpenApi__AllowedDomains__0": "fixture.example.test"
   }
 }

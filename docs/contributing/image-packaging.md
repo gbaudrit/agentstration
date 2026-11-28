@@ -338,7 +338,9 @@ Required and optional runtime settings use standard .NET environment syntax:
 
 | Setting | Behavior |
 | --- | --- |
-| `OpenApi__AllowedDomains__0` (and subsequent indexes) | Required explicit destination allowlist; no default external destination. |
+| `OpenApi__AllowedDomains__0` (and subsequent indexes) | Optional startup allowlist. An empty list denies outbound destinations; Instance operational configuration can supply it after enrollment. |
+| `OpenApi__DomainCeiling__0` (and subsequent indexes) | Optional deployment ceiling restricting operational allowlists. |
+| `OpenApi__ConfigurationStateFile` | Optional private writable state path; defaults beside the configured enrollment state file. |
 | `OpenApi__AllowedPorts__0` (and subsequent indexes) | Defaults to `80`, `443`. |
 | `OpenApi__AllowPrivateAddresses` | Defaults to `false`; loopback/link-local remain denied. |
 | `OpenApi__MaximumCandidatePaths` / `MaximumOperations` | Defaults to `8` / `1000`. |
@@ -358,9 +360,11 @@ recreation. Match host ownership/permissions to the container user. No server
 database, downstream credential, contract payload or generated state belongs in
 the image. Prefer the existing product-managed protected value/Secret bindings
 for API credentials; do not place credential values in Docker arguments, catalogue
-settings, logs or artifacts. The catalogue's `smokeEnvironment` contains only the
-public `fixture.example.test` startup allowlist and does not enable private access
-or perform an outbound request. Both generic smokes consume those public settings.
+settings, logs or artifacts. Generic image smokes start OpenAPI without a startup
+allowlist, exercising enrollment before Instance operational configuration is
+supplied. No destination is implicitly authorized and no outbound request is made.
+The Nantes GUID composition supplies its explicit policy through Bootstrap's
+`ExtensionConfiguration` resource after enrollment.
 
 Linux amd64 is the supported image platform. A delivery qualifies only the source,
 extension digest, same-source SQLite authority and AEP combination recorded by its
