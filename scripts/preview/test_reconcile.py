@@ -90,11 +90,14 @@ class Registry:
 class ReconciliationTests(unittest.TestCase):
     def test_unready_administration_keeps_the_diagnostic_session_without_claiming_success(self):
         original = self.registry.execute
+        recovered = False
         def execute(action, request, **kwargs):
             value = original(action, request, **kwargs)
             if action in ('deploy', 'status'):
-                value.update(state='unhealthy', administrationReady=True, applicationReady=False,
+                value.update(state='unhealthy', administrationReady=True, applicationReady=recovered,
                     url='https://dev-pr-1.agentstration.cloud')
+            if action == 'deploy':
+                self.registry.clouds[request['environmentId']].record['initialized'] = False
             return value
         self.registry.execute = execute
         first = self.execute()
@@ -107,6 +110,11 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual([], second['actions'])
         self.assertFalse(any(action in ('deploy', 'destroy') for action, *_ in self.registry.calls))
         self.assertIn('https://dev-pr-1.agentstration.cloud', self.api.comments[0]['body'])
+        recovered = True
+        self.assertEqual('deploy', self.execute()['actions'][0]['operation'])
+        recovered = False
+        self.publish_new_head()
+        self.assertEqual('b' * 40, self.execute()['actions'][0]['sourceSha'])
 
     def test_new_pr_revision_can_reuse_older_server_and_worker_without_inventing_image_sources(self):
         self.metadata.ci_components = []
