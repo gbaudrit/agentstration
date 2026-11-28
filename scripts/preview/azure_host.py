@@ -101,6 +101,8 @@ def run(action, request, registry_image=None, root=GUEST_ROOT, access_config=Non
             **({'health': result['health']} if action == 'deploy' else {}),
             'observedImages': {key: value for key, value in result['observedImages'].items() if not key.startswith('extension-')},
             'extensionsVerified': verified, 'expiresAt': result['expiresAt'],
+            'deploymentProfiles': result.get('deploymentProfiles', []),
+            'bootstrapOutcome': result.get('bootstrapOutcome', 'not-confirmed'),
             'accessReady': bool(route and action != 'destroy' and access_host.ready(route['ownerId'])),
             'guestOperationSeconds': round(time.monotonic() - started, 1),
             'memoryAvailableKiB': int(next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines()
