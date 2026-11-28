@@ -128,6 +128,7 @@ export class ResourceAccessPage {
   }
 
   public async removeGrant(scopeRef: string): Promise<void> {
+    await this.revealTargetedAccess();
     const grant = this.grant(scopeRef);
     const remove = grant.getByTestId(TestIds.resourceAccess.remove);
     await revealCollectionAction(remove);
@@ -192,6 +193,7 @@ export class ResourceAccessPage {
   }
 
   private async openAddition(): Promise<void> {
+    await this.revealTargetedAccess();
     const toggle = this.page.getByTestId(TestIds.resourceAccess.openAdd);
     if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
     await this.page.getByTestId(TestIds.resourceAccess.target).waitFor({ state: 'visible' });
