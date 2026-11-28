@@ -693,9 +693,10 @@ public sealed partial class ExtensionsConsoleTests
     }
 
     [TestMethod]
-    [DataRow("en-US", "Published versions")]
-    [DataRow("fr-FR", "Versions publiées")]
-    public async Task BundleInventoryKeepsPublicationsInTechnicalDetailsWithoutLinks(string cultureName, string publicationsLabel)
+    [DataRow("en-US", "Published versions", "including direct contributions and versioned bundles")]
+    [DataRow("fr-FR", "Versions publiées", "y compris les contributions directes et les bundles versionnés")]
+    public async Task BundleInventoryKeepsPublicationsInTechnicalDetailsWithoutLinks(string cultureName, string publicationsLabel,
+        string inventoryDescription)
     {
         using var culture = new TestCultureScope(cultureName);
         using var context = new BunitContext().WithCollectionPresentation();
@@ -710,6 +711,7 @@ public sealed partial class ExtensionsConsoleTests
             parameters.Add(value => value.RegistrationName, "crawl4ai"));
         await SelectExtensionSectionAsync(rendered, "resources");
 
+        StringAssert.Contains(rendered.Find(".extension-managed-resources .panel-header").TextContent, inventoryDescription);
         var grid = rendered.Find(".extension-bundle-grid");
         Assert.HasCount(3, grid.QuerySelectorAll("tbody tr"));
         Assert.HasCount(3, grid.QuerySelectorAll("a"));
