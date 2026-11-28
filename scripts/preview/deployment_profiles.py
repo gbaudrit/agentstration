@@ -182,4 +182,8 @@ def recheck(request, selector=None):
             and (pull['head'].get('repo') or {}).get('full_name', '').lower() == selector.repository
             and from_body(pull.get('body')) == expected, 'PR source or deployment profiles changed; request a new deployment.')
     preview.require(pin(selector, expected, request['sourceSha']) == request['deploymentProfiles'], 'Deployment profile source pins changed.')
+    delivered_sha = request['deliveries']['server']['sourceSha']
+    if expected and delivered_sha != request['sourceSha']:
+        preview.require(pin(selector, expected, delivered_sha) == request['deploymentProfiles'],
+                        'Reused server image does not contain the selected deployment profile content.')
     return True

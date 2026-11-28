@@ -1,7 +1,7 @@
 # Additional settings and GUID deployment profiles
 
 Additional settings are an application capability. They do not depend on GitHub
-or Azure. See [ADR-0270](../decisions/0270-additional-settings-compose-independent-startup-bootstrap.md)
+or Azure. See [ADR-0274](../decisions/0274-additional-settings-compose-independent-startup-bootstrap.md)
 and the [preview operator guide](../contributing/preview-on-demand.md).
 
 ## Authoring and runtime paths
@@ -149,7 +149,10 @@ keys, digest/source mismatches and changed PR metadata fail before deployment
 mutation. Full native YAML/resource validation runs during fenced startup.
 
 The existing saved deployment request binds GUID order, settings SHA-256,
-selected subtree/shared content pins, source SHA and exact server image digest.
+selected subtree/shared content pins, requested source SHA and exact server image digest/build SHA. Request v3 carries
+the GUID metadata directly; v4/v5 retain the same paired fields alongside
+independent image sources and extension recipes. A reused server image is accepted
+only when its own source contains exactly the pinned selected-profile content.
 Status/destroy use this saved selection even after branch deletion or PR edits.
 Feedback distinguishes requested selection from successfully applied selection
 and reports Bootstrap readiness without exposing configuration values.

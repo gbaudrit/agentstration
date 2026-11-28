@@ -8,20 +8,20 @@ See [ADR-0256](../decisions/0256-preview-lifecycle-binds-provider-neutral-reques
 
 ## Public request and result
 
-`scripts/preview/contract.py` is the executable request validator (v1 core-only; v2 adds selected AEP extensions; v3 freezes GUID deployment profiles). Unknown
+`scripts/preview/contract.py` is the executable request validator (v1 core-only; v2 adds selected AEP extensions; v3 freezes GUID deployment profiles; v4 separates requested/image sources; v5 adds extension recipes). Unknown
 fields, duplicate JSON keys, input above 64 KiB, unresolved revisions, mutable
 image references and invalid provider/database combinations are rejected.
 
 | Request field | Meaning |
 | --- | --- |
-| `schemaVersion` | Integer `1` for core-only requests, `2` with selected extensions, or `3` with frozen deployment-profile metadata |
+| `schemaVersion` | Integer `1` for core-only requests, `2` with selected extensions, `3` with frozen deployment-profile metadata, `4` with independent image sources, or `5` with extension recipes |
 | `environmentId` | 1–40 lowercase letters/digits/hyphens, starting with a letter |
 | `provider` | `docker`, `azure-vm` or `ssh-docker` |
-| `sourceSha` | Exact server commit; independent Worker source remains in its receipt |
+| `sourceSha` | Exact requested commit; image build sources remain in their own receipts (v1–v3 retain server-SHA equality) |
 | `registry`, `deliveries` | Private GHCR and canonical server/Worker metadata, reduced from existing delivery receipts |
-| `extensions` | v2/v3: sorted map (v3 may be empty) of catalogue IDs to canonical AEP delivery receipts, each with its independent source/version/digest |
-| `deploymentProfiles` | v3: ordered `{guid, settingsSha256, contentSha256}` pins at the exact server source SHA |
-| `selectionPullRequest` | v3: the PR whose current head/order must still match before deployment, or null for explicit source-pinned requests |
+| `extensions` | v2–v5: sorted map (v3–v5 may be empty) of catalogue IDs to canonical AEP delivery receipts, each with its independent source/version/digest |
+| `deploymentProfiles` | v3, optionally v4/v5: ordered `{guid, settingsSha256, contentSha256}` pins, verified at requested and delivered server source SHAs |
+| `selectionPullRequest` | v3, optionally v4/v5: the PR whose current head/order must still match before deployment, or null for explicit source-pinned requests |
 | `database`, `postgresImage` | SQLite by default; PostgreSQL selects its exact supported image digest |
 | `ttlHours` | Integer 1–168; metadata for later lifecycle/retention orchestration |
 | `dataMode` | `preserve` or explicit destroy-only `reset` |

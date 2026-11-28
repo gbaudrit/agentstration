@@ -13,19 +13,64 @@ with the existing protected `preview-deployment` environment.
 2. Select optional AEP extensions using the existing **`preview:extension:<id>`**
    labels. SQLite and size profile 1 are the fresh-environment defaults. Existing
    active previews retain their recorded database, target, data and expiry anchor.
-3. Publish the server image for the PR's exact head using **OCI images**,
-   `extension=server`, `publish_preview=true`. Selected independent Worker/AEP
-   images must also be privately published. Reconciliation does not build images
-   or publish untrusted PR code with cloud credentials.
+3. CI builds only catalogue-selected affected images, using the exact PR head.
+   **Preview image admission** waits for successful CI and completion of the other
+   PR workflows, then promotes those existing archives through **OCI images** on
+   `main`. Automatic promotion skips its build job. Adding `preview:auto` or an
+   extension label after CI can reuse its archives. Candidate builds have read-only
+   permissions; publication uses main tooling without Azure credentials.
+   Reconciliation itself never builds.
 4. Reconciliation creates/updates stable `pr-N`, using frozen private image
    receipts and exact digests. Live opt-in approval/head/labels are checked again
    under the provider lease. A single automatic feedback card reports the result;
    command-specific cards remain historical records of their own commands.
 
-Reconciliation runs at minutes 7, 22, 37 and 52 of each hour. A successful manual
+Reconciliation runs at minutes 7, 22, 37 and 52 of each hour. A successful dispatched
 **OCI images** workflow run from this repository also triggers it. GitHub's
 schedule/queue and environment approval settings can delay execution. No PR event
-workflow receives cloud credentials, and candidate workflow artifacts are ignored.
+workflow receives cloud credentials, and reconciliation ignores candidate artifacts.
+
+For an existing opt-in predating this automation, or after correcting a packaging
+failure, run **Actions → Preview image admission → Run workflow**, select `main`
+and enter the PR number in `preview_pr`. Existing PRs must first synchronize main
+so their OCI archives identify the PR head instead of the merge commit. Missing
+or expired artifacts require rerunning CI; publication never rebuilds them.
+Missing package access fails instead of publishing to a public registry.
+No new PAT or secret is needed: each required private component package must
+already grant this repository **Manage Actions access → Write**. Removing opt-in,
+closing the PR or changing its head before publication stops the stale attempt.
+Per-component `preview/publication/<id>` statuses appear in the PR. They wait for
+all PR workflows, link publication progress and distinguish reused components.
+On publication failure, the automatic card links the failed run and
+`preview:status:error` is set without removing a previous deployed status.
+See [ADR-0272](../decisions/0272-preview-publication-promotes-selective-ci-archives.md).
+
+### Selective images
+
+The same rule applies to server, MAF Worker and selected AEP extensions:
+
+| PR inputs | New delivery images | Reused deployment images |
+| --- | --- | --- |
+| One extension changes | That extension's CI archive | Server, Worker and other selected extensions |
+| Several extensions change | Each affected selected extension's CI archive | Server, Worker and unaffected selected extensions |
+| Server changes | Server CI archive | Worker and unaffected selected extensions |
+| Worker changes | Worker CI archive, plus any server dependency selected by CI | Other unaffected components |
+| Shared build/protocol inputs change | Every affected component selected by CI | Remaining unaffected components |
+
+Unchanged components use the **newest tagged private publication**, not a mutable
+`latest` deployment reference or the highest SemVer by numerical order. The
+selector ignores untagged attestations and freezes the chosen digest. It checks
+each image's own source, version and platform. A changed component requires an
+image of the exact requested head; a missing publication never silently selects
+an older version. Unselected extensions are not deployed or automatically published.
+CI's existing source-built integration-test fixtures remain in the smoke checks.
+
+The deployment request records the requested PR revision separately from every
+image's source SHA. Version 4 supports an older published server with a new PR
+extension; versions 1/2 remain readable. The feedback card shows both identities.
+PR comment deployments use the same selection; automatic publication still
+requires `preview:auto`. Explicit non-PR manual selections retain their exact
+server-revision behavior.
 
 An unavailable image or full capacity produces a **waiting** card/result. No
 fallback image, hidden rebuild or expiry renewal occurs. A new
@@ -39,6 +84,79 @@ manual previews without automatic opt-in. After opt-out cleanup, an explicit new
 manual deployment clears the old automatic association.
 
 ## Deployment labels
+
+### PostgreSQL document database
+
+`preview:extension:postgresql` deploys the AEP extension with a separate internal
+PostgreSQL 17 container and owned document volume. Its image is frozen by digest;
+no database port is published. The server still uses SQLite by default. The
+extension image must advertise `deploymentRecipeVersion: 1`; an older publication
+fails admission until a compatible private image is published.
+
+Add **both** `preview:extension:postgresql` and
+`preview:extension:postgresql:externalDB` to use an existing external database.
+The modifier alone is invalid. Commands freeze this choice; `preview:auto`
+rechecks it under the provider lease. Changing mode requires `/preview redeploy`
+(or an explicitly authorized `preview:auto:redeploy` update), which resets the
+whole preview. Ordinary deploy never silently resets existing data.
+
+The internal password is generated **on the VM/Docker host**, stored in
+`postgresql-documents.password` with mode 0600, and reused across updates and
+deselection/reselection. CI never generates or transports it. It is absent from
+public requests, results, Compose environment values and Docker container
+configuration. A mounted startup script reads it locally and exports
+`Agentstration__Bootstrap__Secrets__PostgreSqlDocumentsPassword` for the server
+process. An authorized host administrator can read the file/process environment.
+
+For external mode, provision `postgresql-documents.external.json` privately inside
+the target's environment state directory before deployment. Azure uses
+`/srv/agentstration-preview/state/<environment-id>/`; the portable Docker CLI uses
+its configured state root. The file is limited to 16 KiB, cannot be a symlink,
+and must have exactly these fields:
+
+```json
+{
+  "Host": "your-database.example.com",
+  "Port": 5432,
+  "Database": "your_documents_database",
+  "Username": "your_documents_user",
+  "Password": "<provision privately on the target>"
+}
+```
+
+The existing protected extension configuration channel also accepts this object
+under `postgresql.PreviewDatabase`; that alternative transmits the existing
+external credential through the protected CI/guest channel. It is removed before
+the extension's configuration is mounted. No external password is generated.
+Changed connection settings require reset. TLS remains VerifyFull unless an
+operator explicitly configures an exact allowed hostname. Internal mode alone
+adds `postgres-documents` to `PostgreSqlDocuments:AllowedHostsWithoutTls` and
+enables document schema provisioning.
+
+The recipe supplies Bootstrap connection parameters and the secret configuration
+key. The optional `preview-postgresql-documents` Instance profile in
+`deploy/bootstrap/profiles` creates the resource graph after initialization and
+extension enrollment, through the existing profile application flow. It does
+not enable initial bootstrap, create a login, or select a Tenant/Workspace.
+Automatic GUID profile selection remains #1419.
+
+Secured AEP exports use a separate **internal HTTPS** Kestrel listener on port
+8443, with no host port publication and no additional service. OpenSSL on the
+target generates a per-preview certificate/key pair. Only the public certificate
+is mounted into selected AEP extensions (`SSL_CERT_FILE`); the private key stays
+with the server. System certificate directories remain available. Neither TLS
+identity nor the database password is generated in CI. Preserve both files until
+reset; restore missing recorded credentials rather than silently regenerating
+them. The Azure VM bootstrap installs OpenSSL; portable Docker hosts must provide
+OpenSSL 3. Core-only and legacy previews retain their existing configuration.
+
+Status includes the managed database's container health. Deselection stops the
+dependency but retains its volume and private credentials. Explicit reset and
+existing TTL/closed-PR cleanup remove those owned local resources; external
+database data is always outside cleanup. See
+[ADR-0273](../decisions/0273-preview-extension-recipes-own-optional-dependencies.md).
+
+### Lifecycle labels
 
 | Label | Behavior |
 | --- | --- |

@@ -18,3 +18,11 @@ documents managed deploy/status/destroy, ownership, safe result JSON and reusabl
 GitHub Actions entrypoints for the first #1282 increment.
 
 For ordered application settings and independent startup Bootstrap, see [GUID deployment profiles](../../docs/reference/additional-settings.md). The versioned sources live under `deploy/profiles/previews/`; only the explicit saved selection is activated.
+
+Optional AEP dependencies use the trusted recipes in
+`scripts/preview/extension_deployments`; descriptors live in `extensions/`.
+Selecting the PostgreSQL document extension adds its own digest-pinned internal
+database and volume, independently of this directory's core database profile.
+The `preview:extension:postgresql:externalDB` modifier disables that dependency.
+See [preview automation](../../docs/contributing/preview-automation.md#postgresql-document-database)
+for private configuration, target-generated credentials and reset behavior.

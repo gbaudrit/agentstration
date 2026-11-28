@@ -263,6 +263,9 @@ def admit(event, repository, call=api, selector=None):
         pull = context(options, repository, issue, current, call)
         if options['operation'] == 'deploy':
             options['extensions'] = extensions.from_labels(current.get('labels', []))
+            modifiers = extensions.options_from_labels(current.get('labels', []))
+            if modifiers:
+                options['extension_options'] = modifiers
             if pull:
                 preview.require(options['revision'] in ('', 'pr:' + str(issue)),
                                 'On a PR, use /preview deploy without ref; it deploys that PR. Use an issue or the manual form for another revision.')
@@ -275,6 +278,8 @@ def admit(event, repository, call=api, selector=None):
                 source = options['revision'] or linked_ref(repository, issue, call)
                 selector = selector or manual.PublishedImages(repository)
                 options['revision'] = selector.revision(source)
+                if source.startswith('pr:'):
+                    options['preview_pr'] = int(source[3:])
         prefix = 'pr-' if options['tracking_kind'] == 'pull_request' else 'issue-'
         options.update(environment_id=prefix + str(issue), tracking_issue=str(issue), tracking_comment=str(comment['id']))
         manual.validate_options(options)
@@ -302,7 +307,8 @@ def tracking(options, repository, call=api):
     repository = repository_name(repository)
     expected = {'operation', 'environment_id', 'revision', 'provider', 'database', 'vm_size_profile',
                 'ttl_hours', 'data_mode', 'test_profile', 'worker_revision'}
-    optional = {'extensions', 'tracking_issue', 'tracking_comment', 'tracking_kind', 'tracking_feedback', 'reset_before_deploy', 'profile_guids', 'selection_pull_request'}
+    optional = {'extensions', 'extension_options', 'tracking_issue', 'tracking_comment', 'tracking_kind', 'tracking_feedback',
+                'reset_before_deploy', 'preview_pr', 'profile_guids', 'selection_pull_request'}
     preview.require(isinstance(options, dict) and expected <= set(options) <= expected | optional,
                     'Unexpected form or issue tracking fields.')
     tracked = {'tracking_issue', 'tracking_comment'} & set(options)
@@ -341,6 +347,8 @@ def tracking(options, repository, call=api):
     if options["operation"] == "deploy":
         preview.require(options.get("extensions", []) == extensions.from_labels(current.get("labels", [])),
                         "Extension labels changed after admission; post a new /preview deploy command.")
+        preview.require(options.get('extension_options', {}) == extensions.options_from_labels(current.get('labels', [])),
+                        'Extension deployment modifiers changed after admission; post a new /preview deploy command.')
     return issue
 
 
@@ -442,7 +450,7 @@ def main():
             else:
                 failure = contract.parse(os.environ.get('SELECTION_FAILURE') or '{}')
                 message = feedback.failed(operation, repository, run_url, failure_stage(), options, failure)
-                status_outcome = 'pending' if failure.get('code') == 'image-unavailable' and operation == 'deploy' else 'error'
+                status_outcome = 'pending' if failure.get('code') in ('image-unavailable', 'ci-pending') and operation == 'deploy' else 'error'
             publish(options, repository, message, api)
             if operation != 'validate':
                 sync_status(repository, environment, result, api, operation=operation, outcome=status_outcome)

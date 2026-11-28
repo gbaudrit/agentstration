@@ -17,7 +17,7 @@ import reconcile
 from test_lifecycle import Host
 from test_manual import Metadata, VARIABLES, options
 from test_reconcile import API, NOW
-from test_azure import Cloud
+from test_azure import Cloud, azure_request
 
 GUID = '2e65e8a4-0f73-49b6-ae24-636a65d7e793'
 OTHER = '00000000-0000-4000-8000-000000000002'
@@ -176,6 +176,40 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(owner, cloud.record['ownerId'])
         self.assertNotIn('reset', cloud.effects)
         self.assertEqual([], cloud.record['request']['deploymentProfiles'])
+
+    def test_profiles_compose_with_independent_image_sources_and_extension_recipes(self):
+        from test_contract import receipts
+        from test_extension_deployments import selected
+        pins = profiles.pin(self.selector, [GUID], SHA)
+        server, worker = receipts()
+        independent = contract.plan(server, worker, 'profile-independent', provider='azure-vm',
+            target=azure_request()['target'], source_sha='b' * 40, deployment_profiles=pins, selection_pull_request=42)
+        self.assertEqual(4, independent['schemaVersion'])
+        self.assertEqual(pins, contract.loads(json.dumps(independent))['deploymentProfiles'])
+        combined = selected(deployment_profiles=pins, selection_pull_request=42, source_sha='b' * 40)
+        self.assertEqual(5, combined['schemaVersion'])
+        self.assertEqual(pins, contract.loads(json.dumps(combined))['deploymentProfiles'])
+        self.assertIn('postgres-documents', contract.images(combined))
+        self.assertNotEqual(combined['sourceSha'], combined['deliveries']['server']['sourceSha'])
+        del combined['selectionPullRequest']
+        with self.assertRaises(ValueError):
+            contract.validate(combined)
+
+    def test_reused_server_is_admitted_only_when_guid_content_matches_requested_source(self):
+        self.source.ci_components = []
+        self.source.source_sha = 'b' * 40
+        pins = profiles.pin(self.selector, [GUID], 'b' * 40)
+        with patch.object(profiles, 'pin', return_value=pins):
+            request = manual.resolve(options(revision='b' * 40, selection_pull_request=42, profile_guids=[GUID]),
+                VARIABLES, 'owner/repo', self.selector)
+            self.assertEqual(4, request['schemaVersion'])
+            self.assertTrue(profiles.recheck(request, self.selector))
+        changed = [{**pins[0], 'contentSha256':'0' * 64}]
+        with patch.object(profiles, 'pin', side_effect=[pins, changed]), self.assertRaisesRegex(ValueError, 'Reused server'):
+            manual.resolve(options(revision='b' * 40, selection_pull_request=42, profile_guids=[GUID]),
+                VARIABLES, 'owner/repo', self.selector)
+        with patch.object(profiles, 'pin', side_effect=[pins, changed]), self.assertRaisesRegex(ValueError, 'Reused server'):
+            profiles.recheck(request, self.selector)
 
     def test_saved_automatic_association_cannot_drift_from_profile_order(self):
         request = manual.resolve(options(revision='pr:42', environment_id='pr-42'), VARIABLES, 'owner/repo', self.selector)

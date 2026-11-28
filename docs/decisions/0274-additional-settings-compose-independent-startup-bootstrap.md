@@ -1,6 +1,9 @@
-# ADR-0270: Additional settings compose independent startup Bootstrap
+# ADR-0274: Additional settings compose independent startup Bootstrap
 
 Status: Proposed — 2026-11-27
+
+Renumbered from ADR-0270 when synchronizing with main, which allocated that
+number to the independent Instance-extension operational configuration decision.
 
 ## Context
 
@@ -47,8 +50,11 @@ configuration` subsection of the PR description contains a bounded JSON object
 with an ordered `profiles` array of unique canonical GUIDs. Absence selects none.
 Trusted-main tooling freezes that selection with the server source SHA and image
 digest, validates exact source blobs and profile boundaries, and records settings
-SHA-256 and content pins in deployment request v3. Shared referenced content is
-included in the content pin. The image contains all versioned profile content;
+SHA-256 and content pins in deployment request v3, or as the same paired metadata in v4/v5 when selective
+image reuse or extension recipes participate. Shared referenced content is
+included in the content pin. Requested revision and image build revision remain
+independent; a reused server image must have identical selected-profile pins at
+its own source SHA before deployment is admitted. The image contains all versioned profile content;
 only selected files are listed at runtime. Its root filesystem is read-only,
 with `/data` and temporary storage retaining their existing writable purposes.
 

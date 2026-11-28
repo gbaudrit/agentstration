@@ -147,4 +147,4 @@ Descriptor tests inspect service type, lifetime, selection and cardinality befor
 
 ## Additional startup configuration
 
-The authoritative host loads and validates the frozen additional-settings selection before diagnostics/options/service composition. Core and selected GUID Bootstrap applications then reuse the existing fenced phases and catalogue validation with independent directory references. See [ADR-0270](../../decisions/0270-additional-settings-compose-independent-startup-bootstrap.md).
+The authoritative host loads and validates the frozen additional-settings selection before diagnostics/options/service composition. Core and selected GUID Bootstrap applications then reuse the existing fenced phases and catalogue validation with independent directory references. See [ADR-0274](../../decisions/0274-additional-settings-compose-independent-startup-bootstrap.md).
