@@ -111,7 +111,8 @@ public sealed record BootstrapManagementView(
     BootstrapCatalogSnapshot Catalog,
     IReadOnlyList<BootstrapTargetTenant> Tenants,
     IReadOnlyList<BootstrapTargetWorkspace> Workspaces,
-    IReadOnlyList<BootstrapApplicationResource> Applications);
+    IReadOnlyList<BootstrapApplicationResource> Applications,
+    BootstrapContentOptions ContentLimits);
 
 public sealed record BootstrapProfilePreviewRequest(
     IReadOnlyList<string> Profiles,

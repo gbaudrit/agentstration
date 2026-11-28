@@ -14,8 +14,9 @@ namespace Agentstration.Infrastructure;
 
 internal static class BootstrapServiceCollectionExtensions
 {
-    internal static IServiceCollection AddAgentstrationBootstrapHandlers(this IServiceCollection services)
+    internal static IServiceCollection AddAgentstrationBootstrapHandlers(this IServiceCollection services, AgentstrationCompositionContext context)
     {
+        services.AddSingleton(context.Options.BootstrapContent);
         services.AddScoped<Agentstration.Bootstrap.Contracts.IBootstrapStartupModelCorrections, BootstrapStartupModelCorrectionService>();
         services.AddHttpClient(WorkspaceSeedService.HttpClientName, client =>
         {

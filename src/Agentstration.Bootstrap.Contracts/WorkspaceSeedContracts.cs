@@ -8,10 +8,6 @@ public static class WorkspaceSeedFormat
 {
     public const string Version = "2.0";
     public const string ManifestPath = "agentstration-workspace-seed.yaml";
-    public const int MaximumArchiveBytes = 4 * 1024 * 1024;
-    public const int MaximumExpandedBytes = 32 * 1024 * 1024;
-    public const int MaximumEntries = 8192;
-    public const int MaximumDocumentBytes = 64 * 1024;
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

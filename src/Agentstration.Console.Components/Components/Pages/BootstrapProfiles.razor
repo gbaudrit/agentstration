@@ -216,9 +216,10 @@ else
 @if (view is not null && !denied)
 {
     <RemoteBootstrapDialog IsOpen="@remoteBootstrapOpen" Busy="@busy" CanInspect="@(!string.IsNullOrEmpty(seedWorkspace))"
+                           ContentLimits="@view.ContentLimits"
                            TargetKey="@seedWorkspace" CompletedRequestId="@seedReceipt?.Provenance.Id" Error="@seedError"
                            OnInspect="IngestSeedAsync" OnClose="() => remoteBootstrapOpen = false">
-        <Guidance><p>@T("Seed.Help")</p></Guidance>
+        <Guidance><p>@T("Seed.Help", BootstrapContentPresentation.FormatSize(view.ContentLimits.MaximumArchiveBytes, Localizer))</p></Guidance>
         <TargetSelector>
             <FormField Label="@T("Seed.Workspace")">
                 <ClearableSelect TValue="string" @bind-Value="seedWorkspace" disabled="@busy" data-testid="remote-bootstrap-target">

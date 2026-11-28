@@ -286,7 +286,7 @@ public sealed class SourceTests
             configuration, localCatalog, [handler], NullLogger<DeclarativeBootstrapService>.Instance, sourceLoader);
         var management = new BootstrapProfileManagementService(
             localCatalog, sourceLoader, bootstrap, null!, new AllowPlatformAdministrator(), fixture.Context,
-            fixture.Store, new RecordingAuditWriter(), TimeProvider.System, new BootstrapApplicationLock());
+            fixture.Store, new RecordingAuditWriter(), TimeProvider.System, new BootstrapApplicationLock(), new());
         var french = new BootstrapSourceProfileSelection(
             ResourceScopeRef.Instance, "agentstration", "official-samples", imported.Version.Uid, "stable",
             refreshed.Snapshot.Uid, "official-bootstrap-samples", "solution-discovery", "fr-FR",

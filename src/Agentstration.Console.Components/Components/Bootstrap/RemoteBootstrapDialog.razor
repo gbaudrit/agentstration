@@ -9,7 +9,7 @@
         @Guidance
         <fieldset class="remote-bootstrap-target" disabled="@(Busy || reading)">@TargetSelector</fieldset>
         <FormField Label="@Localizer["Seed.Document"]" Id="@(id + "-document")">
-            <ClearableText Multiline rows="5" @bind-Value="document" @bind-Value:after="InputChanged" maxlength="65536" Disabled="@(Busy || reading)" data-testid="workspace-seed-document" />
+            <ClearableText Multiline rows="5" @bind-Value="document" @bind-Value:after="InputChanged" maxlength="@ContentLimits.MaximumDocumentBytes" Disabled="@(Busy || reading)" data-testid="workspace-seed-document" />
         </FormField>
         <FormField Label="@Localizer["Seed.Url"]" Id="@(id + "-url")">
             <ClearableText Type="url" @bind-Value="url" @bind-Value:after="InputChanged" maxlength="2048" Disabled="@(Busy || reading)" data-testid="workspace-seed-url" />
@@ -25,7 +25,7 @@
                 </span>
                 <span class="remote-bootstrap-upload-format" aria-hidden="true">ZIP</span>
             </div>
-            <small id="@(id + "-archive-help")" class="remote-bootstrap-upload-help">@Localizer["Remote.ArchiveLimit", WorkspaceSeedFormat.MaximumArchiveBytes / (1024 * 1024)]</small>
+            <small id="@(id + "-archive-help")" class="remote-bootstrap-upload-help" title="@Localizer[ContentLimits.MaximumArchiveBytes == 1 ? "Size.Byte" : "Size.Bytes", ContentLimits.MaximumArchiveBytes]">@Localizer["Remote.ArchiveLimit", BootstrapContentPresentation.FormatSize(ContentLimits.MaximumArchiveBytes, Localizer)]</small>
         </FormField>
         @if (inputError || Error is not null) { <p class="error-panel" role="alert">@(inputError ? Localizer["Seed.InputInvalid"].Value : Error)</p> }
         <FormActions>
@@ -40,6 +40,7 @@
     [Parameter] public bool Busy { get; set; }
     [Parameter] public bool CanInspect { get; set; }
     [Parameter] public string? Error { get; set; }
+    [Parameter, EditorRequired] public BootstrapContentOptions ContentLimits { get; set; } = default!;
     // Hosts supply their authorized Instance, Tenant or Workspace selector and format-specific guidance.
     [Parameter, EditorRequired] public RenderFragment TargetSelector { get; set; } = default!;
     [Parameter] public RenderFragment? Guidance { get; set; }
@@ -72,7 +73,7 @@
         reading = true; InputChanged(); archive = archiveName = null;
         try
         {
-            await using var stream = args.File.OpenReadStream(WorkspaceSeedFormat.MaximumArchiveBytes, lifetime.Token);
+            await using var stream = args.File.OpenReadStream(ContentLimits.MaximumArchiveBytes, lifetime.Token);
             using var memory = new MemoryStream();
             await stream.CopyToAsync(memory, lifetime.Token);
             archive = Convert.ToBase64String(memory.ToArray()); archiveName = args.File.Name;
@@ -87,6 +88,7 @@
         var text = string.IsNullOrWhiteSpace(document) ? null : document.Trim();
         var address = string.IsNullOrWhiteSpace(url) ? null : Uri.TryCreate(url.Trim(), UriKind.Absolute, out var parsed) ? parsed : null;
         inputError = !string.IsNullOrWhiteSpace(url) && address is null
+            || text is not null && System.Text.Encoding.UTF8.GetByteCount(text) > ContentLimits.MaximumDocumentBytes
             || new[] { text is not null, address is not null, archive is not null }.Count(value => value) != 1;
         return inputError ? Task.CompletedTask : OnInspect.InvokeAsync(new(requestId, archive, text, address));
     }

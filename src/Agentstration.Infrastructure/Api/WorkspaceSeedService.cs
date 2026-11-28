@@ -30,7 +30,8 @@ public sealed partial class WorkspaceSeedService(IResourceStore resources, IIden
     ISourceSnapshotArtifactStore artifacts, ISourceSnapshotContentReader content,
     SourceBootstrapProfileLoader profiles, IHttpClientFactory http, TimeProvider clock,
     IBootstrapExtensionReferenceResolver extensionReferences, IResourceAccessPolicyService access,
-    Agentstration.Runtime.Core.RuntimeWorkerDispatchService workers, ICurrentRequestContext current)
+    Agentstration.Runtime.Core.RuntimeWorkerDispatchService workers, ICurrentRequestContext current,
+    BootstrapContentOptions contentOptions)
 {
     private const string ReceiptKind = "BootstrapSeedReceipt";
     internal const string HttpClientName = "workspace-seed-ingestion";
@@ -42,8 +43,8 @@ public sealed partial class WorkspaceSeedService(IResourceStore resources, IIden
     {
         var target = await AuthorizeTargetAsync(request.Target, actor, token);
         if (request.RequestId == Guid.Empty || new[] { request.ArchiveBase64 is not null, request.Document is not null, request.DocumentUrl is not null }.Count(value => value) != 1
-            || request.ArchiveBase64?.Length > (WorkspaceSeedFormat.MaximumArchiveBytes + 2) / 3 * 4
-            || request.Document is { } document && Encoding.UTF8.GetByteCount(document) > WorkspaceSeedFormat.MaximumDocumentBytes)
+            || request.ArchiveBase64?.Length > (contentOptions.MaximumArchiveBytes + 2L) / 3 * 4
+            || request.Document is { } document && Encoding.UTF8.GetByteCount(document) > contentOptions.MaximumDocumentBytes)
             throw Invalid("seed_input_invalid");
         using var activity = Activity.StartActivity("bootstrap.workspace-seed.ingest");
         activity?.SetTag("workspace.id", target.WorkspaceId); activity?.SetTag("principal.id", actor); activity?.SetTag("bootstrap.seed.id", request.RequestId);
@@ -67,22 +68,22 @@ public sealed partial class WorkspaceSeedService(IResourceStore resources, IIden
             else
             {
                 var pointerBytes = request.Document is { } text ? Encoding.UTF8.GetBytes(text)
-                    : await DownloadAsync(request.DocumentUrl!, ".yaml", WorkspaceSeedFormat.MaximumDocumentBytes, cancellation.Token);
+                    : await DownloadAsync(request.DocumentUrl!, ".yaml", contentOptions.MaximumDocumentBytes, cancellation.Token);
                 documentDigest = Digest(pointerBytes);
                 var pointer = ResourceManifestSerializer.FromYamlStrict<WorkspaceSeedPointer>(new UTF8Encoding(false, true).GetString(pointerBytes));
                 if (pointer is not { FormatVersion: WorkspaceSeedFormat.Version } || !DigestValue(pointer.Sha256)) throw Invalid("seed_pointer_invalid");
                 archiveUrl = pointer.ArchiveUrl;
-                bytes = await DownloadAsync(archiveUrl, ".zip", WorkspaceSeedFormat.MaximumArchiveBytes, cancellation.Token);
+                bytes = await DownloadAsync(archiveUrl, ".zip", contentOptions.MaximumArchiveBytes, cancellation.Token);
                 if (Digest(bytes) != pointer.Sha256) throw Invalid("seed_integrity_mismatch");
             }
-            if (bytes.Length is < 1 or > WorkspaceSeedFormat.MaximumArchiveBytes) throw Invalid("seed_archive_size_limit");
+            if (bytes.Length < 1 || bytes.Length > contentOptions.MaximumArchiveBytes) throw Invalid("seed_archive_size_limit");
             var (expanded, entries) = ArchiveBounds(bytes);
             var digest = Digest(bytes);
             var artifact = await artifacts.SaveAsync(new(digest, "application/zip", bytes, expanded, entries, new("sha256", digest)), cancellation.Token);
             await VerifyArtifactAsync(artifact, cancellation.Token);
             await using var snapshot = await content.OpenAsync(artifact, cancellation.Token);
             var manifest = ResourceManifestSerializer.FromYamlStrict<WorkspaceSeedManifest>(new UTF8Encoding(false, true).GetString(await snapshot.ReadBytesAsync(
-                WorkspaceSeedFormat.ManifestPath, WorkspaceSeedFormat.MaximumDocumentBytes, cancellation.Token)));
+                WorkspaceSeedFormat.ManifestPath, contentOptions.MaximumDocumentBytes, cancellation.Token)));
             ValidateManifest(manifest);
             if (snapshot.Paths.Count(path => path.Equals("profile.yaml", StringComparison.OrdinalIgnoreCase)
                     || path.EndsWith("/profile.yaml", StringComparison.OrdinalIgnoreCase)) != 1
@@ -177,21 +178,23 @@ public sealed partial class WorkspaceSeedService(IResourceStore resources, IIden
         return output.ToArray();
     }
 
-    private static (long Expanded, int Entries) ArchiveBounds(byte[] bytes)
+    private (long Expanded, int Entries) ArchiveBounds(byte[] bytes)
     {
         using var input = new MemoryStream(bytes); using var archive = new ZipArchive(input, ZipArchiveMode.Read);
-        if (archive.Entries.Count is < 1 or > WorkspaceSeedFormat.MaximumEntries) throw Invalid("seed_archive_size_limit");
+        if (archive.Entries.Count < 1 || archive.Entries.Count > contentOptions.MaximumEntries) throw Invalid("seed_archive_size_limit");
         long expanded = 0;
         foreach (var entry in archive.Entries)
         {
             expanded = checked(expanded + entry.Length);
-            if (expanded > WorkspaceSeedFormat.MaximumExpandedBytes) throw Invalid("seed_archive_size_limit");
+            if (expanded > contentOptions.MaximumExpandedBytes) throw Invalid("seed_archive_size_limit");
         }
         return (expanded, archive.Entries.Count);
     }
 
     private async Task VerifyArtifactAsync(SourceSnapshotArtifactReference artifact, CancellationToken token)
     {
+        if (artifact.Length > contentOptions.MaximumArchiveBytes || artifact.ExpandedBytes > contentOptions.MaximumExpandedBytes
+            || artifact.EntryCount > contentOptions.MaximumEntries) throw Invalid("seed_archive_size_limit");
         await using var stream = await artifacts.OpenReadAsync(artifact, token);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[81920]; long length = 0;
@@ -199,7 +202,7 @@ public sealed partial class WorkspaceSeedService(IResourceStore resources, IIden
         {
             var count = await stream.ReadAsync(buffer, token); if (count == 0) break;
             length += count;
-            if (length > WorkspaceSeedFormat.MaximumArchiveBytes || length > artifact.Length) throw Invalid("seed_integrity_mismatch");
+            if (length > contentOptions.MaximumArchiveBytes || length > artifact.Length) throw Invalid("seed_integrity_mismatch");
             hash.AppendData(buffer.AsSpan(0, count));
         }
         if (length != artifact.Length || Convert.ToHexStringLower(hash.GetHashAndReset()) != artifact.Sha256) throw Invalid("seed_integrity_mismatch");

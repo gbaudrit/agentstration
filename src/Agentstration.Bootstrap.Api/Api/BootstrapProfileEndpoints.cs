@@ -10,6 +10,9 @@ public static class BootstrapProfileEndpoints
 {
     public static IEndpointRouteBuilder MapAgentstrationBootstrapProfiles(this IEndpointRouteBuilder endpoints)
     {
+        var contentLimits = endpoints.ServiceProvider.GetRequiredService<BootstrapContentOptions>();
+        // Bound the JSON envelope before binding, including worst-case JSON escaping of Base64 or YAML.
+        var maximumSeedRequestBytes = 6 * Math.Max(4 * ((contentLimits.MaximumArchiveBytes + 2L) / 3), contentLimits.MaximumDocumentBytes) + 65536;
         var startup = endpoints.MapGroup("/api/bootstrap/startup").RequireAuthorization(AgentstrationPolicies.Authenticated);
         startup.MapGet("/admission", (IBootstrapStartupStatus status, HttpContext context) =>
         {
@@ -63,7 +66,7 @@ public static class BootstrapProfileEndpoints
                     context.Features.Get<ResolvedPrincipalFeature>()?.PrincipalId ?? Guid.Empty, token);
                 var target = receipt.Provenance.Target;
                 return Results.Created($"/api/bootstrap/workspaces/{target.WorkspaceId:D}/seeds/{receipt.Provenance.Id:D}?tenantId={target.TenantId:D}", receipt);
-            })).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(6 * 1024 * 1024))
+            })).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(maximumSeedRequestBytes))
             .Produces<WorkspaceSeedReceipt>(StatusCodes.Status201Created).ProducesProblem(400).ProducesProblem(403)
             .WithSummary("Ingest a bounded Workspace Bootstrap archive or integrity-pinned seed document");
         group.MapGet("/workspaces/{workspaceId:guid}/seeds/{seedId:guid}", async (Guid workspaceId, Guid seedId, Guid tenantId,

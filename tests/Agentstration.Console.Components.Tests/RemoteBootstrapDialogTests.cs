@@ -1,4 +1,5 @@
 using Agentstration.Web.Components.Bootstrap;
+using Agentstration.Bootstrap.Contracts;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -15,7 +16,7 @@ public sealed class RemoteBootstrapDialogTests
         using var culture = new TestCultureScope(cultureName);
         using var context = Context();
         var cut = context.Render<RemoteBootstrapDialog>(p => p.Add(x => x.IsOpen, true)
-            .Add(x => x.TargetSelector, $"<p>{target}</p>"));
+            .Add(x => x.ContentLimits, new()).Add(x => x.TargetSelector, $"<p>{target}</p>"));
         Assert.AreEqual(title, cut.Find("h2").TextContent);
         Assert.Contains(target, cut.Markup);
         Assert.HasCount(0, cut.FindAll("select"));
@@ -30,7 +31,7 @@ public sealed class RemoteBootstrapDialogTests
         using var culture = new TestCultureScope(cultureName);
         using var context = Context();
         var cut = context.Render<RemoteBootstrapDialog>(p => p.Add(x => x.IsOpen, true)
-            .Add(x => x.TargetSelector, "<p>Instance</p>"));
+            .Add(x => x.ContentLimits, new()).Add(x => x.TargetSelector, "<p>Instance</p>"));
         Assert.Contains(action, cut.Find(".remote-bootstrap-upload").TextContent);
         Assert.Contains(empty, cut.Find(".remote-bootstrap-upload").TextContent);
         var input = cut.Find("input[type='file']");
@@ -40,12 +41,53 @@ public sealed class RemoteBootstrapDialogTests
     }
 
     [TestMethod]
+    [DataRow("en-US", 1, "1 byte")]
+    [DataRow("fr-FR", 1, "1 octet")]
+    [DataRow("en-US", 512, "512 bytes")]
+    [DataRow("fr-FR", 524288, "512 Kio")]
+    [DataRow("en-US", 4718592, "4.5 MiB")]
+    [DataRow("fr-FR", 4718592, "4,5 Mio")]
+    [DataRow("en-US", 1610612736, "1.5 GiB")]
+    public void ArchiveLimitUsesTheConfiguredValueWithALocalizedUnit(string cultureName, int maximum, string expected)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        using var context = Context();
+        var cut = context.Render<RemoteBootstrapDialog>(p => p.Add(x => x.IsOpen, true)
+            .Add(x => x.ContentLimits, new BootstrapContentOptions { MaximumArchiveBytes = maximum })
+            .Add(x => x.TargetSelector, "<p>Instance</p>"));
+        Assert.Contains(expected, cut.Find(".remote-bootstrap-upload-help").TextContent);
+    }
+
+    [TestMethod]
+    public void ArchiveAndUtf8PointerChecksUseTheProvidedServerLimits()
+    {
+        using var context = Context();
+        var requests = new List<RemoteBootstrapInput>();
+        var cut = context.Render<RemoteBootstrapDialog>(p => p.Add(x => x.IsOpen, true)
+            .Add(x => x.ContentLimits, new BootstrapContentOptions { MaximumArchiveBytes = 2, MaximumDocumentBytes = 3 })
+            .Add(x => x.TargetSelector, "<p>Tenant</p>").Add(x => x.CanInspect, true)
+            .Add(x => x.OnInspect, input => requests.Add(input)));
+        cut.FindComponent<Microsoft.AspNetCore.Components.Forms.InputFile>()
+            .UploadFiles(InputFileContent.CreateFromBinary([1, 2, 3], "too-large.zip"));
+        cut.Find("button.button-primary").Click();
+        Assert.IsEmpty(requests);
+        Assert.HasCount(1, cut.FindAll("[role='alert']"));
+        cut.Find("textarea").Change("éé");
+        Assert.AreEqual("3", cut.Find("textarea").GetAttribute("maxlength"));
+        cut.Find("button.button-primary").Click();
+        Assert.IsEmpty(requests, "The pointer is four UTF-8 bytes even though it has two characters.");
+        cut.Find("textarea").Change("é");
+        cut.Find("button.button-primary").Click();
+        Assert.HasCount(1, requests);
+    }
+
+    [TestMethod]
     public void InspectionRequiresExactlyOneInputAndDoesNotClearTheDraftOnFailure()
     {
         using var context = Context();
         var requests = new List<RemoteBootstrapInput>();
         var cut = context.Render<RemoteBootstrapDialog>(p => p.Add(x => x.IsOpen, true)
-            .Add(x => x.TargetSelector, "<p>Instance</p>").Add(x => x.CanInspect, true)
+            .Add(x => x.ContentLimits, new()).Add(x => x.TargetSelector, "<p>Instance</p>").Add(x => x.CanInspect, true)
             .Add(x => x.OnInspect, input => requests.Add(input)));
         cut.Find("button.button-primary").Click();
         Assert.IsEmpty(requests);
@@ -72,7 +114,7 @@ public sealed class RemoteBootstrapDialogTests
         using var context = Context();
         var requests = new List<RemoteBootstrapInput>();
         var cut = context.Render<RemoteBootstrapDialog>(p => p.Add(x => x.IsOpen, true)
-            .Add(x => x.TargetSelector, "<p>Tenant</p>").Add(x => x.TargetKey, "tenant-one")
+            .Add(x => x.ContentLimits, new()).Add(x => x.TargetSelector, "<p>Tenant</p>").Add(x => x.TargetKey, "tenant-one")
             .Add(x => x.CanInspect, true).Add(x => x.OnInspect, input => requests.Add(input)));
         cut.Find("input[type='url']").Change("https://fixture.example/seed.yaml");
         cut.Find("button.button-primary").Click();
@@ -97,7 +139,7 @@ public sealed class RemoteBootstrapDialogTests
         using var context = Context();
         var requests = new List<RemoteBootstrapInput>();
         var cut = context.Render<RemoteBootstrapDialog>(p => p.Add(x => x.IsOpen, true)
-            .Add(x => x.TargetSelector, "<p>Tenant</p>").Add(x => x.CanInspect, true)
+            .Add(x => x.ContentLimits, new()).Add(x => x.TargetSelector, "<p>Tenant</p>").Add(x => x.CanInspect, true)
             .Add(x => x.OnInspect, input => requests.Add(input)));
         var upload = cut.FindComponent<Microsoft.AspNetCore.Components.Forms.InputFile>();
         upload.UploadFiles(InputFileContent.CreateFromBinary([1, 2, 3], "seed.zip", contentType: "application/zip"));
@@ -105,7 +147,7 @@ public sealed class RemoteBootstrapDialogTests
         cut.Find("button.button-primary").Click();
         Assert.HasCount(1, requests);
         Assert.AreEqual("AQID", requests[0].ArchiveBase64);
-        upload.UploadFiles(InputFileContent.CreateFromBinary(new byte[Agentstration.Bootstrap.Contracts.WorkspaceSeedFormat.MaximumArchiveBytes + 1], "too-large.zip"));
+        upload.UploadFiles(InputFileContent.CreateFromBinary(new byte[new Agentstration.Bootstrap.Contracts.BootstrapContentOptions().MaximumArchiveBytes + 1], "too-large.zip"));
         cut.Find("button.button-primary").Click();
         Assert.HasCount(1, requests);
         Assert.HasCount(1, cut.FindAll("[role='alert']"));
@@ -118,7 +160,7 @@ public sealed class RemoteBootstrapDialogTests
         using var context = Context();
         var closed = false;
         var cut = context.Render<RemoteBootstrapDialog>(p => p.Add(x => x.IsOpen, true)
-            .Add(x => x.TargetSelector, "<p>Instance</p>").Add(x => x.CanInspect, true)
+            .Add(x => x.ContentLimits, new()).Add(x => x.TargetSelector, "<p>Instance</p>").Add(x => x.CanInspect, true)
             .Add(x => x.Busy, true).Add(x => x.OnClose, () => closed = true));
         Assert.IsTrue(cut.Find("button.button-primary").HasAttribute("disabled"));
         Assert.IsTrue(cut.Find("textarea").HasAttribute("disabled"));

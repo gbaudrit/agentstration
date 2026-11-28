@@ -261,6 +261,24 @@ public sealed class BootstrapProgressComponentTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Remote bootstrapping", "4.5 MiB")]
+    [DataRow("fr-FR", "Bootstraping distant", "4,5 Mio")]
+    public void IntroductoryHelpAndUploadUseTheSameServerLimit(string cultureName, string action, string expected)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        using var context = Context(new StubClient
+        {
+            MixedCatalog = true,
+            ContentLimits = new() { MaximumArchiveBytes = 4718592 }
+        }, application: false);
+        var cut = context.Render<BootstrapProfiles>();
+        cut.FindAll(".page-header button").Single(button => button.TextContent == action).Click();
+        Assert.Contains(expected, cut.Find(".remote-bootstrap-content > p").TextContent);
+        Assert.Contains(expected, cut.Find(".remote-bootstrap-upload-help").TextContent);
+        Assert.DoesNotContain("4 Mio", cut.Find(".remote-bootstrap-content > p").TextContent);
+    }
+
+    [TestMethod]
     public void CatalogUsesTheSharedListAndPreviewStillPrecedesConfirmedSubmission()
     {
         using var culture = new TestCultureScope("en-US");
@@ -425,6 +443,7 @@ public sealed class BootstrapProgressComponentTests
                 CurrentResource = new("load-test", "10-parameters.yaml#2", "Parameter", "bootstrap-load-test-002", BootstrapResourceDisposition.Create)
             }
         };
+        public BootstrapContentOptions ContentLimits { get; init; } = new();
         public bool ExposeCatalog { get; init; }
         public bool MixedCatalog { get; init; }
         public BootstrapProfileSelection? LastSelection { get; private set; }
@@ -450,7 +469,7 @@ public sealed class BootstrapProgressComponentTests
         public int Observations { get; private set; }
         public string? CancelledId { get; private set; }
         public Task<BootstrapManagementView> GetAsync(CancellationToken cancellationToken) => Task.FromResult(
-            new BootstrapManagementView(new(null, false, [], MixedCatalog ? MixedProfiles : ExposeCatalog ? [CatalogProfile] : []), MixedCatalog ? [new(TenantId, "current", "Current Tenant")] : [], MixedCatalog ? [new(TenantId, "current", "Current Tenant", WorkspaceId, "current", "Current Workspace")] : [], IncludeNewerApplication ? [Newer, application] : [application]));
+            new BootstrapManagementView(new(null, false, [], MixedCatalog ? MixedProfiles : ExposeCatalog ? [CatalogProfile] : []), MixedCatalog ? [new(TenantId, "current", "Current Tenant")] : [], MixedCatalog ? [new(TenantId, "current", "Current Tenant", WorkspaceId, "current", "Current Workspace")] : [], IncludeNewerApplication ? [Newer, application] : [application], ContentLimits));
         public Task<BootstrapApplicationResource?> GetApplicationAsync(string applicationId, CancellationToken cancellationToken)
         {
             if (submitted?.Metadata.Name == applicationId) return Task.FromResult<BootstrapApplicationResource?>(submitted);
