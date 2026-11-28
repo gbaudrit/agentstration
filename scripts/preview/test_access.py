@@ -429,6 +429,7 @@ class AzureAccessTests(unittest.TestCase):
                  'sourcePortRange': '*', 'destinationPortRange': '*', 'sourceAddressPrefix': '*', 'destinationAddressPrefix': '*'}]}
         client = object.__new__(azure.Azure)
         client.request = self.request
+        client.read = lambda: None
         client.az = lambda *args, **kwargs: vm if args[:2] == ('vm', 'show') else nic if args[1] == 'nic' else group
         client.closed_ingress()
         group['securityRules'].append({'direction': 'Inbound', 'priority': 100, 'access': 'Allow'})

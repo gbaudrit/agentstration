@@ -122,6 +122,11 @@ def completed(result, operation, repository, run_url, request=None, reset_before
                      + '; Bootstrap: **' + result.get('bootstrapOutcome', 'not-confirmed') + '**.')
     if result.get('url'):
         lines += ['[**Open Agentstration**](' + result['url'] + ')']
+        if result.get('bootstrapCredential') and request:
+            import azure_credentials
+            credential = azure_credentials.validate_public(request, result['bootstrapCredential'])
+            lines.append('[**Retrieve the Bootstrap password in Azure Key Vault**](' + credential['portalUrl'] + ')\n\n'
+                         'Secret: `' + credential['secretName'] + '`. Open its current version and select **Show Secret Value**. Azure RBAC authorization is required.')
         if state != 'running':
             lines.append('Administrative access is available. Deployment readiness is not confirmed; ordinary execution remains fenced.')
     if state == 'destroyed':

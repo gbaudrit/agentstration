@@ -355,3 +355,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 274. [ADR-0274 — Additional settings compose independent startup Bootstrap](0274-additional-settings-compose-independent-startup-bootstrap.md)
 
 276. [ADR-0276 — Preview administration access is independent of execution readiness](0276-preview-administration-access-is-independent-of-execution-readiness.md)
+
+277. [ADR-0277 — Preview Bootstrap passwords use host-scoped Key Vault delivery](0277-preview-bootstrap-passwords-use-host-scoped-key-vault-delivery.md)
