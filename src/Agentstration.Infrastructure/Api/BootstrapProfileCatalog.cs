@@ -326,8 +326,9 @@ public sealed class BootstrapProfileCatalog(
         IReadOnlyList<BootstrapProfileBindingDefinition> definitions)
     {
         if (definitions.Count == 0) return [];
-        if (scope != BootstrapProfileScope.Workspace && definitions.Any(binding => binding.ExtensionTarget is null))
-            throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' can declare bindings only with Workspace scope.");
+        if (scope != BootstrapProfileScope.Workspace && definitions.Any(binding => binding.ExtensionTarget is null
+                && binding.TargetKind != BootstrapBindingTargetKind.ConnectedService))
+            throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' can declare ordinary bindings only with Workspace scope, except Connected Service bindings.");
         if (definitions.Count > MaximumBindingsPerProfile)
             throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' declares more than {MaximumBindingsPerProfile} bindings.");
         var result = new List<BootstrapProfileBinding>(definitions.Count);

@@ -353,3 +353,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 273. [ADR-0273 — Preview extension recipes own optional dependencies](0273-preview-extension-recipes-own-optional-dependencies.md)
 
 274. [ADR-0274 — Additional settings compose independent startup Bootstrap](0274-additional-settings-compose-independent-startup-bootstrap.md)
+
+275. [ADR-0275 — Bootstrap binds Connected Services at the consumer scope](0275-bootstrap-binds-connected-services-at-the-consumer-scope.md)

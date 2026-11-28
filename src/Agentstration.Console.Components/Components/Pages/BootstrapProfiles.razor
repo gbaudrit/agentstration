@@ -344,6 +344,7 @@ else
                 selectedProfiles.Clear();
                 selectedProfiles.Add(sourceProfile.Name);
                 SyncBindings();
+                await LoadBindingOptionsAsync();
             }
         }
         catch (AgentstrationApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Forbidden) { Deny(); }
@@ -358,7 +359,7 @@ else
     }
 
     private bool CanSelect(BootstrapProfileSummary profile) => sourceSelection is null && profile.Valid && (selectedProfiles.Contains(profile.Name) || selectedProfiles.Count < 16);
-    private void ToggleProfile(BootstrapProfileSummary profile, ChangeEventArgs args)
+    private async Task ToggleProfile(BootstrapProfileSummary profile, ChangeEventArgs args)
     {
         if (args.Value is true && !selectedProfiles.Contains(profile.Name)) selectedProfiles.Add(profile.Name);
         else if (args.Value is not true) { selectedProfiles.Remove(profile.Name); targetChoices.Remove(profile.Name); }
@@ -367,13 +368,16 @@ else
         SyncBindings(); bindingOptions.Clear(); preview = null; previewSelection = null;
         foreach (var input in bindingTargets.Values.Where(input => input.TargetProfile is { } producer && !selectedProfiles.Contains(producer)))
         { input.Name = string.Empty; input.ScopeRef = null; input.TargetProfile = null; }
+        await LoadBindingOptionsAsync();
     }
     private bool CanMove(int index, int offset) => index + offset >= 0 && index + offset < selectedProfiles.Count
         && Profile(selectedProfiles[index]).Scope == Profile(selectedProfiles[index + offset]).Scope;
-    private void Move(int index, int offset)
+    private async Task Move(int index, int offset)
     {
         if (!CanMove(index, offset)) return;
         var item = selectedProfiles[index]; selectedProfiles.RemoveAt(index); selectedProfiles.Insert(index + offset, item); preview = null;
+        bindingOptions.Clear();
+        await LoadBindingOptionsAsync();
     }
     private sealed record TargetOption(string Value, string Label, BootstrapApplicationTarget? Target = null, BootstrapPlannedTarget? Planned = null);
     private TargetOption? SelectedTarget(string profile) => TargetOptions(profile).FirstOrDefault(option => option.Value == targetChoices.GetValueOrDefault(profile));
@@ -411,6 +415,10 @@ else
         foreach (var input in bindingTargets.Values.Where(input => input.TargetProfile is not null)) { input.Name = string.Empty; input.ScopeRef = null; input.TargetProfile = null; }
         foreach (var item in SelectedBindings.Where(item => item.Profile == profile))
             bindingTargets[BindingKey(profile, item.Binding.Name)] = new(item.Binding.DefaultTarget?.Name ?? string.Empty, item.Binding.DefaultTarget?.Namespace?.Value ?? "default", item.Binding.DefaultTarget?.ScopeRef);
+        await LoadBindingOptionsAsync();
+    }
+    private async Task LoadBindingOptionsAsync()
+    {
         if (!selectedProfiles.All(name => Profile(name).Scope == BootstrapProfileScope.Instance || SelectedTarget(name) is not null)) return;
         busy = true;
         try
@@ -421,7 +429,7 @@ else
                 var request = sourceSelection is null && selectedProfiles.Count > 1
                     ? new BootstrapBindingTargetsRequest(null, item.TargetKind, [], Applications: Applications(), ConsumerProfile: item.Profile)
                     : new(target, item.TargetKind, sourceSelection is null ? [item.Profile] : [], sourceSelection);
-                if (request.Applications is not null || target?.WorkspaceId is not null)
+                if (request.Applications is not null || target?.WorkspaceId is not null || item.TargetKind == BootstrapBindingTargetKind.ConnectedService)
                     bindingOptions[item.Profile + "\n" + item.TargetKind] = await Client.GetBindingTargetsAsync(request, lifetime.Token);
             }
         }

@@ -72,7 +72,7 @@ public sealed partial class DeclarativeBootstrapService(
                 $"Bootstrap profile '{incompatible.Summary.Name}' has scope '{incompatible.Summary.Scope}' and cannot be composed with scope '{scope}'.");
         ValidateTarget(scope, selection.Target);
         var fingerprints = new List<string>();
-        var bindings = await ResolveBindingsAsync(profiles, selection, fingerprints, cancellationToken);
+        var bindings = await ResolveBindingsAsync(profiles, selection, fingerprints, cancellationToken, phase != BootstrapStartupPhase.All);
 
         var planning = new BootstrapPlanningContext();
         var inputs = new List<BootstrapConfigurationInput>();
@@ -194,7 +194,7 @@ public sealed partial class DeclarativeBootstrapService(
         await using var loadedSelection = await LoadAsync(selection, cancellationToken, phase, startupPaths);
         var loaded = loadedSelection.Profiles;
         var fingerprints = new List<string>();
-        var bindings = await ResolveBindingsAsync(loaded, selection, fingerprints, cancellationToken);
+        var bindings = await ResolveBindingsAsync(loaded, selection, fingerprints, cancellationToken, phase != BootstrapStartupPhase.All);
         var prepared = new Dictionary<string, BootstrapResourceDocument>(StringComparer.Ordinal);
         var preparationPlanning = new BootstrapPlanningContext();
         foreach (var profile in loaded)
@@ -379,7 +379,7 @@ public sealed partial class DeclarativeBootstrapService(
         IReadOnlyList<LoadedBootstrapProfile> profiles,
         BootstrapProfileSelection application,
         List<string> fingerprints,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool onlyUsedBindings = false)
     {
         var selections = application.Bindings ?? [];
         var selected = new Dictionary<(string Profile, string Name), BootstrapBindingSelection>();
@@ -396,6 +396,7 @@ public sealed partial class DeclarativeBootstrapService(
             foreach (var binding in profile.Summary.Bindings)
             {
                 selected.Remove((profile.Summary.Name, binding.Name), out var explicitSelection);
+                if (onlyUsedBindings && !usedBindings.Contains(binding.Name)) continue;
                 if (explicitSelection is not null && binding.ExtensionTarget is not null)
                     throw new DeclarativeBootstrapException($"Bootstrap binding '{profile.Summary.Name}/{binding.Name}' selects a public contribution; change extensionTarget rather than supplying a local-name override.");
                 JsonElement? targetValue = null;
@@ -491,6 +492,8 @@ public sealed partial class DeclarativeBootstrapService(
                 if (selection is null)
                     throw new DeclarativeBootstrapException($"Bootstrap resource '{location}' references unresolved optional binding '{bindingName}'.");
                 var declaration = profile.Summary.Bindings.Single(binding => string.Equals(binding.Name, bindingName, StringComparison.Ordinal));
+                if (declaration.TargetKind == BootstrapBindingTargetKind.ConnectedService)
+                    return new JsonObject { ["resourceRef"] = JsonSerializer.SerializeToNode(selection.Target, JsonOptions) };
                 if (declaration.TargetKind is BootstrapBindingTargetKind.Parameter or BootstrapBindingTargetKind.Secret)
                 {
                     if (selection.Target.ScopeRef is not { } scopeRef || scopeRef == default)

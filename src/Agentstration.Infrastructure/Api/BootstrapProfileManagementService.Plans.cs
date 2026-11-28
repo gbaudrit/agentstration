@@ -242,6 +242,7 @@ public sealed partial class BootstrapProfileManagementService
         if (consumerIndex < 0) throw new DeclarativeBootstrapException("bootstrap_bindings_invalid");
         var consumer = plan[consumerIndex];
         var existing = consumer.ResolvedTarget?.WorkspaceId is not null
+            || request.TargetKind == BootstrapBindingTargetKind.ConnectedService && (consumer.ResolvedTarget is not null || consumer.Profile.Summary.Scope == BootstrapProfileScope.Instance)
             ? await GetBindingTargetsAsync(consumer.ResolvedTarget, request.TargetKind, [consumer.Application.Profile], actorPrincipalId, cancellationToken)
             : [];
         var options = new List<BootstrapBindingTargetOption>(existing);

@@ -129,6 +129,22 @@ public sealed class BootstrapResourcePreparation(
             }
             await InitializeAsync(root);
         }
+        if (resource.Kind == "ConnectedServiceOperationDiscovery" && Selector(root["connectedService"]) is { } discoveryService)
+        {
+            var address = Address(discoveryService, "ConnectedService");
+            if ((await services.GetExactAsync(address.ScopeRef, address.Namespace, address.Name, cancellationToken))?.Value is { } service)
+            {
+                var revision = new ConnectedServiceRevisionReference
+                {
+                    Service = new(service.Address, address.ScopeRef),
+                    ServiceUid = service.Uid,
+                    Generation = service.Generation
+                };
+                _ = await services.InspectAsync(revision, new(scope, new(resource.Metadata.Namespace, resource.Kind, resource.Metadata.Name)), cancellationToken);
+                fingerprints.Add(JsonSerializer.Serialize(revision, Json));
+                fingerprints.Add(JsonSerializer.Serialize(service.Definition.Type, Json));
+            }
+        }
         if (resource.Kind == "Storage" && Selector(root["connectedService"]) is { } serviceSelector)
         {
             var address = Address(serviceSelector, "ConnectedService");
@@ -164,6 +180,7 @@ public sealed class BootstrapResourcePreparation(
                 selectedExports = exports.Exports;
                 ResolveExports(selectedExports);
                 fingerprints.Add(root["connectedService"]!.ToJsonString());
+                fingerprints.Add(root["connectedServiceType"]!.ToJsonString());
             }
         }
         if (resource.Kind is "DataSource" or "KnowledgeSource")
