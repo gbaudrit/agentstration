@@ -1,11 +1,12 @@
 using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Schemas.Contracts;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
 
 namespace Agentstration.Infrastructure.Bootstrap;
 
 public sealed class StorageBootstrapResourceHandler(
-    StorageManagementService service) : IBootstrapResourceHandler
+    StorageManagementService service, ISchemaBindingResolver bindings) : IBootstrapResourceHandler
 {
     public string Kind => StorageResourceKinds.Storage;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
@@ -25,7 +26,7 @@ public sealed class StorageBootstrapResourceHandler(
             EnsureSameDependencies(existing.Value, value);
             return new(BootstrapResourceDisposition.Skip);
         }
-        await service.ValidateForCreateAsync(value, cancellationToken);
+        await service.ValidateForCreateAsync(value, cancellationToken, new BootstrapPlannedSchemaBindings(bindings, planning, operation));
         return WorkspaceBootstrapResource.Created(planning, Kind, value.Name, value.Namespace, resource);
     }
 
