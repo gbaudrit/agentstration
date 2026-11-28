@@ -106,14 +106,18 @@ for (const variant of [
     const pages = new ProductPages(page);
     const context = { ...product, pages, checkpoint: ignoreCheckpoints };
     await authenticateConsole(context, {});
-    await page.setViewportSize({ width: variant.width, height: variant.width === 390 ? 844 : 1000 });
-    await pages.consoleAdministration.restoreLanguage(product.consoleUrl, variant.locale);
-    await pages.distribution.open(product.consoleUrl, '/settings/bootstrap', 'bootstrapProfiles');
-    const screenshot = testInfo.outputPath('remote-bootstrap.png');
-    await pages.distribution.inspectRemoteBootstrapEntry(variant.locale, screenshot);
-    await testInfo.attach('Remote bootstrap', { path: screenshot, contentType: 'image/png' });
-    await pages.distribution.open(product.consoleUrl, '/settings/resource-scopes', 'resourceScopes');
-    await page.waitForLoadState('load');
+    try {
+      await page.setViewportSize({ width: variant.width, height: variant.width === 390 ? 844 : 1000 });
+      await pages.consoleAdministration.restoreLanguage(product.consoleUrl, variant.locale);
+      await pages.distribution.open(product.consoleUrl, '/settings/bootstrap', 'bootstrapProfiles');
+      const screenshot = testInfo.outputPath('remote-bootstrap.png');
+      await pages.distribution.inspectRemoteBootstrapEntry(variant.locale, screenshot);
+      await testInfo.attach('Remote bootstrap', { path: screenshot, contentType: 'image/png' });
+      await pages.distribution.open(product.consoleUrl, '/settings/resource-scopes', 'resourceScopes');
+      await page.waitForLoadState('load');
+    } finally {
+      await pages.consoleAdministration.restoreLanguage(product.consoleUrl, 'en-US');
+    }
   });
 }
 
