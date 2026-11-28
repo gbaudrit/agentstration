@@ -8,7 +8,9 @@ Deployment never builds or republishes an application image.
 
 The manual lifecycle has been qualified with SQLite and PostgreSQL, including
 protected HTTPS, preserve/restart and reset. Its [protected route](preview-access.md)
-returns an HTTPS URL only after fresh protection and readiness checks. The
+returns an HTTPS URL only after fresh protection and availability checks. Startup
+administration can be reachable before complete initialization; this does not
+make deployment successful. The
 remaining same-tenant non-member check is tracked in
 [#1285](https://github.com/gbaudrit/agentstration/issues/1285).
 Issue/PR commands and [scheduled reconciliation](preview-automation.md) implement
@@ -188,8 +190,10 @@ comments, another bot's comment or another command's card.
 
 The card shows the requested/checked/ready or failed state, linked server commit,
 database, selected extensions, known VM/region and workflow link. Full image
-versions/digests are collapsed. A successful readiness check adds the protected
-application URL and recorded expiry; the card describes scheduled full cleanup
+versions/digests are collapsed. A verified administrative or fully ready endpoint
+adds the protected application URL and recorded expiry. An incomplete deployment
+keeps its failed outcome and uses **Administration available — initialization
+incomplete**; ordinary execution remains fenced. The card describes scheduled full cleanup
 and offers `/preview destroy` for earlier removal. An active VM without
 confirmed protected access does not get an access link.
 
@@ -205,7 +209,8 @@ messages and private settings are never exported. Access remains verified before
 publishing a URL; the redundant provider-identification sentence is omitted.
 
 Result reporting downloads the existing public lifecycle-result artifact from
-the same workflow run and attempt, then checks its environment, frozen images,
+the same workflow run and attempt, including a failed deployment with verified
+administrative access, then checks its environment, frozen images,
 revision and protected URL before updating the card. It does not depend on the
 full JSON job output: Azure login masks subscription IDs, and GitHub can suppress
 an output containing those IDs even after a successful deployment. Private

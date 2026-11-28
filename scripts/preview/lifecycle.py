@@ -105,7 +105,8 @@ def observed(request, resources):
                             for item in containers) else "unhealthy"
 
 
-def execute(action, request, state_root, bootstrap=None, now=None, extension_configuration=None, reset_before_deploy=False):
+def execute(action, request, state_root, bootstrap=None, now=None, extension_configuration=None, reset_before_deploy=False,
+            after_start=None):
     preview.require(type(reset_before_deploy) is bool and (not reset_before_deploy or
                     action == 'deploy' and request['provider'] == 'azure-vm'),
                     'Reset-before-deploy requires an Azure deployment.')
@@ -195,6 +196,11 @@ def execute(action, request, state_root, bootstrap=None, now=None, extension_con
                     docker("stop", "--time", "20", item["Id"])
                     docker("rm", item["Id"])
             preview.compose(directory, "pull", capture=True)
+            if after_start is not None:
+                preview.compose(directory, "up", "--detach", capture=True)
+                started = inventory(project)
+                owned(started, metadata["ownerId"])
+                after_start(result(request, observed(request, started), started, daemon, metadata))
             preview.compose(directory, "up", "--detach", "--wait", "--wait-timeout", "180", capture=True)
             if request["testProfile"] == "readiness" or request.get("extensions") or request.get("deploymentProfiles"):
                 preview.verify(directory)
@@ -280,6 +286,8 @@ def main():
         preview.private_write(args.output, json.dumps(value, indent=2) + "\n")
     else:
         print(json.dumps(value))
+    if args.operation == 'deploy' and value['state'] != 'running':
+        raise RuntimeError('Deployment readiness was not confirmed; inspect the public result for administrative access and health.')
 
 
 if __name__ == "__main__":

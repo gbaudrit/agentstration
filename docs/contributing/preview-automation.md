@@ -79,6 +79,11 @@ Unchanged intent is not redeployed on every poll or independent image release.
 Active automatic previews receive a live status/protection check. Failed health,
 missing access or a publication that failed after guest startup is retried through
 ordinary data-preserving deploy. No recovery path silently resets application data.
+An unchanged preview with verified administrative access and incomplete application
+readiness keeps its diagnostic session instead of redeploying every poll. Its card
+retains the protected URL and error status, without a deployed label. An explicit
+deploy or changed intent can retry; application readiness recovering also allows
+the remaining preserving deployment checks to finish. Expiry and cleanup still apply.
 The opt-in declares running desired state; preserve-only maintenance belongs to
 manual previews without automatic opt-in. After opt-out cleanup, an explicit new
 manual deployment clears the old automatic association.

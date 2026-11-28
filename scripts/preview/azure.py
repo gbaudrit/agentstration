@@ -649,8 +649,12 @@ def execute(action, request, client_factory=Azure, now=None, route_factory=acces
                     client.write(record)
                     routes = route_factory(request, record, client.write, os.environ)
                     try:
+                        guest = {}
                         connector = routes.prepare() if routes else None
                         client.provision(record)
+                        if routes:
+                            client.closed_ingress()
+                            routes.stage()
                         guest = client.transfer(expect_existing=record['initialized'], **({'connector': connector} if connector else {}),
                                                 **({'extension_configuration': settings} if settings else {}))
                         preview.require(guest['state'] == 'running', 'Azure guest did not confirm healthy exact-digest containers.')
@@ -673,6 +677,18 @@ def execute(action, request, client_factory=Azure, now=None, route_factory=acces
                         value['metrics']['provisionAndDeploySeconds'] = round(time.monotonic() - started, 1)
                         return value
                     except Exception:
+                        if routes and administration_available(request, guest):
+                            try:
+                                client.closed_ingress()
+                                url = routes.publish(administration=True)
+                                state = guest.get('state', 'unhealthy')
+                                value = azure_result(request, 'drifted' if state == 'running' else state,
+                                                     client.resources(record), record, guest)
+                                value['url'] = url
+                                return value
+                            except Exception:
+                                routes.withdraw()
+                                raise
                         if routes:
                             routes.withdraw()
                         raise
@@ -708,10 +724,21 @@ def execute(action, request, client_factory=Azure, now=None, route_factory=acces
                     value['deploymentProfiles'] != [item['guid'] for item in request['deploymentProfiles']]
                     or value['bootstrapOutcome'] != 'ready'):
                     value['state'] = 'drifted'
-                if routes and record['access']['verified'] and value['state'] == 'running' and guest.get('accessReady'):
+                if routes and record['access']['verified'] and guest.get('accessReady') and (
+                        value['state'] == 'running' or administration_available(request, guest)):
                     client.closed_ingress()
-                    value['url'] = routes.verify()
+                    try:
+                        value['url'] = routes.verify(administration=value['state'] != 'running')
+                    except Exception:
+                        routes.withdraw()
+                        raise
                 return value
+
+
+def administration_available(request, guest):
+    observed = guest.get('observedImages', {}).get('server')
+    return (guest.get('administrationReady') is True and guest.get('accessReady') is True
+            and isinstance(observed, str) and observed.endswith('@' + request['deliveries']['server']['digest']))
 
 
 def azure_result(request, state, resources, record=None, guest=None):
@@ -724,6 +751,8 @@ def azure_result(request, state, resources, record=None, guest=None):
                  metrics={k: guest[k] for k in ('guestOperationSeconds', 'memoryAvailableKiB') if k in guest})
     value['deploymentProfiles'] = guest.get('deploymentProfiles', [])
     value['bootstrapOutcome'] = guest.get('bootstrapOutcome', 'not-confirmed')
+    value['administrationReady'] = guest.get('administrationReady') is True
+    value['applicationReady'] = guest.get('applicationReady') is True
     value['deletion'] = (record or {}).get('deletion')
     if record and 'access' in record:
         value['providerResourceIds']['cloudflare'] = {key: record['access'][key] for key in ('accountId', 'zoneId', 'tunnelId', 'dnsId')}
