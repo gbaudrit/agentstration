@@ -13,6 +13,36 @@ LABEL = 'io.agentstration.preview.access-owner'
 ROLES = ('connector', 'proxy')
 
 
+class NoSignalRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *arguments):
+        return None
+
+
+def application_signal(path, expected):
+    # Native, empty startup probe; no application credential or progress detail.
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoSignalRedirect())
+        with opener.open('http://127.0.0.1:5080' + path, timeout=3) as response:
+            return response.status == expected and response.url == 'http://127.0.0.1:5080' + path
+    except OSError:
+        return False
+
+
+def application_ready():
+    return application_signal('/health/ready', 200)
+
+
+def administration_ready():
+    return application_signal('/startup/ready', 204) or application_ready()
+
+
+def wait_for_administration(timeout=180):
+    deadline = time.monotonic() + timeout
+    while not administration_ready():
+        preview.require(time.monotonic() < deadline, 'Application administration did not become available.')
+        time.sleep(2)
+
+
 def proxy_configuration(hostname):
     preview.require(re.fullmatch(r'dev-[a-z][a-z0-9-]{0,39}(\.[a-z0-9-]+){2,10}', hostname), 'Invalid proxy hostname.')
     return '''{

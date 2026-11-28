@@ -141,7 +141,7 @@ def removal_reason(record, github, now):
     return None
 
 
-def eligible_change(record, approval, selected, extension_options=None):
+def eligible_change(record, approval, selected, extension_options=None, preserve_administration=False):
     if record is None:
         return True
     previous = record.get('automation')
@@ -151,7 +151,8 @@ def eligible_change(record, approval, selected, extension_options=None):
             return changed_intent  # TTL/manual removal stays removed until a new head or explicit re-opt-in.
         deleted = (record.get('deletion') or {}).get('completedAt')
         return bool(deleted and datetime.fromisoformat(approval['optInAt']) > datetime.fromisoformat(deleted))
-    return (changed_intent or not record['initialized'] or record.get('access') and not record['access']['verified']
+    return (changed_intent or not record['initialized'] and not preserve_administration
+            or record.get('access') and not record['access']['verified']
             or list(record['request'].get('extensions', {})) != selected
             or extension_deployments.intent(record['request'].get('extensionDeployments', {}))
             != extension_deployments.intent(extension_deployments.freeze(selected, extension_options)))
@@ -287,7 +288,10 @@ def reconcile(github, records, resources, variables, apply=False, execute=azure.
             previous = current.get(environment)
             if previous and (removal_reason(previous, github, now) or previous.get('deletion', {}).get('completedAt', True) is None):
                 continue
-            if not eligible_change(previous, approval, selected, recipe_options):
+            observed = observed_states.get(environment) or {}
+            preserve_administration = (observed.get('administrationReady') is True
+                and observed.get('applicationReady') is False and bool(observed.get('url')))
+            if not eligible_change(previous, approval, selected, recipe_options, preserve_administration):
                 if not apply or previous['destroyed']:
                     continue
                 try:
@@ -298,6 +302,10 @@ def reconcile(github, records, resources, variables, apply=False, execute=azure.
                     diagnostics = {'preview:status:pending', 'preview:status:error'}
                     if not diagnostics.intersection(item.get('name') for item in pull.get('labels', [])):
                         report(environment, feedback.completed(observed, 'status', github.repository, run_url, previous['request']))
+                    continue
+                if observed.get('administrationReady') is True and observed.get('applicationReady') is False and observed.get('url'):
+                    # Preserve the diagnostic session; a changed intent or explicit deploy can retry.
+                    report(environment, feedback.completed(observed, 'status', github.repository, run_url, previous['request']))
                     continue
                 # Restore an owned opted-in preview through ordinary deploy, never through implicit reset.
             stage = 'selection'
@@ -341,7 +349,10 @@ def reconcile(github, records, resources, variables, apply=False, execute=azure.
                 value = execute('deploy', request, automation_context=approval, guard=guard,
                                 reset_before_deploy=reset,
                                 extension_configuration=variables.get('PREVIEW_EXTENSION_CONFIGURATION') or '{}')
-                sync(environment, value, operation='deploy', outcome='success')
+                ready = value['state'] == 'running'
+                if not ready:
+                    failures.append({'environmentId': environment, 'code': 'deployment-unready', 'stage': stage})
+                sync(environment, value, operation='deploy', outcome='success' if ready else 'error')
                 report(environment, feedback.completed(value, 'deploy', github.repository, run_url, request, reset))
         except manual.SelectionError as error:
             target = pending if error.public['code'] in ('image-unavailable', 'ci-pending') else failures

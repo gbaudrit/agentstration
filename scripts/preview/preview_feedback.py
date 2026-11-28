@@ -111,6 +111,8 @@ def completed(result, operation, repository, run_url, request=None, reset_before
               'provisioning': 'Preview starting', 'drifted': 'Preview configuration needs attention', 'cleanup-pending': 'Preview cleanup incomplete'}
     if state == 'running' and not result.get('url'):
         titles[state] = 'Environment running — access not confirmed'
+    if state != 'running' and result.get('administrationReady') is True and result.get('url'):
+        titles[state] = 'Administration available — initialization incomplete'
     lines = ['**' + titles[state] + '**', 'Environment: `' + result['environmentId'] + '`.']
     requested = [item['guid'] for item in (request or {}).get('deploymentProfiles', [])]
     applied = result.get('deploymentProfiles', [])
@@ -120,6 +122,8 @@ def completed(result, operation, repository, run_url, request=None, reset_before
                      + '; Bootstrap: **' + result.get('bootstrapOutcome', 'not-confirmed') + '**.')
     if result.get('url'):
         lines += ['[**Open Agentstration**](' + result['url'] + ')']
+        if state != 'running':
+            lines.append('Administrative access is available. Deployment readiness is not confirmed; ordinary execution remains fenced.')
     if state == 'destroyed':
         lines.append('This preview’s VM, disks/IP and application data have been removed. Shared services are retained.')
         deletion = result.get('deletion') or {}

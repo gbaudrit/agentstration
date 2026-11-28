@@ -583,6 +583,32 @@ class PullRequestTests(unittest.TestCase):
                 self.assertEqual([], github.mutations())
                 self.assertNotIn('PRIVATE PROVIDER RESPONSE', output)
 
+    def test_failed_deployment_artifact_keeps_verified_administration_without_a_deployed_label(self):
+        import azure
+        github = self.github()
+        self.assertTrue(github.admit())
+        request = {**azure_request(), 'environmentId': 'pr-17'}
+        result = azure.azure_result(request, 'unhealthy', [], guest={
+            'administrationReady': True, 'applicationReady': False})
+        result['url'] = 'https://dev-pr-17.agentstration.cloud'
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'preview-result.json'
+            path.write_text(json.dumps(result))
+            variables = {'TRACKING_ISSUE': '17', 'OPERATION': 'deploy',
+                'SELECTION_JSON': json.dumps(github.selection()), 'REQUEST_JSON': json.dumps(request),
+                'EXECUTION_RESULT': 'failure', 'RESULT_FILE': str(path)}
+            status, output = self.run_mode('report', variables, github)
+            self.assertEqual(0, status, output)
+            self.assertIn('Administration available', github.card['body'])
+            self.assertIn(result['url'], github.card['body'])
+            self.assertNotIn({'name': 'preview:status:deployed'}, github.labels)
+            self.assertIn({'name': 'preview:status:error'}, github.labels)
+            github.calls = []
+            result['sourceSha'] = 'f' * 40
+            path.write_text(json.dumps(result))
+            self.assertEqual(1, self.run_mode('report', variables, github)[0])
+            self.assertEqual([], github.mutations())
+
     def test_card_ownership_context_and_entire_frozen_selection_are_verified(self):
         for change in ('user', 'other-bot', 'other-issue', 'marker', 'source', 'feedback-id', 'extension'):
             github = self.github()

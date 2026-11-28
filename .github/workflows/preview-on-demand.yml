@@ -245,7 +245,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Read the current attempt's public lifecycle result
-        if: needs.execute.result == 'success'
+        id: public-result
+        if: needs.execute.result == 'success' || needs.execute.result == 'failure'
+        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           name: preview-result-${{ fromJSON(needs.boundary.outputs.selection || inputs.selection).environment_id }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -261,5 +263,5 @@ jobs:
           SELECTION_FAILURE: ${{ needs.select.outputs.failure }}
           EXECUTION_RESULT: ${{ needs.recorded.outputs.result != '' && 'success' || needs.execute.result }}
           RESULT_JSON: ${{ needs.recorded.outputs.result }}
-          RESULT_FILE: ${{ needs.execute.result == 'success' && format('{0}/preview-feedback/preview-result.json', runner.temp) || '' }}
+          RESULT_FILE: ${{ steps.public-result.outcome == 'success' && format('{0}/preview-feedback/preview-result.json', runner.temp) || '' }}
         run: python3 scripts/preview/issue_commands.py report

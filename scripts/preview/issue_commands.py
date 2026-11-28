@@ -412,6 +412,15 @@ def main():
             environment = options['environment_id']
             preview.require(environment == ('pr-' if options.get('tracking_kind') == 'pull_request' else 'issue-') + issue, 'Invalid feedback environment.')
             request, result, status_outcome = None, None, None
+            failed_result = None
+            if args.mode == 'report' and os.environ.get('EXECUTION_RESULT') != 'success' and os.environ.get('RESULT_FILE'):
+                try:
+                    candidate = report_result()
+                    if (candidate.get('state') in ('unhealthy', 'drifted', 'provisioning')
+                            and candidate.get('administrationReady') is True and candidate.get('url')):
+                        failed_result = candidate
+                except (ValueError, OSError, TypeError, KeyError):
+                    pass  # A missing or unusable optional artifact cannot publish an administrative URL.
             if args.mode == 'plan':
                 preview.require(tracking(options, repository, api) == issue and options['operation'] == operation,
                                 'Invalid command authorization before execution.')
@@ -426,19 +435,23 @@ def main():
                 message = plan_message(request, operation, run_url, repository, options.get('reset_before_deploy', False))
                 if operation in ('deploy', 'destroy'):
                     status_outcome = 'pending'
-            elif os.environ['EXECUTION_RESULT'] == 'success':
-                result = report_result()
+            elif os.environ['EXECUTION_RESULT'] == 'success' or failed_result:
+                result = failed_result or report_result()
                 preview.require(result['environmentId'] == environment, 'Result targets another environment.')
                 state = result['state']
                 preview.require(state in ('running', 'destroyed', 'stopped', 'absent', 'unhealthy', 'provisioning', 'drifted', 'cleanup-pending'), 'Invalid preview result state.')
                 url = result.get('url')
                 preview.require(url is None or isinstance(url, str) and re.fullmatch(r'https://dev-' + re.escape(environment) + r'\.[a-z0-9.-]+', url), 'Invalid protected preview URL.')
-                preview.require(not url or state == 'running', 'An inactive preview cannot publish a URL.')
+                preview.require(not url or state == 'running' or result.get('administrationReady') is True
+                                and state in ('unhealthy', 'drifted', 'provisioning'), 'An inactive preview cannot publish a URL.')
                 if operation == 'destroy':
                     preview.require(state in ('destroyed', 'absent') and not url
                                     and not result.get('providerResourceIds', {}).get('resources'), 'Reset has not confirmed removal of owned resources.')
                 elif operation == 'deploy':
-                    preview.require(state == 'running' and url, 'Deployment has no verified protected URL.')
+                    if os.environ['EXECUTION_RESULT'] == 'success':
+                        preview.require(state == 'running' and url, 'Deployment has no verified protected URL.')
+                    else:
+                        preview.require(state in ('unhealthy', 'drifted', 'provisioning'), 'Failed deployment has an unexpected availability state.')
                 if os.environ.get('REQUEST_JSON'):
                     request = contract.loads(os.environ['REQUEST_JSON'])
                     preview.require(request['environmentId'] == environment, 'Result request targets another environment.')
@@ -446,7 +459,7 @@ def main():
                     preview.require(result.get('sourceSha') == request['sourceSha'] and result.get('database') == request['database']
                                     and result.get('images') == contract.images(request), 'Result differs from the frozen request.')
                 message = feedback.completed(result, operation, repository, run_url, request, options.get('reset_before_deploy', False))
-                status_outcome = 'success'
+                status_outcome = 'error' if operation == 'deploy' and os.environ['EXECUTION_RESULT'] != 'success' else 'success'
             else:
                 failure = contract.parse(os.environ.get('SELECTION_FAILURE') or '{}')
                 message = feedback.failed(operation, repository, run_url, failure_stage(), options, failure)
