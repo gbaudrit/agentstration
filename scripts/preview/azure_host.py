@@ -79,10 +79,27 @@ def run(action, request, registry_image=None, root=GUEST_ROOT, access_config=Non
                                 '--dest-tls-verify=false', 'oci-archive:' + str(root / 'incoming' / (name + '.oci.tar')),
                                 'docker://' + reference.split('@')[0] + ':delivery'], check=True, capture_output=True, timeout=600)
             preview.private_write(saved, json.dumps(request) + '\n')
-            result = lifecycle.execute(action, selected, root / 'state', extension_configuration=settings)
-            if access_config:
+            opened = False
+            def open_administration(started):
+                nonlocal opened
+                preview.require(started.get('observedImages', {}).get('server') == contract.images(selected)['server']['reference'],
+                                'Administration belongs to another server image.')
+                access_host.wait_for_administration()
                 preview.private_write(route_file, json.dumps(route) + '\n')
                 access_host.start(root, access_config)
+                opened = True
+            try:
+                result = lifecycle.execute(action, selected, root / 'state', extension_configuration=settings,
+                    **({'after_start': open_administration} if access_config else {}))
+            except (ValueError, RuntimeError, subprocess.SubprocessError, OSError):
+                if not opened:
+                    raise
+                result = lifecycle.execute('status', selected, root / 'state')
+                if (result.get('observedImages', {}).get('server') != contract.images(selected)['server']['reference']
+                        or not access_host.administration_ready() or not access_host.ready(route['ownerId'])):
+                    access_host.stop(root, route['ownerId'])
+                    raise
+                # Observing an unready application succeeded; the provider still fails deployment.
         finally:
             # Never remove a container selected only by a name after a failed create.
             resources = json.loads(lifecycle.docker('inspect', REGISTRY_NAME))
@@ -97,12 +114,16 @@ def run(action, request, registry_image=None, root=GUEST_ROOT, access_config=Non
         verification = preview.verify(root / 'state' / request['environmentId'])
         verified = verification.get('extensionsVerified', [])
     # Keep the Run Command response below its 4 KiB limit and exclude host secrets/configuration.
+    same_server = result.get('observedImages', {}).get('server') == contract.images(selected)['server']['reference']
+    application_ready = action != 'destroy' and same_server and access_host.application_ready()
+    administration_ready = action != 'destroy' and same_server and (application_ready or access_host.administration_ready())
     return {'state': result['state'],
             **({'health': result['health']} if action == 'deploy' else {}),
             'observedImages': {key: value for key, value in result['observedImages'].items() if not key.startswith('extension-')},
             'extensionsVerified': verified, 'expiresAt': result['expiresAt'],
             'deploymentProfiles': result.get('deploymentProfiles', []),
             'bootstrapOutcome': result.get('bootstrapOutcome', 'not-confirmed'),
+            'administrationReady': administration_ready, 'applicationReady': application_ready,
             'accessReady': bool(route and action != 'destroy' and access_host.ready(route['ownerId'])),
             'guestOperationSeconds': round(time.monotonic() - started, 1),
             'memoryAvailableKiB': int(next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines()

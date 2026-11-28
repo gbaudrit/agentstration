@@ -299,6 +299,10 @@ def reconcile(github, records, resources, variables, apply=False, execute=azure.
                     if not diagnostics.intersection(item.get('name') for item in pull.get('labels', [])):
                         report(environment, feedback.completed(observed, 'status', github.repository, run_url, previous['request']))
                     continue
+                if observed.get('administrationReady') is True and observed.get('applicationReady') is False and observed.get('url'):
+                    # Preserve the diagnostic session; a changed intent or explicit deploy can retry.
+                    report(environment, feedback.completed(observed, 'status', github.repository, run_url, previous['request']))
+                    continue
                 # Restore an owned opted-in preview through ordinary deploy, never through implicit reset.
             stage = 'selection'
             sync(environment, operation='deploy', outcome='pending')
@@ -341,7 +345,10 @@ def reconcile(github, records, resources, variables, apply=False, execute=azure.
                 value = execute('deploy', request, automation_context=approval, guard=guard,
                                 reset_before_deploy=reset,
                                 extension_configuration=variables.get('PREVIEW_EXTENSION_CONFIGURATION') or '{}')
-                sync(environment, value, operation='deploy', outcome='success')
+                ready = value['state'] == 'running'
+                if not ready:
+                    failures.append({'environmentId': environment, 'code': 'deployment-unready', 'stage': stage})
+                sync(environment, value, operation='deploy', outcome='success' if ready else 'error')
                 report(environment, feedback.completed(value, 'deploy', github.repository, run_url, request, reset))
         except manual.SelectionError as error:
             target = pending if error.public['code'] in ('image-unavailable', 'ci-pending') else failures

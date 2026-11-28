@@ -88,6 +88,26 @@ class Registry:
 
 
 class ReconciliationTests(unittest.TestCase):
+    def test_unready_administration_keeps_the_diagnostic_session_without_claiming_success(self):
+        original = self.registry.execute
+        def execute(action, request, **kwargs):
+            value = original(action, request, **kwargs)
+            if action in ('deploy', 'status'):
+                value.update(state='unhealthy', administrationReady=True, applicationReady=False,
+                    url='https://dev-pr-1.agentstration.cloud')
+            return value
+        self.registry.execute = execute
+        first = self.execute()
+        self.assertEqual('deployment-unready', first['failures'][0]['code'])
+        self.assertIn({'name': 'preview:status:error'}, self.api.pull['labels'])
+        self.assertNotIn({'name': 'preview:status:deployed'}, self.api.pull['labels'])
+        self.assertIn('Administration available', self.api.comments[0]['body'])
+        self.registry.calls.clear()
+        second = self.execute()
+        self.assertEqual([], second['actions'])
+        self.assertFalse(any(action in ('deploy', 'destroy') for action, *_ in self.registry.calls))
+        self.assertIn('https://dev-pr-1.agentstration.cloud', self.api.comments[0]['body'])
+
     def test_new_pr_revision_can_reuse_older_server_and_worker_without_inventing_image_sources(self):
         self.metadata.ci_components = []
         self.api.pull['head']['sha'] = 'b' * 40
