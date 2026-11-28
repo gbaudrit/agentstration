@@ -245,6 +245,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      pull-requests: read
       id-token: write
     uses: ./.github/workflows/preview-environment.yml
     with:
