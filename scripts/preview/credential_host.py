@@ -11,6 +11,9 @@ import urllib.request
 import uuid
 
 ROOT = Path('/srv/agentstration-preview')
+INFRA_UID = 10001
+INFRA_USER = str(INFRA_UID) + ':' + str(INFRA_UID)
+ACCESS_LABEL = 'io.agentstration.preview.access-owner'
 GUARD = '''#!/bin/sh
 set -eu
 iptables -w -N DOCKER-USER 2>/dev/null || true
@@ -22,7 +25,11 @@ first=$(iptables -w -S FORWARD | sed -n '/^-A /{p;q;}')
 if [ "$first" != "-A FORWARD -j DOCKER-USER" ]; then
   iptables -w -I FORWARD 1 -j DOCKER-USER
 fi
-'''
+first=$(iptables -w -S OUTPUT | sed -n '/^-A /{p;q;}')
+if [ "$first" != "-A OUTPUT -d 169.254.169.254/32 -m owner --uid-owner INFRA_UID -j DROP" ]; then
+  iptables -w -I OUTPUT 1 -d 169.254.169.254/32 -m owner --uid-owner INFRA_UID -j DROP
+fi
+'''.replace('INFRA_UID', str(INFRA_UID))
 
 
 def require(value):
@@ -37,7 +44,7 @@ def private_write(path, value):
     path.chmod(0o600)
 
 
-def install_guard():
+def install_guard(owner, images):
     """Install before granting the VM any data-plane role, including on existing guests."""
     path = Path('/usr/local/sbin/agentstration-preview-imds-guard')
     private_write(path, GUARD)
@@ -47,10 +54,37 @@ def install_guard():
     private_write(override, '[Service]\nExecStartPre=' + str(path) + '\n')
     subprocess.run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
     subprocess.run([str(path)], check=True, capture_output=True, timeout=30)
-    verify_guard()
+    # Old access containers run as root on the host network. Retire only those
+    # owned reserved roles before granting the VM any Key Vault permission.
+    retire_legacy_access(owner)
+    verify_guard(owner=owner, images=images)
 
 
-def verify_guard():
+def retire_legacy_access(owner):
+    legacy = []
+    for item in containers():
+        name = item.get('Name', '').removeprefix('/')
+        if name in ('agentstration-preview-access-proxy', 'agentstration-preview-access-connector'):
+            require(item['Config'].get('Labels', {}).get(ACCESS_LABEL) == owner)
+            if item['Config'].get('User') != INFRA_USER:
+                legacy.append(item['Id'])
+    for identifier in legacy:
+        subprocess.run(['docker', 'rm', '--force', identifier], check=True, capture_output=True, timeout=30)
+
+
+def containers():
+    result = subprocess.run(['docker', 'ps', '--all', '--quiet'], check=True,
+                            capture_output=True, text=True, timeout=30)
+    identifiers = result.stdout.split()
+    require(len(identifiers) <= 100)
+    if not identifiers:
+        return []
+    inspected = subprocess.run(['docker', 'inspect', *identifiers], check=True,
+                               capture_output=True, text=True, timeout=30)
+    return json.loads(inspected.stdout)
+
+
+def verify_guard(root=ROOT, owner=None, images=None):
     result = subprocess.run(['iptables', '-w', '-S', 'DOCKER-USER'], check=True,
                             capture_output=True, text=True, timeout=30)
     require(next((line for line in result.stdout.splitlines() if line.startswith('-A ')), '')
@@ -59,19 +93,26 @@ def verify_guard():
                              capture_output=True, text=True, timeout=30)
     require(next((line for line in forward.stdout.splitlines() if line.startswith('-A ')), '')
             == '-A FORWARD -j DOCKER-USER')
-    # A host-network or privileged container could bypass a forwarding rule.
-    result = subprocess.run(['docker', 'ps', '--all', '--quiet'], check=True,
+    output = subprocess.run(['iptables', '-w', '-S', 'OUTPUT'], check=True,
                             capture_output=True, text=True, timeout=30)
-    identifiers = result.stdout.split()
-    require(len(identifiers) <= 100)
-    if identifiers:
-        inspected = subprocess.run(['docker', 'inspect', *identifiers], check=True,
-                                   capture_output=True, text=True, timeout=30)
-        for item in json.loads(inspected.stdout):
-            host = item['HostConfig']
-            require(host.get('NetworkMode') != 'host' and not host.get('Privileged')
-                    and host.get('PidMode') != 'host'
-                    and not host.get('CapAdd'))
+    require(next((line for line in output.stdout.splitlines() if line.startswith('-A ')), '')
+            == '-A OUTPUT -d 169.254.169.254/32 -m owner --uid-owner ' + str(INFRA_UID) + ' -j DROP')
+    manifest = root / 'tooling/deploy/preview/access.json'
+    images = images if images is not None else (json.loads(manifest.read_text()) if manifest.is_file() else {})
+    for item in containers():
+        host, config = item['HostConfig'], item['Config']
+        caps = {value.upper().removeprefix('CAP_') for value in (host.get('CapAdd') or [])}
+        # Existing AEP containers need DAC_OVERRIDE to read their mounted key;
+        # it grants no network/namespace/kernel administration capability.
+        require(not host.get('Privileged') and host.get('PidMode') != 'host' and caps <= {'DAC_OVERRIDE'})
+        if host.get('NetworkMode') == 'host':
+            role = item.get('Name', '').removeprefix('/agentstration-preview-access-')
+            require(role in ('connector', 'proxy') and owner is not None
+                    and config.get('Labels', {}).get(ACCESS_LABEL) == owner
+                    and config.get('Image') == images.get(role + 'Image')
+                    and config.get('User') == INFRA_USER and host.get('ReadonlyRootfs') is True
+                    and set(host.get('CapDrop') or []) == {'ALL'} and not caps
+                    and any(value in ('no-new-privileges', 'no-new-privileges:true') for value in host.get('SecurityOpt', [])))
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -113,7 +154,7 @@ def password(directory):
 
 def publish(context, environment_id, root=ROOT):
     validate_context(context, environment_id)
-    verify_guard()
+    verify_guard(root=root, owner=context['ownerId'])
     directory = root / 'state' / environment_id
     value = password(directory)
     token_url = ('http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01'
@@ -143,7 +184,7 @@ def publish(context, environment_id, root=ROOT):
 
 def published(context, environment_id, root=ROOT):
     validate_context(context, environment_id)
-    verify_guard()
+    verify_guard(root=root, owner=context['ownerId'])
     receipt = root / 'credential-publication.json'
     if not receipt.is_file() or receipt.is_symlink():
         return False

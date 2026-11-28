@@ -37,7 +37,7 @@ def failed_guest(value, owner='00000000-0000-4000-8000-000000000020', credential
         if args == ('rm', '--force', 'registry'):
             return 'registry'
         return host.docker(*args)
-    def open_connector(*_args):
+    def open_connector(*_args, **_kwargs):
         events.append('administration-connected')
         host.fail_up = True
         next(item for item in host.resources['containers']

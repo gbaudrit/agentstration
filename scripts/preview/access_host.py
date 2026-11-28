@@ -1,5 +1,6 @@
 """Root-only guest connector and credential-stripping loopback proxy, outside the application."""
 import json
+import os
 from pathlib import Path
 import re
 import time
@@ -8,6 +9,7 @@ import uuid
 
 import lifecycle
 import preview
+import credential_host
 
 LABEL = 'io.agentstration.preview.access-owner'
 ROLES = ('connector', 'proxy')
@@ -88,7 +90,8 @@ def stop(root, owner):
         (Path(root) / name).unlink(missing_ok=True)
 
 
-def start(root, config):
+def start(root, config, credential_isolation=False):
+    preview.require(type(credential_isolation) is bool, 'Invalid host credential isolation mode.')
     preview.require(isinstance(config, dict) and set(config) == {'ownerId', 'hostname', 'token'}, 'Invalid protected connector input.')
     uuid.UUID(config['ownerId'])
     preview.require(isinstance(config['token'], str) and 16 <= len(config['token']) <= 4096
@@ -104,12 +107,16 @@ def start(root, config):
     preview.require(set(images) == {'connectorImage', 'proxyImage'}, 'Missing pinned access image.')
     preview.private_write(root / 'tunnel-token', config['token'])
     preview.private_write(root / 'Caddyfile', content)
-    common = ['--detach', '--restart', 'unless-stopped', '--network', 'host', '--user', '0:0',
+    if credential_isolation:
+        for name in ('tunnel-token', 'Caddyfile'):
+            os.chown(root / name, credential_host.INFRA_UID, credential_host.INFRA_UID)
+    common = ['--detach', '--restart', 'unless-stopped', '--network', 'host', '--user', credential_host.INFRA_USER if credential_isolation else '0:0',
               '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--log-driver', 'none',
               '--label', LABEL + '=' + config['ownerId']]
     try:
+        tmpfs_owner = ',uid=10001,gid=10001,mode=0700' if credential_isolation else ''
         lifecycle.docker('run', *common, '--name', 'agentstration-preview-access-proxy',
-                         '--tmpfs', '/data:rw,nosuid,nodev,noexec,size=1m', '--tmpfs', '/config:rw,nosuid,nodev,noexec,size=1m',
+                         '--tmpfs', '/data:rw,nosuid,nodev,noexec,size=1m' + tmpfs_owner, '--tmpfs', '/config:rw,nosuid,nodev,noexec,size=1m' + tmpfs_owner,
                          '--mount', 'type=bind,src=' + str(root / 'Caddyfile') + ',dst=/etc/caddy/Caddyfile,readonly',
                          images['proxyImage'], 'caddy', 'run', '--config', '/etc/caddy/Caddyfile', '--adapter', 'caddyfile')
         lifecycle.docker('run', *common, '--name', 'agentstration-preview-access-connector',
@@ -117,7 +124,7 @@ def start(root, config):
                          images['connectorImage'], 'tunnel', '--no-autoupdate', '--metrics', '127.0.0.1:20241',
                          'run', '--token-file', '/run/secrets/tunnel-token')
         deadline = time.monotonic() + 120
-        while not ready(config['ownerId']):
+        while not ready(config['ownerId'], credential_isolation=credential_isolation):
             preview.require(time.monotonic() < deadline, 'The protected connector did not become ready.')
             time.sleep(3)
     except Exception:
@@ -125,11 +132,17 @@ def start(root, config):
         raise
 
 
-def ready(owner):
+def ready(owner, credential_isolation=False):
     current = containers(owner)
     if set(current) != set(ROLES) or any(not item['State']['Running'] for item in current.values()):
         return False
     images = preview.read_json(preview.ROOT / 'deploy/preview/access.json')
+    if credential_isolation and any(item['Config'].get('User') != credential_host.INFRA_USER
+            or item['HostConfig'].get('Privileged') or item['HostConfig'].get('CapAdd')
+            or set(item['HostConfig'].get('CapDrop') or []) != {'ALL'}
+            or not any(value in ('no-new-privileges', 'no-new-privileges:true') for value in item['HostConfig'].get('SecurityOpt', []))
+            for item in current.values()):
+        return False
     if any(item['Config']['Image'] != images[role + 'Image']
            or item['HostConfig'].get('NetworkMode') != 'host'
            or not item['HostConfig'].get('ReadonlyRootfs')

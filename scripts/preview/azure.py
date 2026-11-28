@@ -162,13 +162,17 @@ def resource_ids(request):
         ('virtualNetwork', 'Microsoft.Network/virtualNetworks', '-vnet'), ('networkSecurityGroup', 'Microsoft.Network/networkSecurityGroups', '-nsg'))}
 
 
-def verify_vm(request, instance, record=None):
-    target = request['target']
+def verify_identity(instance, record=None):
     identity = instance.get('identity') or {}
     principal = (record or {}).get('credential', {}).get('principalId')
     preview.require(identity.get('type') == 'SystemAssigned' and identity.get('principalId') == principal if principal
                     else identity.get('type') in (None, 'None'),
                     'Preview VM identity differs from its host-only credential ownership.')
+
+
+def verify_vm(request, instance, record=None):
+    target = request['target']
+    verify_identity(instance, record)
     preview.require(instance['location'] == target['region'] and instance['hardwareProfile']['vmSize'] == target['vmSize']
                     and instance['storageProfile']['imageReference']['version'] == target['imageVersion'],
                     'Observed Azure VM location, size or OS version differs from the request.')
@@ -366,7 +370,9 @@ class Azure:
         key = self.directory / 'unused-ssh-key'
         existing = any(r['id'].lower() == resource_ids(self.request)['virtualMachine'].lower() for r in self.resources(record))
         if existing:
-            public_key = self.az('vm', 'show', '--ids', resource_ids(self.request)['virtualMachine'])['osProfile']['linuxConfiguration']['ssh']['publicKeys'][0]['keyData']
+            previous = self.az('vm', 'show', '--ids', resource_ids(self.request)['virtualMachine'])
+            verify_identity(previous, record)
+            public_key = previous['osProfile']['linuxConfiguration']['ssh']['publicKeys'][0]['keyData']
         else:
             command(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)])
             public_key = key.with_suffix('.pub').read_text().strip()

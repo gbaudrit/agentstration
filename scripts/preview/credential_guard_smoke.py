@@ -8,7 +8,7 @@ from credential_host import GUARD
 
 IMAGE = 'docker.io/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f'
 PACKET_TEST = r'''
-import json, socket, struct, subprocess, time
+import json, os, socket, struct, subprocess, time
 def run(*args):
     return subprocess.check_output(args, text=True)
 run('ip', 'link', 'add', 'pv-host', 'type', 'veth', 'peer', 'name', 'pv-client')
@@ -31,6 +31,7 @@ packet = mac('pv-host') + mac('pv-client') + b'\x08\x00' + header + struct.pack(
 for phase in ('initial', 'repaired'):
     if phase == 'repaired':
         run('iptables', '-F', 'DOCKER-USER')
+        run('iptables', '-F', 'OUTPUT')
         run('iptables', '-I', 'FORWARD', '1', '-j', 'ACCEPT')
         run('/tmp/imds-guard')
     run('iptables', '-Z', 'DOCKER-USER')
@@ -42,7 +43,31 @@ for phase in ('initial', 'repaired'):
     dropped = [int(row.split()[0]) for row in rows if 'DROP' in row and '169.254.169.254' in row]
     if not dropped or dropped[0] < 1:
         raise SystemExit('The real forwarded metadata packet was not dropped.')
-    print('GUARD_SMOKE=' + json.dumps({'phase': phase, 'metadataPacketsDropped': dropped[0]}))
+    run('iptables', '-Z', 'OUTPUT')
+    child = os.fork()
+    if child == 0:
+        os.setgid(10001)
+        os.setuid(10001)
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+                client.sendto(b'public-infrastructure-probe', ('169.254.169.254', 80))
+        except OSError:
+            pass
+        os._exit(0)
+    os.waitpid(child, 0)
+    time.sleep(0.1)
+    rows = run('iptables', '-n', '-v', '-x', '-L', 'OUTPUT').splitlines()
+    blocked_infra = [int(row.split()[0]) for row in rows if 'DROP' in row and '169.254.169.254' in row]
+    if not blocked_infra or blocked_infra[0] < 1:
+        raise SystemExit('The host-network infrastructure UID could reach metadata.')
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as publisher:
+        publisher.sendto(b'public-host-probe', ('169.254.169.254', 80))
+    rows = run('iptables', '-n', '-v', '-x', '-L', 'OUTPUT').splitlines()
+    after_root = [int(row.split()[0]) for row in rows if 'DROP' in row and '169.254.169.254' in row]
+    if after_root != blocked_infra:
+        raise SystemExit('The guard also blocked the host publisher.')
+    print('GUARD_SMOKE=' + json.dumps({'phase': phase, 'metadataPacketsDropped': dropped[0],
+          'hostInfrastructurePacketsDropped': blocked_infra[0], 'hostPublisherNotBlocked': True}))
 '''
 
 

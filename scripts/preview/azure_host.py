@@ -36,7 +36,7 @@ def run(action, request, registry_image=None, root=GUEST_ROOT, access_config=Non
     if credential_context:
         credential_host.validate_context(credential_context, request['environmentId'])
         if action != 'destroy':
-            credential_host.verify_guard()
+            credential_host.verify_guard(root=root, owner=credential_context['ownerId'])
         if action == 'deploy':
             preview.private_write(root / 'credential-context.json', json.dumps(credential_context))
     preview.require(request['provider'] == 'azure-vm', 'The guest accepts Azure requests only.')
@@ -55,6 +55,7 @@ def run(action, request, registry_image=None, root=GUEST_ROOT, access_config=Non
         preview.require(action == 'deploy', 'Guest tooling is not initialized; inspect provisioning before retrying.')
     selected = local_request(request)
     started = time.monotonic()
+    isolation = {'credential_isolation': True} if credential_context else {}
     route_file = root / 'access.json'
     route = preview.read_json(route_file) if route_file.exists() else None
     if route:
@@ -96,7 +97,7 @@ def run(action, request, registry_image=None, root=GUEST_ROOT, access_config=Non
                 if access_config:
                     access_host.wait_for_administration()
                     preview.private_write(route_file, json.dumps(route) + '\n')
-                    access_host.start(root, access_config)
+                    access_host.start(root, access_config, **isolation)
                     opened = True
                 if credential_context:
                     credential_host.publish(credential_context, request['environmentId'], root)
@@ -108,7 +109,7 @@ def run(action, request, registry_image=None, root=GUEST_ROOT, access_config=Non
                     raise
                 result = lifecycle.execute('status', selected, root / 'state')
                 if (result.get('observedImages', {}).get('server') != contract.images(selected)['server']['reference']
-                        or not access_host.administration_ready() or not access_host.ready(route['ownerId'])):
+                        or not access_host.administration_ready() or not access_host.ready(route['ownerId'], **isolation)):
                     access_host.stop(root, route['ownerId'])
                     raise
                 # Observing an unready application succeeded; the provider still fails deployment.
@@ -138,7 +139,7 @@ def run(action, request, registry_image=None, root=GUEST_ROOT, access_config=Non
             'administrationReady': administration_ready, 'applicationReady': application_ready,
             'credentialPublished': bool(credential_context and action != 'destroy'
                 and credential_host.published(credential_context, request['environmentId'], root)),
-            'accessReady': bool(route and action != 'destroy' and access_host.ready(route['ownerId'])),
+            'accessReady': bool(route and action != 'destroy' and access_host.ready(route['ownerId'], **isolation)),
             'guestOperationSeconds': round(time.monotonic() - started, 1),
             'memoryAvailableKiB': int(next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines()
                                           if line.startswith('MemAvailable:')))}

@@ -25,10 +25,18 @@ vault/secret identifiers and VM principal in the existing ownership record.
 
 Before granting a VM any role, a bounded Managed Run Command installs a host
 firewall guard. The first `FORWARD` rule jumps to `DOCKER-USER`; its first rule
-drops traffic to IMDS (`169.254.169.254`). A Docker systemd `ExecStartPre` installs
-the same guard before daemon/container restarts. Reject privileged, host-network,
-host-PID containers and added capabilities. Recheck the guard before publication
-and status; the isolated host can still obtain its own managed identity token.
+drops traffic to IMDS (`169.254.169.254`). Caddy and cloudflared intentionally use
+the host network: in credential mode they run as dedicated UID/GID `10001`, with
+all capabilities dropped and no privilege escalation. The first host `OUTPUT`
+rule denies that UID access to IMDS. Stop owned legacy root access containers
+before granting any role; the normal lifecycle recreates them under the fenced
+UID with narrowly readable configuration mounts. A Docker systemd `ExecStartPre`
+installs both guards before daemon/container restarts. Reject privileged,
+host-PID and unapproved host-network containers. Application containers retain
+only the existing `DAC_OVERRIDE` added capability needed for mounted AEP keys;
+network/kernel-administration capabilities are rejected. Recheck rules, pinned
+infrastructure images, owner and process UID before publication/status. The root
+host publisher can still obtain its own managed identity token.
 
 Give the system-assigned VM principal **Key Vault Secrets Officer at its exact
 secret scope**, never at vault scope. The host writes the already-generated

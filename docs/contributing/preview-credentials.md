@@ -96,9 +96,15 @@ The host generates the password in its existing protected configuration and
 writes it directly to its own secret using a system-assigned identity. The CI
 only prepares disabled public placeholders, manages scoped assignments, and
 receives a boolean publication receipt. The host blocks container IMDS traffic
-before assigning roles, rejects host-network/privileged containers and added
-capabilities, persists that guard before Docker restarts and rechecks it on
-deployment/status. Identity/RBAC propagation retries are bounded to ten minutes.
+before assigning roles. Bridge workloads are fenced in `FORWARD`; pinned, owned
+Caddy/cloudflared host-network containers run as dedicated UID `10001` and are
+fenced in `OUTPUT`. Their token/config mounts remain private and readable by
+that UID; no Azure token is passed to either container. Owned legacy root access
+containers are retired before the identity receives a role. Privileged, host-PID,
+unapproved host-network and network/kernel-capability containers are rejected;
+the existing AEP `DAC_OVERRIDE` file-read capability remains supported. The guard
+is installed before Docker restarts and rechecked on deployment/status.
+Identity/RBAC propagation retries are bounded to ten minutes.
 Token/secret HTTP requests use neither proxies nor redirects.
 
 Preserving deploy keeps the password/name. Full destroy, TTL, PR-close cleanup
@@ -122,11 +128,14 @@ Offline tests cover disabled behavior, invalid configuration, ownership/identity
 drift, guard-before-role ordering, per-secret scopes, receipt handling, current
 guest/lifecycle relay, reset/recreation, soft deletion and safe feedback.
 The credential-isolation CI job also runs `python3 scripts/preview/credential_guard_smoke.py`:
-it sends a real forwarded packet through the production guard inside a disposable
-Docker network namespace, then repairs deliberately disrupted rules and repeats.
+it sends real forwarded and host-network-UID packets through the production
+guard inside a disposable Docker network namespace, confirms the root publisher
+is not blocked, then repairs deliberately disrupted rules and repeats.
 Its dummy IMDS route cannot reach a real metadata service. This smoke requires
 Docker and public Alpine package downloads, but no Azure/GHCR credentials; it is
 separate from the offline functional test suite.
+The existing pinned Caddy HTTP/WebSocket and cloudflared configuration smoke
+also runs as UID `10001`, retaining credential stripping and application auth.
 Before claiming live qualification, record protected-main run evidence for:
 
 1. Deploy a GUID profile and retrieve its password with the authorized human account;

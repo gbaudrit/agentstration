@@ -119,9 +119,12 @@ def audit(client, request, record):
     return slot, assignment
 
 
-def guard_script():
+def guard_script(request, record):
     source = base64.b64encode(Path(credential_host.__file__).read_bytes()).decode()
-    return "#!/bin/bash\nset -euo pipefail\npython3 - <<'GUARD'\nimport base64\nexec(base64.b64decode('" + source + "'))\ninstall_guard()\nprint('AGENTSTRATION_RESULT={\"guardReady\":true}')\nGUARD\n"
+    images = preview.read_json(preview.ROOT / 'deploy/preview/access.json')
+    return ("#!/bin/bash\nset -euo pipefail\npython3 - <<'GUARD'\nimport base64\nexec(base64.b64decode('" + source
+            + "'))\ninstall_guard(" + repr(record['ownerId']) + ', ' + repr(images)
+            + ")\nprint('AGENTSTRATION_RESULT={\"guardReady\":true}')\nGUARD\n")
 
 
 def prepare(client, request, record):
@@ -130,7 +133,7 @@ def prepare(client, request, record):
         return
     audit(client, request, record)
     # Existing untrusted containers must be fenced before any identity receives a role.
-    preview.require(client.run_guest('status', script=guard_script()).get('guardReady') is True,
+    preview.require(client.run_guest('status', script=guard_script(request, record)).get('guardReady') is True,
                     'The VM did not confirm container metadata isolation.')
     value = record['credential']
     instance = client.az('vm', 'show', '--ids', resource_ids(request)['virtualMachine'])

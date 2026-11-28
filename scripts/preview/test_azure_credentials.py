@@ -12,6 +12,7 @@ from unittest.mock import patch
 import azure
 import azure_credentials as credentials
 import azure_host
+import access_host
 import credential_host
 import key_vault_setup
 import preview
@@ -251,6 +252,22 @@ class CredentialTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             azure.verify_vm(value, vm, cloud.record)
 
+    def test_unrecorded_identity_is_rejected_before_arm_can_replace_it(self):
+        client = object.__new__(azure.Azure)
+        client.request = request()
+        client.resources = lambda _: [{'id':azure.resource_ids(client.request)['virtualMachine']}]
+        calls = []
+        def az(*args, **kwargs):
+            calls.append(args)
+            return {'identity':{'type':'SystemAssigned','principalId':PRINCIPAL}}
+        client.az = az
+        with tempfile.TemporaryDirectory() as temporary:
+            client.directory = Path(temporary)
+            with self.assertRaises(ValueError):
+                client.provision({'ownerId':OWNER})
+        self.assertEqual(1,len(calls))
+        self.assertEqual(('vm','show'),calls[0][:2])
+
     def test_host_publishes_directly_and_keeps_only_a_private_receipt(self):
         cloud = Vault()
         cloud.prepare()
@@ -333,14 +350,59 @@ class CredentialTests(unittest.TestCase):
             return subprocess.CompletedProcess([], 0, stdout=stdout)
         deny = '-N DOCKER-USER\n-A DOCKER-USER -d 169.254.169.254/32 -j DROP\n'
         forward = '-A FORWARD -j DOCKER-USER\n'
-        with patch.object(credential_host.subprocess, 'run', side_effect=[output(deny), output(forward), output('')]):
+        local = '-A OUTPUT -d 169.254.169.254/32 -m owner --uid-owner 10001 -j DROP\n'
+        with patch.object(credential_host.subprocess, 'run', side_effect=[output(deny), output(forward), output(local), output('')]):
             credential_host.verify_guard()
         with patch.object(credential_host.subprocess, 'run', return_value=output('-A DOCKER-USER -j ACCEPT\n' + deny)), self.assertRaises(ValueError):
             credential_host.verify_guard()
         for host in ({'NetworkMode':'host'}, {'Privileged':True}, {'CapAdd':['NET_ADMIN']}, {'CapAdd':['CAP_NET_ADMIN']}, {'CapAdd':['SYS_MODULE']}, {'PidMode':'host'}):
-            with self.subTest(host=host), patch.object(credential_host.subprocess, 'run', side_effect=[output(deny), output(forward), output('container'), output(json.dumps([{'HostConfig': host}]))]), self.assertRaises(ValueError):
+            with self.subTest(host=host), patch.object(credential_host.subprocess, 'run', side_effect=[output(deny), output(forward), output(local), output('container'), output(json.dumps([{'HostConfig': host, 'Config':{}}]))]), self.assertRaises(ValueError):
                 credential_host.verify_guard()
         self.assertIsNone(credential_host.NoRedirect().redirect_request(None))
+
+    def test_guard_supports_existing_aep_capability_and_fences_only_pinned_nonroot_host_infrastructure(self):
+        images = preview.read_json(preview.ROOT / 'deploy/preview/access.json')
+        extension = {'Config':{}, 'HostConfig': {'NetworkMode':'bridge', 'CapAdd':['CAP_DAC_OVERRIDE']}}
+        infrastructure = {'Id':'connector', 'Name':'/agentstration-preview-access-connector',
+            'Config':{'Image':images['connectorImage'], 'Labels':{access_host.LABEL:OWNER}, 'User':credential_host.INFRA_USER},
+            'HostConfig':{'NetworkMode':'host', 'ReadonlyRootfs':True, 'CapDrop':['ALL'], 'SecurityOpt':['no-new-privileges']}}
+        self.assertEqual(access_host.LABEL, credential_host.ACCESS_LABEL)
+        def output(stdout):
+            return subprocess.CompletedProcess([], 0, stdout=stdout)
+        rules = [output('-A DOCKER-USER -d 169.254.169.254/32 -j DROP'), output('-A FORWARD -j DOCKER-USER'),
+                 output('-A OUTPUT -d 169.254.169.254/32 -m owner --uid-owner 10001 -j DROP')]
+        with patch.object(credential_host.subprocess, 'run', side_effect=rules), patch.object(credential_host,'containers',return_value=[extension,infrastructure]):
+            credential_host.verify_guard(owner=OWNER, images=images)
+        for section, key, value in [('Config','User','0:0'), ('Config','Image','untrusted'), ('Config','Labels',{}),
+                                    ('HostConfig','CapAdd',['NET_ADMIN']), ('HostConfig','CapDrop',[]), ('HostConfig','ReadonlyRootfs',False)]:
+            changed = copy.deepcopy(infrastructure)
+            changed[section][key] = value
+            with self.subTest(key=key), patch.object(credential_host.subprocess, 'run', side_effect=rules), \
+                    patch.object(credential_host,'containers',return_value=[extension,changed]), self.assertRaises(ValueError):
+                credential_host.verify_guard(owner=OWNER, images=images)
+
+    def test_legacy_access_is_retired_before_grant_without_deleting_foreign_roles(self):
+        item = {'Id':'legacy-root-connector', 'Name':'/agentstration-preview-access-connector',
+                'Config':{'User':'0:0','Labels':{access_host.LABEL:OWNER}}}
+        with patch.object(credential_host,'containers',return_value=[item]), patch.object(credential_host.subprocess,'run') as run:
+            credential_host.retire_legacy_access(OWNER)
+            self.assertEqual(['docker','rm','--force','legacy-root-connector'], run.call_args.args[0])
+        item['Config']['Labels'][access_host.LABEL] = PRINCIPAL
+        with patch.object(credential_host,'containers',return_value=[item]), patch.object(credential_host.subprocess,'run') as run, self.assertRaises(ValueError):
+            credential_host.retire_legacy_access(OWNER)
+        run.assert_not_called()
+
+    def test_optional_access_mode_starts_dedicated_uid_and_checks_its_readiness(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(access_host,'stop'), patch.object(access_host.os,'chown') as chown, \
+                patch.object(access_host.lifecycle,'docker') as docker, patch.object(access_host,'ready',return_value=True) as ready:
+            root = Path(temporary)
+            access_host.start(root, {'ownerId':OWNER,'hostname':'dev-pr-17.agentstration.cloud','token':'public-disposable-tunnel-fixture'}, credential_isolation=True)
+            self.assertEqual(2,chown.call_count)
+            self.assertEqual(0o600,(root/'tunnel-token').stat().st_mode & 0o777)
+            for call in docker.call_args_list:
+                self.assertEqual(credential_host.INFRA_USER, call.args[call.args.index('--user')+1])
+                self.assertIn('ALL',call.args)
+            ready.assert_called_with(OWNER,credential_isolation=True)
 
     def test_setup_renders_vault_only_delegation_and_no_secret_value_reads(self):
         with tempfile.TemporaryDirectory() as temporary:
