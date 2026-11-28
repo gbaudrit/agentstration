@@ -15,7 +15,7 @@ $commonImages = '^(scripts/packaging/(images|test_images|smoke)\.py$|Dockerfile\
 # This dedicated workflow validates its own edits; it does not change product inputs.
 $specializedWorkflow = '^\.github/workflows/resource-plan-ux\.yml$'
 $workerImages = '^(src/Agentstration\.Runtime\.(Worker\.MicrosoftAgentFramework|MicrosoftAgentFramework|Abstractions|Core|Api)/|src/Agentstration\.Identity[^/]*/[^/]*Awp|awp/|tests/Agentstration\.(Runtime|Awp)\.Tests/|Dockerfile\.worker$|deploy/images/workers/maf-worker\.json$|scripts/packaging/(worker_smoke|test_worker_smoke)\.py$|scripts/packaging/maf-worker\.smoke\.compose\.yml$)'
-$serverImages = "^(src/Agentstration\.|aep/|awp/|Dockerfile$|deploy/images/applications/server\.json$|deploy/preview/|deploy/profiles/|scripts/preview/|\.github/workflows/(preview-environment|preview-azure-validation|preview-azure-environment|preview-on-demand)\.yml$|tests/Agentstration\.(Api|Web)[./])|$workerImages"
+$serverImages = "^(src/Agentstration\.|aep/|awp/|Dockerfile$|deploy/images/applications/server\.json$|deploy/preview/|deploy/profiles/|deploy/bootstrap/|scripts/preview/|\.github/workflows/(preview-environment|preview-azure-validation|preview-azure-environment|preview-on-demand)\.yml$|tests/Agentstration\.(Api|Web)[./])|$workerImages"
 $imageIds = @($extensionSelection.imageIds)
 if ($RunEverything.IsPresent -or $extensionSelection.sharedPackaging -or @($Paths | Where-Object { $_ -match "$workerImages|$commonImages|$shared" }).Count -gt 0) { $imageIds += 'maf-worker' }
 if ($RunEverything.IsPresent -or $extensionSelection.sharedPackaging -or @($Paths | Where-Object { $_ -match "$serverImages|$commonImages|$shared" }).Count -gt 0) { $imageIds += 'server' }
