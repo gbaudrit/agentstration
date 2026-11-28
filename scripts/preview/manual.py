@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 
 import contract
 import extensions
+import deployment_profiles as profiles
 import extension_deployments
 import github_request
 import preview
@@ -75,7 +76,7 @@ class PublishedImages:
         preview.require(value.get('encoding') == 'base64' and value.get('type') == 'file',
                         'The published source must contain the supported image catalogue/version file.')
         result = base64.b64decode(value['content'], validate=False)
-        preview.require(len(result) <= 65536, 'Source metadata exceeds 64 KiB.')
+        preview.require(len(result) <= 1024 * 1024, 'Source metadata exceeds one MiB.')
         return result.decode('utf-8')
 
     def component(self, identifier):
@@ -200,6 +201,7 @@ class PublishedImages:
 
 
 def validate_options(options):
+    profiles.identities(options.get("profile_guids", []))
     extensions.validate_ids(options.get('extensions', []))
     extension_deployments.freeze(options.get('extensions', []), options.get('extension_options'))
     preview.require('preview_pr' not in options or type(options['preview_pr']) is int and 1 <= options['preview_pr'] <= 9999999999,
@@ -233,19 +235,38 @@ def resolve(options, variables, repository, selector=None):
                  'target': target, 'ttl_hours': ttl_hours, 'data_mode': options['data_mode'], 'test_profile': options['test_profile']}
     arguments['extension_options'] = options.get('extension_options')
     selector = selector or PublishedImages(repository)
+    revision = options['revision']
+    guids = options.get('profile_guids')
+    number = options.get('selection_pull_request')
+    if revision.startswith('pr:'):
+        number = int(revision[3:])
+    if number is not None and guids is None:
+        preview.require(type(number) is int and 1 <= number <= 9999999999, 'Invalid profile selection PR.')
+        pull = selector.api(f'repos/{selector.repository}/pulls/{number}')
+        preview.require(pull.get('state') == 'open' and (pull.get('head', {}).get('repo') or {}).get('full_name', '').lower() == selector.repository,
+                        'Profiles require an open same-repository PR.')
+        current_guids = profiles.from_body(pull.get('body'))
+        frozen = pull['head']['sha']
+        preview.require(revision.startswith('pr:') or revision == frozen, 'PR source changed after admission.')
+        revision, guids = frozen, current_guids
     selected = options.get('extensions', [])
-    number = options.get('preview_pr')
-    if not number and options.get('tracking_kind') == 'pull_request':
-        number = int(options['tracking_issue'])
-    if not number and options['revision'].startswith('pr:'):
-        number = int(options['revision'][3:])
-    refs = {'server': options['revision'], 'maf-worker': options['worker_revision'], **{name: 'published' for name in selected}}
-    if number:
-        preview.require(type(number) is int and 1 <= number <= 9999999999, 'Invalid preview PR number.')
-        sha = selector.revision(options['revision'])
-        refs = selector.preview_revisions(number, sha, list(refs))
+    preview_number = options.get('preview_pr') or number
+    if not preview_number and options.get('tracking_kind') == 'pull_request':
+        preview_number = int(options['tracking_issue'])
+    refs = {'server': revision, 'maf-worker': options['worker_revision'], **{name: 'published' for name in selected}}
+    if preview_number:
+        preview.require(type(preview_number) is int and 1 <= preview_number <= 9999999999, 'Invalid preview PR number.')
+        sha = selector.revision(revision)
+        refs = selector.preview_revisions(preview_number, sha, list(refs))
         arguments['source_sha'] = sha
-    return contract.plan(selector.select('server', refs['server']), selector.select('maf-worker', refs['maf-worker']),
+    server = selector.select('server', refs['server'])
+    source_sha = arguments.get('source_sha', server['sourceSha'])
+    pins = profiles.pin(selector, guids, source_sha) if guids is not None else None
+    if pins and server['sourceSha'] != source_sha:
+        preview.require(profiles.pin(selector, guids, server['sourceSha']) == pins,
+                        'Reused server image does not contain the selected deployment profile content; publish a matching image.')
+    return contract.plan(server, selector.select('maf-worker', refs['maf-worker']),
+                         deployment_profiles=pins, selection_pull_request=number,
                          extension_deliveries={identifier: selector.select(identifier, refs[identifier]) for identifier in selected}, **arguments)
 
 

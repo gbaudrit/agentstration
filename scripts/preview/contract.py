@@ -5,6 +5,7 @@ import uuid
 
 import preview
 import extensions
+import deployment_profiles as profiles
 import extension_deployments
 from images import delivery_entry
 
@@ -80,13 +81,19 @@ def _validate(request):
                 "ttlHours", "dataMode", "testProfile", "target"}
     if request.get("database") == "postgresql":
         expected.add("postgresImage")
-    if request.get("schemaVersion") in (2, 4, 5):
+    if request.get("schemaVersion") in (2, 3, 4, 5):
         expected.add("extensions")
     if request.get('schemaVersion') == 5:
         expected.add('extensionDeployments')
+    if request.get('schemaVersion') == 3 or (request.get('schemaVersion') in (4, 5)
+            and {'deploymentProfiles', 'selectionPullRequest'} & set(request)):
+        expected.update(('deploymentProfiles', 'selectionPullRequest'))
     fields(request, expected)
-    # Version 3 is reserved by the parallel GUID deployment-profile change (#1422).
-    preview.require(type(request["schemaVersion"]) is int and request["schemaVersion"] in (1, 2, 4, 5), "Unsupported deployment contract version.")
+    if 'deploymentProfiles' in request:
+        profiles.validate_pins(request['deploymentProfiles'])
+        number = request['selectionPullRequest']
+        preview.require(number is None or type(number) is int and 1 <= number <= 9999999999, 'Invalid profile selection PR.')
+    preview.require(type(request["schemaVersion"]) is int and request["schemaVersion"] in (1, 2, 3, 4, 5), "Unsupported deployment contract version.")
     preview.require(isinstance(request["environmentId"], str) and preview.ENVIRONMENT_ID.fullmatch(request["environmentId"]),
                     "Invalid deployment environment ID.")
     preview.require(request["provider"] in PROVIDERS and request["database"] in ("sqlite", "postgresql"),
@@ -114,7 +121,7 @@ def _validate(request):
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("Invalid image delivery metadata.") from error
     preview.require(isinstance(request['sourceSha'], str) and preview.SHA.fullmatch(request['sourceSha']), 'Requested revision must be an exact source SHA.')
-    if request['schemaVersion'] in (1, 2):
+    if request['schemaVersion'] in (1, 2, 3):
         preview.require(request["sourceSha"] == selected["server"]["sourceSha"], "Legacy revision must equal the exact server source SHA.")
     worker = selected["worker"]
     preview.require(worker["runtimeKind"] == "microsoft-agent-framework" and worker["awpVersion"] == "1.0"
@@ -152,7 +159,7 @@ def validate(request):
 
 def plan(server, worker, environment_id, database="sqlite", provider="docker", target=None, ttl_hours=24,
          data_mode="preserve", test_profile="readiness", registry="ghcr.io", postgres_image=None, extension_deliveries=None, source_sha=None,
-         extension_options=None):
+         extension_options=None, deployment_profiles=None, selection_pull_request=None):
     preview.require(target is not None, "A provider-specific target is required.")
     request = {"schemaVersion": 1, "environmentId": environment_id, "provider": provider,
                "sourceSha": server["sourceSha"], "database": database, "registry": registry,
@@ -160,6 +167,10 @@ def plan(server, worker, environment_id, database="sqlite", provider="docker", t
                "dataMode": data_mode, "testProfile": test_profile, "target": target}
     if extension_deliveries:
         request.update(schemaVersion=2, extensions={key: delivery(value) for key, value in sorted(extension_deliveries.items())})
+    if deployment_profiles is not None:
+        request.update(schemaVersion=3, deploymentProfiles=profiles.validate_pins(deployment_profiles),
+                       selectionPullRequest=selection_pull_request)
+        request.setdefault('extensions', {})
     if source_sha is not None and source_sha != server['sourceSha']:
         request.update(schemaVersion=4, sourceSha=source_sha, extensions=request.get('extensions', {}))
     recipes = extension_deployments.freeze(request.get('extensions', {}), extension_options)
