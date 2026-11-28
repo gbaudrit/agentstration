@@ -408,10 +408,15 @@ class CredentialTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
             assignments = key_vault_setup.render(request()['target']['subscriptionId'], 'previews', 'preview-vault', PRINCIPAL, output)
-            self.assertTrue(all('/vaults/preview-vault/providers/Microsoft.Authorization/' in a['url'] for a in assignments))
-            role = json.loads((output / 'credential-slot-role.json').read_text())
-            self.assertEqual(['Microsoft.KeyVault/vaults/secrets/delete'], role['DataActions'])
-            self.assertNotIn('Microsoft.Authorization/roleAssignments/write', role['Actions'])
+            self.assertEqual(3,len(assignments))
+            self.assertIn('/roleDefinitions/',assignments[0]['url'])
+            self.assertTrue(all('/vaults/preview-vault/providers/Microsoft.Authorization/' in a['url'] for a in assignments[1:]))
+            role = json.loads((output / 'credential-slot-role.json').read_text())['properties']
+            self.assertEqual(['Microsoft.KeyVault/vaults/secrets/delete'], role['permissions'][0]['dataActions'])
+            self.assertNotIn('Microsoft.Authorization/roleAssignments/write', role['permissions'][0]['actions'])
+            custom = json.loads((output / 'slots-assignment.json').read_text())['properties']['roleDefinitionId']
+            self.assertEqual(custom.rsplit('/',1)[1],assignments[0]['url'].split('?')[0].rsplit('/',1)[1])
+            self.assertEqual(assignments,json.loads((output / 'operations.json').read_text()))
             delegation = json.loads((output / 'delegation-assignment.json').read_text())['properties']
             self.assertEqual('2.0', delegation['conditionVersion'])
             self.assertIn('@Request[', delegation['condition'])

@@ -35,32 +35,41 @@ Use the **enterprise application's service principal Object ID**, not the app's
 client ID or app-registration Object ID. It is the principal already assigned
 `Agentstration Preview VM Operator`. Review the four rendered JSON files:
 
-- `credential-slot-role.json`: ARM vault/secret metadata read and placeholder write,
+- `credential-slot-role.json`: an ARM role definition granting vault/secret metadata read and placeholder write,
   plus soft deletion. It grants no secret-value read and no role assignment.
 - `slots-assignment.json`: that role assigned at the exact shared vault only.
 - `delegation-assignment.json`: Key Vault Data Access Administrator, at that same
   vault, further conditioned to Secrets Officer and ServicePrincipal targets on
   assignment **write and delete**. The role does not grant secret-value reads.
-- `assignments.json`: exact ARM endpoints for those two assignments.
+- `operations.json`: ordered ARM PUT endpoints for the definition and those two assignments.
 
 After reviewing them, apply through an administrator's Azure session:
 
 ```bash
-az role definition create \
-  --role-definition @/tmp/preview-key-vault-roles/credential-slot-role.json \
-  --output none
 python3 - <<'PY'
 import json, pathlib, subprocess
 root = pathlib.Path('/tmp/preview-key-vault-roles')
-for item in json.loads((root / 'assignments.json').read_text()):
-    subprocess.run(['az', 'rest', '--method', 'put', '--url', item['url'],
-                    '--body', '@' + str(root / item['body']), '--output', 'none'], check=True)
+definition_id = None
+for item in json.loads((root / 'operations.json').read_text()):
+    body = root / item['body']
+    if item['body'] == 'slots-assignment.json':
+        payload = json.loads(body.read_text())
+        payload['properties']['roleDefinitionId'] = definition_id
+        body.write_text(json.dumps(payload))
+    result = json.loads(subprocess.check_output(['az', 'rest', '--method', 'put', '--url', item['url'],
+                        '--body', '@' + str(body), '--output', 'json'], text=True))
+    if item['body'] == 'credential-slot-role.json':
+        definition_id = result['id']
+    print('Applied:', item['body'])
 PY
 ```
 
-If the custom role already exists, review/update that definition with
-`az role definition update` instead of creating a conflicting role. Keep the
-reviewed definition/assignment IDs; do not add unconditioned RG/subscription
+Definition and assignment UUIDs are deterministic. The ARM PUTs can be replayed;
+the returned canonical definition ID is used for its assignment. Do not substitute
+`az role definition create`: that command generates a new UUID even when JSON
+supplies an `Id`, breaking the prepared references. If a manually created role
+already has this name with another UUID, review that existing definition before
+applying this bootstrap. Do not add unconditioned RG/subscription
 Owner or User Access Administrator to the deployment principal. It is trusted
 main deployment tooling and manages all preview slots; individual VM principals
 are restricted to one secret each.
