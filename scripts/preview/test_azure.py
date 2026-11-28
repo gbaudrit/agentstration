@@ -356,6 +356,25 @@ class AzureTests(unittest.TestCase):
             self.assertTrue(contract.images(guest)[name]['reference'].startswith('localhost:5001/'))
         self.assertNotIn('subscriptionId', json.dumps(guest))
 
+    def test_guest_forwards_observed_bootstrap_receipt_without_claiming_requested_profiles(self):
+        guids = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002']
+        value = azure_request(deployment_profiles=[{'guid': guid, 'settingsSha256': 'a' * 64,
+            'contentSha256': 'b' * 64} for guid in guids])
+        for state, applied, outcome in (('running', guids, 'ready'), ('drifted', guids[:1], 'not-confirmed')):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / 'azure-request.json').write_text(json.dumps(value))
+                observed = {'state': state, 'observedImages': {}, 'expiresAt': None,
+                    'deploymentProfiles': applied, 'bootstrapOutcome': outcome,
+                    'privateConfiguration': 'must-not-be-exported'}
+                with patch.object(lifecycle, 'docker', return_value='actual-daemon'), \
+                        patch.object(lifecycle, 'execute', return_value=observed):
+                    result = azure_host.run('status', value, root=root)
+                self.assertEqual(applied, result['deploymentProfiles'])
+                self.assertEqual(outcome, result['bootstrapOutcome'])
+                self.assertEqual(state, result['state'])
+                self.assertNotIn('must-not-be-exported', json.dumps(result))
+
     def test_run_command_uses_only_protected_url_and_deletes_it_afterwards(self):
         self.execute('deploy')
         with tempfile.TemporaryDirectory() as temporary:
