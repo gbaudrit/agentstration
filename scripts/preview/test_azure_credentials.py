@@ -111,7 +111,10 @@ class CredentialTests(unittest.TestCase):
                 return Vault.az(self, *args, **kwargs)
 
             def run_guest(self, action, **kwargs):
-                return Vault.run_guest(self, action, **kwargs) if kwargs.get('script') else Cloud.run_guest(self, action)
+                if kwargs.get('script'):
+                    return Vault.run_guest(self, action, **kwargs)
+                return {**Cloud.run_guest(self, action), 'credentialPublished': self.published,
+                        'deploymentProfiles': [GUID], 'bootstrapOutcome': 'ready'}
 
             def transfer(self, **kwargs):
                 value = Cloud.transfer(self, **kwargs)
@@ -136,6 +139,14 @@ class CredentialTests(unittest.TestCase):
             self.assertEqual('running', result['state'])
             self.assertEqual(old, cloud.record['credential'])
             self.assertIn('bootstrapCredential', result)
+            slot = cloud.entries[credentials.secret_id(cloud.record)]
+            slot['properties']['attributes']['enabled'] = True
+            self.assertEqual('running', call('status')['state'])
+            slot['properties']['attributes']['enabled'] = False
+            status = call('status')
+            self.assertEqual('drifted', status['state'])
+            self.assertFalse(status['bootstrapCredentialPublished'])
+            self.assertNotIn('bootstrapCredential', status)
             # A reset must delete the VM before replacing/deleting the retired secret.
             value['dataMode'] = 'reset'
             cloud.calls = []
@@ -262,6 +273,21 @@ class CredentialTests(unittest.TestCase):
             self.assertNotIn(password, receipt.read_text())
             self.assertNotIn('private-token-fixture', receipt.read_text())
             self.assertFalse(credential_host.published({**context, 'principalId': OWNER}, cloud.request['environmentId'], root))
+            token_url = exchange.call_args_list[0].args[0]
+            exchange.side_effect = [urllib.error.HTTPError(token_url, 400, 'identity pending', {}, None),
+                                   {'access_token': 'private-token-fixture'}, {'id': uri + '/' + 'b' * 32}]
+            with patch.object(credential_host.time, 'sleep') as sleep:
+                self.assertTrue(credential_host.publish(context, cloud.request['environmentId'], root))
+                sleep.assert_called_once_with(5)
+            exchange.side_effect = urllib.error.HTTPError(token_url, 403, 'pending', {}, None)
+            with patch.object(credential_host.time, 'monotonic', side_effect=[0, 601]), patch.object(credential_host.time, 'sleep') as sleep:
+                with self.assertRaisesRegex(RuntimeError, 'publication failed'):
+                    credential_host.publish(context, cloud.request['environmentId'], root)
+                sleep.assert_not_called()
+            (directory / 'server-configuration.json').write_text('{}')
+            self.assertFalse(credential_host.published(context, cloud.request['environmentId'], root))
+            with self.assertRaisesRegex(ValueError, 'unavailable'):
+                credential_host.publish(context, cloud.request['environmentId'], root)
             result = azure.azure_result(cloud.request, 'running', [], cloud.record, {'credentialPublished': True})
             result['url'] = 'https://dev-example.agentstration.cloud'
             feedback = preview_feedback.completed(result, 'deploy', 'owner/repo', '', cloud.request)
@@ -270,6 +296,11 @@ class CredentialTests(unittest.TestCase):
             self.assertNotIn(password, json.dumps(result) + feedback)
             self.assertNotIn('bootstrapCredential', azure.azure_result(cloud.request, 'running', [], cloud.record))
             self.assertNotIn('bootstrapCredential', azure.azure_result(cloud.request, 'destroyed', [], cloud.record, {'credentialPublished': True}))
+            failed = azure.azure_result(cloud.request, 'drifted', [], cloud.record, {'administrationReady':True, 'applicationReady':True})
+            failed['url'] = result['url']
+            text = preview_feedback.completed(failed, 'deploy', 'owner/repo', '', cloud.request)
+            self.assertIn('password delivery incomplete', text)
+            self.assertNotIn('execution remains fenced', text)
 
     def test_real_guest_lifecycle_delivers_after_private_preparation_and_preserves_administration_on_delivery_failure(self):
         from test_administration_access import failed_guest
@@ -306,7 +337,7 @@ class CredentialTests(unittest.TestCase):
             credential_host.verify_guard()
         with patch.object(credential_host.subprocess, 'run', return_value=output('-A DOCKER-USER -j ACCEPT\n' + deny)), self.assertRaises(ValueError):
             credential_host.verify_guard()
-        for host in ({'NetworkMode':'host'}, {'Privileged':True}, {'CapAdd':['NET_ADMIN']}, {'PidMode':'host'}):
+        for host in ({'NetworkMode':'host'}, {'Privileged':True}, {'CapAdd':['NET_ADMIN']}, {'CapAdd':['CAP_NET_ADMIN']}, {'CapAdd':['SYS_MODULE']}, {'PidMode':'host'}):
             with self.subTest(host=host), patch.object(credential_host.subprocess, 'run', side_effect=[output(deny), output(forward), output('container'), output(json.dumps([{'HostConfig': host}]))]), self.assertRaises(ValueError):
                 credential_host.verify_guard()
         self.assertIsNone(credential_host.NoRedirect().redirect_request(None))

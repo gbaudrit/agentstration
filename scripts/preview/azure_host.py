@@ -35,7 +35,8 @@ def run(action, request, registry_image=None, root=GUEST_ROOT, access_config=Non
                                                 if (root / 'credential-context.json').is_file() else None)
     if credential_context:
         credential_host.validate_context(credential_context, request['environmentId'])
-        credential_host.verify_guard()
+        if action != 'destroy':
+            credential_host.verify_guard()
         if action == 'deploy':
             preview.private_write(root / 'credential-context.json', json.dumps(credential_context))
     preview.require(request['provider'] == 'azure-vm', 'The guest accepts Azure requests only.')

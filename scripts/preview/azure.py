@@ -730,6 +730,10 @@ def execute(action, request, client_factory=Azure, now=None, route_factory=acces
                 guest = {}
                 if power == 'PowerState/running':
                     guest = client.run_guest(action)
+                    if action == 'status' and 'credential' in record:
+                        slot, assignment = credentials.audit(client, request, record)
+                        guest['credentialPublished'] = bool(guest.get('credentialPublished') is True and slot and assignment
+                            and slot.get('properties', {}).get('attributes', {}).get('enabled') is True)
                 if action == 'destroy':
                     client.az('vm', 'deallocate', '--ids', vm, timeout=900)
                     if routes:
@@ -739,6 +743,8 @@ def execute(action, request, client_factory=Azure, now=None, route_factory=acces
                 if value['state'] == 'running' and request.get('deploymentProfiles') and (
                     value['deploymentProfiles'] != [item['guid'] for item in request['deploymentProfiles']]
                     or value['bootstrapOutcome'] != 'ready'):
+                    value['state'] = 'drifted'
+                if value['state'] == 'running' and 'credential' in record and guest.get('credentialPublished') is not True:
                     value['state'] = 'drifted'
                 if routes and record['access']['verified'] and guest.get('accessReady') and (
                         value['state'] == 'running' or administration_available(request, guest)):
@@ -770,6 +776,8 @@ def azure_result(request, state, resources, record=None, guest=None):
     value['administrationReady'] = guest.get('administrationReady') is True
     value['applicationReady'] = guest.get('applicationReady') is True
     value['deletion'] = (record or {}).get('deletion')
+    if record and 'credential' in record:
+        value['bootstrapCredentialPublished'] = guest.get('credentialPublished') is True
     if record and 'credential' in record and guest.get('credentialPublished') is True and state not in ('destroyed', 'absent', 'cleanup-pending'):
         value['bootstrapCredential'] = credentials.public(request, record)
     if record and 'access' in record:

@@ -32,7 +32,7 @@ def validate(request, record):
         return
     contract.fields(value, ('vaultName', 'vaultId', 'secretName', 'principalId'))
     preview.require(value['vaultId'] == vault_id(request, value['vaultName'])
-                    and value['secretName'] == 'pv-' + uuid.UUID(record['ownerId']).hex + '-admin-password',
+                    and value['secretName'] == credential_host.secret_name(request['environmentId'], record['ownerId']),
                     'Credential ownership differs from this preview installation.')
     if value['principalId'] is not None:
         preview.require(str(uuid.UUID(value['principalId'])) == value['principalId'], 'Invalid credential principal.')
@@ -56,7 +56,7 @@ def configure(client, request, record, environment):
                     and properties.get('vaultUri') == 'https://' + name + '.vault.azure.net/',
                     'The optional preview credential vault must use Azure RBAC, soft delete and the expected public-cloud endpoint.')
     record['credential'] = {'vaultName': name, 'vaultId': identifier,
-                            'secretName': 'pv-' + uuid.UUID(record['ownerId']).hex + '-admin-password', 'principalId': None}
+                            'secretName': credential_host.secret_name(request['environmentId'], record['ownerId']), 'principalId': None}
     validate(request, record)
     client.write(record)
 
@@ -194,7 +194,7 @@ def public(request, record):
 
 def validate_public(request, value):
     contract.fields(value, ('vaultName', 'secretName', 'portalUrl'))
-    preview.require(request['provider'] == 'azure-vm' and re.fullmatch(r'pv-[0-9a-f]{32}-admin-password', value['secretName'])
+    preview.require(request['provider'] == 'azure-vm' and re.fullmatch(re.escape('pv-' + request['environmentId'] + '-') + r'[0-9a-f]{32}-admin-password', value['secretName'])
                     and value['portalUrl'] == 'https://portal.azure.com/#resource' + vault_id(request, value['vaultName']) + '/secrets',
                     'Invalid public preview credential reference.')
     return value

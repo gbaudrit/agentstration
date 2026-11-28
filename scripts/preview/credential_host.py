@@ -71,7 +71,7 @@ def verify_guard():
             host = item['HostConfig']
             require(host.get('NetworkMode') != 'host' and not host.get('Privileged')
                     and host.get('PidMode') != 'host'
-                    and not set(host.get('CapAdd') or []) & {'NET_ADMIN', 'SYS_ADMIN', 'ALL'})
+                    and not host.get('CapAdd'))
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -88,11 +88,26 @@ def exchange(url, method='GET', data=None, headers=None):
         return json.loads(response.read(65537))
 
 
+def secret_name(environment_id, owner_id):
+    require(isinstance(environment_id, str) and re.fullmatch(r'[a-z][a-z0-9-]{0,39}', environment_id))
+    return 'pv-' + environment_id + '-' + uuid.UUID(owner_id).hex + '-admin-password'
+
+
 def validate_context(value, environment_id):
     require(isinstance(value, dict) and set(value) == {'vaultName', 'secretName', 'ownerId', 'principalId', 'environmentId'})
-    require(value['environmentId'] == environment_id and re.fullmatch(r'[a-z][a-z0-9-]{1,22}[a-z0-9]', value['vaultName']))
+    require(value['environmentId'] == environment_id and re.fullmatch(r'[a-z][a-z0-9-]{1,22}[a-z0-9]', value['vaultName'])
+            and '--' not in value['vaultName'])
     require(str(uuid.UUID(value['ownerId'])) == value['ownerId'] and str(uuid.UUID(value['principalId'])) == value['principalId'])
-    require(value['secretName'] == 'pv-' + uuid.UUID(value['ownerId']).hex + '-admin-password')
+    require(value['secretName'] == secret_name(environment_id, value['ownerId']))
+    return value
+
+
+def password(directory):
+    try:
+        value = json.loads((directory / 'server-configuration.json').read_text())['Agentstration']['Bootstrap']['Secrets']['AdminPassword']
+    except (OSError, KeyError, TypeError, ValueError):
+        raise ValueError('The host Bootstrap password is unavailable; private configuration is withheld.') from None
+    require(isinstance(value, str) and 16 <= len(value) <= 1024)
     return value
 
 
@@ -100,27 +115,29 @@ def publish(context, environment_id, root=ROOT):
     validate_context(context, environment_id)
     verify_guard()
     directory = root / 'state' / environment_id
-    password = json.loads((directory / 'server-configuration.json').read_text())['Agentstration']['Bootstrap']['Secrets']['AdminPassword']
-    require(isinstance(password, str) and 16 <= len(password) <= 1024)
+    value = password(directory)
     token_url = ('http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01'
                  '&resource=https%3A%2F%2Fvault.azure.net&object_id=' + context['principalId'])
     secret_url = 'https://' + context['vaultName'] + '.vault.azure.net/secrets/' + context['secretName'] + '?api-version=7.4'
     # RBAC propagation can lag the assignment. Every retry stays bounded and host-only.
-    for attempt in range(24):
+    deadline = time.monotonic() + 600
+    for attempt in range(121):
         try:
             token = exchange(token_url, headers={'Metadata': 'true'})['access_token']
-            response = exchange(secret_url, 'PUT', {'value': password, 'attributes': {'enabled': True},
+            response = exchange(secret_url, 'PUT', {'value': value, 'attributes': {'enabled': True},
                 'tags': {'preview-owner': context['ownerId'], 'preview-environment': environment_id}},
                 {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
             require(re.fullmatch(re.escape(secret_url.split('?')[0]) + r'/[0-9a-f]{32}', response.get('id', '')))
             # Neither the token nor Key Vault's echoed secret value leaves this process.
-            receipt = {'context': context, 'passwordSha256': hashlib.sha256(password.encode()).hexdigest()}
+            receipt = {'context': context, 'passwordSha256': hashlib.sha256(value.encode()).hexdigest()}
             private_write(root / 'credential-publication.json', json.dumps(receipt))
             return True
         except urllib.error.HTTPError as error:
-            if error.code not in (403, 429) or attempt == 23:
+            retry = error.code in (403, 429) or error.code == 400 and error.geturl() == token_url
+            remaining = deadline - time.monotonic()
+            if not retry or remaining <= 0 or attempt == 120:
                 raise RuntimeError('Bootstrap password publication failed; provider output is withheld.') from None
-            time.sleep(5)
+            time.sleep(min(5, remaining))
     return False
 
 
@@ -128,8 +145,11 @@ def published(context, environment_id, root=ROOT):
     validate_context(context, environment_id)
     verify_guard()
     receipt = root / 'credential-publication.json'
-    if not receipt.is_file():
+    if not receipt.is_file() or receipt.is_symlink():
         return False
-    value = json.loads(receipt.read_text())
-    password = json.loads((root / 'state' / environment_id / 'server-configuration.json').read_text())['Agentstration']['Bootstrap']['Secrets']['AdminPassword']
-    return value == {'context': context, 'passwordSha256': hashlib.sha256(password.encode()).hexdigest()}
+    try:
+        receipt_value = json.loads(receipt.read_text())
+        value = password(root / 'state' / environment_id)
+    except (OSError, TypeError, ValueError):
+        return False
+    return receipt_value == {'context': context, 'passwordSha256': hashlib.sha256(value.encode()).hexdigest()}

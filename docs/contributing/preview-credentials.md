@@ -80,7 +80,7 @@ acquire a credential export just because a GitHub variable changes.
 ## Retrieve on a phone
 
 After publication, the preview card provides **Retrieve the Bootstrap password
-in Azure Key Vault** and a secret name such as `pv-<installation-owner>-admin-password`.
+in Azure Key Vault** and a secret name such as `pv-pr-1441-<installation-owner>-admin-password`.
 Open the vault link, select that secret and its current version, then select
 **Show Secret Value** and use the portal copy control. Authenticate with the
 authorized Entra account. A link grants no RBAC permission. The Nantes composition
@@ -96,8 +96,10 @@ The host generates the password in its existing protected configuration and
 writes it directly to its own secret using a system-assigned identity. The CI
 only prepares disabled public placeholders, manages scoped assignments, and
 receives a boolean publication receipt. The host blocks container IMDS traffic
-before assigning roles, persists that guard before Docker restarts and rechecks
-it on deployment/status. Token/secret HTTP requests use neither proxies nor redirects.
+before assigning roles, rejects host-network/privileged containers and added
+capabilities, persists that guard before Docker restarts and rechecks it on
+deployment/status. Identity/RBAC propagation retries are bounded to ten minutes.
+Token/secret HTTP requests use neither proxies nor redirects.
 
 Preserving deploy keeps the password/name. Full destroy, TTL, PR-close cleanup
 and explicit redeploy revoke the owned assignment, remove the VM, replace the latest value with a disabled

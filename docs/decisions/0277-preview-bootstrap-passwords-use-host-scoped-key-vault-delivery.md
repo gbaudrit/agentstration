@@ -27,7 +27,7 @@ Before granting a VM any role, a bounded Managed Run Command installs a host
 firewall guard. The first `FORWARD` rule jumps to `DOCKER-USER`; its first rule
 drops traffic to IMDS (`169.254.169.254`). A Docker systemd `ExecStartPre` installs
 the same guard before daemon/container restarts. Reject privileged, host-network,
-host-PID and network-administrator containers. Recheck the guard before publication
+host-PID containers and added capabilities. Recheck the guard before publication
 and status; the isolated host can still obtain its own managed identity token.
 
 Give the system-assigned VM principal **Key Vault Secrets Officer at its exact
