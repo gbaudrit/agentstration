@@ -179,6 +179,7 @@ const sidebars = {
         'contributing/preview-on-demand',
         'contributing/preview-automation',
         'contributing/preview-access',
+        'contributing/preview-credentials',
         'contributing/documentation',
         'contributing/github-governance',
       ],

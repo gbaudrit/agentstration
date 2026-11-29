@@ -23,7 +23,7 @@ from test_lifecycle import Host
 GUID = '2e65e8a4-0f73-49b6-ae24-636a65d7e793'
 
 
-def failed_guest(value, owner='00000000-0000-4000-8000-000000000020'):
+def failed_guest(value, owner='00000000-0000-4000-8000-000000000020', credential_context=None):
     """Run the real guest and Docker lifecycle against the existing bounded Docker fake."""
     host = Host()
     events = []
@@ -37,7 +37,7 @@ def failed_guest(value, owner='00000000-0000-4000-8000-000000000020'):
         if args == ('rm', '--force', 'registry'):
             return 'registry'
         return host.docker(*args)
-    def open_connector(*_args):
+    def open_connector(*_args, **_kwargs):
         events.append('administration-connected')
         host.fail_up = True
         next(item for item in host.resources['containers']
@@ -54,7 +54,7 @@ def failed_guest(value, owner='00000000-0000-4000-8000-000000000020'):
             patch.object(access_host, 'application_ready', return_value=False):
         root = Path(temporary)
         result = azure_host.run('deploy', value,
-            registry_image=preview.read_json(azure.TRANSPORT)['registryImage'], root=root, access_owner=owner,
+            registry_image=preview.read_json(azure.TRANSPORT)['registryImage'], root=root, access_owner=owner, credential_context=credential_context,
             access_config={'ownerId': owner, 'hostname': 'dev-' + value['environmentId'] + '.agentstration.cloud',
                            'token': 'private-connector-fixture'})
         metadata = preview.read_json(root / 'state' / value['environmentId'] / 'lifecycle.json')

@@ -39,7 +39,12 @@ orchestrator; see [ADR-0255](../../decisions/0255-sqlite-previews-consume-privat
 The optional [Azure preview adapter](../../contributing/preview-azure.md) wraps this
 same Compose lifecycle with external Bicep, OIDC and private OCI archive transfer.
 It creates no Azure dependency in the standalone product or its image packages.
-Its closed-ingress VM has no managed identity. Optional public preview access uses
+Its closed-ingress VM has no managed identity by default. Optional
+[Bootstrap password delivery](../../contributing/preview-credentials.md) adds a
+host-only system identity scoped to one installation secret in a shared Azure
+Key Vault; a persistent container IMDS guard is installed before role assignment.
+This opt-in exception is recorded in [ADR-0277](../../decisions/0277-preview-bootstrap-passwords-use-host-scoped-key-vault-delivery.md)
+and adds no product Vault provider or Runtime dependency. Optional public preview access uses
 an owned outbound Cloudflare tunnel and an isolated credential-stripping local
 proxy, external to the Runtime. See [ADR-0257](../../decisions/0257-azure-previews-use-oidc-and-credential-free-oci-transfer.md)
 for transport/ownership and [ADR-0259](../../decisions/0259-preview-routes-use-owned-tunnels-and-an-isolated-access-proxy.md)

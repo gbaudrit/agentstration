@@ -18,7 +18,10 @@ version in the target region. `latest` is rejected.
 
 The Bicep template creates a B2ms/B4ms VM, a 64 GiB Standard SSD data disk, an
 explicit outbound public IP, NIC, isolated VNet and NSG denying **all** ingress.
-The VM has no Azure identity. Neither SSH nor application ports are publicly
+By default the VM has no Azure identity. The optional
+[Bootstrap password delivery](preview-credentials.md) uses a host-only system
+identity scoped to one secret, with a persistent container IMDS guard installed
+before any role grant (ADR-0277). Neither SSH nor application ports are publicly
 reachable. The application binds guest loopback; the [protected outbound route](preview-access.md)
 publishes `url` only after current Access, ingress and HTTPS probes succeed.
 Bootstrap is disabled by default, just as
@@ -107,8 +110,9 @@ Storage providers and check regional B-family vCPU quota before provisioning.
    the required VM/disk/network operations and deployments, not role assignment,
    user-assigned identity assignment or storage-key access. VM write permission
    inherently allows system-assigned identity configuration: the template sets
-   identity to None and the adapter rejects an observed managed identity before
-   transferring workloads.
+   identity to None by default and the adapter rejects an unrecorded managed
+   identity before transferring workloads. Optional password delivery adds
+   separately reviewed, vault-scoped permissions; it does not broaden this VM role.
 5. Assign **Storage Blob Data Contributor** to that principal **at the staging
    storage account only**. Account scope is necessary for user-delegation key
    generation; the dedicated account limits its data-plane reach. Allow time

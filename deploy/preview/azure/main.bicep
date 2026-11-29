@@ -9,6 +9,8 @@ param vmSize string = 'Standard_B2ms'
 param imageVersion string
 param adminUsername string = 'preview'
 param sshPublicKey string
+@description('Host-only credential delivery, after installing the container IMDS guard.')
+param credentialIdentity bool = false
 @minValue(32)
 @maxValue(256)
 param dataDiskGiB int = 64
@@ -92,7 +94,7 @@ resource dataDisk 'Microsoft.Compute/disks@2024-03-02' = {
 
 resource vm 'Microsoft.Compute/virtualMachines@2024-07-01' = {
   name: '${resourcePrefix}-vm'
-  identity: { type: 'None' }
+  identity: { type: credentialIdentity ? 'SystemAssigned' : 'None' }
   location: location
   tags: ownershipTags
   properties: {
@@ -136,7 +138,7 @@ resource vm 'Microsoft.Compute/virtualMachines@2024-07-01' = {
       networkInterfaces: [{ id: nic.id, properties: { deleteOption: 'Detach' } }]
     }
     diagnosticsProfile: { bootDiagnostics: { enabled: true } }
-    // No VM identity: application containers cannot obtain Azure credentials via IMDS.
+    // The optional host-only identity receives its role only after the adapter installs the IMDS guard.
   }
 }
 
