@@ -92,6 +92,27 @@ class Vault:
 
 
 class CredentialTests(unittest.TestCase):
+    def test_actual_cli_rest_boundary_recognizes_absence_without_hiding_access_or_transport_failures(self):
+        client = object.__new__(azure.Azure)
+        client.request = request()
+        identifier = credentials.vault_id(client.request, 'preview-vault') + '/secrets/fixture'
+        private = 'disposable-private-provider-fixture'
+        for code in ('SecretNotFound', 'ResourceNotFound', 'RoleAssignmentNotFound'):
+            with self.subTest(code=code):
+                diagnostic = 'ERROR: Not Found(' + json.dumps({'error': {'code': code, 'message': private}}) + ')'
+                with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, private, diagnostic)):
+                    self.assertIsNone(credentials.optional(client, identifier, credentials.ARM_API))
+
+        for diagnostic in ('ERROR: Forbidden(' + json.dumps({'error': {'code': 'AuthorizationFailed', 'message': private}}) + ')',
+                           'ERROR: Not Found(' + json.dumps({'error': {'code': 'UnknownResource', 'message': private}}) + ')',
+                           'ERROR: Not Found(plain message SecretNotFound ' + private + ')',
+                           'ERROR: connection failed ' + private):
+            with self.subTest(diagnostic=diagnostic):
+                with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, private, diagnostic)):
+                    with self.assertRaises(RuntimeError) as error:
+                        credentials.optional(client, identifier, credentials.ARM_API)
+                self.assertNotIn(private, str(error.exception))
+
     def test_provider_requires_publication_receipt_preserves_slot_and_resets_owned_resources(self):
         class Provider(Cloud, Vault):
             def __init__(self):
