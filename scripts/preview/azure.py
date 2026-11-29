@@ -3,6 +3,7 @@ import base64
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 import hashlib
+from http import HTTPStatus
 import io
 import json
 import os
@@ -122,8 +123,19 @@ def error_codes(stderr):
     match = re.search(r'ERROR:\s*\(([A-Za-z][A-Za-z0-9_.]{0,79})\)', stderr)
     if match:
         codes.append(match[1])
+    diagnostic = stderr.partition('ERROR:')[2].lstrip()
+    # `az rest` wraps its JSON body in HTTPError's reason(body), unlike
+    # resource commands. Recognize only standard HTTP failure phrases; never
+    # search arbitrary provider messages for JSON or treat HTTP 404 alone as absence.
+    wrapper = re.match(r'^([A-Za-z][A-Za-z -]{0,79})\(', diagnostic)
+    wrapped = bool(wrapper and wrapper[1] in {status.phrase for status in HTTPStatus if status.value >= 400}
+                   and diagnostic.rstrip().endswith(')'))
+    if wrapped:
+        diagnostic = diagnostic[wrapper.end():].rstrip()[:-1].strip()
     try:
-        value, _ = json.JSONDecoder().raw_decode(stderr.partition('ERROR:')[2].lstrip())
+        value, end = json.JSONDecoder().raw_decode(diagnostic)
+        if wrapped and diagnostic[end:].strip():
+            return codes
         collect(value)
     except ValueError:
         pass

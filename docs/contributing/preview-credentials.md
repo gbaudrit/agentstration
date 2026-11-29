@@ -161,3 +161,9 @@ Before claiming live qualification, record protected-main run evidence for:
 
 Live Azure qualification is pending the trusted-main merge and administrator setup;
 offline tests alone do not establish these external access guarantees.
+
+Azure CLI REST failures use HTTP-reason wrappers such as `Not Found({...})`.
+The adapter retains only bounded structured error codes from these bodies.
+Only explicit missing-resource codes allow a secret slot or role assignment to
+be created; authorization failures, unknown codes and malformed responses remain
+fatal. Raw provider messages, targets and response values are never exported.
