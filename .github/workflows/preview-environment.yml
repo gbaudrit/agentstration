@@ -250,6 +250,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OPERATION: ${{ inputs.operation }}
           RESET_BEFORE_DEPLOY: ${{ inputs.reset_before_deploy || false }}
+          PREVIEW_EMAIL_ENABLED: ${{ vars.PREVIEW_EMAIL_ENABLED }}
+          PREVIEW_SMTP_HOST: ${{ vars.PREVIEW_SMTP_HOST }}
+          PREVIEW_SMTP_PORT: ${{ vars.PREVIEW_SMTP_PORT }}
+          PREVIEW_SMTP_TLS: ${{ vars.PREVIEW_SMTP_TLS }}
+          PREVIEW_SMTP_FROM: ${{ vars.PREVIEW_SMTP_FROM }}
+          PREVIEW_SMTP_USERNAME: ${{ secrets.PREVIEW_SMTP_USERNAME }}
+          PREVIEW_SMTP_PASSWORD: ${{ secrets.PREVIEW_SMTP_PASSWORD }}
+          PREVIEW_EMAIL_RECIPIENTS: ${{ secrets.PREVIEW_EMAIL_RECIPIENTS }}
           PREVIEW_EXTENSION_CONFIGURATION: ${{ secrets.PREVIEW_EXTENSION_CONFIGURATION }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}

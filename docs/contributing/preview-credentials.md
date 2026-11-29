@@ -99,6 +99,68 @@ This is the generated **initial Bootstrap password**, not a password-reset servi
 Changing a local account password in Agentstration does not synchronize Key Vault.
 Do not paste credentials into PR comments, workflow output or issue reports.
 
+## Optional private email notification
+
+[#1448](https://github.com/gbaudrit/agentstration/issues/1448) optionally sends the
+verified preview URL and Key Vault retrieval reference by authenticated SMTP.
+The mail contains the secret **name**, never the password or an Azure token. The
+existing VM-to-Key-Vault publication is unchanged; recipients still need Entra
+authentication and Key Vault permission. See [ADR-0278](../decisions/0278-preview-access-references-can-use-private-smtp-notifications.md).
+
+Configure these **environment variables** in protected `preview-deployment`:
+
+| Variable | Value |
+| --- | --- |
+| `PREVIEW_EMAIL_ENABLED` | `true` to opt in; empty or `false` retains portal references in existing public feedback |
+| `PREVIEW_SMTP_HOST` | SMTP hostname supplied by the mail provider, without a URL scheme |
+| `PREVIEW_SMTP_PORT` | Provider's submission port, commonly `465` or `587` |
+| `PREVIEW_SMTP_TLS` | `ssl` for implicit TLS, or `starttls` for mandatory STARTTLS |
+| `PREVIEW_SMTP_FROM` | Sender mailbox address, for example `notifications@example.test` |
+
+Configure these **environment secrets** in that same environment:
+
+| Secret | Value |
+| --- | --- |
+| `PREVIEW_SMTP_USERNAME` | Provider's authenticated SMTP username |
+| `PREVIEW_SMTP_PASSWORD` | Mailbox SMTP password, entered directly into GitHub |
+| `PREVIEW_EMAIL_RECIPIENTS` | One to ten distinct mailbox addresses separated by commas; no display names or line breaks |
+
+Use the host, port and TLS combination documented for the actual mailbox offer;
+SMTP is provider-neutral, not tied to OVH. Outbound submission requires a valid
+server certificate and never falls back to plaintext. Authentication/recipient
+configuration is taken only from the protected environment, not PR content.
+The deployment process temporarily removes all mail settings from its environment
+before any provider subprocess/guest work, then restores them for later actions.
+No mail settings are added to application configuration, requests or OCI images.
+
+Both manual and automatic Azure deploys use the same notification boundary.
+Only a verified URL with a confirmed host credential-publication receipt can
+trigger a message, including protected administration when Bootstrap is still
+incomplete. Status/destroy/validation and dry-run reconciliation send nothing.
+An explicit preserving `/preview deploy` requests another notification. No
+automatic SMTP retry is performed, because retrying an uncertain handoff can
+duplicate messages. Each SMTP operation has a 20-second socket timeout.
+
+When email is enabled, newly returned lifecycle results, artifacts and public
+comments omit the credential reference. Feedback reports `email-submitted` only
+after all configured recipients were accepted by SMTP; this does not prove inbox
+delivery. Check spam folders and the provider's delivery facilities separately.
+Invalid configuration or SMTP failure reports `email-failed`, withholds the
+reference and leaves the actual preview availability unchanged. A later status
+reports the configured email route without claiming a past message was sent.
+There is no fallback that republishes the Key Vault reference after mail failure.
+
+This reduces disclosure of the retrieval reference; it does not conceal all
+infrastructure metadata. Existing public comments, logs/artifacts and repository
+history are not scrubbed, and ordinary provider resource IDs remain in technical
+results. Removing this option restores the default portal-reference behavior.
+
+Validation before enabling live use: configure an authorized recipient directly
+in GitHub, merge the trusted tooling, explicitly request a deploy, confirm the
+notification and RBAC-protected retrieval, then verify a status sends no mail.
+Offline tests use fake SMTP transports and never send real email. Live delivery
+requires a separate maintainer confirmation.
+
 ## Lifecycle and failure behavior
 
 The host generates the password in its existing protected configuration and

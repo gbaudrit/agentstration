@@ -66,6 +66,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          PREVIEW_EMAIL_ENABLED: ${{ vars.PREVIEW_EMAIL_ENABLED }}
+          PREVIEW_SMTP_HOST: ${{ vars.PREVIEW_SMTP_HOST }}
+          PREVIEW_SMTP_PORT: ${{ vars.PREVIEW_SMTP_PORT }}
+          PREVIEW_SMTP_TLS: ${{ vars.PREVIEW_SMTP_TLS }}
+          PREVIEW_SMTP_FROM: ${{ vars.PREVIEW_SMTP_FROM }}
+          PREVIEW_SMTP_USERNAME: ${{ secrets.PREVIEW_SMTP_USERNAME }}
+          PREVIEW_SMTP_PASSWORD: ${{ secrets.PREVIEW_SMTP_PASSWORD }}
+          PREVIEW_EMAIL_RECIPIENTS: ${{ secrets.PREVIEW_EMAIL_RECIPIENTS }}
           PREVIEW_EXTENSION_CONFIGURATION: ${{ secrets.PREVIEW_EXTENSION_CONFIGURATION }}
           AZURE_PREVIEW_REGION: ${{ vars.AZURE_PREVIEW_REGION }}
           AZURE_PREVIEW_IMAGE_VERSION: ${{ vars.AZURE_PREVIEW_IMAGE_VERSION }}

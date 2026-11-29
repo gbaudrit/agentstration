@@ -124,7 +124,16 @@ def completed(result, operation, repository, run_url, request=None, reset_before
                      + '; Bootstrap: **' + result.get('bootstrapOutcome', 'not-confirmed') + '**.')
     if result.get('url'):
         lines += ['[**Open Agentstration**](' + result['url'] + ')']
-        if result.get('bootstrapCredential') and request:
+        delivery = result.get('bootstrapCredentialDelivery')
+        if delivery is not None:
+            import preview_mail
+            preview.require(delivery in preview_mail.DELIVERIES, 'Invalid preview email delivery state.')
+            lines.append({
+                'email-submitted': 'Access details sent through the configured email notification. Check the configured inboxes and spam folders.',
+                'email-failed': 'Email notification failed. The preview remains available; check the protected SMTP settings and retry `/preview deploy`. Key Vault details are withheld from public feedback.',
+                'email': 'Key Vault details are withheld from public feedback. Use `/preview deploy` to request the configured email notification.'
+            }[delivery])
+        elif result.get('bootstrapCredential') and request:
             import azure_credentials
             credential = azure_credentials.validate_public(request, result['bootstrapCredential'])
             lines.append('[**Retrieve the Bootstrap password in Azure Key Vault**](' + credential['portalUrl'] + ')\n\n'
