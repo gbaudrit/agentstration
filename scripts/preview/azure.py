@@ -23,6 +23,7 @@ import preview
 import access
 import capacity
 import azure_credentials as credentials
+import preview_mail
 
 OWNER = 'agentstration.preview.owner'
 ENVIRONMENT = 'agentstration.preview.environment'
@@ -613,6 +614,14 @@ unset BUNDLE_URL
 
 def execute(action, request, client_factory=Azure, now=None, route_factory=access.Routes, extension_configuration=None,
             reset_before_deploy=False, deletion_reason='manual', automation_context=None, guard=None):
+    with preview_mail.isolated_settings(os.environ) as mail_settings:
+        value = _execute(action, request, client_factory, now, route_factory, extension_configuration,
+                         reset_before_deploy, deletion_reason, automation_context, guard)
+        return preview_mail.finish(value, request, action, mail_settings)
+
+
+def _execute(action, request, client_factory, now, route_factory, extension_configuration,
+             reset_before_deploy, deletion_reason, automation_context, guard):
     raw_configuration = os.environ.pop("PREVIEW_EXTENSION_CONFIGURATION", "") or "{}"
     contract.operation(action, request)
     preview.require(type(reset_before_deploy) is bool and (not reset_before_deploy or action == 'deploy'),

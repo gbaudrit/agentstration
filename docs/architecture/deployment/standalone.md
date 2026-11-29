@@ -49,3 +49,10 @@ an owned outbound Cloudflare tunnel and an isolated credential-stripping local
 proxy, external to the Runtime. See [ADR-0257](../../decisions/0257-azure-previews-use-oidc-and-credential-free-oci-transfer.md)
 for transport/ownership and [ADR-0259](../../decisions/0259-preview-routes-use-owned-tunnels-and-an-isolated-access-proxy.md)
 for the protected route and remaining live qualification.
+
+An optional authenticated SMTP notification in that external adapter can deliver
+the verified preview and Key Vault retrieval links to protected, fixed recipients.
+It never retrieves or emails the password; newly produced public results omit the
+Key Vault reference in email mode. Mail failure is reported independently from
+application availability. This adds no product notification service; see
+[ADR-0278](../../decisions/0278-preview-access-references-can-use-private-smtp-notifications.md).
