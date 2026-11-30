@@ -24,23 +24,8 @@ public sealed class ToolSetAccessRelationships : IResourceAccessRelationshipProv
         if (resource.Identity.Kind == ToolResourceKinds.ToolSet)
         {
             var set = resource.Payload.Deserialize<ToolSetResource>(JsonOptions)!;
-            var members = new HashSet<Guid>();
-            foreach (var member in set.Definition.Members)
-            {
-                // This is an explicit persisted composition reference, not an inferred name/prefix grouping.
-                var match = documents.Values.SingleOrDefault(value => value.Identity.Kind == ToolResourceKinds.Tool
-                    && value.Identity.ScopeRef == resource.Identity.ScopeRef
-                    && value.Identity.ScopeRef == (member.Tool.ScopeRef ?? set.ScopeRef)
-                    && value.Identity.Namespace == (member.Tool.Namespace ?? set.Namespace)
-                    && value.Identity.Name == member.Tool.Name);
-                if (match is null || member.ToolUid is { } uid && uid != match.Identity.Uid
-                    || member.ToolGeneration is { } generation && generation != match.Identity.Generation) continue;
-                if (resource.Governance.IsManaged && (member.ToolUid is null || member.ToolGeneration is null
-                    || !SameManager(resource.Governance, match.Governance)
-                    || resource.Governance.Origin.ResourceUid != match.Governance.Origin.ResourceUid)) continue;
-                members.Add(match.Identity.Uid);
-            }
-            return new() { Collection = true, Members = members.ToArray(), Available = set.Definition.Enabled };
+            var members = Members(resource, documents, false);
+            return new() { Collection = true, Groups = [resource.Identity.Uid], Members = members, Available = set.Definition.Enabled };
         }
         if (resource.Identity.Kind == ToolResourceKinds.ToolProvider)
         {
@@ -54,7 +39,8 @@ public sealed class ToolSetAccessRelationships : IResourceAccessRelationshipProv
                     && (provider.Namespace ?? value.Identity.Namespace) == resource.Identity.Namespace)
                 .Select(value => value.Identity.Uid).ToArray();
             var provider = resource.Payload.Deserialize<ToolProviderResource>(JsonOptions)!;
-            return new() { Collection = true, Members = members, Available = provider.Definition.Enabled
+            return new() { Collection = true, Members = members, Groups = documents.Values.Where(value => value.Identity.Kind == ToolResourceKinds.ToolSet
+                && value.Identity.ScopeRef == resource.Identity.ScopeRef && Describe(value, documents).Members.Intersect(members).Any()).Select(value => value.Identity.Uid).ToArray(), Available = provider.Definition.Enabled
                 && provider.Definition.Discovery.Status == "connected" };
         }
         if (resource.Identity.Kind != ToolResourceKinds.Tool) return new();
@@ -62,32 +48,7 @@ public sealed class ToolSetAccessRelationships : IResourceAccessRelationshipProv
         foreach (var candidate in documents.Values.Where(value => value.Identity.Kind == ToolResourceKinds.ToolSet
             && value.Identity.ScopeRef == resource.Identity.ScopeRef))
         {
-            var set = candidate.Payload.Deserialize<ToolSetResource>(JsonOptions);
-            if (set is null) continue;
-            if (candidate.Governance.IsManaged && resource.Governance.IsManaged
-                && SameManager(candidate.Governance, resource.Governance)
-                && candidate.Governance.Origin.ResourceUid == resource.Governance.Origin.ResourceUid
-                && set.Definition.Members.Any(member => member.ToolUid == resource.Identity.Uid
-                    && member.ToolGeneration == resource.Identity.Generation
-                    && member.Tool.Name == resource.Identity.Name
-                    && (member.Tool.ScopeRef ?? set.ScopeRef) == resource.Identity.ScopeRef
-                    && (member.Tool.Namespace ?? set.Namespace) == resource.Identity.Namespace))
-            {
-                // Same trusted manager may confer administrative inheritance before publication.
-                sources.Add(candidate.Identity.Uid);
-                continue;
-            }
-            // Every other composition needs published, exact same-owner member pins.
-            foreach (var publication in documents.Values.Where(value => value.Identity.Kind == ToolResourceKinds.ToolSetVersion
-                && value.Identity.ScopeRef == candidate.Identity.ScopeRef))
-            {
-                var version = publication.Payload.Deserialize<ToolSetVersionResource>(JsonOptions);
-                if (version?.ToolSetUid == candidate.Identity.Uid && version.ToolSetGeneration == candidate.Identity.Generation
-                    && version.Version == set.Definition.Version && version.Members.Any(member =>
-                    member.ToolUid == resource.Identity.Uid && member.ToolGeneration == resource.Identity.Generation
-                    && member.ToolScopeRef == resource.Identity.ScopeRef && member.ToolNamespace == resource.Identity.Namespace
-                    && member.ToolName == resource.Identity.Name)) sources.Add(candidate.Identity.Uid);
-            }
+            if (Members(candidate, documents, true).Contains(resource.Identity.Uid)) sources.Add(candidate.Identity.Uid);
         }
         var tool = resource.Payload.Deserialize<ToolResource>(JsonOptions)!;
         var providerReference = tool.Definition.Provider;
@@ -95,9 +56,50 @@ public sealed class ToolSetAccessRelationships : IResourceAccessRelationshipProv
             value.Identity.Kind == ToolResourceKinds.ToolProvider && value.Identity.ScopeRef == (providerReference.ScopeRef ?? tool.ScopeRef)
             && value.Identity.Namespace == (providerReference.Namespace ?? tool.Namespace) && value.Identity.Name == providerReference.Name);
         var providerState = providerDocument?.Payload.Deserialize<ToolProviderResource>(JsonOptions);
-        return new() { InheritFrom = sources.ToArray(), Available = (resource.OperationalEnabled ?? tool.Definition.Enabled)
-            && tool.Definition.Discovery?.Available == true && providerState?.Definition.Enabled == true
+        return new() { InheritFrom = sources.ToArray(), Enabled = resource.OperationalEnabled ?? tool.Definition.Enabled,
+            Available = tool.Definition.Discovery?.Available == true && providerState?.Definition.Enabled == true
             && providerState.Definition.Discovery.Status == "connected" };
+    }
+    private static IReadOnlyList<Guid> Members(ResourceAccessDocument document,
+        IReadOnlyDictionary<Guid, ResourceAccessDocument> documents, bool inheritance)
+    {
+        var set = document.Payload.Deserialize<ToolSetResource>(JsonOptions)!;
+        bool SameOwner(ResourceAccessDocument tool, bool published = false) => tool.Identity.Kind == ToolResourceKinds.Tool
+            && tool.Identity.ScopeRef == document.Identity.ScopeRef
+            && (!document.Governance.IsManaged || SameManager(document.Governance, tool.Governance)
+                && document.Governance.Origin.ResourceUid == tool.Governance.Origin.ResourceUid
+                || published && document.Governance.ManagedBy?.Kind == ResourceManagementAuthorityKind.ExtensionInstallation
+                    && tool.Governance.ManagedBy?.Kind == ResourceManagementAuthorityKind.ExtensionInstallation
+                    && document.Governance.Origin.Kind == ResourceOriginKind.Extension && tool.Governance.Origin.Kind == ResourceOriginKind.Extension
+                    && document.Governance.Origin.ResourceUid is { } registration && registration == tool.Governance.Origin.ResourceUid);
+        // A matching immutable publication supplies exact pins. Otherwise a managed draft needs its own UID/generation proofs.
+        var publications = documents.Values.Where(value => value.Identity.Kind == ToolResourceKinds.ToolSetVersion
+            && value.Identity.ScopeRef == document.Identity.ScopeRef && value.Identity.Namespace == document.Identity.Namespace
+            && (!document.Governance.IsManaged || SameManager(document.Governance, value.Governance)
+                && document.Governance.Origin.ResourceUid == value.Governance.Origin.ResourceUid))
+            .Select(value => value.Payload.Deserialize<ToolSetVersionResource>(JsonOptions)).OfType<ToolSetVersionResource>()
+            .Where(value => value.ToolSetUid == document.Identity.Uid && value.ToolSetName == document.Identity.Name
+                && value.ToolSetGeneration == document.Identity.Generation && value.Version == set.Definition.Version).ToArray();
+        if (publications.Length > 1) return [];
+        var publication = publications.SingleOrDefault();
+        if (publication is not null)
+            return publication.Members.Where(member => documents.TryGetValue(member.ToolUid, out var tool) && SameOwner(tool, true)
+                && member.ToolScopeRef == tool.Identity.ScopeRef && member.ToolNamespace == tool.Identity.Namespace
+                && member.ToolName == tool.Identity.Name && member.ToolGeneration == tool.Identity.Generation)
+                .Select(member => member.ToolUid).Distinct().ToArray();
+        if (inheritance && !document.Governance.IsManaged) return [];
+        var members = new HashSet<Guid>();
+        foreach (var member in set.Definition.Members)
+        {
+            var match = documents.Values.SingleOrDefault(value => SameOwner(value)
+                && value.Identity.ScopeRef == (member.Tool.ScopeRef ?? set.ScopeRef)
+                && value.Identity.Namespace == (member.Tool.Namespace ?? set.Namespace) && value.Identity.Name == member.Tool.Name);
+            if (match is null || member.ToolUid is { } uid && uid != match.Identity.Uid
+                || member.ToolGeneration is { } generation && generation != match.Identity.Generation
+                || document.Governance.IsManaged && (member.ToolUid is null || member.ToolGeneration is null)) continue;
+            members.Add(match.Identity.Uid);
+        }
+        return members.ToArray();
     }
     private static bool SameManager(ResourceGovernance left, ResourceGovernance right) =>
         left.ManagedBy is { } manager && right.ManagedBy is { } other

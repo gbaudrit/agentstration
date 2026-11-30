@@ -52,6 +52,44 @@ public sealed class ToolSetAccessEvidenceTests
         Assert.IsFalse(new ToolSetAccessRelationships().Describe(documents[version.Uid], documents).Valid);
     }
 
+    [TestMethod]
+    public void CurrentPublicationPinsSupplyTheSameMembersForAdministrationAndInheritance()
+    {
+        var governance = ResourceGovernance.Extension("registration-a", "tests.a", "1.0.0", Guid.NewGuid());
+        var tool = Tool(ResourceScopeRef.Instance, governance);
+        var set = Set(tool, ResourceScopeRef.Instance, ResourceGovernance.Extension("bundle-installation", "tests.a", "1.0.0", governance.Origin.ResourceUid));
+        set = set with { Definition = set.Definition with { Members = [set.Definition.Members[0] with { ToolUid = null, ToolGeneration = null }] } };
+        var member = new PublishedToolSetMember
+        {
+            Capability = "read", Route = "default", ToolName = tool.Name, ToolNamespace = tool.Namespace,
+            ToolScopeRef = tool.ScopeRef!.Value, ToolUid = tool.Uid, ToolGeneration = tool.Generation,
+            ProviderName = "fixture", ProviderNamespace = ResourceNamespace.Default, ProviderScopeRef = ResourceScopeRef.Instance,
+            ProviderUid = Guid.NewGuid(), ProviderGeneration = 1, ExternalToolId = "read", InputSchema = JsonSerializer.SerializeToElement(new { type = "object" })
+        };
+        var version = new ToolSetVersionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1, Kind = ToolResourceKinds.ToolSetVersion, Uid = Guid.NewGuid(), Generation = 1,
+            ScopeRef = ResourceScopeRef.Instance, Governance = set.Governance, Metadata = new() { Name = "reads-v1" },
+            ToolSetName = set.Name, ToolSetUid = set.Uid, ToolSetGeneration = set.Generation, Version = set.Definition.Version,
+            DefinitionHash = "hash", PublishedAt = DateTimeOffset.UnixEpoch, Members = [member]
+        };
+        var documents = new[] { Document(tool), Document(set), Document(version) }.ToDictionary(value => value.Identity.Uid);
+        var provider = new ToolSetAccessRelationships();
+        CollectionAssert.AreEqual(new[] { tool.Uid }, provider.Describe(documents[set.Uid], documents).Members.ToArray());
+        CollectionAssert.AreEqual(new[] { set.Uid }, provider.Describe(documents[tool.Uid], documents).InheritFrom.ToArray());
+        documents[version.Uid] = Document(version with { Members = [member with { ToolGeneration = 99 }] });
+        Assert.IsEmpty(provider.Describe(documents[set.Uid], documents).Members);
+        Assert.IsEmpty(provider.Describe(documents[tool.Uid], documents).InheritFrom);
+        documents[version.Uid] = Document(version with { ToolSetUid = Guid.NewGuid() });
+        Assert.IsEmpty(provider.Describe(documents[set.Uid], documents).Members);
+        documents[version.Uid] = Document(version with { Governance = ResourceGovernance.Extension("other", "other", "1.0.0", Guid.NewGuid()) });
+        Assert.IsEmpty(provider.Describe(documents[set.Uid], documents).Members);
+        documents[version.Uid] = Document(version);
+        var duplicate = version with { Uid = Guid.NewGuid(), Metadata = new() { Name = "ambiguous-publication" } };
+        documents[duplicate.Uid] = Document(duplicate);
+        Assert.IsEmpty(provider.Describe(documents[set.Uid], documents).Members, "Ambiguous publication evidence must fail closed.");
+    }
+
     private static IReadOnlyList<Guid> Sources(ToolResource tool, ToolSetResource set)
     {
         var documents = new[] { Document(tool), Document(set) }.ToDictionary(value => value.Identity.Uid);

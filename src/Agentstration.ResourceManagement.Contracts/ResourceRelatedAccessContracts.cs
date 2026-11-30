@@ -10,16 +10,24 @@ public sealed record ResourceRelatedAccessItem(ResourceAccessIdentity Resource, 
     ResourceAccessPolicyResponse? Policy)
 {
     public string? DisplayName { get; init; }
+    public IReadOnlyList<Guid> MemberUids { get; init; } = [];
+    public IReadOnlyList<Guid> InheritFrom { get; init; } = [];
+    public bool CanActivate { get; init; }
+    public bool? Enabled { get; init; }
+    public bool? Available { get; init; }
+    public string? OperationalETag { get; init; }
 }
 public sealed record ResourceRelatedAccessSnapshot(ResourceAccessIdentity Parent,
     string MembershipToken, IReadOnlyList<ResourceRelatedAccessItem> Resources)
 {
     public bool CanManage { get; init; }
+    public IReadOnlyList<ResourceRelatedAccessItem> Groups { get; init; } = [];
 }
 public sealed record ResourceRelatedAccessRequest(ResourceScopeRef ConsumerScopeRef,
     ResourceRelatedAccessMode Mode, string MembershipToken, IReadOnlyDictionary<Guid, string?> PolicyETags)
 {
     public IReadOnlyList<Guid>? ResourceUids { get; init; }
+    public bool Individual { get; init; }
 }
 public sealed record ResourceRelatedAccessResult(Guid ResourceUid, bool Applied, string? ErrorCode);
 public sealed record ResourceRelatedAccessEvaluation(bool Eligible, int Discoverable, int Usable,
@@ -27,3 +35,20 @@ public sealed record ResourceRelatedAccessEvaluation(bool Eligible, int Discover
 {
     public int Unavailable { get; init; }
 }
+
+public sealed record ResourceRelatedAccessChange(ResourceScopeRef ConsumerScopeRef, ResourceRelatedAccessMode Mode,
+    IReadOnlyList<Guid>? ResourceUids = null, bool Individual = false);
+public sealed record ResourceRelatedAccessPreviewRequest(string MembershipToken,
+    IReadOnlyDictionary<Guid, string?> PolicyETags, IReadOnlyList<ResourceRelatedAccessChange> Changes,
+    IReadOnlyList<ResourceScopeRef> ConsumerScopes);
+public sealed record ResourceRelatedAccessResourceEvaluation(Guid ResourceUid, bool Discoverable, bool Authorized,
+    string ReasonCode, ResourceRelatedAccessMode? ExplicitMode, bool Disabled, bool Unavailable)
+{
+    public bool HasExplicitRule { get; init; }
+}
+public sealed record ResourceRelatedAccessScopePreview(ResourceScopeRef ConsumerScopeRef,
+    ResourceRelatedAccessEvaluation Evaluation, IReadOnlyList<ResourceRelatedAccessResourceEvaluation> Resources);
+public sealed record ResourceRelatedAccessPreview(IReadOnlyList<ResourceRelatedAccessScopePreview> Scopes,
+    IReadOnlyList<ResourceRelatedAccessResult> Results);
+public sealed record ResourceRelatedActivationRequest(string MembershipToken, bool Enabled,
+    IReadOnlyDictionary<Guid, string?> OperationalETags, IReadOnlyList<Guid> ResourceUids);

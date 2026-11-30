@@ -2,6 +2,11 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Api.Contracts;
+using Agentstration.Extensions.Contracts;
+using Agentstration.Identity.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.Tools;
+using Microsoft.Extensions.DependencyInjection;
 using Agentstration.Parameters;
 using Agentstration.Parameters.Contracts;
 using Agentstration.ResourceManagement.Contracts;
@@ -89,4 +94,68 @@ public sealed class ResourceAccessPolicyApiTests : ModelManagementApiTestBase
         Assert.AreEqual(HttpStatusCode.NotFound,
             (await client.GetAsync($"/api/resource-access-policies/{resource.Uid:D}")).StatusCode);
     }
+    [TestMethod]
+    public async Task RelatedPreviewAndActivationKeepPolicyAndOperationalCommandsIndependentAndRejectDescendantAdministration()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        var context = await GetBootstrapContextAsync(factory);
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
+        Guid parentUid;
+        ToolResource tool;
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
+        {
+            var store = factory.Services.GetRequiredService<IResourceStore>();
+            var registration = await store.PutExactAsync(ResourceScopeRef.Instance, new ExtensionRegistrationResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1, Kind = ExtensionKinds.ExtensionRegistration, ScopeRef = ResourceScopeRef.Instance,
+                Metadata = new() { Name = "feature-preview-api" }, Generation = 1,
+                Definition = new() { DisplayName = "Feature preview", Endpoint = new("http://localhost:1"), ExpectedExtensionId = "tests.preview" }
+            }, null, true, default);
+            parentUid = registration.Value.Uid;
+            using var governance = factory.Services.GetRequiredService<IResourceGovernanceContext>().Push(ResourceGovernance.Extension(
+                "/instance/ExtensionRegistration/default/feature-preview-api", "tests.preview", "1.0.0", parentUid));
+            tool = (await store.PutExactAsync(ResourceScopeRef.Instance, new ToolResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1, Kind = ToolResourceKinds.Tool, ScopeRef = ResourceScopeRef.Instance,
+                Metadata = new() { Name = "feature-preview-api" }, Generation = 1,
+                Definition = new() { DisplayName = "Feature preview", ExternalId = "preview", Enabled = false,
+                    Schema = new() { Input = JsonSerializer.SerializeToElement(new { type = "object" }) } }
+            }, null, true, default)).Value;
+        }
+        var policy = new ResourceAccessPolicy(new(parentUid, ResourceScopeRef.Instance, ResourceNamespace.Default, ExtensionKinds.ExtensionRegistration), [])
+            { AllDescendantActions = [ResourceAccessAction.Discover, ResourceAccessAction.Use] };
+        using var grant = await client.PutAsJsonAsync($"/api/resource-access-policies/{parentUid}", policy);
+        Assert.AreEqual(HttpStatusCode.OK, grant.StatusCode);
+        var snapshot = (await client.GetFromJsonAsync<ResourceRelatedAccessSnapshot>($"/api/resource-access-policies/{parentUid}/related"))!;
+        var workspace = ResourceScopeRef.Workspace(context.WorkspaceId);
+        var preview = new ResourceRelatedAccessPreviewRequest(snapshot.MembershipToken, snapshot.Resources.ToDictionary(item => item.Resource.Uid, item => item.Policy?.ETag),
+            [new(workspace, ResourceRelatedAccessMode.Allow)], [workspace]);
+        using var response = await client.PostAsJsonAsync($"/api/resource-access-policies/{parentUid}/related/preview", preview);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        var result = (await response.Content.ReadFromJsonAsync<ResourceRelatedAccessPreview>())!;
+        Assert.IsTrue(result.Scopes.Single().Resources.Single().Authorized);
+        Assert.IsTrue(result.Scopes.Single().Resources.Single().Disabled);
+        using var missingPolicy = await client.GetAsync($"/api/resource-access-policies/{tool.Uid}");
+        Assert.AreEqual(HttpStatusCode.NotFound, missingPolicy.StatusCode);
+        var activation = new ResourceRelatedActivationRequest(snapshot.MembershipToken, true,
+            snapshot.Resources.ToDictionary(item => item.Resource.Uid, item => item.OperationalETag), [tool.Uid]);
+        using var activated = await client.PostAsJsonAsync($"/api/resource-access-policies/{parentUid}/related/activation", activation);
+        Assert.AreEqual(HttpStatusCode.OK, activated.StatusCode);
+        Assert.IsTrue((await activated.Content.ReadFromJsonAsync<ResourceRelatedAccessResult[]>())!.Single().Applied);
+        using var stale = await client.PostAsJsonAsync($"/api/resource-access-policies/{parentUid}/related/preview", preview with { MembershipToken = "stale" });
+        Assert.AreEqual(HttpStatusCode.Conflict, stale.StatusCode);
+        using var forged = await client.PostAsJsonAsync($"/api/resource-access-policies/{parentUid}/related/preview", preview with { Changes = [new(workspace, ResourceRelatedAccessMode.Allow, [Guid.NewGuid()], true)] });
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, forged.StatusCode);
+        using var missingChanges = await client.PostAsJsonAsync($"/api/resource-access-policies/{parentUid}/related/preview", preview with { Changes = null! });
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, missingChanges.StatusCode);
+        using var missingMembers = await client.PostAsJsonAsync($"/api/resource-access-policies/{parentUid}/related/activation", activation with { ResourceUids = null! });
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, missingMembers.StatusCode);
+        SelectConsoleContext(client, workspace);
+        using var denied = await client.PostAsJsonAsync($"/api/resource-access-policies/{parentUid}/related/preview", preview);
+        Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
+        using var deniedActivation = await client.PostAsJsonAsync($"/api/resource-access-policies/{parentUid}/related/activation", activation);
+        Assert.AreEqual(HttpStatusCode.Forbidden, deniedActivation.StatusCode);
+    }
+
 }

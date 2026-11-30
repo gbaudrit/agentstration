@@ -423,10 +423,16 @@ export const TestIds = {
     saved: 'resource-access-saved',
     invalidTarget: 'resource-access-invalid-target',
   },
+  relatedFeatures: {
+    inventory: 'governed-resource-inventory',
+    collection: 'feature-collection',
+  },
   relatedResourceAccess: {
     panel: 'resource-related-access',
     scope: 'resource-related-scope',
-    details: 'resource-related-details',
+    expand: 'resource-related-expand',
+    scopeDetails: 'resource-related-scope-details',
+    resourceMode: 'resource-related-resource-mode',
     save: 'resource-related-save',
     discard: 'resource-related-discard',
     saved: 'resource-related-saved',

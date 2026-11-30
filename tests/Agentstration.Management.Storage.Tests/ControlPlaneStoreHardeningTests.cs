@@ -463,7 +463,8 @@ public sealed class ControlPlaneStoreHardeningTests
         var runtimeContext = new CurrentRequestContext();
         using var runtimeScope = runtimeContext.PushSystem();
         var resolver = new ResourceRuntimeAgentResolver(fixture.Store, fixture.Queries,
-            new AllowAccessPolicies(), runtimeContext, runtimeContext);
+            new AllowAccessPolicies(), runtimeContext, runtimeContext,
+            fixture.Provider.GetRequiredService<IResourceOperationalStateStore>());
         var resolved = await resolver.ResolveAsync(new RuntimeAgentReference("sql-expert", 3) { Namespace = packNamespace }, default);
 
         Assert.AreEqual(agent.Value.Uid, resolved.AgentId);

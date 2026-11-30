@@ -9,6 +9,8 @@ public sealed record ResourceAccessPolicySnapshot(ResourceAccessPolicy Policy, s
 
 public interface IResourceAccessPolicyClient
 {
+    Task<ResourceRelatedAccessPreview> PreviewRelatedAsync(Guid uid, ResourceRelatedAccessPreviewRequest request, CancellationToken token) => throw new NotSupportedException();
+    Task<IReadOnlyList<ResourceRelatedAccessResult>> ActivateRelatedAsync(Guid uid, ResourceRelatedActivationRequest request, CancellationToken token) => throw new NotSupportedException();
     Task<ResourceRelatedAccessSnapshot> GetRelatedAsync(Guid uid, CancellationToken token) => throw new NotSupportedException();
     Task<ResourceRelatedAccessEvaluation> EvaluateRelatedAsync(Guid uid, Agentstration.Resources.ResourceScopeRef consumer, CancellationToken token) => throw new NotSupportedException();
     Task<IReadOnlyList<ResourceRelatedAccessResult>> ApplyRelatedAsync(Guid uid, ResourceRelatedAccessRequest request, CancellationToken token) => throw new NotSupportedException();
@@ -20,6 +22,20 @@ public interface IResourceAccessPolicyClient
 
 public sealed class ResourceAccessPolicyApiClient(HttpClient httpClient) : IResourceAccessPolicyClient
 {
+    public async Task<ResourceRelatedAccessPreview> PreviewRelatedAsync(Guid uid, ResourceRelatedAccessPreviewRequest body, CancellationToken token)
+    {
+        using var response = await httpClient.PostAsJsonAsync($"{Path(uid)}/related/preview", body, token);
+        await ApiResponse.EnsureSuccessAsync(response, token);
+        return await response.Content.ReadFromJsonAsync<ResourceRelatedAccessPreview>(token)
+            ?? throw new InvalidOperationException("The related access preview is empty.");
+    }
+    public async Task<IReadOnlyList<ResourceRelatedAccessResult>> ActivateRelatedAsync(Guid uid, ResourceRelatedActivationRequest body, CancellationToken token)
+    {
+        using var response = await httpClient.PostAsJsonAsync($"{Path(uid)}/related/activation", body, token);
+        await ApiResponse.EnsureSuccessAsync(response, token);
+        return await response.Content.ReadFromJsonAsync<ResourceRelatedAccessResult[]>(token)
+            ?? throw new InvalidOperationException("The activation result is empty.");
+    }
     public async Task<ResourceRelatedAccessSnapshot> GetRelatedAsync(Guid uid, CancellationToken token)
     {
         using var response = await httpClient.GetAsync($"{Path(uid)}/related", token);

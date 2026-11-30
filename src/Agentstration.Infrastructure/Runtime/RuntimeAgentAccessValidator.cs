@@ -1,12 +1,13 @@
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 
 namespace Agentstration.Infrastructure.Runtime;
 
 public sealed class RuntimeAgentAccessValidator(
-    IResourceAccessPolicyService accessPolicies)
+    IResourceAccessPolicyService accessPolicies, IResourceOperationalStateStore states)
     : IRuntimeAgentAccessValidator
 {
     public async Task ValidateUseAsync(
@@ -16,19 +17,15 @@ public sealed class RuntimeAgentAccessValidator(
     {
         if (agent.AgentScopeRef is not { } ownerScopeRef)
             throw NotFound(agent);
-        if (ownerScopeRef == consumerScopeRef) return;
-
-        var decision = await accessPolicies.EvaluateAsync(
-            new ResourceAccessIdentity(
-                agent.AgentId,
-                ownerScopeRef,
-                agent.AgentNamespace,
-                "Agent",
-                agent.Generation),
-            consumerScopeRef,
-            ResourceAccessAction.Use,
-            cancellationToken);
-        if (!decision.Allowed) throw NotFound(agent);
+        if (ownerScopeRef != consumerScopeRef)
+        {
+            var decision = await accessPolicies.EvaluateAsync(
+                new ResourceAccessIdentity(agent.AgentId, ownerScopeRef, agent.AgentNamespace, "Agent", agent.Generation),
+                consumerScopeRef, ResourceAccessAction.Use, cancellationToken);
+            if (!decision.Allowed) throw NotFound(agent);
+        }
+        if ((await states.GetAsync(new(agent.AgentId, ownerScopeRef, agent.AgentNamespace, "Agent"), cancellationToken))?.Enabled == false)
+            throw new RuntimeAgentResolutionException("agent_disabled", "The Agent is administratively disabled.");
     }
 
     private static RuntimeAgentResolutionException NotFound(ResolvedRuntimeAgent agent) =>

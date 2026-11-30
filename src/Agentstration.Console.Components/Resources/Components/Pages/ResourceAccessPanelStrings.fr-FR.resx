@@ -130,7 +130,7 @@
   <data name="PendingChanges" xml:space="preserve"><value>Modifications non enregistrées</value></data>
   <data name="ResourceType" xml:space="preserve"><value>Type</value></data>
   <data name="ResourceSearch" xml:space="preserve"><value>Rechercher une ressource…</value></data>
-  <data name="RelatedGovernedTitle" xml:space="preserve"><value>Accès aux ressources gouvernées</value></data>
+  <data name="RelatedGovernedTitle" xml:space="preserve"><value>Accès aux fonctionnalités</value></data>
   <data name="RelatedMembersTitle" xml:space="preserve"><value>Accès aux outils membres</value></data>
   <data name="RelatedToolsTitle" xml:space="preserve"><value>Accès aux outils du fournisseur</value></data>
   <data name="RelatedScopePicker" xml:space="preserve"><value>Tenant ou Workspace</value></data>
@@ -156,4 +156,58 @@
   <data name="RelatedInheritedPending" xml:space="preserve"><value>Règle héritée de {0} en attente</value></data>
   <data name="Kind.DataSourceProfileRevision" xml:space="preserve"><value>Profil de source de données publié</value></data>
   <data name="ResourceResults" xml:space="preserve"><value>Résultats : {0} sur {1}</value></data>
+  <data name="FeatureCount" xml:space="preserve"><value>Fonctionnalités : {0}</value></data>
+  <data name="FeatureState" xml:space="preserve"><value>État opérationnel</value></data>
+  <data name="FeatureActive" xml:space="preserve"><value>Activée</value></data>
+  <data name="FeatureDisabled" xml:space="preserve"><value>Désactivée</value></data>
+  <data name="FeatureUnavailable" xml:space="preserve"><value>Indisponible</value></data>
+  <data name="FeatureActivation" xml:space="preserve"><value>Activation</value></data>
+  <data name="FeatureActivationHelp" xml:space="preserve"><value>L’activation concerne la ressource pour tous ses consommateurs autorisés. Les accès sont conservés. Désactiver un Agent ou un Flow bloque les nouveaux lancements sans annuler les exécutions en cours.</value></data>
+  <data name="FeatureActivateNamed" xml:space="preserve"><value>Activer {0}</value></data>
+  <data name="FeatureActivateGroup" xml:space="preserve"><value>Activer les membres</value></data>
+  <data name="FeatureDeactivateGroup" xml:space="preserve"><value>Désactiver les membres</value></data>
+  <data name="FeatureActivationConflict" xml:space="preserve"><value>Certaines activations n’ont pas été appliquées. Les états actuels ont été actualisés ; vérifiez-les avant de réessayer.</value></data>
+  <data name="FeatureTechnical" xml:space="preserve"><value>Ressources techniques et publications</value></data>
+  <data name="FeatureUngroupedTools" xml:space="preserve"><value>Outils sans ToolSet</value></data>
+  <data name="FeatureAccessHelp" xml:space="preserve"><value>Dépliez un périmètre pour gérer l’accès à chaque fonctionnalité. Les switches de périmètre concernent toujours toute la collection et préservent les refus individuels explicites.</value></data>
+  <data name="FeatureUsable" xml:space="preserve"><value>{0} utilisables</value></data>
+  <data name="FeatureWorkspaceOrigin" xml:space="preserve"><value>Règles héritées et exceptions individuelles</value></data>
+  <data name="FeatureDisabledCount" xml:space="preserve"><value>{0} désactivées</value></data>
+  <data name="FeatureUnavailableCount" xml:space="preserve"><value>{0} indisponibles</value></data>
+  <data name="FeatureScopeDetails" xml:space="preserve"><value>Fonctionnalités — {0}</value></data>
+  <data name="FeatureScopeRule" xml:space="preserve"><value>Règle pour ce périmètre</value></data>
+  <data name="FeatureCustom" xml:space="preserve"><value>Règles personnalisées</value></data>
+  <data name="FeatureFollowInherited" xml:space="preserve"><value>Suivre la règle héritée</value></data>
+  <data name="FeatureAllowAll" xml:space="preserve"><value>Autoriser la collection</value></data>
+  <data name="FeatureDenyAll" xml:space="preserve"><value>Refuser la collection</value></data>
+  <data name="FeatureAuthorized" xml:space="preserve"><value>Autorisée</value></data>
+  <data name="FeatureNotAuthorized" xml:space="preserve"><value>Non autorisée</value></data>
+  <data name="FeatureDiscoverOnly" xml:space="preserve"><value>Découverte seule</value></data>
+  <data name="FeatureRuleFor" xml:space="preserve"><value>Règle d’accès pour {0}</value></data>
+  <data name="FeatureAllow" xml:space="preserve"><value>Autoriser explicitement</value></data>
+  <data name="FeatureDeny" xml:space="preserve"><value>Refuser explicitement</value></data>
+  <data name="FeatureDisabledAccessHelp" xml:space="preserve"><value>La fonctionnalité est désactivée ; ses accès restent configurables.</value></data>
+  <data name="FeatureUnavailableAccessHelp" xml:space="preserve"><value>Une condition technique empêche l’utilisation.</value></data>
+  <data name="FeatureManageActivation" xml:space="preserve"><value>Gérer l’activation</value></data>
+  <data name="FeaturePreviewing" xml:space="preserve"><value>Calcul des accès proposés…</value></data>
+  <data name="FeaturePreviewFailed" xml:space="preserve"><value>La prévisualisation des accès n’a pas pu être actualisée. Vérifiez les règles actuelles avant d’enregistrer.</value></data>
+  <data name="FeatureDraftHelp" xml:space="preserve"><value>Modifications non enregistrées. Les switches et compteurs prévisualisent les accès proposés.</value></data>
+  <data name="Reason.same_scope" xml:space="preserve"><value>Périmètre propriétaire</value></data>
+  <data name="Reason.exact_grant" xml:space="preserve"><value>Règle directe pour ce périmètre</value></data>
+  <data name="Reason.propagated_grant" xml:space="preserve"><value>Hérité d’un périmètre parent</value></data>
+  <data name="Reason.policy_missing" xml:space="preserve"><value>Aucune règle applicable</value></data>
+  <data name="Reason.grant_missing" xml:space="preserve"><value>Aucune autorisation</value></data>
+  <data name="Reason.consumer_outside_owner_tree" xml:space="preserve"><value>Périmètre hors de l’arborescence propriétaire</value></data>
+  <data name="Reason.resource_not_found" xml:space="preserve"><value>Ressource absente</value></data>
+  <data name="Reason.resource_identity_stale" xml:space="preserve"><value>Identité de la ressource modifiée</value></data>
+  <data name="Reason.policy_identity_stale" xml:space="preserve"><value>Identité de la règle modifiée</value></data>
+  <data name="Reason.request_invalid" xml:space="preserve"><value>Demande invalide</value></data>
+  <data name="Reason.explicit_deny" xml:space="preserve"><value>Refus explicite</value></data>
+  <data name="Reason.all_descendants" xml:space="preserve"><value>Tous les périmètres descendants</value></data>
+  <data name="Reason.parent_access_denied" xml:space="preserve"><value>Accès au parent requis</value></data>
+  <data name="Reason.toolset_inherited" xml:space="preserve"><value>Hérité d’un ToolSet vérifié</value></data>
+  <data name="Reason.access_relationship_invalid" xml:space="preserve"><value>Appartenance non vérifiée</value></data>
+  <data name="FeatureActivationSummary" xml:space="preserve"><value>{0}/{1} activées</value></data>
+  <data name="FeatureActivateAll" xml:space="preserve"><value>Activer toutes les fonctionnalités</value></data>
+  <data name="FeatureDeactivateAll" xml:space="preserve"><value>Désactiver toutes les fonctionnalités</value></data>
 </root>

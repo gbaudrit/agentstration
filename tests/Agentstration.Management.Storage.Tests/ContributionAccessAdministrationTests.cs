@@ -176,6 +176,145 @@ public sealed class ContributionAccessAdministrationTests
         finally { SqliteConnection.ClearAllPools(); Directory.Delete(directory, recursive: true); }
     }
 
+    [TestMethod]
+    public async Task PreviewUsesTheExecutionGraphWithoutWritingAndUnitExceptionsSurviveBulkGrants()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "access-preview", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var host = await OpenAsync(directory);
+            var services = host.Services;
+            var factory = services.GetRequiredService<IRequestContextScopeFactory>();
+            RequestContext consumer;
+            using (factory.PushSystem()) consumer = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+            using var admin = factory.PushInstance(consumer);
+            var fixture = await SeedAsync(services);
+            var policies = services.GetRequiredService<IResourceAccessPolicyService>();
+            var related = services.GetRequiredService<ResourceRelatedAccessService>();
+            await policies.PutAsync(new(fixture.Registration, []) { AllDescendantActions = Actions }, null, default);
+            var tenant = ResourceScopeRef.Tenant(consumer.TenantId);
+            var workspace = ResourceScopeRef.Workspace(consumer.WorkspaceId);
+            var snapshot = await related.GetAsync(fixture.Registration.Uid, default);
+            CollectionAssert.AreEqual(new[] { fixture.Tool.Uid }, snapshot.Resources.Single(item => item.Resource.Uid == fixture.SetUid).MemberUids.ToArray());
+            var providerResource = (await services.GetRequiredService<IResourceStore>().GetExactAsync<ToolProviderResource>(
+                ScopedResourceAddress.Create(ResourceScopeRef.Instance, ResourceNamespace.Default, ToolResourceKinds.ToolProvider, fixture.Tool.Definition.Provider!.Name), default))!;
+            var providerView = await related.GetAsync(providerResource.Value.Uid, default);
+            Assert.IsFalse(providerView.Resources.Any(item => item.Resource.Uid == fixture.SetUid));
+            Assert.IsTrue(providerView.Groups.Any(item => item.Resource.Uid == fixture.SetUid && item.MemberUids.Contains(fixture.Tool.Uid)));
+            await Assert.ThrowsExactlyAsync<ResourceAccessPolicyException>(() => related.ApplyAsync(providerResource.Value.Uid,
+                Request(providerView, workspace, ResourceRelatedAccessMode.Deny) with { ResourceUids = [fixture.SetUid], Individual = true }, default));
+            var changes = new ResourceRelatedAccessChange[] { new(tenant, ResourceRelatedAccessMode.Allow), new(workspace, ResourceRelatedAccessMode.Deny, [fixture.Tool.Uid], true) };
+            var previewRequest = new ResourceRelatedAccessPreviewRequest(snapshot.MembershipToken, snapshot.Resources.ToDictionary(item => item.Resource.Uid, item => item.Policy?.ETag), changes, [tenant, workspace]);
+            var preview = await related.PreviewAsync(fixture.Registration.Uid, previewRequest, default);
+            Assert.AreEqual(5, preview.Scopes.Single(item => item.ConsumerScopeRef == tenant).Evaluation.Usable);
+            var workspacePreview = preview.Scopes.Single(item => item.ConsumerScopeRef == workspace);
+            Assert.AreEqual(4, workspacePreview.Evaluation.Usable);
+            Assert.IsFalse(workspacePreview.Resources.Single(item => item.ResourceUid == fixture.Tool.Uid).Authorized);
+            Assert.IsTrue(workspacePreview.Resources.Single(item => item.ResourceUid == fixture.Tool.Uid).Disabled);
+            foreach (var item in snapshot.Resources) Assert.IsNull(await policies.GetAsync(item.Resource.Uid, default), "Preview must not create policies.");
+            foreach (var change in changes)
+            {
+                snapshot = await related.GetAsync(fixture.Registration.Uid, default);
+                var result = await related.ApplyAsync(fixture.Registration.Uid, Request(snapshot, change.ConsumerScopeRef, change.Mode) with { ResourceUids = change.ResourceUids, Individual = change.Individual }, default);
+                Assert.IsTrue(result.All(item => item.Applied));
+            }
+            foreach (var item in workspacePreview.Resources)
+            {
+                var identity = snapshot.Resources.Single(resource => resource.Resource.Uid == item.ResourceUid).Resource;
+                Assert.AreEqual(item.Authorized, (await policies.EvaluateAsync(identity, workspace, ResourceAccessAction.Use, default)).Allowed);
+            }
+            snapshot = await related.GetAsync(fixture.Registration.Uid, default);
+            await related.ApplyAsync(fixture.Registration.Uid, Request(snapshot, workspace, ResourceRelatedAccessMode.Allow), default);
+            Assert.IsFalse((await policies.EvaluateAsync(ToolAccessService.Identity(fixture.Tool), workspace, ResourceAccessAction.Use, default)).Allowed, "Bulk grants preserve the individual denial even through a ToolSet.");
+            snapshot = await related.GetAsync(fixture.Registration.Uid, default);
+            var restore = new ResourceRelatedAccessPreviewRequest(snapshot.MembershipToken, snapshot.Resources.ToDictionary(item => item.Resource.Uid, item => item.Policy?.ETag), [new(workspace, ResourceRelatedAccessMode.Inherit, [fixture.Tool.Uid], true)], [workspace]);
+            var restored = await related.PreviewAsync(fixture.Registration.Uid, restore, default);
+            Assert.IsTrue(restored.Scopes.Single().Resources.Single(item => item.ResourceUid == fixture.Tool.Uid).Authorized);
+            Assert.IsFalse((await policies.EvaluateAsync(ToolAccessService.Identity(fixture.Tool), workspace, ResourceAccessAction.Use, default)).Allowed);
+            await Assert.ThrowsExactlyAsync<ResourceConcurrencyException>(() => related.PreviewAsync(fixture.Registration.Uid, restore with { MembershipToken = "stale" }, default));
+            await Assert.ThrowsExactlyAsync<ResourceAccessPolicyException>(() => related.PreviewAsync(fixture.Registration.Uid, restore with { Changes = [new(workspace, ResourceRelatedAccessMode.Allow, [Guid.NewGuid()], true)] }, default));
+            await Assert.ThrowsExactlyAsync<ResourceAccessPolicyException>(() => related.PreviewAsync(fixture.Registration.Uid, restore with { Changes = [new(ResourceScopeRef.Instance, ResourceRelatedAccessMode.Allow)] }, default));
+            var parent = (await policies.GetAsync(fixture.Registration.Uid, default))!;
+            await policies.PutAsync(parent.Policy with { AllDescendantActions = [] }, parent.ETag, default);
+            var revoked = await related.PreviewAsync(fixture.Registration.Uid, restore, default);
+            Assert.IsFalse(revoked.Scopes.Single().Evaluation.Eligible);
+            Assert.AreEqual(0, revoked.Scopes.Single().Evaluation.Usable);
+            Assert.IsNotNull(await policies.GetAsync(fixture.Tool.Uid, default));
+        }
+        finally { SqliteConnection.ClearAllPools(); Directory.Delete(directory, true); }
+    }
+
+    [TestMethod]
+    public async Task FeatureActivationCoversToolsFlowsAndAgentsWithoutChangingGovernedDefinitionsOrAccess()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "feature-activation", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var host = await OpenAsync(directory);
+            var services = host.Services;
+            var factory = services.GetRequiredService<IRequestContextScopeFactory>();
+            RequestContext consumer;
+            using (factory.PushSystem()) consumer = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+            using var admin = factory.PushInstance(consumer);
+            var fixture = await SeedAsync(services);
+            var store = services.GetRequiredService<IResourceStore>();
+            Agentstration.Agents.AgentResource agent;
+            using (services.GetRequiredService<IResourceGovernanceContext>().Push(fixture.Tool.Governance))
+            {
+                agent = (await store.PutExactAsync(ResourceScopeRef.Instance, new Agentstration.Agents.AgentResource
+                {
+                    ApiVersion = ResourceApiVersions.CoreV1, Kind = Agentstration.Agents.AgentResourceKinds.Agent, ScopeRef = ResourceScopeRef.Instance,
+                    Metadata = new() { Name = "feature-agent" }, Generation = 1,
+                    Definition = new() { DisplayName = "Feature Agent", Instructions = "Fixture", ModelProfile = new("fixture") }
+                }, null, true, default)).Value;
+            }
+            var flowService = services.GetRequiredService<Agentstration.Flows.Application.FlowService>();
+            var flow = (await flowService.GetExactAsync(ResourceScopeRef.Instance, new("fixture-flow"), default))!;
+            var beforeFlow = JsonSerializer.Serialize(flow.Value);
+            var beforeAgent = JsonSerializer.Serialize(agent);
+            var related = services.GetRequiredService<ResourceRelatedAccessService>();
+            var snapshot = await related.GetAsync(fixture.Registration.Uid, default);
+            var selected = new[] { fixture.Tool.Uid, fixture.FlowUid, agent.Uid, fixture.Tool.Uid };
+            Assert.IsTrue(snapshot.Resources.Where(item => selected.Contains(item.Resource.Uid)).All(item => item.CanActivate));
+            var command = new ResourceRelatedActivationRequest(snapshot.MembershipToken, false,
+                snapshot.Resources.ToDictionary(item => item.Resource.Uid, item => item.OperationalETag), selected);
+            var activationResults = await related.SetActivationAsync(fixture.Registration.Uid, command, default);
+            Assert.HasCount(3, activationResults, "Multiple group appearances must not duplicate an operational write.");
+            Assert.IsTrue(activationResults.All(result => result.Applied));
+            var states = await related.GetAsync(fixture.Registration.Uid, default);
+            Assert.IsTrue(states.Resources.Where(item => selected.Contains(item.Resource.Uid)).All(item => item.Enabled == false));
+            Assert.IsTrue((await related.SetActivationAsync(fixture.Registration.Uid, command, default)).All(result => !result.Applied && result.ErrorCode == "operational_state_conflict"));
+            Assert.AreEqual(beforeFlow, JsonSerializer.Serialize((await flowService.GetExactAsync(ResourceScopeRef.Instance, new("fixture-flow"), default))!.Value));
+            Assert.AreEqual(beforeAgent, JsonSerializer.Serialize((await store.GetExactAsync<Agentstration.Agents.AgentResource>(ScopedResourceAddress.Create(ResourceScopeRef.Instance, agent.Namespace, agent.Kind, agent.Name), default))!.Value));
+            foreach (var item in snapshot.Resources) Assert.IsNull(await services.GetRequiredService<IResourceAccessPolicyService>().GetAsync(item.Resource.Uid, default));
+            var blockedFlow = await Assert.ThrowsExactlyAsync<Agentstration.Flows.FlowValidationException>(() => flowService.ResolveAsync(ResourceScopeRef.Instance,
+                new(new Agentstration.Flows.FlowId("fixture-flow"), "1.0.0", false, ScopeRef: ResourceScopeRef.Instance), ResourceNamespace.Default, default));
+            Assert.AreEqual("flow_disabled", blockedFlow.Code);
+            var blockedAgent = await Assert.ThrowsExactlyAsync<RuntimeAgentResolutionException>(() => services.GetRequiredService<IRuntimeAgentResolver>().ResolveAsync(
+                new RuntimeAgentReference(agent.Name, agent.Generation) { ScopeRef = ResourceScopeRef.Instance, ResourceUid = agent.Uid }, default));
+            Assert.AreEqual("agent_disabled", blockedAgent.Code);
+            var resolvedAgent = new ResolvedRuntimeAgent(agent.Uid, agent.Name, agent.Generation, string.Empty, "revision", "runtime", "model",
+                new ExecutableAgentDefinition { AgentId = agent.Uid, AgentKey = agent.Name, DisplayName = "Feature Agent", Description = string.Empty,
+                    AgentVersion = 1, EffectiveInstructions = "Fixture", ModelProfileName = "model", RuntimeProfileName = "runtime",
+                    EffectiveToolNames = [], MiddlewareIds = [], ContextProviderIds = [], Capabilities = [], Handler = "prompt-agent", DefinitionHash = "fixture" },
+                true, "Ready", null) { AgentScopeRef = ResourceScopeRef.Instance };
+            var validator = services.GetRequiredService<IRuntimeAgentAccessValidator>();
+            var blockedMaterial = await Assert.ThrowsExactlyAsync<RuntimeAgentResolutionException>(() => validator.ValidateUseAsync(resolvedAgent, ResourceScopeRef.Instance, default));
+            Assert.AreEqual("agent_disabled", blockedMaterial.Code, "Already-resolved material must not bypass the owner-side activation gate.");
+            var hidden = await Assert.ThrowsExactlyAsync<RuntimeAgentResolutionException>(() => validator.ValidateUseAsync(resolvedAgent, ResourceScopeRef.Workspace(consumer.WorkspaceId), default));
+            Assert.AreEqual("agent_not_found", hidden.Code, "A denied consumer must not learn the activation state before authorization.");
+            await Assert.ThrowsExactlyAsync<ResourceAccessPolicyException>(() => related.SetActivationAsync(fixture.Registration.Uid,
+                command with { ResourceUids = [fixture.SetUid] }, default));
+            var enabled = await related.SetActivationAsync(fixture.Registration.Uid, command with { Enabled = true, OperationalETags = states.Resources.ToDictionary(item => item.Resource.Uid, item => item.OperationalETag) }, default);
+            Assert.IsTrue(enabled.All(result => result.Applied));
+            Assert.IsTrue(await services.GetRequiredService<Agentstration.Flows.Application.IFlowUsePolicy>().IsEnabledAsync(flow.Value, default));
+            await validator.ValidateUseAsync(resolvedAgent, ResourceScopeRef.Instance, default);
+        }
+        finally { SqliteConnection.ClearAllPools(); Directory.Delete(directory, true); }
+    }
+
     private static ResourceRelatedAccessRequest Request(ResourceRelatedAccessSnapshot snapshot, ResourceScopeRef scope, ResourceRelatedAccessMode mode) =>
         new(scope, mode, snapshot.MembershipToken, snapshot.Resources.ToDictionary(value => value.Resource.Uid, value => value.Policy?.ETag));
 

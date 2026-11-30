@@ -693,8 +693,8 @@ public sealed partial class ExtensionsConsoleTests
     }
 
     [TestMethod]
-    [DataRow("en-US", "Published versions", "including direct contributions and versioned bundles")]
-    [DataRow("fr-FR", "Versions publiées", "y compris les contributions directes et les bundles versionnés")]
+    [DataRow("en-US", "Published versions", "inspect their verified groups")]
+    [DataRow("fr-FR", "Versions publiées", "regroupements vérifiés")]
     public async Task BundleInventoryKeepsPublicationsInTechnicalDetailsWithoutLinks(string cultureName, string publicationsLabel,
         string inventoryDescription)
     {

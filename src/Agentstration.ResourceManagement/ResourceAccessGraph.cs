@@ -11,12 +11,16 @@ public sealed record ResourceAccessDocument(ResourceIdentitySnapshot Identity, R
     public string? PolicyETag { get; init; }
     public DateTimeOffset PolicyUpdatedAt { get; init; }
     public bool? OperationalEnabled { get; init; }
+    public string? OperationalETag { get; init; }
+    public bool? DeclaredEnabled { get; init; }
     public bool? Available { get; init; }
 }
 
 public sealed record ResourceAccessRelationships
 {
     public bool Collection { get; init; }
+    public IReadOnlyList<Guid> Groups { get; init; } = [];
+    public bool? Enabled { get; init; }
     public IReadOnlyList<Guid> Members { get; init; } = [];
     public Guid? PolicySourceUid { get; init; }
     public bool? Available { get; init; }
@@ -50,14 +54,21 @@ public sealed class ResourceAccessGraph(IReadOnlyDictionary<Guid, ResourceAccess
     public ResourceAccessGraph WithDocuments(IEnumerable<ResourceAccessDocument> additional) =>
         new(documents.Values.Concat(additional).ToDictionary(value => value.Identity.Uid), providers);
 
+    public ResourceAccessGraph WithPolicies(IReadOnlyDictionary<Guid, ResourceAccessPolicy> policies) =>
+        new(documents.ToDictionary(pair => pair.Key, pair => policies.TryGetValue(pair.Key, out var policy)
+            ? pair.Value with { Policy = policy } : pair.Value), providers);
+
     public ResourceAccessRelationships Describe(Guid uid)
     {
         if (!documents.TryGetValue(uid, out var document)) return new() { Valid = false };
         var relations = providers.Select(provider => provider.Describe(document, documents)).ToArray();
+        var declared = document.DeclaredEnabled ?? relations.Select(value => value.Enabled).FirstOrDefault(value => value is not null);
         return new()
         {
             Valid = relations.All(value => value.Valid), Collection = relations.Any(value => value.Collection),
+            Enabled = declared is null ? null : document.OperationalEnabled ?? declared,
             Members = relations.SelectMany(value => value.Members).Distinct().Order().ToArray(),
+            Groups = relations.SelectMany(value => value.Groups).Distinct().Order().ToArray(),
             Prerequisites = relations.SelectMany(value => value.Prerequisites).Distinct().ToArray(),
             InheritFrom = relations.SelectMany(value => value.InheritFrom).Distinct().ToArray(),
             PolicySourceUid = relations.Select(value => value.PolicySourceUid).FirstOrDefault(value => value is not null),

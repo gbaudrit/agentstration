@@ -7506,7 +7506,7 @@
     {
       "id": "extension-governed-resource-inventory",
       "source": "src/Agentstration.Console.Components/Components/Pages/ResourceRelatedInventoryPanel.razor",
-      "line": 14,
+      "line": 35,
       "host": "console",
       "routes": [
         "/extensions/{RegistrationName}",
@@ -7519,7 +7519,7 @@
       "state": false,
       "actions": false,
       "informationKeys": [
-        "Scope"
+        "ResourceType"
       ],
       "validation": "source-reviewed-ux-scenario-blocked",
       "trackingIssue": 1437,
@@ -7529,7 +7529,39 @@
         "domainSpecifications": [
           "tests/governed-extension-inventory.spec.ts"
         ],
-        "interpretation": "Shared collection renderer and exact-governor inventory are source-reviewed and smoke-inspected for #1436. Reusable combined journey/catalog coverage remains deferred to #1437 after maintainer UX approval and implementation merge; no new scenario coverage is claimed."
+        "interpretation": "Technical inventory evidence for Features in #1436. Activation and per-scope resource administration use the shared related-feature collection. The combined reusable journey remains blocked in #1437 pending maintainer UX approval and merge."
+      }
+    },
+    {
+      "id": "related-feature-collection",
+      "source": "src/Agentstration.Console.Components/Components/Pages/RelatedResourceCollection.razor",
+      "line": 22,
+      "host": "console",
+      "routes": [
+        "/extensions/{RegistrationName}",
+        "/tools/sets/{Name}",
+        "/tools/providers/{Name}"
+      ],
+      "renderer": "CollectionView",
+      "itemType": "ResourceRelatedAccessItem",
+      "identityLabel": "ResourceIdentity",
+      "scope": true,
+      "state": true,
+      "actions": false,
+      "informationKeys": [
+        "FeatureState",
+        "ControlsLabel"
+      ],
+      "validation": "source-reviewed-ux-scenario-blocked",
+      "trackingIssue": 1437,
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / ResourceRelatedAccessPanelTests",
+        "domainSpecifications": [
+          "tests/governed-extension-inventory.spec.ts",
+          "tests/resource-access.spec.ts"
+        ],
+        "interpretation": "Verified ToolSet and family groups shared by Features activation and inline per-scope Access controls. Current ad hoc executable smoke is recorded in evidence/1436; the new reusable scenario remains gated in #1437."
       }
     }
   ],
@@ -19211,7 +19243,7 @@
     {
       "source": "src/Agentstration.Console.Components/Components/Pages/ResourceRelatedAccessPanel.razor",
       "classification": "non-collection-control",
-      "reason": "Tenant/Workspace permission switches and reviewed member-selection fields are embedded access-administration controls, not a resource list screen. The combined reusable UX journey is blocked in #1437 pending UX approval and merge."
+      "reason": "Tenant/Workspace switches and expanded unit rule controls administer exact consumer scopes. The embedded resource lists delegate to the inventoried RelatedResourceCollection; no detached selection retargets scope switches. The new reusable journey remains blocked in #1437 pending UX approval and merge."
     },
     {
       "source": "src/Agentstration.Console.Components/Components/Bootstrap/WorkspaceSeedReview.razor",

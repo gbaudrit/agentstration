@@ -130,7 +130,7 @@
   <data name="PendingChanges" xml:space="preserve"><value>Unsaved changes</value></data>
   <data name="ResourceType" xml:space="preserve"><value>Type</value></data>
   <data name="ResourceSearch" xml:space="preserve"><value>Search resources…</value></data>
-  <data name="RelatedGovernedTitle" xml:space="preserve"><value>Access to governed resources</value></data>
+  <data name="RelatedGovernedTitle" xml:space="preserve"><value>Access to features</value></data>
   <data name="RelatedMembersTitle" xml:space="preserve"><value>Access to member Tools</value></data>
   <data name="RelatedToolsTitle" xml:space="preserve"><value>Access to provider Tools</value></data>
   <data name="RelatedScopePicker" xml:space="preserve"><value>Tenant or Workspace</value></data>
@@ -156,4 +156,58 @@
   <data name="RelatedInheritedPending" xml:space="preserve"><value>Rule inherited from {0} pending</value></data>
   <data name="Kind.DataSourceProfileRevision" xml:space="preserve"><value>Published Data Source profile</value></data>
   <data name="ResourceResults" xml:space="preserve"><value>Results: {0} of {1}</value></data>
+  <data name="FeatureCount" xml:space="preserve"><value>Features: {0}</value></data>
+  <data name="FeatureState" xml:space="preserve"><value>Operational state</value></data>
+  <data name="FeatureActive" xml:space="preserve"><value>Active</value></data>
+  <data name="FeatureDisabled" xml:space="preserve"><value>Disabled</value></data>
+  <data name="FeatureUnavailable" xml:space="preserve"><value>Unavailable</value></data>
+  <data name="FeatureActivation" xml:space="preserve"><value>Activation</value></data>
+  <data name="FeatureActivationHelp" xml:space="preserve"><value>Activation applies to the resource for all authorized consumers. Access settings are preserved. Disabling an Agent or Flow blocks new launches and does not cancel existing runs.</value></data>
+  <data name="FeatureActivateNamed" xml:space="preserve"><value>Activate {0}</value></data>
+  <data name="FeatureActivateGroup" xml:space="preserve"><value>Activate members</value></data>
+  <data name="FeatureDeactivateGroup" xml:space="preserve"><value>Deactivate members</value></data>
+  <data name="FeatureActivationConflict" xml:space="preserve"><value>Some activation changes could not be applied. The current states have been refreshed; review them before retrying.</value></data>
+  <data name="FeatureTechnical" xml:space="preserve"><value>Technical resources and publications</value></data>
+  <data name="FeatureUngroupedTools" xml:space="preserve"><value>Tools without a ToolSet</value></data>
+  <data name="FeatureAccessHelp" xml:space="preserve"><value>Expand a scope to edit individual feature access. Scope switches always apply to the entire collection and preserve explicit individual denials.</value></data>
+  <data name="FeatureUsable" xml:space="preserve"><value>{0} usable</value></data>
+  <data name="FeatureWorkspaceOrigin" xml:space="preserve"><value>Inherited rules and individual exceptions</value></data>
+  <data name="FeatureDisabledCount" xml:space="preserve"><value>{0} disabled</value></data>
+  <data name="FeatureUnavailableCount" xml:space="preserve"><value>{0} unavailable</value></data>
+  <data name="FeatureScopeDetails" xml:space="preserve"><value>Features — {0}</value></data>
+  <data name="FeatureScopeRule" xml:space="preserve"><value>Rule for this scope</value></data>
+  <data name="FeatureCustom" xml:space="preserve"><value>Custom rules</value></data>
+  <data name="FeatureFollowInherited" xml:space="preserve"><value>Follow the inherited rule</value></data>
+  <data name="FeatureAllowAll" xml:space="preserve"><value>Authorize the collection</value></data>
+  <data name="FeatureDenyAll" xml:space="preserve"><value>Deny the collection</value></data>
+  <data name="FeatureAuthorized" xml:space="preserve"><value>Authorized</value></data>
+  <data name="FeatureNotAuthorized" xml:space="preserve"><value>Not authorized</value></data>
+  <data name="FeatureDiscoverOnly" xml:space="preserve"><value>Discovery only</value></data>
+  <data name="FeatureRuleFor" xml:space="preserve"><value>Access rule for {0}</value></data>
+  <data name="FeatureAllow" xml:space="preserve"><value>Explicitly authorize</value></data>
+  <data name="FeatureDeny" xml:space="preserve"><value>Explicitly deny</value></data>
+  <data name="FeatureDisabledAccessHelp" xml:space="preserve"><value>Activation is disabled; access remains configurable.</value></data>
+  <data name="FeatureUnavailableAccessHelp" xml:space="preserve"><value>A technical condition prevents use.</value></data>
+  <data name="FeatureManageActivation" xml:space="preserve"><value>Manage activation</value></data>
+  <data name="FeaturePreviewing" xml:space="preserve"><value>Calculating the proposed access…</value></data>
+  <data name="FeaturePreviewFailed" xml:space="preserve"><value>The access preview could not be refreshed. Review current policies before saving.</value></data>
+  <data name="FeatureDraftHelp" xml:space="preserve"><value>Unsaved changes. Switches and counters preview the proposed access.</value></data>
+  <data name="Reason.same_scope" xml:space="preserve"><value>Owner scope</value></data>
+  <data name="Reason.exact_grant" xml:space="preserve"><value>Direct rule for this scope</value></data>
+  <data name="Reason.propagated_grant" xml:space="preserve"><value>Inherited from an ancestor scope</value></data>
+  <data name="Reason.policy_missing" xml:space="preserve"><value>No applicable rule</value></data>
+  <data name="Reason.grant_missing" xml:space="preserve"><value>No authorization</value></data>
+  <data name="Reason.consumer_outside_owner_tree" xml:space="preserve"><value>Scope outside the owner tree</value></data>
+  <data name="Reason.resource_not_found" xml:space="preserve"><value>Resource missing</value></data>
+  <data name="Reason.resource_identity_stale" xml:space="preserve"><value>Resource identity changed</value></data>
+  <data name="Reason.policy_identity_stale" xml:space="preserve"><value>Policy identity changed</value></data>
+  <data name="Reason.request_invalid" xml:space="preserve"><value>Invalid request</value></data>
+  <data name="Reason.explicit_deny" xml:space="preserve"><value>Explicit denial</value></data>
+  <data name="Reason.all_descendants" xml:space="preserve"><value>All descendant scopes</value></data>
+  <data name="Reason.parent_access_denied" xml:space="preserve"><value>Parent access required</value></data>
+  <data name="Reason.toolset_inherited" xml:space="preserve"><value>Inherited from a verified ToolSet</value></data>
+  <data name="Reason.access_relationship_invalid" xml:space="preserve"><value>Relationship could not be verified</value></data>
+  <data name="FeatureActivationSummary" xml:space="preserve"><value>{0}/{1} active</value></data>
+  <data name="FeatureActivateAll" xml:space="preserve"><value>Activate all features</value></data>
+  <data name="FeatureDeactivateAll" xml:space="preserve"><value>Deactivate all features</value></data>
 </root>

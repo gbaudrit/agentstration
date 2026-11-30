@@ -1,0 +1,54 @@
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceAccessPanelStrings> Localizer
+
+<div class="feature-collection" data-testid="feature-collection">
+    @foreach (var group in RelatedResourcePresentation.Groups(Snapshot, Search))
+    {
+        <section class="feature-group" @key="group.Key" data-feature-group="@group.Key">
+            <details open>
+                <summary><UiIcon Name="chevron-right" /><span>@(group.Root?.DisplayName ?? group.Root?.Name ?? Kind(group.Kind))</span><span class="access-count">@T("FeatureCount", group.Items.Count)</span>
+                    @if (group.Items.Any(item => item.CanActivate)) { <span class="access-count">@T("FeatureActivationSummary", group.Items.Count(item => item.CanActivate && item.Enabled == true), group.Items.Count(item => item.CanActivate))</span> }</summary>
+                @if (group.Root is { } root)
+                {
+                    <div class="feature-root" data-resource-uid="@root.Resource.Uid">
+                        @Identity(root)
+                        @if (root.Available == false) { <StatusBadge Text="@T("FeatureUnavailable")" Status="UiStatus.Warning" /> }
+                        @if (Controls is not null && Snapshot.Resources.Any(item => item.Resource.Uid == root.Resource.Uid)) { <div class="feature-controls">@Controls(root)</div> }
+                    </div>
+                }
+                @if (GroupActions is not null) { <div class="feature-group-actions">@GroupActions(group)</div> }
+                @if (group.Items.Count > 0)
+                {
+                    <CollectionView TItem="ResourceRelatedAccessItem" Items="group.Items" IdentityLabel="@T("ResourceIdentity")" ScopeLabel="@T("Scope")" InformationLabels="@(new[] { T("FeatureState"), ControlsLabel })" ItemAttributes="Attributes">
+                        <Identity Context="item">@Identity(item)</Identity>
+                        <Scope Context="item"><ResourceScopeBadge ScopeRef="item.Resource.OwnerScopeRef" /></Scope>
+                        <Information Context="item">
+                            <CollectionValue Label="@T("FeatureState")">
+                                @if (item.Enabled is { } enabled) { <StatusBadge Text="@T(enabled ? "FeatureActive" : "FeatureDisabled")" Status="@(enabled ? UiStatus.Success : UiStatus.Neutral)" /> }
+                                @if (item.Available == false) { <StatusBadge Text="@T("FeatureUnavailable")" Status="UiStatus.Warning" /> }
+                            </CollectionValue>
+                            <CollectionValue Label="@ControlsLabel"><div class="feature-controls">@if (Controls is not null) { @Controls(item) }</div></CollectionValue>
+                        </Information>
+                    </CollectionView>
+                }
+            </details>
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ResourceRelatedAccessSnapshot Snapshot { get; set; } = null!;
+    [Parameter] public string Search { get; set; } = string.Empty;
+    [Parameter] public string ControlsLabel { get; set; } = string.Empty;
+    [Parameter] public RenderFragment<ResourceRelatedAccessItem>? Controls { get; set; }
+    [Parameter] public RenderFragment<FeatureSection>? GroupActions { get; set; }
+    private string T(string key, params object[] values) => Localizer[key, values];
+    private string Kind(string kind) => kind == "Tool" ? T("FeatureUngroupedTools") : T("Kind." + kind);
+    private IReadOnlyDictionary<string, object> Attributes(ResourceRelatedAccessItem item) => new Dictionary<string, object>
+        { ["data-resource-uid"] = item.Resource.Uid.ToString(), ["class"] = item.Enabled == false ? "feature-disabled" : string.Empty };
+    private RenderFragment Identity(ResourceRelatedAccessItem item) => @<CollectionIdentity DisplayName="@(item.DisplayName ?? item.Name)" Name="@item.Name" Namespace="@item.Resource.Namespace.Value"
+        Href="@RelatedResourcePresentation.Href(Services, item.Resource.Kind, item.Name, item.Resource.Namespace, item.Resource.OwnerScopeRef)" IconName="@RelatedResourcePresentation.IconName(item.Resource.Kind)">
+        <IconBadges><ResourceScopeBadge ScopeRef="item.Resource.OwnerScopeRef" IconOnly /><ManagedResourceBadge IsManaged="@(Snapshot.Parent.Kind == "ExtensionRegistration")" IsReadOnly="@(!ResourceOwnershipContext.CanManage(item.Resource.OwnerScopeRef, Services))" IconOnly /></IconBadges>
+        <Badges><small>@T("Kind." + item.Resource.Kind)</small></Badges>
+    </CollectionIdentity>;
+}

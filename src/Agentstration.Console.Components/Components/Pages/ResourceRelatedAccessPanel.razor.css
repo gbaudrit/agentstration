@@ -34,7 +34,7 @@
 .access-success { display: flex; align-items: center; gap: var(--space-2); color: var(--color-success); margin: 0; }
 @media (max-width: 800px) {
     .related-access-columns { display: none; }
-    .related-access-row { grid-template-columns: minmax(0, 1fr) auto; padding: var(--space-3); }
+    .related-access-row { grid-template-columns: minmax(0, 1fr) 6.5rem; gap: var(--space-2); padding: var(--space-3); }
     .related-access-row:first-of-type { border-block-start: 0; }
     .related-access-origin { grid-column: 1 / -1; padding-inline-start: var(--space-6); }
     .related-workspace .related-scope-name { padding-inline-start: var(--space-3); }
@@ -43,3 +43,11 @@
     .related-manage-label { padding: var(--space-1) var(--space-2); }
     .related-draft-actions { align-items: stretch; }
 }
+.related-scope + .related-scope { border-block-start: 1px solid var(--border); }
+.related-access-row { border-block-start: 0; }
+.related-scope-name { border: 0; background: transparent; color: var(--text); padding: 0; text-align: start; font: inherit; cursor: pointer; }
+.related-scope-details { background: var(--surface); padding: var(--space-4); display: grid; gap: var(--space-3); min-width: 0; }
+.related-scope-details h3 { margin: 0; font-size: var(--font-size-sm); }
+.related-access-state small { font-weight: 400; }
+.related-scope-details ::deep .feature-controls small { color: var(--muted); font-size: var(--font-size-xs); }
+.related-scope-details ::deep .feature-controls > small { flex-basis: 100%; }

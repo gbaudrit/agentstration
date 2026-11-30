@@ -255,6 +255,7 @@ public sealed class ToolProviderEditorTests
     private static BunitContext Context(ProviderClient client, bool create, bool inspectTools = false)
     {
         var context = new BunitContext().WithCollectionPresentation();
+        context.ComponentFactories.AddStub<ResourceRelatedAccessPanel>();
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         context.Services.AddSingleton<IToolsClient>(client);

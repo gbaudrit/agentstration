@@ -13,6 +13,8 @@ internal static class ResourceAccessPolicyEndpoints
         var policies = endpoints.MapGroup("/api/resource-access-policies");
         policies.MapGet("/{resourceUid:guid}/related", RelatedAsync).Produces<ResourceRelatedAccessSnapshot>().WithSummary("Inspect verified resources related to an exact parent").RequireAuthorization(AgentstrationPolicies.CanReadResources);
         policies.MapGet("/{resourceUid:guid}/related/evaluate", EvaluateRelatedAsync).Produces<ResourceRelatedAccessEvaluation>().WithSummary("Evaluate related resources in an exact consumer scope").RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        policies.MapPost("/{resourceUid:guid}/related/preview", PreviewRelatedAsync).Produces<ResourceRelatedAccessPreview>().WithSummary("Preview reviewed collection policies without persisting changes").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        policies.MapPost("/{resourceUid:guid}/related/activation", ActivateRelatedAsync).Produces<ResourceRelatedAccessResult[]>().WithSummary("Set operational activation for verified collection members").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         policies.MapPost("/{resourceUid:guid}/related", ApplyRelatedAsync).Produces<ResourceRelatedAccessResult[]>().WithSummary("Administer access for reviewed related resources").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
 
         policies.MapGet("/", ListAsync)
@@ -37,6 +39,10 @@ internal static class ResourceAccessPolicyEndpoints
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
     }
 
+    private static Task<IResult> PreviewRelatedAsync(Guid resourceUid, ResourceRelatedAccessPreviewRequest body, ResourceRelatedAccessService service, CancellationToken token) =>
+        ExecuteAsync(async () => Results.Ok(await service.PreviewAsync(resourceUid, body, token)));
+    private static Task<IResult> ActivateRelatedAsync(Guid resourceUid, ResourceRelatedActivationRequest body, ResourceRelatedAccessService service, CancellationToken token) =>
+        ExecuteAsync(async () => Results.Ok(await service.SetActivationAsync(resourceUid, body, token)));
     private static Task<IResult> RelatedAsync(Guid resourceUid, ResourceRelatedAccessService service, CancellationToken token) =>
         ExecuteAsync(async () => Results.Ok(await service.GetAsync(resourceUid, token)));
     private static Task<IResult> EvaluateRelatedAsync(Guid resourceUid, string consumerScopeRef, ResourceRelatedAccessService service, CancellationToken token) =>

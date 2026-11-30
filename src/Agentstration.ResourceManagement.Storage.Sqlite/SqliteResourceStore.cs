@@ -843,7 +843,8 @@ public sealed class SqliteResourceStore(
             { PolicySourceUid = sources.GetValueOrDefault(document.Uid).Identity?.Uid,
                 PolicyETag = row?.ETag, PolicyUpdatedAt = row?.UpdatedAt ?? default,
                 OperationalEnabled = operationalStates.TryGetValue(document.Uid, out var state)
-                    && state.OwnerScopeRef == document.Scope.Ref && state.Namespace == document.Namespace && state.Kind == document.Kind ? state.Enabled : null });
+                    && state.OwnerScopeRef == document.Scope.Ref && state.Namespace == document.Namespace && state.Kind == document.Kind ? state.Enabled : null,
+                OperationalETag = state is not null && state.OwnerScopeRef == document.Scope.Ref && state.Namespace == document.Namespace && state.Kind == document.Kind ? state.ETag : null });
         }
         return new(nodes, accessRelationships ?? []);
     }

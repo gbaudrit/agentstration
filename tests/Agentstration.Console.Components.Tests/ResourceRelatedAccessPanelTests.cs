@@ -14,8 +14,8 @@ namespace Agentstration.Web.Tests;
 public sealed class ResourceRelatedAccessPanelTests
 {
     [TestMethod]
-    [DataRow("en-US", "Tenant or Workspace", "Access to governed resources", "Permission pending")]
-    [DataRow("fr-FR", "Tenant ou Workspace", "Accès aux ressources gouvernées", "Autorisation en attente")]
+    [DataRow("en-US", "Tenant or Workspace", "Access to features", "Unsaved changes")]
+    [DataRow("fr-FR", "Tenant ou Workspace", "Accès aux fonctionnalités", "Modifications non enregistrées")]
     public void ScopePickerAndPendingStateAreLocalizedWithoutWriting(string culture, string picker, string title, string pendingLabel)
     {
         using var cultureScope = new TestCultureScope(culture);
@@ -30,8 +30,8 @@ public sealed class ResourceRelatedAccessPanelTests
         page.Find("[data-testid=resource-related-scope]").Change(fixture.Tenant.Value);
         Assert.HasCount(2, page.FindAll(".related-access-row"));
         Switch(page, fixture.Tenant).Change(true);
-        StringAssert.Contains(Row(page, fixture.Tenant).TextContent, pendingLabel);
-        StringAssert.Contains(Row(page, fixture.Tenant).TextContent, "0/3");
+        StringAssert.Contains(page.Markup, pendingLabel);
+        StringAssert.Contains(Row(page, fixture.Tenant).TextContent, "3/3");
         Assert.IsEmpty(fixture.Writes, "Changing a switch must not save or invent effective permission counts.");
     }
 
@@ -94,17 +94,25 @@ public sealed class ResourceRelatedAccessPanelTests
     }
 
     [TestMethod]
-    public void ResourceSelectionIsCapturedWhenTheScopeChangeIsStaged()
+    public void UnitAccessIsEditedInsideItsExpandedScopeAndNeverChangesTheBulkSwitchTarget()
     {
         var fixture = new Fixture();
         using var context = Context(fixture);
         var page = Render(context, fixture);
-        page.Find(".related-access-details li input").Change(true);
+        Assert.IsEmpty(page.FindAll("[data-testid=resource-related-scope-details]"));
+        Row(page, fixture.Workspace).QuerySelector("[data-testid=resource-related-expand]")!.Click();
+        var details = page.Find("[data-testid=resource-related-scope-details]");
+        StringAssert.Contains(details.TextContent, "Default workspace");
+        Assert.IsEmpty(details.QuerySelectorAll("input[type=checkbox]"), "The detail must not contain hidden selection filters.");
+        details.QuerySelector($"select[data-resource-uid='{fixture.ToolUid}']")!.Change("Deny");
+        Assert.IsEmpty(fixture.Writes);
         Switch(page, fixture.Tenant).Change(true);
-        page.Find(".related-access-details li input").Change(false);
         page.Find("[data-testid=resource-related-save]").Click();
         page.WaitForElement("[data-testid=resource-related-saved]");
-        CollectionAssert.AreEqual(new[] { fixture.ToolUid }, fixture.Writes.Single().ResourceUids!.ToArray());
+        Assert.IsNull(fixture.Writes[0].ResourceUids);
+        Assert.IsTrue(fixture.Writes[1].Individual);
+        CollectionAssert.AreEqual(new[] { fixture.ToolUid }, fixture.Writes[1].ResourceUids!.ToArray());
+        Assert.AreEqual(fixture.Workspace, fixture.Writes[1].ConsumerScopeRef);
     }
 
     [TestMethod]
@@ -155,9 +163,9 @@ public sealed class ResourceRelatedAccessPanelTests
         await host.InvokeAsync(host.Instance.Advance);
         page.WaitForAssertion(() => Assert.IsTrue(Switch(page, fixture.Tenant).HasAttribute("disabled")));
         Assert.HasCount(1, page.FindAll("[data-testid=resource-related-save]"));
-        page.Find("[data-testid=resource-related-save]").Click();
-        page.WaitForAssertion(() => Assert.HasCount(1, fixture.Writes));
-        Assert.AreEqual("policy-1", fixture.Writes.Single().PolicyETags[fixture.ToolUid], "Parent refresh must not silently replace the draft concurrency baseline.");
+        Assert.IsTrue(page.Find("[data-testid=resource-related-save]").HasAttribute("disabled"));
+        Assert.IsEmpty(fixture.Writes);
+        Assert.AreEqual("policy-1", fixture.Previews.Last().PolicyETags[fixture.ToolUid], "Parent refresh must retain the reviewed draft baseline.");
     }
 
     [TestMethod]
@@ -166,7 +174,8 @@ public sealed class ResourceRelatedAccessPanelTests
         var fixture = new Fixture { HasWorkspaceException = true };
         using var context = Context(fixture);
         var page = Render(context, fixture);
-        Row(page, fixture.Workspace).QuerySelector("button")!.Click();
+        Row(page, fixture.Workspace).QuerySelector("[data-testid=resource-related-expand]")!.Click();
+        page.Find($"select[data-resource-uid='{fixture.ToolUid}']").Change("Inherit");
         page.Find("[data-testid=resource-related-save]").Click();
         page.WaitForElement("[data-testid=resource-related-saved]");
         Assert.AreEqual(ResourceRelatedAccessMode.Inherit, fixture.Writes.Single().Mode);
@@ -190,12 +199,79 @@ public sealed class ResourceRelatedAccessPanelTests
         CollectionAssert.AreEquivalent(new[] { "wrench", "server", "layers" }, identities.Select(item => item.Instance.IconName).ToArray());
         Assert.IsTrue(identities.All(item => item.Instance.IconBadges is not null));
         var rows = page.FindAll("tbody tr");
-        Assert.HasCount(3, rows);
-        Assert.IsTrue(rows.All(row => row.Children.Length == 3 && row.Children.All(cell => cell.TagName == "TD")), "Scope and type must be rendered inside the collection's table cells.");
+        Assert.HasCount(2, rows);
+        Assert.IsTrue(rows.All(row => row.Children.Length == 4 && row.Children.All(cell => cell.TagName == "TD")), "Scope and type must be rendered inside the collection's table cells.");
         Assert.AreEqual(fixture.ParentUid.ToString(), page.Find("[data-testid=governed-resource-inventory]").GetAttribute("data-parent-uid"));
         page.Find("input[type=search]").Input("tracking-read");
         page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll("tbody tr")));
         StringAssert.Contains(page.Find("[role=status]").TextContent, results);
+    }
+
+    [TestMethod]
+    public void PartialPreviewKeepsAResourceDenialAndSeparatesInactiveResourcesFromAuthorization()
+    {
+        var fixture = new Fixture { Partial = true };
+        using var context = Context(fixture);
+        var page = Render(context, fixture);
+        Switch(page, fixture.Tenant).Change(true);
+        StringAssert.Contains(Row(page, fixture.Tenant).TextContent, "2/3");
+        StringAssert.Contains(Row(page, fixture.Tenant).TextContent, "1 disabled");
+        Row(page, fixture.Tenant).QuerySelector("[data-testid=resource-related-expand]")!.Click();
+        StringAssert.Contains(page.Find("[data-testid=resource-related-scope-details]").TextContent, "Disabled");
+        Assert.IsEmpty(fixture.Writes);
+    }
+
+    [TestMethod]
+    public void OwnWritesRefreshOnlyTheirEtagsAndDoNotAcceptAConcurrentUnitPolicyChange()
+    {
+        var fixture = new Fixture { ConcurrentProviderChange = true };
+        using var context = Context(fixture);
+        var page = Render(context, fixture);
+        Switch(page, fixture.Tenant).Change(true);
+        Row(page, fixture.Workspace).QuerySelector("[data-testid=resource-related-expand]")!.Click();
+        page.Find($"select[data-resource-uid='{fixture.ProviderUid}']").Change("Deny");
+        page.Find("[data-testid=resource-related-save]").Click();
+        page.WaitForElement("[data-testid=resource-related-review]");
+        Assert.HasCount(2, fixture.Writes);
+        Assert.AreEqual("policy-1", fixture.Writes[1].PolicyETags[fixture.ProviderUid], "An unrelated policy changed after the first write and must retain its reviewed ETag.");
+        Assert.IsEmpty(page.FindAll("[data-testid=resource-related-saved]"));
+    }
+
+    [TestMethod]
+    public void PreviewFailureRetainsTheDraftAndRequiresReviewInsteadOfShowingInventedCounts()
+    {
+        var fixture = new Fixture();
+        using var context = Context(fixture);
+        var page = Render(context, fixture);
+        fixture.PreviewFails = true;
+        Switch(page, fixture.Tenant).Change(true);
+        page.WaitForElement("[data-testid=resource-related-review]");
+        Assert.IsTrue(page.Find("[data-testid=resource-related-save]").HasAttribute("disabled"));
+        StringAssert.Contains(Row(page, fixture.Tenant).TextContent, "0/3");
+        Assert.IsEmpty(fixture.Writes);
+    }
+
+    [TestMethod]
+    public void FeatureActivationUsesTheExactOperationalEtagAndDoesNotWriteAccessPolicies()
+    {
+        var fixture = new Fixture();
+        using var context = Context(fixture);
+        var changed = 0;
+        var access = Render(context, fixture);
+        var page = context.Render<ResourceRelatedInventoryPanel>(p => p.Add(c => c.ParentUid, fixture.ParentUid).Add(c => c.FocusUid, fixture.ToolUid)
+            .Add(c => c.ActivationChanged, () => { ++changed; access.Render(p => p.Add(c => c.ParentUid, fixture.ParentUid).Add(c => c.OperationalRevision, changed)); }));
+        page.WaitForElement("input[role=switch]");
+        Assert.AreEqual("tracking-read", page.Find("input[type=search]").GetAttribute("value"));
+        page.Find("input[type=search]").Input(string.Empty);
+        page.Find("input[role=switch]").Change(true);
+        page.WaitForAssertion(() => Assert.HasCount(1, fixture.Activations));
+        var request = fixture.Activations.Single();
+        page.WaitForAssertion(() => Assert.AreEqual(1, changed));
+        Assert.IsTrue(request.Enabled);
+        Assert.AreEqual("activation-1", request.OperationalETags[fixture.ToolUid]);
+        CollectionAssert.AreEqual(new[] { fixture.ToolUid }, request.ResourceUids.ToArray());
+        Assert.IsEmpty(fixture.Writes);
+        Assert.AreEqual(string.Empty, page.Find("input[type=search]").GetAttribute("value"), "A refresh after activation must not reset a filter the user cleared.");
     }
 
     private static AngleSharp.Dom.IElement Row(IRenderedComponent<ResourceRelatedAccessPanel> page, ResourceScopeRef scope) => page.Find($".related-access-row[data-scope-ref='{scope.Value}']");
@@ -246,6 +322,12 @@ public sealed class ResourceRelatedAccessPanelTests
         public ResourceScopeRef OtherTenant { get; } = ResourceScopeRef.Tenant(Guid.NewGuid());
         public ResourceScopeRef DirectWorkspace { get; } = ResourceScopeRef.Workspace(Guid.NewGuid());
         public bool CanManage { get; set; } = true;
+        public bool Partial { get; set; }
+        public bool PreviewFails { get; set; }
+        public bool ConcurrentProviderChange { get; set; }
+        public bool ToolEnabled { get; set; }
+        public List<ResourceRelatedAccessPreviewRequest> Previews { get; } = [];
+        public List<ResourceRelatedActivationRequest> Activations { get; } = [];
         public bool ParentAllowed { get; set; } = true;
         public bool RejectWrites { get; set; }
         public bool ThrowOnWrite { get; set; }
@@ -256,11 +338,37 @@ public sealed class ResourceRelatedAccessPanelTests
         {
             ResourceAccessIdentity Identity(Guid id, string kind) => new(id, ResourceScopeRef.Instance, ResourceNamespace.Default, kind);
             ResourceAccessPolicyResponse Policy(Guid id, string kind) => new(new(Identity(id, kind), HasWorkspaceException
-                ? [new(Workspace, []) { DeniedActions = [ResourceAccessAction.Use], SourceResourceUid = ParentUid }] : []), Etag, DateTimeOffset.UnixEpoch);
+                ? [new(Workspace, []) { DeniedActions = [ResourceAccessAction.Use], SourceResourceUid = ParentUid }] : []), id == ProviderUid && ConcurrentProviderChange && Writes.Count > 0 ? "concurrent-policy" : Etag, DateTimeOffset.UnixEpoch);
             return Task.FromResult(new ResourceRelatedAccessSnapshot(Identity(ParentUid, "ExtensionRegistration"), "exact-membership",
-                [new(Identity(ToolUid, "Tool"), "tracking-read", Policy(ToolUid, "Tool")),
+                [new(Identity(ToolUid, "Tool"), "tracking-read", Policy(ToolUid, "Tool")) { CanActivate = true, Enabled = ToolEnabled, Available = true, OperationalETag = "activation-1" },
                  new(Identity(ProviderUid, "ToolProvider"), "github-provider", Policy(ProviderUid, "ToolProvider")),
-                 new(Identity(SetUid, "ToolSet"), "github-read", Policy(SetUid, "ToolSet"))]) { CanManage = CanManage });
+                 new(Identity(SetUid, "ToolSet"), "github-read", Policy(SetUid, "ToolSet")) { MemberUids = [ToolUid] }]) { CanManage = CanManage });
+        }
+        public Task<ResourceRelatedAccessPreview> PreviewRelatedAsync(Guid uid, ResourceRelatedAccessPreviewRequest request, CancellationToken token)
+        {
+            Previews.Add(request);
+            if (PreviewFails) throw new AgentstrationApiException("Preview conflict", "fixture", HttpStatusCode.Conflict);
+            var proposed = Writes.Select(write => new ResourceRelatedAccessChange(write.ConsumerScopeRef, write.Mode, write.ResourceUids, write.Individual)).Concat(request.Changes).ToArray();
+            var scopes = request.ConsumerScopes.Select(scope =>
+            {
+                var eligible = ParentAllowed && scope != OtherTenant;
+                var items = new[] { ToolUid, ProviderUid, SetUid }.Select(resource =>
+                {
+                    var direct = proposed.LastOrDefault(change => change.ConsumerScopeRef == scope && (change.ResourceUids is null || change.ResourceUids.Contains(resource)));
+                    var inherited = scope == Workspace ? proposed.LastOrDefault(change => change.ConsumerScopeRef == Tenant && (change.ResourceUids is null || change.ResourceUids.Contains(resource))) : null;
+                    var mode = direct?.Mode == ResourceRelatedAccessMode.Inherit ? inherited?.Mode : direct?.Mode ?? inherited?.Mode;
+                    var allow = eligible && mode == ResourceRelatedAccessMode.Allow && !(Partial && resource == ProviderUid);
+                    return new ResourceRelatedAccessResourceEvaluation(resource, allow, allow, allow ? "propagated_grant" : "explicit_deny", direct?.Mode,
+                        resource == ToolUid && !ToolEnabled, false) { HasExplicitRule = direct is not null || HasWorkspaceException && scope == Workspace };
+                }).ToArray();
+                return new ResourceRelatedAccessScopePreview(scope, new(eligible, items.Count(item => item.Authorized), items.Count(item => item.Authorized), 3, 0, []), items);
+            }).ToArray();
+            return Task.FromResult(new ResourceRelatedAccessPreview(scopes, []));
+        }
+        public Task<IReadOnlyList<ResourceRelatedAccessResult>> ActivateRelatedAsync(Guid uid, ResourceRelatedActivationRequest request, CancellationToken token)
+        {
+            Activations.Add(request); ToolEnabled = request.Enabled;
+            return Task.FromResult<IReadOnlyList<ResourceRelatedAccessResult>>([new(ToolUid, true, null)]);
         }
         public Task<ResourceRelatedAccessEvaluation> EvaluateRelatedAsync(Guid uid, ResourceScopeRef consumer, CancellationToken token) =>
             Task.FromResult(new ResourceRelatedAccessEvaluation(ParentAllowed && consumer != OtherTenant, 0, 0, 3, HasWorkspaceException && consumer == Workspace ? 1 : 0, []) { Unavailable = 1 });
@@ -268,6 +376,9 @@ public sealed class ResourceRelatedAccessPanelTests
         {
             Writes.Add(request);
             if (ThrowOnWrite || !ParentAllowed) throw new AgentstrationApiException("Conflict or parent denied", "fixture", HttpStatusCode.Conflict);
+            if (ConcurrentProviderChange && request.Individual && request.ResourceUids?.Contains(ProviderUid) == true
+                && request.PolicyETags[ProviderUid] != "concurrent-policy")
+                return Task.FromResult<IReadOnlyList<ResourceRelatedAccessResult>>([new(ProviderUid, false, "policy_conflict")]);
             if (!RejectWrites) Etag = $"policy-{Writes.Count + 1}";
             return Task.FromResult<IReadOnlyList<ResourceRelatedAccessResult>>([new(ToolUid, !RejectWrites, RejectWrites ? "policy_conflict" : null)]);
         }

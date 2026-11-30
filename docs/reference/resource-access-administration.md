@@ -10,7 +10,7 @@ Extensions, ToolSets and ToolProviders compose a separate related-resource panel
 
 Use a Tenant switch to administer its branch and future Workspaces, or a Workspace switch to create an exception. Restore inheritance removes the collection's explicit scoped override. Partial counts and resource exceptions remain visible. A bulk grant preserves explicit denials configured independently on individual resources.
 
-The Tenant/Workspace selector groups exact authorized scopes by Tenant and filters the displayed branch; choosing a scope does not grant access. Authorized administrative Tenants remain selectable before they have user Workspaces; operational Workspaces are not presented as targets. Switches and Restore inheritance prepare changes. Save access applies them, and Discard restores the saved view. Proposed inherited changes are labelled as pending; counters continue to report saved effective access. Explicit Workspace rules remain separate from a pending Tenant change.
+The Tenant/Workspace selector groups exact authorized scopes by Tenant and filters the displayed branch; choosing a scope does not grant access. Authorized administrative Tenants remain selectable before they have user Workspaces; operational Workspaces are not presented as targets. Scope switches and unit rules prepare changes. Save access applies them, and Discard restores the saved view. Switches, counts and resource details preview the same proposed effective access. Explicit Workspace rules remain separate from a pending Tenant change.
 
 Related-resource drafts participate in the resource's existing leave guard. Saving the parent refreshes eligibility without replacing that draft or its reviewed membership/ETag baseline. A partial failure or conflict retains unapplied changes and requires an explicit review before retrying. Multiple pending scopes are applied Tenant-first, then Workspace, through the existing batch service; individual failures remain visible.
 
@@ -18,9 +18,9 @@ ToolSet member Tools inherit access from verified membership. An explicit denial
 
 Revoking the source ExtensionRegistration makes affected contribution rules ineffective on subsequent discovery/use, including direct invocation. Saved contribution rules remain available for authorized reactivation. A parent discovery-only grant cannot permit contribution use.
 
-## Managed Tools and inventory
+## Features and governed inventory
 
-Resources managed includes directly materialized and bundle-governed resources for the exact registration, including Flow resources from their separate store. Provider Tools are grouped by verified ToolSet membership, with an ungrouped section. Use individual, group or selection commands to change administrative activation. Managed definitions remain read-only.
+Features includes directly materialized and bundle-governed resources for the exact registration, including Flow resources from their separate store. Provider Tools are grouped by verified ToolSet membership, with an ungrouped section. Use individual or reviewed group commands to change administrative activation. Managed definitions remain read-only.
 
 The managed inventory uses the standard collection identity, family icon and applicable scope/governance badges. Its local search evaluates the complete bounded related-resource snapshot. Availability is not inferred from an icon or from an access grant.
 
@@ -37,3 +37,16 @@ Related-resource inspection, evaluation and batch administration use the `/relat
 Tool operational state is read separately through `/api/tools/{toolName}/activation` with exact `scopeRef` and `namespace`. The enablement command writes the operational overlay and uses that overlay's ETag; its Tool definition response remains unchanged. Provider administrative inventory is available through its `/administration` subresource. Group activation verifies the same exact reviewed collection and individual state ETags.
 
 Development databases created with the older schema must be recreated. No pre-release compatibility or upgrade migration is supplied. See [ADR-0308](../decisions/0308-resource-access-composes-descendant-rules-and-verified-contributions.md).
+
+
+## Features, activation and per-scope access preview
+
+The Extension section labelled **Features** (`#resources`) groups verified ToolSets and their member Tools, with other resource families alongside them. Technical installations and publications retain a separate disclosure. The same collection presentation appears inside each expanded Tenant/Workspace row in **Access to features**. A resource can appear in multiple groups; writes deduplicate exact identities. Provider/ToolSet grouping roots outside the mutable collection are navigational and have no unit access control.
+
+Scope switches always address the complete reviewed collection. Unit controls inside that scope choose **Follow the inherited rule**, **Explicitly authorize** or **Explicitly deny**. There is no global selection that retargets commands elsewhere. Direct unit exceptions remain independent, and ordinary bulk grants preserve explicit unit denials. Switches, authorization/usable counts and unit decisions preview the proposed rules together. One Save/Discard region covers the panel; folding/filtering rows retains the draft. Disabled resources remain configurable and display a separate activation badge and link.
+
+`POST /api/resource-access-policies/{uid}/related/preview` accepts the reviewed membership token, policy ETags, ordered proposed changes and bounded consumer scope references. It returns per-scope/per-resource effective decisions without writing policies. The same application transformation and graph evaluator power preview, save and execution. Parent revocation makes the proposed allowances ineffective; saving an allowance still requires effective parent eligibility. Preview or concurrency failure retains the draft and requires explicit review.
+
+`POST /api/resource-access-policies/{uid}/related/activation` accepts the reviewed membership token, exact selected member UIDs, desired enabled state and each member's operational ETag. The service verifies membership and activation capability, checks owner authority, deduplicates UIDs and returns individual results. The inventory supplies exact group membership, effective enabled state, availability and operational ETags. Tools, Flows and Agents are activatable; composition-only ToolSets summarize member activation instead of receiving a fictitious activation state. Activation affects all consumers already authorized for that resource and never grants access.
+
+Flow and Agent disablement blocks new resolution/admission without cancelling existing runs. Reactivation retains the saved policy and existing immutable versions; it does not publish a draft or repair missing dependencies. See [ADR-0309](../decisions/0309-feature-administration-previews-operational-access.md).

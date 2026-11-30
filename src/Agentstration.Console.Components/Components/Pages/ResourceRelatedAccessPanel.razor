@@ -1,235 +1,246 @@
 @implements IDisposable
 @inject IServiceProvider Services
+@inject IResourceAccessPolicyClient Policies
+@inject IResourceScopeInventoryClient Scopes
+@inject NavigationManager Navigation
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceAccessPanelStrings> Localizer
 
-<section class="panel related-access" data-testid="resource-related-access" data-parent-uid="@ParentUid" aria-busy="@loading.ToString().ToLowerInvariant()">
-    <div class="panel-header"><div class="related-heading"><h2>@Title</h2>
-        @if (snapshot is not null) { <span class="access-count">@T("RelatedResources", snapshot.Resources.Count)</span> }
-        <p>@T("RelatedHelp")</p></div>
-        <button class="button-secondary" type="button" disabled="@(busy || loading || pending.Count > 0 && !failed)" @onclick="RefreshAsync"><UiIcon Name="refresh" />@T(failed ? "Retry" : "RelatedRefresh")</button>
+<section class="panel related-access" data-testid="resource-related-access" data-parent-uid="@ParentUid" aria-busy="@((loading || previewing).ToString().ToLowerInvariant())">
+    <div class="panel-header"><div class="related-heading"><h2>@Title</h2><p>@T("RelatedHelp")</p></div>
+        <button class="button-secondary" type="button" disabled="@(busy || loading || previewing || pending.Count > 0)" @onclick="LoadAsync"><UiIcon Name="refresh" />@T("RelatedRefresh")</button>
     </div>
     @if (loading && snapshot is null) { <LoadingState Message="@T("Loading")" /> }
-    else if (failed)
-    {
-        <p class="error-panel" role="alert">@T("UnableToLoadMessage")</p>
-        @if (pending.Count > 0) { <button class="button-secondary" type="button" disabled="@busy" @onclick="Discard">@T("Discard")</button> }
-    }
     else if (snapshot is { } current)
     {
-        @if (current.Resources.Count == 0) { <p>@T("RelatedNoMembers")</p> }
-        else
-        {
-            <FormField Label="@T("RelatedScopePicker")"><ClearableSelect TValue="string" Value="@scopeFilter" ValueChanged="value => scopeFilter = value" AllowClear="false" disabled="@(busy || loading)" data-testid="resource-related-scope">
-                <option value="">@T("RelatedAllScopes")</option>
-                @foreach (var group in PickerGroups)
-                {
-                    <optgroup label="@group.Label">@foreach (var row in group.Rows) { <option value="@row.Scope.ScopeRef.Value">@PickerLabel(row)</option> }</optgroup>
-                }
-            </ClearableSelect></FormField>
-            <small class="related-guidance">@T("RelatedPickerHelp")</small>
-            @if (!rows.Any(row => row.Evaluation.Eligible)) { <p class="form-alert form-alert-warning">@T("RelatedEmpty")</p> }
-            <div class="related-access-scopes" role="list" aria-label="@T("RelatedScopeList")">
-                <div class="related-access-columns" aria-hidden="true"><span>@T("TargetScope")</span><span>@T("RelatedAccessColumn")</span><span>@T("RelatedOriginColumn")</span></div>
-                @foreach (var row in VisibleRows)
-                {
-                    var change = pending.GetValueOrDefault(row.Scope.ScopeRef);
-                    var preview = PreviewChange(row);
-                    var direct = HasDirectRule(row);
-                    <div @key="row.Scope.ScopeRef" role="listitem" class="related-access-row @(row.Scope.Kind == ResourceScopeKind.Workspace ? "related-workspace" : "related-tenant")" data-scope-ref="@row.Scope.ScopeRef.Value">
-                        <span class="related-scope-name"><UiIcon Name="@(row.Scope.Kind == ResourceScopeKind.Tenant ? "building" : "folder")" /><span>@row.Scope.DisplayName
-                            @if (row.Scope.Kind == ResourceScopeKind.Tenant) { <small>@T("RelatedTenantHelp")</small> }
-                        </span></span>
-                        <div class="related-access-state"><label class="resource-enabled-toggle"><FormCheckbox role="switch" Value="@(preview is null || preview.Mode == ResourceRelatedAccessMode.Inherit ? row.Evaluation.Usable > 0 : preview.Mode == ResourceRelatedAccessMode.Allow)"
-                            disabled="@(busy || loading || current.CanManage != true || !row.Evaluation.Eligible)" aria-label="@row.Scope.DisplayName"
-                            ValueChanged="value => Stage(row.Scope.ScopeRef, value ? ResourceRelatedAccessMode.Allow : ResourceRelatedAccessMode.Deny)" /></label>
-                            <small>@T("RelatedUsage", row.Evaluation.Usable, row.Evaluation.Total)</small>
+        <FormField Label="@T("RelatedScopePicker")"><ClearableSelect TValue="string" Value="@scopeFilter" ValueChanged="value => scopeFilter = value" AllowClear="false" disabled="@Locked" data-testid="resource-related-scope">
+            <option value="">@T("RelatedAllScopes")</option>
+            @foreach (var group in PickerGroups)
+            {
+                <optgroup label="@group.Label">@foreach (var row in group.Rows) { <option value="@row.Scope.ScopeRef.Value">@PickerLabel(row)</option> }</optgroup>
+            }
+        </ClearableSelect></FormField>
+        <small class="related-guidance">@T("FeatureAccessHelp")</small>
+        @if (!rows.Any(row => row.Preview.Evaluation.Eligible)) { <p class="form-alert form-alert-warning">@T("RelatedEmpty")</p> }
+        <div class="related-access-scopes" role="list" aria-label="@T("RelatedScopeList")">
+            <div class="related-access-columns" aria-hidden="true"><span>@T("TargetScope")</span><span>@T("RelatedAccessColumn")</span><span>@T("RelatedOriginColumn")</span></div>
+            @foreach (var row in VisibleRows)
+            {
+                var resources = Functional(row);
+                var allowed = resources.Count(item => item.Authorized);
+                var usable = resources.Count(item => item.Authorized && !item.Disabled && !item.Unavailable);
+                var expanded = expandedScopes.Contains(row.Scope.ScopeRef);
+                var detailsId = $"feature-scope-{ParentUid:N}-{row.Scope.ScopeRef.TargetId:N}";
+                <div @key="row.Scope.ScopeRef" role="listitem" class="related-scope @(row.Scope.Kind == ResourceScopeKind.Workspace ? "related-workspace" : "related-tenant")" data-scope-ref="@row.Scope.ScopeRef.Value">
+                    <div class="related-access-row" data-scope-ref="@row.Scope.ScopeRef.Value">
+                        <button type="button" class="related-scope-name" data-testid="resource-related-expand" aria-expanded="@expanded.ToString().ToLowerInvariant()" aria-controls="@detailsId" @onclick="() => Toggle(row.Scope.ScopeRef)">
+                            <UiIcon Name="@(expanded ? "chevron-down" : "chevron-right")" /><UiIcon Name="@(row.Scope.Kind == ResourceScopeKind.Tenant ? "building" : "folder")" /><span>@row.Scope.DisplayName
+                                @if (row.Scope.Kind == ResourceScopeKind.Tenant) { <small>@T("RelatedTenantHelp")</small> }
+                            </span>
+                        </button>
+                        <div class="related-access-state"><label class="resource-enabled-toggle"><FormCheckbox role="switch" Value="@(allowed > 0)" disabled="@(Locked || !current.CanManage || !row.Preview.Evaluation.Eligible)" aria-label="@row.Scope.DisplayName"
+                            ValueChanged="value => StageAsync(row.Scope.ScopeRef, value ? ResourceRelatedAccessMode.Allow : ResourceRelatedAccessMode.Deny)" /></label>
+                            <small>@T("RelatedUsage", allowed, resources.Count)<br />@T("FeatureUsable", usable)</small>
                         </div>
                         <div class="related-access-origin">
-                            @if (change is not null) { <StatusBadge Text="@T($"RelatedPending.{change.Mode}")" Status="UiStatus.Info" /> }
-                            else if (preview is not null) { <StatusBadge Text="@T("RelatedInheritedPending", TenantLabel(row))" Status="UiStatus.Info" /> }
-                            else if (!row.Evaluation.Eligible) { <StatusBadge Text="@T("RelatedParentRequired")" Status="UiStatus.Warning" /> }
-                            else if (IsPartial(row)) { <StatusBadge Text="@T("PartialAccess")" Status="UiStatus.Warning" /> }
-                            else if (direct) { <StatusBadge Text="@T(row.Scope.Kind == ResourceScopeKind.Workspace ? "RelatedException" : "RelatedTenantRule")" Status="@(row.Scope.Kind == ResourceScopeKind.Workspace ? UiStatus.Warning : UiStatus.Info)" /> }
-                            else { <span>@OriginLabel(row)</span> }
-                            @if (row.Evaluation.Exceptions > 0) { <small>@T("RelatedExceptionCount", row.Evaluation.Exceptions)</small> }
-                            @if (direct || change is not null)
-                            {
-                                <button class="button-secondary" type="button" disabled="@(busy || loading || current.CanManage != true || change?.Mode == ResourceRelatedAccessMode.Inherit)" @onclick="() => Stage(row.Scope.ScopeRef, ResourceRelatedAccessMode.Inherit)">@T("RelatedRestore")</button>
-                            }
+                            @if (!row.Preview.Evaluation.Eligible) { <StatusBadge Text="@T("RelatedParentRequired")" Status="UiStatus.Warning" /> }
+                            else if (allowed > 0 && allowed < resources.Count || resources.Any(item => item.Discoverable != item.Authorized)) { <StatusBadge Text="@T("PartialAccess")" Status="UiStatus.Warning" /> }
+                            else { <span>@Origin(row)</span> }
+                            @if (resources.Count(item => item.Disabled) is > 0 and var disabled) { <small>@T("FeatureDisabledCount", disabled)</small> }
+                            @if (resources.Count(item => item.Unavailable) is > 0 and var unavailable) { <small>@T("FeatureUnavailableCount", unavailable)</small> }
                         </div>
                     </div>
-                }
-            </div>
-            @if (Unavailable > 0) { <p class="form-alert form-alert-warning related-availability"><UiIcon Name="info-circle" />@T("RelatedAvailabilityHelp", Unavailable)</p> }
-            <details class="related-access-details" data-testid="resource-related-details"><summary><UiIcon Name="adjustments" /><span>@T("RelatedDetails")</span><span class="access-count">@ExceptionCount</span><span class="related-manage-label">@T("RelatedManageExceptions")</span><UiIcon Name="chevron-right" /></summary>
-                <p>@T("RelatedSelectionHelp")</p>
-                <ul>@foreach (var item in current.Resources) { <li @key="item.Resource.Uid">
-                    <FormCheckbox Value="@selected.Contains(item.Resource.Uid)" ValueChanged="value => Select(item.Resource.Uid, value)" disabled="@(busy || current.CanManage != true)" aria-label="@T("SelectResource", item.Name)" />
-                    <CollectionIdentity DisplayName="@(item.DisplayName ?? item.Name)" Name="@item.Name" Namespace="@item.Resource.Namespace.Value" Href="@ResourceLink(item)" IconName="@RelatedResourcePresentation.IconName(item.Resource.Kind)">
-                        <IconBadges><ResourceScopeBadge ScopeRef="item.Resource.OwnerScopeRef" IconOnly /></IconBadges><Badges><small>@KindLabel(item.Resource.Kind)</small></Badges>
-                    </CollectionIdentity>
-                </li> }</ul>
-            </details>
-        }
-        @if (unapplied > 0 || saveError) { <p class="form-alert form-alert-warning" role="alert">@T(saveError ? "RelatedSaveFailed" : "RelatedFailures", unapplied)</p> }
-        @if (reviewRequired) { <button class="button-secondary" type="button" disabled="@busy" data-testid="resource-related-review" @onclick="ReviewAsync">@T("RelatedReview")</button> }
+                    @if (expanded)
+                    {
+                        <div class="related-scope-details" id="@detailsId" data-testid="resource-related-scope-details">
+                            <h3>@T("FeatureScopeDetails", row.Scope.DisplayName)</h3>
+                            <FormField Label="@T("FeatureScopeRule")"><ClearableSelect TValue="string" Value="@ScopeMode(row)" ValueChanged="value => StageValueAsync(row.Scope.ScopeRef, value)" AllowClear="false" disabled="@(Locked || !current.CanManage)">
+                                <option value="Custom" disabled>@T("FeatureCustom")</option><option value="Inherit">@T("FeatureFollowInherited")</option>
+                                <option value="Allow" disabled="@(!row.Preview.Evaluation.Eligible)">@T("FeatureAllowAll")</option><option value="Deny">@T("FeatureDenyAll")</option>
+                            </ClearableSelect></FormField>
+                            <RelatedResourceCollection Snapshot="current" ControlsLabel="@T("RelatedAccessColumn")">
+                                <Controls Context="item">
+                                    @if (row.Preview.Resources.SingleOrDefault(value => value.ResourceUid == item.Resource.Uid) is { } state)
+                                    {
+                                        <StatusBadge Text="@T(state.Authorized ? "FeatureAuthorized" : state.Discoverable ? "FeatureDiscoverOnly" : "FeatureNotAuthorized")" Status="@(state.Authorized ? UiStatus.Success : UiStatus.Neutral)" />
+                                        <ClearableSelect TValue="string" Value="@Mode(state)" ValueChanged="value => StageValueAsync(row.Scope.ScopeRef, value, item.Resource.Uid)" AllowClear="false"
+                                            disabled="@(Locked || !current.CanManage)" aria-label="@T("FeatureRuleFor", item.DisplayName ?? item.Name)" data-testid="resource-related-resource-mode" data-resource-uid="@item.Resource.Uid">
+                                            <option value="Custom" disabled>@T("FeatureCustom")</option><option value="Inherit">@T("FeatureFollowInherited")</option>
+                                            <option value="Allow" disabled="@(!row.Preview.Evaluation.Eligible)">@T("FeatureAllow")</option><option value="Deny">@T("FeatureDeny")</option>
+                                        </ClearableSelect>
+                                        <small>@T("Reason." + state.ReasonCode)</small>
+                                        @if (state.Disabled || state.Unavailable)
+                                        {
+                                            <small>@T(state.Disabled ? "FeatureDisabledAccessHelp" : "FeatureUnavailableAccessHelp")</small>
+                                            @if (ActivationHref(item) is { } href) { <a href="@href">@T("FeatureManageActivation")</a> }
+                                        }
+                                    }
+                                </Controls>
+                            </RelatedResourceCollection>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+        @if (previewing) { <p role="status">@T("FeaturePreviewing")</p> }
+        @if (failed || saveError || unapplied > 0) { <p class="form-alert form-alert-warning" role="alert">@T(failed ? "FeaturePreviewFailed" : saveError ? "RelatedSaveFailed" : "RelatedFailures", unapplied)</p> }
+        @if (reviewRequired) { <button class="button-secondary" type="button" disabled="@(busy || loading || previewing)" data-testid="resource-related-review" @onclick="ReviewAsync">@T("RelatedReview")</button> }
         @if (saved) { <p class="access-success" role="status" data-testid="resource-related-saved"><UiIcon Name="circle-check" />@T("AccessRefreshed")</p> }
         @if (pending.Count > 0)
         {
-            <div class="related-draft-actions"><span>@T("RelatedPendingHelp", pending.Count)</span><FormActions>
-                <button type="button" class="button-secondary" disabled="@busy" data-testid="resource-related-discard" @onclick="Discard">@T("Discard")</button>
-                <button type="button" class="button-primary" disabled="@(busy || loading || reviewRequired || current.CanManage != true)" data-testid="resource-related-save" @onclick="SaveAsync">@T(busy ? "Saving" : "Save")</button>
+            <div class="related-draft-actions"><span>@T("FeatureDraftHelp")</span><FormActions>
+                <button type="button" class="button-secondary" disabled="@(busy || loading || previewing)" data-testid="resource-related-discard" @onclick="DiscardAsync">@T("Discard")</button>
+                <button type="button" class="button-primary" disabled="@(Locked || failed || reviewRequired || current.CanManage != true || CannotGrant)" data-testid="resource-related-save" @onclick="SaveAsync">@T(busy ? "Saving" : "Save")</button>
             </FormActions></div>
         }
     }
+    else if (failed) { <p role="alert">@T("UnableToLoadMessage")</p><button class="button-secondary" type="button" @onclick="LoadAsync">@T("Retry")</button> }
 </section>
 
 @code {
-    private IResourceAccessPolicyClient Policies => Services.GetService<IResourceAccessPolicyClient>() ?? throw new InvalidOperationException("Resource access services are unavailable.");
-    private IResourceScopeInventoryClient Scopes => Services.GetService<IResourceScopeInventoryClient>() ?? throw new InvalidOperationException("Scope inventory services are unavailable.");
     [Parameter, EditorRequired] public Guid ParentUid { get; set; }
+    [Parameter] public int OperationalRevision { get; set; }
     [CascadingParameter(Name = "RelatedAccessDraftChanged")] public EventCallback<bool> DraftChanged { get; set; }
     [CascadingParameter(Name = "ResourceAccessRevision")] public int ParentAccessRevision { get; set; }
     private Guid loadedUid;
-    private int loadedParentRevision, revision;
+    private int loadedParentRevision, loadedOperationalRevision, revision, previewRevision;
     private readonly CancellationTokenSource cancellation = new();
-    private readonly HashSet<Guid> selected = [];
-    private readonly Dictionary<ResourceScopeRef, PendingChange> pending = [];
+    private readonly List<ResourceRelatedAccessChange> pending = [];
+    private readonly HashSet<ResourceScopeRef> expandedScopes = [];
     private ResourceRelatedAccessSnapshot? snapshot, draftSnapshot;
     private ResourceScopeInventoryResponse? inventory;
     private IReadOnlyList<ScopeRow> rows = [];
-    private bool loading, busy, failed, saved, saveError, reviewRequired;
+    private IReadOnlyList<ResourceScopeInventoryNodeResponse> targets = [];
+    private bool loading, previewing, busy, failed, saved, saveError, reviewRequired;
     private bool? reportedDraft;
     private int unapplied;
     private string scopeFilter = string.Empty;
+    private bool Locked => busy || loading || previewing;
+    private bool CannotGrant => pending.Any(change => change.Mode == ResourceRelatedAccessMode.Allow && !rows.Any(row => row.Scope.ScopeRef == change.ConsumerScopeRef && row.Preview.Evaluation.Eligible));
     private string T(string key, params object[] values) => Localizer[key, values];
     private string Title => T(snapshot?.Parent.Kind switch { "ExtensionRegistration" => "RelatedGovernedTitle", "ToolSet" => "RelatedMembersTitle", "ToolProvider" => "RelatedToolsTitle", _ => "RelatedTitle" });
-    private string KindLabel(string kind) { var label = Localizer["Kind." + kind]; return label.ResourceNotFound ? kind : label.Value; }
-    private string? ResourceLink(ResourceRelatedAccessItem item) => RelatedResourcePresentation.Href(Services, item.Resource.Kind, item.Name, item.Resource.Namespace, item.Resource.OwnerScopeRef, "access");
-    private void Select(Guid uid, bool value) { if (value) selected.Add(uid); else selected.Remove(uid); }
-    private bool HasDirectRule(ScopeRow row) => snapshot?.Resources.Any(item => item.Policy?.Policy.Grants.Any(grant => grant.TargetScopeRef == row.Scope.ScopeRef) == true) == true;
-    private PendingChange? PreviewChange(ScopeRow row) => pending.GetValueOrDefault(row.Scope.ScopeRef)
-        ?? (row.Scope.ParentScopeRef is { } parent && !HasDirectRule(row) ? pending.GetValueOrDefault(parent) : null);
-    private static bool IsPartial(ScopeRow row) => row.Evaluation.Usable > 0 && row.Evaluation.Usable < row.Evaluation.Total || row.Evaluation.Discoverable != row.Evaluation.Usable;
-    private bool IsVisibleTarget(ScopeRow row) => row.Evaluation.Eligible || HasDirectRule(row) || pending.ContainsKey(row.Scope.ScopeRef);
-    private int Unavailable => rows.Select(row => row.Evaluation.Unavailable).DefaultIfEmpty().Max();
-    private int ExceptionCount => snapshot?.Resources.Count(item => item.Policy?.Policy.Grants.Any(grant => grant.DeniedActions.Count > 0 || grant.SourceResourceUid != ParentUid) == true) ?? 0;
-    private string TenantLabel(ScopeRow row) => row.Scope.Kind == ResourceScopeKind.Tenant ? row.Scope.DisplayName
-        : inventory?.Scopes.SingleOrDefault(scope => scope.ScopeRef == row.Scope.ParentScopeRef)?.DisplayName ?? T("ScopeKind.Workspace");
-    private IEnumerable<ScopeGroup> PickerGroups => rows.Where(IsVisibleTarget).GroupBy(row => row.Scope.Kind == ResourceScopeKind.Tenant ? row.Scope.ScopeRef : row.Scope.ParentScopeRef)
-        .Select(group => new ScopeGroup(TenantLabel(group.First()), group.OrderBy(row => row.Scope.Kind == ResourceScopeKind.Tenant ? 0 : 1).ThenBy(row => row.Scope.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToArray()))
+    private IReadOnlyList<ResourceRelatedAccessResourceEvaluation> Functional(ScopeRow row) => row.Preview.Resources.Where(value => snapshot?.Resources.Any(item => item.Resource.Uid == value.ResourceUid && !RelatedResourcePresentation.IsTechnical(item)) == true).ToArray();
+    private bool HasDirectRule(ScopeRow row) => row.Preview.Resources.Any(item => item.HasExplicitRule);
+    private bool IsVisible(ScopeRow row) => row.Preview.Evaluation.Eligible || HasDirectRule(row) || pending.Any(change => change.ConsumerScopeRef == row.Scope.ScopeRef);
+    private IEnumerable<ScopeGroup> PickerGroups => rows.Where(IsVisible).GroupBy(row => row.Scope.Kind == ResourceScopeKind.Tenant ? row.Scope.ScopeRef : row.Scope.ParentScopeRef)
+        .Select(group => new ScopeGroup(group.First().Scope.Kind == ResourceScopeKind.Tenant ? group.First().Scope.DisplayName : inventory?.Scopes.SingleOrDefault(scope => scope.ScopeRef == group.First().Scope.ParentScopeRef)?.DisplayName ?? T("ScopeKind.Workspace"),
+            group.OrderBy(row => row.Scope.Kind == ResourceScopeKind.Tenant ? 0 : 1).ThenBy(row => row.Scope.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToArray()))
         .OrderBy(group => group.Label, StringComparer.CurrentCultureIgnoreCase);
-    private IEnumerable<ScopeRow> VisibleRows => PickerGroups.SelectMany(group => group.Rows).Where(row => string.IsNullOrEmpty(scopeFilter)
-        || row.Scope.ScopeRef.Value == scopeFilter || row.Scope.ParentScopeRef?.Value == scopeFilter);
-    private string PickerLabel(ScopeRow row) => row.Scope.Kind == ResourceScopeKind.Tenant
-        ? T("RelatedTenantOption", row.Scope.DisplayName)
-        : T("RelatedWorkspaceOption", row.Scope.DisplayName);
-    private string OriginLabel(ScopeRow row)
+    private IEnumerable<ScopeRow> VisibleRows => PickerGroups.SelectMany(group => group.Rows).Where(row => string.IsNullOrEmpty(scopeFilter) || row.Scope.ScopeRef.Value == scopeFilter || row.Scope.ParentScopeRef?.Value == scopeFilter);
+    private string PickerLabel(ScopeRow row) => T(row.Scope.Kind == ResourceScopeKind.Tenant ? "RelatedTenantOption" : "RelatedWorkspaceOption", row.Scope.DisplayName);
+    private static string Mode(ResourceRelatedAccessResourceEvaluation state) => state.ExplicitMode?.ToString() ?? (state.HasExplicitRule ? "Custom" : "Inherit");
+    private string Origin(ScopeRow row)
     {
-        if (row.Evaluation.Usable == 0) return T("RelatedNotGranted");
-        return row.Scope.Kind == ResourceScopeKind.Workspace && row.Scope.ParentScopeRef is { } parent
-            && rows.Any(value => value.Scope.ScopeRef == parent && value.Evaluation.Usable > 0)
-            ? T("RelatedInheritedFrom", TenantLabel(row)) : T("RelatedInherited");
+        if (!Functional(row).Any(item => item.Authorized)) return T("RelatedNotGranted");
+        if (HasDirectRule(row)) return T(row.Scope.Kind == ResourceScopeKind.Tenant ? "RelatedTenantRule" : "FeatureCustom");
+        var parent = rows.SingleOrDefault(value => value.Scope.ScopeRef == row.Scope.ParentScopeRef);
+        return parent is not null && Functional(parent).Any(item => item.Authorized)
+            ? T("RelatedInheritedFrom", parent.Scope.DisplayName) : T("RelatedInherited");
     }
+    private string ScopeMode(ScopeRow row)
+    {
+        var mode = pending.LastOrDefault(change => change.ConsumerScopeRef == row.Scope.ScopeRef && change.ResourceUids is null)?.Mode;
+        if (mode is not null) return mode.ToString()!;
+        var grants = snapshot!.Resources.SelectMany(item => item.Policy?.Policy.Grants ?? []).Where(grant => grant.TargetScopeRef == row.Scope.ScopeRef).ToArray();
+        return grants.Length == 0 ? "Inherit" : "Custom";
+    }
+    private void Toggle(ResourceScopeRef scope) { if (!expandedScopes.Add(scope)) expandedScopes.Remove(scope); }
+    private string? ActivationHref(ResourceRelatedAccessItem item) => snapshot?.Parent.Kind == "ExtensionRegistration"
+        ? Navigation.GetUriWithQueryParameter("featureUid", item.Resource.Uid).Split('#')[0] + "#resources"
+        : RelatedResourcePresentation.Href(Services, item.Resource.Kind, item.Name, item.Resource.Namespace, item.Resource.OwnerScopeRef);
+    private IReadOnlyList<ResourceRelatedAccessChange> OrderedChanges => pending.OrderBy(change => change.ConsumerScopeRef.Kind == ResourceScopeKind.Tenant ? 0 : 1).ThenBy(change => change.Individual ? 1 : 0).ToArray();
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        var dirty = pending.Count > 0;
-        if (reportedDraft == dirty) return;
-        reportedDraft = dirty;
-        await DraftChanged.InvokeAsync(dirty);
+        var dirty = pending.Count > 0; if (reportedDraft == dirty) return; reportedDraft = dirty; await DraftChanged.InvokeAsync(dirty);
     }
     protected override async Task OnParametersSetAsync()
     {
-        if (loadedUid == ParentUid && loadedParentRevision == ParentAccessRevision) return;
+        if (loadedUid == ParentUid && loadedParentRevision == ParentAccessRevision && loadedOperationalRevision == OperationalRevision) return;
         if (loadedUid == ParentUid && busy) { loadedParentRevision = ParentAccessRevision; return; }
-        if (loadedUid != ParentUid)
-        {
-            ++revision; snapshot = draftSnapshot = null; rows = []; pending.Clear(); selected.Clear();
-            scopeFilter = string.Empty; busy = saved = saveError = reviewRequired = false; unapplied = 0;
-        }
-        loadedUid = ParentUid; loadedParentRevision = ParentAccessRevision;
-        await LoadAsync();
+        if (loadedUid != ParentUid) { ++revision; ++previewRevision; snapshot = draftSnapshot = null; rows = []; targets = []; pending.Clear(); expandedScopes.Clear(); scopeFilter = string.Empty; busy = saved = saveError = reviewRequired = false; unapplied = 0; }
+        loadedUid = ParentUid; loadedParentRevision = ParentAccessRevision; loadedOperationalRevision = OperationalRevision; await LoadAsync();
     }
-    private Task RefreshAsync() => LoadAsync();
     private async Task LoadAsync()
     {
-        var version = ++revision;
-        var uid = ParentUid;
-        loading = true; failed = false;
+        var version = ++revision; var uid = ParentUid; loading = true; failed = false;
         try
         {
             var current = await Policies.GetRelatedAsync(uid, cancellation.Token);
             var scopes = await Scopes.GetAsync(cancellation.Token);
-            var targets = scopes.Scopes.Where(scope => scope.ScopeRef != current.Parent.OwnerScopeRef && IsDescendant(scope, current.Parent.OwnerScopeRef, scopes)).ToArray();
-            if (targets.Length > 256) throw new InvalidOperationException("The scope inventory exceeds its bounded limit.");
-            var evaluated = await Task.WhenAll(targets.Select(async scope => new ScopeRow(scope, await Policies.EvaluateRelatedAsync(uid, scope.ScopeRef, cancellation.Token))));
             if (version != revision || uid != ParentUid) return;
-            snapshot = current; inventory = scopes; rows = evaluated;
-            selected.IntersectWith(current.Resources.Select(item => item.Resource.Uid));
+            snapshot = current; inventory = scopes;
+            targets = scopes.Scopes.Where(scope => IsDescendant(scope, current.Parent.OwnerScopeRef, scopes)).ToArray();
+            if (targets.Count > 256) throw new InvalidOperationException("The scope inventory exceeds its bounded limit.");
             if (pending.Count == 0) draftSnapshot = null;
-            if (!string.IsNullOrEmpty(scopeFilter) && !rows.Any(row => row.Scope.ScopeRef.Value == scopeFilter && IsVisibleTarget(row))) scopeFilter = string.Empty;
+            await PreviewAsync();
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        { if (version == revision) { failed = true; snapshot = null; rows = []; } }
+        catch (Exception exception) when (exception is not OperationCanceledException) { if (version == revision) failed = true; }
         finally { if (version == revision) loading = false; }
     }
-    private void Stage(ResourceScopeRef consumer, ResourceRelatedAccessMode mode)
+    private async Task PreviewAsync()
     {
-        if (busy || loading || snapshot?.CanManage != true || !rows.Any(row => row.Scope.ScopeRef == consumer && (row.Evaluation.Eligible || mode == ResourceRelatedAccessMode.Inherit))) return;
-        if (pending.Count == 0) draftSnapshot = snapshot;
-        pending[consumer] = new(consumer, mode, selected.Count == 0 ? null : selected.ToArray());
-        saved = false;
-    }
-    private void Discard()
-    {
-        if (busy) return;
-        pending.Clear(); draftSnapshot = null; saved = saveError = reviewRequired = false; unapplied = 0;
-    }
-    private async Task ReviewAsync()
-    {
-        await LoadAsync();
-        if (!failed) { draftSnapshot = snapshot; reviewRequired = saveError = false; unapplied = 0; }
-    }
-    private async Task SaveAsync()
-    {
-        if (busy || pending.Count == 0 || snapshot?.CanManage != true || reviewRequired) return;
-        var version = revision;
-        var uid = ParentUid;
-        var reviewed = draftSnapshot ?? snapshot;
-        busy = true; saved = saveError = false; unapplied = 0;
+        if (snapshot is null) return;
+        var current = draftSnapshot ?? snapshot; var uid = ParentUid; var version = ++previewRevision; previewing = true;
         try
         {
-            foreach (var change in pending.Values.OrderBy(change => change.Scope.Kind == ResourceScopeKind.Tenant ? 0 : 1).ToArray())
-            {
-                var results = await Policies.ApplyRelatedAsync(uid, new(change.Scope, change.Mode, reviewed.MembershipToken,
-                    reviewed.Resources.ToDictionary(item => item.Resource.Uid, item => item.Policy?.ETag)) { ResourceUids = change.Resources }, cancellation.Token);
-                if (version != revision || uid != ParentUid) return;
-                unapplied = results.Count(result => !result.Applied);
-                if (unapplied > 0) { reviewRequired = true; break; }
-                pending.Remove(change.Scope); saved = true;
-                reviewed = await Policies.GetRelatedAsync(uid, cancellation.Token);
-                if (version != revision || uid != ParentUid) return;
-            }
-            if (pending.Count > 0 && !reviewRequired) draftSnapshot = reviewed;
+            var result = await Policies.PreviewRelatedAsync(uid, new(current.MembershipToken, current.Resources.ToDictionary(item => item.Resource.Uid, item => item.Policy?.ETag), OrderedChanges, targets.Select(scope => scope.ScopeRef).ToArray()), cancellation.Token);
+            if (version != previewRevision || uid != ParentUid) return;
+            rows = result.Scopes.Select(scope => new ScopeRow(targets.Single(target => target.ScopeRef == scope.ConsumerScopeRef), scope)).ToArray(); failed = false;
         }
-        catch (AgentstrationApiException) { if (version == revision) { saveError = reviewRequired = true; } }
+        catch (AgentstrationApiException) { if (version == previewRevision) { failed = true; reviewRequired = pending.Count > 0; } }
+        finally { if (version == previewRevision) previewing = false; }
+    }
+    private Task StageValueAsync(ResourceScopeRef scope, string value, Guid? resource = null) =>
+        Enum.TryParse<ResourceRelatedAccessMode>(value, out var mode) && Enum.IsDefined(mode)
+            ? StageAsync(scope, mode, resource) : Task.CompletedTask;
+    private async Task StageAsync(ResourceScopeRef scope, ResourceRelatedAccessMode mode, Guid? resource = null)
+    {
+        if (Locked || snapshot?.CanManage != true) return;
+        if (pending.Count == 0) draftSnapshot = snapshot;
+        pending.RemoveAll(change => change.ConsumerScopeRef == scope && (resource is null ? change.ResourceUids is null : change.Individual && change.ResourceUids?.Contains(resource.Value) == true));
+        pending.Add(new(scope, mode, resource is null ? null : [resource.Value], resource is not null)); saved = false;
+        await PreviewAsync();
+    }
+    private async Task DiscardAsync() { if (busy) return; pending.Clear(); draftSnapshot = null; saved = saveError = reviewRequired = false; unapplied = 0; await LoadAsync(); }
+    private async Task ReviewAsync() { draftSnapshot = null; await LoadAsync(); if (!failed) { draftSnapshot = snapshot; reviewRequired = saveError = false; unapplied = 0; } }
+    private async Task SaveAsync()
+    {
+        if (Locked || failed || CannotGrant || pending.Count == 0 || snapshot?.CanManage != true || reviewRequired) return;
+        var uid = ParentUid; var version = revision; var reviewed = draftSnapshot ?? snapshot; busy = true; saved = saveError = false; unapplied = 0;
+        try
+        {
+            foreach (var change in OrderedChanges)
+            {
+                var result = await Policies.ApplyRelatedAsync(uid, new(change.ConsumerScopeRef, change.Mode, reviewed.MembershipToken, reviewed.Resources.ToDictionary(item => item.Resource.Uid, item => item.Policy?.ETag)) { ResourceUids = change.ResourceUids, Individual = change.Individual }, cancellation.Token);
+                if (version != revision || uid != ParentUid) return;
+                unapplied = result.Count(item => !item.Applied && item.ErrorCode != "explicit_deny_preserved");
+                if (unapplied > 0) { reviewRequired = true; break; }
+                pending.Remove(change);
+                var refreshed = await Policies.GetRelatedAsync(uid, cancellation.Token);
+                if (refreshed.MembershipToken != reviewed.MembershipToken) { reviewRequired = pending.Count > 0; break; }
+                var applied = result.Where(item => item.Applied).Select(item => item.ResourceUid).ToHashSet();
+                var previous = reviewed;
+                reviewed = refreshed with { Resources = refreshed.Resources.Select(item => applied.Contains(item.Resource.Uid)
+                    ? item : previous.Resources.Single(old => old.Resource.Uid == item.Resource.Uid)).ToArray() };
+            }
+        }
+        catch (AgentstrationApiException) { if (version == revision) saveError = reviewRequired = true; }
         finally
         {
-            if (version == revision) { busy = false; saved = saved && pending.Count == 0 && !saveError && !reviewRequired; await LoadAsync(); }
+            if (version == revision && uid == ParentUid)
+            {
+                busy = false; saved = pending.Count == 0 && !saveError && !reviewRequired;
+                if (!reviewRequired) draftSnapshot = pending.Count > 0 ? reviewed : null;
+                await LoadAsync();
+            }
         }
     }
     private static bool IsDescendant(ResourceScopeInventoryNodeResponse scope, ResourceScopeRef owner, ResourceScopeInventoryResponse inventory)
     {
         var parent = scope.ParentScopeRef;
-        for (var depth = 0; parent is { } current && depth < 3; depth++)
-        {
-            if (current == owner) return true;
-            parent = inventory.Scopes.SingleOrDefault(value => value.ScopeRef == current)?.ParentScopeRef;
-        }
+        for (var depth = 0; parent is { } current && depth < 3; depth++) { if (current == owner) return true; parent = inventory.Scopes.SingleOrDefault(value => value.ScopeRef == current)?.ParentScopeRef; }
         return false;
     }
-    public void Dispose() { ++revision; cancellation.Cancel(); cancellation.Dispose(); }
-    private sealed record ScopeRow(ResourceScopeInventoryNodeResponse Scope, ResourceRelatedAccessEvaluation Evaluation);
+    public void Dispose() { ++revision; ++previewRevision; cancellation.Cancel(); cancellation.Dispose(); }
+    private sealed record ScopeRow(ResourceScopeInventoryNodeResponse Scope, ResourceRelatedAccessScopePreview Preview);
     private sealed record ScopeGroup(string Label, IReadOnlyList<ScopeRow> Rows);
-    private sealed record PendingChange(ResourceScopeRef Scope, ResourceRelatedAccessMode Mode, IReadOnlyList<Guid>? Resources);
 }

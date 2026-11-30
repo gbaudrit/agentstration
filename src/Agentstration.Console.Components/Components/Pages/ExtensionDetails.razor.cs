@@ -24,6 +24,7 @@ public partial class ExtensionDetails
     [Parameter] public Guid? EnrollmentInstanceId { get; set; }
     [SupplyParameterFromQuery(Name = "namespace")] public string? ResourceNamespaceValue { get; set; }
     [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeRefValue { get; set; }
+    [SupplyParameterFromQuery(Name = "featureUid")] public Guid? FeatureUid { get; set; }
     private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
     private readonly CancellationTokenSource cancellation = new();
     private readonly ResourceSectionState sectionState = new();
@@ -36,6 +37,7 @@ public partial class ExtensionDetails
     private bool installationDraft;
     private bool refreshing, saving, migrating, invalidInput, confirmDelete, confirmUnenroll, disposed;
     private long loadVersion;
+    private int operationalRevision;
     private IReadOnlyList<ToolResource> extensionTools = [];
     private ToolProviderResource? extensionToolProvider;
     private ResourceSnapshot<ModelProfileOptionMigrationPreviewResponse>? migrationPreview;

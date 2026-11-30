@@ -1,5 +1,6 @@
-.related-inventory ::deep .resource-collection .data-grid { min-width: 0; table-layout: fixed; }
-.related-inventory ::deep .data-grid th:first-child { width: 50%; }
-.related-inventory ::deep .data-grid th:nth-child(2) { width: 20%; }
-.related-inventory ::deep .data-grid th:last-child { width: 30%; }
-.related-resource-kind { white-space: normal; overflow-wrap: anywhere; }
+.related-inventory { display: grid; gap: var(--space-3); min-width: 0; }
+.feature-toolbar { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: var(--space-3); }
+.feature-toolbar p { margin: 0; }
+.feature-technical { min-width: 0; border-top: 1px solid var(--border); padding-top: var(--space-3); }
+.feature-technical summary { cursor: pointer; color: var(--muted); }
+.feature-bulk-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
