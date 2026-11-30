@@ -45,11 +45,14 @@ public sealed class ContributionAccessAdministrationTests
                 fixture = await SeedAsync(services);
                 await policies.PutAsync(new(fixture.Registration, []) { AllDescendantActions = Actions }, null, default);
                 var snapshot = await related.GetAsync(fixture.Registration.Uid, default);
-                Assert.HasCount(4, snapshot.Resources);
+                Assert.HasCount(5, snapshot.Resources);
                 Assert.IsTrue(snapshot.Resources.Any(value => value.Resource.Uid == fixture.FlowUid && value.Resource.Kind == "Flow"));
+                var installation = snapshot.Resources.Single(value => value.Resource.Kind == ExtensionKinds.ExtensionBundleInstallation);
+                Assert.AreEqual(ResourceScopeRef.Instance, installation.Resource.OwnerScopeRef);
                 var applied = await related.ApplyAsync(fixture.Registration.Uid, Request(snapshot,
                     ResourceScopeRef.Tenant(consumer.TenantId), ResourceRelatedAccessMode.Allow), default);
                 Assert.IsTrue(applied.All(value => value.Applied));
+                Assert.IsNotNull(await policies.GetAsync(installation.Resource.Uid, default), "Bundle metadata must not interrupt the extension-wide access operation.");
                 Assert.IsNull(await policies.GetAsync(fixture.Tool.Uid, default), "Member Tools inherit instead of receiving copied grants.");
             }
             using (scopeFactory.Push(consumer))
@@ -187,6 +190,17 @@ public sealed class ContributionAccessAdministrationTests
         }, null, true, default);
         using var governance = services.GetRequiredService<IResourceGovernanceContext>().Push(ResourceGovernance.Extension(
             $"{ResourceScopeRef.Instance.Value}/{ExtensionKinds.ExtensionRegistration}/default/access-fixture", "tests.access", "1.0.0", registration.Value.Uid));
+        await store.PutExactAsync(ResourceScopeRef.Instance, new ExtensionBundleInstallationResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1, Kind = ExtensionKinds.ExtensionBundleInstallation,
+            ScopeRef = ResourceScopeRef.Instance, Metadata = new() { Name = "fixture-bundle" }, Generation = 1,
+            Definition = new()
+            {
+                Registration = new(registration.Value.Name, ResourceScopeRef.Instance, ResourceNamespace.Default),
+                ExtensionId = "tests.access", ExtensionVersion = "1.0.0", BundleId = "fixture", BundleVersion = "1.0.0",
+                BundleDigest = new string('a', 64), State = ExtensionBundleInstallationState.Installed
+            }
+        }, null, true, default);
         var provider = await store.PutExactAsync(ResourceScopeRef.Instance, new ToolProviderResource
         {
             ApiVersion = ResourceApiVersions.CoreV1, Kind = ToolResourceKinds.ToolProvider, ScopeRef = ResourceScopeRef.Instance,

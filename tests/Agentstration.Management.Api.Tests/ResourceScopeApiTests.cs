@@ -419,6 +419,35 @@ public sealed class ResourceScopeApiTests : ModelManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task AdministrativeScopeInventoryIncludesEmptyTenantsWithoutExposingOperationalWorkspaces()
+    {
+        await using var factory = Factory();
+        var context = await GetBootstrapContextAsync(factory);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
+        using var created = await client.PostAsJsonAsync("/api/identity/tenants", new CreateTenantRequest("empty-access-tenant", "Empty access Tenant"));
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode);
+        var tenant = await created.Content.ReadFromJsonAsync<Tenant>();
+        Assert.IsNotNull(tenant);
+        var scope = ResourceScopeRef.Tenant(tenant.Id);
+        var inventory = await client.GetFromJsonAsync<ResourceScopeInventoryResponse>("/api/resource-scopes");
+        var node = inventory!.Scopes.Single(value => value.ScopeRef == scope);
+        Assert.AreEqual(ResourceScopeRef.Instance, node.ParentScopeRef);
+        Assert.AreEqual("Empty access Tenant", node.DisplayName);
+        Assert.IsFalse(inventory.Scopes.Any(value => value.Kind == ResourceScopeKind.Workspace && value.ParentScopeRef == scope));
+
+        SelectConsoleContext(client, scope);
+        inventory = await client.GetFromJsonAsync<ResourceScopeInventoryResponse>("/api/resource-scopes");
+        Assert.HasCount(1, inventory!.Scopes);
+        Assert.IsTrue(inventory.Scopes.Single().IsCurrent);
+        Assert.IsNull(inventory.Scopes.Single().ParentScopeRef);
+
+        SelectConsoleContext(client, ResourceScopeRef.Workspace(context.WorkspaceId));
+        inventory = await client.GetFromJsonAsync<ResourceScopeInventoryResponse>("/api/resource-scopes");
+        Assert.IsFalse(inventory!.Scopes.Any(value => value.ScopeRef == scope), "Workspace mode must not expose sibling Tenant scopes.");
+    }
+
+    [TestMethod]
     public async Task InstanceFlowIdentityIsAvailableForDescendantAccessAdministration()
     {
         await using var factory = Factory();
