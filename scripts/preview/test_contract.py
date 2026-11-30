@@ -70,7 +70,8 @@ class ContractTests(unittest.TestCase):
         for path, invalid in ((("digest",), "latest"), (("sourceSha",), "branch"), (("schemaVersion",), True),
                               (("component", "kind"), "aep-extension"), (("component", "version"), "1.0.0-alpha.01"),
                               (("component", "awpVersion"), "99.0"), (("component", "executionMaterialVersions"), [["1.0"]]),
-                              (("component", "executionMaterialVersions"), ["99.0"])):
+                              (("component", "executionMaterialVersions"), ["99.0"]),
+                              (("component", "executionMaterialVersions"), ["1.0", "1.2", "99.0"])):
             value = request()
             current = value["deliveries"]["worker"]
             for key in path[:-1]:
@@ -79,12 +80,16 @@ class ContractTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 contract.validate(value)
 
-    def test_durable_material_and_older_delivery_capabilities_are_accepted(self):
-        for versions in (["1.0"], ["1.0", "1.1"], ["1.0", "1.1", "1.2"]):
+    def test_durable_material_and_older_worker_deliveries_round_trip_without_protocol_upgrade(self):
+        for versions in (["1.0"], ["1.0", "1.1"], ["1.0", "1.1", "1.2"], ["1.2"]):
             value = request()
             value["deliveries"]["worker"]["component"]["executionMaterialVersions"] = versions
             with self.subTest(versions=versions):
-                contract.validate(value)
+                self.assertEqual(value, contract.loads(json.dumps(value)))
+                self.assertEqual("1.0", contract.images(value)["worker"]["awpVersion"])
+        value["deliveries"]["worker"]["component"]["awpVersion"] = "2.0"
+        with self.assertRaises(ValueError):
+            contract.validate(value)
 
     def test_provider_fields_are_isolated_and_only_ssh_execution_is_unavailable(self):
         azure = request(provider="azure-vm", target={"subscriptionId": str(uuid.uuid4()), "resourceGroup": "previews", "imageVersion": "24.04.202511120", "region": "westeurope", "vmSize": "Standard_B2ms"})

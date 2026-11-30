@@ -12,7 +12,9 @@ def fixture(sha='a' * 40, components=('server',)):
           'status': 'completed', 'conclusion': 'success'}
     return {'workflow': {'id': 10}, 'ci': ci, 'runs': [ci, {**ci, 'id': 202, 'workflow_id': 20, 'path': '.github/workflows/codeql.yml'}],
             'jobs': [{'id': 301 + i, 'name': 'oci-images (' + name + ') / validate-and-build', 'run_id': 101,
-                      'run_attempt': 1, 'status': 'completed', 'conclusion': 'success'} for i, name in enumerate(components)],
+                      'run_attempt': 1, 'status': 'completed', 'conclusion': 'success'} for i, name in enumerate(components)] +
+                    [{'id': 300, 'name': 'build-and-test', 'run_id': 101,
+                      'run_attempt': 1, 'status': 'completed', 'conclusion': 'success'}],
             'artifacts': [{'id': 501 + i, 'name': 'oci-image-' + name + '-101-1', 'expired': False,
                            'workflow_run': {'id': 101}} for i, name in enumerate(components)]}
 
@@ -74,18 +76,58 @@ class CIImageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.context(component='server')
 
-    def test_checks_wait_for_all_latest_pr_workflows_and_block_failures(self):
-        other = self.api.actions['runs'][1]
-        other.update(status='in_progress', conclusion=None)
+    def test_required_aggregate_succeeds_despite_optional_jobs_or_parallel_workflows(self):
+        for status, conclusion in (('in_progress', None), ('completed', 'cancelled'), ('completed', 'failure')):
+            with self.subTest(status=status, conclusion=conclusion):
+                self.setUp()
+                self.api.actions['ci'].update(status=status, conclusion=conclusion)
+                self.api.actions['runs'][1].update(status=status, conclusion=conclusion)
+                self.api.actions['jobs'].append({'id': 400, 'name': 'hosted-module-diagnostics-other',
+                                                 'run_id': 101, 'run_attempt': 1,
+                                                 'status': status, 'conclusion': conclusion})
+                self.assertEqual(501, self.context(component='server')['artifact'])
+
+    def test_required_aggregate_waits_and_rejects_failed_cancelled_skipped_or_missing_result(self):
+        gate = next(job for job in self.api.actions['jobs'] if job['name'] == 'build-and-test')
+        gate.update(status='in_progress', conclusion=None)
         with self.assertRaises(ci_images.Waiting) as caught:
             self.context()
         self.assertFalse(caught.exception.failed)
-        other.update(status='completed', conclusion='failure')
+        for conclusion in ('failure', 'cancelled', 'skipped', 'timed_out', None):
+            with self.subTest(conclusion=conclusion):
+                gate.update(status='completed', conclusion=conclusion)
+                with self.assertRaises(ci_images.Waiting) as caught:
+                    self.context()
+                self.assertTrue(caught.exception.failed)
+        self.api.actions['jobs'].remove(gate)
         with self.assertRaises(ci_images.Waiting) as caught:
             self.context()
         self.assertTrue(caught.exception.failed)
-        self.api.actions['runs'].append({**other, 'id': 203, 'conclusion': 'success'})
-        self.assertEqual(['server'], self.context()['components'])
+        self.api.actions['ci']['status'] = 'in_progress'
+        with self.assertRaises(ci_images.Waiting) as caught:
+            self.context()
+        self.assertFalse(caught.exception.failed)
+
+    def test_required_gate_and_image_jobs_must_belong_to_current_ci_run_and_valid_attempt(self):
+        for name in ('build-and-test', 'oci-images (server) / validate-and-build'):
+            for changes in ({'run_id': 102}, {'run_attempt': 0}, {'run_attempt': 2}):
+                with self.subTest(name=name, changes=changes):
+                    self.setUp()
+                    next(job for job in self.api.actions['jobs'] if job['name'] == name).update(changes)
+                    with self.assertRaises(ValueError):
+                        self.context(component='server')
+
+    def test_latest_required_gate_result_controls_reruns_and_preserves_original_image_archive(self):
+        self.api.actions['ci']['run_attempt'] = 2
+        gate = next(job for job in self.api.actions['jobs'] if job['name'] == 'build-and-test')
+        gate['conclusion'] = 'failure'
+        self.api.actions['jobs'].append({**gate, 'id': 500, 'run_attempt': 2, 'conclusion': 'success'})
+        value = self.context(attempt=2, component='server')
+        self.assertEqual('oci-image-server-101-1', value['name'])
+        self.api.actions['jobs'].append({**gate, 'id': 501, 'run_attempt': 2, 'conclusion': 'cancelled'})
+        with self.assertRaises(ci_images.Waiting) as caught:
+            self.context(attempt=2, component='server')
+        self.assertTrue(caught.exception.failed)
 
     def test_old_sha_forks_wrong_workflows_run_and_attempt_cannot_supply_archives(self):
         for changes in ({'head_sha': 'b' * 40}, {'head_repository': {'full_name': 'fork/repo'}},
