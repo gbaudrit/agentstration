@@ -501,6 +501,11 @@ current tag path also invokes Docker Hub.
 authentication `1`, capability `microsoft-agent-framework/1.0`, and execution
 material versions `1.0`/`1.1` remain separate. See [ADR-0254](../decisions/0254-maf-worker-images-have-independent-awp-releases.md).
 
+Preview request validation also accepts delivered Workers advertising execution
+material `1.2` for durable graph recovery, while retaining AWP `1.0` and rejecting
+unknown material versions. This is delivery-metadata compatibility: each image's
+catalogue and runtime registration must still advertise its actual capabilities.
+
 ```sh
 python3 scripts/packaging/images.py describe --image maf-worker
 python3 scripts/packaging/images.py build --image maf-worker \
