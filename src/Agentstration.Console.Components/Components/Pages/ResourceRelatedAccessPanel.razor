@@ -27,7 +27,8 @@
             {
                 var resources = Functional(row);
                 var allowed = resources.Count(item => item.Authorized);
-                var usable = resources.Count(item => item.Authorized && !item.Disabled && !item.Unavailable);
+                var usable = resources.Count(item => item.Authorized && !item.Disabled && !item.Unavailable
+                    && current.Resources.Single(resource => resource.Resource.Uid == item.ResourceUid).Available == true);
                 var expanded = expandedScopes.Contains(row.Scope.ScopeRef);
                 var detailsId = $"feature-scope-{ParentUid:N}-{row.Scope.ScopeRef.TargetId:N}";
                 <div @key="row.Scope.ScopeRef" role="listitem" class="related-scope @(row.Scope.Kind == ResourceScopeKind.Workspace ? "related-workspace" : "related-tenant")" data-scope-ref="@row.Scope.ScopeRef.Value">

@@ -14,12 +14,12 @@ namespace Agentstration.Web.Tests;
 public sealed class ResourceRelatedAccessPanelTests
 {
     [TestMethod]
-    [DataRow("en-US", "Tenant or Workspace", "Access to features", "Unsaved changes", "Inherit", "Allow", "Deny")]
-    [DataRow("fr-FR", "Tenant ou Workspace", "Accès aux fonctionnalités", "Modifications non enregistrées", "Hériter", "Autoriser", "Refuser")]
-    public void ScopePickerAndPendingStateAreLocalizedWithoutWriting(string culture, string picker, string title, string pendingLabel, string inheritLabel, string allowLabel, string denyLabel)
+    [DataRow("en-US", "Tenant or Workspace", "Access to features", "Unsaved changes", "Inherit", "Allow", "Deny", "1 usable")]
+    [DataRow("fr-FR", "Tenant ou Workspace", "Accès aux fonctionnalités", "Modifications non enregistrées", "Hériter", "Autoriser", "Refuser", "1 utilisables")]
+    public void ScopePickerAndPendingStateAreLocalizedWithoutWriting(string culture, string picker, string title, string pendingLabel, string inheritLabel, string allowLabel, string denyLabel, string usableLabel)
     {
         using var cultureScope = new TestCultureScope(culture);
-        var fixture = new Fixture();
+        var fixture = new Fixture { ToolEnabled = true };
         using var context = Context(fixture);
         var page = Render(context, fixture);
         StringAssert.Contains(page.Markup, picker);
@@ -32,6 +32,7 @@ public sealed class ResourceRelatedAccessPanelTests
         Switch(page, fixture.Tenant).Change(true);
         StringAssert.Contains(page.Markup, pendingLabel);
         StringAssert.Contains(Row(page, fixture.Tenant).TextContent, "3/3");
+        StringAssert.Contains(Row(page, fixture.Tenant).TextContent, usableLabel, "Unknown readiness must not be counted as ready to use.");
         Assert.IsEmpty(fixture.Writes, "Changing a switch must not save or invent effective permission counts.");
         Row(page, fixture.Tenant).QuerySelector("[data-testid=resource-related-expand]")!.Click();
         var unit = page.Find($"select[data-resource-uid='{fixture.ToolUid}']");
