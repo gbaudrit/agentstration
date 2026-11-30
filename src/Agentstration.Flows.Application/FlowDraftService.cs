@@ -208,8 +208,16 @@ public static class FlowDraftTemplates
     public static FlowGraphDefinition CreateTransformation(FlowTransformationTemplate template)
     {
         foreach (var schema in new[] { template.InputSchema, template.OutputSchema })
-            if (!FlowCompositionSchema.IsSupported(schema) || schema.GetRawText().Length > 65_536)
+        {
+            if (schema.ValueKind != JsonValueKind.Object || schema.GetRawText().Length > Agentstration.Schemas.DataContracts.MaximumSchemaCharacters)
                 throw new FlowValidationException("flow_transformation_contract_invalid", "The transformation requires bounded input and output value schemas.");
+            try { _ = Agentstration.Schemas.DataContracts.Declared(schema, "transformation-draft"); }
+            catch (Agentstration.Schemas.DataContractException error)
+            {
+                throw new FlowValidationException("flow_transformation_contract_invalid", "The transformation requires bounded input and output value schemas.")
+                { ContractFailure = error.Failure };
+            }
+        }
         var input = JsonSerializer.SerializeToElement(new
         {
             type = "object",

@@ -54,7 +54,14 @@ a retained acquisition.
 
 A transformation draft may be created at an unconstrained composition boundary.
 Reuse available declared contracts; absent constraints initialize `{}` rather
-than disabling draft creation or inventing a contract from sample values.
+than disabling draft creation or inventing a contract from sample values. Draft
+creation validates these declarations through the existing bounded JSON Schema
+engine, as ordinary Flow nodes do. Conservative composition assignability is not
+a schema-definition validator: it must not reject empty, nullable or derived
+record contracts before the draft exists. Identical validated declarations are
+compatible even when conservative subtype analysis cannot interpret their nullable
+or derived shape, allowing the published transformation to join its originating
+sequence without weakening either contract.
 
 ## Consequences
 
