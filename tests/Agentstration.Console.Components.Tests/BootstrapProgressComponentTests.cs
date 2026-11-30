@@ -310,6 +310,28 @@ public sealed class BootstrapProgressComponentTests
         Assert.HasCount(3, cut.FindAll("input[data-profile-name]:checked"));
     }
 
+    [TestMethod]
+    [DataRow("en-US", "Connected Service")]
+    [DataRow("fr-FR", "Service connecté")]
+    public void InstanceConnectionBindingLoadsOptionsAndRetainsItsExactReference(string locale, string label)
+    {
+        using var culture = new TestCultureScope(locale);
+        var client = new StubClient { ExposeCatalog = true, ConnectionBinding = true };
+        using var context = Context(client, application: false);
+        var cut = context.Render<BootstrapProfiles>();
+        cut.Find("[data-profile-name='base']").Change(true);
+        cut.WaitForAssertion(() => Assert.IsTrue(cut.FindAll(".bootstrap-binding-grid option").Any(option => option.TextContent.Contains("Managed PostgreSQL", StringComparison.Ordinal))));
+        StringAssert.Contains(cut.Find(".bootstrap-binding-grid").TextContent, label);
+        Assert.IsTrue(client.BindingTargetReads > 0);
+        var option = cut.FindAll(".bootstrap-binding-grid option").Single(option => option.TextContent.Contains("Managed PostgreSQL", StringComparison.Ordinal));
+        cut.Find(".bootstrap-binding-grid select").Change(option.GetAttribute("value"));
+        cut.FindAll("button").Single(button => button.TextContent == (locale == "fr-FR" ? "Prévisualiser l’application" : "Preview application")).Click();
+        var binding = client.LastSelection!.Bindings!.Single();
+        Assert.AreEqual("managed-postgresql", binding.Target.Name);
+        Assert.AreEqual(ResourceScopeRef.Instance, binding.Target.ScopeRef);
+        Assert.AreEqual(ResourceNamespace.Default, binding.Target.Namespace);
+    }
+
     private static BunitContext Context(StubClient client, bool application = true)
     {
         var context = new BunitContext();
@@ -351,10 +373,12 @@ public sealed class BootstrapProgressComponentTests
         };
         public bool ExposeCatalog { get; init; }
         public bool MixedCatalog { get; init; }
+        public bool ConnectionBinding { get; init; }
+        public int BindingTargetReads { get; private set; }
         public BootstrapProfileSelection? LastSelection { get; private set; }
         public static Guid TenantId { get; } = Guid.NewGuid();
         public static Guid WorkspaceId { get; } = Guid.NewGuid();
-        private static IReadOnlyList<BootstrapProfileSummary> MixedProfiles =>
+        private IReadOnlyList<BootstrapProfileSummary> MixedProfiles =>
         [
             CatalogProfile with { Topology = [new("Tenant", "future-tenant")] },
             new("tenant", "Tenant fixture", null, BootstrapProfileScope.Tenant, 1, 1, "tenant-digest", []) { Topology = [new("Workspace", "future-workspace")] },
@@ -362,7 +386,8 @@ public sealed class BootstrapProgressComponentTests
         ];
         public int Previews { get; private set; }
         private BootstrapApplicationResource? submitted;
-        private static BootstrapProfileSummary CatalogProfile => new("base", "Base", "Fixture profile", BootstrapProfileScope.Instance, 1, 1, new string('a', 64), []);
+        private BootstrapProfileSummary CatalogProfile => new("base", "Base", "Fixture profile", BootstrapProfileScope.Instance, 1, 1, new string('a', 64),
+            ConnectionBinding ? [new("database", BootstrapBindingTargetKind.ConnectedService, "Database", null, true, null)] : []);
         public bool DisconnectOnce { get; init; }
         public bool IncludeNewerApplication { get; init; }
         private BootstrapApplicationResource Newer => application with
@@ -406,7 +431,14 @@ public sealed class BootstrapProgressComponentTests
             return Task.FromResult(submitted);
         }
         public Task<BootstrapProfileSummary> GetSourceProfileAsync(BootstrapSourceProfileSelection selection, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<IReadOnlyList<BootstrapBindingTargetOption>> GetBindingTargetsAsync(BootstrapBindingTargetsRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<BootstrapBindingTargetOption>> GetBindingTargetsAsync(BootstrapBindingTargetsRequest request, CancellationToken cancellationToken)
+        {
+            Assert.IsTrue(ConnectionBinding);
+            Assert.IsNull(request.Target);
+            Assert.AreEqual(BootstrapBindingTargetKind.ConnectedService, request.TargetKind);
+            BindingTargetReads++;
+            return Task.FromResult<IReadOnlyList<BootstrapBindingTargetOption>>([new("managed-postgresql", "default", "Managed PostgreSQL", ScopeRef: ResourceScopeRef.Instance)]);
+        }
         public Task<BootstrapCompositionPreview> PreviewAsync(BootstrapProfileSelection selection, CancellationToken cancellationToken)
         {
             Previews++;

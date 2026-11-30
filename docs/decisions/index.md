@@ -330,4 +330,36 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 262. [ADR-0262 — XML processing uses operator content settings](0262-xml-processing-uses-operator-content-settings.md)
 
-264. [ADR-0264 — Source authoring keeps contracts and raw samples separate](0264-source-authoring-keeps-contracts-and-raw-samples-separate.md)
+263. [ADR-0263 — Issue preview commands dispatch trusted manual workflows](0263-issue-preview-commands-dispatch-trusted-manual-workflows.md)
+
+264. [ADR-0264 — Storage contract identity is independent of its MCP exposure](0264-storage-contract-identity-and-mcp-exposure.md)
+
+265. [ADR-0265 — Preview labels select independently delivered AEP extensions](0265-preview-labels-select-independently-delivered-aep-extensions.md)
+
+266. [ADR-0266 — PR preview commands use frozen heads and owned feedback](0266-pr-preview-commands-use-frozen-heads-and-owned-feedback.md)
+
+267. [ADR-0267 — Pre-merge AEP previews consume published catalogue data](0267-pre-merge-aep-previews-consume-published-catalogue-data.md)
+
+268. [ADR-0268 — Explicit preview redeployment resets owned state](0268-explicit-preview-redeployment-resets-owned-state.md)
+
+269. [ADR-0269 — Preview reconciliation enforces owned expiry and capacity](0269-preview-reconciliation-enforces-owned-expiry-and-capacity.md)
+
+270. [ADR-0270 — Instance extension options use a separate operational AEP contract](0270-instance-extension-options-use-an-operational-aep-contract.md)
+
+271. [ADR-0271 — Opted-in PRs publish server images through main](0271-opted-in-prs-publish-server-images-through-main.md)
+
+272. [ADR-0272 — Preview publication promotes selective CI archives](0272-preview-publication-promotes-selective-ci-archives.md)
+
+273. [ADR-0273 — Preview extension recipes own optional dependencies](0273-preview-extension-recipes-own-optional-dependencies.md)
+
+274. [ADR-0274 — Additional settings compose independent startup Bootstrap](0274-additional-settings-compose-independent-startup-bootstrap.md)
+
+275. [ADR-0275 — Bootstrap binds Connected Services at the consumer scope](0275-bootstrap-binds-connected-services-at-the-consumer-scope.md)
+
+276. [ADR-0276 — Preview administration access is independent of execution readiness](0276-preview-administration-access-is-independent-of-execution-readiness.md)
+
+277. [ADR-0277 — Preview Bootstrap passwords use host-scoped Key Vault delivery](0277-preview-bootstrap-passwords-use-host-scoped-key-vault-delivery.md)
+
+278. [ADR-0278 — Preview access references can use private SMTP notifications](0278-preview-access-references-can-use-private-smtp-notifications.md)
+
+279. [ADR-0279 — Source authoring keeps contracts and raw samples separate](0279-source-authoring-keeps-contracts-and-raw-samples-separate.md)

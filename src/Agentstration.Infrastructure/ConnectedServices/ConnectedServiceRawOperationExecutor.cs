@@ -18,7 +18,7 @@ internal sealed class ConnectedServiceRawOperationExecutor(
     IResourceStore store, ConnectedServiceOperationService operations,
     ConnectedServiceManagementService services, ConnectedServiceOperationTypeManagementService operationTypes,
     ConnectedServiceBoundValues boundValues, ISecretResolver secrets, ICurrentRequestContext current,
-    IHttpClientFactory clients, BuiltinHttpOperationExecutor httpOperations, IRequestContextScopeFactory requestScopes)
+    IHttpClientFactory clients, BuiltinHttpOperationExecutor httpOperations, IRequestContextScopeFactory requestScopes, IExtensionConfigurationSynchronizer? configurationSynchronizer = null)
     : ISourceOperationSampleExecutor
 {
     public async Task<JsonElement> ExecuteAsync(Agentstration.DataSources.Contracts.DataSourceOperationAcquisitionBinding binding,
@@ -68,6 +68,7 @@ internal sealed class ConnectedServiceRawOperationExecutor(
             ?? throw Error("connected_service_acquisition_provider_missing");
         if (!registration.Definition.Enabled || registration.Definition.ExpectedExtensionId != type.Governance!.Origin.Reference)
             throw Error("connected_service_acquisition_provider_unavailable");
+        if (configurationSynchronizer is not null) await configurationSynchronizer.EnsureAsync(registration, cancellationToken);
         using var http = clients.CreateClient("agentstration-aep");
         http.BaseAddress = registration.Definition.Endpoint;
         var client = new AepClient(http, AepExtensionCredentials.Create(registration, secrets),

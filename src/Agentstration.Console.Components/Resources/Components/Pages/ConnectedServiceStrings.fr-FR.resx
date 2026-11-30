@@ -186,4 +186,10 @@
   <data name="ContentContract.Failed" xml:space="preserve"><value>Adoption indisponible. Vérifiez la révision exacte, la permission, le format du schéma et la frontière de contenu.</value></data>
   <data name="ContentContract.EffectiveStale" xml:space="preserve"><value>Le contrat découvert du producteur a changé. Vérifiez et adoptez explicitement son contrat de contenu avant d’utiliser cette révision.</value></data>
   <data name="ContentContract.MediaType" xml:space="preserve"><value>Type de média du contenu</value></data>
+  <data name="OperationInspectionOnly" xml:space="preserve"><value>Les définitions des opérations proviennent de la découverte. Gérez leur activation depuis le service connecté.</value></data>
+  <data name="OperationExternalId" xml:space="preserve"><value>Identifiant externe de l’opération</value></data>
+  <data name="OperationServiceRevision" xml:space="preserve"><value>Révision enregistrée du service connecté</value></data>
+  <data name="OperationDefinitionDigest" xml:space="preserve"><value>Empreinte de la définition</value></data>
+  <data name="OperationProvenance" xml:space="preserve"><value>Manifeste et date de découverte</value></data>
+  <data name="ValueType.Array" xml:space="preserve"><value>Liste JSON</value></data>
 </root>

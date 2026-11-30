@@ -80,7 +80,7 @@ manual export mapping. A disabled native preparation can still be saved before
 an output Storage is selected.
 
 The initial retained-publication implementation supports builtin local Storages.
-It stores sealed content separately from mutable ASP objects and never overwrites
+It stores sealed content separately from mutable ASC objects and never overwrites
 a sealed publication. A provider supporting ordinary object reads and writes is
 not automatically compatible. The bounded initial inline Flow profile supports
 64 KiB per content object, subject to lower Storage limits.
@@ -410,5 +410,5 @@ prepare its saved sequence result once by sample ID. This supports direct inputs
 publishing production content. Historical Profile inputs without an exact native
 consumption boundary remain unavailable; rendering never starts production acquisition.
 
-See [ADR-0264](../decisions/0264-source-authoring-keeps-contracts-and-raw-samples-separate.md)
+See [ADR-0279](../decisions/0279-source-authoring-keeps-contracts-and-raw-samples-separate.md)
 for lifecycle, compatibility and integration boundaries.

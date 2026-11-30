@@ -28,7 +28,7 @@
         Description="@item?.Extension?.Extension?.Description" StatusText="@(item is null ? null : StatusLabel(item.AvailabilityStatus))" Status="@(item is null ? UiStatus.Neutral : ModelManagementUi.Status(item.AvailabilityStatus))"
         ResourceIdentity="@(loadedKey ?? string.Empty)" SectionState="sectionState" SectionPresentations="presentations" AdditionalSections="AdditionalSections" AdditionalContent="FamilySection"
         NavigationLabel="@T("ExtensionDetailsTabs")" NavigationTestId="extension-sections" SectionTestIdPrefix="extension" TestId="distribution-extension-details"
-        HasDraft="HasDefinitionDraft" HasAdditionalDraft="@(migrationPreview is not null)" Busy="Busy" Feedback="feedback" LoadState="loadState" OnRefresh="RefreshAsync" OnRetry="RefreshAsync" ShowRefreshAction="true"
+        HasDraft="HasDefinitionDraft" HasAdditionalDraft="@(migrationPreview is not null || installationDraft)" Busy="Busy" Feedback="feedback" LoadState="loadState" OnRefresh="RefreshAsync" OnRetry="RefreshAsync" ShowRefreshAction="true"
         DefinitionReadOnlyReason="@(CanEditRegistration ? null : RegistrationName is null ? ResourceReadOnlyReason.Unspecified : registration?.Value.Definition.Source is ExtensionRegistrationSource.Configuration or ExtensionRegistrationSource.Aspire ? ResourceReadOnlyReason.Managed : ResourceReadOnlyReason.InsufficientPermissions)" AllowAccess="@(RegistrationName is not null && registration is not null)"
         Enabled="@(RegistrationName is null ? null : registration?.Value.Definition.Enabled)" EnabledChanged="SetEnabledAsync" EnabledDisabled="@(!CanEditRegistration || Busy)" EnabledTestId="extension-enabled"
         Yaml="@SavedYaml" YamlTitle="@Shared["ResourceManifest"]" YamlDescription="@T("YamlReadOnlyProjection")" YamlReadOnly="true" MoreActions="actions">
@@ -62,7 +62,12 @@ else
 <ConfirmationDialog IsOpen="@confirmDelete" Title="@T("DeleteExtensionRegistration")" Message="@T("DeleteRegistrationMessage", registration?.Value.Namespace.Value ?? string.Empty, registration?.Value.Name ?? string.Empty)" ConfirmLabel="@T("DeleteRegistration")" OnConfirm="DeleteAsync" OnCancel="() => confirmDelete = false" />
 <ConfirmationDialog IsOpen="@confirmUnenroll" Title="@T("UnenrollExtension")" Message="@T("UnenrollExtensionMessage")" ConfirmLabel="@T("ConfirmUnenrollExtension")" OnConfirm="UnenrollAsync" OnCancel="() => confirmUnenroll = false" />
 
+<ResourceCollectionPreview @ref="toolPreview" ResourceKind="@ToolResourceKinds.Tool" ContextKey="@ToolPreviewContextKey" Enabled="@(contextState?.HasPermission(AuthorizationPermissions.ResourcesRead) == true && contextState.Error is null)">
+    <ChildContent Context="address"><ToolResourcePreview Address="address" OverviewHref="@(ToolReferenceUrl(address.ScopeRef, new(address.Name, address.ScopeRef, address.Namespace)) + "#overview")" DefinitionHref="" /></ChildContent>
+</ResourceCollectionPreview>
+
 @code {
+    private ResourceCollectionPreview? toolPreview;
     private RenderFragment IdentityFields => @<ResourceIdentityEditor ResourceKind="@(SavedResource?.Kind ?? ExtensionKinds.ExtensionRegistration)"
         DisplayName="@form.DisplayName" DisplayNameChanged="value => form.DisplayName = value" DisplayNameExpression="@(() => form.DisplayName)"
         TechnicalName="@form.Name" TechnicalNameExpression="@(() => form.Name)" Namespace="@form.Namespace" NamespaceExpression="@(() => form.Namespace)"
@@ -87,6 +92,16 @@ else
     private RenderFragment DefinitionSection(string path) => path == "definition/identity" ? IdentityFields : ConfigurationFields;
     private RenderFragment FamilySection(string path) => @<div class="resource-editor-view">@if (item is not null)
     {
+    @if (path == "installation")
+    {
+        @if (registration?.Value.ScopeRef == ResourceScopeRef.Instance && ResourceOwnershipContext.TryGetCurrent(Services) == ResourceScopeRef.Instance)
+        {
+            <ExtensionConfigurationPanel RegistrationName="@registration.Value.Name" ResourceNamespace="@registration.Value.Namespace"
+                RegistrationUid="@registration.Value.Uid" ContextKey="@ContextKey" CanManage="@(CanAdminister && ResourceOwnershipContext.CanManage(registration.Value.ScopeRef, Services))"
+                DraftChanged="value => installationDraft = value" />
+        }
+        else { <p>@T("Installation.InstanceOnly")</p> }
+    }
     @if (path == "connections")
     {
         <section class="panel resource-section">
@@ -208,7 +223,7 @@ else
                                             <li><CollectionIdentity DisplayName="@tool.Definition.DisplayName" Namespace="@tool.Namespace.Value" Name="@tool.Name" Href="@(toolState != "Conflict" ? ToolUrl(tool) : null)" IconName="wrench">
                                                 <IconBadges><ResourceScopeBadge ScopeRef="tool.ScopeRef" IconOnly /><ManagedResourceBadge IsManaged="@tool.Governance.IsManaged" IsReadOnly="@(!ResourceOwnershipContext.CanManage(tool.ScopeRef, Services))" IconOnly /></IconBadges>
                                                 <Badges><small>@T("ContributionKind.tool") · @tool.Definition.ExternalId</small></Badges>
-                                            </CollectionIdentity></li>
+                                            </CollectionIdentity>@if (toolState != "Conflict" && tool.ScopeRef is { } owner) { <CollectionActions ResourceName="@tool.Name"><a href="@ToolUrl(tool)"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a><button type="button" data-testid="extension-tool-preview" disabled="@(contextState?.HasPermission(AuthorizationPermissions.ResourcesRead) != true)" @onclick="() => toolPreview?.Open(ScopedResourceAddress.Create(owner, tool.Namespace, tool.Kind, tool.Name))"><UiIcon Name="eye" />@Shared["Preview"]</button></CollectionActions> }</li>
                                         }
                                         @foreach (var resource in resources)
                                         {

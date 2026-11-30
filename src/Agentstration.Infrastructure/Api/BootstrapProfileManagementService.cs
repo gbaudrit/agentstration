@@ -115,10 +115,13 @@ public sealed partial class BootstrapProfileManagementService(
         BootstrapSourceProfileSelection? source = null)
     {
         await EnsurePlatformAdministratorAsync(actorPrincipalId, cancellationToken);
-        if (target?.TenantId is null || target.WorkspaceId is null)
+        if (targetKind != BootstrapBindingTargetKind.ConnectedService
+            && (target?.TenantId is null || target.WorkspaceId is null))
             throw new DeclarativeBootstrapException("Bootstrap binding targets require a Tenant and Workspace target.");
         var targetContext = await ResolveTargetContextAsync(target, actorPrincipalId, cancellationToken);
         using var operationScope = PushTargetScope(targetContext);
+        var consumerScope = target?.WorkspaceId is { } workspaceId ? ResourceScopeRef.Workspace(workspaceId)
+            : target?.TenantId is { } tenantId ? ResourceScopeRef.Tenant(tenantId) : ResourceScopeRef.Instance;
         var existing = targetKind switch
         {
             BootstrapBindingTargetKind.ModelProfile => Options(
@@ -135,6 +138,10 @@ public sealed partial class BootstrapProfileManagementService(
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.Tool => Options(
                 await store.ListAsync<ToolResource>(ToolResourceKinds.Tool, 0, 1000, cancellationToken),
+                resource => resource.Definition.DisplayName),
+            BootstrapBindingTargetKind.ConnectedService => Options(
+                (await store.ListVisibleAsync<ConnectedServiceResource>(consumerScope, ConnectedServiceResourceKinds.ConnectedService, 0, 1000, cancellationToken))
+                    .Where(resource => resource.Value.Definition.Enabled && resource.Value.ObservedState?.Availability == ConnectedServiceAvailability.Ready).ToArray(),
                 resource => resource.Definition.DisplayName),
             BootstrapBindingTargetKind.ConnectedServiceType => Options(
                 await store.ListAsync<ConnectedServiceTypeResource>(ConnectedServiceResourceKinds.ConnectedServiceType, 0, 1000, cancellationToken),
@@ -160,6 +167,7 @@ public sealed partial class BootstrapProfileManagementService(
             BootstrapBindingTargetKind.RuntimeProfile => RuntimeProfileResourceKinds.RuntimeProfile,
             BootstrapBindingTargetKind.ExtensionRegistration => ExtensionKinds.ExtensionRegistration,
             BootstrapBindingTargetKind.Tool => ToolResourceKinds.Tool,
+            BootstrapBindingTargetKind.ConnectedService => ConnectedServiceResourceKinds.ConnectedService,
             BootstrapBindingTargetKind.ConnectedServiceType => ConnectedServiceResourceKinds.ConnectedServiceType,
             BootstrapBindingTargetKind.StorageType => StorageResourceKinds.StorageType,
             BootstrapBindingTargetKind.DataSourceProfile => DataSourceResourceKinds.DataSourceProfile,
@@ -179,10 +187,10 @@ public sealed partial class BootstrapProfileManagementService(
                 source.Resource.Metadata.Name,
                 Planned: true,
                 ScopeRef: targetKind == BootstrapBindingTargetKind.Parameter
-                    ? ResourceScopeRef.Tenant(target.TenantId.Value)
-                    : null));
+                    ? ResourceScopeRef.Tenant(target!.TenantId!.Value)
+                    : targetKind == BootstrapBindingTargetKind.ConnectedService ? consumerScope : null));
         return existing.Concat(planned)
-            .GroupBy(option => (option.Namespace, option.Name))
+            .GroupBy(option => (option.Namespace, option.Name, Scope: targetKind == BootstrapBindingTargetKind.ConnectedService ? option.ScopeRef : null))
             .Select(group => group.OrderBy(option => option.Planned).First())
             .OrderBy(option => option.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(option => option.Namespace, StringComparer.Ordinal)

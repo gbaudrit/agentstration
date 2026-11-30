@@ -186,4 +186,10 @@
   <data name="ContentContract.Failed" xml:space="preserve"><value>Adoption unavailable. Check the exact revision, permission, Schema format and content boundary.</value></data>
   <data name="ContentContract.EffectiveStale" xml:space="preserve"><value>The discovered producer contract changed. Review and explicitly adopt its content contract before using this revision.</value></data>
   <data name="ContentContract.MediaType" xml:space="preserve"><value>Content media type</value></data>
+  <data name="OperationInspectionOnly" xml:space="preserve"><value>Operation definitions are supplied by discovery. Manage activation from the Connected Service.</value></data>
+  <data name="OperationExternalId" xml:space="preserve"><value>External operation identifier</value></data>
+  <data name="OperationServiceRevision" xml:space="preserve"><value>Saved Connected Service revision</value></data>
+  <data name="OperationDefinitionDigest" xml:space="preserve"><value>Definition digest</value></data>
+  <data name="OperationProvenance" xml:space="preserve"><value>Discovery manifest and timestamp</value></data>
+  <data name="ValueType.Array" xml:space="preserve"><value>JSON array</value></data>
 </root>
