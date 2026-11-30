@@ -14,6 +14,25 @@ namespace Agentstration.Web.FlowDesigner.Tests;
 public sealed partial class FlowDesignerReadOnlyTests
 {
     [TestMethod]
+    public void WholeContentCanBeSelectedExplicitlyAndReadOnlyPreventsChanges()
+    {
+        using var context = CreateContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var reference = new FunctionReference("select", "1.0.0", TestScope);
+        var schema = JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"value":{},"path":{"type":"string"}},"required":["value","path"]}""");
+        var function = new ResolvedTransformationFunction(reference, new("native", "1.0.0", TestScope), "json.select", "1.0.0", schema, JsonSerializer.Deserialize<JsonElement>("{}"));
+        var call = new FlowCompositionCall { Function = reference };
+        var rendered = context.Render<ContentPathEditor>(parameters => parameters.Add(value => value.Function, function)
+            .Add(value => value.Value, call).Add(value => value.ValueChanged, value => call = value));
+        Assert.IsFalse(rendered.Find("input[type=checkbox]").HasAttribute("disabled"));
+        rendered.Find("input[type=checkbox]").Change(true);
+        Assert.AreEqual("", call.Parameters.GetProperty("path").GetString());
+        rendered.Render(parameters => parameters.Add(value => value.Value, call).Add(value => value.ReadOnly, true));
+        Assert.IsTrue(rendered.Find("input[type=checkbox]").HasAttribute("disabled"));
+        Assert.IsTrue(rendered.Find("input:not([type=checkbox])").HasAttribute("disabled"));
+    }
+
+    [TestMethod]
     [DataRow("en-US", "unavailable in this context")]
     [DataRow("fr-FR", "indisponible dans ce contexte")]
     public void UnavailableContentFunctionPreservesItsConfigurationWithoutExposingInvocationMapping(string culture, string explanation)

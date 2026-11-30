@@ -5,7 +5,7 @@
     <FormField Label="@Strings["ContentEditor.Path"]" Required Help="@Strings["ContentEditor.PathHelp"]">
         <ClearableText Value="@Path" ValueChanged="SetPathAsync" Disabled="@(ReadOnly || Root)" maxlength="1024" />
     </FormField>
-    <label class="form-check"><FormCheckbox Value="Root" ValueChanged="SetRootAsync" disabled="ReadOnly" />@Strings["ContentEditor.Root"]</label>
+    <label class="form-check"><FormCheckbox Value="Root" ValueChanged="SetRootAsync" disabled="@ReadOnly" />@Strings["ContentEditor.Root"]</label>
 </div>
 @code {
     private string? Path => Value.Parameters.TryGetProperty("path", out var path) && path.ValueKind == JsonValueKind.String ? path.GetString() : null;
