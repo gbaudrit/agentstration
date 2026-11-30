@@ -50,6 +50,10 @@ public sealed partial class DataSourceDatasetTests
         var analysis = await sequences.AnalyzeAsync(request, default);
         Assert.IsTrue(analysis.Steps[0].Disabled);
         Assert.HasCount(3, analysis.Steps[2].ProjectionProperties);
+        var bypassed = await sequences.AnalyzeAsync(request with { Calls = [calls[0], calls[1], calls[2] with { Disabled = true }] }, default);
+        Assert.IsTrue(bypassed.Steps[2].Disabled);
+        Assert.HasCount(3, bypassed.Steps[2].ProjectionProperties);
+        Assert.AreEqual(bypassed.Steps[2].Input, bypassed.Steps[2].Output);
         calls[2] = calls[2] with { DerivedProjectionInputHash = JsonProjectionContracts.InputIdentityHash(analysis.Steps[2].Input!) };
         var replay = await sequences.ReplayAsync(request with { Calls = calls }, raw, "captured-once", default);
         Assert.IsNull(replay.ErrorCode);

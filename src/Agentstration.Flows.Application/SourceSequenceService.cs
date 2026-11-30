@@ -47,9 +47,18 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
         {
             ct.ThrowIfCancellationRequested();
             var call = authored;
+            var selectionInput = previous is not null && call.Parameters.TryGetProperty("target", out var explicitTarget)
+                && explicitTarget.ValueKind == JsonValueKind.String && explicitTarget.GetString() == "value" ? previous with { ArtifactContent = null } : previous;
             if (call.Disabled)
             {
-                steps.Add(new(calls.Count + 1, previous, previous, SequenceCompatibility.Undetermined, [], "sequence_step_disabled") { Disabled = true });
+                // Describe the retained editor from the already-declared input without resolving or executing the disabled target.
+                var disabledCollections = previous is null ? new JsonCollectionCandidates([]) : JsonCollectionContracts.Discover(previous);
+                var disabledProjection = selectionInput is null ? new JsonProjectionCandidates([]) : JsonProjectionContracts.Discover(selectionInput);
+                steps.Add(new(calls.Count + 1, previous, previous, SequenceCompatibility.Undetermined, disabledCollections.Collections, "sequence_step_disabled")
+                {
+                    Disabled = true, ProjectionProperties = disabledProjection.Properties,
+                    ProjectionCollection = selectionInput is not null && JsonProjectionContracts.IsCollection(selectionInput), ProjectionDiagnostic = disabledProjection.Diagnostic
+                });
                 calls.Add(call with { FunctionSchemaSnapshots = null });
                 continue;
             }
@@ -96,10 +105,8 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
                     }
                     if (function.ImplementationId == "json.project" && previous is not null)
                     {
-                        var selectionInput = call.Parameters.TryGetProperty("target", out var explicitTarget) && explicitTarget.ValueKind == JsonValueKind.String && explicitTarget.GetString() == "value"
-                            ? previous with { ArtifactContent = null } : previous;
-                        projection = JsonProjectionContracts.Discover(selectionInput);
-                        projectionCollection = JsonProjectionContracts.IsCollection(selectionInput);
+                        projection = JsonProjectionContracts.Discover(selectionInput!);
+                        projectionCollection = JsonProjectionContracts.IsCollection(selectionInput!);
                     }
                     try { FlowCompositionSchema.ValidateValue(FunctionInvocationSchemas.Parameters(function.InputSchema), call.Parameters, allowDynamicSchema: true); }
                     catch (FlowValidationException error) { configurationError = error.Code; }
