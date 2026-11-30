@@ -55,6 +55,7 @@ internal static class FlowPlaneServiceCollectionExtensions
         services.AddSingleton<IFlowDefinitionValidator, FlowGraphValidator>();
         services.AddSingleton<IFlowStepArtifactCapture, FlowStepArtifactCapture>();
         services.AddSingleton<FlowDraftService>();
+        services.AddSingleton<FlowContentContractService>();
         services.AddSingleton<FlowRunService>();
         services.AddSingleton<RootFlowSubmissionService>();
         return services;

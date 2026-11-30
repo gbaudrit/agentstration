@@ -8,7 +8,7 @@ namespace Agentstration.Application.Tests;
 public sealed partial class FlowTests
 {
     [TestMethod]
-    public async Task TransformationDraftCreatesAndPublishesTheTypedValueEnvelopeInItsOwnerScope()
+    public async Task TransformationDraftCreatesAndPublishesTheDirectContentContractInItsOwnerScope()
     {
         await using var fixture = await FlowFixture.CreateAsync();
         var drafts = new FlowDraftService(fixture.Repository, fixture.Service, new FlowGraphValidator(new ExistingResourceResolver()), TimeProvider.System);
@@ -18,10 +18,10 @@ public sealed partial class FlowTests
             { Transformation = new(value, value) }, default);
         Assert.AreEqual(ResourceScopeRef.Instance, draft.Value.ScopeRef);
         var graph = draft.Value.Definition;
-        Assert.IsTrue(JsonElement.DeepEquals(value, graph.InputSchema!.Value.GetProperty("properties").GetProperty("value")));
+        Assert.IsTrue(JsonElement.DeepEquals(value, graph.InputSchema!.Value));
         Assert.IsTrue(JsonElement.DeepEquals(value, graph.OutputSchema!.Value));
-        Assert.AreEqual("object", graph.InputSchema.Value.GetProperty("properties").GetProperty("parameters").GetProperty("type").GetString());
-        Assert.AreEqual("${input.value}", graph.Steps.OfType<TransformFlowStepDefinition>().Single().Mapping?.GetString());
+        Assert.IsFalse(graph.InputSchema.Value.GetProperty("properties").TryGetProperty("parameters", out _));
+        Assert.AreEqual("${input}", graph.Steps.OfType<TransformFlowStepDefinition>().Single().Mapping?.GetString());
         Assert.HasCount(0, graph.Steps.OfType<AgentFlowStepDefinition>().ToArray());
         Assert.IsNull(await fixture.Repository.GetDraftExactAsync(TestScope.WorkspaceId, TestScope.ScopeRef, new("created-transformation"), default));
         var published = await drafts.PublishExactAsync(TestScope.WorkspaceId, ResourceScopeRef.Instance, new("created-transformation"), "1.0.0", null, true, default);
@@ -34,6 +34,7 @@ public sealed partial class FlowTests
     [DataRow("empty")]
     [DataRow("nullable-value")]
     [DataRow("derived-records")]
+    [DataRow("literal-value-parameters")]
     public async Task TransformationDraftPreservesAndPublishesUnconstrainedAndDerivedContracts(string profile)
     {
         await using var fixture = await FlowFixture.CreateAsync();
@@ -41,6 +42,7 @@ public sealed partial class FlowTests
         var schema = profile switch
         {
             "empty" => JsonSerializer.SerializeToElement(new { }),
+            "literal-value-parameters" => JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"value":{"type":"string"},"parameters":{"type":"boolean"}},"required":["value","parameters"]}"""),
             "nullable-value" => JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"title":{"type":["string","null"]}}}"""),
             _ => Agentstration.Functions.Contracts.JsonProjectionContracts.Records(JsonSerializer.Deserialize<JsonElement>(
                 """{"type":"object","properties":{"title":{"type":["string","null"]}},"required":["title"]}"""))
@@ -48,7 +50,7 @@ public sealed partial class FlowTests
         var name = "transformation-" + profile;
         var draft = await drafts.CreateExactAsync(TestScope.WorkspaceId, TestScope.ScopeRef,
             new CreateFlowDraftCommand(name, name, null, null, "EmptyFlow") { Transformation = new(schema, schema) }, default);
-        Assert.IsTrue(JsonElement.DeepEquals(schema, draft.Value.Definition.InputSchema!.Value.GetProperty("properties").GetProperty("value")));
+        Assert.IsTrue(JsonElement.DeepEquals(schema, draft.Value.Definition.InputSchema!.Value));
         Assert.IsTrue(JsonElement.DeepEquals(schema, draft.Value.Definition.OutputSchema!.Value));
         var published = await drafts.PublishExactAsync(TestScope.WorkspaceId, TestScope.ScopeRef, new(name), "1.0.0", null, true, default);
         Assert.IsTrue(JsonElement.DeepEquals(schema, published.Value.Graph!.OutputSchema!.Value));

@@ -368,3 +368,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 281. [ADR-0281 — Guided projections and disabled composition calls](0281-guided-projections-and-disabled-composition-calls.md)
 282. [ADR-0282 — Data Source Artifact expansion preserves publication membership](0282-data-source-artifact-expansion-preserves-publication-membership.md)
+
+283. [ADR-0283 — Content transformations share function editors and contract resolution](0283-content-transformations-share-function-editors-and-contract-resolution.md)

@@ -434,4 +434,6 @@
   <data name="Projection.Type.null" xml:space="preserve"><value>Null</value></data>
   <data name="Projection.Type.unknown" xml:space="preserve"><value>Undetermined</value></data>
   <data name="Sequence.ContractsRefreshing" xml:space="preserve"><value>Updating contracts…</value></data>
+  <data name="Acquisition.ArtifactCount" xml:space="preserve"><value>{0} Artifacts</value></data>
+  <data name="Acquisition.OpenArtifact" xml:space="preserve"><value>Open Artifact</value></data>
 </root>

@@ -80,12 +80,15 @@ public sealed class FlowService(
         {
             if (step is not TransformFlowStepDefinition { Function: { } reference } transform) { steps.Add(step); continue; }
             var resolved = await ResolveFunctionAsync(reference with { Namespace = reference.Namespace ?? version.FlowId.Namespace }, consumer, ct);
-            steps.Add(FunctionStep(transform.Name, resolved, transform.Mapping ?? JsonSerializer.SerializeToElement("${transition.output}"), transform.DisplayName, transform.ArtifactOutput,
+            steps.Add(FunctionStep(transform.Name, resolved, transform.Mode == "Content"
+                ? JsonSerializer.SerializeToElement(new { value = transform.Mapping ?? JsonSerializer.SerializeToElement("${transition.output}") })
+                : transform.Mapping ?? JsonSerializer.SerializeToElement("${transition.output}"), transform.DisplayName, transform.ArtifactOutput,
+                parameters: transform.Mode == "Content" ? transform.FunctionParameters : null,
                 outputSchema: transform.Schema, schemaSnapshots: transform.FunctionSchemaSnapshots));
         }
         // Tool executors use their ordinary success event. Keep the author's completed connection.
         var converted = graph.Steps.OfType<TransformFlowStepDefinition>().Where(s => s.Function is not null).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
-        var compiled = graph with { Steps = steps, Transitions = graph.Transitions.Select(t => converted.Contains(t.FromStep) && t.Event == "completed" ? t with { Event = "success" } : t).ToArray() };
+        var compiled = graph with { ContentTransformation = false, Steps = steps, Transitions = graph.Transitions.Select(t => converted.Contains(t.FromStep) && t.Event == "completed" ? t with { Event = "success" } : t).ToArray() };
         return version with { Graph = compiled, DefinitionHash = FlowDefinitionHash.Compute(compiled) };
     }
 
@@ -307,6 +310,14 @@ public sealed class FlowService(
             if (graph.Steps.OfType<ToolFlowStepDefinition>().Any(step => step.FunctionBinding is not null
                 || step.FunctionParameters is not null || step.FunctionSchemaSnapshots is not null || step.FunctionOutputSchema is not null))
                 throw new FlowValidationException("function_binding_reserved", "Compiled function bindings are server-owned; author a Transform step instead.");
+            var content = graph.Steps.OfType<TransformFlowStepDefinition>().Any(step => step.Mode == "Content")
+                ? await new FlowContentContractService(this, schemaBindingResolver).AnalyzeAsync(new(scopeRef, id.Namespace, graph), cancellationToken)
+                : new FlowContentAnalysis(graph, new Dictionary<string, SequenceStepContract>());
+            foreach (var contract in content.Functions.Values)
+                if (contract.ConfigurationError is not null || contract.Unavailable || contract.Compatibility == SequenceCompatibility.Incompatible
+                    || contract.Diagnostic == "sequence_derived_contract_stale")
+                    throw new FlowValidationException(contract.ConfigurationError ?? contract.Diagnostic ?? "flow_content_contract_incompatible", "The content transformation requires valid declared contracts and configuration.");
+            graph = content.Graph;
             var pinnedSteps = new List<FlowStepDefinition>();
             foreach (var step in graph.Steps)
             {
@@ -317,7 +328,8 @@ public sealed class FlowService(
                     || transform.Mapping is { ValueKind: JsonValueKind.Object } mapping && names.Any(name => mapping.TryGetProperty(name, out _)))
                     throw new FlowValidationException("function_schema_configuration_invalid", "Schema arguments must be configured as static function schema bindings, outside the runtime mapping.");
                 var snapshots = await ResolveFunctionSchemasAsync(contract.InputSchema,
-                    JsonSerializer.SerializeToElement(transform.FunctionSchemas ?? new Dictionary<string, SchemaBinding>(), JsonOptions),
+                    transform.Mode == "Content" ? transform.FunctionParameters ?? JsonSerializer.SerializeToElement(new { })
+                        : JsonSerializer.SerializeToElement(transform.FunctionSchemas ?? new Dictionary<string, SchemaBinding>(), JsonOptions),
                     scopeRef, id.Namespace, $"$.steps[{transform.Name}].functionSchemas", cancellationToken);
                 pinnedSteps.Add(transform with
                 {
@@ -332,7 +344,8 @@ public sealed class FlowService(
                 .ResolveAsync(scopeRef, id, graph, cancellationToken);
             graph = await new FlowOutputContractSnapshotter(resourceReferenceResolver)
                 .ResolveAsync(scopeRef, id, resolved.Graph, cancellationToken);
-            schemaBindings = resolved.Snapshots.Concat(graph.Steps.OfType<TransformFlowStepDefinition>()
+            schemaBindings = resolved.Snapshots.Concat(content.Outputs.Select(pair => new KeyValuePair<string, SchemaBindingSnapshot>("$.content.outputs[" + pair.Key + "]", pair.Value)))
+                .Concat(graph.Steps.OfType<TransformFlowStepDefinition>()
                 .SelectMany(step => step.FunctionSchemaSnapshots?.Values ?? [])
                 .Select(snapshot => new KeyValuePair<string, SchemaBindingSnapshot>(snapshot.Path, snapshot)))
                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);

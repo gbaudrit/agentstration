@@ -454,3 +454,21 @@ boundary. An entirely disabled sequence retains its unchanged raw contract.
 Knowledge collection extraction retains the Artifact manifest contract and a
 separate declared content contract; it does not substitute a record envelope for
 the manifest consumed by publication.
+
+
+### Content transformation authoring
+
+Source function shortcuts and reusable transformation Flows share the same
+application-owned declared-contract analysis and native execution steps. New
+transformation drafts consume their content directly, including a string selected
+from an HTTP acquisition response. Per-function Razor editors are shared between
+the Source sequence and Designer inspector; they do not own contract resolution
+or execution. Exact derived output snapshots retain content evidence across a
+published Flow boundary. The existing publication, membership and sealing path
+remains unchanged. The authoring graph marker is removed before executable hashing.
+
+A whitelisted linear content-function Flow may be replayed on an existing sample
+through the bounded function preview engine. It does not execute arbitrary Flow
+runtime steps or bypass Tool/Agent governance. Nonlinear, nested and side-effecting
+Flows remain explicitly unsupported by this shortcut. See ADR-0283 and gated UX
+child #1374.

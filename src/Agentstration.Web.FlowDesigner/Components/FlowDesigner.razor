@@ -218,7 +218,7 @@ else
                                         }
                                         else if (SelectedStep is TransformFlowStepDefinition transform)
                                         {
-                                            <FlowTransformInspector Functions="functions" Step="transform" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" Changed="UpdateSelectedAsync" EffectiveIncomingSchema="EffectiveIncomingSchema"
+                                            <FlowTransformInspector ContentContract="@ContentContractFor(transform.Name)" ContractsUpdating="contentContractsUpdating" Functions="functions" Step="transform" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" Changed="UpdateSelectedAsync" EffectiveIncomingSchema="EffectiveIncomingSchema"
                                                 IncomingContractUnavailableText="@IncomingContractUnavailableText()" SchemaVersions="schemaVersions"
                                                 UpdateTransformMappingAsync="UpdateTransformMappingAsync" UpdateTransformSchemaBindingAsync="UpdateTransformSchemaBindingAsync"
                                                 ValidateSchemaDefinitionAsync="ValidateSchemaDefinitionAsync" ValidateSchemaInstanceAsync="ValidateSchemaInstanceAsync" />
@@ -241,7 +241,7 @@ else
                                         }
                                         else if (SelectedStep is OutputFlowStepDefinition output)
                                         {
-                                            <FlowOutputInspector Step="output" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" MappingOptions="MappingOptions()" EffectiveIncomingSchema="EffectiveIncomingSchema"
+                                            <FlowOutputInspector ContentTransformation="Editor.State.Resource!.Definition.ContentTransformation" ContentContract="@contentAnalysis?.Outputs.GetValueOrDefault(output.Name)" Step="output" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" MappingOptions="MappingOptions()" EffectiveIncomingSchema="EffectiveIncomingSchema"
                                                 LegacyOutputSchema="ResolveSchema(output.SchemaBinding, output.Schema)" IncomingContractUnavailableText="@IncomingContractUnavailableText()"
                                                 UpdateOutputOutcomeAsync="UpdateOutputOutcomeAsync" UpdateSelectedAsync="UpdateSelectedAsync" />
                                         }
@@ -331,7 +331,9 @@ else
                 <h2 id="port-contract-title">@T("PortContractTitle", inspection.Step, inspection.Port)</h2>
                 <p>@T("PortContractDesignHelp")</p>
                 <p><strong>@T("DataContractMode")</strong> @inspection.State</p>
-                <pre tabindex="0">@inspection.Details</pre>
+                @if (inspection.Content is { } contract && Agentstration.Functions.Contracts.FunctionContentContractView.Schema(contract) is { } schema)
+                { <SchemaDocumentEditor Value="schema" Format="contract.Format" Dialect="contract.Dialect" ReadOnly="true" /> }
+                else { <pre tabindex="0">@inspection.Details</pre> }
                 <div class="dialog-actions"><button type="button" class="button-secondary" autofocus @onclick="ClosePortInspection">@T("Close")</button></div>
             </section>
         </div>

@@ -151,6 +151,12 @@ public sealed record TransformFlowStepDefinition : FlowStepDefinition
     public IReadOnlyDictionary<string, SchemaBindingSnapshot>? FunctionSchemaSnapshots { get; init; }
     public Agentstration.Functions.Contracts.FunctionReference? Function { get; init; }
     public JsonElement? FunctionInputSchema { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? FunctionParameters { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DerivedItemSchemaParentHash { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DerivedProjectionInputHash { get; init; }
     public string Mode { get; init; } = "Mapping";
     public JsonElement? Mapping { get; init; }
     public string? Expression { get; init; }
@@ -287,6 +293,8 @@ public sealed record FlowTransitionDefinition(
 
 public sealed record FlowGraphDefinition
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ContentTransformation { get; init; }
     public required string EntryStep { get; init; }
     public JsonElement? InputSchema { get; init; }
     public SchemaBinding? InputSchemaBinding { get; init; }

@@ -50,4 +50,78 @@
   <data name="Native.xml.to_json.Description" xml:space="preserve"><value>Convert bounded XML with explicit child/attribute paths, namespace aliases and stable arrays. Expose a transformation Schema to pin and validate the XSD input and JSON output contracts.</value></data>
   <data name="TransformationEvidence" xml:space="preserve"><value>Accepted transformation contracts</value></data>
   <data name="TransformationPinnedHelp" xml:space="preserve"><value>This version exposes an immutable transformation declaration. Adopt a new version from the Schema page; existing versions retain their exact contracts.</value></data>
+<data name="Projection.Properties" xml:space="preserve"><value>Properties to keep</value></data>
+
+<data name="Projection.Help" xml:space="preserve"><value>Choose declared properties. Nested objects keep their structure; absent optional properties remain absent.</value></data>
+
+<data name="Projection.EachItem" xml:space="preserve"><value>Applied to every item, preserving collection order.</value></data>
+
+<data name="Projection.Search" xml:space="preserve"><value>Search properties</value></data>
+
+<data name="Projection.All" xml:space="preserve"><value>Select all</value></data>
+
+<data name="Projection.Clear" xml:space="preserve"><value>Clear selection</value></data>
+
+<data name="Projection.Required" xml:space="preserve"><value>Select at least one property.</value></data>
+
+<data name="Projection.Limit" xml:space="preserve"><value>Select at most 64 property paths.</value></data>
+
+<data name="Projection.Undetermined" xml:space="preserve"><value>The declared content contract is unavailable, ambiguous or heterogeneous. Adopt an input contract or use explicit configuration. No contract is inferred from sample values.</value></data>
+
+<data name="Projection.Type.string" xml:space="preserve"><value>String</value></data>
+
+<data name="Projection.Type.number" xml:space="preserve"><value>Number</value></data>
+
+<data name="Projection.Type.integer" xml:space="preserve"><value>Integer</value></data>
+
+<data name="Projection.Type.boolean" xml:space="preserve"><value>Boolean</value></data>
+
+<data name="Projection.Type.object" xml:space="preserve"><value>Object</value></data>
+
+<data name="Projection.Type.array" xml:space="preserve"><value>Array</value></data>
+
+<data name="Projection.Type.null" xml:space="preserve"><value>Null</value></data>
+
+<data name="Projection.Type.unknown" xml:space="preserve"><value>Undetermined</value></data>
+
+  <data name="ContentEditor.Collection" xml:space="preserve"><value>Collection to extract</value></data>
+  <data name="ContentEditor.CollectionHelp" xml:space="preserve"><value>Choices come from the declared input content contract.</value></data>
+  <data name="ContentEditor.SelectCollection" xml:space="preserve"><value>Select a declared collection</value></data>
+  <data name="ContentEditor.ObjectArray" xml:space="preserve"><value>array of objects</value></data>
+  <data name="ContentEditor.CollectionRequired" xml:space="preserve"><value>Choose a collection. The root is an explicit choice.</value></data>
+  <data name="ContentEditor.UnknownCollection" xml:space="preserve"><value>No collection can be determined. Configure the content path and its element contract explicitly.</value></data>
+  <data name="ContentEditor.SeparateItems" xml:space="preserve"><value>Prepare one separate result for each element of the selected collection.</value></data>
+  <data name="ContentEditor.XmlToJsonHelp" xml:space="preserve"><value>Convert XML text into JSON using the declared conversion rules and content contracts.</value></data>
+  <data name="ContentEditor.ElementContract" xml:space="preserve"><value>Element content contract</value></data>
+  <data name="ContentEditor.ElementContractHelp" xml:space="preserve"><value>Select an exact published contract or declare it explicitly when it cannot be deduced.</value></data>
+  <data name="ContentEditor.Contracts" xml:space="preserve"><value>Content contracts</value></data>
+  <data name="ContentEditor.Input" xml:space="preserve"><value>Input</value></data>
+  <data name="ContentEditor.Output" xml:space="preserve"><value>Output</value></data>
+  <data name="ContentEditor.Content" xml:space="preserve"><value>Content</value></data>
+  <data name="ContentEditor.Derived" xml:space="preserve"><value>Derived</value></data>
+  <data name="ContentEditor.DerivedFrom" xml:space="preserve"><value>Derived from {0}</value></data>
+  <data name="ContentEditor.Undetermined" xml:space="preserve"><value>Content contract undetermined</value></data>
+  <data name="ContentEditor.Updating" xml:space="preserve"><value>Updating content contracts…</value></data>
+  <data name="ContentEditor.ConfigurationRequired" xml:space="preserve"><value>Complete the required function configuration.</value></data>
+  <data name="ContentEditor.Compatibility.Verified" xml:space="preserve"><value>Compatibility verified</value></data>
+  <data name="ContentEditor.Compatibility.Incompatible" xml:space="preserve"><value>Incompatible content contracts</value></data>
+  <data name="ContentEditor.Compatibility.Undetermined" xml:space="preserve"><value>Compatibility undetermined</value></data>
+<data name="ContentEditor.Disabled" xml:space="preserve"><value>Disabled; content passes through unchanged</value></data>
+<data name="ContentEditor.Description.xml.to_json" xml:space="preserve"><value>Convert XML text to JSON.</value></data>
+<data name="ContentEditor.Description.json.explode" xml:space="preserve"><value>Extract a collection and keep the declared contract of its elements.</value></data>
+<data name="ContentEditor.Description.json.project" xml:space="preserve"><value>Keep the selected properties on each item.</value></data>
+<data name="ContentEditor.Description.artifact.explode" xml:space="preserve"><value>Create a separate result for each item of the selected collection.</value></data>
+<data name="ContentEditor.Description.json.select" xml:space="preserve"><value>Select a JSON value at the chosen content path.</value></data>
+<data name="ContentEditor.Description.collection.filter" xml:space="preserve"><value>Keep items matching the selected value.</value></data>
+<data name="ContentEditor.Description.collection.distinct" xml:space="preserve"><value>Remove duplicate array elements using the selected property.</value></data>
+<data name="ContentEditor.Path" xml:space="preserve"><value>Content path</value></data>
+<data name="ContentEditor.PathHelp" xml:space="preserve"><value>Select the whole content or specify a JSON Pointer path.</value></data>
+<data name="ContentEditor.Root" xml:space="preserve"><value>Use the whole content</value></data>
+<data name="ContentEditor.CompareValue" xml:space="preserve"><value>Value to match</value></data>
+<data name="ContentEditor.ExactReference" xml:space="preserve"><value>Exact contract reference</value></data>
+<data name="ContentEditor.ContractFingerprint" xml:space="preserve"><value>Contract fingerprint</value></data>
+<data name="ContentEditor.Unavailable" xml:space="preserve"><value>The function is unavailable in this context. Its saved configuration is preserved.</value></data>
+<data name="ContentEditor.Json" xml:space="preserve"><value>JSON</value></data>
+<data name="ContentEditor.Xml" xml:space="preserve"><value>XML</value></data>
+<data name="ContentEditor.JsonType" xml:space="preserve"><value>JSON · {0}</value></data>
 </root>

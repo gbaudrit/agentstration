@@ -1,0 +1,20 @@
+@inherits FunctionContentEditorBase
+@inject IStringLocalizer<Agentstration.Web.Components.Pages.FunctionStrings> Strings
+
+<div data-schema-path="$.path">
+    <FormField Label="@Strings["ContentEditor.Path"]" Required Help="@Strings["ContentEditor.PathHelp"]">
+        <ClearableText Value="@Path" ValueChanged="SetPathAsync" Disabled="@(ReadOnly || Root)" maxlength="1024" />
+    </FormField>
+    <label class="form-check"><FormCheckbox Value="Root" ValueChanged="SetRootAsync" disabled="ReadOnly" />@Strings["ContentEditor.Root"]</label>
+</div>
+@code {
+    private string? Path => Value.Parameters.TryGetProperty("path", out var path) && path.ValueKind == JsonValueKind.String ? path.GetString() : null;
+    private bool Root => Path is "";
+    private Task SetPathAsync(string? path)
+    {
+        var fields = Value.Parameters.EnumerateObject().ToDictionary(property => property.Name, property => property.Value.Clone());
+        if (path is null) fields.Remove("path"); else fields["path"] = JsonSerializer.SerializeToElement(path);
+        return ParametersAsync(JsonSerializer.SerializeToElement(fields));
+    }
+    private Task SetRootAsync(bool root) => SetPathAsync(root ? "" : null);
+}

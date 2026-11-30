@@ -11,6 +11,9 @@ public sealed record CompiledFlowComposition(FlowVersion Definition, FlowComposi
 /// <summary>Expands declared points into ordinary, exact-version governed child calls at admission.</summary>
 public sealed class FlowCompositionService(FlowService flows, FlowContentOptions? contentOptions = null)
 {
+    internal static bool IsInvocationEnvelope(JsonElement schema) => schema.ValueKind == JsonValueKind.Object
+        && schema.TryGetProperty("properties", out var properties) && properties.ValueKind == JsonValueKind.Object
+        && properties.TryGetProperty("value", out _) && properties.TryGetProperty("parameters", out _);
     public const int MaximumCallsPerPoint = 32;
     public const int MaximumCalls = 128;
     public async Task<CompiledFlowComposition> ResolveAsync(FlowVersion template,
@@ -150,7 +153,6 @@ public sealed class FlowCompositionService(FlowService flows, FlowContentOptions
                     previousContract = producedContract;
                     continue;
                 }
-                if (call.FunctionInputSource is not null) throw Error("flow_composition_function_ambiguous");
                 var reference = call.Flow ?? throw Error("flow_composition_target_required");
                 var definitionConsumer = ownedPointUseScopes?.GetValueOrDefault(point.Point, consumer) ?? consumer;
                 var child = await ResolveCallAsync(reference, definitionConsumer, template.FlowId.Namespace, ct);
@@ -159,7 +161,28 @@ public sealed class FlowCompositionService(FlowService flows, FlowContentOptions
                     throw Error("flow_composition_child_binding_required");
                 var inputSchema = child.Graph?.ResolveInputSchema() ?? throw Error("flow_composition_contract_required");
                 JsonElement input;
-                if (call.PassInputDirectly)
+                var contentCall = !call.PassInputDirectly && (child.Graph.ContentTransformation || !IsInvocationEnvelope(inputSchema));
+                if (!contentCall && call.FunctionInputSource is not null) throw Error("flow_composition_function_ambiguous");
+                if (contentCall)
+                {
+                    if (call.Parameters.EnumerateObject().Any()) throw Error("flow_composition_parameters_invalid");
+                    var source = call.FunctionInputSource ?? (!acceptedSchemaBindings && nodes.Count == 0
+                        && hasAcquisitionContent && FlowCompositionInputs.ExpectsText(inputSchema)
+                            ? FlowCompositionFunctionInputSource.AcquisitionContent : FlowCompositionFunctionInputSource.PreviousResult);
+                    var contentSchema = previousSchema;
+                    input = mapping.Clone();
+                    if (source == FlowCompositionFunctionInputSource.AcquisitionContent)
+                    {
+                        if (nodes.Count != 0 || !hasAcquisitionContent || !FlowCompositionInputs.ExpectsText(inputSchema))
+                            throw Error("flow_composition_function_input_incompatible");
+                        contentSchema = producedSchemas[acquisitionStep!].GetProperty("properties").GetProperty("content");
+                        input = JsonSerializer.SerializeToElement(mapping.GetString()![..^1] + ".content}");
+                    }
+                    else if (source != FlowCompositionFunctionInputSource.PreviousResult) throw Error("flow_composition_function_input_incompatible");
+                    if (!FlowCompositionSchema.IsAssignable(contentSchema, inputSchema)) throw Incompatible(template, point, "flowInput", contentSchema, inputSchema);
+                    call = call with { FunctionInputSource = source };
+                }
+                else if (call.PassInputDirectly)
                 {
                     if (call.Parameters.EnumerateObject().Any()) throw Error("flow_composition_parameters_invalid");
                     if (!previousSchema.TryGetProperty("type", out var sourceType) || !inputSchema.TryGetProperty("type", out var targetType)
@@ -209,7 +232,7 @@ public sealed class FlowCompositionService(FlowService flows, FlowContentOptions
                     Flow = exact.Flow,
                     InputMapping = input,
                     CompositionPoint = point.Point,
-                    CompositionParameters = call.PassInputDirectly ? null : call.Parameters.Clone()
+                    CompositionParameters = call.PassInputDirectly || contentCall ? null : call.Parameters.Clone()
                 });
                 var eventName = child.Graph.Steps.OfType<OutputFlowStepDefinition>().Single(output => output.Name == outputs[0].Name).Outcome.HasValue
                     ? outputs[0].Name : "completed";

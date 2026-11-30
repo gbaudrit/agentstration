@@ -16,6 +16,9 @@ public sealed class FlowDesignerResourceProvider(
     ISchemasClient schemasClient,
     ITransformationFunctionsClient? functionsClient = null) : IFlowDesignerResourceProvider
 {
+    public Task<FlowContentAnalysis?> AnalyzeContentContractsAsync(FlowContentAnalysisRequest request, CancellationToken ct) =>
+        flowClient.AnalyzeContentContractsAsync(request, ct);
+
     public async Task<IReadOnlyList<FlowDesignerFunction>> GetFunctionsAsync(ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
         functionsClient is null ? [] : (await functionsClient.ChoicesAsync(contextScope, cancellationToken)).Select(choice => new FlowDesignerFunction(choice.DisplayName, choice.Function) { Description = choice.Description, IsBuiltIn = choice.IsBuiltIn }).ToArray();
 

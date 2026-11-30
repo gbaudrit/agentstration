@@ -142,6 +142,7 @@ public partial class FlowDesigner
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
     private string IssueMessage(FlowValidationIssue issue) => issue.Code == "expression_step_unavailable" ? T("OutputMappingReferenceUnavailable", issue.StepId ?? string.Empty) : issue.Message;
     [Parameter] public ResourceScopeRef? ScopeRef { get; set; }
+    [Parameter] public ResourceScopeRef? ConsumerScopeRef { get; set; }
     private FlowDesignerTarget Target => new(Namespace, ResourceId, ScopeRef, PublishedVersion);
     private ResourceScopeRef OwnerScope => Editor.State.Resource?.ScopeRef ?? ScopeRef
         ?? throw new InvalidOperationException("The Flow owner scope is unavailable.");
@@ -157,9 +158,10 @@ public partial class FlowDesigner
     protected override async Task OnParametersSetAsync()
     {
         var target = Target;
-        var targetKey = $"{target.ScopeRef?.Value}/{target.Namespace.Value}/{target.ResourceId}/{target.PublishedVersion}";
+        var targetKey = $"{target.ScopeRef?.Value}/{target.Namespace.Value}/{target.ResourceId}/{target.PublishedVersion}/{ConsumerScopeRef?.Value}";
         if (loadedResource == targetKey) return;
         loadedResource = targetKey;
+        contentAnalysis = null; contentAnalysisKey = null; contentContractsUpdating = false; contentAnalysisRevision++;
         resourceLoadRevision++;
         loadingResources = true;
         targetCancellation?.Cancel();
@@ -205,6 +207,7 @@ public partial class FlowDesigner
             flowVersions = [];
             loadingTarget = false;
             await RefreshFlowCallOutputsAsync(loaded.Resource.Definition);
+            await RefreshContentContractsAsync();
             token.ThrowIfCancellationRequested();
             if (!ReadOnly) publishVersion = SuggestedPublishVersion(versions);
             transitionFrom = loaded.Resource.Definition.EntryStep;
@@ -333,7 +336,12 @@ public partial class FlowDesigner
         return InvokeAsync(StateHasChanged);
     }
     private void ToggleValidation() => validationExpanded = !validationExpanded;
-    private void EditorChanged(object? sender, EventArgs args) => _ = InvokeAsync(StateHasChanged);
+    private void EditorChanged(object? sender, EventArgs args) => _ = InvokeAsync(async () =>
+    {
+        if (disposed) return;
+        StateHasChanged();
+        if (!loadingTarget) await RefreshContentContractsAsync();
+    });
     private void SourceChanged(string source) { if (ReadOnly) return; Editor.SetSource(source, null); }
 
     private Task SaveAsync() => WithSavedDraftAsync();
@@ -534,6 +542,7 @@ public partial class FlowDesigner
             ForeachArtifactsFlowStepDefinition => ArtifactTransformContracts.Manifest,
             AgentFlowStepDefinition agent => agent.Agent.OutputSchema ?? (ReadOnly ? null : ResolveAgent(agent.Agent)?.OutputSchema),
             FlowCompositionPointStepDefinition point => point.OutputSchema,
+            TransformFlowStepDefinition { Mode: "Content" } transform => ContentContractFor(transform.Name)?.Output?.Content,
             TransformFlowStepDefinition transform => ResolveSchema(transform.SchemaBinding, transform.Schema),
             ToolFlowStepDefinition tool => tool.Tool.OutputSchema ?? (ReadOnly ? null : tools.FirstOrDefault(candidate => ToolKey(candidate) == ToolKey(tool.Tool))?.OutputSchema),
             FlowCallStepDefinition call => call.Flow.OutputSchema ?? FlowVersion(call)?.OutputSchema,

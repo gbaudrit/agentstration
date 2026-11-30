@@ -102,3 +102,46 @@ It pins the declaration, engine and XML/JSON contracts separately. Bootstrap may
 declare just the Schemas or additionally request `TransformationFunctionExposure`.
 See [Transformation Schemas](transformation-schemas.md) for authoring, limits and
 the synthetic RSS example. Product execution contains no feed-specific rules.
+
+
+## Shared content editing in Sources and the Flow Designer
+
+A Data Source function sequence is the linear shortcut for the same governed
+function calls that can be authored inside a reusable transformation Flow.
+Source cards and the Designer Configuration tab use one dedicated editor per
+native function. The generic XML editor is selected by `xml.to_json`; RSS is a
+published XML input/JSON output mapping, not a separate conversion engine or UI.
+
+New transformation drafts receive their content directly. For an HTTP text
+response the Data Source selects the acquired `content` string before calling a
+text-input transformation Flow. It does not pass a generated `value/parameters`
+object to that Flow. Static function settings stay on each Transform node. The
+compiler builds native invocation arguments internally. Explicit content graph
+metadata prevents literal business fields named `value` and `parameters` from
+being interpreted as a protocol. Existing general Flow invocation contracts and
+immutable versions are not rewritten.
+
+The Configuration tab proposes collections and properties from the declared
+upstream contract. The selected collection is required, and an empty JSON Pointer
+is an explicit root choice. Input and Output show the content contracts and exact
+source version or derivation. Record/Artifact carriers remain internal execution
+contracts. Changes recompute downstream declarations; ambiguity stays unknown,
+and samples never become authoritative schemas. Publication re-resolves exact
+references and rejects missing configuration, incompatible contracts and stale
+schema evidence. The XML engine retains the exact XSD and JSON validation of its
+published transformation declaration.
+
+`POST /api/flows/content-contracts` accepts a `FlowContentAnalysisRequest` with the
+current logical `consumer`, owner `namespace` and authored `graph`. It returns
+normalized function declarations and content contracts without saving or executing
+anything. A different consumer context is forbidden. Content Transform nodes use
+`mode: Content` and static `functionParameters`; the editor and the Source shortcut
+share application contract resolution.
+
+An exact published Flow can reuse sample preview only when it is a bounded linear
+chain of supported native content functions and identity data connections. Its
+preview uses the same function permission checks, declared bindings, deadline and
+cumulative intermediate-value budget. Arbitrary Tools, Agents, nested Flows,
+branches and side effects remain unavailable to this preview path. Preview neither
+reacquires input nor publishes results. Production uses normal Flow execution and
+the existing protected Data Source publication pipeline. See [ADR-0283](../decisions/0283-content-transformations-share-function-editors-and-contract-resolution.md).

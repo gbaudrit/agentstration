@@ -171,6 +171,8 @@ public interface IEntryAdministrationApiClient
 
 public interface IFlowApiClient
 {
+    Task<FlowContentAnalysis?> AnalyzeContentContractsAsync(FlowContentAnalysisRequest request, CancellationToken ct) => Task.FromResult<FlowContentAnalysis?>(null);
+
     Task<IReadOnlyList<FlowSummary>> GetFlowsAsync(CancellationToken cancellationToken);
     async Task<FlowSummaryPage> GetFlowsPageAsync(int skip, int take, CancellationToken cancellationToken)
     {

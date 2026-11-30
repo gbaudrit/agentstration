@@ -6,8 +6,7 @@
 @inject IConnectedServiceOperationsClient Client
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ConnectedServiceStrings> Localizer
 
-<details class="operation-content-contract" open="@InitiallyExpanded" data-testid="operation-content-contract">
-    <summary>@Localizer["ContentContract.Title"]</summary>
+<FormSection Title="@Localizer["ContentContract.Title"]" Class="operation-content-contract" TestId="operation-content-contract">
     <p>@Localizer["ContentContract.BoundaryHelp"]</p>
     @if (Operation.Definition.Definition.TryGetProperty("outputSchema", out var transport))
     { <SequenceContractDetails Label="@Localizer["ContentContract.Discovered"]" Contract="@Transport(transport)" /> }
@@ -28,7 +27,7 @@
         <FormActions><button type="button" class="button-secondary" disabled="@(busy || !choices.Any(choice => choice.Key == selected))" @onclick="AdoptAsync" data-testid="operation-content-adopt">@Localizer["ContentContract.Adopt"]</button><button type="button" class="button-secondary" disabled="@busy" @onclick="LoadSchemasAsync">@Localizer["ContentContract.RefreshSchemas"]</button></FormActions>
     }
     @if (failed) { <p role="alert">@Localizer["ContentContract.Failed"]</p> }
-</details>
+</FormSection>
 @code {
     [Parameter, EditorRequired] public ConnectedServiceOperationResource Operation { get; set; } = null!;
     [Parameter] public bool InitiallyExpanded { get; set; }
