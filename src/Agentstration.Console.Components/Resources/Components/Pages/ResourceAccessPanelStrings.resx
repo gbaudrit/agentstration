@@ -170,7 +170,7 @@
   <data name="FeatureTechnical" xml:space="preserve"><value>Technical resources and publications</value></data>
   <data name="FeatureUngroupedTools" xml:space="preserve"><value>Tools without a ToolSet</value></data>
   <data name="FeatureAccessHelp" xml:space="preserve"><value>Expand a scope to edit individual feature access. Scope switches always apply to the entire collection and preserve explicit individual denials.</value></data>
-  <data name="FeatureUsable" xml:space="preserve"><value>{0} usable</value></data>
+  <data name="FeatureUsable" xml:space="preserve"><value>Usable: {0}</value></data>
   <data name="FeatureWorkspaceOrigin" xml:space="preserve"><value>Inherited rules and individual exceptions</value></data>
   <data name="FeatureDisabledCount" xml:space="preserve"><value>{0} disabled</value></data>
   <data name="FeatureUnavailableCount" xml:space="preserve"><value>{0} unavailable</value></data>

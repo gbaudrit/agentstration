@@ -170,7 +170,7 @@
   <data name="FeatureTechnical" xml:space="preserve"><value>Ressources techniques et publications</value></data>
   <data name="FeatureUngroupedTools" xml:space="preserve"><value>Outils sans ToolSet</value></data>
   <data name="FeatureAccessHelp" xml:space="preserve"><value>Dépliez un périmètre pour gérer l’accès à chaque fonctionnalité. Les switches de périmètre concernent toujours toute la collection et préservent les refus individuels explicites.</value></data>
-  <data name="FeatureUsable" xml:space="preserve"><value>{0} utilisables</value></data>
+  <data name="FeatureUsable" xml:space="preserve"><value>Utilisables : {0}</value></data>
   <data name="FeatureWorkspaceOrigin" xml:space="preserve"><value>Règles héritées et exceptions individuelles</value></data>
   <data name="FeatureDisabledCount" xml:space="preserve"><value>{0} désactivées</value></data>
   <data name="FeatureUnavailableCount" xml:space="preserve"><value>{0} indisponibles</value></data>

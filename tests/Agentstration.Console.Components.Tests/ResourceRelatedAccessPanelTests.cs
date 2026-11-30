@@ -14,8 +14,8 @@ namespace Agentstration.Web.Tests;
 public sealed class ResourceRelatedAccessPanelTests
 {
     [TestMethod]
-    [DataRow("en-US", "Tenant or Workspace", "Access to features", "Unsaved changes", "Inherit", "Allow", "Deny", "1 usable")]
-    [DataRow("fr-FR", "Tenant ou Workspace", "Accès aux fonctionnalités", "Modifications non enregistrées", "Hériter", "Autoriser", "Refuser", "1 utilisables")]
+    [DataRow("en-US", "Tenant or Workspace", "Access to features", "Unsaved changes", "Inherit", "Allow", "Deny", "Usable: 1")]
+    [DataRow("fr-FR", "Tenant ou Workspace", "Accès aux fonctionnalités", "Modifications non enregistrées", "Hériter", "Autoriser", "Refuser", "Utilisables : 1")]
     public void ScopePickerAndPendingStateAreLocalizedWithoutWriting(string culture, string picker, string title, string pendingLabel, string inheritLabel, string allowLabel, string denyLabel, string usableLabel)
     {
         using var cultureScope = new TestCultureScope(culture);
