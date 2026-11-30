@@ -98,7 +98,7 @@ A Platform administrator has instance-wide access to every active Tenant and Wor
 
 After initialization, a Platform administrator can open **System → Bootstrap profiles** to compose profiles in lexical dependency order, choose an explicit Tenant or Workspace target, resolve profile bindings, preview the complete application, and apply it. Preview is side-effect free and its digest covers the ordered profile contents, scope, target, and binding selections. The retained application history records the actor, target, selections, outcomes, and partial failures.
 
-Workspace profiles can declare ordinary interactive bindings. Automatic extension contribution bindings are also supported in Instance and Tenant profiles. Each declaration is typed and may provide a default target for non-interactive application:
+Workspace profiles can declare ordinary interactive bindings. The `connectedService` binding is also supported in Instance and Tenant profiles; other ordinary binding kinds retain their existing restrictions. Automatic extension contribution bindings remain supported in all profile scopes. Each declaration is typed and may provide a default target for non-interactive application:
 
 ```yaml
 apiVersion: agentstration.io/v1
@@ -127,6 +127,23 @@ definition:
 ```
 
 The resolver replaces only an object containing the single `binding` property with the selected `ResourceReference`; it does not perform string interpolation. A selection cannot cross Workspace boundaries. It may reference existing state or a compatible resource planned earlier in the same composed application. Required unresolved bindings, unknown names, malformed placeholders, and unavailable or type-incompatible targets invalidate preview. Secret bindings carry only a resource reference, never the secret value.
+
+### Connected Service consumers
+
+Declare `targetKind: connectedService` and use `connectedService: {binding: documents-database}`
+in a Storage. The selected resource is resolved through the same native service
+revision/export validation as `resourceRef`; its values and Secret remain owned by
+the service. Use an explicit scope for an ancestor; unrelated scopes and stale,
+unavailable or incompatible dependencies are refused. A manual plan may select a
+connection created by an earlier producer profile. Preview stays read-only and
+marks unavailable predecessor validation as deferred.
+
+The Nantes catalogue now separates `nantes-postgresql` (optional local connection)
+from `nantes-alertes` (consumer). Fresh local installations select them in that
+order; an existing `nantes-alertes-postgresql` connection remains the default.
+Managed previews select `preview-postgresql-documents` and explicitly bind its
+connection. No second Nantes password is needed. Existing installed resources are
+retained on replay.
 
 ## Credentials and deployment
 

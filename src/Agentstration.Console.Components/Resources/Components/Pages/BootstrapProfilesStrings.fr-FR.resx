@@ -103,4 +103,5 @@
   <data name="ReloadSourceFiles" xml:space="preserve"><value>Recharger les fichiers</value></data>
   <data name="LoadingSourceFiles" xml:space="preserve"><value>Chargement des fichiers du profil…</value></data>
   <data name="SourceFile" xml:space="preserve"><value>Fichier du profil</value></data>
+  <data name="BindingTargetKind.ConnectedService" xml:space="preserve"><value>Service connecté</value></data>
 </root>

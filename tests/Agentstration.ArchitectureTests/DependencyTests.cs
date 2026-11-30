@@ -1579,6 +1579,12 @@ public sealed class DependencyTests
                         or "Agentstration.Management.Bootstrap.Plans.Tests"
                         or "Agentstration.Management.Bootstrap.Progress.Tests") continue;
 
+                // Binding plans and GUID startup share test-root setup, but execute
+                // in separate bounded processes; neither module owns this fixture.
+                if (include.Replace('\\', '/') == "../BootstrapConnectedServiceBindingFixture.cs"
+                    && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Plans.Tests"
+                        or "Agentstration.Management.Bootstrap.Startup.Tests") continue;
+
                 if (include.Replace('\\', '/') is "../ApiResourceTestFixtures/DataSourceDatasetTestFixture.cs"
                         or "../ApiResourceTestFixtures/StructuredStorageFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Api.DataSources.Tests"

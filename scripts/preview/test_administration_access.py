@@ -156,4 +156,3 @@ class AdministrationTests(unittest.TestCase):
                     patch.object(lifecycle, 'execute', return_value=result), self.assertRaisesRegex(RuntimeError, 'readiness'):
                 lifecycle.main()
             self.assertEqual(result, json.loads(output.read_text()))
-

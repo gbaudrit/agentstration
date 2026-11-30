@@ -28,7 +28,7 @@ public sealed class BootstrapStartupCoordinator(
 {
     private sealed record InitialApplication(
         IReadOnlyList<string> Profiles, string TargetLevel, IReadOnlyList<LoadedBootstrapProfile> Snapshot,
-        IReadOnlyList<string> Paths);
+        IReadOnlyList<string> Paths, IReadOnlyList<BootstrapBindingSelection> Bindings);
 
     public async Task ExecuteAsync(Func<CancellationToken, Task> discoverConfiguredExtensions, CancellationToken cancellationToken)
     {
@@ -56,11 +56,11 @@ public sealed class BootstrapStartupCoordinator(
             if (block.InitialApplications.Count + block.ProfileReferences.Count > 16)
                 throw new DeclarativeBootstrapException("Bootstrap supports at most sixteen additional initial applications per source.");
             if (block.InitialProfiles.Count > 0)
-                applications.Add(await PrepareAsync(Paths(block, block.InitialProfiles), "/instance", cancellationToken));
+                applications.Add(await PrepareAsync(Paths(block, block.InitialProfiles), "/instance", [], cancellationToken));
             foreach (var application in block.InitialApplications)
-                applications.Add(await PrepareAsync(Paths(block, application.Profiles), application.TargetLevel, cancellationToken));
+                applications.Add(await PrepareAsync(Paths(block, application.Profiles), application.TargetLevel, application.Bindings, cancellationToken));
             foreach (var reference in block.ProfileReferences)
-                applications.Add(await PrepareAsync([reference.Path], reference.TargetLevel, cancellationToken));
+                applications.Add(await PrepareAsync([reference.Path], reference.TargetLevel, reference.Bindings, cancellationToken));
         }
         // Stable ordering preserves Core/file order inside each scope and phase.
         applications = applications.OrderBy(value => value.Snapshot[0].Summary.Scope).ToList();
@@ -74,7 +74,7 @@ public sealed class BootstrapStartupCoordinator(
                         source.Resource.Kind, source.Resource.Metadata.Name, source.Resource.Metadata.Namespace.Value);
 
         foreach (var application in applications.Where(value => value.Snapshot[0].Summary.Scope == BootstrapProfileScope.Instance))
-            await ApplyPhaseAsync(new(application.Profiles), BootstrapStartupPhase.Topology, application.Snapshot, application.TargetLevel, cancellationToken);
+            await ApplyPhaseAsync(new(application.Profiles, Bindings: application.Bindings), BootstrapStartupPhase.Topology, application.Snapshot, application.TargetLevel, cancellationToken);
         await operationalTopology.EnsureAllAsync(cancellationToken);
         startup.MoveTo("workers");
         startup.OpenWorkerCommunication();
@@ -84,7 +84,7 @@ public sealed class BootstrapStartupCoordinator(
         if (configuration.GetValue("Agentstration:Extensions:DiscoverOnStartup", false))
             await discoverConfiguredExtensions(cancellationToken);
         foreach (var application in applications.Where(value => value.Snapshot[0].Summary.Scope == BootstrapProfileScope.Instance))
-            await ApplyPhaseAsync(new(application.Profiles), BootstrapStartupPhase.Policies, application.Snapshot, application.TargetLevel, cancellationToken);
+            await ApplyPhaseAsync(new(application.Profiles, Bindings: application.Bindings), BootstrapStartupPhase.Policies, application.Snapshot, application.TargetLevel, cancellationToken);
         await automaticEnrollment.ActivateAsync(cancellationToken);
         startup.EnableAdministration();
 
@@ -131,19 +131,31 @@ public sealed class BootstrapStartupCoordinator(
     }
 
     private async Task<InitialApplication> PrepareAsync(
-        IReadOnlyList<string> paths, string level, CancellationToken cancellationToken)
+        IReadOnlyList<string> paths, string level, IReadOnlyList<BootstrapInitialBinding> configuredBindings, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(level))
             throw new DeclarativeBootstrapException("An initial application requires an explicit TargetLevel.");
         ExtensionEnrollmentPolicyService.ValidateLevel(level);
         var loaded = await catalog.LoadDirectoriesAsync(paths, cancellationToken);
         bootstrap.ValidateStartupProfiles(loaded);
+        if (configuredBindings.Count > 64 || configuredBindings.Any(binding => binding is null
+            || string.IsNullOrWhiteSpace(binding.Target) || binding.Target.Length > 128
+            || !loaded.Any(profile => profile.Summary.Name == binding.Profile && profile.Summary.Bindings.Any(declaration =>
+                declaration.Name == binding.Name && declaration.ExtensionTarget is null)))
+            || configuredBindings.Select(binding => (binding.Profile, binding.Name)).Distinct().Count() != configuredBindings.Count)
+            throw new DeclarativeBootstrapException("bootstrap_bindings_invalid");
+        if (loaded.Any(profile => profile.Summary.Bindings.Any(binding => binding.Required && binding.DefaultTarget is null
+            && binding.ExtensionTarget is null && !configuredBindings.Any(selected => selected.Profile == profile.Summary.Name && selected.Name == binding.Name))))
+            throw new DeclarativeBootstrapException("bootstrap_bindings_invalid");
+        var bindings = configuredBindings.Select(binding => new BootstrapBindingSelection(binding.Profile, binding.Name,
+            new ResourceReference(binding.Target, binding.ScopeRef is null ? null : ResourceScopeRef.Parse(binding.ScopeRef),
+                new ResourceNamespace(binding.Namespace)))).ToArray();
         var expected = level == "/instance" ? BootstrapProfileScope.Instance
             : level.Split('/').Length == 3 ? BootstrapProfileScope.Tenant : BootstrapProfileScope.Workspace;
         if (loaded[0].Summary.Scope != expected)
             throw new DeclarativeBootstrapException($"Initial application target '{level}' does not match its profile scope.");
         return new(loaded.Select(value => value.Summary.Name).ToArray(), level, loaded,
-            paths.Select(catalog.ResolveStartupDirectory).ToArray());
+            paths.Select(catalog.ResolveStartupDirectory).ToArray(), bindings);
     }
 
     private async Task<BootstrapProfileSelection> SelectAsync(InitialApplication application, CancellationToken cancellationToken)
@@ -155,7 +167,7 @@ public sealed class BootstrapStartupCoordinator(
             ResourceScopeKind.Tenant => new(target.TenantId),
             ResourceScopeKind.Workspace => new(target.TenantId, target.ScopeRef.TargetId),
             _ => throw new DeclarativeBootstrapException("Unsupported initial application target.")
-        });
+        }, application.Bindings);
     }
 
     private async Task<RequestContext?> ResolveApplicationContextAsync(BootstrapProfileSelection selection, CancellationToken cancellationToken)

@@ -75,6 +75,43 @@ in a profile, PR, command, log or public artifact. Extensions keep their existin
 protected SharedKeyFile enrollment and contribution readiness requirements;
 Bootstrap does not start extension processes.
 
+## Binding an independent startup profile
+
+Both `InitialApplications` and `ProfileReferences` accept up to 64 explicit
+`Bindings`. Their configuration coordinates are strings; startup converts them
+to the existing typed application contracts before topology mutation:
+
+```json
+{
+  "Path": "bootstrap/profiles/nantes-alertes",
+  "TargetLevel": "/instance",
+  "Bindings": [
+    {
+      "Profile": "nantes-alertes",
+      "Name": "documents-database",
+      "Target": "preview-postgresql-documents",
+      "Namespace": "default",
+      "ScopeRef": "/instance"
+    }
+  ]
+}
+```
+
+Declare the binding in the referenced profile. Apply its connection-producing
+profile earlier in the same logical scope, or select an existing usable ancestor
+with an explicit scope. Missing required, duplicate or undeclared selections fail
+structural preparation. Namespace defaults to `default`; omitted scope uses the
+consumer's exact scope. This startup form has no `TargetProfile`, resource values
+or Secret initializer. Manual plans retain their existing producer selector.
+
+The opt-in Nantes preview is
+`7f70bd4d-9c7b-4c95-a679-208a38566c07`: topology, PostgreSQL infrastructure,
+OpenAPI operational configuration, then Nantes. Select the OpenAPI, Foundry and
+PostgreSQL extension labels independently. Core storage stays SQLite and no local
+inference is required. Public OpenAPI/RSS discovery makes this scenario a live
+integration opt-in; offline tests use local deterministic fixtures. Acquisitions
+and Knowledge publication remain explicit product operations.
+
 ## Precedence and validation
 
 The input list is captured before loading. At most sixteen unique GUID-named

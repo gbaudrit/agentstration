@@ -55,5 +55,4 @@ definition:
       version: 1.0.0
       kind: StorageType
   connectedService:
-    resourceRef:
-      name: nantes-alertes-postgresql
+    binding: documents-database

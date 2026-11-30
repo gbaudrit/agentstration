@@ -47,7 +47,8 @@ public enum BootstrapBindingTargetKind
     [JsonStringEnumMemberName("secret")] Secret,
     [JsonStringEnumMemberName("connectedServiceType")] ConnectedServiceType,
     [JsonStringEnumMemberName("storageType")] StorageType,
-    [JsonStringEnumMemberName("dataSourceProfile")] DataSourceProfile
+    [JsonStringEnumMemberName("dataSourceProfile")] DataSourceProfile,
+    [JsonStringEnumMemberName("connectedService")] ConnectedService
 }
 
 public sealed record BootstrapResourceOperationContext(string ProfileName, string ProfilePath, BootstrapProfileScope ProfileScope, BootstrapApplicationTarget? Target = null, bool WaitForDependencies = false)
