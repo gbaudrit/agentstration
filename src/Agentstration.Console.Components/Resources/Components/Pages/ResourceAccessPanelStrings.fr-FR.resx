@@ -177,15 +177,15 @@
   <data name="FeatureScopeDetails" xml:space="preserve"><value>Fonctionnalités — {0}</value></data>
   <data name="FeatureScopeRule" xml:space="preserve"><value>Règle pour ce périmètre</value></data>
   <data name="FeatureCustom" xml:space="preserve"><value>Règles personnalisées</value></data>
-  <data name="FeatureFollowInherited" xml:space="preserve"><value>Suivre la règle héritée</value></data>
+  <data name="FeatureFollowInherited" xml:space="preserve"><value>Hériter</value></data>
   <data name="FeatureAllowAll" xml:space="preserve"><value>Autoriser la collection</value></data>
   <data name="FeatureDenyAll" xml:space="preserve"><value>Refuser la collection</value></data>
   <data name="FeatureAuthorized" xml:space="preserve"><value>Autorisée</value></data>
   <data name="FeatureNotAuthorized" xml:space="preserve"><value>Non autorisée</value></data>
   <data name="FeatureDiscoverOnly" xml:space="preserve"><value>Découverte seule</value></data>
   <data name="FeatureRuleFor" xml:space="preserve"><value>Règle d’accès pour {0}</value></data>
-  <data name="FeatureAllow" xml:space="preserve"><value>Autoriser explicitement</value></data>
-  <data name="FeatureDeny" xml:space="preserve"><value>Refuser explicitement</value></data>
+  <data name="FeatureAllow" xml:space="preserve"><value>Autoriser</value></data>
+  <data name="FeatureDeny" xml:space="preserve"><value>Refuser</value></data>
   <data name="FeatureDisabledAccessHelp" xml:space="preserve"><value>La fonctionnalité est désactivée ; ses accès restent configurables.</value></data>
   <data name="FeatureUnavailableAccessHelp" xml:space="preserve"><value>Une condition technique empêche l’utilisation.</value></data>
   <data name="FeatureManageActivation" xml:space="preserve"><value>Gérer l’activation</value></data>

@@ -14,9 +14,9 @@ namespace Agentstration.Web.Tests;
 public sealed class ResourceRelatedAccessPanelTests
 {
     [TestMethod]
-    [DataRow("en-US", "Tenant or Workspace", "Access to features", "Unsaved changes")]
-    [DataRow("fr-FR", "Tenant ou Workspace", "Accès aux fonctionnalités", "Modifications non enregistrées")]
-    public void ScopePickerAndPendingStateAreLocalizedWithoutWriting(string culture, string picker, string title, string pendingLabel)
+    [DataRow("en-US", "Tenant or Workspace", "Access to features", "Unsaved changes", "Inherit", "Allow", "Deny")]
+    [DataRow("fr-FR", "Tenant ou Workspace", "Accès aux fonctionnalités", "Modifications non enregistrées", "Hériter", "Autoriser", "Refuser")]
+    public void ScopePickerAndPendingStateAreLocalizedWithoutWriting(string culture, string picker, string title, string pendingLabel, string inheritLabel, string allowLabel, string denyLabel)
     {
         using var cultureScope = new TestCultureScope(culture);
         var fixture = new Fixture();
@@ -33,6 +33,11 @@ public sealed class ResourceRelatedAccessPanelTests
         StringAssert.Contains(page.Markup, pendingLabel);
         StringAssert.Contains(Row(page, fixture.Tenant).TextContent, "3/3");
         Assert.IsEmpty(fixture.Writes, "Changing a switch must not save or invent effective permission counts.");
+        Row(page, fixture.Tenant).QuerySelector("[data-testid=resource-related-expand]")!.Click();
+        var unit = page.Find($"select[data-resource-uid='{fixture.ToolUid}']");
+        Assert.AreEqual(inheritLabel, unit.QuerySelector("option[value=Inherit]")!.TextContent);
+        Assert.AreEqual(allowLabel, unit.QuerySelector("option[value=Allow]")!.TextContent);
+        Assert.AreEqual(denyLabel, unit.QuerySelector("option[value=Deny]")!.TextContent);
     }
 
     [TestMethod]
