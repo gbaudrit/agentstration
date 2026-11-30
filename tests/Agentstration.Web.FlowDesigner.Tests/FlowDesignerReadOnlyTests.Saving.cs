@@ -30,6 +30,27 @@ public sealed partial class FlowDesignerReadOnlyTests
     private static TaskCompletionSource<bool> Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     [TestMethod]
+    public async Task BackgroundSaveRendersEnabledControlsAfterCompletion()
+    {
+        using var context = CreateContext();
+        var started = Signal();
+        var release = Signal();
+        var backend = new BackendStub(false) { BeforeSave = async () => { started.TrySetResult(true); await release.Task; } };
+        ConfigureSavingContext(context, backend);
+        var rendered = context.Render<FlowDesignerComponent>(p => p.Add(c => c.ResourceId, "sample"));
+        var store = context.Services.GetRequiredService<FlowEditorStore>();
+        await rendered.InvokeAsync(() => store.DispatchAsync(new MoveStepCommand("input", new(10, 20))));
+        // Invoke the same coordinator as background autosave, without an EventCallback's final render.
+        var save = rendered.InvokeAsync(() => InvokeCoordinatorAsync(rendered.Instance, includeSource: false));
+        await started.Task;
+        rendered.WaitForAssertion(() => Assert.IsTrue(rendered.Find("[data-testid=flow-designer-save]").HasAttribute("disabled")));
+        release.SetResult(true);
+        await save;
+        rendered.WaitForAssertion(() => Assert.IsFalse(rendered.Find("[data-testid=flow-designer-save]").HasAttribute("disabled")));
+        Assert.IsFalse(store.State.IsDirty);
+    }
+
+    [TestMethod]
     public async Task AutosaveAcknowledgementPreservesAnEndpointBeingDragged()
     {
         using var context = CreateContext();

@@ -212,10 +212,19 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
         }
         if (function.ImplementationId == "json.explode" && snapshots?.TryGetValue("itemSchema", out var item) == true)
         {
-            var output = Inline(JsonProjectionContracts.Records(item.Content), "json.explode/record-projection");
             SchemaContractEvidence? evidence = item.Source is { ScopeRef: { } scope, Namespace: { } ns } source && item.SchemaUid is { } uid && item.SchemaGeneration is { } generation
                 ? new(source.Name, source.Version, scope, ns, uid, generation, item.ParentDefinitionHash ?? item.DefinitionHash, source.SchemaPath, item.DefinitionHash) : null;
-            return output with { Derivation = new("json.explode", item.DefinitionHash, item.Path, [parameters.GetProperty("path").GetString()!], evidence, previous?.Derivation) };
+            var derivation = new SchemaDerivationEvidence("json.explode", item.DefinitionHash, item.Path, [parameters.GetProperty("path").GetString()!], evidence, previous?.Derivation);
+            if (previous is { Format: SchemaFormatIds.JsonSchema, Content.ValueKind: JsonValueKind.Object }
+                && previous.Content.TryGetProperty("properties", out var properties) && properties.TryGetProperty("artifacts", out _))
+            {
+                var content = JsonRecordProjection.Collection(DataContracts.Declared(item.Content, "json.explode/record")!).Schema!.Value;
+                return Inline(ArtifactTransformContracts.Manifest, "json.explode/manifest") with
+                { ArtifactContent = Inline(content, "json.explode/artifact-contents") with { Derivation = derivation }, Derivation = derivation };
+            }
+            if (previous is null || previous.Content.ValueKind != JsonValueKind.Object || !previous.Content.TryGetProperty("type", out _))
+            { diagnostic = "schema_projection_undetermined"; return null; }
+            return Inline(JsonProjectionContracts.Records(item.Content), "json.explode/record-projection") with { Derivation = derivation };
         }
         return function.Transformation?.Output ?? Inline(function.OutputSchema, $"function:{function.Reference.Name}@{function.Reference.Version}/{function.Reference.Digest}");
     }
