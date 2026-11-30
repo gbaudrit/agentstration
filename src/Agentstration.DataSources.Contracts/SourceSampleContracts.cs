@@ -32,7 +32,7 @@ public interface ISourceAuthoringSamples
 {
     Task<SourceSample> GetAsync(string id, CancellationToken ct);
     Task<SourceSample> CapturePreparedAsync(IReadOnlyDictionary<string, string> inputSamples, JsonElement value,
-        string draftFingerprint, JsonElement evidence, CancellationToken ct);
+        string draftFingerprint, JsonElement evidence, CancellationToken ct, SchemaBindingSnapshot? contentContract = null);
 }
 
 public sealed class SourceSampleUnavailableException(string code) : Exception("The exact authorized authoring sample is unavailable.")

@@ -391,4 +391,47 @@
   <data name="Preview.Format.Xml" xml:space="preserve"><value>XML</value></data>
   <data name="Preview.Format.Json" xml:space="preserve"><value>JSON</value></data>
   <data name="Preview.Format.Text" xml:space="preserve"><value>Texte</value></data>
+  <data name="Sequence.CollapseAll" xml:space="preserve"><value>Tout replier</value></data>
+  <data name="Sequence.ExpandAll" xml:space="preserve"><value>Tout déplier</value></data>
+  <data name="Sequence.Collapse" xml:space="preserve"><value>Replier cette carte</value></data>
+  <data name="Sequence.Expand" xml:space="preserve"><value>Déplier cette carte</value></data>
+  <data name="Sequence.Enabled" xml:space="preserve"><value>Activée</value></data>
+  <data name="Sequence.Disabled" xml:space="preserve"><value>Désactivée</value></data>
+  <data name="Sequence.Contracts" xml:space="preserve"><value>Contrats</value></data>
+  <data name="Sequence.NeedsConfiguration" xml:space="preserve"><value>À configurer</value></data>
+  <data name="Sequence.Unavailable" xml:space="preserve"><value>Indisponible</value></data>
+  <data name="Sequence.Incompatible" xml:space="preserve"><value>Contrats incompatibles</value></data>
+  <data name="Sequence.DisabledCompatibility" xml:space="preserve"><value>Non évaluée lorsque l’étape est désactivée</value></data>
+  <data name="Sequence.BypassHelp" xml:space="preserve"><value>Étape désactivée : son entrée est transmise sans modification.</value></data>
+  <data name="Preview.CollectionRequired" xml:space="preserve"><value>Sélectionnez une collection. La racine ($) est valide lorsque l’entrée est un tableau d’objets.</value></data>
+  <data name="Preview.SampleDetails" xml:space="preserve"><value>Détails de l’échantillon</value></data>
+  <data name="Preview.SampleKind" xml:space="preserve"><value>Entrée capturée</value></data>
+  <data name="Preview.RawResponse" xml:space="preserve"><value>Réponse brute de l’opération, avant les transformations Data Source</value></data>
+  <data name="Preview.AggregatedInput" xml:space="preserve"><value>Entrée Knowledge après agrégation</value></data>
+  <data name="Preview.ConsumedResult" xml:space="preserve"><value>Résultat consommé de la Data Source, après ses transformations</value></data>
+  <data name="Preview.SampleSource" xml:space="preserve"><value>Source</value></data>
+  <data name="Preview.CapturedAt" xml:space="preserve"><value>Acquis le</value></data>
+  <data name="Preview.ExpiresAt" xml:space="preserve"><value>Expire le</value></data>
+  <data name="Preview.NamedBindings" xml:space="preserve"><value>Liaisons nommées Knowledge</value></data>
+  <data name="Preview.TechnicalDetails" xml:space="preserve"><value>Détails techniques</value></data>
+  <data name="Preview.ContentSchema" xml:space="preserve"><value>Contrat des contenus</value></data>
+  <data name="Preview.Derivation" xml:space="preserve"><value>Dérivation du contrat</value></data>
+  <data name="Projection.Properties" xml:space="preserve"><value>Propriétés à conserver</value></data>
+  <data name="Projection.Help" xml:space="preserve"><value>Choisissez les propriétés déclarées. Les objets imbriqués gardent leur structure ; les propriétés facultatives absentes restent absentes.</value></data>
+  <data name="Projection.EachItem" xml:space="preserve"><value>Appliqué à chaque item, en conservant l’ordre de la collection.</value></data>
+  <data name="Projection.Search" xml:space="preserve"><value>Rechercher une propriété</value></data>
+  <data name="Projection.All" xml:space="preserve"><value>Tout sélectionner</value></data>
+  <data name="Projection.Clear" xml:space="preserve"><value>Effacer la sélection</value></data>
+  <data name="Projection.Required" xml:space="preserve"><value>Sélectionnez au moins une propriété.</value></data>
+  <data name="Projection.Limit" xml:space="preserve"><value>Sélectionnez au plus 64 chemins de propriété.</value></data>
+  <data name="Projection.Undetermined" xml:space="preserve"><value>Le contrat déclaré des contenus est indisponible, ambigu ou hétérogène. Adoptez un contrat d’entrée ou utilisez la configuration explicite. Aucun contrat n’est déduit des valeurs de l’échantillon.</value></data>
+  <data name="Projection.Type.string" xml:space="preserve"><value>Chaîne</value></data>
+  <data name="Projection.Type.number" xml:space="preserve"><value>Nombre</value></data>
+  <data name="Projection.Type.integer" xml:space="preserve"><value>Entier</value></data>
+  <data name="Projection.Type.boolean" xml:space="preserve"><value>Booléen</value></data>
+  <data name="Projection.Type.object" xml:space="preserve"><value>Objet</value></data>
+  <data name="Projection.Type.array" xml:space="preserve"><value>Tableau</value></data>
+  <data name="Projection.Type.null" xml:space="preserve"><value>Null</value></data>
+  <data name="Projection.Type.unknown" xml:space="preserve"><value>Non déterminé</value></data>
+  <data name="Sequence.ContractsRefreshing" xml:space="preserve"><value>Actualisation des contrats…</value></data>
 </root>

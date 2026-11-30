@@ -172,7 +172,8 @@ public sealed partial class KnowledgeSourceEditorTests
         public Exception? ReplayFailure { get; set; }
         public Exception? ReadFailure { get; set; }
         public List<string> ReplaySamples { get; } = [];
-        public Task<SourceSequenceAnalysis> AnalyzeAsync(SourceSequenceRequest request, CancellationToken ct) => Task.FromResult(new SourceSequenceAnalysis(request.Calls, []));
+        public Func<SourceSequenceRequest, Task<SourceSequenceAnalysis>>? Analyze { get; set; }
+        public Task<SourceSequenceAnalysis> AnalyzeAsync(SourceSequenceRequest request, CancellationToken ct) => Analyze?.Invoke(request) ?? Task.FromResult(new SourceSequenceAnalysis(request.Calls, []));
         public Task<SourceSequencePreview> ReplayAsync(string id, ReplaySourceSampleRequest request, CancellationToken ct)
         {
             Replays++; ReplaySamples.Add(id);

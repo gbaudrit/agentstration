@@ -24,6 +24,8 @@
             <dt>@Localizer["Preview.DefinitionHash"]</dt><dd><CopyableValue Value="@contract.DefinitionHash" /></dd>
             @if (contract.ParentDefinitionHash is { } parent) { <dt>@Localizer["Preview.ParentHash"]</dt><dd><CopyableValue Value="@parent" /></dd> }
         </dl>
+        @if (contract.Derivation is { } derivation) { <details><summary>@Localizer["Preview.Derivation"]</summary><SourceValueInspector Value="@JsonSerializer.SerializeToElement(derivation, JsonSerializerOptions.Web)" /></details> }
+        @if (contract.ArtifactContent is { } content) { <SequenceContractDetails Label="@Localizer["Preview.ContentSchema"]" Contract="content" /> }
         <SchemaDocumentEditor Value="contract.Content" Format="@contract.Format" Dialect="@contract.Dialect" ReadOnly="true" />
         </div>
     }
@@ -41,5 +43,5 @@
         BuiltinXmlSchemaFormatHandler.Format => Localizer["Preview.XmlSchema"].Value,
         _ => Contract?.Format ?? Localizer["Preview.Undetermined"].Value
     };
-    private string? OriginLabel => Provenance;
+    private string? OriginLabel => Provenance ?? (Contract?.Derivation is not null ? Localizer["Preview.Derived"].Value : null);
 }

@@ -40,3 +40,17 @@
 
 .source-input-format { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:.5rem; margin:1rem 0 .75rem; font-size:.85rem; }
 .source-input-format-badge { padding:.2rem .5rem; border:1px solid var(--border); border-radius:.35rem; color:var(--primary); background:var(--surface-2); font-weight:600; }
+.source-sequence-heading,.source-step-heading { flex-wrap:wrap; }
+.source-step-select { flex:1 1 12rem; }
+.source-step-actions { flex-wrap:wrap; max-width:100%; margin-inline-start:auto; }
+.source-step-activation { display:flex; gap:.4rem; align-items:center; min-height:2rem; font-size:.8rem; cursor:pointer; }
+.source-card-attention { margin-top:.6rem; }
+.source-card-contracts { margin-top:1rem; padding-top:.75rem; border-top:1px solid var(--border); }
+.source-contract-heading { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem; font-size:.85rem; }
+.source-step-card[data-disabled=true] { background:var(--surface-2); }
+.source-step-editor[hidden],.source-input-card > [hidden] { display:none; }
+.source-sample-details dl { display:grid; gap:.35rem; font-size:.85rem; }
+.source-sample-details dt { color:var(--muted); }
+.source-sample-details dd { margin:0 0 .5rem; overflow-wrap:anywhere; }
+.source-preview-stage > div { min-width:0; overflow-wrap:anywhere; }
+@media(max-width:600px) { .source-step-activation { min-height:2.75rem; } .source-step-actions { margin-inline-start:0; } }

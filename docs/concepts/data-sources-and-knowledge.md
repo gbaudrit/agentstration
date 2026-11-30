@@ -415,3 +415,34 @@ consumption boundary remain unavailable; rendering never starts production acqui
 
 See [ADR-0280](../decisions/0280-source-authoring-keeps-contracts-and-raw-samples-separate.md)
 for lifecycle, compatibility and integration boundaries.
+
+### Property projection and inactive draft steps
+
+`json.select` extracts one JSON Pointer value. Use `json.project` with `paths` to keep
+selected properties on an object or on every object in a collection. Selection is
+based on the input contract; nested objects retain their structure, optional absent
+properties stay absent, and collection order and record granularity are preserved.
+The derived output keeps exact input/configuration evidence instead of claiming an
+unchanged published Schema. Explicit `properties` name/path mappings remain available
+in advanced configuration. The two modes cannot be combined.
+
+Cards retain their controls and drafts when collapsed. Collapse does not select the
+preview or change the definition. A disabled call keeps its parameters but produces
+no executable node; the following step receives its unchanged input and contract.
+Required source boundaries cannot be disabled. Changes mark the preview stale;
+replay still uses the same sample, with no operation call or production publication.
+Compatibility appears beside the contracts; missing required configuration is shown
+separately and never presented as a ready-to-run success.
+
+Knowledge property choices use declared consumed-content contracts, after Data Source
+transformations. An optional `inputSchema` uses the existing SchemaBinding parameter
+and validates actual consumed contents. `target: contents` explicitly selects Artifact
+content processing; default `target: value` retains literal JSON selection. A global point offers common properties only
+when the successful named bindings provide the same declared content identity.
+Ambiguous or heterogeneous inputs remain explicit and require manual configuration.
+
+This unreleased increment changes the `json.project` 1.0.0 descriptor. Reseed disposable
+Development state before using the new catalogue; retain or back up existing data.
+A fresh `Data:Directory` exercises the normal Development Bootstrap without modifying
+the prior directory. The change does not automatically reset an instance or rewrite
+immutable versions and accepted executions. See [ADR-0281](../decisions/0281-guided-projections-and-disabled-composition-calls.md).

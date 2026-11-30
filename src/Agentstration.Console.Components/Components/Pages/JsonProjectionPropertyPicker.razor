@@ -1,0 +1,71 @@
+@using Agentstration.Functions.Contracts
+@inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
+
+<FormField Label="@Localizer["Projection.Properties"]" Required Help="@Localizer["Projection.Help"]">
+    <fieldset class="projection-properties" disabled="@ReadOnly" data-testid="projection-property-picker" aria-required="true">
+        <legend class="visually-hidden">@Localizer["Projection.Properties"]</legend>
+        @if (Collection) { <p class="muted">@Localizer["Projection.EachItem"]</p> }
+        @if (Options.Count > 8) { <ClearableText Type="search" @bind-Value="search" aria-label="@Localizer["Projection.Search"]" placeholder="@Localizer["Projection.Search"]" /> }
+        <div class="projection-tools"><button type="button" class="text-button" disabled="@ReadOnly" @onclick="SelectAllAsync">@Localizer["Projection.All"]</button><button type="button" class="text-button" disabled="@ReadOnly" @onclick="() => ChangeAsync([])">@Localizer["Projection.Clear"]</button></div>
+        <div class="projection-property-list">
+        @foreach (var property in Options.Where(p => p.Path.Contains(search ?? "", StringComparison.OrdinalIgnoreCase)))
+        {
+            var partial = !Selected(property.Path) && Paths.Any(path => path.StartsWith(property.Path + "/", StringComparison.Ordinal));
+            <label class="projection-property" style="padding-inline-start:@(property.Depth * .8)rem" data-property-path="@property.Path" data-partial="@partial">
+                <span class="projection-checkbox"><FormCheckbox id="@PropertyId(property.Path)" Value="@Selected(property.Path)" ValueChanged="value => ToggleAsync(property.Path, value)" aria-checked="@(partial ? "mixed" : Selected(property.Path).ToString().ToLowerInvariant())" />@if (partial) { <span class="projection-partial" aria-hidden="true">−</span> }</span>
+                <span class="projection-property-name">@property.Name</span><span class="projection-property-type">@Localizer["Projection.Type." + property.Type]</span>
+            </label>
+        }
+        </div>
+    </fieldset>
+    @if (Paths.Count == 0) { <p class="muted" role="status">@Localizer["Projection.Required"]</p> }
+    @if (limit) { <p class="field-error" role="alert">@Localizer["Projection.Limit"]</p> }
+</FormField>
+
+@code {
+    [Parameter] public IReadOnlyList<JsonProjectionProperty> Options { get; set; } = [];
+    [Parameter] public IReadOnlyList<string> Paths { get; set; } = [];
+    [Parameter] public EventCallback<IReadOnlyList<string>> PathsChanged { get; set; }
+    [Parameter] public bool Collection { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    private readonly Dictionary<string, string> propertyIds = [];
+    private string PropertyId(string path)
+    {
+        if (!propertyIds.TryGetValue(path, out var id)) propertyIds[path] = id = "projection-" + Guid.NewGuid().ToString("N");
+        return id;
+    }
+    private string? search;
+    private bool limit;
+    private bool Selected(string path) => Paths.Any(parent => parent == path || path.StartsWith(parent + "/", StringComparison.Ordinal));
+    private Task SelectAllAsync() => ChangeAsync(Options.Where(p => p.Depth == 0).Select(p => p.Path).ToArray());
+    private Task ChangeAsync(IReadOnlyList<string> paths)
+    {
+        if (ReadOnly) return Task.CompletedTask;
+        limit = paths.Count > 64;
+        return limit ? Task.CompletedTask : PathsChanged.InvokeAsync(paths);
+    }
+    private Task ToggleAsync(string path, bool selected)
+    {
+        var paths = Paths.Where(p => p != path && !p.StartsWith(path + "/", StringComparison.Ordinal)).ToList();
+        if (selected)
+        {
+            if (!Selected(path)) paths.Add(path);
+        }
+        else
+        {
+            foreach (var ancestor in paths.Where(p => path.StartsWith(p + "/", StringComparison.Ordinal)).ToArray())
+            {
+                paths.Remove(ancestor);
+                Expand(ancestor);
+            }
+        }
+        return ChangeAsync(paths);
+        void Expand(string parent)
+        {
+            var depth = Options.First(p => p.Path == parent).Depth;
+            foreach (var child in Options.Where(p => p.Depth == depth + 1 && p.Path.StartsWith(parent + "/", StringComparison.Ordinal)))
+                if (path.StartsWith(child.Path + "/", StringComparison.Ordinal)) Expand(child.Path);
+                else if (child.Path != path) paths.Add(child.Path);
+        }
+    }
+}

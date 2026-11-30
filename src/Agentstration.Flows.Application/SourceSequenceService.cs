@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agentstration.Functions;
+using Agentstration.Functions.Abstractions;
 using Agentstration.Functions.Contracts;
 using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
@@ -46,19 +47,28 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
         {
             ct.ThrowIfCancellationRequested();
             var call = authored;
+            if (call.Disabled)
+            {
+                steps.Add(new(calls.Count + 1, previous, previous, SequenceCompatibility.Undetermined, [], "sequence_step_disabled") { Disabled = true });
+                calls.Add(call with { FunctionSchemaSnapshots = null });
+                continue;
+            }
             var input = previous;
             SchemaBindingSnapshot? output = null;
             var compatibility = SequenceCompatibility.Undetermined;
             var collections = previous is null ? new JsonCollectionCandidates([]) : JsonCollectionContracts.Discover(previous);
             string? diagnostic = collections.Diagnostic;
             var unavailable = false;
+            string? configurationError = null;
+            var projection = new JsonProjectionCandidates([]);
+            var projectionCollection = false;
             try
             {
                 if (call.Function is { } reference)
                 {
                     var function = await flows.ResolveFunctionAsync(reference, request.Consumer, ct);
                     var expected = function.InputSchema.TryGetProperty("properties", out var functionProperties) && functionProperties.TryGetProperty("value", out var valueContract) ? valueContract : function.InputSchema;
-                    if (calls.Count == 0 && request.AcquisitionContent && FlowCompositionInputs.ExpectsText(function.InputSchema)
+                    if (calls.All(c => c.Disabled) && call.FunctionInputSource != FlowCompositionFunctionInputSource.PreviousResult && request.AcquisitionContent && FlowCompositionInputs.ExpectsText(function.InputSchema)
                         && previous is { Format: SchemaFormatIds.JsonSchema } && FlowCompositionInputs.IsTextResponse(previous.Content))
                     {
                         call = call with { FunctionInputSource = FlowCompositionFunctionInputSource.AcquisitionContent };
@@ -84,21 +94,30 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
                         compatibility = SequenceCompatibility.Undetermined;
                         diagnostic = "sequence_derived_contract_stale";
                     }
+                    if (function.ImplementationId == "json.project" && previous is not null)
+                    {
+                        var selectionInput = call.Parameters.TryGetProperty("target", out var explicitTarget) && explicitTarget.ValueKind == JsonValueKind.String && explicitTarget.GetString() == "value"
+                            ? previous with { ArtifactContent = null } : previous;
+                        projection = JsonProjectionContracts.Discover(selectionInput);
+                        projectionCollection = JsonProjectionContracts.IsCollection(selectionInput);
+                    }
+                    try { FlowCompositionSchema.ValidateValue(FunctionInvocationSchemas.Parameters(function.InputSchema), call.Parameters, allowDynamicSchema: true); }
+                    catch (FlowValidationException error) { configurationError = error.Code; }
+                    if (function.ImplementationId == "json.project" && call.Parameters.TryGetProperty("paths", out var propertyPaths) && configurationError is null)
+                    {
+                        try { _ = JsonPropertyProjection.Normalize(propertyPaths.EnumerateArray().Select(path => path.GetString()!)); }
+                        catch (TransformationFunctionException error) { configurationError = error.Code; }
+                    }
                     var snapshots = await flows.ResolveFunctionSchemasAsync(function.InputSchema, call.Parameters, request.Consumer,
                         request.Namespace, $"$.sequence[{calls.Count}]", ct);
                     call = call with { Function = function.Reference, FunctionSchemaSnapshots = snapshots };
-                    output = function.Transformation?.Output ?? Inline(function.OutputSchema, $"function:{function.Reference.Name}@{function.Reference.Version}");
-                    if (function.ImplementationId == "json.explode" && snapshots?.TryGetValue("itemSchema", out var item) == true)
-                        output = Inline(JsonSerializer.SerializeToElement(new
-                        {
-                            type = "object",
-                            properties = new
-                            {
-                                value = new { type = "array", items = item.Content },
-                                recordContract = new { type = "object" },
-                                selectionPath = new { type = "string" }
-                            }
-                        }), "json.explode/record-projection");
+                    var projectionInput = JsonProjectionContracts.InputContract(previous, snapshots, call.Parameters);
+                    if (call.DerivedProjectionInputHash is { } projectionHash && (projectionInput is null || JsonProjectionContracts.InputIdentityHash(projectionInput) != projectionHash))
+                    { diagnostic = "sequence_derived_contract_stale"; compatibility = SequenceCompatibility.Undetermined; }
+                    string? projectionError = null;
+                    if (configurationError is null) output = FunctionOutputContract(function, call.Parameters, snapshots, previous, out projectionError);
+                    if (projectionError is not null) { diagnostic ??= projectionError; compatibility = SequenceCompatibility.Undetermined; }
+
                 }
                 else if (call.Flow is { } flow)
                 {
@@ -115,7 +134,7 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
             catch (FlowValidationException error) { diagnostic = error.Code; output = null; unavailable = true; }
             catch (Agentstration.Schemas.Contracts.SchemaBindingResolutionException error) { diagnostic = error.Code; output = null; unavailable = true; }
             catch (DataContractException error) { diagnostic = error.Code; output = null; unavailable = true; }
-            steps.Add(new(calls.Count + 1, input, output, compatibility, collections.Collections, diagnostic) { Unavailable = unavailable });
+            steps.Add(new(calls.Count + 1, input, output, compatibility, collections.Collections, diagnostic) { Unavailable = unavailable, ConfigurationError = configurationError, ProjectionProperties = projection.Properties, ProjectionCollection = projectionCollection, ProjectionDiagnostic = projection.Diagnostic });
             calls.Add(call);
             previous = output;
         }
@@ -143,6 +162,8 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
         for (var index = 0; index < analysis.Calls.Count; index++)
         {
             var call = analysis.Calls[index];
+            if (call.Disabled) { values.Add(values[^1]); continue; }
+            if (analysis.Steps[index].ConfigurationError is { } configurationError) return new(fingerprint, values, configurationError, index + 1);
             if (analysis.Steps[index].Unavailable) return new(fingerprint, values, analysis.Steps[index].Diagnostic, index + 1);
             if (analysis.Steps[index].Diagnostic == "sequence_derived_contract_stale") return new(fingerprint, values, "sequence_derived_contract_stale", index + 1);
             if (call.Function is null) return new(fingerprint, values, "preview_flow_unsupported", index + 1);
@@ -166,6 +187,28 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
             catch (DataContractException) { return new(fingerprint, values, "preview_contract_invalid", index + 1); }
         }
         return new(fingerprint, values);
+    }
+
+    public static SchemaBindingSnapshot? FunctionOutputContract(ResolvedTransformationFunction function, JsonElement parameters,
+        IReadOnlyDictionary<string, SchemaBindingSnapshot>? snapshots, SchemaBindingSnapshot? previous, out string? diagnostic)
+    {
+        diagnostic = null;
+        if (function.ImplementationId == "json.project")
+        {
+            if (previous is null) { diagnostic = "schema_projection_undetermined"; return null; }
+            try { return JsonProjectionContracts.Project(JsonProjectionContracts.InputContract(previous, snapshots, parameters)!, parameters); }
+            catch (SchemaSelectionException error) { diagnostic = error.Code; return null; }
+            catch (TransformationFunctionException error) { diagnostic = error.Code; return null; }
+            catch (DataContractException error) { diagnostic = error.Code; return null; }
+        }
+        if (function.ImplementationId == "json.explode" && snapshots?.TryGetValue("itemSchema", out var item) == true)
+        {
+            var output = Inline(JsonProjectionContracts.Records(item.Content), "json.explode/record-projection");
+            SchemaContractEvidence? evidence = item.Source is { ScopeRef: { } scope, Namespace: { } ns } source && item.SchemaUid is { } uid && item.SchemaGeneration is { } generation
+                ? new(source.Name, source.Version, scope, ns, uid, generation, item.ParentDefinitionHash ?? item.DefinitionHash, source.SchemaPath, item.DefinitionHash) : null;
+            return output with { Derivation = new("json.explode", item.DefinitionHash, item.Path, [parameters.GetProperty("path").GetString()!], evidence, previous?.Derivation) };
+        }
+        return function.Transformation?.Output ?? Inline(function.OutputSchema, $"function:{function.Reference.Name}@{function.Reference.Version}/{function.Reference.Digest}");
     }
 
     public static SchemaBindingSnapshot OutputContract(FlowVersion version, JsonElement schema)

@@ -9,6 +9,11 @@ public enum SequenceCompatibility { Undetermined, Verified, Incompatible }
 public sealed record SequenceStepContract(int Position, SchemaBindingSnapshot? Input, SchemaBindingSnapshot? Output,
     SequenceCompatibility Compatibility, IReadOnlyList<JsonCollectionContract> Collections, string? Diagnostic = null)
 {
+    public bool Disabled { get; init; }
+    public string? ConfigurationError { get; init; }
+    public IReadOnlyList<Agentstration.Functions.Contracts.JsonProjectionProperty> ProjectionProperties { get; init; } = [];
+    public bool ProjectionCollection { get; init; }
+    public string? ProjectionDiagnostic { get; init; }
     public bool Unavailable { get; init; }
 }
 public sealed record SourceSequenceAnalysis(IReadOnlyList<FlowCompositionCall> Calls, IReadOnlyList<SequenceStepContract> Steps)

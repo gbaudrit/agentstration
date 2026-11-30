@@ -1,5 +1,14 @@
 export const TestIds = {
   sourceAuthoring: {
+    sampleDetails: 'source-sample-details',
+    sampleId: 'source-sample-id',
+    stepEnabled: 'source-step-enabled',
+    stepCollapse: 'source-step-collapse',
+    inputCollapse: 'source-input-collapse',
+    cardContracts: 'source-card-contracts',
+    collectionPath: 'source-collection-path',
+    propertyPicker: 'projection-property-picker',
+
     acquire: 'source-sample-acquire', recalculate: 'source-preview-recalculate',
     input: 'source-sequence-input', select: 'source-sequence-select', preview: 'source-sequence-preview',
     stale: 'source-preview-stale', value: 'source-value-inspector', jsonSource: 'preview-json-source',

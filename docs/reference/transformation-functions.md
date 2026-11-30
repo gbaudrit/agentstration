@@ -9,7 +9,7 @@ Inspect the catalogue under `/function-kinds` and `/transformation-functions`. S
 | Implementation | Business input | Output |
 | --- | --- | --- |
 | `json.select` | `{value, path}` | Value selected by RFC 6901 JSON Pointer |
-| `json.project` | `{value, properties:[{name,path}]}` | Object with the selected/renamed properties |
+| `json.project` | `{value, paths:["/title","/metadata/author"]}` or explicit `properties:[{name,path}]`; optional `target` / `inputSchema` | Selected properties on an object or every collection item; explicit mappings can rename fields |
 | `collection.filter` | `{value:[...], path, equals}` | Elements whose selected value equals the given JSON value |
 | `collection.distinct` | `{value:[...], path}` | First element for each semantically equal selected JSON value |
 | `artifact.explode` | `{value:{artifacts:[...]}, path, mode?, itemSchema?, maximumOutputs?}` | Manifest of independently publishable JSON items |
@@ -28,6 +28,31 @@ The ordinary **Transform** step offers a function selector and an input mapping.
 ```
 
 In source sequences, use **Add a function** alongside the existing Flow action. Select the function/version and fill its parameter form. The preceding value supplies `value`; literal parameters such as `path` cannot replace it. Function and Flow entries can be mixed, reordered and saved. Knowledge's **Transformations before publication** (`postAggregate`) and individual Data Source bindings use this same editor. No wrapper Flow needs to be created.
+
+## Keeping declared properties
+
+`json.select` chooses one value. Use `json.project` to keep several properties of
+an item, for example `{"paths":["/title","/publishedAt"]}` after `json.explode`.
+The guided checklist uses the preceding declared contract. It preserves nested
+objects, absent optional properties, JSON types, collection size and item order.
+At least one path is required, with at most 64 distinct paths and 12 levels.
+The output contract is derived from that declaration with exact input evidence;
+the sample never becomes an authoritative Schema.
+
+`paths` and `properties` are exclusive. Explicit `properties` mappings project a
+whole ordinary JSON value into one object; on `json.records/v1`, each record is
+mapped independently and keeps a derived record contract. The default `target:
+value` treats an ordinary `artifacts` property literally. Use `target: contents`
+for scoped Artifact content projection in Knowledge. The shared content reader
+checks current access, and optional `inputSchema` pins/validates a declared content
+contract through the existing SchemaBinding mechanism. Results are inline;
+projection alone does not publish them or activate a Snapshot. Unknown/ambiguous
+contracts require explicit configuration rather than guessed property choices.
+
+Cards can be collapsed without changing the selected preview. A disabled call
+retains its settings and position, passes through its input, and is omitted from
+saved execution; it cannot satisfy a mandatory acquisition/projection boundary.
+Reactivation revalidates current authorization, configuration and contracts.
 
 ## Exploding acquired content
 

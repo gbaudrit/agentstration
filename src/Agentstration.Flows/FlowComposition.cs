@@ -17,6 +17,10 @@ public sealed record FlowCompositionCall
     public FlowCompositionFunctionInputSource? FunctionInputSource { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? DerivedItemSchemaParentHash { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Disabled { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DerivedProjectionInputHash { get; init; }
     public JsonElement Parameters { get; init; } = JsonSerializer.SerializeToElement(new { });
     // Used by platform-owned acquisition bindings whose existing contract receives the complete envelope.
     public bool PassInputDirectly { get; init; }

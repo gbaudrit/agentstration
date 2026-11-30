@@ -38,7 +38,7 @@ public sealed class FlowCompositionService(FlowService flows, FlowContentOptions
         {
             var configured = bindings.GetValueOrDefault(point.Point) ?? [];
             if (configured.Count > MaximumCallsPerPoint || (total += configured.Count) > MaximumCalls) throw Error("flow_composition_limit");
-            if (configured.Count == 0 && (!point.AllowEmpty || !FlowCompositionSchema.IsAssignable(point.InputSchema, point.OutputSchema)))
+            if (!configured.Any(call => !call.Disabled) && (!point.AllowEmpty || !FlowCompositionSchema.IsAssignable(point.InputSchema, point.OutputSchema)))
                 throw Error("flow_composition_binding_required");
             var calls = new List<FlowCompositionCall>();
             var nodes = new List<FlowStepDefinition>();
@@ -60,18 +60,24 @@ public sealed class FlowCompositionService(FlowService flows, FlowContentOptions
             {
                 var call = authoredCall;
                 if (call.Parameters.ValueKind != JsonValueKind.Object || call.Parameters.GetRawText().Length > FlowCompositionSchema.MaximumParametersLength) throw Error("flow_composition_parameters_invalid");
+                if (call.Disabled)
+                {
+                    if (call.PassInputDirectly) throw Error("flow_composition_boundary_invalid");
+                    calls.Add(call with { Parameters = call.Parameters.Clone(), FunctionSchemaSnapshots = null });
+                    continue;
+                }
                 if (call.Function is { } functionReference)
                 {
                     if (call.Flow is not null || call.PassInputDirectly || call.Parameters.TryGetProperty("value", out _)) throw Error("flow_composition_function_ambiguous");
                     var function = await flows.ResolveFunctionAsync(functionReference with { Namespace = functionReference.Namespace ?? template.FlowId.Namespace }, consumer, ct);
-                    var inputSource = call.FunctionInputSource ?? (!acceptedSchemaBindings && calls.Count == 0
+                    var inputSource = call.FunctionInputSource ?? (!acceptedSchemaBindings && nodes.Count == 0
                         && hasAcquisitionContent && FlowCompositionInputs.ExpectsText(function.InputSchema)
                             ? FlowCompositionFunctionInputSource.AcquisitionContent : FlowCompositionFunctionInputSource.PreviousResult);
                     var functionMapping = mapping;
                     var valueSchema = previousSchema;
                     if (inputSource == FlowCompositionFunctionInputSource.AcquisitionContent)
                     {
-                        if (calls.Count != 0 || !hasAcquisitionContent || !FlowCompositionInputs.ExpectsText(function.InputSchema))
+                        if (nodes.Count != 0 || !hasAcquisitionContent || !FlowCompositionInputs.ExpectsText(function.InputSchema))
                             throw Error("flow_composition_function_input_incompatible");
                         valueSchema = producedSchemas[acquisitionStep!].GetProperty("properties").GetProperty("content");
                         functionMapping = JsonSerializer.SerializeToElement(mapping.GetString()![..^1] + ".content}");
@@ -100,6 +106,11 @@ public sealed class FlowCompositionService(FlowService flows, FlowContentOptions
                         if (!FunctionValueCompatible(valueSchema, functionValue)) throw Error("flow_composition_function_input_incompatible");
                         FlowCompositionSchema.ValidateValue(Agentstration.Functions.Contracts.FunctionInvocationSchemas.Parameters(function.InputSchema), call.Parameters,
                             allowDynamicSchema: true, maximumValueBytes: (contentOptions ?? new()).MaximumValueBytes);
+                        if (function.ImplementationId == "json.project" && call.Parameters.TryGetProperty("paths", out var propertyPaths))
+                        {
+                            try { _ = Agentstration.Functions.Abstractions.JsonPropertyProjection.Normalize(propertyPaths.EnumerateArray().Select(path => path.GetString()!)); }
+                            catch (Agentstration.Functions.Abstractions.TransformationFunctionException error) { throw new FlowValidationException(error.Code, error.Message); }
+                        }
                         arguments = JsonSerializer.SerializeToElement(new { value = functionMapping.Clone() });
                         functionParameters = call.Parameters.Clone();
                     }
@@ -114,7 +125,11 @@ public sealed class FlowCompositionService(FlowService flows, FlowContentOptions
                         call.FunctionSchemaSnapshots, acceptedSchemaBindings);
                     if (template.Graph!.Steps.Any(step => step.Name == functionName)) throw Error("flow_composition_step_conflict");
                     calls.Add(call with { Function = function.Reference, Parameters = call.Parameters.Clone(), FunctionSchemaSnapshots = schemaSnapshots, FunctionInputSource = inputSource });
-                    nodes.Add(FlowService.FunctionStep(functionName, function, arguments, point.DisplayName, parameters: functionParameters, schemaSnapshots: schemaSnapshots));
+                    var projectedInput = Agentstration.Functions.Contracts.JsonProjectionContracts.InputContract(previousContract, schemaSnapshots, call.Parameters);
+                    if (!acceptedSchemaBindings && call.DerivedProjectionInputHash is { } projectedParent
+                        && (projectedInput is null || Agentstration.Functions.Contracts.JsonProjectionContracts.InputIdentityHash(projectedInput) != projectedParent)) throw Error("sequence_derived_contract_stale");
+                    var producedContract = SourceSequenceService.FunctionOutputContract(function, call.Parameters, schemaSnapshots, previousContract, out _);
+                    nodes.Add(FlowService.FunctionStep(functionName, function, arguments, point.DisplayName, parameters: functionParameters, outputSchema: producedContract?.Content, schemaSnapshots: schemaSnapshots));
                     addedTransitions.Add(new($"{functionName}-next", functionName, "success", point.Name));
                     if (nodes.Count > 1)
                     {
@@ -123,8 +138,8 @@ public sealed class FlowCompositionService(FlowService flows, FlowContentOptions
                         addedTransitions[priorIndex] = addedTransitions[priorIndex] with { ToStep = functionName };
                     }
                     mapping = JsonSerializer.SerializeToElement("${steps." + functionName + ".output}");
-                    previousSchema = function.OutputSchema;
-                    previousContract = function.Transformation?.Output ?? SourceSequenceService.Inline(function.OutputSchema, $"function:{function.Reference.Name}@{function.Reference.Version}/{function.Reference.Digest}");
+                    previousSchema = producedContract?.Content ?? function.OutputSchema;
+                    previousContract = producedContract;
                     continue;
                 }
                 if (call.FunctionInputSource is not null) throw Error("flow_composition_function_ambiguous");
@@ -203,7 +218,7 @@ public sealed class FlowCompositionService(FlowService flows, FlowContentOptions
             // Dynamic native results are checked by the existing typed boundary Transform below.
             // A function such as json.explode returns acquisition records or an Artifact manifest
             // according to its actual input; an unconstrained descriptor cannot prove that shape statically.
-            var dynamicFunctionOutput = calls.LastOrDefault()?.Function is not null && IsUnconstrained(previousSchema);
+            var dynamicFunctionOutput = calls.LastOrDefault(call => !call.Disabled)?.Function is not null && IsUnconstrained(previousSchema);
             if (!dynamicFunctionOutput && !FlowCompositionSchema.IsAssignable(previousSchema, point.OutputSchema))
                 throw Incompatible(template, point, "output", previousSchema, point.OutputSchema);
             if (previousContract is not null) producedContracts[point.Name] = previousContract;

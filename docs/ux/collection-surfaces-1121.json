@@ -19236,6 +19236,11 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/SourceValueInspector.razor",
       "classification": "inventoried",
       "reason": "Native functional surface is explicitly inventoried; implementation checks and gated reusable coverage under #1374 remain distinct."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/JsonProjectionPropertyPicker.razor",
+      "classification": "non-collection-control",
+      "reason": "Declared-schema property checkboxes configure one function parameter. They are bounded native form controls, with no resource identity, lifecycle or independent collection query. Populated guided authoring remains tracked by gated scenario #1374."
     }
   ],
   "reconciliation": {

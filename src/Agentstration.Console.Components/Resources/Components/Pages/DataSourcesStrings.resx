@@ -391,4 +391,47 @@
   <data name="Preview.Format.Xml" xml:space="preserve"><value>XML</value></data>
   <data name="Preview.Format.Json" xml:space="preserve"><value>JSON</value></data>
   <data name="Preview.Format.Text" xml:space="preserve"><value>Text</value></data>
+  <data name="Sequence.CollapseAll" xml:space="preserve"><value>Collapse all</value></data>
+  <data name="Sequence.ExpandAll" xml:space="preserve"><value>Expand all</value></data>
+  <data name="Sequence.Collapse" xml:space="preserve"><value>Collapse this card</value></data>
+  <data name="Sequence.Expand" xml:space="preserve"><value>Expand this card</value></data>
+  <data name="Sequence.Enabled" xml:space="preserve"><value>Enabled</value></data>
+  <data name="Sequence.Disabled" xml:space="preserve"><value>Disabled</value></data>
+  <data name="Sequence.Contracts" xml:space="preserve"><value>Contracts</value></data>
+  <data name="Sequence.NeedsConfiguration" xml:space="preserve"><value>Configuration required</value></data>
+  <data name="Sequence.Unavailable" xml:space="preserve"><value>Unavailable</value></data>
+  <data name="Sequence.Incompatible" xml:space="preserve"><value>Incompatible contracts</value></data>
+  <data name="Sequence.DisabledCompatibility" xml:space="preserve"><value>Not evaluated while disabled</value></data>
+  <data name="Sequence.BypassHelp" xml:space="preserve"><value>Disabled step: its input passes through unchanged.</value></data>
+  <data name="Preview.CollectionRequired" xml:space="preserve"><value>Select a collection. The root ($) is valid when the input is an array of objects.</value></data>
+  <data name="Preview.SampleDetails" xml:space="preserve"><value>Sample details</value></data>
+  <data name="Preview.SampleKind" xml:space="preserve"><value>Captured input</value></data>
+  <data name="Preview.RawResponse" xml:space="preserve"><value>Raw operation response, before Data Source transformations</value></data>
+  <data name="Preview.AggregatedInput" xml:space="preserve"><value>Knowledge input after aggregation</value></data>
+  <data name="Preview.ConsumedResult" xml:space="preserve"><value>Consumed Data Source result, after its transformations</value></data>
+  <data name="Preview.SampleSource" xml:space="preserve"><value>Source</value></data>
+  <data name="Preview.CapturedAt" xml:space="preserve"><value>Captured at</value></data>
+  <data name="Preview.ExpiresAt" xml:space="preserve"><value>Expires at</value></data>
+  <data name="Preview.NamedBindings" xml:space="preserve"><value>Named Knowledge bindings</value></data>
+  <data name="Preview.TechnicalDetails" xml:space="preserve"><value>Technical details</value></data>
+  <data name="Preview.ContentSchema" xml:space="preserve"><value>Content contract</value></data>
+  <data name="Preview.Derivation" xml:space="preserve"><value>Contract derivation</value></data>
+  <data name="Projection.Properties" xml:space="preserve"><value>Properties to keep</value></data>
+  <data name="Projection.Help" xml:space="preserve"><value>Choose declared properties. Nested objects keep their structure; absent optional properties remain absent.</value></data>
+  <data name="Projection.EachItem" xml:space="preserve"><value>Applied to every item, preserving collection order.</value></data>
+  <data name="Projection.Search" xml:space="preserve"><value>Search properties</value></data>
+  <data name="Projection.All" xml:space="preserve"><value>Select all</value></data>
+  <data name="Projection.Clear" xml:space="preserve"><value>Clear selection</value></data>
+  <data name="Projection.Required" xml:space="preserve"><value>Select at least one property.</value></data>
+  <data name="Projection.Limit" xml:space="preserve"><value>Select at most 64 property paths.</value></data>
+  <data name="Projection.Undetermined" xml:space="preserve"><value>The declared content contract is unavailable, ambiguous or heterogeneous. Adopt an input contract or use explicit configuration. No contract is inferred from sample values.</value></data>
+  <data name="Projection.Type.string" xml:space="preserve"><value>String</value></data>
+  <data name="Projection.Type.number" xml:space="preserve"><value>Number</value></data>
+  <data name="Projection.Type.integer" xml:space="preserve"><value>Integer</value></data>
+  <data name="Projection.Type.boolean" xml:space="preserve"><value>Boolean</value></data>
+  <data name="Projection.Type.object" xml:space="preserve"><value>Object</value></data>
+  <data name="Projection.Type.array" xml:space="preserve"><value>Array</value></data>
+  <data name="Projection.Type.null" xml:space="preserve"><value>Null</value></data>
+  <data name="Projection.Type.unknown" xml:space="preserve"><value>Undetermined</value></data>
+  <data name="Sequence.ContractsRefreshing" xml:space="preserve"><value>Updating contracts…</value></data>
 </root>

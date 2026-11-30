@@ -112,3 +112,13 @@ not reacquire content. Failed transformations retain the raw sample. During the
 Console session, returning to the saved source restores its sample reference and
 rechecks authorization. Samples still expire after 15 minutes and are lost when
 the server restarts; **Replace sample** deliberately fetches a fresh response.
+
+After `json.explode`, add `json.project` and choose **Properties to keep**, for example
+`title`, `description`, `publishedAt` and `link`. This preserves every article and
+its order while projecting each record's contract. Use the activation switch to
+exclude a draft step without losing its configuration, and recalculate on the same
+sample. Collapsing a card does not change the selected preview.
+
+The unreleased `json.project` 1.0.0 descriptor changed for this assistant. Use fresh,
+disposable Development state (or perform the intended local reseed) before applying
+the profiles; keep prior data intact. Published versions are not silently rewritten.

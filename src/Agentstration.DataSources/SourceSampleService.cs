@@ -131,7 +131,7 @@ public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperati
             acquisition.Name, acquisition.Uid, acquisition.Namespace, content.Sha256!, acquisition.Target?.Name);
         var sample = new SourceSample(Guid.NewGuid().ToString("N"), context.PrincipalId, context.TenantId, context.WorkspaceId,
             execution.ConsumerScope, acquisition.Dataset.Definition.Acquisition, SourceSampleState.Ready, clock.GetUtcNow(), clock.GetUtcNow() + Lifetime,
-            manifest, ManifestContract("data-source-consumed/" + acquisition.Name))
+            manifest, ManifestContract("data-source-consumed/" + acquisition.Name, acquisition.RecordContract))
         { Restriction = context.Restriction, IsRawOperationResponse = false, ConsumedInput = consumed, Provenance = acquisition.RequestHash };
         store.Put(sample);
         return sample;
@@ -166,7 +166,7 @@ public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperati
         {
             Id = Guid.NewGuid().ToString("N"),
             IsRawOperationResponse = false,
-            Contract = ManifestContract("data-source-prepared/" + source.Value.Name),
+            Contract = ManifestContract("data-source-prepared/" + source.Value.Name, records.RecordContract),
             ContentContract = null,
             PreparedInput = new(request.Source, source.Value.Uid, source.Value.Generation, raw.Id, replay.Fingerprint),
             Provenance = replay.Fingerprint,
@@ -185,7 +185,7 @@ public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperati
     }
 
     public async Task<SourceSample> CapturePreparedAsync(IReadOnlyDictionary<string, string> inputSamples, JsonElement value,
-        string draftFingerprint, JsonElement evidence, CancellationToken ct)
+        string draftFingerprint, JsonElement evidence, CancellationToken ct, Agentstration.Schemas.Contracts.SchemaBindingSnapshot? contentContract = null)
     {
         if (inputSamples.Count is < 1 or > 32 || JsonSerializer.SerializeToUtf8Bytes(value).Length > MaximumSampleBytes) throw Error("source_sample_too_large");
         var parents = new List<SourceSample>();
@@ -201,7 +201,7 @@ public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperati
             ContentContract = null,
             InputSamples = inputSamples.ToDictionary(),
             ContextEvidence = evidence.Clone(),
-            Contract = ManifestContract("knowledge.postAggregate"),
+            Contract = ManifestContract("knowledge.postAggregate") with { ArtifactContent = contentContract },
             Provenance = draftFingerprint,
             CreatedAt = clock.GetUtcNow(),
             ExpiresAt = parents.Min(p => p.ExpiresAt)
@@ -210,10 +210,16 @@ public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperati
         return sample;
     }
 
-    public static Agentstration.Schemas.Contracts.SchemaBindingSnapshot ManifestContract(string origin)
+    public static Agentstration.Schemas.Contracts.SchemaBindingSnapshot ManifestContract(string origin, ResolvedDataContract? record = null)
     {
         var schema = JsonSerializer.SerializeToElement(new { type = "object", properties = new { artifacts = new { type = "array" } }, required = new[] { "artifacts" } });
-        return new(origin, SchemaFormatIds.JsonSchema, null, schema, JsonSchemaSelection.DefinitionHash(SchemaFormatIds.JsonSchema, null, schema));
+        var manifest = new Agentstration.Schemas.Contracts.SchemaBindingSnapshot(origin, SchemaFormatIds.JsonSchema, null, schema, JsonSchemaSelection.DefinitionHash(SchemaFormatIds.JsonSchema, null, schema));
+        if (record?.Schema is not { } item) return manifest;
+        var collection = JsonRecordProjection.Collection(record).Schema!.Value;
+        var content = new Agentstration.Schemas.Contracts.SchemaBindingSnapshot(origin + "/contents", SchemaFormatIds.JsonSchema, null, collection,
+            JsonSchemaSelection.DefinitionHash(SchemaFormatIds.JsonSchema, null, collection))
+        { Derivation = new("json.records/collection", record.Digest, record.Origin, [], record.SchemaEvidence, record.Derivation) };
+        return manifest with { ArtifactContent = content };
     }
 
     private async Task<DataSourceAcquisitionResource> ConsumedAcquisitionAsync(ResourceReference reference, ResourceNamespace ns, string id, CancellationToken ct)

@@ -36,6 +36,7 @@ public sealed class KnowledgePreviewService(ISourceAuthoringSamples samples, ISo
         var issues = new List<KnowledgePreviewInputIssue>();
         var prepared = new List<JsonElement>();
         var evidence = new List<object>();
+        var contentContracts = new List<Agentstration.Schemas.Contracts.SchemaBindingSnapshot?>();
         var used = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var binding in definition.DataSources)
         {
@@ -53,7 +54,8 @@ public sealed class KnowledgePreviewService(ISourceAuthoringSamples samples, ISo
                 || (source.Namespace ?? ResourceNamespace.Default) != (binding.DataSource.Namespace ?? request.Namespace)
                 || sample.ConsumedInput?.AcquisitionTargetName != binding.AcquisitionTarget?.Name) throw Error("knowledge_preview_input_mismatch");
             if (binding.TransformationFlow is not null) throw Error("knowledge_preview_composition_unsupported");
-            var replay = await sequences.ReplayAsync(new(consumer, request.Namespace, binding.Transformations, sample.Contract), value, sample.Id, ct);
+            var sequenceRequest = new SourceSequenceRequest(consumer, request.Namespace, binding.Transformations, sample.Contract);
+            var replay = await sequences.ReplayAsync(sequenceRequest, value, sample.Id, ct);
             if (replay.ErrorCode is { } failure)
             {
                 issues.Add(new(binding.Name, failure, binding.Required));
@@ -64,13 +66,18 @@ public sealed class KnowledgePreviewService(ISourceAuthoringSamples samples, ISo
                 throw Error("knowledge_preview_manifest_invalid");
             prepared.AddRange(artifacts.EnumerateArray().Select(a => a.Clone()));
             if (prepared.Count > 100) throw Error("knowledge_preview_manifest_limit");
+            var analyzed = await sequences.AnalyzeAsync(sequenceRequest, ct);
+            var outputContract = analyzed.Steps.LastOrDefault()?.Output ?? (binding.Transformations.Count == 0 ? sample.Contract : null);
+            contentContracts.Add(outputContract?.ArtifactContent);
             used.Add(binding.Name, id);
-            evidence.Add(new { binding.Name, binding.Required, SampleId = id, Input = sample.ConsumedInput, PreparedInput = sample.PreparedInput, sample.Contract, replay.Fingerprint });
+            evidence.Add(new { binding.Name, binding.Required, SampleId = id, Input = sample.ConsumedInput, PreparedInput = sample.PreparedInput, sample.Contract, OutputContract = outputContract, replay.Fingerprint });
         }
         if (issues.Any(i => i.Required) || prepared.Count == 0) throw Error("knowledge_preview_required_input_unavailable");
         var fingerprint = FunctionDigests.Compute(new { request, projection, root });
+        var sharedContent = contentContracts.FirstOrDefault() is { } firstContent
+            && contentContracts.All(contract => contract is not null && JsonProjectionContracts.InputIdentityHash(contract) == JsonProjectionContracts.InputIdentityHash(firstContent)) ? firstContent : null;
         var composite = await samples.CapturePreparedAsync(used, JsonSerializer.SerializeToElement(new { artifacts = prepared }),
-            fingerprint, JsonSerializer.SerializeToElement(new { inputs = evidence, issues, projection }), ct);
+            fingerprint, JsonSerializer.SerializeToElement(new { inputs = evidence, issues, projection }), ct, sharedContent);
         return new(composite, issues);
     }
     private static KnowledgeSourceValidationException Error(string code) => new(code, "The selected composition or its exact prepared inputs cannot be previewed.");
