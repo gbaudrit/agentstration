@@ -171,7 +171,7 @@
   <data name="ContentRetired" xml:space="preserve"><value>Contenu retiré · provenance conservée</value></data>
   <data name="ContentRetirementPending" xml:space="preserve"><value>Retrait du contenu en attente</value></data>
   <data name="SequenceCreate" xml:space="preserve"><value>Créer un flow de transformation</value></data>
-  <data name="SequenceCreateHelp" xml:space="preserve"><value>Les contrats d’entrée et de sortie sont préremplis pour ce point. Le Designer s’ouvre dans un autre onglet ; vos modifications de la source restent ici.</value></data>
+  <data name="SequenceCreateHelp" xml:space="preserve"><value>Le brouillon reprend les contrats d’entrée et de sortie déclarés lorsqu’ils sont disponibles. Sans contrat déclaré, la frontière reste sans contrainte. Le Designer s’ouvre dans un autre onglet ; vos modifications de la source restent ici.</value></data>
   <data name="SequenceNoPublishedFlows" xml:space="preserve"><value>Aucun Flow de transformation publié n’est disponible dans ce contexte. Créez-en un, définissez sa transformation et publiez-le, puis actualisez la liste.</value></data>
   <data name="SequenceRefresh" xml:space="preserve"><value>Actualiser les Flows</value></data>
   <data name="SequenceCancel" xml:space="preserve"><value>Annuler</value></data>

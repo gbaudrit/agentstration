@@ -122,3 +122,12 @@ sample. Collapsing a card does not change the selected preview.
 The unreleased `json.project` 1.0.0 descriptor changed for this assistant. Use fresh,
 disposable Development state (or perform the intended local reseed) before applying
 the profiles; keep prior data intact. Published versions are not silently rewritten.
+
+To retain one Artifact per news item directly in this Data Source, append
+`artifact.explode` after `json.project`, select the declared root collection (`$`,
+empty JSON Pointer) and keep `arrayItems`. The preview returns one inline Artifact
+per projected item without publishing. A production acquisition prepares and seals
+the existing Storage record set, then registers each item independently. Knowledge
+consumes these item Artifacts directly; do not add a second explosion there.
+Reseed disposable Development state explicitly for the unreleased updated
+`artifact.explode@1.0.0` descriptor as well. Existing user publications are immutable.

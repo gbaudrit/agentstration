@@ -60,8 +60,9 @@ public sealed partial class DataSourceDatasetAcquisitionService
                 var run = await flows.GetAsync(acquisition.WorkspaceId, runId, acquisition.TenantId, acquisition.CreatedBy, token);
                 if (run?.ProcessingOutput is not { } output)
                     throw Invalid("data_source_output_missing", "The accepted transformations have not completed.");
-                var projection = JsonRecordProjection.Parse(output);
-                var value = projection?.Value ?? output;
+                var expanded = ExpandedOutput(output);
+                var projection = expanded?.Records ?? JsonRecordProjection.Parse(output);
+                var value = expanded is null ? projection?.Value ?? output : output;
                 if (dataset.OutputSchemaSnapshot is not null)
                     DataContracts.Validate(DataSourceDatasetCompositionService.Contract(dataset, acquisition.Name), value, "acquisition-output", runId);
                 else DataSourceDatasetCompositionService.ValidateOutput(dataset.OutputSchema, value, compositions.MaximumValueBytes);
@@ -85,7 +86,7 @@ public sealed partial class DataSourceDatasetAcquisitionService
                 if (acquisition.WriteNotAfter <= clock.GetUtcNow())
                     throw Invalid("data_source_write_outcome_unknown", "The publication deadline expired without confirmation.");
                 var publication = await recordPublications.PrepareRecordsAsync(target, id, records, token, acquisition.WriteNotAfter);
-                acquisition = acquisition with { Generation = checked(acquisition.Generation + 1), Publication = publication, RecordContract = projection.RecordContract };
+                acquisition = acquisition with { Generation = checked(acquisition.Generation + 1), Publication = publication, RecordContract = projection.RecordContract, ExpandedArtifacts = expanded?.Artifacts };
                 break;
             case "seal":
                 if (acquisition.Publication is null) throw Invalid("data_source_publication_not_prepared", "Publication must be prepared first.");
@@ -98,24 +99,8 @@ public sealed partial class DataSourceDatasetAcquisitionService
                     throw Invalid("data_source_publication_not_sealed", "Artifact registration requires confirmed sealing.");
                 if (acquisition.Manifest is not null) return;
                 var content = new StorageObject(sealedPublication.Key, sealedPublication.Version, sealedPublication.Length, sealedPublication.Sha256, string.Empty);
-                var materialization = new ArtifactStorageMaterialization(new(acquisition.WorkspaceId), sealedPublication.Target,
-                    content.Key, content.Version, content.Length, content.Sha256!, sealedPublication)
-                { RecordContract = acquisition.RecordContract };
-                var artifact = await execution.InWorkspaceAsync(() => artifacts.RegisterStoredAsync(new(
-                    "dataset:" + acquisition.Uid.ToString("N"), runId,
-                    new(acquisition.DataSourceScopeRef, acquisition.DataSourceNamespace, DataSourceResourceKinds.DataSource, acquisition.DataSourceName),
-                    id, "application/json", materialization, ProducerFlowStepId: "publication-register", ProducerUid: acquisition.DataSourceUid,
-                    ProducerGeneration: acquisition.DataSourceGeneration, DataContract: JsonRecordProjection.Collection(acquisition.RecordContract)), token));
-                acquisition = acquisition with
-                {
-                    Generation = checked(acquisition.Generation + 1),
-                    Content = content,
-                    Manifest = new()
-                    {
-                        Artifacts = [new() { ArtifactId = artifact.ArtifactId.ToString(), Kind = DataSourceArtifactKind.Durable,
-                        Disposition = DataSourceArtifactDisposition.Publishable, Name = id, MediaType = artifact.Receipt.MediaType, Digest = artifact.Receipt.Sha256 }]
-                    }
-                };
+                var manifest = await RegisterPublicationArtifactsAsync(acquisition, sealedPublication, acquisition.RecordContract, "publication-register", token);
+                acquisition = acquisition with { Generation = checked(acquisition.Generation + 1), Content = content, Manifest = manifest };
                 break;
             default: throw Invalid("data_source_publication_phase_invalid", "Unknown publication phase.");
         }

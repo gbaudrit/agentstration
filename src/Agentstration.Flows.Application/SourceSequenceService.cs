@@ -78,6 +78,7 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
                 if (call.Function is { } reference)
                 {
                     var function = await flows.ResolveFunctionAsync(reference, request.Consumer, ct);
+                    if (function.ImplementationId == "artifact.explode" && previous is not null) collections = ArtifactCollections(previous);
                     var expected = function.InputSchema.TryGetProperty("properties", out var functionProperties) && functionProperties.TryGetProperty("value", out var valueContract) ? valueContract : function.InputSchema;
                     if (calls.All(c => c.Disabled) && call.FunctionInputSource != FlowCompositionFunctionInputSource.PreviousResult && request.AcquisitionContent && FlowCompositionInputs.ExpectsText(function.InputSchema)
                         && previous is { Format: SchemaFormatIds.JsonSchema } && FlowCompositionInputs.IsTextResponse(previous.Content))
@@ -88,7 +89,7 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
                     compatibility = function.Transformation is { } mapping && input is { Format: BuiltinXmlSchemaFormatHandler.Format }
                         ? input.DefinitionHash == mapping.Input.DefinitionHash ? SequenceCompatibility.Verified : SequenceCompatibility.Undetermined
                         : Compatibility(input?.Content, expected);
-                    if (function.ImplementationId == "json.explode" && call.Parameters.TryGetProperty("path", out var selected)
+                    if (function.ImplementationId is ("json.explode" or "artifact.explode") && call.Parameters.TryGetProperty("path", out var selected)
                         && selected.ValueKind == JsonValueKind.String && collections.Collections.SingleOrDefault(item => item.DataPath == selected.GetString()) is { } collection)
                     {
                         var parameters = call.Parameters.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone());
@@ -179,8 +180,8 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
             try
             {
                 var function = await functions.ResolveAsync(call.Function, request.Consumer, ct);
-                // Only compiled pure JSON/XML engines. Artifact functions have separate publication/governance effects.
-                if (function.ImplementationVersion != "1.0.0" || function.ImplementationId is not ("json.select" or "json.project" or "collection.filter" or "collection.distinct" or "json.explode" or "xml.to_json"))
+                // These engines return bounded values only. Artifact expansion retains its governed content reads; publication remains outside preview.
+                if (function.ImplementationVersion != "1.0.0" || function.ImplementationId is not ("json.select" or "json.project" or "collection.filter" or "collection.distinct" or "json.explode" or "xml.to_json" or "artifact.explode"))
                     return new(fingerprint, values, "preview_function_unsupported", index + 1);
                 var value = values[^1];
                 if (call.FunctionInputSource == FlowCompositionFunctionInputSource.AcquisitionContent) value = value.GetProperty("content");
@@ -210,6 +211,27 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
             catch (TransformationFunctionException error) { diagnostic = error.Code; return null; }
             catch (DataContractException error) { diagnostic = error.Code; return null; }
         }
+        if (function.ImplementationId == "artifact.explode")
+        {
+            var manifest = Inline(ArtifactTransformContracts.Manifest, "artifact.explode/manifest");
+            if (snapshots?.TryGetValue("itemSchema", out var artifactItem) == true)
+            {
+                SchemaContractEvidence? sourceEvidence = artifactItem.Source is { ScopeRef: { } artifactScope, Namespace: { } artifactNamespace } artifactSource
+                    && artifactItem.SchemaUid is { } artifactUid && artifactItem.SchemaGeneration is { } artifactGeneration
+                    ? new(artifactSource.Name, artifactSource.Version, artifactScope, artifactNamespace, artifactUid, artifactGeneration,
+                        artifactItem.ParentDefinitionHash ?? artifactItem.DefinitionHash, artifactSource.SchemaPath, artifactItem.DefinitionHash) : null;
+                var evidence = new SchemaDerivationEvidence("artifact.explode", artifactItem.DefinitionHash, artifactItem.Path,
+                    [parameters.GetProperty("path").GetString()!], sourceEvidence, previous?.Derivation);
+                return manifest with { ArtifactContent = artifactItem with { Derivation = evidence } };
+            }
+            if (previous is not null && JsonProjectionContracts.IsRecords(previous.Content)
+                && parameters.TryGetProperty("path", out var artifactPath) && artifactPath.GetString() == "")
+            {
+                var schema = previous.Content.GetProperty("properties").GetProperty("value").GetProperty("items");
+                return manifest with { ArtifactContent = Inline(schema, "artifact.explode/record") with { Derivation = previous.Derivation } };
+            }
+            return manifest;
+        }
         if (function.ImplementationId == "json.explode" && snapshots?.TryGetValue("itemSchema", out var item) == true)
         {
             SchemaContractEvidence? evidence = item.Source is { ScopeRef: { } scope, Namespace: { } ns } source && item.SchemaUid is { } uid && item.SchemaGeneration is { } generation
@@ -227,6 +249,21 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
             return Inline(JsonProjectionContracts.Records(item.Content), "json.explode/record-projection") with { Derivation = derivation };
         }
         return function.Transformation?.Output ?? Inline(function.OutputSchema, $"function:{function.Reference.Name}@{function.Reference.Version}/{function.Reference.Digest}");
+    }
+
+    private static JsonCollectionCandidates ArtifactCollections(SchemaBindingSnapshot previous)
+    {
+        if (previous.ArtifactContent is { } content) return JsonCollectionContracts.Discover(content);
+        var candidates = JsonCollectionContracts.Discover(previous);
+        var prefix = JsonProjectionContracts.IsRecords(previous.Content) ? "/value"
+            : previous.Content.ValueKind == JsonValueKind.Object && previous.Content.TryGetProperty("properties", out var properties)
+                && properties.TryGetProperty("content", out _) ? "/content" : null;
+        if (prefix is null) return new([], "schema_projection_undetermined");
+        return candidates with
+        {
+            Collections = candidates.Collections.Where(item => item.DataPath == prefix || item.DataPath.StartsWith(prefix + "/", StringComparison.Ordinal))
+            .Select(item => item with { DataPath = item.DataPath[prefix.Length..] }).ToArray()
+        };
     }
 
     public static SchemaBindingSnapshot OutputContract(FlowVersion version, JsonElement schema)

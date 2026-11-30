@@ -171,7 +171,7 @@
   <data name="ContentRetired" xml:space="preserve"><value>Content retired · provenance retained</value></data>
   <data name="ContentRetirementPending" xml:space="preserve"><value>Content retirement pending</value></data>
   <data name="SequenceCreate" xml:space="preserve"><value>Create a transformation Flow</value></data>
-  <data name="SequenceCreateHelp" xml:space="preserve"><value>The input and output contracts are prefilled for this point. The Designer opens in another tab; your source edits stay here.</value></data>
+  <data name="SequenceCreateHelp" xml:space="preserve"><value>The draft uses the declared input and output contracts when available. A missing contract leaves that boundary unconstrained. The Designer opens in another tab; your source edits stay here.</value></data>
   <data name="SequenceNoPublishedFlows" xml:space="preserve"><value>No published transformation Flow is available in this context. Create one, define its transformation and publish it, then refresh the list.</value></data>
   <data name="SequenceRefresh" xml:space="preserve"><value>Refresh Flows</value></data>
   <data name="SequenceCancel" xml:space="preserve"><value>Cancel</value></data>

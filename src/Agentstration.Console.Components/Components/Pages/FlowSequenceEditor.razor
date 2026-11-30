@@ -94,7 +94,7 @@
                 { <p class="muted" data-testid="function-sequence-text-input-help">@T(Value.Take(position).All(c => c.Disabled) && call.FunctionInputSource != FlowCompositionFunctionInputSource.PreviousResult
                         && AcquisitionOutputSchema is { } response && FlowCompositionInputs.IsTextResponse(response)
                             ? "SequenceAcquisitionContentHelp" : "SequenceTextInputHelp")</p> }
-                @if (function?.Function.ImplementationId == "json.explode" && contracts is not null)
+                @if (function?.Function.ImplementationId is ("json.explode" or "artifact.explode") && contracts is not null)
                 { <div class="source-collection-picker">
                     @if (contracts.Collections.Count > 0)
                     {
@@ -117,9 +117,9 @@
                     { <JsonProjectionPropertyPicker Options="contracts.ProjectionProperties" Paths="@ProjectionPaths(call)" PathsChanged="paths => SetProjectionPathsAsync(position, paths, contracts)" Collection="contracts.ProjectionCollection" ReadOnly="@(ReadOnly || call.Disabled)" /> }
                     else { <p role="status">@T("Projection.Undetermined")</p> }
                 }
-                @if (function?.Function.ImplementationId is "json.explode" or "json.project")
+                @if (function?.Function.ImplementationId is "json.explode" or "artifact.explode" or "json.project")
                 { <button type="button" class="text-button" @onclick="() => ToggleAdvanced(position)">@T("Preview.Advanced")</button> }
-                @if ((function?.Function.ImplementationId is not ("json.explode" or "json.project")) || advanced.Contains(position) || ProjectMapping(call) || function?.Function.ImplementationId == "json.explode" && contracts?.Collections.Count is not > 0)
+                @if ((function?.Function.ImplementationId is not ("json.explode" or "artifact.explode" or "json.project")) || advanced.Contains(position) || ProjectMapping(call) || function?.Function.ImplementationId is ("json.explode" or "artifact.explode") && contracts?.Collections.Count is not > 0)
                 {
                 <JsonSchemaInputEditor Schema="@(function is null ? null : FunctionParameters(function.Function.InputSchema))" Value="OrdinaryParameters(call, function)" ValueChanged="value => SetFunctionParametersAsync(position, value, function)" Disabled="@(ReadOnly || call.Disabled)" />
                 @if (function is not null)
@@ -181,7 +181,7 @@
     <FormActions>
         <button type="button" class="button-secondary" disabled="@(!CanAddFunction)" @onclick="AddFunctionAsync" data-testid="function-sequence-add">@T("SequenceAddFunction")</button>
         <button type="button" class="button-secondary" disabled="@(!CanAddFlow)" @onclick="AddAsync" data-testid="flow-sequence-add">@T("SequenceAdd")</button>
-        <button type="button" class="button-secondary" disabled="@(ReadOnly || loading || loadFailed || CreationInput is null || CreationOutput is null)" @onclick="OpenCreator" data-testid="flow-sequence-create">@T("SequenceCreate")</button>
+        <button type="button" class="button-secondary" disabled="@(ReadOnly || loading || loadFailed || ContractsUpdating)" @onclick="OpenCreator" data-testid="flow-sequence-create">@T("SequenceCreate")</button>
         <button type="button" class="text-button" disabled="@loading" @onclick="LoadAsync" data-testid="flow-sequence-refresh">@T("SequenceRefresh")</button>
     </FormActions>
     @if (showCreator && creation is { } contract)
@@ -460,11 +460,12 @@
     private long loadRevision;
     private bool CanAddFlow => !ReadOnly && !loading && options.Count > 0 && Value.Count < 32;
     private bool CanAddFunction => !ReadOnly && !loading && functionOptions.Count > 0 && Value.Count < 32;
-    private JsonElement? CreationInput => analysis?.Steps.LastOrDefault()?.Output?.Content ?? (Value.LastOrDefault(call => !call.Disabled) is { } active
+    private static readonly JsonElement UnconstrainedSchema = JsonSerializer.SerializeToElement(new { });
+    private JsonElement CreationInput => (analysis?.Steps.LastOrDefault()?.Output is { Format: SchemaFormatIds.JsonSchema } output ? output.Content : (JsonElement?)null) ?? (Value.LastOrDefault(call => !call.Disabled) is { } active
         ? active.Function is { } function ? functionOptions.FirstOrDefault(option => FunctionKey(option.Function.Reference) == FunctionKey(function))?.Function.OutputSchema
             : options.FirstOrDefault(option => Key(option.Reference) == Key(FlowReference(active)))?.OutputSchema
-        : InputSchema ?? templateInput);
-    private JsonElement? CreationOutput => OutputSchema ?? templateOutput;
+        : InputSchema ?? templateInput ?? (InputContract is { Format: SchemaFormatIds.JsonSchema } contract ? contract.Content : AcquisitionOutputSchema)) ?? UnconstrainedSchema;
+    private JsonElement CreationOutput => OutputSchema ?? templateOutput ?? UnconstrainedSchema;
     protected override Task OnInitializedAsync() => LoadAsync();
     private async Task LoadAsync()
     {
@@ -501,8 +502,8 @@
     }
     private void OpenCreator()
     {
-        if (ReadOnly || loading || loadFailed || CreationInput is not { } input || CreationOutput is not { } output) return;
-        creation = new(input.Clone(), output.Clone()); creationRevision++; showCreator = true;
+        if (ReadOnly || loading || loadFailed || ContractsUpdating) return;
+        creation = new(CreationInput.Clone(), CreationOutput.Clone()); creationRevision++; showCreator = true;
     }
     private static FlowCallReference FlowReference(FlowCompositionCall call) => call.Flow ?? new(string.Empty);
     private static string Key(FlowCallReference reference) => $"{reference.ScopeRef}|{reference.Namespace}|{reference.ResourceId}|{reference.Version}";

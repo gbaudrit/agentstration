@@ -446,3 +446,17 @@ Development state before using the new catalogue; retain or back up existing dat
 A fresh `Data:Directory` exercises the normal Development Bootstrap without modifying
 the prior directory. The change does not automatically reset an instance or rewrite
 immutable versions and accepted executions. See [ADR-0281](../decisions/0281-guided-projections-and-disabled-composition-calls.md).
+
+A Data Source can append `artifact.explode` after collection extraction and property
+projection to produce one Artifact per item. Its declared collection root appears
+as `$`; the saved JSON Pointer is empty. The production pipeline retains the same
+bounded record publication and registers each exact member separately. Plain
+`json.explode` continues to produce one Artifact containing multiple records.
+Both retained Knowledge inputs and their consumed previews preserve this distinction.
+The preview never prepares Storage, registers production Artifacts or activates a
+Snapshot. See ADR-0282 for publication membership and recovery evidence.
+
+Creating a transformation Flow also works at a point without declared input or
+output constraints. The draft inherits available declarations; an absent contract
+initializes an unconstrained boundary. Publishing and explicitly adding the Flow
+remain separate actions, and source drafts stay in the original tab.

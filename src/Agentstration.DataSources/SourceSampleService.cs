@@ -117,21 +117,13 @@ public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperati
             if (bytes.Length == 0 || buffer.Length + bytes.Length > content.Length) throw Error("source_sample_content_incomplete");
             await buffer.WriteAsync(bytes, ct);
         }
-        var manifest = JsonSerializer.SerializeToElement(new
-        {
-            artifacts = new[] { new
-        {
-            artifactId = acquisition.Manifest?.Artifacts.SingleOrDefault()?.ArtifactId ?? acquisition.Name,
-            kind = "inline", disposition = "publishable", mediaType = "application/json", digest = content.Sha256,
-            dataContract = acquisition.RecordContract is { } record ? JsonRecordProjection.Collection(record) : null,
-            recordContract = acquisition.RecordContract, contentBase64 = Convert.ToBase64String(buffer.ToArray())
-        }}
-        }, JsonSerializerOptions.Web);
+        using var consumedRecords = JsonDocument.Parse(buffer.ToArray());
+        var manifest = JsonSerializer.SerializeToElement(new { artifacts = DataSourceDatasetContent.Artifacts(acquisition, consumedRecords.RootElement) }, JsonSerializerOptions.Web);
         var consumed = new ConsumedSampleReference(request.Source, acquisition.DataSourceUid, acquisition.DataSourceGeneration,
             acquisition.Name, acquisition.Uid, acquisition.Namespace, content.Sha256!, acquisition.Target?.Name);
         var sample = new SourceSample(Guid.NewGuid().ToString("N"), context.PrincipalId, context.TenantId, context.WorkspaceId,
             execution.ConsumerScope, acquisition.Dataset.Definition.Acquisition, SourceSampleState.Ready, clock.GetUtcNow(), clock.GetUtcNow() + Lifetime,
-            manifest, ManifestContract("data-source-consumed/" + acquisition.Name, acquisition.RecordContract))
+            manifest, ManifestContract("data-source-consumed/" + acquisition.Name, acquisition.RecordContract, acquisition.ExpandedArtifacts is not null))
         { Restriction = context.Restriction, IsRawOperationResponse = false, ConsumedInput = consumed, Provenance = acquisition.RequestHash };
         store.Put(sample);
         return sample;
@@ -155,9 +147,10 @@ public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperati
         var replay = await sequences.ReplayAsync(new(raw.Consumer, source.Value.Namespace, calls, raw.Contract, true, raw.ContentContract), value, raw.Id, ct);
         if (replay.ErrorCode is { } code) throw Error(code);
         var result = replay.Values[^1];
-        var projection = JsonRecordProjection.Parse(result);
+        var expanded = DataSourceDatasetAcquisitionService.ExpandedOutput(result);
+        var projection = expanded?.Records ?? JsonRecordProjection.Parse(result);
         if (definition.OutputSchemaSnapshot is not null)
-            DataContracts.Validate(DataSourceDatasetCompositionService.Contract(resolved, "data-source-prepared-sample"), projection?.Value ?? result, "sample-dataset-output");
+            DataContracts.Validate(DataSourceDatasetCompositionService.Contract(resolved, "data-source-prepared-sample"), (expanded is null ? projection?.Value : null) ?? result, "sample-dataset-output");
         else DataSourceDatasetCompositionService.ValidateOutput(resolved.OutputSchema, result, MaximumSampleBytes);
         var records = projection ?? JsonRecordProjection.Normalize(result, DataSourceDatasetCompositionService.Contract(resolved, "data-source-prepared-sample"));
         var bytes = JsonSerializer.SerializeToUtf8Bytes(records.Value);
@@ -166,11 +159,11 @@ public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperati
         {
             Id = Guid.NewGuid().ToString("N"),
             IsRawOperationResponse = false,
-            Contract = ManifestContract("data-source-prepared/" + source.Value.Name, records.RecordContract),
+            Contract = ManifestContract("data-source-prepared/" + source.Value.Name, records.RecordContract, expanded is not null),
             ContentContract = null,
             PreparedInput = new(request.Source, source.Value.Uid, source.Value.Generation, raw.Id, replay.Fingerprint),
             Provenance = replay.Fingerprint,
-            Value = JsonSerializer.SerializeToElement(new
+            Value = expanded is not null ? result.Clone() : JsonSerializer.SerializeToElement(new
             {
                 artifacts = new[] { new
             {
@@ -210,15 +203,15 @@ public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperati
         return sample;
     }
 
-    public static Agentstration.Schemas.Contracts.SchemaBindingSnapshot ManifestContract(string origin, ResolvedDataContract? record = null)
+    public static Agentstration.Schemas.Contracts.SchemaBindingSnapshot ManifestContract(string origin, ResolvedDataContract? record = null, bool individualArtifacts = false)
     {
         var schema = JsonSerializer.SerializeToElement(new { type = "object", properties = new { artifacts = new { type = "array" } }, required = new[] { "artifacts" } });
         var manifest = new Agentstration.Schemas.Contracts.SchemaBindingSnapshot(origin, SchemaFormatIds.JsonSchema, null, schema, JsonSchemaSelection.DefinitionHash(SchemaFormatIds.JsonSchema, null, schema));
         if (record?.Schema is not { } item) return manifest;
-        var collection = JsonRecordProjection.Collection(record).Schema!.Value;
+        var collection = individualArtifacts ? item : JsonRecordProjection.Collection(record).Schema!.Value;
         var content = new Agentstration.Schemas.Contracts.SchemaBindingSnapshot(origin + "/contents", SchemaFormatIds.JsonSchema, null, collection,
             JsonSchemaSelection.DefinitionHash(SchemaFormatIds.JsonSchema, null, collection))
-        { Derivation = new("json.records/collection", record.Digest, record.Origin, [], record.SchemaEvidence, record.Derivation) };
+        { Derivation = new(individualArtifacts ? "artifact.explode/item" : "json.records/collection", record.Digest, record.Origin, [], record.SchemaEvidence, record.Derivation) };
         return manifest with { ArtifactContent = content };
     }
 

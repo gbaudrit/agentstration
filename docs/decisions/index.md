@@ -367,3 +367,4 @@ Use **Proposed** when implementation or repository evidence does not establish a
 280. [ADR-0280 — Source authoring keeps contracts and raw samples separate](0280-source-authoring-keeps-contracts-and-raw-samples-separate.md)
 
 281. [ADR-0281 — Guided projections and disabled composition calls](0281-guided-projections-and-disabled-composition-calls.md)
+282. [ADR-0282 — Data Source Artifact expansion preserves publication membership](0282-data-source-artifact-expansion-preserves-publication-membership.md)

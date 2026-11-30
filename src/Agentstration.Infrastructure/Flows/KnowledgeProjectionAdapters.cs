@@ -338,10 +338,7 @@ public sealed class KnowledgeProjectionInputResolver(
         if (acquisition.DirectResult is { } direct)
         {
             var value = await datasets.ReadDirectAsync(acquisition, requestId, cancellationToken);
-            return [new() { ArtifactId = "direct-" + acquisition.Uid.ToString("N"), Kind = KnowledgeArtifactKind.Inline,
-                Disposition = KnowledgeArtifactDisposition.Publishable, MediaType = "application/json", Digest = direct.Sha256,
-                DataContract = DatasetContract(acquisition), RecordContract = acquisition.RecordContract,
-                ContentBase64 = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(value)) }];
+            return ConsumedArtifacts(acquisition, value);
         }
         await datasets.AcquireProjectionLeaseAsync(acquisition, requestId, cancellationToken);
         var item = acquisition.Content ?? throw Error("knowledge_projection_acquisition_empty", "The acquisition has no content.");
@@ -367,14 +364,24 @@ public sealed class KnowledgeProjectionInputResolver(
             if (bytes.Length == 0) throw Error("knowledge_projection_input_incomplete", "The acquired content is incomplete.");
             await buffer.WriteAsync(bytes, cancellationToken);
         }
-        return [new() { ArtifactId = acquisition.Manifest?.Artifacts.SingleOrDefault()?.ArtifactId ?? acquisition.Name, Kind = KnowledgeArtifactKind.Inline,
-            Disposition = KnowledgeArtifactDisposition.Publishable, MediaType = "application/json",
-            DataContract = DatasetContract(acquisition), RecordContract = acquisition.RecordContract,
-            Digest = item.Sha256, ContentBase64 = Convert.ToBase64String(buffer.ToArray()) }];
+        using var content = JsonDocument.Parse(buffer.ToArray());
+        return ConsumedArtifacts(acquisition, content.RootElement);
     }
 
-    private static Agentstration.Schemas.ResolvedDataContract? DatasetContract(DataSourceAcquisitionResource acquisition) =>
-        acquisition.RecordContract is { } recordContract ? Agentstration.Schemas.JsonRecordProjection.Collection(recordContract) : null;
+    private static KnowledgeProjectionArtifact[] ConsumedArtifacts(DataSourceAcquisitionResource acquisition, JsonElement records) =>
+        DataSourceDatasetContent.Artifacts(acquisition, records).Select(artifact => new KnowledgeProjectionArtifact
+        {
+            ArtifactId = artifact.ArtifactId,
+            Kind = KnowledgeArtifactKind.Inline,
+            Disposition = KnowledgeArtifactDisposition.Publishable,
+            Name = artifact.Name,
+            MediaType = artifact.MediaType,
+            Digest = artifact.Digest,
+            ContentBase64 = artifact.ContentBase64,
+            DataContract = artifact.DataContract,
+            RecordContract = artifact.RecordContract,
+            Provenance = artifact.Provenance ?? new Dictionary<string, string>()
+        }).ToArray();
 
     private bool IsStale(KnowledgeDataSourceBinding binding, DateTimeOffset? completedAt) =>
         !KnowledgeFreshness.IsFresh(binding, completedAt, timeProvider);
