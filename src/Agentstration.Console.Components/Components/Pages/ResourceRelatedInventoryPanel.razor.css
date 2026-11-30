@@ -1,1 +1,5 @@
+.related-inventory ::deep .resource-collection .data-grid { min-width: 0; table-layout: fixed; }
+.related-inventory ::deep .data-grid th:first-child { width: 50%; }
+.related-inventory ::deep .data-grid th:nth-child(2) { width: 20%; }
+.related-inventory ::deep .data-grid th:last-child { width: 30%; }
 .related-resource-kind { white-space: normal; overflow-wrap: anywhere; }

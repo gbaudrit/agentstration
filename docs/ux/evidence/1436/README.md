@@ -17,7 +17,7 @@ Routes preserve exact owner, namespace and administrative context:
 
 Checks cover the generic all-descendants rule, a separate governed-resource panel, native Tenant/Workspace selection, staged Save/Discard, Tenant propagation, Workspace denial and Restore inheritance. Saving a parent change retains the lower panel's pending draft; no collection changes are written before its explicit save. Filtering and returning to all scopes preserves the exact row/control identity and independent Tenant and Workspace rules. A Tenant without a Workspace is selectable, and a later-created Workspace inherits its saved Tenant grant. Discard retains the previously saved exception.
 
-The inventory uses the shared collection identity layout with family-specific icons, logical scope and governance badges. Real table rows contain three valid cells. French and English rendering, light/dark themes, keyboard Space on the generic switch/disclosures, an intermediate 1024px viewport, desktop 1600 × 1100 and mobile 390 × 844 are checked. No document-level horizontal overflow or uncaught browser errors is accepted.
+The inventory uses the shared collection identity layout with family-specific icons, logical scope and governance badges. Real table rows contain three valid cells. Local column widths keep the complete table inside its viewport, including longer localized resource types; inventory search reports filtered counts against the complete bounded snapshot. French and English rendering, light/dark themes, keyboard Space on the generic switch/disclosures, an intermediate 1024px viewport, desktop 1600 × 1100 and mobile 390 × 844 are checked. No document-level horizontal overflow or uncaught browser errors is accepted.
 
 ### Updated captures
 
