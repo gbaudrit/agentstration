@@ -610,18 +610,21 @@ public sealed partial class FlowTests
         using var client = factory.CreateClient();
         var current = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var scope = new FlowRunScope(current.TenantId, new(current.WorkspaceId), current.PrincipalId);
-        var flows = factory.Services.GetRequiredService<FlowService>();
-        var runs = factory.Services.GetRequiredService<FlowRunService>();
-        var definition = GraphOnlyDefinition();
-        var defaultFlow = await flows.CreateAsync(scope.WorkspaceId, new CreateFlowCommand("paged-default", null, "1.0.0", true, definition), default);
-        var namespacedFlow = await flows.CreateAsync(scope.WorkspaceId, new CreateFlowCommand("paged-namespaced", null, "1.0.0", true, definition), new ResourceNamespace("team-a"), default);
-        await flows.PublishVersionAsync(scope.WorkspaceId, defaultFlow.Value.Id, "1.0.0", true, default);
-        await flows.PublishVersionAsync(scope.WorkspaceId, namespacedFlow.Value.Id, "1.0.0", true, default);
-        using var input = JsonDocument.Parse("{}");
-        for (var index = 0; index < 3; index++)
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
         {
-            await runs.CreateAsync(defaultFlow.Value.Id, null, "local", FlowRunTrigger.Manual, "tester", $"default-{index}", input.RootElement, scope, default);
-            await runs.CreateAsync(namespacedFlow.Value.Id, null, "local", FlowRunTrigger.Manual, "tester", $"namespaced-{index}", input.RootElement, scope, default);
+            var flows = factory.Services.GetRequiredService<FlowService>();
+            var runs = factory.Services.GetRequiredService<FlowRunService>();
+            var definition = GraphOnlyDefinition();
+            var defaultFlow = await flows.CreateAsync(scope.WorkspaceId, new CreateFlowCommand("paged-default", null, "1.0.0", true, definition), default);
+            var namespacedFlow = await flows.CreateAsync(scope.WorkspaceId, new CreateFlowCommand("paged-namespaced", null, "1.0.0", true, definition), new ResourceNamespace("team-a"), default);
+            await flows.PublishVersionAsync(scope.WorkspaceId, defaultFlow.Value.Id, "1.0.0", true, default);
+            await flows.PublishVersionAsync(scope.WorkspaceId, namespacedFlow.Value.Id, "1.0.0", true, default);
+            using var input = JsonDocument.Parse("{}");
+            for (var index = 0; index < 3; index++)
+            {
+                await runs.CreateAsync(defaultFlow.Value.Id, null, "local", FlowRunTrigger.Manual, "tester", $"default-{index}", input.RootElement, scope, default);
+                await runs.CreateAsync(namespacedFlow.Value.Id, null, "local", FlowRunTrigger.Manual, "tester", $"namespaced-{index}", input.RootElement, scope, default);
+            }
         }
 
         var namespaced = await client.GetFromJsonAsync<FlowRunPageResponse>(
