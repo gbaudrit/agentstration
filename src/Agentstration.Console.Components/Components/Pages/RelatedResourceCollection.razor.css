@@ -4,8 +4,6 @@
 .feature-group > details > summary::-webkit-details-marker { display: none; }
 .feature-group details[open] > summary ::deep > .ui-icon:first-child { transform: rotate(90deg); }
 .access-count { margin-inline-start: auto; white-space: nowrap; color: var(--muted); font-size: var(--font-size-xs); font-weight: 400; }
-.feature-root { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-3); padding: var(--space-3); }
-.feature-root ::deep .collection-identity { min-width: 0; }
 .feature-group-actions { position: absolute; inset-block-start: var(--space-2); inset-inline-end: var(--space-3); z-index: 1; }
 .feature-group-has-actions > details > summary { padding-inline-end: 4.5rem; min-height: 3.5rem; }
 .feature-group-name { min-width: 0; overflow-wrap: anywhere; }
@@ -36,3 +34,16 @@
     .feature-group-name { grid-column: 3; overflow-wrap: normal; }
     .access-count { grid-column: 3 / -1; justify-self: end; margin-inline-start: 0; }
 }
+.feature-toolset-identity { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.feature-toolset-identity ::deep .collection-identity { min-width: 0; flex: 1; }
+.feature-toolset-toggle { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 2rem; width: 2rem; min-height: 2.75rem; padding: var(--space-1); border: 0; background: transparent; color: var(--text); cursor: pointer; border-radius: var(--form-radius); }
+.feature-toolset-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.feature-state { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.feature-state .access-count { margin: 0; }
+.feature-member-tools { min-width: 0; }
+.feature-member-tools h3 { margin: 0; padding: var(--space-3); font-size: var(--font-size-sm); color: var(--muted); }
+.feature-member-tools ::deep .resource-collection { padding: 0; }
+.feature-toolsets ::deep .collection-expanded > td { padding: 0; }
+.feature-member-tools ::deep .data-grid-wrap { border: 0; border-radius: 0; }
+.feature-member-tools ::deep .collection-identity-cell { padding-inline-start: 2.75rem; }
+.feature-toolsets ::deep .collection-card .collection-expanded { min-width: 0; }

@@ -218,4 +218,8 @@
   <data name="FeatureAll" xml:space="preserve"><value>All features</value></data>
   <data name="FeatureActivationHelpTitle" xml:space="preserve"><value>About activation</value></data>
   <data name="FeatureAccessRule" xml:space="preserve"><value>Access rule</value></data>
+  <data name="FeatureToolSets" xml:space="preserve"><value>ToolSets</value></data>
+  <data name="FeatureToolSetCount" xml:space="preserve"><value>ToolSets: {0}</value></data>
+  <data name="FeatureToggleMembers" xml:space="preserve"><value>Member tools for {0}</value></data>
+  <data name="FeatureMemberTools" xml:space="preserve"><value>Member tools — {0}</value></data>
 </root>

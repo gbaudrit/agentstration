@@ -1,4 +1,5 @@
 export const TestIds = {
+  featureToolSets: { toggle: 'feature-toolset-toggle', members: 'feature-toolset-members' },
   connectedServiceTypeDetails: { root: 'connected-service-type-details' },
   creationWizard: {
     source: 'data-source-creation-wizard', namespace: 'dataset-namespace', review: 'data-source-creation-review',

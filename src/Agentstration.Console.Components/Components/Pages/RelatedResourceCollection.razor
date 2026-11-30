@@ -2,43 +2,44 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceAccessPanelStrings> Localizer
 
 <div class="feature-collection @(AccessStatus is null ? null : "feature-access-collection")" data-testid="feature-collection">
-    @foreach (var group in RelatedResourcePresentation.Groups(Snapshot, Search))
+    @if (ToolSets.Count > 0)
+    {
+        <section class="feature-group feature-toolsets" data-feature-group="ToolSet">
+            <details open>
+                <summary><UiIcon Name="chevron-right" /><UiIcon Name="layers" /><span class="feature-group-name">@T("FeatureToolSets")</span><span class="access-count">@T("FeatureToolSetCount", ToolSets.Count)</span></summary>
+                <CollectionView TItem="FeatureSection" Items="ToolSets" IdentityLabel="@T("ResourceIdentity")" InformationLabels="@InformationLabels"
+                    ItemAttributes="ToolSetAttributes" IsExpanded="IsExpanded" Details="Members">
+                    <Identity Context="set">
+                        <div class="feature-toolset-identity">
+                            @if (set.Items.Count > 0)
+                            {
+                                <button type="button" class="feature-toolset-toggle" data-testid="feature-toolset-toggle" aria-label="@T("FeatureToggleMembers", set.Root!.DisplayName ?? set.Root.Name)"
+                                    aria-expanded="@IsExpanded(set).ToString().ToLowerInvariant()" aria-controls="@DetailsId(set)" @onclick="() => Toggle(set)"><UiIcon Name="@(IsExpanded(set) ? "chevron-down" : "chevron-right")" /></button>
+                            }
+                            @Identity(set.Root!)
+                        </div>
+                    </Identity>
+                    <Information Context="set">
+                        <CollectionValue Label="@T("FeatureState")"><div class="feature-state"><span class="access-count">@ActivationSummary(set)</span>@if (set.Root!.Available == false) { <StatusBadge Text="@T("FeatureUnavailable")" Status="UiStatus.Warning" /> }</div></CollectionValue>
+                        @if (AccessStatus is not null) { <CollectionValue Label="@T("RelatedAccessColumn")">@if (IsMutable(set.Root!)) { @AccessStatus(set.Root!) } else { @NotApplicable }</CollectionValue> }
+                        <CollectionValue Label="@ControlsLabel"><div class="feature-controls">
+                            @if (AccessStatus is not null && Controls is not null && IsMutable(set.Root!)) { @Controls(set.Root!) }
+                            else if (AccessStatus is null && GroupActions is not null && set.Items.Any(item => item.CanActivate)) { @GroupActions(set) }
+                            else { @NotApplicable }
+                        </div></CollectionValue>
+                    </Information>
+                </CollectionView>
+            </details>
+        </section>
+    }
+    @foreach (var group in Groups.Where(value => value.Root is null))
     {
         var hasActions = GroupActions is not null && group.Items.Any(item => item.CanActivate);
         <section class="feature-group @(hasActions ? "feature-group-has-actions" : null)" @key="group.Key" data-feature-group="@group.Key">
             @if (hasActions) { <div class="feature-group-actions">@(GroupActions!(group))</div> }
             <details open>
-                <summary>
-                    <UiIcon Name="chevron-right" />
-                    <UiIcon Name="@RelatedResourcePresentation.IconName(group.Root?.Resource.Kind ?? group.Kind)" />
-                    <span class="feature-group-name">@(group.Root?.DisplayName ?? group.Root?.Name ?? Kind(group.Kind))</span>
-                    @if (group.Root is { } typedRoot) { <ResourceMetadataBadge Value="@T("Kind." + typedRoot.Resource.Kind)" /> }
-                    <span class="access-count">@if (group.Items.Any(item => item.CanActivate)) { @T("FeatureActivationSummary", group.Items.Count(item => item.CanActivate && item.Enabled == true), group.Items.Count(item => item.CanActivate)) } else { @T("FeatureCount", group.Items.Count) }</span>
-                </summary>
-                @if (group.Root is { } root)
-                {
-                    <div class="feature-root" data-resource-uid="@root.Resource.Uid">
-                        @Identity(root)
-                        @if (root.Available == false) { <StatusBadge Text="@T("FeatureUnavailable")" Status="UiStatus.Warning" /> }
-                        @if (Controls is not null && Snapshot.Resources.Any(item => item.Resource.Uid == root.Resource.Uid)) { <div class="feature-controls">@if (AccessStatus is not null) { @AccessStatus(root) } @Controls(root)</div> }
-                    </div>
-                }
-                @if (group.Items.Count > 0)
-                {
-                    <CollectionView TItem="ResourceRelatedAccessItem" Items="group.Items" IdentityLabel="@T("ResourceIdentity")" InformationLabels="@InformationLabels" ItemAttributes="Attributes">
-                        <Identity Context="item">@Identity(item)</Identity>
-                        <Information Context="item">
-                            <CollectionValue Label="@T("FeatureState")">
-                                @if (item.Enabled is { } enabled) { <StatusBadge Text="@T(enabled ? "FeatureActive" : "FeatureDisabled")" Status="@(enabled ? UiStatus.Success : UiStatus.Neutral)" /> }
-                                @if (item.Available == false) { <StatusBadge Text="@T("FeatureUnavailable")" Status="UiStatus.Warning" /> }
-                                else if (item.Available is null) { <span class="muted">@T("FeatureAvailabilityUnknown")</span> }
-                                else if (item.Enabled is null) { <StatusBadge Text="@T("FeatureAvailable")" Status="UiStatus.Success" /> }
-                            </CollectionValue>
-                            @if (AccessStatus is not null) { <CollectionValue Label="@T("RelatedAccessColumn")">@AccessStatus(item)</CollectionValue> }
-                            <CollectionValue Label="@ControlsLabel"><div class="feature-controls">@if (Controls is not null) { @Controls(item) }</div></CollectionValue>
-                        </Information>
-                    </CollectionView>
-                }
+                <summary><UiIcon Name="chevron-right" /><UiIcon Name="@RelatedResourcePresentation.IconName(group.Kind)" /><span class="feature-group-name">@Kind(group.Kind)</span><span class="access-count">@ActivationSummary(group)</span></summary>
+                @Items(group.Items, true)
             </details>
         </section>
     }
@@ -49,12 +50,54 @@
     [Parameter] public string Search { get; set; } = string.Empty;
     [Parameter] public string ControlsLabel { get; set; } = string.Empty;
     [Parameter] public RenderFragment<ResourceRelatedAccessItem>? AccessStatus { get; set; }
-    private string[] InformationLabels => AccessStatus is null
-        ? [T("FeatureState"), ControlsLabel] : [T("FeatureState"), T("RelatedAccessColumn"), ControlsLabel];
     [Parameter] public RenderFragment<ResourceRelatedAccessItem>? Controls { get; set; }
     [Parameter] public RenderFragment<FeatureSection>? GroupActions { get; set; }
+    private readonly HashSet<Guid> expanded = [];
+    private readonly string detailsPrefix = $"feature-members-{Guid.NewGuid():N}";
+    private Guid parentUid;
+    private string previousSearch = string.Empty;
+    private IReadOnlyList<FeatureSection> Groups => RelatedResourcePresentation.Groups(Snapshot, Search);
+    private IReadOnlyList<FeatureSection> ToolSets => Groups.Where(value => value.Root is not null).ToArray();
+    private string[] InformationLabels => AccessStatus is null
+        ? [T("FeatureState"), ControlsLabel] : [T("FeatureState"), T("RelatedAccessColumn"), ControlsLabel];
+    protected override void OnParametersSet()
+    {
+        if (parentUid != Snapshot.Parent.Uid) { parentUid = Snapshot.Parent.Uid; expanded.Clear(); previousSearch = string.Empty; }
+        expanded.IntersectWith(RelatedResourcePresentation.Groups(Snapshot).Where(value => value.Root is not null).Select(value => value.Root!.Resource.Uid));
+        if (Search != previousSearch && !string.IsNullOrWhiteSpace(Search)) expanded.UnionWith(ToolSets.Where(value => value.Items.Count > 0).Select(value => value.Root!.Resource.Uid));
+        previousSearch = Search;
+    }
+    private bool IsExpanded(FeatureSection group) => expanded.Contains(group.Root!.Resource.Uid);
+    private void Toggle(FeatureSection group) { if (!expanded.Add(group.Root!.Resource.Uid)) expanded.Remove(group.Root.Resource.Uid); }
+    private string DetailsId(FeatureSection group) => $"{detailsPrefix}-{group.Root!.Resource.Uid:N}";
+    private bool IsMutable(ResourceRelatedAccessItem item) => Snapshot.Resources.Any(value => value.Resource.Uid == item.Resource.Uid);
     private string T(string key, params object[] values) => Localizer[key, values];
     private string Kind(string kind) => kind == "Tool" ? T("FeatureUngroupedTools") : T("Kind." + kind);
+    private string ActivationSummary(FeatureSection group)
+    {
+        var activatable = group.Items.Where(item => item.CanActivate).ToArray();
+        return activatable.Length > 0 ? T("FeatureActivationSummary", activatable.Count(item => item.Enabled == true), activatable.Length) : T("FeatureCount", group.Items.Count);
+    }
+    private RenderFragment NotApplicable => @<span class="muted">@T("FeatureActivationNotApplicable")</span>;
+    private RenderFragment<FeatureSection> Members => group => @<div class="feature-member-tools" id="@DetailsId(group)" data-testid="feature-toolset-members">
+        <h3>@T("FeatureMemberTools", group.Root!.DisplayName ?? group.Root.Name)</h3>
+        <CascadingValue Name="CollectionCard" Value="false" IsFixed>@Items(group.Items, false)</CascadingValue>
+    </div>;
+    private RenderFragment Items(IReadOnlyList<ResourceRelatedAccessItem> items, bool showViewSwitch) => @<CollectionView TItem="ResourceRelatedAccessItem" Items="items" IdentityLabel="@T("ResourceIdentity")" InformationLabels="@InformationLabels" ItemAttributes="Attributes" ShowViewSwitch="showViewSwitch">
+        <Identity Context="item">@Identity(item)</Identity>
+        <Information Context="item">
+            <CollectionValue Label="@T("FeatureState")">
+                @if (item.Enabled is { } enabled) { <StatusBadge Text="@T(enabled ? "FeatureActive" : "FeatureDisabled")" Status="@(enabled ? UiStatus.Success : UiStatus.Neutral)" /> }
+                @if (item.Available == false) { <StatusBadge Text="@T("FeatureUnavailable")" Status="UiStatus.Warning" /> }
+                else if (item.Available is null) { <span class="muted">@T("FeatureAvailabilityUnknown")</span> }
+                else if (item.Enabled is null) { <StatusBadge Text="@T("FeatureAvailable")" Status="UiStatus.Success" /> }
+            </CollectionValue>
+            @if (AccessStatus is not null) { <CollectionValue Label="@T("RelatedAccessColumn")">@AccessStatus(item)</CollectionValue> }
+            <CollectionValue Label="@ControlsLabel"><div class="feature-controls">@if (Controls is not null) { @Controls(item) }</div></CollectionValue>
+        </Information>
+    </CollectionView>;
+    private IReadOnlyDictionary<string, object> ToolSetAttributes(FeatureSection group) => new Dictionary<string, object>
+        { ["data-resource-uid"] = group.Root!.Resource.Uid.ToString(), ["data-feature-group"] = group.Key, ["class"] = "feature-toolset-row" };
     private IReadOnlyDictionary<string, object> Attributes(ResourceRelatedAccessItem item) => new Dictionary<string, object>
         { ["data-resource-uid"] = item.Resource.Uid.ToString(), ["class"] = item.Enabled == false ? "feature-disabled" : string.Empty };
     private RenderFragment Identity(ResourceRelatedAccessItem item) => @<CollectionIdentity DisplayName="@(item.DisplayName ?? item.Name)" Name="@item.Name" Namespace="@item.Resource.Namespace.Value"

@@ -35,6 +35,7 @@ public sealed class ResourceRelatedAccessPanelTests
         StringAssert.Contains(Row(page, fixture.Tenant).TextContent, availabilityLabel, "Unknown readiness must be reported independently from authorization.");
         Assert.IsEmpty(fixture.Writes, "Changing a switch must not save or invent effective permission counts.");
         Row(page, fixture.Tenant).QuerySelector("[data-testid=resource-related-expand]")!.Click();
+        page.Find("[data-testid=feature-toolset-toggle]").Click();
         var unit = page.Find($"select[data-resource-uid='{fixture.ToolUid}']");
         Assert.AreEqual(inheritLabel, unit.QuerySelector("option[value=Inherit]")!.TextContent);
         Assert.AreEqual(allowLabel, unit.QuerySelector("option[value=Allow]")!.TextContent);
@@ -110,6 +111,7 @@ public sealed class ResourceRelatedAccessPanelTests
         var details = page.Find("[data-testid=resource-related-scope-details]");
         StringAssert.Contains(details.TextContent, "Default workspace");
         Assert.IsEmpty(details.QuerySelectorAll("input[type=checkbox]"), "The detail must not contain hidden selection filters.");
+        details.QuerySelector("[data-testid=feature-toolset-toggle]")!.Click();
         details.QuerySelector($"select[data-resource-uid='{fixture.ToolUid}']")!.Change("Deny");
         Assert.IsEmpty(fixture.Writes);
         Switch(page, fixture.Tenant).Change(true);
@@ -181,6 +183,7 @@ public sealed class ResourceRelatedAccessPanelTests
         using var context = Context(fixture);
         var page = Render(context, fixture);
         Row(page, fixture.Workspace).QuerySelector("[data-testid=resource-related-expand]")!.Click();
+        page.Find("[data-testid=feature-toolset-toggle]").Click();
         page.Find($"select[data-resource-uid='{fixture.ToolUid}']").Change("Inherit");
         page.Find("[data-testid=resource-related-save]").Click();
         page.WaitForElement("[data-testid=resource-related-saved]");
@@ -201,21 +204,81 @@ public sealed class ResourceRelatedAccessPanelTests
         using var context = Context(fixture);
         var page = context.Render<ResourceRelatedInventoryPanel>(p => p.Add(c => c.ParentUid, fixture.ParentUid));
         page.WaitForElement(".collection-identity");
+        Assert.IsEmpty(page.FindAll("[data-testid=feature-toolset-members]"));
+        page.Find("[data-testid=feature-toolset-toggle]").Click();
         var identities = page.FindComponents<CollectionIdentity>();
         CollectionAssert.AreEquivalent(new[] { "wrench", "server", "layers" }, identities.Select(item => item.Instance.IconName).ToArray());
         Assert.IsTrue(identities.All(item => item.Instance.IconBadges is not null));
-        var rows = page.FindAll("tbody tr");
-        Assert.HasCount(2, rows);
+        var rows = page.FindAll("tbody tr[data-resource-uid]");
+        Assert.HasCount(3, rows);
         Assert.IsTrue(rows.All(row => row.Children.Length == 3 && row.Children.All(cell => cell.TagName == "TD")), "Inventory has identity, operational state and activation cells; ownership stays on the icon.");
         Assert.AreEqual(fixture.ParentUid.ToString(), page.Find("[data-testid=governed-resource-inventory]").GetAttribute("data-parent-uid"));
         Assert.HasCount(2, page.FindAll(".metric-card"));
-        var header = page.Find(".feature-group > details > summary");
+        var header = page.Find(".feature-toolsets > details > summary");
         StringAssert.Contains(header.TextContent, "ToolSet");
         Assert.AreEqual(1, header.QuerySelectorAll(".access-count").Length, "A group has one counter, without a redundant total.");
-        Assert.IsNotNull(page.Find(".feature-group-actions .collection-actions-menu"));
+        Assert.IsNotNull(page.Find(".feature-toolset-row .collection-actions-menu"));
         page.Find("input[type=search]").Input("tracking-read");
-        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll("tbody tr")));
+        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll("[data-testid=feature-toolset-members] tbody tr")));
         StringAssert.Contains(page.Find("[role=status]").TextContent, results);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Member tools")]
+    [DataRow("fr-FR", "Outils membres")]
+    public async Task ToolSetsShareOneGridWithAlignedRulesAndIndependentExpandableMembers(string culture, string membersLabel)
+    {
+        using var cultureScope = new TestCultureScope(culture);
+        var fixture = new Fixture();
+        using var context = Context(fixture);
+        var snapshot = await fixture.GetRelatedAsync(fixture.ParentUid, default);
+        var first = snapshot.Resources.Single(item => item.Resource.Kind == "ToolSet");
+        var second = first with { Resource = first.Resource with { Uid = Guid.NewGuid() }, Name = "second-set" };
+        snapshot = snapshot with { Resources = [.. snapshot.Resources, second] };
+        var page = context.Render<RelatedResourceCollection>(p => p.Add(c => c.Snapshot, snapshot)
+            .Add(c => c.ControlsLabel, "Rule").Add(c => c.AccessStatus, item => b => b.AddContent(0, "Allowed " + item.Name))
+            .Add(c => c.Controls, _ => b => b.AddMarkupContent(0, "<select><option>Inherit</option></select>")));
+        Assert.HasCount(1, page.FindAll(".feature-toolsets"));
+        var roots = page.FindAll("tr.feature-toolset-row");
+        Assert.HasCount(2, roots);
+        Assert.IsTrue(roots.All(row => row.Children.Length == 4 && row.Children[2].TextContent.Contains("Allowed", StringComparison.Ordinal)
+            && row.Children[3].QuerySelector("select") is not null), "Root badges and rules belong to the same columns as ordinary resource rows.");
+        Assert.IsEmpty(page.FindAll("[data-testid=feature-toolset-members]"));
+        var firstToggle = page.FindAll("[data-testid=feature-toolset-toggle]")[0];
+        var target = firstToggle.GetAttribute("aria-controls");
+        firstToggle.Click();
+        Assert.HasCount(1, page.FindAll("[data-testid=feature-toolset-members]"));
+        Assert.AreEqual(target, page.Find("[data-testid=feature-toolset-members]").Id);
+        StringAssert.Contains(page.Find("[data-testid=feature-toolset-members] h3").TextContent, membersLabel);
+        Assert.AreEqual("false", page.FindAll("[data-testid=feature-toolset-toggle]")[1].GetAttribute("aria-expanded"));
+        Assert.AreEqual("4", page.Find(".feature-toolsets tr.collection-expanded > td").GetAttribute("colspan"));
+        page.FindAll("[data-testid=feature-toolset-toggle]")[0].Click();
+        Assert.IsEmpty(page.FindAll("[data-testid=feature-toolset-members]"));
+        Assert.IsEmpty(fixture.Writes);
+    }
+
+    [TestMethod]
+    public async Task ToolSetExpansionSurvivesRefreshAndSearchAndCardsKeepValidNestedCells()
+    {
+        var fixture = new Fixture();
+        using var context = Context(fixture);
+        var snapshot = await fixture.GetRelatedAsync(fixture.ParentUid, default);
+        var page = context.Render<RelatedResourceCollection>(p => p.Add(c => c.Snapshot, snapshot));
+        page.Find("[data-testid=feature-toolset-toggle]").Click();
+        page.Render(p => p.Add(c => c.Snapshot, snapshot with { MembershipToken = "refreshed" }));
+        Assert.AreEqual("true", page.Find("[data-testid=feature-toolset-toggle]").GetAttribute("aria-expanded"));
+        page.Find("[data-testid=feature-toolset-toggle]").Click();
+        page.Render(p => p.Add(c => c.Snapshot, snapshot).Add(c => c.Search, "tracking-read"));
+        Assert.HasCount(1, page.FindAll("[data-testid=feature-toolset-members]"), "A member search reveals its verified parent row and matching member.");
+        var grid = page.FindComponent<CollectionView<FeatureSection>>();
+        await page.InvokeAsync(() => grid.Instance.SetNarrow(true));
+        Assert.HasCount(1, page.FindAll(".collection-card.feature-toolset-row"));
+        Assert.IsTrue(page.FindAll("[data-testid=feature-toolset-members] tbody tr").All(row => row.Children.All(cell => cell.TagName == "TD")), "An outer card must not leak its card cascade into the nested table cells.");
+        page.Render(p => p.Add(c => c.Snapshot, snapshot).Add(c => c.Search, string.Empty));
+        Assert.HasCount(1, page.FindAll("[data-testid=feature-toolset-members]"));
+        page.Render(p => p.Add(c => c.Snapshot, snapshot with { Parent = snapshot.Parent with { Uid = Guid.NewGuid() } }).Add(c => c.Search, string.Empty));
+        Assert.IsEmpty(page.FindAll("[data-testid=feature-toolset-members]"), "Another exact parent must not reuse expansion state.");
+        Assert.IsEmpty(fixture.Writes);
     }
 
     [TestMethod]
@@ -228,6 +291,7 @@ public sealed class ResourceRelatedAccessPanelTests
         StringAssert.Contains(Row(page, fixture.Tenant).TextContent, "2/3");
         StringAssert.Contains(Row(page, fixture.Tenant).TextContent, "1 disabled");
         Row(page, fixture.Tenant).QuerySelector("[data-testid=resource-related-expand]")!.Click();
+        page.Find("[data-testid=feature-toolset-toggle]").Click();
         StringAssert.Contains(page.Find("[data-testid=resource-related-scope-details]").TextContent, "Disabled");
         Assert.IsEmpty(fixture.Writes);
     }

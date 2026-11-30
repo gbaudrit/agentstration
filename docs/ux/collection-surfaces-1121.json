@@ -7535,7 +7535,7 @@
     {
       "id": "related-feature-collection",
       "source": "src/Agentstration.Console.Components/Components/Pages/RelatedResourceCollection.razor",
-      "line": 28,
+      "line": 94,
       "host": "console",
       "routes": [
         "/extensions/{RegistrationName}",
@@ -7562,7 +7562,40 @@
           "tests/governed-extension-inventory.spec.ts",
           "tests/resource-access.spec.ts"
         ],
-        "interpretation": "Verified ToolSet and family groups shared by Features activation and inline per-scope Access controls. Current ad hoc executable smoke is recorded in evidence/1436; the new reusable scenario remains gated in #1437."
+        "interpretation": "Native member/family collection; ToolSets themselves use the separate expandable ToolSet collection in this component. Access remains scoped, with badge and rule in separate columns. Combined reusable UX scenario remains gated in #1437."
+      }
+    },
+    {
+      "id": "related-toolset-collection",
+      "source": "src/Agentstration.Console.Components/Components/Pages/RelatedResourceCollection.razor",
+      "line": 10,
+      "host": "console",
+      "routes": [
+        "/extensions/{RegistrationName}",
+        "/tools/sets/{Name}",
+        "/tools/providers/{Name}"
+      ],
+      "renderer": "CollectionView",
+      "itemType": "FeatureSection",
+      "identityLabel": "ResourceIdentity",
+      "scope": false,
+      "state": true,
+      "actions": false,
+      "informationKeys": [
+        "FeatureState",
+        "RelatedAccessColumn",
+        "ControlsLabel"
+      ],
+      "validation": "source-reviewed-ux-scenario-blocked",
+      "trackingIssue": 1437,
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / ResourceRelatedAccessPanelTests",
+        "domainSpecifications": [
+          "tests/governed-extension-inventory.spec.ts",
+          "tests/resource-access.spec.ts"
+        ],
+        "interpretation": "One native ToolSet collection with independent expandable member rows, shared table/card identity and aligned status/access/rule columns. Combined reusable UX coverage remains blocked in #1437."
       }
     }
   ],
