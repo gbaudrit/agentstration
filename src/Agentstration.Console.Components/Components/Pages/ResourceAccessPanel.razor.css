@@ -39,3 +39,22 @@
 .access-targeted[hidden] { display: none; }
 .access-targeted .access-grants { margin-block-start: var(--space-4); }
 .access-resource .access-details { padding-block-start: var(--space-3); border-block-start: 1px solid var(--border); }
+
+.access-resource { gap: var(--space-3); }
+.access-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.access-heading h2 { margin: 0; }
+.access-heading .access-success { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-sm); }
+.access-global { padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--form-radius); background: var(--surface-2); }
+.access-global .panel-header { gap: var(--space-3); margin: 0; }
+.access-global .panel-header > div { flex: 1; min-width: 0; }
+.access-global .panel-header p { font-size: var(--font-size-sm); margin: var(--space-1) 0 0; }
+.access-global .panel-header > .ui-icon { flex-shrink: 0; }
+.access-targeted-toggle { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: var(--space-3); text-align: start; color: var(--text); background: transparent; border: 1px solid var(--border); border-radius: var(--form-radius); font: inherit; font-weight: 600; }
+.access-targeted-toggle:hover { background: var(--surface-2); }
+.access-disclosure-action { margin-inline-start: auto; padding: var(--space-1) var(--space-3); border: 1px solid var(--border); border-radius: var(--form-radius); font-size: var(--font-size-sm); font-weight: 400; }
+.access-count { display: inline-block; border-radius: 1rem; padding: .1rem .5rem; background: var(--surface-2); color: var(--muted); font-size: var(--font-size-xs); font-weight: 500; }
+.access-guidance { color: var(--muted); font-size: var(--font-size-sm); }
+.access-draft-actions { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding-block-start: var(--space-3); border-block-start: 1px solid var(--border); }
+.access-draft-actions[hidden] { display: none; }
+.access-pending { font-size: var(--font-size-sm); color: var(--muted); }
+@media (max-width: 620px) { .access-global { padding: var(--space-3); } .access-draft-actions { align-items: stretch; } }

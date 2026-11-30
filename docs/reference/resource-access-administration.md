@@ -10,6 +10,10 @@ Extensions, ToolSets and ToolProviders compose a separate related-resource panel
 
 Use a Tenant switch to administer its branch and future Workspaces, or a Workspace switch to create an exception. Restore inheritance removes the collection's explicit scoped override. Partial counts and resource exceptions remain visible. A bulk grant preserves explicit denials configured independently on individual resources.
 
+The Tenant/Workspace selector groups exact authorized scopes by Tenant and filters the displayed branch; choosing a scope does not grant access. Authorized administrative Tenants remain selectable before they have user Workspaces; operational Workspaces are not presented as targets. Switches and Restore inheritance prepare changes. Save access applies them, and Discard restores the saved view. Proposed inherited changes are labelled as pending; counters continue to report saved effective access. Explicit Workspace rules remain separate from a pending Tenant change.
+
+Related-resource drafts participate in the resource's existing leave guard. Saving the parent refreshes eligibility without replacing that draft or its reviewed membership/ETag baseline. A partial failure or conflict retains unapplied changes and requires an explicit review before retrying. Multiple pending scopes are applied Tenant-first, then Workspace, through the existing batch service; individual failures remain visible.
+
 ToolSet member Tools inherit access from verified membership. An explicit denial on a Tool prevents all ToolSet-derived routes; removing that exception restores valid inheritance. Governed AEP drafts carry exact member UID/generation evidence. Operator sets use exact published membership. A consumer-created set cannot delegate foreign ancestor Tools. Access administration does not publish sets or expand pinned Agent/Flow assignments.
 
 Revoking the source ExtensionRegistration makes affected contribution rules ineffective on subsequent discovery/use, including direct invocation. Saved contribution rules remain available for authorized reactivation. A parent discovery-only grant cannot permit contribution use.
@@ -17,6 +21,10 @@ Revoking the source ExtensionRegistration makes affected contribution rules inef
 ## Managed Tools and inventory
 
 Resources managed includes directly materialized and bundle-governed resources for the exact registration, including Flow resources from their separate store. Provider Tools are grouped by verified ToolSet membership, with an ungrouped section. Use individual, group or selection commands to change administrative activation. Managed definitions remain read-only.
+
+The managed inventory uses the standard collection identity, family icon and applicable scope/governance badges. Its local search evaluates the complete bounded related-resource snapshot. Availability is not inferred from an icon or from an access grant.
+
+Bundle installation metadata retains the registration's Instance, Tenant or Workspace owner. Its scope declaration permits the same ownership levels, so it participates in collection access administration without interrupting a batch.
 
 Activation is stored separately from the definition. An administrator's choice survives refresh and restart without changing Tool identity, generation or published pins. A Tool can be authorized but disabled or unavailable; these are separate blockers. Bootstrap continues to report `contribution_disabled` for an effectively disabled Tool and never enables it implicitly to satisfy a prerequisite.
 

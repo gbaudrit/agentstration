@@ -88,7 +88,7 @@
   <data name="DenyDiscover" xml:space="preserve"><value>Deny discovery</value></data>
   <data name="DenyUse" xml:space="preserve"><value>Deny use</value></data>
   <data name="RelatedTitle" xml:space="preserve"><value>Access to related resources</value></data>
-  <data name="RelatedHelp" xml:space="preserve"><value>Grant discovery and use to the verified collection. Eligible scopes come from the parent’s saved access.</value></data>
+  <data name="RelatedHelp" xml:space="preserve"><value>Manage discovery and use of this resource collection.</value></data>
   <data name="RelatedSearch" xml:space="preserve"><value>Search a Tenant or Workspace</value></data>
   <data name="RelatedResources" xml:space="preserve"><value>{0} related resources</value></data>
   <data name="RelatedInherited" xml:space="preserve"><value>Inherited</value></data>
@@ -96,7 +96,7 @@
   <data name="RelatedRestore" xml:space="preserve"><value>Restore inheritance</value></data>
   <data name="RelatedEmpty" xml:space="preserve"><value>No eligible descendant scope. Save parent access first.</value></data>
   <data name="RelatedFailures" xml:space="preserve"><value>{0} changes were not applied. Review exceptions or reload after a conflict.</value></data>
-  <data name="RelatedDetails" xml:space="preserve"><value>Resources and exceptions</value></data>
+  <data name="RelatedDetails" xml:space="preserve"><value>Resource exceptions</value></data>
   <data name="RelatedUsage" xml:space="preserve"><value>{0}/{1} authorized</value></data>
   <data name="RelatedNoMembers" xml:space="preserve"><value>No verified related resources are available.</value></data>
   <data name="AccessRefreshed" xml:space="preserve"><value>Access updated.</value></data>
@@ -106,7 +106,7 @@
   <data name="Rule.toolset_inherited" xml:space="preserve"><value>Inherited from a ToolSet</value></data>
   <data name="Rule.access_relationship_invalid" xml:space="preserve"><value>Invalid membership evidence</value></data>
   <data name="RelatedTenantRule" xml:space="preserve"><value>Tenant rule</value></data>
-  <data name="RelatedSelectionHelp" xml:space="preserve"><value>Select resources to limit the next scope action. With no selection, the action applies to the whole collection.</value></data>
+  <data name="RelatedSelectionHelp" xml:space="preserve"><value>Resource selection limits subsequent changes. Without a selection, the whole collection is affected. Use a resource link to review or remove its explicit exceptions.</value></data>
   <data name="SelectResource" xml:space="preserve"><value>Select {0}</value></data>
   <data name="Kind.Tool" xml:space="preserve"><value>Tool</value></data>
   <data name="Kind.ToolSet" xml:space="preserve"><value>ToolSet</value></data>
@@ -125,4 +125,35 @@
   <data name="RelatedRefresh" xml:space="preserve"><value>Refresh</value></data>
   <data name="RelatedUnavailable" xml:space="preserve"><value>{0} inactive or unavailable</value></data>
   <data name="RelatedExceptionCount" xml:space="preserve"><value>{0} resource exceptions</value></data>
+  <data name="SavedShort" xml:space="preserve"><value>Saved</value></data>
+  <data name="Manage" xml:space="preserve"><value>Manage</value></data>
+  <data name="PendingChanges" xml:space="preserve"><value>Unsaved changes</value></data>
+  <data name="ResourceType" xml:space="preserve"><value>Type</value></data>
+  <data name="ResourceSearch" xml:space="preserve"><value>Search resources…</value></data>
+  <data name="RelatedGovernedTitle" xml:space="preserve"><value>Access to governed resources</value></data>
+  <data name="RelatedMembersTitle" xml:space="preserve"><value>Access to member Tools</value></data>
+  <data name="RelatedToolsTitle" xml:space="preserve"><value>Access to provider Tools</value></data>
+  <data name="RelatedScopePicker" xml:space="preserve"><value>Tenant or Workspace</value></data>
+  <data name="RelatedAllScopes" xml:space="preserve"><value>All scopes</value></data>
+  <data name="RelatedPickerHelp" xml:space="preserve"><value>Choose scopes to display. Changes take effect after saving. A Tenant rule includes current and future Workspaces.</value></data>
+  <data name="RelatedScopeList" xml:space="preserve"><value>Related resource access by scope</value></data>
+  <data name="RelatedAccessColumn" xml:space="preserve"><value>Access</value></data>
+  <data name="RelatedOriginColumn" xml:space="preserve"><value>Origin and exceptions</value></data>
+  <data name="RelatedTenantHelp" xml:space="preserve"><value>Current and future Workspaces</value></data>
+  <data name="RelatedPending.Allow" xml:space="preserve"><value>Permission pending</value></data>
+  <data name="RelatedPending.Deny" xml:space="preserve"><value>Denial pending</value></data>
+  <data name="RelatedPending.Inherit" xml:space="preserve"><value>Inheritance restoration pending</value></data>
+  <data name="RelatedParentRequired" xml:space="preserve"><value>Parent access required</value></data>
+  <data name="RelatedNotGranted" xml:space="preserve"><value>Not granted</value></data>
+  <data name="RelatedInheritedFrom" xml:space="preserve"><value>Inherited from {0}</value></data>
+  <data name="RelatedTenantOption" xml:space="preserve"><value>Tenant · {0} · all Workspaces</value></data>
+  <data name="RelatedWorkspaceOption" xml:space="preserve"><value>Workspace · {0}</value></data>
+  <data name="RelatedAvailabilityHelp" xml:space="preserve"><value>{0} resources inactive or unavailable. Granting access does not activate them.</value></data>
+  <data name="RelatedManageExceptions" xml:space="preserve"><value>Manage exceptions</value></data>
+  <data name="RelatedSaveFailed" xml:space="preserve"><value>Changes could not be saved. Your pending changes are retained. Review saved access before retrying.</value></data>
+  <data name="RelatedReview" xml:space="preserve"><value>Review saved access and retain pending changes</value></data>
+  <data name="RelatedPendingHelp" xml:space="preserve"><value>Pending scope changes: {0}. Counts show saved effective access.</value></data>
+  <data name="RelatedInheritedPending" xml:space="preserve"><value>Rule inherited from {0} pending</value></data>
+  <data name="Kind.DataSourceProfileRevision" xml:space="preserve"><value>Published Data Source profile</value></data>
+  <data name="ResourceResults" xml:space="preserve"><value>Results: {0} of {1}</value></data>
 </root>

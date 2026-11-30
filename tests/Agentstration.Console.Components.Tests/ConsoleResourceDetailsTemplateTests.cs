@@ -115,6 +115,40 @@ public sealed class ConsoleResourceDetailsTemplateTests
     }
 
     [TestMethod]
+    public async Task RelatedPolicyDraftSurvivesParentSaveAndUsesTheSharedLeaveGuard()
+    {
+        using var context = Context();
+        var resource = Example();
+        var cut = Render(context, resource);
+        cut.Render(p => p.Add(c => c.RelatedAccessContent, builder =>
+        {
+            builder.OpenComponent<RelatedDraftProbe>(0);
+            builder.CloseComponent();
+        }));
+        await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("access"));
+        var probe = cut.FindComponent<RelatedDraftProbe>().Instance;
+        var oldCallback = probe.DraftChanged;
+        await cut.InvokeAsync(() => oldCallback.InvokeAsync(true));
+        Assert.IsTrue(cut.FindComponent<UnsavedNavigationGuard>().Instance.HasUnsavedChanges!());
+        var policy = cut.FindComponent<Stub<ResourceAccessPanel>>().Instance;
+        await cut.InvokeAsync(() => policy.Parameters.Get(p => p.PolicySaved).InvokeAsync());
+        Assert.AreSame(probe, cut.FindComponent<RelatedDraftProbe>().Instance, "Saving the parent must refresh eligibility without remounting the related editor.");
+        Assert.AreEqual(1, probe.ParentRevision);
+        Assert.IsTrue(cut.FindComponent<UnsavedNavigationGuard>().Instance.HasUnsavedChanges!());
+        await cut.InvokeAsync(() => oldCallback.InvokeAsync(false));
+        Assert.IsFalse(cut.FindComponent<UnsavedNavigationGuard>().Instance.HasUnsavedChanges!());
+        cut.Render(p => p.Add(c => c.Resource, resource with { Uid = Guid.NewGuid() }));
+        await cut.InvokeAsync(() => oldCallback.InvokeAsync(true));
+        Assert.IsFalse(cut.FindComponent<UnsavedNavigationGuard>().Instance.HasUnsavedChanges!());
+    }
+
+    private sealed class RelatedDraftProbe : ComponentBase
+    {
+        [CascadingParameter(Name = "RelatedAccessDraftChanged")] public EventCallback<bool> DraftChanged { get; set; }
+        [CascadingParameter(Name = "ResourceAccessRevision")] public int ParentRevision { get; set; }
+    }
+
+    [TestMethod]
     public async Task AdapterControlsAccessVisibilityAndYamlEditingCapability()
     {
         using var context = Context();

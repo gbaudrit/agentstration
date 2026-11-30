@@ -423,6 +423,15 @@ export const TestIds = {
     saved: 'resource-access-saved',
     invalidTarget: 'resource-access-invalid-target',
   },
+  relatedResourceAccess: {
+    panel: 'resource-related-access',
+    scope: 'resource-related-scope',
+    details: 'resource-related-details',
+    save: 'resource-related-save',
+    discard: 'resource-related-discard',
+    saved: 'resource-related-saved',
+    review: 'resource-related-review',
+  },
   secretGrants: {
     vaultInitialize: 'vault-initialize',
     scopePicker: 'resource-scope-picker',

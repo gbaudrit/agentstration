@@ -1,27 +1,40 @@
 # Resource access and managed Tool activation smoke evidence
 
 Related feature: [#1436](https://github.com/gbaudrit/agentstration/issues/1436).
+Implementation: [#1438](https://github.com/gbaudrit/agentstration/pull/1438).
 Deferred reusable journey: [#1437](https://github.com/gbaudrit/agentstration/issues/1437), blocked by maintainer UX validation and implementation merge.
 
-These are screenshots of the local Release executable, not design mockups. The disposable Development fixture uses deterministic AI, SQLite and local authentication. No live GitHub service or credentials are involved. A saved fixture extension contributes one provider, two exact-UID/generation governed ToolSets, two member Tools and one ungrouped Tool. Its descriptor endpoint is intentionally unavailable; the persisted governed inventory remains administrable.
+These are captures of the local Release executable, not design mockups. Disposable Development fixtures use deterministic AI, SQLite and local authentication without a live GitHub service or LLM. Resource names are user-authored content and remain verbatim across locales.
 
-## Routes and observations
+## Access and inventory refinement
 
-- `/extensions/access-smoke?scopeRef=/instance&context=/instance#access`: generic resource access followed by a distinct related-resource panel. The initial saved parent Tenant grant excludes the second Tenant. Saving the general descendant switch makes both Tenant branches eligible. Removing it preserves the targeted grant.
-- A related-resource Tenant switch authorizes its current Workspaces. Turning one Workspace off creates an exception; Restore inheritance returns its effective permission. Counts distinguish authorization from inactive/unavailable contributions.
-- `/tools/providers/access-smoke?scopeRef=/instance&context=/instance#tools`: verified read/write ToolSet groups and an ungrouped section. Group activation succeeds while the provider definition remains read-only.
-- `/tools/tracking-read?scopeRef=/instance&context=/instance#overview`: individual managed activation succeeds. An exact API comparison before/after confirms unchanged Tool definition, identity, generation and content ETag.
-- French and English text rendered; the generic switch responds to keyboard Space and Discard restores the saved value.
-- `/extensions/access-smoke?scopeRef=/instance&context=/instance#resources`: six direct governed resources remain visible with exact links despite zero bundle installations and an unavailable descriptor. The inventory explanation distinguishes direct contributions, versioned bundles, definition ownership and local administration in English and French.
-- Desktop (1600 × 1100) and mobile (390 × 844) were inspected. Access and provider pages have no document-level horizontal overflow, and no uncaught browser errors occurred.
+The `GovernedInventoryHost` fixture provides the exact Instance registration `qa-inventory/qa-managed`, eleven governed resources, one installed bundle, direct Tool contributions and immutable ToolSet, workflow and DataSourceProfile publications. Its deliberately absent/degraded contributions exercise the distinction between authorization and operational availability.
 
-## Captures
+Routes preserve exact owner, namespace and administrative context:
 
-- [French desktop access](access-desktop-fr.png)
-- [French mobile access](access-mobile-fr.png)
+- `/extensions/qa-managed?namespace=qa-inventory&scopeRef=%2Finstance&context=%2Finstance#access`
+- `/extensions/qa-managed?namespace=qa-inventory&scopeRef=%2Finstance&context=%2Finstance#resources`
+
+Checks cover the generic all-descendants rule, a separate governed-resource panel, native Tenant/Workspace selection, staged Save/Discard, Tenant propagation, Workspace denial and Restore inheritance. Saving a parent change retains the lower panel's pending draft; no collection changes are written before its explicit save. Filtering and returning to all scopes preserves the exact row/control identity and independent Tenant and Workspace rules. A Tenant without a Workspace is selectable, and a later-created Workspace inherits its saved Tenant grant. Discard retains the previously saved exception.
+
+The inventory uses the shared collection identity layout with family-specific icons, logical scope and governance badges. Real table rows contain three valid cells. French and English rendering, light/dark themes, keyboard Space on the generic switch/disclosures, an intermediate 1024px viewport, desktop 1600 × 1100 and mobile 390 × 844 are checked. No document-level horizontal overflow or uncaught browser errors is accepted.
+
+### Updated captures
+
+- [French desktop access, changes pending](access-desktop-fr.png)
+- [French mobile access, saved rules](access-mobile-fr.png)
+- [English desktop access, dark theme](access-desktop-en-dark.png)
+- [English mobile access, dark theme](access-mobile-en-dark.png)
+- [English desktop governed inventory, dark theme](inventory-desktop-en.png)
+- [French mobile governed inventory](inventory-mobile-fr.png)
+
+## Earlier managed activation evidence
+
+The provider captures below are retained from the earlier implementation smoke, before this access/inventory refinement. That separate disposable `access-smoke` fixture contains a provider, two exact-identity governed ToolSets and three Tools, including one ungrouped Tool, without an installed bundle.
+
+- `/tools/providers/access-smoke?scopeRef=/instance&context=/instance#tools`: verified ToolSet groups and an ungrouped section; authorized group activation while the provider definition remains read-only.
+- `/tools/tracking-read?scopeRef=/instance&context=/instance#overview`: individual managed activation; API comparison confirms unchanged Tool definition, identity, generation and content ETag.
 - [English desktop provider groups](provider-desktop-en.png)
 - [French mobile provider groups](provider-mobile-fr.png)
-- [English desktop direct inventory](inventory-desktop-en.png)
-- [French mobile direct inventory](inventory-mobile-fr.png)
 
-The fixture resource names are user-authored content and remain verbatim across locales. No maintainer UX approval is implied by these implementation smoke checks. The new reusable journey has not started.
+No maintainer UX approval is implied by implementation smoke checks. The deferred reusable journey has not started.

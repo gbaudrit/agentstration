@@ -24,19 +24,23 @@
     else
     {
         <section class="panel access-resource">
-        <h2>@T("AccessToResource")</h2>
+        <div class="panel-header access-heading"><h2>@T("AccessToResource")</h2>
+            @if (saved) { <span class="access-success" role="status" data-testid="resource-access-saved"><UiIcon Name="circle-check" />@T("SavedShort")</span> }
+        </div>
         @if (OwnerScopeRef.Kind != ResourceScopeKind.Workspace)
         {
             <div class="access-global" data-testid="resource-access-all-descendants">
-                <div class="panel-header"><div><h3>@T("AllDescendants")</h3><p>@T("AllDescendantsHelp")</p></div>
+                <div class="panel-header"><UiIcon Name="shield" /><div><h3>@T("AllDescendants")</h3><p>@T("AllDescendantsHelp")</p></div>
                     <label class="resource-enabled-toggle"><FormCheckbox role="switch" Value="AllDescendants" ValueChanged="SetAllDescendants" disabled="@(!canManage || saving)" aria-label="@T("AllDescendants")" /></label>
                 </div>
                 @if (allDescendantActions.Length == 1) { <p>@T("PartialAccess")</p> }
-                <small>@T("AllDescendantsOffHelp")</small>
             </div>
         }
-        <button type="button" class="text-button access-targeted-toggle" data-testid="resource-access-targeted-toggle" aria-expanded="@targetedExpanded.ToString().ToLowerInvariant()" @onclick="() => targetedExpanded = !targetedExpanded">@T("TargetedAccess")</button>
-        <div class="access-targeted" hidden="@(!targetedExpanded)">
+        <button type="button" class="access-targeted-toggle" data-testid="resource-access-targeted-toggle" aria-expanded="@targetedExpanded.ToString().ToLowerInvariant()" aria-controls="@targetedId" @onclick="() => targetedExpanded = !targetedExpanded">
+            <UiIcon Name="adjustments" /><span>@T("TargetedAccess")</span><span class="access-count">@grants.Count</span><span class="access-disclosure-action">@T("Manage")</span><UiIcon Name="@(targetedExpanded ? "chevron-down" : "chevron-right")" />
+        </button>
+        @if (OwnerScopeRef.Kind != ResourceScopeKind.Workspace) { <small class="access-guidance">@T("AllDescendantsOffHelp")</small> }
+        <div class="access-targeted" id="@targetedId" hidden="@(!targetedExpanded)">
         <section class="access-context">
             <div><span class="muted">@T("Scope")</span><ResourceScopeBadge ScopeRef="OwnerScopeRef" /><StatusBadge Text="@GovernanceBadge" Status="@(Governance.IsManaged ? UiStatus.Info : UiStatus.Neutral)" /></div>
             <p>@T("DefaultDenyHelp")</p>
@@ -139,10 +143,9 @@
         </div>
             @if (canManage)
             {
-                <FormActions><button class="text-button" type="button" @onclick="Discard" disabled="@(saving || (!dirty && !adding))" data-testid="resource-access-discard">@T("Discard")</button><button class="button-primary" type="button" data-testid="resource-access-save" disabled="@(saving || invalidGrant || (!dirty && !HasPendingGrant))" @onclick="SaveAsync">@(saving ? T("Saving") : T("Save"))</button></FormActions>
+                <div class="access-draft-actions" hidden="@(!dirty && !adding && !saving)"><span class="access-pending">@T("PendingChanges")</span><FormActions><button class="button-secondary" type="button" @onclick="Discard" disabled="@(saving || (!dirty && !adding))" data-testid="resource-access-discard">@T("Discard")</button><button class="button-primary" type="button" data-testid="resource-access-save" disabled="@(saving || invalidGrant || (!dirty && !HasPendingGrant))" @onclick="SaveAsync">@(saving ? T("Saving") : T("Save"))</button></FormActions></div>
             }
-            @if (saved) { <p class="access-success" role="status" data-testid="resource-access-saved">@T("Saved")</p> }
-        <details class="access-details"><summary>@T("ResourceDetails")</summary>
+        <div hidden="@(!targetedExpanded)"><details class="access-details"><summary>@T("ResourceDetails")</summary>
         <article class="access-identity">
             <div class="panel-header">
                 <div><h2>@T("ResourceIdentity")</h2><p>@T("ResourceIdentityHelp")</p></div>
@@ -167,7 +170,7 @@
             </dl>
         </article>
 
-        </details>
+        </details></div>
         </section>
     }
 </section>
@@ -192,6 +195,7 @@
     private string? etag;
     private string? loadedKey;
     private readonly string addId = $"access-add-{Guid.NewGuid():N}";
+    private readonly string targetedId = $"access-targeted-{Guid.NewGuid():N}";
     private ResourceAccessGrant[] savedGrants = [];
     private ResourceAccessAction[] allDescendantActions = [], savedAllDescendantActions = [];
     private bool AllDescendants => allDescendantActions.Contains(ResourceAccessAction.Discover) && allDescendantActions.Contains(ResourceAccessAction.Use);

@@ -88,7 +88,7 @@
   <data name="DenyDiscover" xml:space="preserve"><value>Interdire la découverte</value></data>
   <data name="DenyUse" xml:space="preserve"><value>Interdire l’utilisation</value></data>
   <data name="RelatedTitle" xml:space="preserve"><value>Accès aux ressources liées</value></data>
-  <data name="RelatedHelp" xml:space="preserve"><value>Accordez la découverte et l’utilisation à la collection vérifiée. Les périmètres éligibles proviennent des accès enregistrés du parent.</value></data>
+  <data name="RelatedHelp" xml:space="preserve"><value>Gérez la découverte et l’utilisation de cette collection de ressources.</value></data>
   <data name="RelatedSearch" xml:space="preserve"><value>Rechercher un tenant ou un workspace</value></data>
   <data name="RelatedResources" xml:space="preserve"><value>{0} ressources liées</value></data>
   <data name="RelatedInherited" xml:space="preserve"><value>Hérité</value></data>
@@ -96,7 +96,7 @@
   <data name="RelatedRestore" xml:space="preserve"><value>Rétablir l’héritage</value></data>
   <data name="RelatedEmpty" xml:space="preserve"><value>Aucun périmètre descendant éligible. Enregistrez d’abord les accès du parent.</value></data>
   <data name="RelatedFailures" xml:space="preserve"><value>{0} modifications n’ont pas été appliquées. Vérifiez les exceptions ou rechargez après un conflit.</value></data>
-  <data name="RelatedDetails" xml:space="preserve"><value>Ressources et exceptions</value></data>
+  <data name="RelatedDetails" xml:space="preserve"><value>Exceptions par ressource</value></data>
   <data name="RelatedUsage" xml:space="preserve"><value>{0}/{1} autorisées</value></data>
   <data name="RelatedNoMembers" xml:space="preserve"><value>Aucune ressource liée vérifiée n’est disponible.</value></data>
   <data name="AccessRefreshed" xml:space="preserve"><value>Accès mis à jour.</value></data>
@@ -106,7 +106,7 @@
   <data name="Rule.toolset_inherited" xml:space="preserve"><value>Hérité d’un toolset</value></data>
   <data name="Rule.access_relationship_invalid" xml:space="preserve"><value>Preuve d’appartenance invalide</value></data>
   <data name="RelatedTenantRule" xml:space="preserve"><value>Règle du tenant</value></data>
-  <data name="RelatedSelectionHelp" xml:space="preserve"><value>Sélectionnez des ressources pour limiter la prochaine action de périmètre. Sans sélection, elle s’applique à toute la collection.</value></data>
+  <data name="RelatedSelectionHelp" xml:space="preserve"><value>La sélection limite les prochaines modifications. Sans sélection, toute la collection est concernée. Ouvrez une ressource pour vérifier ou supprimer ses exceptions explicites.</value></data>
   <data name="SelectResource" xml:space="preserve"><value>Sélectionner {0}</value></data>
   <data name="Kind.Tool" xml:space="preserve"><value>Outil</value></data>
   <data name="Kind.ToolSet" xml:space="preserve"><value>Toolset</value></data>
@@ -125,4 +125,35 @@
   <data name="RelatedRefresh" xml:space="preserve"><value>Actualiser</value></data>
   <data name="RelatedUnavailable" xml:space="preserve"><value>{0} inactives ou indisponibles</value></data>
   <data name="RelatedExceptionCount" xml:space="preserve"><value>{0} exceptions sur les ressources</value></data>
+  <data name="SavedShort" xml:space="preserve"><value>Enregistré</value></data>
+  <data name="Manage" xml:space="preserve"><value>Gérer</value></data>
+  <data name="PendingChanges" xml:space="preserve"><value>Modifications non enregistrées</value></data>
+  <data name="ResourceType" xml:space="preserve"><value>Type</value></data>
+  <data name="ResourceSearch" xml:space="preserve"><value>Rechercher une ressource…</value></data>
+  <data name="RelatedGovernedTitle" xml:space="preserve"><value>Accès aux ressources gouvernées</value></data>
+  <data name="RelatedMembersTitle" xml:space="preserve"><value>Accès aux outils membres</value></data>
+  <data name="RelatedToolsTitle" xml:space="preserve"><value>Accès aux outils du fournisseur</value></data>
+  <data name="RelatedScopePicker" xml:space="preserve"><value>Tenant ou Workspace</value></data>
+  <data name="RelatedAllScopes" xml:space="preserve"><value>Tous les périmètres</value></data>
+  <data name="RelatedPickerHelp" xml:space="preserve"><value>Choisissez les périmètres à afficher. Les modifications prennent effet après enregistrement. Une règle Tenant inclut les Workspaces actuels et futurs.</value></data>
+  <data name="RelatedScopeList" xml:space="preserve"><value>Accès aux ressources liées par périmètre</value></data>
+  <data name="RelatedAccessColumn" xml:space="preserve"><value>Accès</value></data>
+  <data name="RelatedOriginColumn" xml:space="preserve"><value>Origine et exceptions</value></data>
+  <data name="RelatedTenantHelp" xml:space="preserve"><value>Workspaces actuels et futurs</value></data>
+  <data name="RelatedPending.Allow" xml:space="preserve"><value>Autorisation en attente</value></data>
+  <data name="RelatedPending.Deny" xml:space="preserve"><value>Refus en attente</value></data>
+  <data name="RelatedPending.Inherit" xml:space="preserve"><value>Rétablissement de l’héritage en attente</value></data>
+  <data name="RelatedParentRequired" xml:space="preserve"><value>Accès au parent requis</value></data>
+  <data name="RelatedNotGranted" xml:space="preserve"><value>Non accordé</value></data>
+  <data name="RelatedInheritedFrom" xml:space="preserve"><value>Hérité de {0}</value></data>
+  <data name="RelatedTenantOption" xml:space="preserve"><value>Tenant · {0} · tous les Workspaces</value></data>
+  <data name="RelatedWorkspaceOption" xml:space="preserve"><value>Workspace · {0}</value></data>
+  <data name="RelatedAvailabilityHelp" xml:space="preserve"><value>{0} ressources inactives ou indisponibles. Accorder l’accès ne les active pas.</value></data>
+  <data name="RelatedManageExceptions" xml:space="preserve"><value>Gérer les exceptions</value></data>
+  <data name="RelatedSaveFailed" xml:space="preserve"><value>Les modifications n’ont pas pu être enregistrées. Elles restent en attente. Vérifiez les accès enregistrés avant de réessayer.</value></data>
+  <data name="RelatedReview" xml:space="preserve"><value>Revoir les accès enregistrés et conserver les modifications</value></data>
+  <data name="RelatedPendingHelp" xml:space="preserve"><value>Modifications de périmètre en attente : {0}. Les compteurs indiquent les accès effectifs enregistrés.</value></data>
+  <data name="RelatedInheritedPending" xml:space="preserve"><value>Règle héritée de {0} en attente</value></data>
+  <data name="Kind.DataSourceProfileRevision" xml:space="preserve"><value>Profil de source de données publié</value></data>
+  <data name="ResourceResults" xml:space="preserve"><value>Résultats : {0} sur {1}</value></data>
 </root>

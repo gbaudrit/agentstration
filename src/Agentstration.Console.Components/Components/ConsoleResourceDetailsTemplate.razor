@@ -97,12 +97,12 @@
     [Parameter] public string? TestId { get; set; }
 
     private string? accessIdentity;
-    private bool accessDirty;
+    private bool accessDirty, relatedAccessDirty;
     private string EffectiveIdentity => Resource is null ? $"{ResourceIdentity}|pending" : $"{ResourceIdentity}|{Resource.Uid}|{Resource.ScopeRef}|{Resource.Namespace}|{Resource.Kind}|{Resource.Name}";
     private ResourceLoadState? EffectiveLoadState => LoadState is null ? null : LoadState with { HasContent = Resource is not null && LoadState.HasContent };
     private bool CanManageAccess => AllowAccess && Resource is { ScopeRef: not null } && Resource.Uid != Guid.Empty
         && ResourceOwnershipContext.CanManage(Resource.ScopeRef, Services);
-    private bool HasUnsavedChanges => HasDraft || accessDirty || HasAdditionalDraft;
+    private bool HasUnsavedChanges => HasDraft || accessDirty || relatedAccessDirty || HasAdditionalDraft;
     private ResourceReadOnlyReason? EffectiveReadOnlyReason => Resource is null ? null
         : Resource.ScopeRef is null ? DefinitionReadOnlyReason ?? ResourceReadOnlyReason.Unspecified
         : !(DefinitionContextScope is { } context ? Resource.ScopeRef == context : ResourceOwnershipContext.CanManage(Resource.ScopeRef, Services)) ? ResourceReadOnlyReason.Inherited
@@ -114,16 +114,25 @@
         {
             var identity = EffectiveIdentity;
             var resource = Resource ?? throw new InvalidOperationException("Access requires a saved resource.");
-            return @<div><ResourceAccessPanel OwnerScopeRef="resource.ScopeRef!.Value" Namespace="resource.Namespace"
+            return @<div class="resource-editor-view"><ResourceAccessPanel OwnerScopeRef="resource.ScopeRef!.Value" Namespace="resource.Namespace"
                 Kind="@resource.Kind" Name="@resource.Name" ResourceUid="resource.Uid" Generation="resource.Generation" Version="@AccessVersion"
                 Governance="resource.Governance" EvaluateSavedAccess="EvaluateSavedAccess" DraftChanged="value => AccessDraftChanged(identity, value)" PolicySaved="() => accessRevision++" />
-                @if (RelatedAccessContent is not null) { <div @key="accessRevision">@RelatedAccessContent</div> }
+                @if (RelatedAccessContent is not null)
+                {
+                    <CascadingValue TValue="EventCallback<bool>" Name="RelatedAccessDraftChanged" Value="@(EventCallback.Factory.Create<bool>(this, value => RelatedAccessDraftChanged(identity, value)))">
+                        <CascadingValue TValue="int" Name="ResourceAccessRevision" Value="@accessRevision">@RelatedAccessContent</CascadingValue>
+                    </CascadingValue>
+                }
             </div>;
         }
     }
     private void AccessDraftChanged(string identity, bool value)
     {
         if (identity == EffectiveIdentity && CanManageAccess) accessDirty = value;
+    }
+    private void RelatedAccessDraftChanged(string identity, bool value)
+    {
+        if (identity == EffectiveIdentity && CanManageAccess) relatedAccessDirty = value;
     }
     private RenderFragment YamlEditor => @<ResourceYamlEditor InputTestId="@YamlInputTestId" Value="@Yaml" ValueChanged="YamlChanged" ReadOnly="@(YamlReadOnly || EffectiveReadOnlyReason is not null)" Busy="Busy"
         Error="@YamlError" Label="@YamlLabel" Feedback="@YamlFeedback" />;
@@ -139,7 +148,7 @@
         if (Resource is null && EffectiveLoadState?.BlocksContent != true)
             throw new InvalidOperationException("A pending resource requires a blocking load state.");
         var identity = EffectiveIdentity;
-        if (accessIdentity != identity || !CanManageAccess) accessDirty = false;
+        if (accessIdentity != identity || !CanManageAccess) { accessDirty = relatedAccessDirty = false; accessRevision = 0; }
         accessIdentity = identity;
     }
 }

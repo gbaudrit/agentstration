@@ -2,27 +2,35 @@
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceAccessPanelStrings> Localizer
 
-<section data-testid="governed-resource-inventory" data-parent-uid="@ParentUid">
+<section class="related-inventory" data-testid="governed-resource-inventory" data-parent-uid="@ParentUid">
     @if (loading) { <LoadingState Message="@Localizer["Loading"]" /> }
     else if (failed) { <p role="alert">@Localizer["UnableToLoadMessage"]</p> }
     else if (snapshot is not null)
     {
         <p>@Localizer["RelatedResources", snapshot.Resources.Count]</p>
-        <CollectionView TItem="ResourceRelatedAccessItem" Items="snapshot.Resources" IdentityLabel="@Localizer["ResourceIdentity"]" InformationLabels="@(new[] { Localizer["Scope"].Value })">
-            <Identity Context="item"><CollectionIdentity DisplayName="@(item.DisplayName ?? item.Name)" Name="@item.Name" Namespace="@item.Resource.Namespace.Value" Href="@RelatedResourcePresentation.Href(Services, item.Resource.Kind, item.Name, item.Resource.Namespace, item.Resource.OwnerScopeRef)" IconName="layers"><Badges><small>@KindLabel(item.Resource.Kind)</small></Badges></CollectionIdentity></Identity>
-            <Information Context="item"><ResourceScopeBadge ScopeRef="item.Resource.OwnerScopeRef" /></Information>
+        <CollectionView TItem="ResourceRelatedAccessItem" Items="FilteredResources" IdentityLabel="@Localizer["ResourceIdentity"]" ScopeLabel="@Localizer["Scope"]" InformationLabels="@(new[] { Localizer["ResourceType"].Value })">
+            <Toolbar><SearchBox Value="@search" ValueChanged="value => search = value" Label="@Localizer["ResourceSearch"]" Placeholder="@Localizer["ResourceSearch"]" />
+                @if (!string.IsNullOrWhiteSpace(search)) { <small role="status">@Localizer["ResourceResults", FilteredResources.Count, snapshot.Resources.Count]</small> }
+            </Toolbar>
+            <Identity Context="item"><CollectionIdentity DisplayName="@(item.DisplayName ?? item.Name)" Name="@item.Name" Namespace="@item.Resource.Namespace.Value" Href="@RelatedResourcePresentation.Href(Services, item.Resource.Kind, item.Name, item.Resource.Namespace, item.Resource.OwnerScopeRef)" IconName="@RelatedResourcePresentation.IconName(item.Resource.Kind)">
+                <IconBadges><ResourceScopeBadge ScopeRef="item.Resource.OwnerScopeRef" IconOnly /><ManagedResourceBadge IsManaged="@(snapshot.Parent.Kind == "ExtensionRegistration")" IsReadOnly="@(!ResourceOwnershipContext.CanManage(item.Resource.OwnerScopeRef, Services))" IconOnly /></IconBadges>
+            </CollectionIdentity></Identity>
+            <Scope Context="item"><ResourceScopeBadge ScopeRef="item.Resource.OwnerScopeRef" /></Scope>
+            <Information Context="item"><CollectionValue Label="@Localizer["ResourceType"]"><span class="related-resource-kind">@KindLabel(item.Resource.Kind)</span></CollectionValue></Information>
         </CollectionView>
     }
 </section>
 
 @code {
     private IResourceAccessPolicyClient Policies => Services.GetService<IResourceAccessPolicyClient>() ?? throw new InvalidOperationException("Resource access services are unavailable.");
-    private IResourceScopeInventoryClient Scopes => Services.GetService<IResourceScopeInventoryClient>() ?? throw new InvalidOperationException("Scope inventory services are unavailable.");
     [Parameter, EditorRequired] public Guid ParentUid { get; set; }
     private string KindLabel(string kind) { var label = Localizer["Kind." + kind]; return label.ResourceNotFound ? kind : label.Value; }
     private Guid loadedUid;
     private readonly CancellationTokenSource cancellation = new();
     private ResourceRelatedAccessSnapshot? snapshot;
+    private string search = string.Empty;
+    private IReadOnlyList<ResourceRelatedAccessItem> FilteredResources => snapshot?.Resources.Where(item =>
+        $"{item.DisplayName} {item.Name} {item.Resource.Namespace.Value} {KindLabel(item.Resource.Kind)}".Contains(search, StringComparison.CurrentCultureIgnoreCase)).ToArray() ?? [];
     private bool loading, failed;
     protected override async Task OnParametersSetAsync()
     {

@@ -5,6 +5,21 @@ namespace Agentstration.Web.Console;
 
 public static class RelatedResourcePresentation
 {
+    public static string IconName(string kind) => kind switch
+    {
+        "Tool" => "wrench",
+        "ToolProvider" => "server",
+        "ToolDefinition" or "ToolDefinitionVersion" => "file-code",
+        "Flow" or "FlowVersion" => "sitemap",
+        "Agent" => "robot",
+        "DataSourceProfile" or "DataSourceProfileRevision" or "DataSource" => "database",
+        "ExtensionBundleInstallation" => "package",
+        "SourceProvider" => "plug",
+        "Storage" or "StorageType" => "archive",
+        "ConnectedService" or "ConnectedServiceType" => "plug-connected",
+        _ => "layers"
+    };
+
     public static string? Href(IServiceProvider services, string kind, string name, ResourceNamespace ns,
         ResourceScopeRef owner, string section = "overview")
     {
