@@ -7535,7 +7535,7 @@
     {
       "id": "related-feature-collection",
       "source": "src/Agentstration.Console.Components/Components/Pages/RelatedResourceCollection.razor",
-      "line": 22,
+      "line": 28,
       "host": "console",
       "routes": [
         "/extensions/{RegistrationName}",
