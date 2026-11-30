@@ -14,6 +14,7 @@ import extensions
 import lifecycle
 import preview
 import access_host
+import credential_host
 
 GUEST_ROOT = Path('/srv/agentstration-preview')
 REGISTRY = 'localhost:5001'
@@ -28,8 +29,16 @@ def local_request(request):
     return contract.validate(value)
 
 
-def run(action, request, registry_image=None, root=GUEST_ROOT, access_config=None, access_owner=None, extension_configuration=None):
+def run(action, request, registry_image=None, root=GUEST_ROOT, access_config=None, access_owner=None, extension_configuration=None, credential_context=None):
     contract.operation(action, request)
+    credential_context = credential_context or (json.loads((root / 'credential-context.json').read_text())
+                                                if (root / 'credential-context.json').is_file() else None)
+    if credential_context:
+        credential_host.validate_context(credential_context, request['environmentId'])
+        if action != 'destroy':
+            credential_host.verify_guard(root=root, owner=credential_context['ownerId'])
+        if action == 'deploy':
+            preview.private_write(root / 'credential-context.json', json.dumps(credential_context))
     preview.require(request['provider'] == 'azure-vm', 'The guest accepts Azure requests only.')
     settings = extensions.configuration(extension_configuration or {}, request.get('extensions', {})) if action == 'deploy' else {}
     saved = root / 'azure-request.json'
@@ -46,6 +55,7 @@ def run(action, request, registry_image=None, root=GUEST_ROOT, access_config=Non
         preview.require(action == 'deploy', 'Guest tooling is not initialized; inspect provisioning before retrying.')
     selected = local_request(request)
     started = time.monotonic()
+    isolation = {'credential_isolation': True} if credential_context else {}
     route_file = root / 'access.json'
     route = preview.read_json(route_file) if route_file.exists() else None
     if route:
@@ -84,19 +94,22 @@ def run(action, request, registry_image=None, root=GUEST_ROOT, access_config=Non
                 nonlocal opened
                 preview.require(started.get('observedImages', {}).get('server') == contract.images(selected)['server']['reference'],
                                 'Administration belongs to another server image.')
-                access_host.wait_for_administration()
-                preview.private_write(route_file, json.dumps(route) + '\n')
-                access_host.start(root, access_config)
-                opened = True
+                if access_config:
+                    access_host.wait_for_administration()
+                    preview.private_write(route_file, json.dumps(route) + '\n')
+                    access_host.start(root, access_config, **isolation)
+                    opened = True
+                if credential_context:
+                    credential_host.publish(credential_context, request['environmentId'], root)
             try:
                 result = lifecycle.execute(action, selected, root / 'state', extension_configuration=settings,
-                    **({'after_start': open_administration} if access_config else {}))
+                    **({'after_start': open_administration} if access_config or credential_context else {}))
             except (ValueError, RuntimeError, subprocess.SubprocessError, OSError):
                 if not opened:
                     raise
                 result = lifecycle.execute('status', selected, root / 'state')
                 if (result.get('observedImages', {}).get('server') != contract.images(selected)['server']['reference']
-                        or not access_host.administration_ready() or not access_host.ready(route['ownerId'])):
+                        or not access_host.administration_ready() or not access_host.ready(route['ownerId'], **isolation)):
                     access_host.stop(root, route['ownerId'])
                     raise
                 # Observing an unready application succeeded; the provider still fails deployment.
@@ -124,7 +137,9 @@ def run(action, request, registry_image=None, root=GUEST_ROOT, access_config=Non
             'deploymentProfiles': result.get('deploymentProfiles', []),
             'bootstrapOutcome': result.get('bootstrapOutcome', 'not-confirmed'),
             'administrationReady': administration_ready, 'applicationReady': application_ready,
-            'accessReady': bool(route and action != 'destroy' and access_host.ready(route['ownerId'])),
+            'credentialPublished': bool(credential_context and action != 'destroy'
+                and credential_host.published(credential_context, request['environmentId'], root)),
+            'accessReady': bool(route and action != 'destroy' and access_host.ready(route['ownerId'], **isolation)),
             'guestOperationSeconds': round(time.monotonic() - started, 1),
             'memoryAvailableKiB': int(next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines()
                                           if line.startswith('MemAvailable:')))}
@@ -144,9 +159,11 @@ def main():
     protected = os.environ.pop('ACCESS_CONNECTOR', None)
     connector = json.loads(protected) if protected else None
     encoded_settings = os.environ.pop('EXTENSION_CONFIGURATION', None)
+    credential_context = os.environ.pop('CREDENTIAL_CONTEXT', None)
     settings = base64.b64decode(encoded_settings, validate=True).decode() if encoded_settings else '{}'
     result = run(args.operation, contract.loads(args.request.read_text()), args.registry_image,
-                 access_config=connector, access_owner=args.access_owner, extension_configuration=settings)
+                 access_config=connector, access_owner=args.access_owner, extension_configuration=settings,
+                 credential_context=json.loads(credential_context) if credential_context else None)
     print('AGENTSTRATION_RESULT=' + json.dumps(result, separators=(',', ':')))
 
 

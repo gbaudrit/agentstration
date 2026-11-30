@@ -113,6 +113,8 @@ def completed(result, operation, repository, run_url, request=None, reset_before
         titles[state] = 'Environment running — access not confirmed'
     if state != 'running' and result.get('administrationReady') is True and result.get('url'):
         titles[state] = 'Administration available — initialization incomplete'
+        if result.get('bootstrapCredentialPublished') is False and result.get('applicationReady') is True:
+            titles[state] = 'Administration available — password delivery incomplete'
     lines = ['**' + titles[state] + '**', 'Environment: `' + result['environmentId'] + '`.']
     requested = [item['guid'] for item in (request or {}).get('deploymentProfiles', [])]
     applied = result.get('deploymentProfiles', [])
@@ -122,8 +124,25 @@ def completed(result, operation, repository, run_url, request=None, reset_before
                      + '; Bootstrap: **' + result.get('bootstrapOutcome', 'not-confirmed') + '**.')
     if result.get('url'):
         lines += ['[**Open Agentstration**](' + result['url'] + ')']
+        delivery = result.get('bootstrapCredentialDelivery')
+        if delivery is not None:
+            import preview_mail
+            preview.require(delivery in preview_mail.DELIVERIES, 'Invalid preview email delivery state.')
+            lines.append({
+                'email-submitted': 'Access details sent through the configured email notification. Check the configured inboxes and spam folders.',
+                'email-failed': 'Email notification failed. The preview remains available; check the protected SMTP settings and retry `/preview deploy`. Key Vault details are withheld from public feedback.',
+                'email': 'Key Vault details are withheld from public feedback. Use `/preview deploy` to request the configured email notification.'
+            }[delivery])
+        elif result.get('bootstrapCredential') and request:
+            import azure_credentials
+            credential = azure_credentials.validate_public(request, result['bootstrapCredential'])
+            lines.append('[**Retrieve the Bootstrap password in Azure Key Vault**](' + credential['portalUrl'] + ')\n\n'
+                         'Secret: `' + credential['secretName'] + '`. Open its current version and select **Show Secret Value**. Azure RBAC authorization is required.')
+        elif result.get('bootstrapCredentialPublished') is False:
+            lines.append('Key Vault password delivery is not confirmed. Check deployment permissions and retry `/preview deploy`.')
         if state != 'running':
-            lines.append('Administrative access is available. Deployment readiness is not confirmed; ordinary execution remains fenced.')
+            lines.append('Application readiness is confirmed; deployment checks remain incomplete.' if result.get('applicationReady') is True else
+                         'Administrative access is available. Deployment readiness is not confirmed; ordinary execution remains fenced.')
     if state == 'destroyed':
         lines.append('This preview’s VM, disks/IP and application data have been removed. Shared services are retained.')
         deletion = result.get('deletion') or {}

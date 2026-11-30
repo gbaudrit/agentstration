@@ -31,6 +31,18 @@ on:
 permissions:
   contents: read
 jobs:
+  credential-isolation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify real metadata packets are dropped in an isolated test network
+        run: python3 scripts/preview/credential_guard_smoke.py
+
   access-configuration:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.cloudflare_access
     runs-on: ubuntu-24.04

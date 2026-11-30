@@ -480,6 +480,27 @@ class AzureTests(unittest.TestCase):
         self.assertEqual([], azure.error_codes('ERROR: plain message containing {"code":"SensitiveMessageContent"}'))
         self.assertEqual(['AuthorizationFailed'], azure.error_codes('ERROR: (AuthorizationFailed) {not-json'))
 
+    def test_rest_errors_retain_only_codes_from_a_complete_known_http_wrapper(self):
+        secret = 'https://private.example.test/fixture?sig=disposable-fixture'
+        for reason, code in (('Not Found', 'SecretNotFound'), ('Forbidden', 'AuthorizationFailed'),
+                             ('Bad Request', 'BadParameter'), ('Conflict', 'Conflict')):
+            with self.subTest(reason=reason):
+                payload = {'error': {'code': code, 'message': secret, 'target': secret,
+                                    'details': [{'code': 'NestedFailure', 'message': secret}]}}
+                failure = subprocess.CompletedProcess([], 1, secret, 'ERROR: ' + reason + '(' + json.dumps(payload) + ')')
+                with patch.object(subprocess, 'run', return_value=failure):
+                    with self.assertRaises(RuntimeError) as error:
+                        azure.command(['az', 'rest', '--method', 'get', '--url', secret])
+                self.assertIn('[' + code + ', NestedFailure]', str(error.exception))
+                self.assertNotIn(secret, str(error.exception))
+
+        for diagnostic in ('Not Found({not-json})', 'Not Found({"code":"SecretNotFound"}',
+                           'Not Found({"code":"SecretNotFound"} arbitrary message)',
+                           'plain message({"code":"SensitiveMessageContent"})',
+                           'WARNING: Not Found({"code":"SensitiveWarningContent"})\nERROR: plain failure'):
+            with self.subTest(diagnostic=diagnostic):
+                self.assertEqual([], azure.error_codes('ERROR: ' + diagnostic))
+
     def test_error_code_output_is_bounded_for_large_arm_detail_lists(self):
         payload = {'code': 'InvalidTemplateDeployment',
                    'details': [{'code': 'Failure' + str(i)} for i in range(100)]}
