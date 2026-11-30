@@ -74,7 +74,7 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(['foundry'], [d['inputs']['extension'] for d in self.api.dispatches])
 
     def test_opt_out_finishes_pending_publication_status_without_dispatching(self):
-        self.api.actions['ci']['status'] = 'in_progress'
+        self.api.actions['jobs'][-1].update(status='in_progress', conclusion=None)
         self.assertFalse(publication.dispatch(self.github, 1, self.event))
         self.api.pull['labels'] = []
         event = {**self.event, 'action': 'unlabeled', 'label': {'name': 'preview:auto'}}
@@ -83,7 +83,7 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual([], self.api.dispatches)
 
     def test_repeated_wait_events_do_not_append_identical_commit_statuses(self):
-        self.api.actions['ci']['status'] = 'in_progress'
+        self.api.actions['jobs'][-1].update(status='in_progress', conclusion=None)
         self.assertFalse(publication.dispatch(self.github, 1, self.event))
         count = len(self.api.statuses)
         self.assertFalse(publication.dispatch(self.github, 1, self.event))
@@ -124,13 +124,25 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual([{'ref': 'main', 'inputs': {'dry_run': False}}], self.api.dispatches)
         self.assertTrue(all(s['state'] == 'success' for s in self.api.statuses))
 
-    def test_pending_or_failed_pr_workflows_do_not_dispatch_publication(self):
-        other = self.api.actions['runs'][1]
+    def test_pending_or_failed_required_check_does_not_dispatch_publication(self):
+        required = self.api.actions['jobs'][-1]
         for status, conclusion, expected in (('in_progress', None, 'pending'), ('completed', 'failure', 'failure')):
-            other.update(status=status, conclusion=conclusion)
+            required.update(status=status, conclusion=conclusion)
             self.assertFalse(publication.dispatch(self.github, 1, self.event))
             self.assertEqual([], self.api.dispatches)
             self.assertEqual(expected, self.api.statuses[-1]['state'])
+
+    def test_successful_required_check_promotes_archives_after_optional_diagnostic_cancellation(self):
+        self.api.actions = fixture(components=['server', 'maf-worker'])
+        self.api.actions['ci']['conclusion'] = 'cancelled'
+        self.api.actions['jobs'].append({'id': 400, 'name': 'hosted-module-diagnostics-other', 'run_id': 101,
+                                         'run_attempt': 1, 'status': 'completed', 'conclusion': 'cancelled'})
+        self.assertTrue(publication.dispatch(self.github, 1, self.event))
+        self.assertEqual(['server', 'maf-worker'], [value['inputs']['extension'] for value in self.api.dispatches])
+        with patch.object(publication.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, b'', b'manifest unknown')):
+            gate = publication.needs_publication(self.github, 1, self.sha, 'server', 101, 1, self.selector)
+        self.assertEqual('false', gate['build'])
+        self.assertEqual('501', gate['artifact-id'])
 
     def test_existing_image_is_verified_and_skips_build(self):
         with patch.object(publication.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, b'index', b'')):

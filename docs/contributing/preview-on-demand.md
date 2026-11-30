@@ -123,6 +123,15 @@ when that database profile is wanted; SQLite remains the default. Another PR,
 branch or SHA cannot be selected from a PR comment: use an ordinary issue or the
 manual form for that purpose. Fork PR deployment is refused.
 
+PR image publication and deployment selection require the latest `build-and-test`
+job from the exact head's CI run to succeed. This explicitly named aggregate owns
+the required build/test policy; admission does not discover branch-protection or
+ruleset requirements dynamically. Optional diagnostics and parallel workflows do
+not block an otherwise successful aggregate, even if they cancel the overall CI
+run. Each affected OCI image still needs its successful validation and exact
+immutable archive. A missing, pending, skipped, failed or cancelled aggregate
+never authorizes publication or deployment.
+
 On an ordinary issue, without `ref`, discovery uses GitHub's native linked **open** PRs that close the
 issue (the Development relationship), through `closedByPullRequestsReferences`.
 A plain mention in an issue body/comment does not select code. Exactly one linked
