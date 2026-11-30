@@ -33,6 +33,7 @@ public sealed partial class KnowledgeSourceEditorTests
         Assert.IsFalse(add.HasAttribute("disabled"));
         add.Click();
         rendered.Render(parameters => parameters.Add(value => value.Value, calls));
+        Assert.IsFalse(rendered.Find("[data-testid=flow-sequence-call] .source-step-editor").HasAttribute("hidden"));
         Assert.AreEqual("select", calls.Single().Function!.Name);
         Assert.IsNull(calls.Single().Flow);
         Assert.Contains(description, rendered.Find("[data-testid=function-description]").TextContent);

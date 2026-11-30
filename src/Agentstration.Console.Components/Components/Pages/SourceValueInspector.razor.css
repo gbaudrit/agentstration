@@ -1,4 +1,10 @@
-.source-value-scroll { overflow: auto; max-height: 65vh; }
-table { width: 100%; border-collapse: collapse; }
-th,td { text-align: start; vertical-align: top; padding: .4rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 65vh; overflow: auto; }
+.source-value-inspector { min-width:0; }
+.source-value-inspector > .form-actions { justify-content:start; margin:.5rem 0 .75rem; }
+.source-value-scroll { overflow:auto; max-height:60vh; border:1px solid var(--border); border-radius:.45rem; }
+table { width:100%; border-collapse:collapse; font-size:.875rem; }
+th,td { text-align:start; vertical-align:top; padding:.45rem .55rem; border-bottom:1px solid var(--border); overflow-wrap:anywhere; }
+th { background:var(--surface-2); position:sticky; top:0; z-index:1; }
+td:first-child { min-width:7rem; }
+td:nth-child(2) { width:6rem; }
+.source-value-type { display:inline-block; padding:.05rem .4rem; border-radius:.35rem; background:var(--surface-2); font-family:monospace; }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:60vh; overflow:auto; padding:.75rem; background:var(--surface-2); border:1px solid var(--border); border-radius:.45rem; font-size:.8rem; line-height:1.5; }

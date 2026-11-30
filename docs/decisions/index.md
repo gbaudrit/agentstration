@@ -362,4 +362,4 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 278. [ADR-0278 — Preview access references can use private SMTP notifications](0278-preview-access-references-can-use-private-smtp-notifications.md)
 
-279. [ADR-0279 — Source authoring keeps contracts and raw samples separate](0279-source-authoring-keeps-contracts-and-raw-samples-separate.md)
+280. [ADR-0280 — Source authoring keeps contracts and raw samples separate](0280-source-authoring-keeps-contracts-and-raw-samples-separate.md)

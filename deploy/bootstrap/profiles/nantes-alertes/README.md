@@ -91,3 +91,24 @@ For a fresh local instance, compose `nantes-postgresql`, then `nantes-alertes`.
 A preview can instead compose `preview-postgresql-documents`, then Nantes with an
 explicit binding. Existing Vaults and Secrets are retained when upgrading; this
 change neither deletes them nor rotates their values.
+
+## Authoring RSS transformations
+
+`nantes-alertes` retains the raw RSS response. It does not publish a content XSD or
+configure transformations. To use the supplied generic RSS examples, explicitly
+apply `rss-2-0-schemas`, then `rss-2-0-functions`, at Instance scope.
+
+On the RSS Connected Service, open the discovered operation's **Content contract**
+action. The operation's dedicated section provides a full-width adoption form.
+Select the published `rss-2-0-xml` version, XML/RSS media type and `/content`
+boundary, then adopt explicitly. The XSD validates XML, while the operation's JSON
+transport envelope remains separate. Return to the Data Source configuration and
+explicitly adopt the new operation revision before saving; existing pins are not
+silently changed.
+
+Acquire one sample and use **Recalculate preview** after editing transformations.
+Selecting a left card inspects its already calculated intermediate value; it does
+not reacquire content. Failed transformations retain the raw sample. During the
+Console session, returning to the saved source restores its sample reference and
+rechecks authorization. Samples still expire after 15 minutes and are lost when
+the server restarts; **Replace sample** deliberately fetches a fresh response.

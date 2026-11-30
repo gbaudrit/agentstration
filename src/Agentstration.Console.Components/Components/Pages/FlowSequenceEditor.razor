@@ -6,15 +6,21 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<FunctionStrings> FunctionLocalizer
 
 <section class="form-section" data-testid="flow-sequence-editor" aria-busy="@loading.ToString().ToLowerInvariant()" data-load-revision="@loadRevision" data-preview-state="@(replay is null ? "none" : PreviewStale ? "stale" : "current")">
-    <h3>@Title</h3><p>@T("SequenceHelp")</p>
+    <p class="source-sequence-help">@T("SequenceHelp")</p>
     @if (loadFailed) { <p role="status">@T("SequenceUnavailable")</p> }
     @if (!loading && !loadFailed && options.Count == 0 && functionOptions.Count == 0) { <p role="status">@T("SequenceNoPublishedFlows")</p> }
+    <div class="source-sample-panel" data-testid="source-sample-status">
+        <div class="source-sample-summary"><UiIcon Name="database" /><div><strong>@T(sample is null ? "Preview.SampleMissing" : "Preview.State." + sample.State)</strong>
+            @if (sample is not null) { <span>@Localizer["Preview.AvailableUntil", sample.ExpiresAt.ToLocalTime().ToString("g")]</span> }
+        </div></div>
     <FormActions>
-        @if (SampleAcquisition is not null) { <button class="button-secondary" type="button" disabled="@(sampleBusy)" @onclick="AcquireSampleAsync" data-testid="source-sample-acquire">@T("Preview.Acquire")</button> }
+        @if (SampleAcquisition is not null) { <button class="button-secondary" type="button" disabled="@(sampleBusy)" @onclick="AcquireSampleAsync" data-testid="source-sample-acquire">@T(sample is null ? "Preview.Acquire" : "Preview.ReplaceSample")</button> }
         <button class="button-primary" type="button" disabled="@(sampleBusy || sample?.State != SourceSampleState.Ready || PreparedInputStale || SampleExpired || SampleParametersStale)" @onclick="ReplayAsync" data-testid="source-preview-recalculate">@T("Preview.Recalculate")</button>
         @if (sampleBusy && sample is { State: SourceSampleState.Pending or SourceSampleState.Running }) { <button type="button" class="button-secondary" @onclick="CancelSampleAsync">@T("Preview.CancelSample")</button> }
         @if (sample is not null) { <button class="text-button" type="button" disabled="@sampleBusy" @onclick="DeleteSampleAsync">@T("Preview.DeleteSample")</button> }
     </FormActions>
+    </div>
+    <p class="muted source-sample-help">@T("Preview.ReuseHelp")</p>
     @if (ConsumedSource is not null)
     {
         <div @oninput:stopPropagation @onchange:stopPropagation>
@@ -35,31 +41,41 @@
     @if (SampleExpired) { <p role="status">@T("Preview.Expired")</p> }
     @if (SampleParametersStale) { <p role="status">@T("Preview.PreparedStale")</p> }
     @if (PreparedInputStale) { <p role="status">@T("Preview.PreparedStale")</p> }
-    @if (sample?.ContextEvidence is { } evidence) { <details><summary>@T("Preview.Origin")</summary><SourceValueInspector Value="evidence" /></details> }
-    @if (sample is not null) { <p role="status">@T("Preview.State." + sample.State) · @sample.ExpiresAt.ToLocalTime() <code>@sample.ErrorCode</code> <CopyableValue Value="@sample.Id" /></p> }
+    @if (sample is not null) { <details><summary>@T("Preview.Origin")</summary><CopyableValue Value="@sample.Id" />@if (sample.ContextEvidence is { } evidence) { <SourceValueInspector Value="evidence" /> }</details> }
+    @if (sample?.ErrorCode is { } sampleError) { <p role="alert"><code>@sampleError</code></p> }
     @if (authoringFailed) { <p role="alert">@T("Preview.Unavailable")</p> }
     <div class="source-sequence-workbench"><div class="source-sequence-cards">
-    <button type="button" class="button-secondary source-input-card" aria-pressed="@(selectedPosition == 0)" @onclick="() => selectedPosition = 0" data-testid="source-sequence-input">0 · @T("Preview.Input")</button>
-    <button type="button" class="text-button" @onclick="FocusPreviewAsync">@T("Preview.Focus")</button>
+    <div class="source-sequence-heading"><h3>@(string.IsNullOrEmpty(Title) ? T("Preview.Sequence") : Title)</h3><span>@Localizer["Preview.StepCount", Value.Count]</span><button type="button" class="button-secondary" @onclick="FocusPreviewAsync" aria-label="@T("Preview.Focus")" title="@T("Preview.Focus")"><UiIcon Name="eye" /></button></div>
+    <section class="source-input-card @(selectedPosition == 0 ? "source-sequence-selected" : "")" @onclick="() => selectedPosition = 0">
+    <button type="button" class="source-step-select" aria-pressed="@(selectedPosition == 0)" @onclick="() => selectedPosition = 0" data-testid="source-sequence-input"><span class="source-step-number">0</span><strong>@T("Preview.Input")</strong></button>
+    @if (InputMediaType is { } mediaType) { <p class="source-input-format">@T("Preview.Content") · @mediaType</p> }
     @if (ContentInput is { } native) { <SequenceContractDetails Label="@T("Preview.Content")" Contract="native" /> }
     @if ((analysis?.Input ?? InputContract ?? sample?.Contract) is { } initial) { <SequenceContractDetails Label="@T("Preview.Output")" Contract="initial" /> }
+    </section>
     @if (Value.Count == 0) { <p class="muted">@T("SequenceIdentity")</p> }
     @for (var index = 0; index < Value.Count; index++)
     {
         var position = index; var call = Value[index]; var selected = options.FirstOrDefault(option => Key(option.Reference) == Key(FlowReference(call)));
         var function = call.Function is null ? null : functionOptions.FirstOrDefault(option => FunctionKey(option.Function.Reference) == FunctionKey(call.Function));
-        <fieldset class="form-section @(selectedPosition == position + 1 ? "source-sequence-selected" : "")" data-testid="flow-sequence-call" data-flow-reference="@Key(FlowReference(call))">
-            <legend><button type="button" class="text-button" aria-pressed="@(selectedPosition == position + 1)" @onclick="() => selectedPosition = position + 1" data-testid="source-sequence-select">@Localizer["SequencePosition", index + 1]</button></legend>
+        <section class="source-step-card @(selectedPosition == position + 1 ? "source-sequence-selected" : "")" data-testid="flow-sequence-call" data-flow-reference="@Key(FlowReference(call))" @onclick="() => selectedPosition = position + 1">
+            <div class="source-step-heading"><button type="button" class="source-step-select" aria-pressed="@(selectedPosition == position + 1)" @onclick="() => selectedPosition = position + 1" data-testid="source-sequence-select" @ref="stepButtons[position]"><span class="source-step-number">@(position + 1)</span><strong>@(function?.DisplayName ?? selected?.Label ?? call.Function?.Name ?? FlowReference(call).ResourceId)</strong></button>
+                <div class="source-step-actions" @onclick:stopPropagation>
+                    <button type="button" class="button-secondary" disabled="@(ReadOnly || index == 0)" @onclick="() => MoveAsync(position, -1)" data-testid="flow-sequence-up" aria-label="@T("SequenceUp")" title="@T("SequenceUp")"><UiIcon Name="arrow-up" /></button>
+                    <button type="button" class="button-secondary" disabled="@(ReadOnly || index == Value.Count - 1)" @onclick="() => MoveAsync(position, 1)" data-testid="flow-sequence-down" aria-label="@T("SequenceDown")" title="@T("SequenceDown")"><UiIcon Name="arrow-down" /></button>
+                    <button type="button" class="button-secondary" disabled="@ReadOnly" @onclick="() => RemoveAsync(position)" data-testid="flow-sequence-remove" aria-label="@T("SequenceRemove")" title="@T("SequenceRemove")"><UiIcon Name="trash" /></button>
+                </div>
+            </div>
             @if (analysis?.Steps.ElementAtOrDefault(position) is { } contracts)
             {
-                <p role="status" data-testid="sequence-compatibility">@T("Preview.Compatibility." + contracts.Compatibility)</p>
+                <div class="source-step-compatibility" data-testid="sequence-compatibility"><StatusBadge Text="@T("Preview.Compatibility." + contracts.Compatibility)" Status="@(contracts.Compatibility == SequenceCompatibility.Verified ? UiStatus.Success : contracts.Compatibility == SequenceCompatibility.Incompatible ? UiStatus.Danger : UiStatus.Neutral)" /></div>
                 <SequenceContractDetails Label="@T("Preview.Input")" Contract="contracts.Input" />
                 <SequenceContractDetails Label="@T("Preview.Output")" Contract="contracts.Output" />
                 @if (function?.Function.ImplementationId == "json.explode")
-                {
+                { <div class="source-step-editor" hidden="@(selectedPosition != position + 1)" @onclick:stopPropagation>
                     @if (contracts.Collections.Count > 0)
                     {
-                        <FormField Label="@T("Preview.Collection")" Help="@T("Preview.DerivedHelp")"><ClearableText Type="search" Value="@collectionSearches.GetValueOrDefault(position)" ValueChanged="value => collectionSearches[position] = value" Disabled="ReadOnly" />
+                        <FormField Label="@T("Preview.Collection")" Help="@T("Preview.DerivedHelp")">
+                        @if (contracts.Collections.Count > 8) { <ClearableText Type="search" Value="@collectionSearches.GetValueOrDefault(position)" ValueChanged="value => collectionSearches[position] = value" Disabled="ReadOnly" aria-label="@T("Preview.SearchCollections")" placeholder="@T("Preview.SearchCollections")" /> }
                         <ClearableSelect TValue="string" Value="@(call.Parameters.TryGetProperty("path", out _) ? "path:" + CollectionPath(call) : "")" ValueChanged="path => SetCollectionAsync(position, path, contracts)" disabled="@ReadOnly">
                             <option value="">@T("Preview.SelectCollection")</option>
                             @if (call.Parameters.TryGetProperty("path", out _) && contracts.Collections.All(c => c.DataPath != CollectionPath(call)))
@@ -69,11 +85,12 @@
                         </ClearableSelect></FormField>
                     }
                     else { <p role="status">@T("Preview.ManualRequired") <code>@contracts.Diagnostic</code></p> }
-                }
+                </div> }
                 @if (contracts.Unavailable) { <p role="alert">@T("Preview.Unavailable") <code>@contracts.Diagnostic</code></p> }
                 @if (contracts.Diagnostic == "sequence_derived_contract_stale") { <p role="alert">@T("Preview.DerivedStale")</p> }
                 @if (contracts.Diagnostic == "preview_flow_unsupported") { <p role="status">@T("Preview.UnsupportedFlow")</p> }
             }
+            <div class="source-step-editor" hidden="@(selectedPosition != position + 1)" @onclick:stopPropagation>
             @if (call.Function is not null)
             {
                 <FormField Label="@T("SequenceFunction")"><ClearableSelect TValue="string" AllowClear="false" Value="@FunctionKey(call.Function)" ValueChanged="value => SelectFunctionAsync(position, value)" disabled="@ReadOnly" data-testid="function-sequence-target">
@@ -81,7 +98,7 @@
                     @foreach (var choice in functionOptions) { <option value="@FunctionKey(choice.Function.Reference)" selected="@(FunctionKey(choice.Function.Reference) == FunctionKey(call.Function))">@choice.DisplayName</option> }
                 </ClearableSelect></FormField>
                 @if (function is not null)
-                { <FunctionDescription Description="@function.Description" ImplementationId="@function.Function.ImplementationId" BuiltIn="function.IsBuiltIn" /> }
+                { <details class="source-function-help"><summary>@T("Preview.FunctionHelp")</summary><FunctionDescription Description="@function.Description" ImplementationId="@function.Function.ImplementationId" BuiltIn="function.IsBuiltIn" /></details> }
                 @if (function is not null && FlowCompositionInputs.ExpectsText(function.Function.InputSchema))
                 { <p class="muted" data-testid="function-sequence-text-input-help">@T(position == 0 && call.FunctionInputSource != FlowCompositionFunctionInputSource.PreviousResult
                         && AcquisitionOutputSchema is { } response && FlowCompositionInputs.IsTextResponse(response)
@@ -119,21 +136,18 @@
             </div>
             <div><span>@T("Parameters")</span><JsonSchemaInputEditor Schema="selected?.Parameters" Value="call.Parameters" ValueChanged="value => SetParametersAsync(position, value)" Disabled="ReadOnly" /></div>
             }
-            <FormActions>
-                <button type="button" class="button-secondary" disabled="@(ReadOnly || index == 0)" @onclick="() => MoveAsync(position, -1)" data-testid="flow-sequence-up">@T("SequenceUp")</button>
-                <button type="button" class="button-secondary" disabled="@(ReadOnly || index == Value.Count - 1)" @onclick="() => MoveAsync(position, 1)" data-testid="flow-sequence-down">@T("SequenceDown")</button>
-                <button type="button" class="text-button" disabled="@ReadOnly" @onclick="() => RemoveAsync(position)" data-testid="flow-sequence-remove">@T("SequenceRemove")</button>
-            </FormActions>
-        </fieldset>
+            </div>
+        </section>
     }
-    </div><aside class="source-sequence-preview" aria-label="@T("Preview.Title")" data-testid="source-sequence-preview" @ref="previewRegion" tabindex="-1">
-        <h3>@T("Preview.Title") · @(selectedPosition == 0 ? T("Preview.Input") : Localizer["SequencePosition", selectedPosition].Value)</h3><p class="muted">@Title</p>
+    </div><aside class="source-sequence-preview" aria-label="@T("Preview.Title")" data-testid="source-sequence-preview" data-selected-position="@selectedPosition" @ref="previewRegion" tabindex="-1">
+        <div class="source-preview-heading"><h3>@T("Preview.Title")</h3><span>@Title</span></div>
+        <div class="source-preview-stage"><span class="source-step-number">@selectedPosition</span><div><strong>@SelectedStepLabel</strong><p>@T("Preview.SelectedResult")</p></div></div>
         @if (PreviewStale) { <p role="status" data-testid="source-preview-stale">@T("Preview.Stale")</p> }
         @if (replay?.ErrorCode is { } previewError) { <p role="alert">@T("Preview.Partial") <code>@previewError</code></p> }
         @if (SelectedPreview is { } shown) { <SourceValueInspector Value="shown" MediaType="@(selectedPosition == 0 ? InputMediaType : null)" />
             @if (selectedPosition == 0 && InputMediaType is not null && sample?.Value is { } envelope)
             { <details><summary>@T("Preview.Transport")</summary><SourceValueInspector Value="envelope" /></details> } }
-        else { <p>@T(sample is null ? SampleAcquisition is not null ? "Preview.NoSample" : "Preview.NoPreparedSample" : "Preview.NoStepResult")</p> }
+        else { <p>@T(sample is null ? SampleAcquisition is not null ? "Preview.NoSample" : "Preview.NoPreparedSample" : replay is null ? "Preview.RecalculateHelp" : "Preview.NoStepResult")</p> }
     </aside></div>
     <FormActions>
         <button type="button" class="button-secondary" disabled="@(!CanAddFunction)" @onclick="AddFunctionAsync" data-testid="function-sequence-add">@T("SequenceAddFunction")</button>
@@ -149,6 +163,7 @@
 
 @code {
     [Parameter] public string Title { get; set; } = string.Empty;
+    [Parameter] public string? SampleContextKey { get; set; }
     [Parameter] public IReadOnlyList<FlowCompositionCall> Value { get; set; } = [];
     [Parameter] public EventCallback<IReadOnlyList<FlowCompositionCall>> ValueChanged { get; set; }
     [Parameter] public JsonElement? InputSchema { get; set; }
@@ -173,7 +188,7 @@
         try
         {
             var prepared = await client.PrepareDataSourceAsync(new(source, rawSourceSampleId), cancellation.Token);
-            if (context == PrivacyKey && source == ConsumedSource) { sample = prepared; analyzed = ""; await AnalyzeAsync(); await SampleChanged.InvokeAsync(sample); }
+            if (context == PrivacyKey && source == ConsumedSource) { sample = prepared; RememberSample(); analyzed = ""; await AnalyzeAsync(); await SampleChanged.InvokeAsync(sample); }
         }
         catch (Exception error) when (error is not OperationCanceledException) { if (context == PrivacyKey) { authoringFailed = true; sample = null; replay = null; } }
         finally { sampleBusy = false; }
@@ -200,7 +215,7 @@
         if (Authoring is not { } client || ConsumedSource is null || consumedCandidates.SingleOrDefault(c => c.Id == consumedId) is not { } candidate) return;
         sampleBusy = true; authoringFailed = false;
         var source = ConsumedSource; var context = PrivacyKey;
-        try { var prepared = await client.PrepareConsumedAsync(new(source, candidate.Id, candidate.Namespace), cancellation.Token); if (context == PrivacyKey && source == ConsumedSource) { sample = prepared; analyzed = ""; await AnalyzeAsync(); await SampleChanged.InvokeAsync(sample); } }
+        try { var prepared = await client.PrepareConsumedAsync(new(source, candidate.Id, candidate.Namespace), cancellation.Token); if (context == PrivacyKey && source == ConsumedSource) { sample = prepared; RememberSample(); analyzed = ""; await AnalyzeAsync(); await SampleChanged.InvokeAsync(sample); } }
         catch (Exception error) when (error is not OperationCanceledException) { authoringFailed = true; }
         finally { sampleBusy = false; }
     }
@@ -212,6 +227,11 @@
     private SourceSequencePreview? replay;
     private SourceSequenceAnalysis? analysis;
     private int selectedPosition;
+    private int? pendingSelection;
+    private bool focusAddedCard;
+    private string? unavailableSampleId;
+    private string? preparedSampleKey;
+    private readonly Dictionary<int, ElementReference> stepButtons = [];
     private bool sampleBusy, authoringFailed;
     private string analyzed = "", replayDraft = "";
     private readonly HashSet<int> advanced = [];
@@ -225,6 +245,18 @@
     private string PrivacyKey => Services.GetService(typeof(ConsoleContextState)) is ConsoleContextState state && state.Current is { } context
         ? $"{context.UserId}:{context.SelectedScopeRef}:{context.WorkspaceId}" : "";
     private string privacyKey = "";
+    private SourceSampleSelectionState? SampleSelections => Services.GetService(typeof(SourceSampleSelectionState)) as SourceSampleSelectionState;
+    private string? SampleSelectionKey => SampleContextKey is null ? null : FunctionDigests.Compute(new { PrivacyKey, SampleContextKey, OwnerNamespace, SampleAcquisition, ConsumedSource });
+    private string? restoredSelectionKey;
+    private string SelectedStepLabel => selectedPosition == 0 ? T("Preview.Input") : Value.ElementAtOrDefault(selectedPosition - 1) is { } call
+        ? call.Function is { } function ? functionOptions.FirstOrDefault(c => FunctionKey(c.Function.Reference) == FunctionKey(function))?.DisplayName ?? function.Name
+            : options.FirstOrDefault(c => Key(c.Reference) == Key(FlowReference(call)))?.Label ?? FlowReference(call).ResourceId
+        : T("Preview.Input");
+    private void RememberSample()
+    {
+        if (!SampleParametersStale && !PreparedInputStale && SampleSelectionKey is { } key && sample is { } value) SampleSelections?.Remember(key, value.Id, value.ExpiresAt);
+    }
+
     private string? InputMediaType => sample is { IsRawOperationResponse: true, Value: { ValueKind: JsonValueKind.Object } value }
         && value.TryGetProperty("mediaType", out var media) && media.ValueKind == JsonValueKind.String
         && value.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String
@@ -237,11 +269,36 @@
     protected override async Task OnParametersSetAsync()
     {
         if (privacyKey != PrivacyKey) { privacyKey = PrivacyKey; sample = null; replay = null; analysis = null; analyzed = ""; consumedCandidates = []; consumedLoaded = false; }
+        if (pendingSelection is { } added && Value.Count >= added) { selectedPosition = added; pendingSelection = null; focusAddedCard = true; }
         selectedPosition = Math.Min(selectedPosition, Value.Count);
         var nextConsumed = ConsumedSource is null ? "" : FunctionDigests.Compute(ConsumedSource);
         if (nextConsumed != consumedKey) { consumedKey = nextConsumed; consumedCandidates = []; consumedLoaded = false; sample = null; replay = null; await SampleChanged.InvokeAsync(null); }
-        if (PreparedSample is not null && sample?.Id != PreparedSample.Id) sample = PreparedSample;
+        if (PreparedSample is { } prepared && prepared.Id != unavailableSampleId && sample?.Id != prepared.Id
+            && Authoring is { } preparedClient && preparedSampleKey != $"{PrivacyKey}:{prepared.Id}")
+        {
+            var context = PrivacyKey;
+            preparedSampleKey = $"{context}:{prepared.Id}";
+            try { var authorized = await preparedClient.GetAsync(prepared.Id, cancellation.Token); if (context == PrivacyKey) sample = authorized; }
+            catch (Exception error) when (error is not OperationCanceledException) { if (context == PrivacyKey) { unavailableSampleId = prepared.Id; sample = null; authoringFailed = true; } }
+        }
+        if (sample is null && PreparedSample is null && SampleSelectionKey is { } selection && restoredSelectionKey != selection)
+        {
+            restoredSelectionKey = selection;
+            if (SampleSelections?.Find(selection) is { } sampleId && Authoring is { } authoring)
+            {
+                var context = PrivacyKey;
+                try { var restored = await authoring.GetAsync(sampleId, cancellation.Token); if (context == PrivacyKey) { sample = restored; await SampleChanged.InvokeAsync(sample); } }
+                catch (Exception error) when (error is not OperationCanceledException) { SampleSelections.Forget(selection); authoringFailed = true; }
+            }
+        }
+        RememberSample();
         await AnalyzeAsync();
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!focusAddedCard || !stepButtons.TryGetValue(selectedPosition - 1, out var button)) return;
+        focusAddedCard = false;
+        await button.FocusAsync();
     }
     private async Task AnalyzeAsync()
     {
@@ -257,6 +314,7 @@
         sampleBusy = true; authoringFailed = false;
         var context = PrivacyKey;
         var acquisition = SampleAcquisition;
+        var previousSample = sample;
         try
         {
             var acquired = await client.AcquireAsync(new(acquisition, OwnerNamespace), cancellation.Token);
@@ -269,10 +327,11 @@
                 acquired = await client.GetAsync(acquired.Id, cancellation.Token);
             }
             if (context != PrivacyKey) return;
-            sample = acquired;
+            sample = acquired; replay = null;
+            RememberSample(); await SampleChanged.InvokeAsync(sample);
             analyzed = ""; await AnalyzeAsync();
         }
-        catch (Exception error) when (error is not OperationCanceledException) { if (context == PrivacyKey) { authoringFailed = true; sample = null; replay = null; } }
+        catch (Exception error) when (error is not OperationCanceledException) { if (context == PrivacyKey) { authoringFailed = true; sample = previousSample; } }
         finally { sampleBusy = false; }
     }
     private async Task ReplayAsync()
@@ -281,7 +340,17 @@
         sampleBusy = true; authoringFailed = false;
         var key = DraftKey;
         try { var result = await client.ReplayAsync(sample.Id, new(OwnerNamespace, Value), cancellation.Token); if (key == DraftKey) { replay = result; replayDraft = key; } }
-        catch (Exception error) when (error is not OperationCanceledException) { authoringFailed = true; sample = null; replay = null; }
+        catch (AgentstrationApiException error) when (error.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone)
+        {
+            if (key == DraftKey)
+            {
+                unavailableSampleId = sample?.Id;
+                authoringFailed = true; sample = null; replay = null;
+                if (SampleSelectionKey is { } selection) SampleSelections?.Forget(selection);
+                await SampleChanged.InvokeAsync(null);
+            }
+        }
+        catch (Exception error) when (error is not OperationCanceledException) { if (key == DraftKey) { authoringFailed = true; replay = null; } }
         finally { sampleBusy = false; }
     }
     private async Task DeleteSampleAsync()
@@ -289,6 +358,7 @@
         if (Authoring is not { } client || sample is null) return;
         try { await client.DeleteAsync(sample.Id, cancellation.Token); }
         catch (Exception error) when (error is not OperationCanceledException) { authoringFailed = true; }
+        if (SampleSelectionKey is { } key) SampleSelections?.Forget(key);
         sample = null; replay = null; await SampleChanged.InvokeAsync(null);
     }
     private static string CollectionPath(FlowCompositionCall call) => call.Parameters.TryGetProperty("path", out var path) ? path.GetString() ?? "" : "";
@@ -360,9 +430,12 @@
     }
     private static FlowCallReference FlowReference(FlowCompositionCall call) => call.Flow ?? new(string.Empty);
     private static string Key(FlowCallReference reference) => $"{reference.ScopeRef}|{reference.Namespace}|{reference.ResourceId}|{reference.Version}";
-    private Task AddFunctionAsync() => CanAddFunction
-        ? ValueChanged.InvokeAsync([.. Value, new FlowCompositionCall { Function = functionOptions[0].Function.Reference }])
-        : Task.CompletedTask;
+    private Task AddFunctionAsync()
+    {
+        if (!CanAddFunction) return Task.CompletedTask;
+        pendingSelection = Value.Count + 1;
+        return ValueChanged.InvokeAsync([.. Value, new FlowCompositionCall { Function = functionOptions[0].Function.Reference }]);
+    }
     private string FunctionKey(FunctionReference reference) => $"{reference.ScopeRef ?? ResourceOwnershipContext.TryGetCurrent(Services)}|{reference.Namespace ?? ResourceNamespace.Default}|{reference.Name}|{reference.Version}";
     private Task SelectFunctionAsync(int position, string? key) => ValueChanged.InvokeAsync(Value.Select((value, index) => index == position
         ? new FlowCompositionCall { Function = functionOptions.Single(choice => FunctionKey(choice.Function.Reference) == key).Function.Reference } : value).ToArray());
@@ -403,9 +476,12 @@
         var owner = ResourceOwnershipContext.TryGetCurrent(Services);
         if (owner is not null) functionOptions = await functions.ChoicesAsync(owner.Value, cancellation.Token);
     }
-    private Task AddAsync() => CanAddFlow
-        ? ValueChanged.InvokeAsync([.. Value, new FlowCompositionCall { Flow = options[0].Reference }])
-        : Task.CompletedTask;
+    private Task AddAsync()
+    {
+        if (!CanAddFlow) return Task.CompletedTask;
+        pendingSelection = Value.Count + 1;
+        return ValueChanged.InvokeAsync([.. Value, new FlowCompositionCall { Flow = options[0].Reference }]);
+    }
     private Task RemoveAsync(int position)
     {
         if (selectedPosition >= position + 1) selectedPosition = Math.Max(0, selectedPosition - 1);

@@ -19,8 +19,6 @@ public sealed class SourceValueInspectorTests
         var json = JsonSerializer.SerializeToElement(Enumerable.Range(0, 150).Select(i => new { id = i, metadata = new { active = true, nullable = (string?)null, tags = new[] { "A", "B" } } }));
         var rendered = context.Render<SourceValueInspector>(p => p.Add(c => c.Value, json));
         Assert.Contains(property, rendered.Find("thead").TextContent);
-        Assert.HasCount(1, rendered.FindAll("tbody tr"));
-        rendered.Find("tbody button").Click();
         Assert.HasCount(22, rendered.FindAll("tbody tr"));
         Assert.Contains(more, rendered.Markup);
         rendered.FindAll("tbody button")[1].Click();

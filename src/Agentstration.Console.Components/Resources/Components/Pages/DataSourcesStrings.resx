@@ -137,7 +137,7 @@
   <data name="DatasetNoContent" xml:space="preserve"><value>No acquired content is available yet. Start an acquisition, then refresh its history.</value></data>
   <data name="DatasetContentAcquisition" xml:space="preserve"><value>Acquisition to read</value></data>
   <data name="DatasetYamlHelp" xml:space="preserve"><value>Read-only manifest of the saved Data Source. Use the Definition tab to edit its configuration.</value></data>
-  <data name="SequenceHelp" xml:space="preserve"><value>Functions and Flows run in order. Each receives the previous result and its saved parameters. Only compatible versions can be saved.</value></data>
+  <data name="SequenceHelp" xml:space="preserve"><value>Functions and Flows run in this order; contracts pass from each step to the next.</value></data>
   <data name="SequenceIdentity" xml:space="preserve"><value>No transformation: preserve the input.</value></data>
   <data name="SequenceUnavailable" xml:space="preserve"><value>The published Flow or its dependencies could not be loaded.</value></data>
   <data name="SequenceInvalid" xml:space="preserve"><value>The transformation sequence could not be saved. Check that the selected versions are available and their input, parameter and output contracts are compatible.</value></data>
@@ -322,7 +322,7 @@
   <data name="Preview.Compatibility.Undetermined" xml:space="preserve"><value>Compatibility undetermined; runtime validation remains required</value></data>
   <data name="Preview.State.Pending" xml:space="preserve"><value>Sample queued</value></data>
   <data name="Preview.State.Running" xml:space="preserve"><value>Acquiring raw sample</value></data>
-  <data name="Preview.State.Ready" xml:space="preserve"><value>Sample available until</value></data>
+  <data name="Preview.State.Ready" xml:space="preserve"><value>Sample available</value></data>
   <data name="Preview.State.Invalid" xml:space="preserve"><value>Sample captured; contract validation failed</value></data>
   <data name="Preview.State.Failed" xml:space="preserve"><value>Sample acquisition failed</value></data>
   <data name="Preview.State.Cancelled" xml:space="preserve"><value>Sample cancelled</value></data>
@@ -362,4 +362,15 @@
 
 <data name="SequenceAcquisitionContentHelp" xml:space="preserve"><value>This transformation receives the text content of the acquisition response. This selection is fixed when saved.</value></data>
 
+  <data name="Preview.ReplaceSample" xml:space="preserve"><value>Replace sample</value></data>
+  <data name="Preview.SampleMissing" xml:space="preserve"><value>No sample acquired</value></data>
+  <data name="Preview.AvailableUntil" xml:space="preserve"><value>Available until {0}</value></data>
+  <data name="Preview.ReuseHelp" xml:space="preserve"><value>Reuse this sample while editing. Recalculate the preview after changing transformations; replace or prepare the sample only to refresh its input. Samples expire after 15 minutes.</value></data>
+  <data name="Preview.Sequence" xml:space="preserve"><value>Sequence</value></data>
+  <data name="Preview.StepCount" xml:space="preserve"><value>{0} transformations</value></data>
+  <data name="Preview.SelectedResult" xml:space="preserve"><value>Result of the selected step</value></data>
+  <data name="Preview.RecalculateHelp" xml:space="preserve"><value>Recalculate the preview to inspect this step using the same sample.</value></data>
+  <data name="Preview.Transformations" xml:space="preserve"><value>Transformations</value></data>
+  <data name="Preview.FunctionHelp" xml:space="preserve"><value>Function details</value></data>
+  <data name="Preview.SearchCollections" xml:space="preserve"><value>Search collections</value></data>
 </root>

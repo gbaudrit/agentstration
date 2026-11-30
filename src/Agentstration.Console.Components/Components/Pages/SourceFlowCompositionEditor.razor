@@ -3,12 +3,7 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
 
 <section class="panel form-section" data-testid="source-flow-composition">
-    <h2>@T("CompositionTitle")</h2>
-    <FormField Label="@T("CompositionOrchestration")" Help="@T("CompositionBoundaryHelp")"><ClearableSelect TValue="string" Value="@SelectedKey" ValueChanged="changed => ChangeRootAsync(new ChangeEventArgs { Value = changed })" disabled="@ReadOnly" data-testid="source-orchestration">
-        <option value="">@T("CompositionStandard")</option>
-        @foreach (var option in options) { <option value="@Key(option.Reference)">@option.Label</option> }
-        @if (Orchestration is not null && options.All(option => Key(option.Reference) != SelectedKey)) { <option value="@SelectedKey">@Orchestration.ResourceId · @T("SequenceUnavailable")</option> }
-    </ClearableSelect></FormField>
+    <h2>@T("Preview.Transformations")</h2>
     @if (loadFailed) { <p role="status">@T("SequenceUnavailable")</p> }
     @foreach (var point in PointNames)
     {
@@ -16,10 +11,19 @@
         { <p role="status">@T("CompositionOrphanHelp") <button type="button" class="text-button" disabled="@ReadOnly" @onclick="() => RemovePointAsync(point)">@T("CompositionRemovePoint")</button></p> }
         @if (!PreviewUsesBoundary(point)) { <p role="status">@T("Preview.UnsupportedFlow")</p> }
         @if (point == "postAggregate") { <p>@T("BeforePublicationHelp")</p> }
-        <FlowSequenceEditor @key="point" Title="@(point == "postAggregate" ? T("BeforePublicationTitle") : point)" Value="@(Value.GetValueOrDefault(point) ?? [])" ValueChanged="value => SetPointAsync(point, value)" InputSchema="@DeclaredPoint(point)?.InputSchema" SampleAcquisition="@(PreviewUsesBoundary(point) ? SampleAcquisition : null)" InputContract="@(PreviewUsesBoundary(point) ? InputContract : null)" ContentInput="@(PreviewUsesBoundary(point) ? ContentInput : null)" InputBinding="@(PreviewUsesBoundary(point) ? InputBinding : null)" OwnerNamespace="OwnerNamespace" PreparedSample="@(PreviewUsesBoundary(point) ? PreparedSample : null)" PreparedInputStale="@(PreviewUsesBoundary(point) && PreparedInputStale)" OutputSchema="@DeclaredPoint(point)?.OutputSchema" AcquisitionOutputSchema="@(ReceivesAcquisition(point) ? AcquisitionOutputSchema : null)" ReadOnly="ReadOnly" />
+        <FlowSequenceEditor @key="point" SampleContextKey="@(SampleContextKey is null ? null : SampleContextKey + ":" + point)" Title="@(point == "postAggregate" ? T("BeforePublicationTitle") : point == "transformations" ? T("Preview.Sequence") : point)" Value="@(Value.GetValueOrDefault(point) ?? [])" ValueChanged="value => SetPointAsync(point, value)" InputSchema="@DeclaredPoint(point)?.InputSchema" SampleAcquisition="@(PreviewUsesBoundary(point) ? SampleAcquisition : null)" InputContract="@(PreviewUsesBoundary(point) ? InputContract : null)" ContentInput="@(PreviewUsesBoundary(point) ? ContentInput : null)" InputBinding="@(PreviewUsesBoundary(point) ? InputBinding : null)" OwnerNamespace="OwnerNamespace" PreparedSample="@(PreviewUsesBoundary(point) ? PreparedSample : null)" PreparedInputStale="@(PreviewUsesBoundary(point) && PreparedInputStale)" OutputSchema="@DeclaredPoint(point)?.OutputSchema" AcquisitionOutputSchema="@(ReceivesAcquisition(point) ? AcquisitionOutputSchema : null)" ReadOnly="ReadOnly" />
     }
+    <details class="source-orchestration-settings" data-testid="source-orchestration-settings" open="@(Orchestration is not null)">
+        <summary>@T("CompositionOrchestration")</summary>
+    <FormField Label="@T("CompositionOrchestration")" Help="@T("CompositionBoundaryHelp")"><ClearableSelect TValue="string" Value="@SelectedKey" ValueChanged="changed => ChangeRootAsync(new ChangeEventArgs { Value = changed })" disabled="@ReadOnly" data-testid="source-orchestration">
+        <option value="">@T("CompositionStandard")</option>
+        @foreach (var option in options) { <option value="@Key(option.Reference)">@option.Label</option> }
+        @if (Orchestration is not null && options.All(option => Key(option.Reference) != SelectedKey)) { <option value="@SelectedKey">@Orchestration.ResourceId · @T("SequenceUnavailable")</option> }
+    </ClearableSelect></FormField>
+    </details>
 </section>
 @code {
+    [Parameter] public string? SampleContextKey { get; set; }
     [Parameter] public string Boundary { get; set; } = "acquisition";
     [Parameter] public string StandardPoint { get; set; } = "transformations";
     [Parameter] public FlowCallReference? Orchestration { get; set; }

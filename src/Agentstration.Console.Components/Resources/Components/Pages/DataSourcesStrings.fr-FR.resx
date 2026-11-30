@@ -137,7 +137,7 @@
   <data name="DatasetNoContent" xml:space="preserve"><value>Aucun contenu acquis n’est disponible pour le moment. Lancez une acquisition, puis actualisez son historique.</value></data>
   <data name="DatasetContentAcquisition" xml:space="preserve"><value>Acquisition à consulter</value></data>
   <data name="DatasetYamlHelp" xml:space="preserve"><value>Manifeste en lecture seule de la source de données sauvegardée. Utilisez l’onglet Définition pour modifier sa configuration.</value></data>
-  <data name="SequenceHelp" xml:space="preserve"><value>Les fonctions et les Flows s’exécutent dans cet ordre. Chacun reçoit le résultat précédent et ses paramètres enregistrés. Seules les versions compatibles peuvent être enregistrées.</value></data>
+  <data name="SequenceHelp" xml:space="preserve"><value>Les fonctions et les Flows s’exécutent dans cet ordre ; les contrats se transmettent d’une étape à la suivante.</value></data>
   <data name="SequenceIdentity" xml:space="preserve"><value>Aucune transformation : conserver l’entrée.</value></data>
   <data name="SequenceUnavailable" xml:space="preserve"><value>Le Flow publié ou ses dépendances n’ont pas pu être chargés.</value></data>
   <data name="SequenceInvalid" xml:space="preserve"><value>La séquence de transformations n’a pas pu être enregistrée. Vérifiez que les versions sélectionnées sont disponibles et que leurs contrats d’entrée, de paramètres et de sortie sont compatibles.</value></data>
@@ -322,7 +322,7 @@
   <data name="Preview.Compatibility.Undetermined" xml:space="preserve"><value>Compatibilité non déterminée ; la validation à l’exécution reste requise</value></data>
   <data name="Preview.State.Pending" xml:space="preserve"><value>Échantillon en attente</value></data>
   <data name="Preview.State.Running" xml:space="preserve"><value>Acquisition de l’échantillon brut</value></data>
-  <data name="Preview.State.Ready" xml:space="preserve"><value>Échantillon disponible jusqu’au</value></data>
+  <data name="Preview.State.Ready" xml:space="preserve"><value>Échantillon disponible</value></data>
   <data name="Preview.State.Invalid" xml:space="preserve"><value>Échantillon capturé ; validation du contrat en échec</value></data>
   <data name="Preview.State.Failed" xml:space="preserve"><value>Acquisition de l’échantillon en échec</value></data>
   <data name="Preview.State.Cancelled" xml:space="preserve"><value>Échantillon annulé</value></data>
@@ -362,4 +362,15 @@
 
 <data name="SequenceAcquisitionContentHelp" xml:space="preserve"><value>Cette transformation reçoit le contenu texte de la réponse d’acquisition. Cette sélection est figée à l’enregistrement.</value></data>
 
+  <data name="Preview.ReplaceSample" xml:space="preserve"><value>Remplacer l’échantillon</value></data>
+  <data name="Preview.SampleMissing" xml:space="preserve"><value>Aucun échantillon acquis</value></data>
+  <data name="Preview.AvailableUntil" xml:space="preserve"><value>Disponible jusqu’au {0}</value></data>
+  <data name="Preview.ReuseHelp" xml:space="preserve"><value>Réutilisez cet échantillon pendant l’édition. Recalculez l’aperçu après modification des transformations ; remplacez ou préparez l’échantillon uniquement pour actualiser son entrée. Les échantillons expirent après 15 minutes.</value></data>
+  <data name="Preview.Sequence" xml:space="preserve"><value>Séquence</value></data>
+  <data name="Preview.StepCount" xml:space="preserve"><value>{0} transformations</value></data>
+  <data name="Preview.SelectedResult" xml:space="preserve"><value>Résultat de l’étape sélectionnée</value></data>
+  <data name="Preview.RecalculateHelp" xml:space="preserve"><value>Recalculez l’aperçu pour inspecter cette étape avec le même échantillon.</value></data>
+  <data name="Preview.Transformations" xml:space="preserve"><value>Transformations</value></data>
+  <data name="Preview.FunctionHelp" xml:space="preserve"><value>Détails de la fonction</value></data>
+  <data name="Preview.SearchCollections" xml:space="preserve"><value>Rechercher une collection</value></data>
 </root>

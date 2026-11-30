@@ -192,4 +192,9 @@
   <data name="OperationDefinitionDigest" xml:space="preserve"><value>Definition digest</value></data>
   <data name="OperationProvenance" xml:space="preserve"><value>Discovery manifest and timestamp</value></data>
   <data name="ValueType.Array" xml:space="preserve"><value>JSON array</value></data>
+  <data name="ContentContract.Loading" xml:space="preserve"><value>Loading published content Schemas…</value></data>
+  <data name="ContentContract.NoSchemas" xml:space="preserve"><value>No published XML or JSON Schema is available in this context. Publish a compatible Schema first, then refresh this list.</value></data>
+  <data name="ContentContract.OpenSchemas" xml:space="preserve"><value>Open Schemas</value></data>
+  <data name="ContentContract.RefreshSchemas" xml:space="preserve"><value>Refresh published Schemas</value></data>
+  <data name="ContentContract.MediaTypeHelp" xml:space="preserve"><value>Use the response mediaType without its charset, for example application/rss+xml. This describes the native content inside the JSON envelope.</value></data>
 </root>

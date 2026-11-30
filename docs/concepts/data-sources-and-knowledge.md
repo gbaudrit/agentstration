@@ -410,5 +410,5 @@ prepare its saved sequence result once by sample ID. This supports direct inputs
 publishing production content. Historical Profile inputs without an exact native
 consumption boundary remain unavailable; rendering never starts production acquisition.
 
-See [ADR-0279](../decisions/0279-source-authoring-keeps-contracts-and-raw-samples-separate.md)
+See [ADR-0280](../decisions/0280-source-authoring-keeps-contracts-and-raw-samples-separate.md)
 for lifecycle, compatibility and integration boundaries.

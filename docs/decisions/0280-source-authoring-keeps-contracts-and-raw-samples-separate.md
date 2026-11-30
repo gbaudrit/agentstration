@@ -1,4 +1,4 @@
-# ADR-0279: Source authoring keeps contracts and raw samples separate
+# ADR-0280: Source authoring keeps contracts and raw samples separate
 
 ## Status
 
@@ -47,6 +47,11 @@ after 15 minutes. Expiry immediately denies reads; physical entries are purged o
 mutation and by the sample worker at most one minute after expiry. Explicit deletion
 removes content. Restart loses samples. No published result is fabricated into a raw
 sample and no payload is copied into ordinary telemetry or production history.
+
+The Console remembers at most 32 sample references per circuit, separated by principal,
+logical context and exact input configuration. It caches no payload or execution permission.
+Reopening the editor reads the same sample through the authorized sample service;
+ordinary replay failures preserve its reference until expiry or explicit deletion.
 
 Replay retains intermediate values through the same compiled JSON/XML engines and
 exact runtime checks. It never calls the operation again. Two concurrent replays,

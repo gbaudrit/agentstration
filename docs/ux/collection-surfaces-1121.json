@@ -18177,7 +18177,7 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/OperationContentContractEditor.razor",
       "host": "console",
       "routes": [
-        "/connected-services/{Name}"
+        "/connected-service-operations/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Exact published Schema/version choices for explicit native-content adoption; preserve the reviewed ETag, content boundary and administrative authorization.",
