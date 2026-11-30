@@ -9,6 +9,19 @@ namespace Agentstration.Web.Components.Tests;
 public sealed class CollectionPresentationTests
 {
     [TestMethod]
+    public void IconOnlyActionsRetainTheNamedAccessibleMenuAndCommands()
+    {
+        using var context = Context();
+        var cut = context.Render<CollectionActions>(p => p.Add(c => c.ResourceName, "Feature group").Add(c => c.IconOnly, true)
+            .Add(c => c.Secondary, b => b.AddMarkupContent(0, "<button>Enable members</button>")));
+        var menu = cut.Find("summary");
+        StringAssert.Contains(menu.GetAttribute("aria-label")!, "Feature group");
+        Assert.IsTrue(string.IsNullOrWhiteSpace(menu.TextContent));
+        Assert.AreEqual("dots-vertical", cut.FindComponent<UiIcon>().Instance.Name);
+        Assert.AreEqual("Enable members", cut.Find(".collection-actions-panel").TextContent);
+    }
+
+    [TestMethod]
     public async Task HiddenViewSwitchHasNoEmptyToolbarAndKeepsAutomaticResponsiveRendering()
     {
         using var context = Context();

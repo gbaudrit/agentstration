@@ -30,7 +30,7 @@
             <GroupActions Context="group">
                 @if (group.Items.Any(item => item.CanActivate))
                 {
-                    <CollectionActions ResourceName="@(group.Root?.DisplayName ?? group.Root?.Name ?? T("Kind." + group.Kind))"><Secondary>
+                    <CollectionActions IconOnly ResourceName="@(group.Root?.DisplayName ?? group.Root?.Name ?? T("Kind." + group.Kind))"><Secondary>
                     <button type="button" disabled="@(busy || !current.CanManage)" @onclick="() => ActivateAsync(group.Items.Where(item => item.CanActivate).Select(item => item.Resource.Uid).ToArray(), true)">@T("FeatureActivateGroup")</button>
                     <button type="button" disabled="@(busy || !current.CanManage)" @onclick="() => ActivateAsync(group.Items.Where(item => item.CanActivate).Select(item => item.Resource.Uid).ToArray(), false)">@T("FeatureDeactivateGroup")</button>
                     </Secondary></CollectionActions>

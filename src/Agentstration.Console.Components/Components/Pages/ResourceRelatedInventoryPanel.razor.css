@@ -3,7 +3,6 @@
 .feature-toolbar p { margin: 0; }
 .feature-technical { min-width: 0; border-top: 1px solid var(--border); padding-top: var(--space-3); }
 .feature-technical summary { cursor: pointer; color: var(--muted); }
-.feature-bulk-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
 .feature-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 .feature-help { color: var(--muted); font-size: var(--font-size-sm); }
 .feature-help summary { cursor: pointer; }
@@ -11,4 +10,3 @@
 .related-inventory ::deep .collection-card .collection-value:last-child dd { margin: 0; }
 .related-inventory ::deep .resource-enabled-toggle { margin: 0; display: flex; align-items: center; }
 .related-inventory ::deep .collection-card .feature-controls { width: auto; }
-@media (max-width: 480px) { .feature-metrics { grid-template-columns: minmax(0, 1fr); } }
