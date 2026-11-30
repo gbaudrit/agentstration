@@ -71,7 +71,7 @@
                                         @if (state.Disabled || state.Unavailable)
                                         {
                                             <small>@T(state.Disabled ? "FeatureDisabledAccessHelp" : "FeatureUnavailableAccessHelp")</small>
-                                            @if (ActivationHref(item) is { } href) { <a href="@href">@T("FeatureManageActivation")</a> }
+                                            @if (item.CanActivate && ActivationHref(item) is { } href) { <a href="@href">@T("FeatureManageActivation")</a> }
                                         }
                                     }
                                 </Controls>
