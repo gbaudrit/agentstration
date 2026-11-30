@@ -100,6 +100,10 @@ public sealed class JsonProjectTests
             Json("""{"oneOf":[{"type":"object"},{"type":"array"}]}"""), "hash");
         Assert.IsEmpty(JsonProjectionContracts.Discover(ambiguous).Properties);
         Assert.IsNotNull(JsonProjectionContracts.Discover(ambiguous).Diagnostic);
+        var incomplete = ambiguous with { Content = Json("""{"type":"object","properties":{"$agentstration":{"enum":["json.records/v1"]}},"required":["$agentstration"]}""") };
+        Assert.IsEmpty(JsonProjectionContracts.Discover(incomplete).Properties);
+        Assert.IsFalse(JsonProjectionContracts.IsCollection(incomplete));
+        Assert.ThrowsExactly<SchemaSelectionException>(() => JsonProjectionContracts.Project(incomplete, Json("""{"paths":["/title"]}""")));
         var known = ambiguous with { Content = Item };
         Assert.ThrowsExactly<SchemaSelectionException>(() => JsonProjectionContracts.Project(known, Json("""{"paths":["/unknown"]}""")));
     }

@@ -42,7 +42,7 @@ public sealed partial class KnowledgeSourceEditorTests
         try
         {
             Assert.AreEqual(picker.Id, rendered.Find("[data-testid=source-collection-path]").Id);
-            Assert.IsTrue(rendered.Find("[data-testid=source-collection-path]").HasAttribute("disabled"));
+            Assert.IsFalse(rendered.Find("[data-testid=source-collection-path]").HasAttribute("disabled"));
             Assert.AreEqual("updating", rendered.Find("[data-testid=flow-sequence-editor]").GetAttribute("data-contract-state"));
             Assert.IsEmpty(rendered.FindAll("[data-testid=sequence-compatibility]"));
         }
@@ -54,7 +54,7 @@ public sealed partial class KnowledgeSourceEditorTests
 
     [TestMethod]
     [DataRow("en-US", "Collapse all", "Expand all", "Disabled")]
-    [DataRow("fr-FR", "Tout replier", "Tout déplier", "Désactivée")]
+    [DataRow("fr-FR", "Tout replier", "Tout déplier", "Désactivé")]
     public async Task CollapsingDoesNotSelectReplayOrEditAndDisabledCardsKeepTheirParameters(string locale, string collapseAll, string expandAll, string disabled)
     {
         using var culture = new TestCultureScope(locale);
@@ -86,6 +86,22 @@ public sealed partial class KnowledgeSourceEditorTests
 [TestClass]
 public sealed class JsonProjectionPropertyPickerTests
 {
+    [TestMethod]
+    public void RapidSelectionsRetainEarlierChoicesBeforeTheParentRendersAgain()
+    {
+        using var context = new BunitContext();
+        context.Services.AddLocalization(o => o.ResourcesPath = "Resources");
+        IReadOnlyList<string> selected = [];
+        var rendered = context.Render<JsonProjectionPropertyPicker>(p => p.Add(c => c.Options,
+            [new("/title", "title", "string", 0, false, false), new("/link", "link", "string", 0, false, false)])
+            .Add(c => c.PathsChanged, value => selected = value));
+        rendered.Find("[data-property-path='/title'] input").Change(true);
+        rendered.Find("[data-property-path='/link'] input").Change(true);
+        CollectionAssert.AreEquivalent(new[] { "/title", "/link" }, selected.ToArray());
+        rendered.Find("[data-property-path='/title'] input").Change(false);
+        CollectionAssert.AreEqual(new[] { "/link" }, selected.ToArray());
+    }
+
     [TestMethod]
     [DataRow("en-US", "Properties to keep")]
     [DataRow("fr-FR", "Propriétés à conserver")]

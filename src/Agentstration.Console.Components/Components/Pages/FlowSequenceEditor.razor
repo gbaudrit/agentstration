@@ -72,7 +72,7 @@
         <section class="source-step-card @(selectedPosition == position + 1 ? "source-sequence-selected" : "")" data-testid="flow-sequence-call" data-flow-reference="@Key(FlowReference(call))" data-disabled="@call.Disabled.ToString().ToLowerInvariant()" data-collapsed="@collapsed.Contains(position).ToString().ToLowerInvariant()" @onclick="() => selectedPosition = position + 1">
             <div class="source-step-heading"><button type="button" class="source-step-select" aria-pressed="@(selectedPosition == position + 1)" @onclick="() => selectedPosition = position + 1" data-testid="source-sequence-select" @ref="stepButtons[position]"><span class="source-step-number">@(position + 1)</span><strong>@(function?.DisplayName ?? selected?.Label ?? call.Function?.Name ?? FlowReference(call).ResourceId)</strong></button>
                 <div class="source-step-actions" @onclick:stopPropagation>
-                    <label class="source-step-activation"><FormCheckbox role="switch" Value="@(!call.Disabled)" ValueChanged="value => SetEnabledAsync(position, value)" disabled="@ReadOnly" data-testid="source-step-enabled" /><span>@T(call.Disabled ? "Sequence.Disabled" : "Sequence.Enabled")</span></label>
+                    <div class="source-step-activation"><ResourceActivationToggle Enabled="@(!call.Disabled)" EnabledChanged="value => SetEnabledAsync(position, value)" Disabled="ReadOnly" ShowStateLabel TestId="source-step-enabled" /></div>
                     <button type="button" class="button-secondary" @onclick="() => ToggleCollapsed(position)" aria-expanded="@(!collapsed.Contains(position))" aria-label="@T(collapsed.Contains(position) ? "Sequence.Expand" : "Sequence.Collapse")" data-testid="source-step-collapse"><UiIcon Name="@(collapsed.Contains(position) ? "chevron-down" : "chevron-up")" /></button>
                     <button type="button" class="button-secondary" disabled="@(ReadOnly || index == 0)" @onclick="() => MoveAsync(position, -1)" data-testid="flow-sequence-up" aria-label="@T("SequenceUp")" title="@T("SequenceUp")"><UiIcon Name="arrow-up" /></button>
                     <button type="button" class="button-secondary" disabled="@(ReadOnly || index == Value.Count - 1)" @onclick="() => MoveAsync(position, 1)" data-testid="flow-sequence-down" aria-label="@T("SequenceDown")" title="@T("SequenceDown")"><UiIcon Name="arrow-down" /></button>
@@ -84,7 +84,7 @@
             <div class="source-step-editor" hidden="@collapsed.Contains(position)" @onclick:stopPropagation>
             @if (call.Function is not null)
             {
-                <FormField Label="@T("SequenceFunction")"><ClearableSelect TValue="string" AllowClear="false" Value="@FunctionKey(call.Function)" ValueChanged="value => SelectFunctionAsync(position, value)" disabled="@(ReadOnly || call.Disabled || ContractsUpdating)" data-testid="function-sequence-target">
+                <FormField Label="@T("SequenceFunction")"><ClearableSelect TValue="string" AllowClear="false" Value="@FunctionKey(call.Function)" ValueChanged="value => SelectFunctionAsync(position, value)" disabled="@(ReadOnly || call.Disabled)" data-testid="function-sequence-target">
                     @if (function is null) { <option value="@FunctionKey(call.Function)">@call.Function.Name · @T("SequenceUnavailable")</option> }
                     @foreach (var choice in functionOptions) { <option value="@FunctionKey(choice.Function.Reference)" selected="@(FunctionKey(choice.Function.Reference) == FunctionKey(call.Function))">@choice.DisplayName</option> }
                 </ClearableSelect></FormField>
@@ -100,7 +100,7 @@
                     {
                         <FormField Label="@T("Preview.Collection")" Required="@ParameterRequired(function, "path")" Help="@T("Preview.DerivedHelp")">
                         @if (contracts.Collections.Count > 8) { <ClearableText Type="search" Value="@collectionSearches.GetValueOrDefault(position)" ValueChanged="value => collectionSearches[position] = value" Disabled="ReadOnly" aria-label="@T("Preview.SearchCollections")" placeholder="@T("Preview.SearchCollections")" /> }
-                        <ClearableSelect TValue="string" Value="@(call.Parameters.TryGetProperty("path", out _) ? "path:" + CollectionPath(call) : "")" ValueChanged="path => SetCollectionAsync(position, path, contracts)" disabled="@(ReadOnly || call.Disabled || ContractsUpdating)" required="@ParameterRequired(function, "path")" data-testid="source-collection-path">
+                        <ClearableSelect TValue="string" Value="@(call.Parameters.TryGetProperty("path", out _) ? "path:" + CollectionPath(call) : "")" ValueChanged="path => SetCollectionAsync(position, path, contracts)" disabled="@(ReadOnly || call.Disabled)" required="@ParameterRequired(function, "path")" data-testid="source-collection-path">
                             <option value="">@T("Preview.SelectCollection")</option>
                             @if (call.Parameters.TryGetProperty("path", out _) && contracts.Collections.All(c => c.DataPath != CollectionPath(call)))
                             { <option value="@("path:" + CollectionPath(call))">@CollectionPath(call) · @T("SequenceUnavailable")</option> }
@@ -114,21 +114,21 @@
                 @if (function?.Function.ImplementationId == "json.project" && !ProjectMapping(call))
                 {
                     @if (contracts?.ProjectionProperties.Count > 0)
-                    { <JsonProjectionPropertyPicker Options="contracts.ProjectionProperties" Paths="@ProjectionPaths(call)" PathsChanged="paths => SetProjectionPathsAsync(position, paths, contracts)" Collection="contracts.ProjectionCollection" ReadOnly="@(ReadOnly || call.Disabled || ContractsUpdating)" /> }
+                    { <JsonProjectionPropertyPicker Options="contracts.ProjectionProperties" Paths="@ProjectionPaths(call)" PathsChanged="paths => SetProjectionPathsAsync(position, paths, contracts)" Collection="contracts.ProjectionCollection" ReadOnly="@(ReadOnly || call.Disabled)" /> }
                     else { <p role="status">@T("Projection.Undetermined")</p> }
                 }
                 @if (function?.Function.ImplementationId is "json.explode" or "json.project")
                 { <button type="button" class="text-button" @onclick="() => ToggleAdvanced(position)">@T("Preview.Advanced")</button> }
                 @if ((function?.Function.ImplementationId is not ("json.explode" or "json.project")) || advanced.Contains(position) || ProjectMapping(call) || function?.Function.ImplementationId == "json.explode" && contracts?.Collections.Count is not > 0)
                 {
-                <JsonSchemaInputEditor Schema="@(function is null ? null : FunctionParameters(function.Function.InputSchema))" Value="OrdinaryParameters(call, function)" ValueChanged="value => SetFunctionParametersAsync(position, value, function)" Disabled="@(ReadOnly || call.Disabled || ContractsUpdating)" />
+                <JsonSchemaInputEditor Schema="@(function is null ? null : FunctionParameters(function.Function.InputSchema))" Value="OrdinaryParameters(call, function)" ValueChanged="value => SetFunctionParametersAsync(position, value, function)" Disabled="@(ReadOnly || call.Disabled)" />
                 @if (function is not null)
                 {
                     @foreach (var parameter in FunctionInvocationSchemas.SchemaParameters(function.Function.InputSchema))
                     {
                         <ReusableSchemaBindingEditor @key="parameter" Title="@FunctionLocalizer["SchemaParameter", parameter]"
                             TestId="@($"function-schema-{position}-{parameter}")" Binding="@ParameterBinding(call, parameter)"
-                            HelpText="@FunctionLocalizer["OptionalSchemaParameterHelp"]" ReadOnly="@(ReadOnly || call.Disabled || ContractsUpdating)"
+                            HelpText="@FunctionLocalizer["OptionalSchemaParameterHelp"]" ReadOnly="@(ReadOnly || call.Disabled)"
                             ValueChanged="value => SetSchemaParameterAsync(position, parameter, value)" />
                     }
                 }
@@ -138,17 +138,17 @@
             {
             <div class="flow-sequence-selection">
                 <FormField Label="@T("SequenceSearchFlow")"><ClearableText Type="search" Value="@searches.GetValueOrDefault(position)" ValueChanged="value => searches[position] = value" Disabled="@ReadOnly" data-testid="flow-sequence-search" /></FormField>
-                <FormField Label="@T("SequenceResource")"><ClearableSelect TValue="string" AllowClear="false" Value="@FlowKey(FlowReference(call))" ValueChanged="value => SelectFlowAsync(position, value)" disabled="@(ReadOnly || call.Disabled || ContractsUpdating)" data-testid="flow-sequence-flow">
+                <FormField Label="@T("SequenceResource")"><ClearableSelect TValue="string" AllowClear="false" Value="@FlowKey(FlowReference(call))" ValueChanged="value => SelectFlowAsync(position, value)" disabled="@(ReadOnly || call.Disabled)" data-testid="flow-sequence-flow">
                     @if (selected is null) { <option value="@FlowKey(FlowReference(call))">@FlowReference(call).ResourceId · @T("SequenceUnavailable")</option> }
                     @foreach (var option in FlowOptions(position, FlowReference(call))) { <option value="@FlowKey(option.Reference)">@option.Label</option> }
                 </ClearableSelect></FormField>
-                <FormField Label="@T("SequenceVersion")"><ClearableSelect TValue="string" AllowClear="false" Value="@Key(FlowReference(call))" ValueChanged="value => SelectAsync(position, value)" disabled="@(ReadOnly || call.Disabled || ContractsUpdating)" data-testid="flow-sequence-target">
+                <FormField Label="@T("SequenceVersion")"><ClearableSelect TValue="string" AllowClear="false" Value="@Key(FlowReference(call))" ValueChanged="value => SelectAsync(position, value)" disabled="@(ReadOnly || call.Disabled)" data-testid="flow-sequence-target">
                     @if (selected is null) { <option value="@Key(FlowReference(call))" selected>@FlowReference(call).Version · @T("SequenceUnavailable")</option> }
                     @foreach (var option in Versions(FlowReference(call))) { <option value="@Key(option.Reference)" selected="@(Key(option.Reference) == Key(FlowReference(call)))">@option.Reference.Version</option> }
                 </ClearableSelect></FormField>
                 @if (selected is not null) { <a class="text-button" href="@VersionUrl(FlowReference(call))" target="_blank" rel="noopener noreferrer" data-testid="flow-sequence-open">@T("SequenceOpenVersion") ↗</a> }
             </div>
-            <div><span>@T("Parameters")</span><JsonSchemaInputEditor Schema="selected?.Parameters" Value="call.Parameters" ValueChanged="value => SetParametersAsync(position, value)" Disabled="@(ReadOnly || call.Disabled || ContractsUpdating)" /></div>
+            <div><span>@T("Parameters")</span><JsonSchemaInputEditor Schema="selected?.Parameters" Value="call.Parameters" ValueChanged="value => SetParametersAsync(position, value)" Disabled="@(ReadOnly || call.Disabled)" /></div>
             }
                         <section class="source-card-contracts" data-testid="source-card-contracts">
                 <div class="source-contract-heading"><strong>@T("Sequence.Contracts")</strong>

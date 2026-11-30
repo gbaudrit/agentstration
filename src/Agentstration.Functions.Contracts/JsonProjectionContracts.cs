@@ -146,7 +146,9 @@ public static class JsonProjectionContracts
         if (parent.ArtifactContent is { } content) return Shape(content);
         if (parent.Format != SchemaFormatIds.JsonSchema) throw Invalid("schema_format_incompatible");
         var root = JsonSchemaSelection.Select(parent.Content);
-        var value = IsRecords(root) ? root.GetProperty("properties").GetProperty("value") : root;
+        var value = root;
+        if (IsRecords(root) && (!root.GetProperty("properties").TryGetProperty("value", out value) || value.ValueKind != JsonValueKind.Object))
+            throw Invalid("schema_projection_undetermined");
         if (value.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "array"
             && value.TryGetProperty("items", out var item) && IsObject(item)) return (root, item, true);
         if (IsObject(value)) return (root, value, false);

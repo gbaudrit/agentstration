@@ -22,8 +22,9 @@ collapse does not select, execute or edit a step. The activation switch changes 
 saved `disabled` flag; omitted flags remain enabled. Drafts, names and parameters
 survive collapse and deactivation. Missing configuration takes precedence over a
 verified type relationship in the presentation. While contracts refresh, retain the
-existing guided controls and draft values, temporarily disable stale choices and
-show the refreshing state instead of stale verified compatibility.
+existing guided controls and draft values, retain rapid selections locally and
+show the refreshing state instead of stale verified compatibility. Changed upstream
+contracts are still checked against pinned derivation evidence before admission.
 
 Disabled calls remain in authored bindings and accepted receipts, within existing
 count/payload bounds. Admission creates no executable node and performs no target
