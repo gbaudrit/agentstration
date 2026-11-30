@@ -70,6 +70,7 @@ class ContractTests(unittest.TestCase):
         for path, invalid in ((("digest",), "latest"), (("sourceSha",), "branch"), (("schemaVersion",), True),
                               (("component", "kind"), "aep-extension"), (("component", "version"), "1.0.0-alpha.01"),
                               (("component", "awpVersion"), "99.0"), (("component", "executionMaterialVersions"), [["1.0"]]),
+                              (("component", "executionMaterialVersions"), ["99.0"]),
                               (("component", "executionMaterialVersions"), ["1.0", "1.2", "99.0"])):
             value = request()
             current = value["deliveries"]["worker"]

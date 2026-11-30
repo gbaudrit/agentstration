@@ -361,3 +361,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 277. [ADR-0277 — Preview Bootstrap passwords use host-scoped Key Vault delivery](0277-preview-bootstrap-passwords-use-host-scoped-key-vault-delivery.md)
 
 278. [ADR-0278 — Preview access references can use private SMTP notifications](0278-preview-access-references-can-use-private-smtp-notifications.md)
+
+279. [ADR-0279 — Native acquisition publication is durable Flow execution](0279-native-acquisition-publication-is-durable-flow-execution.md)
