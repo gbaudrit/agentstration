@@ -97,19 +97,14 @@ public sealed class FlowCompositionService(FlowService flows, FlowContentOptions
                         throw Error("flow_composition_function_input_incompatible");
                     if (!acceptedSchemaBindings && call.DerivedItemSchemaParentHash is { } derived
                         && previousContract?.DefinitionHash != derived) throw Error("sequence_derived_contract_stale");
-                    if (!acceptedSchemaBindings && function.ImplementationId == "json.explode"
-                        && !call.Parameters.TryGetProperty("itemSchema", out _) && previousContract is not null
-                        && call.Parameters.TryGetProperty("path", out var dataPath) && dataPath.ValueKind == JsonValueKind.String)
+                    var prepared = flows.AnalyzeFunction(new(function, previousContract, call.Parameters, null,
+                        acceptedSchemaBindings ? null : call.DerivedItemSchemaParentHash, acceptedSchemaBindings ? null : call.DerivedProjectionInputHash), ct);
+                    call = call with
                     {
-                        var candidate = Agentstration.Schemas.Contracts.JsonCollectionContracts.Discover(previousContract)
-                            .Collections.SingleOrDefault(item => item.DataPath == dataPath.GetString());
-                        if (candidate is not null)
-                        {
-                            var parameters = call.Parameters.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone());
-                            parameters["itemSchema"] = JsonSerializer.SerializeToElement(candidate.Binding, JsonSerializerOptions.Web);
-                            call = call with { Parameters = JsonSerializer.SerializeToElement(parameters), DerivedItemSchemaParentHash = previousContract.DefinitionHash };
-                        }
-                    }
+                        Parameters = prepared.Parameters,
+                        DerivedItemSchemaParentHash = prepared.DerivedItemSchemaParentHash,
+                        DerivedProjectionInputHash = prepared.DerivedProjectionInputHash
+                    };
                     JsonElement arguments;
                     JsonElement? functionParameters = null;
                     if (function.InputSchema.TryGetProperty("properties", out var functionProperties) && functionProperties.TryGetProperty("value", out var functionValue))
@@ -117,11 +112,6 @@ public sealed class FlowCompositionService(FlowService flows, FlowContentOptions
                         if (!FunctionValueCompatible(valueSchema, functionValue)) throw Error("flow_composition_function_input_incompatible");
                         FlowCompositionSchema.ValidateValue(Agentstration.Functions.Contracts.FunctionInvocationSchemas.Parameters(function.InputSchema), call.Parameters,
                             allowDynamicSchema: true, maximumValueBytes: (contentOptions ?? new()).MaximumValueBytes);
-                        if (function.ImplementationId == "json.project" && call.Parameters.TryGetProperty("paths", out var propertyPaths))
-                        {
-                            try { _ = Agentstration.Functions.Abstractions.JsonPropertyProjection.Normalize(propertyPaths.EnumerateArray().Select(path => path.GetString()!)); }
-                            catch (Agentstration.Functions.Abstractions.TransformationFunctionException error) { throw new FlowValidationException(error.Code, error.Message); }
-                        }
                         arguments = JsonSerializer.SerializeToElement(new { value = functionMapping.Clone() });
                         functionParameters = call.Parameters.Clone();
                     }
@@ -136,10 +126,13 @@ public sealed class FlowCompositionService(FlowService flows, FlowContentOptions
                         call.FunctionSchemaSnapshots, acceptedSchemaBindings);
                     if (template.Graph!.Steps.Any(step => step.Name == functionName)) throw Error("flow_composition_step_conflict");
                     calls.Add(call with { Function = function.Reference, Parameters = call.Parameters.Clone(), FunctionSchemaSnapshots = schemaSnapshots, FunctionInputSource = inputSource });
-                    var projectedInput = Agentstration.Functions.Contracts.JsonProjectionContracts.InputContract(previousContract, schemaSnapshots, call.Parameters);
-                    if (!acceptedSchemaBindings && call.DerivedProjectionInputHash is { } projectedParent
-                        && (projectedInput is null || Agentstration.Functions.Contracts.JsonProjectionContracts.InputIdentityHash(projectedInput) != projectedParent)) throw Error("sequence_derived_contract_stale");
-                    var producedContract = SourceSequenceService.FunctionOutputContract(function, call.Parameters, schemaSnapshots, previousContract, out _);
+                    var analyzed = flows.AnalyzeFunction(new(function, previousContract, call.Parameters, schemaSnapshots,
+                        acceptedSchemaBindings ? null : call.DerivedItemSchemaParentHash, acceptedSchemaBindings ? null : call.DerivedProjectionInputHash), ct);
+                    if (!JsonElement.DeepEquals(analyzed.Parameters, prepared.Parameters))
+                        throw new FlowValidationException("function_schema_configuration_invalid", "Function analysis changed configuration after binding acceptance.");
+                    if (analyzed.ConfigurationError is { } configurationError) throw Error(configurationError);
+                    if (!acceptedSchemaBindings && analyzed.Diagnostic == "sequence_derived_contract_stale") throw Error(analyzed.Diagnostic);
+                    var producedContract = analyzed.Output;
                     nodes.Add(FlowService.FunctionStep(functionName, function, arguments, point.DisplayName, parameters: functionParameters, outputSchema: producedContract?.Content, schemaSnapshots: schemaSnapshots));
                     addedTransitions.Add(new($"{functionName}-next", functionName, "success", point.Name));
                     if (nodes.Count > 1)
@@ -248,7 +241,7 @@ public sealed class FlowCompositionService(FlowService flows, FlowContentOptions
                 previousContract = call.PassInputDirectly && reference.OutputSchemaSnapshot is { } rawSnapshot && JsonElement.DeepEquals(Agentstration.Schemas.JsonSchemaSelection.Select(rawSnapshot.Content), outputSchema) ? rawSnapshot : SourceSequenceService.OutputContract(child, outputSchema);
             }
             // Dynamic native results are checked by the existing typed boundary Transform below.
-            // A function such as json.explode returns acquisition records or an Artifact manifest
+            // Native functions may return acquisition records or an Artifact manifest
             // according to its actual input; an unconstrained descriptor cannot prove that shape statically.
             var dynamicFunctionOutput = calls.LastOrDefault(call => !call.Disabled)?.Function is not null && IsUnconstrained(previousSchema);
             if (!dynamicFunctionOutput && !FlowCompositionSchema.IsAssignable(previousSchema, point.OutputSchema))

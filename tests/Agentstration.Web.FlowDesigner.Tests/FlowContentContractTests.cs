@@ -2,8 +2,9 @@ using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Functions.Contracts;
 using Agentstration.Schemas.Contracts;
+using Agentstration.Web.FlowDesigner.Backend;
 
-namespace Agentstration.Infrastructure.Tests;
+namespace Agentstration.Web.FlowDesigner.Tests;
 
 [TestClass]
 public sealed class FlowContentContractTests
@@ -14,7 +15,7 @@ public sealed class FlowContentContractTests
         var item = JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"value":{"type":"string"},"parameters":{"type":"boolean"}}}""");
         var literal = new SchemaBindingSnapshot("declared", "json-schema", null, item, "literal");
         Assert.IsTrue(JsonElement.DeepEquals(item, FunctionContentContractView.Schema(literal)!.Value));
-        var records = literal with { Content = JsonProjectionContracts.Records(item) };
+        var records = literal with { Content = FunctionContentSchemas.Records(item) };
         Assert.AreEqual("array", FunctionContentContractView.Schema(records)!.Value.GetProperty("type").GetString());
         Assert.IsTrue(JsonElement.DeepEquals(item, FunctionContentContractView.Schema(records)!.Value.GetProperty("items")));
         var manifest = new SchemaBindingSnapshot("manifest", "json-schema", null, JsonSerializer.Deserialize<JsonElement>("{}"), "manifest") { ArtifactContent = literal };

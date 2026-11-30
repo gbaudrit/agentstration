@@ -2,6 +2,7 @@ using Agentstration.Agents;
 using Agentstration.Extensions.Aep;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Infrastructure.Agents;
@@ -42,7 +43,8 @@ public sealed class RegistrationContractTests
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = (2, ServiceLifetime.Singleton),
             [typeof(IBootstrapContributionResourceResolver)] = (4, ServiceLifetime.Singleton),
             [typeof(IBootstrapResourceHandler)] = (31, ServiceLifetime.Scoped),
-            [typeof(Agentstration.Functions.Abstractions.INativeTransformationFunction)] = (7, ServiceLifetime.Singleton),
+            [typeof(NativeFunctionCatalogEntry)] = (7, ServiceLifetime.Singleton),
+            [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (3, ServiceLifetime.Singleton),
             [typeof(IPackResourceHandler)] = (11, ServiceLifetime.Singleton),
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),

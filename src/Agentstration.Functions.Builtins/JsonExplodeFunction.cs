@@ -5,14 +5,15 @@ using Agentstration.Artifacts.Contracts;
 using Agentstration.Functions;
 using Agentstration.Functions.Abstractions;
 using Agentstration.Functions.Builtins;
+using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Schemas;
 
-namespace Agentstration.Infrastructure.Functions;
+namespace Agentstration.Functions.Builtins;
 
 /// <summary>Changes record granularity without multiplying logical Artifact identities.</summary>
-public sealed class JsonExplodeFunction(ArtifactManagementService artifacts, IArtifactDurableStore durable,
-    ICurrentRequestContext current, IRequestContextScopeFactory scopes, NativeFunctionExecutionContext execution) : INativeTransformationFunction
+public sealed partial class JsonExplodeFunction(ArtifactManagementService artifacts, IArtifactDurableStore durable,
+    ICurrentRequestContext current, IRequestContextScopeFactory scopes, INativeFunctionExecutionContext execution) : INativeTransformationFunction
 {
     private readonly ArtifactFunctionContentReader reader = new(artifacts, durable, current, scopes);
     public NativeFunctionDescriptor Descriptor { get; } = FunctionSchemas.Descriptor("json.explode", """

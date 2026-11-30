@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
+using Agentstration.Functions.Builtins;
 using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;

@@ -2,6 +2,7 @@ using Agentstration.Agents;
 using Agentstration.Extensions.Aep;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Infrastructure.Bootstrap;
@@ -129,7 +130,8 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = 2,
             [typeof(IBootstrapContributionResourceResolver)] = 4,
             [typeof(IBootstrapResourceHandler)] = 32,
-            [typeof(Agentstration.Functions.Abstractions.INativeTransformationFunction)] = 7,
+            [typeof(NativeFunctionCatalogEntry)] = 7,
+            [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = 7,
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = 3,
             [typeof(IPackResourceHandler)] = 11,
             [typeof(IAepEnrollmentResourceProvisioner)] = 5,

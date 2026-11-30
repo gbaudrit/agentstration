@@ -10,11 +10,11 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
 
-namespace Agentstration.Infrastructure.Functions;
+namespace Agentstration.Functions.Builtins;
 
 /// <summary>Reuses pure property projection while retaining governed record and Artifact consumption.</summary>
-public sealed class JsonProjectContentFunction(ArtifactManagementService artifacts, IArtifactDurableStore durable,
-    ICurrentRequestContext current, IRequestContextScopeFactory scopes, NativeFunctionExecutionContext execution) : INativeTransformationFunction
+public sealed partial class JsonProjectContentFunction(ArtifactManagementService artifacts, IArtifactDurableStore durable,
+    ICurrentRequestContext current, IRequestContextScopeFactory scopes, INativeFunctionExecutionContext execution) : INativeTransformationFunction
 {
     private readonly JsonProjectFunction engine = new();
     private readonly ArtifactFunctionContentReader reader = new(artifacts, durable, current, scopes);

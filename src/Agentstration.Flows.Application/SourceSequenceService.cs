@@ -84,7 +84,7 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
             {
                 var function = await functions.ResolveAsync(call.Function, request.Consumer, ct);
                 // These engines return bounded values only. Artifact expansion retains its governed content reads; publication remains outside preview.
-                if (function.ImplementationVersion != "1.0.0" || function.ImplementationId is not ("json.select" or "json.project" or "collection.filter" or "collection.distinct" or "json.explode" or "xml.to_json" or "artifact.explode"))
+                if (!functions.Capabilities(function).Preview)
                     return new(fingerprint, values, "preview_function_unsupported", index + 1);
                 var value = values[^1];
                 if (call.FunctionInputSource == FlowCompositionFunctionInputSource.AcquisitionContent) value = value.GetProperty("content");
@@ -103,73 +103,6 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
     }
 
     private sealed class PreviewBudget { public long Bytes { get; set; } }
-
-    public static SchemaBindingSnapshot? FunctionOutputContract(ResolvedTransformationFunction function, JsonElement parameters,
-        IReadOnlyDictionary<string, SchemaBindingSnapshot>? snapshots, SchemaBindingSnapshot? previous, out string? diagnostic)
-    {
-        diagnostic = null;
-        if (function.ImplementationId == "json.project")
-        {
-            if (previous is null) { diagnostic = "schema_projection_undetermined"; return null; }
-            try { return JsonProjectionContracts.Project(JsonProjectionContracts.InputContract(previous, snapshots, parameters)!, parameters); }
-            catch (SchemaSelectionException error) { diagnostic = error.Code; return null; }
-            catch (TransformationFunctionException error) { diagnostic = error.Code; return null; }
-            catch (DataContractException error) { diagnostic = error.Code; return null; }
-        }
-        if (function.ImplementationId == "artifact.explode")
-        {
-            var manifest = Inline(ArtifactTransformContracts.Manifest, "artifact.explode/manifest");
-            if (snapshots?.TryGetValue("itemSchema", out var artifactItem) == true)
-            {
-                SchemaContractEvidence? sourceEvidence = artifactItem.Source is { ScopeRef: { } artifactScope, Namespace: { } artifactNamespace } artifactSource
-                    && artifactItem.SchemaUid is { } artifactUid && artifactItem.SchemaGeneration is { } artifactGeneration
-                    ? new(artifactSource.Name, artifactSource.Version, artifactScope, artifactNamespace, artifactUid, artifactGeneration,
-                        artifactItem.ParentDefinitionHash ?? artifactItem.DefinitionHash, artifactSource.SchemaPath, artifactItem.DefinitionHash) : null;
-                var evidence = new SchemaDerivationEvidence("artifact.explode", artifactItem.DefinitionHash, artifactItem.Path,
-                    [parameters.GetProperty("path").GetString()!], sourceEvidence, previous?.Derivation);
-                return manifest with { ArtifactContent = artifactItem with { Derivation = evidence } };
-            }
-            if (previous is not null && JsonProjectionContracts.IsRecords(previous.Content)
-                && parameters.TryGetProperty("path", out var artifactPath) && artifactPath.GetString() == "")
-            {
-                var schema = previous.Content.GetProperty("properties").GetProperty("value").GetProperty("items");
-                return manifest with { ArtifactContent = Inline(schema, "artifact.explode/record") with { Derivation = previous.Derivation } };
-            }
-            return manifest;
-        }
-        if (function.ImplementationId == "json.explode" && snapshots?.TryGetValue("itemSchema", out var item) == true)
-        {
-            SchemaContractEvidence? evidence = item.Source is { ScopeRef: { } scope, Namespace: { } ns } source && item.SchemaUid is { } uid && item.SchemaGeneration is { } generation
-                ? new(source.Name, source.Version, scope, ns, uid, generation, item.ParentDefinitionHash ?? item.DefinitionHash, source.SchemaPath, item.DefinitionHash) : null;
-            var derivation = new SchemaDerivationEvidence("json.explode", item.DefinitionHash, item.Path, [parameters.GetProperty("path").GetString()!], evidence, previous?.Derivation);
-            if (previous is { Format: SchemaFormatIds.JsonSchema, Content.ValueKind: JsonValueKind.Object }
-                && previous.Content.TryGetProperty("properties", out var properties) && properties.TryGetProperty("artifacts", out _))
-            {
-                var content = JsonRecordProjection.Collection(DataContracts.Declared(item.Content, "json.explode/record")!).Schema!.Value;
-                return Inline(ArtifactTransformContracts.Manifest, "json.explode/manifest") with
-                { ArtifactContent = Inline(content, "json.explode/artifact-contents") with { Derivation = derivation }, Derivation = derivation };
-            }
-            if (previous is null || previous.Content.ValueKind != JsonValueKind.Object || !previous.Content.TryGetProperty("type", out _))
-            { diagnostic = "schema_projection_undetermined"; return null; }
-            return Inline(JsonProjectionContracts.Records(item.Content), "json.explode/record-projection") with { Derivation = derivation };
-        }
-        return function.Transformation?.Output ?? Inline(function.OutputSchema, $"function:{function.Reference.Name}@{function.Reference.Version}/{function.Reference.Digest}");
-    }
-
-    internal static JsonCollectionCandidates ArtifactCollections(SchemaBindingSnapshot previous)
-    {
-        if (previous.ArtifactContent is { } content) return JsonCollectionContracts.Discover(content);
-        var candidates = JsonCollectionContracts.Discover(previous);
-        var prefix = JsonProjectionContracts.IsRecords(previous.Content) ? "/value"
-            : previous.Content.ValueKind == JsonValueKind.Object && previous.Content.TryGetProperty("properties", out var properties)
-                && properties.TryGetProperty("content", out _) ? "/content" : null;
-        if (prefix is null) return new([], "schema_projection_undetermined");
-        return candidates with
-        {
-            Collections = candidates.Collections.Where(item => item.DataPath == prefix || item.DataPath.StartsWith(prefix + "/", StringComparison.Ordinal))
-            .Select(item => item with { DataPath = item.DataPath[prefix.Length..] }).ToArray()
-        };
-    }
 
     public static SchemaBindingSnapshot OutputContract(FlowVersion version, JsonElement schema)
     {

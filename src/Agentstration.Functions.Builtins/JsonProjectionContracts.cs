@@ -1,13 +1,11 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Agentstration.Functions.Abstractions;
+using Agentstration.Functions.Contracts;
 using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
 
-namespace Agentstration.Functions.Contracts;
-
-public sealed record JsonProjectionProperty(string Path, string Name, string Type, int Depth, bool Required, bool Container);
-public sealed record JsonProjectionCandidates(IReadOnlyList<JsonProjectionProperty> Properties, string? Diagnostic = null);
+namespace Agentstration.Functions.Builtins;
 
 /// <summary>Property choices and guarantees come only from bounded declared schemas.</summary>
 public static class JsonProjectionContracts
@@ -19,47 +17,10 @@ public static class JsonProjectionContracts
             return input with { ArtifactContent = content };
         return ContentTarget(parameters) || input?.ArtifactContent is null ? input : input with { ArtifactContent = null };
     }
-    public static string InputIdentityHash(SchemaBindingSnapshot input) => input.ArtifactContent is { } artifactContent
-        ? FunctionDigests.Compute(artifactContent.Content) : FunctionDigests.Compute(new
-        {
-            input.DefinitionHash,
-            input.Source,
-            input.SchemaUid,
-            input.SchemaGeneration,
-            input.ParentDefinitionHash,
-            derivation = Identity(input.Derivation),
-            content = input.ArtifactContent is { } content ? InputIdentityHash(content) : null
-        });
-    private static object? Identity(SchemaDerivationEvidence? evidence) => evidence is null ? null
-        : new { evidence.Operation, evidence.InputDefinitionHash, evidence.Paths, evidence.InputSchema, evidence.Configuration, previous = Identity(evidence.Previous) };
+    public static string InputIdentityHash(SchemaBindingSnapshot input) => FunctionContentSchemas.InputIdentityHash(input);
     public static bool ContentTarget(JsonElement parameters) => parameters.TryGetProperty("target", out var target) && target.ValueKind == JsonValueKind.String && target.GetString() == "contents";
     public static bool IsCollection(SchemaBindingSnapshot input) { try { return Shape(input).Collection; } catch (SchemaSelectionException) { return false; } }
-    public static JsonProjectionCandidates Discover(SchemaBindingSnapshot parent)
-    {
-        var found = new List<JsonProjectionProperty>();
-        try
-        {
-            var (_, item, _) = Shape(parent);
-            Walk(item, "", 0);
-            return new(found);
-        }
-        catch (SchemaSelectionException error) { return new([], error.Code); }
-        catch (DataContractException error) { return new([], error.Code); }
-        void Walk(JsonElement schema, string path, int depth)
-        {
-            if (depth > 12 || found.Count > 128) throw Invalid("schema_projection_limit");
-            if (!IsObject(schema) || !schema.TryGetProperty("properties", out var properties)) throw Invalid("schema_projection_undetermined");
-            var required = Required(schema);
-            foreach (var property in properties.EnumerateObject())
-            {
-                if (found.Count >= 128) throw Invalid("schema_projection_limit");
-                var childPath = path + "/" + JsonPropertyProjection.Escape(property.Name);
-                var type = property.Value.TryGetProperty("type", out var declared) && declared.ValueKind == JsonValueKind.String ? declared.GetString()! : "unknown";
-                found.Add(new(childPath, property.Name, type, depth, required.Contains(property.Name), type == "object"));
-                if (type == "object" && property.Value.TryGetProperty("properties", out _)) Walk(property.Value, childPath, depth + 1);
-            }
-        }
-    }
+    public static JsonProjectionCandidates Discover(SchemaBindingSnapshot parent) => FunctionContentSchemas.DiscoverProperties(parent);
 
     public static SchemaBindingSnapshot Project(SchemaBindingSnapshot parent, JsonElement parameters) => ProjectCore(parent, parameters, false);
     private static SchemaBindingSnapshot ProjectCore(SchemaBindingSnapshot parent, JsonElement parameters, bool mapItems)
@@ -154,22 +115,8 @@ public static class JsonProjectionContracts
         if (IsObject(value)) return (root, value, false);
         throw Invalid("schema_projection_undetermined");
     }
-    public static bool IsRecords(JsonElement schema) => IsObject(schema) && schema.TryGetProperty("properties", out var properties)
-        && properties.TryGetProperty("$agentstration", out var marker) && marker.TryGetProperty("enum", out var constant)
-        && constant.ValueKind == JsonValueKind.Array && constant.GetArrayLength() == 1 && constant[0].ValueKind == JsonValueKind.String && constant[0].GetString() == JsonRecordProjection.Format && Required(schema).Contains("$agentstration");
-
-    public static JsonElement Records(JsonElement item) => JsonSerializer.SerializeToElement(new Dictionary<string, object>
-    {
-        ["type"] = "object",
-        ["properties"] = new Dictionary<string, object>
-        {
-            ["$agentstration"] = new { type = "string", @enum = new[] { JsonRecordProjection.Format } },
-            ["value"] = new { type = "array", minItems = 1, maxItems = JsonRecordProjection.MaximumRecords, items = item },
-            ["recordContract"] = new { type = "object" },
-            ["selectionPath"] = new { type = "string" }
-        },
-        ["required"] = new[] { "$agentstration", "value", "recordContract", "selectionPath" }
-    });
+    public static bool IsRecords(JsonElement schema) => FunctionContentSchemas.IsRecords(schema);
+    public static JsonElement Records(JsonElement item) => FunctionContentSchemas.Records(item);
 
     private static SchemaSelectionException Invalid(string code) => new(code);
 }

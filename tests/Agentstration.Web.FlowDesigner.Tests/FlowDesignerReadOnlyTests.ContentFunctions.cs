@@ -40,8 +40,14 @@ public sealed partial class FlowDesignerReadOnlyTests
         using var locale = new CultureScope(culture);
         using var context = CreateContext();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
-        var step = new TransformFlowStepDefinition { Name = "convert", Mode = "Content", Function = new("missing", "1.0.0", TestScope),
-            Mapping = JsonSerializer.SerializeToElement("${transition.output}"), FunctionParameters = JsonSerializer.Deserialize<JsonElement>("""{"path":"/items"}""") };
+        var step = new TransformFlowStepDefinition
+        {
+            Name = "convert",
+            Mode = "Content",
+            Function = new("missing", "1.0.0", TestScope),
+            Mapping = JsonSerializer.SerializeToElement("${transition.output}"),
+            FunctionParameters = JsonSerializer.Deserialize<JsonElement>("""{"path":"/items"}""")
+        };
         var rendered = context.Render<FlowTransformInspector>(parameters => parameters.Add(value => value.Step, step)
             .Add(value => value.ActiveTab, FlowStepSettingsTab.Configuration));
         Assert.Contains(explanation, rendered.Find("[role=status]").TextContent);
@@ -66,7 +72,7 @@ public sealed partial class FlowDesignerReadOnlyTests
         var reference = new FunctionReference("extract", "1.0.0", TestScope);
         var function = new ResolvedTransformationFunction(reference, new("native", "1.0.0", TestScope), "json.explode", "1.0.0", schema, JsonSerializer.Deserialize<JsonElement>("{}"));
         TransformFlowStepDefinition step = new() { Name = "extract", Function = reference, Mode = "Content" };
-        var contract = new SequenceStepContract(1, input, input with { Content = JsonProjectionContracts.Records(collections[0].Item.Content), Source = null }, SequenceCompatibility.Verified, collections);
+        var contract = new SequenceStepContract(1, input, input with { Content = FunctionContentSchemas.Records(collections[0].Item.Content), Source = null }, SequenceCompatibility.Verified, collections);
         var editor = context.Render<FlowTransformInspector>(parameters => parameters.Add(value => value.Step, step)
             .Add(value => value.Functions, [new FlowDesignerFunction("Extract", function)])
             .Add(value => value.ContentContract, contract).Add(value => value.ActiveTab, FlowStepSettingsTab.Configuration)

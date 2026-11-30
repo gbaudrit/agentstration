@@ -72,7 +72,7 @@ Knowledge binding transformations run after a retained acquisition is stored, an
 
 ## Schema arguments are resolved before execution
 
-Schema-aware native parameters declare `"x-agentstration-schema-binding": true` in their input-schema property. This is implementation contract metadata, available in the catalogue and reused by the editors and compiler. It does not add a function kind or couple the native SDK to the Schema library.
+Schema-aware native parameters declare `"x-agentstration-schema-binding": true` in their input-schema property. This is implementation contract metadata, available in the catalogue and reused by the editors and compiler. It does not add a function kind. Native authoring reuses the existing Schema binding and snapshot contracts through Functions.Contracts.
 
 In a Source sequence, configure `parameters.itemSchema`, for example:
 
@@ -145,3 +145,24 @@ cumulative intermediate-value budget. Arbitrary Tools, Agents, nested Flows,
 branches and side effects remain unavailable to this preview path. Preview neither
 reacquires input nor publishes results. Production uses normal Flow execution and
 the existing protected Data Source publication pipeline. See [ADR-0283](../decisions/0283-content-transformations-share-function-editors-and-contract-resolution.md).
+
+## Compiled implementations and dependency injection
+
+`Agentstration.Functions.Builtins` owns each native implementation, its pure contract
+analysis and its declaration/preview capabilities. Infrastructure calls
+`AddBuiltinTransformationFunctions()`; repeated registration does not duplicate
+handlers, schema formats or catalog entries. The core registry dispatches by exact
+implementation identity and version without builtin-specific conditions. Existing
+singleton lifetimes and descriptor digests are retained.
+
+`INativeTransformationFunction` and its analysis DTOs live in Functions.Contracts.
+Analysis receives declared input, configuration and accepted schema snapshots;
+it does not execute content or inspect a sample. The host resolves and accepts
+binding proposals before a second analysis and rejects configuration that changes
+after acceptance. Function-specific property projection and collection derivation
+remain with their implementations. Authorization and publication remain governed
+by the existing services. Native preview is opt-in and does not permit arbitrary
+Flow execution or publication. See ADR-0284.
+
+No persisted migration or automatic reseed is required. Native C# consumers of the
+previous interface location must reference Functions.Contracts and recompile.

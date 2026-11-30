@@ -11,7 +11,7 @@ public static class FunctionContentContractView
     {
         contract = Content(contract);
         if (contract is null) return null;
-        return JsonProjectionContracts.IsRecords(contract.Content)
-            ? contract.Content.GetProperty("properties").GetProperty("value") : contract.Content;
+        if (!FunctionContentSchemas.IsRecords(contract.Content)) return contract.Content;
+        return contract.Content.GetProperty("properties").TryGetProperty("value", out var value) && value.ValueKind == JsonValueKind.Object ? value : null;
     }
 }

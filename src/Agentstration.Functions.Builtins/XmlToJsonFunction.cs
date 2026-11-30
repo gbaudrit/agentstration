@@ -4,12 +4,13 @@ using System.Text.Json.Nodes;
 using System.Xml;
 using System.Xml.Linq;
 using Agentstration.Functions.Abstractions;
+using Agentstration.Functions.Contracts;
 using Agentstration.Schemas;
 
-namespace Agentstration.Functions;
+namespace Agentstration.Functions.Builtins;
 
 /// <summary>A deliberately small child/attribute XPath subset; no expression evaluator or external I/O.</summary>
-public sealed class XmlToJsonFunction(XmlContentOptions? xmlOptions = null, FunctionContentOptions? functionOptions = null) : INativeTransformationFunction
+public sealed partial class XmlToJsonFunction(XmlContentOptions? xmlOptions = null, FunctionContentOptions? functionOptions = null) : INativeTransformationFunction
 {
     public NativeFunctionDescriptor Descriptor { get; } = new("xml.to_json", "1.0.0",
         JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"value":{"type":"string"},"rules":{"type":"object"}},"required":["value","rules"],"additionalProperties":false}"""),

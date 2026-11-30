@@ -6,14 +6,15 @@ using Agentstration.Artifacts.Contracts;
 using Agentstration.Functions;
 using Agentstration.Functions.Abstractions;
 using Agentstration.Functions.Builtins;
+using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Schemas;
 
-namespace Agentstration.Infrastructure.Functions;
+namespace Agentstration.Functions.Builtins;
 
 /// <summary>Expands exact readable inputs into an inline manifest; source publication owns final materialization.</summary>
-public sealed class ArtifactExplodeFunction(ArtifactManagementService artifacts, IArtifactDurableStore durable,
-    ICurrentRequestContext current, IRequestContextScopeFactory scopes, NativeFunctionExecutionContext execution) : INativeTransformationFunction
+public sealed partial class ArtifactExplodeFunction(ArtifactManagementService artifacts, IArtifactDurableStore durable,
+    ICurrentRequestContext current, IRequestContextScopeFactory scopes, INativeFunctionExecutionContext execution) : INativeTransformationFunction
 {
     public NativeFunctionDescriptor Descriptor { get; } = FunctionSchemas.Descriptor("artifact.explode", """
         {"value":{"anyOf":[{"type":"object","properties":{"$agentstration":{"type":"string","enum":["json.records/v1"]},"value":{"type":"array","minItems":1,"maxItems":100},"recordContract":{"type":"object"},"selectionPath":{"type":"string"}},"required":["$agentstration","value","recordContract","selectionPath"]},{"type":"object","properties":{"artifacts":{"type":"array","maxItems":128}},"required":["artifacts"]},{"type":"object","properties":{"content":{}},"required":["content"],"additionalProperties":false}]},"path":{"type":"string","maxLength":1024},"mode":{"type":"string","enum":["arrayItems","objectValues"],"default":"arrayItems"},"itemSchema":{"type":"object","x-agentstration-schema-binding":true,"properties":{"inline":{"type":["object","null"],"properties":{"format":{"type":"string"},"dialect":{"type":["string","null"]},"content":{}},"required":["format","content"],"additionalProperties":false},"reference":{"type":["object","null"],"properties":{"name":{"type":"string","minLength":1},"version":{"type":"string","minLength":1},"scopeRef":{"type":["string","null"]},"namespace":{"type":["string","null"]},"schemaPath":{"type":["string","null"],"maxLength":1024}},"required":["name","version"],"additionalProperties":false}},"additionalProperties":false},"maximumOutputs":{"type":"integer","minimum":1,"maximum":100,"default":100}}

@@ -75,7 +75,7 @@ public sealed class KnowledgePreviewService(ISourceAuthoringSamples samples, ISo
         if (issues.Any(i => i.Required) || prepared.Count == 0) throw Error("knowledge_preview_required_input_unavailable");
         var fingerprint = FunctionDigests.Compute(new { request, projection, root });
         var sharedContent = contentContracts.FirstOrDefault() is { } firstContent
-            && contentContracts.All(contract => contract is not null && JsonProjectionContracts.InputIdentityHash(contract) == JsonProjectionContracts.InputIdentityHash(firstContent)) ? firstContent : null;
+            && contentContracts.All(contract => contract is not null && FunctionContentSchemas.InputIdentityHash(contract) == FunctionContentSchemas.InputIdentityHash(firstContent)) ? firstContent : null;
         var composite = await samples.CapturePreparedAsync(used, JsonSerializer.SerializeToElement(new { artifacts = prepared }),
             fingerprint, JsonSerializer.SerializeToElement(new { inputs = evidence, issues, projection }), ct, sharedContent);
         return new(composite, issues);

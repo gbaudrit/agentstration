@@ -1,8 +1,9 @@
 using System.Text.Json;
+using Agentstration.Flows;
 using Agentstration.Functions.Contracts;
 using Agentstration.Schemas.Contracts;
 
-namespace Agentstration.Flows;
+namespace Agentstration.Web.FlowDesigner.Backend;
 
 /// <summary>Authoring selections shared by Source cards and Flow nodes.</summary>
 public static class FlowFunctionConfiguration
@@ -58,7 +59,7 @@ public static class FlowFunctionConfiguration
         {
             Parameters = JsonSerializer.SerializeToElement(values, JsonSerializerOptions.Web),
             FunctionSchemaSnapshots = null,
-            DerivedProjectionInputHash = input is null ? null : JsonProjectionContracts.InputIdentityHash(input)
+            DerivedProjectionInputHash = input is null ? null : FunctionContentSchemas.InputIdentityHash(input)
         };
     }
 }

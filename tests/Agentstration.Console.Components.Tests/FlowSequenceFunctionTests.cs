@@ -137,7 +137,7 @@ public sealed partial class KnowledgeSourceEditorTests
                 JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"value":{},"path":{"type":"string","maxLength":1024}},"required":["value","path"],"additionalProperties":false}"""),
                 JsonSerializer.Deserialize<JsonElement>("{}"));
             if (explodeInput) descriptor = descriptor with { Id = "json.explode", InputSchema = JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"value":{},"path":{"type":"string"},"limit":{"type":"integer"},"itemSchema":{"type":"object","x-agentstration-schema-binding":true}},"required":["value","path"],"additionalProperties":false}""") };
-            if (textInput) descriptor = descriptor with { Id = "example.text", InputSchema = FunctionInvocationSchemas.XmlContent };
+            if (textInput) descriptor = descriptor with { Id = "example.text", InputSchema = FunctionInvocationSchemas.TextContent };
             return Task.FromResult<IReadOnlyList<FunctionChoice>>([new("Select · 1.0.0", new(new("select", "1.0.0", scope, ResourceNamespace.Default), new("native", "1.0.0", scope),
                 descriptor.Id, descriptor.Version, descriptor.InputSchema, descriptor.OutputSchema)) { IsBuiltIn = true }]);
         }

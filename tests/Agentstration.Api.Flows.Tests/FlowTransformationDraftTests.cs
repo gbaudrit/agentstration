@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Functions.Builtins;
 using Agentstration.Resources;
 
 namespace Agentstration.Application.Tests;
@@ -44,7 +45,7 @@ public sealed partial class FlowTests
             "empty" => JsonSerializer.SerializeToElement(new { }),
             "literal-value-parameters" => JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"value":{"type":"string"},"parameters":{"type":"boolean"}},"required":["value","parameters"]}"""),
             "nullable-value" => JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"title":{"type":["string","null"]}}}"""),
-            _ => Agentstration.Functions.Contracts.JsonProjectionContracts.Records(JsonSerializer.Deserialize<JsonElement>(
+            _ => Agentstration.Functions.Builtins.JsonProjectionContracts.Records(JsonSerializer.Deserialize<JsonElement>(
                 """{"type":"object","properties":{"title":{"type":["string","null"]}},"required":["title"]}"""))
         };
         var name = "transformation-" + profile;

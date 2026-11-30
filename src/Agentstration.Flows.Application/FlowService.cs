@@ -72,6 +72,15 @@ public sealed class FlowService(
         { throw new FlowValidationException(error.Code, error.Message); }
     }
 
+    internal Agentstration.Functions.Contracts.NativeFunctionAnalysis AnalyzeFunction(
+        Agentstration.Functions.Contracts.NativeFunctionAnalysisContext context, CancellationToken ct)
+    {
+        if (functions is null) throw new FlowValidationException("flow_function_resolver_unavailable", "Function resolution is unavailable.");
+        try { return functions.Analyze(context, ct); }
+        catch (Agentstration.Functions.Abstractions.TransformationFunctionException error)
+        { throw new FlowValidationException(error.Code, error.Message); }
+    }
+
     internal async Task<FlowVersion> CompileFunctionsAsync(FlowVersion version, ResourceScopeRef consumer, CancellationToken ct)
     {
         if (version.Graph is not { } graph) return version;
