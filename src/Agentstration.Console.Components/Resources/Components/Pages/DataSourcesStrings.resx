@@ -373,4 +373,22 @@
   <data name="Preview.Transformations" xml:space="preserve"><value>Transformations</value></data>
   <data name="Preview.FunctionHelp" xml:space="preserve"><value>Function details</value></data>
   <data name="Preview.SearchCollections" xml:space="preserve"><value>Search collections</value></data>
+  <data name="Preview.ContractFormat" xml:space="preserve"><value>Schema format</value></data>
+  <data name="Preview.ExactReference" xml:space="preserve"><value>Exact reference</value></data>
+  <data name="Preview.SchemaPath" xml:space="preserve"><value>Schema path</value></data>
+  <data name="Preview.DefinitionHash" xml:space="preserve"><value>Definition hash</value></data>
+  <data name="Preview.JsonSchema" xml:space="preserve"><value>JSON Schema</value></data>
+  <data name="Preview.XmlSchema" xml:space="preserve"><value>XML Schema (XSD)</value></data>
+  <data name="Preview.Derived" xml:space="preserve"><value>Derived</value></data>
+  <data name="Preview.Adopted" xml:space="preserve"><value>Adopted</value></data>
+  <data name="Preview.SourceOperation" xml:space="preserve"><value>Source operation</value></data>
+  <data name="Preview.ContentUsed" xml:space="preserve"><value>Content used</value></data>
+  <data name="Preview.ContentContract" xml:space="preserve"><value>Content contract</value></data>
+  <data name="Preview.TransportContract" xml:space="preserve"><value>Transport envelope</value></data>
+  <data name="Preview.InputContract" xml:space="preserve"><value>Input contract</value></data>
+  <data name="Preview.Format.Rss" xml:space="preserve"><value>XML · RSS</value></data>
+  <data name="Preview.Format.Atom" xml:space="preserve"><value>XML · Atom</value></data>
+  <data name="Preview.Format.Xml" xml:space="preserve"><value>XML</value></data>
+  <data name="Preview.Format.Json" xml:space="preserve"><value>JSON</value></data>
+  <data name="Preview.Format.Text" xml:space="preserve"><value>Text</value></data>
 </root>

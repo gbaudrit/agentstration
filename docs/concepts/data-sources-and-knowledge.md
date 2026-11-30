@@ -371,7 +371,10 @@ See [ADR-0237](../decisions/0237-knowledge-toolsets-describe-and-restrict-contri
 
 Source sequence cards expose effective input/output contracts and exact origin.
 Expand a summary on the left to inspect its Schema; select a card to inspect its
-value on the right. The right panel has no independent step navigation.
+value on the right. Compact disclosures keep full contract names readable across
+multiple lines, with a separate version badge and exact references inside the
+detail. Native content and its JSON transport envelope remain distinct. The right
+panel has no independent step navigation.
 Compatibility is verified, incompatible or undetermined. Matching media types do
 not prove structural compatibility.
 

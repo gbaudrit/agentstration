@@ -2,16 +2,44 @@
 @using Agentstration.Web.Components.Schemas
 @inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
 <details class="sequence-contract" data-testid="sequence-contract-details">
-    <summary>@Label · @(Contract?.Format ?? Localizer["Preview.Undetermined"].Value) @Contract?.Source?.Name @Contract?.Source?.Version</summary>
+    <summary>
+        <UiIcon Name="file-code" />
+        <span class="sequence-contract-summary"><span class="sequence-contract-label">@Label</span><span class="sequence-contract-main"><strong>@ContractName</strong>
+            @if (Contract?.Source is { } source) { <span class="sequence-contract-version">@source.Version</span> }
+            @if (Contract is not null && OriginLabel is { } origin) { <span class="sequence-contract-origin">@origin</span> }
+        </span></span>
+        <span class="sequence-contract-chevron" aria-hidden="true"><UiIcon Name="chevron-right" /></span>
+    </summary>
     @if (Contract is { } contract)
     {
-        <p>@Localizer["Preview.Origin"] <code>@contract.Path</code></p>
-        <p><code>@contract.Source?.SchemaPath</code> <code>@contract.DefinitionHash</code></p>
-        @if (contract.ParentDefinitionHash is { } parent) { <p>@Localizer["Preview.ParentHash"] <code>@parent</code></p> }
+        <div class="sequence-contract-body">
+        <dl>
+            <dt>@Localizer["Preview.ContractFormat"]</dt><dd>@FormatName</dd>
+            @if (contract.Source is { } reference)
+            {
+                <dt>@Localizer["Preview.ExactReference"]</dt><dd><code>@reference.ScopeRef · @reference.Namespace · @reference.Name · @reference.Version</code></dd>
+                @if (!string.IsNullOrEmpty(reference.SchemaPath)) { <dt>@Localizer["Preview.SchemaPath"]</dt><dd><code>@reference.SchemaPath</code></dd> }
+            }
+            <dt>@Localizer["Preview.Origin"]</dt><dd><code>@contract.Path</code></dd>
+            <dt>@Localizer["Preview.DefinitionHash"]</dt><dd><CopyableValue Value="@contract.DefinitionHash" /></dd>
+            @if (contract.ParentDefinitionHash is { } parent) { <dt>@Localizer["Preview.ParentHash"]</dt><dd><CopyableValue Value="@parent" /></dd> }
+        </dl>
         <SchemaDocumentEditor Value="contract.Content" Format="@contract.Format" Dialect="@contract.Dialect" ReadOnly="true" />
+        </div>
     }
 </details>
 @code {
     [Parameter] public string Label { get; set; } = "";
     [Parameter] public SchemaBindingSnapshot? Contract { get; set; }
+    [Parameter] public string? Provenance { get; set; }
+    private string ContractName => Contract is null ? Localizer["Preview.Undetermined"].Value
+        : Contract.Source?.Name ?? (Contract.Content.ValueKind == JsonValueKind.Object && Contract.Content.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(title.GetString()) ? title.GetString()! : FormatName);
+    private string FormatName => Contract?.Format switch
+    {
+        SchemaFormatIds.JsonSchema => Localizer["Preview.JsonSchema"].Value,
+        BuiltinXmlSchemaFormatHandler.Format => Localizer["Preview.XmlSchema"].Value,
+        _ => Contract?.Format ?? Localizer["Preview.Undetermined"].Value
+    };
+    private string? OriginLabel => Provenance;
 }

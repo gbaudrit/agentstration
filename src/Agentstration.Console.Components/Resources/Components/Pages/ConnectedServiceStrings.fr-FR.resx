@@ -197,4 +197,5 @@
   <data name="ContentContract.OpenSchemas" xml:space="preserve"><value>Ouvrir les Schemas</value></data>
   <data name="ContentContract.RefreshSchemas" xml:space="preserve"><value>Actualiser les Schemas publiés</value></data>
   <data name="ContentContract.MediaTypeHelp" xml:space="preserve"><value>Utilisez le mediaType de la réponse sans son charset, par exemple application/rss+xml. Il décrit le contenu natif de l’enveloppe JSON.</value></data>
+  <data name="ContentContract.AdoptedBadge" xml:space="preserve"><value>Adopté</value></data>
 </root>

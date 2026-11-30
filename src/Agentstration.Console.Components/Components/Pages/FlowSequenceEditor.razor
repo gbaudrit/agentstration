@@ -47,10 +47,11 @@
     <div class="source-sequence-workbench"><div class="source-sequence-cards">
     <div class="source-sequence-heading"><h3>@(string.IsNullOrEmpty(Title) ? T("Preview.Sequence") : Title)</h3><span>@Localizer["Preview.StepCount", Value.Count]</span><button type="button" class="button-secondary" @onclick="FocusPreviewAsync" aria-label="@T("Preview.Focus")" title="@T("Preview.Focus")"><UiIcon Name="eye" /></button></div>
     <section class="source-input-card @(selectedPosition == 0 ? "source-sequence-selected" : "")" @onclick="() => selectedPosition = 0">
-    <button type="button" class="source-step-select" aria-pressed="@(selectedPosition == 0)" @onclick="() => selectedPosition = 0" data-testid="source-sequence-input"><span class="source-step-number">0</span><strong>@T("Preview.Input")</strong></button>
-    @if (InputMediaType is { } mediaType) { <p class="source-input-format">@T("Preview.Content") · @mediaType</p> }
-    @if (ContentInput is { } native) { <SequenceContractDetails Label="@T("Preview.Content")" Contract="native" /> }
-    @if ((analysis?.Input ?? InputContract ?? sample?.Contract) is { } initial) { <SequenceContractDetails Label="@T("Preview.Output")" Contract="initial" /> }
+    <button type="button" class="source-step-select" aria-pressed="@(selectedPosition == 0)" @onclick="() => selectedPosition = 0" data-testid="source-sequence-input"><span class="source-step-number">0</span><strong>@T(SampleAcquisition is not null || sample?.IsRawOperationResponse == true ? "Preview.SourceOperation" : "Preview.Input")</strong></button>
+    @if (InputMediaType is not null || ContentInput is not null || sample?.ContentContract is not null)
+    { <div class="source-input-format"><span>@T("Preview.ContentUsed")</span><span class="source-input-format-badge">@InputFormatLabel</span></div> }
+    @if ((ContentInput ?? sample?.ContentContract) is { } native) { <SequenceContractDetails Label="@T("Preview.ContentContract")" Contract="native" Provenance="@T("Preview.Adopted")" /> }
+    @if ((analysis?.Input ?? InputContract ?? sample?.Contract) is { } initial) { <SequenceContractDetails Label="@T(InputMediaType is not null || ContentInput is not null || sample?.ContentContract is not null ? "Preview.TransportContract" : "Preview.InputContract")" Contract="initial" /> }
     </section>
     @if (Value.Count == 0) { <p class="muted">@T("SequenceIdentity")</p> }
     @for (var index = 0; index < Value.Count; index++)
@@ -69,7 +70,7 @@
             {
                 <div class="source-step-compatibility" data-testid="sequence-compatibility"><StatusBadge Text="@T("Preview.Compatibility." + contracts.Compatibility)" Status="@(contracts.Compatibility == SequenceCompatibility.Verified ? UiStatus.Success : contracts.Compatibility == SequenceCompatibility.Incompatible ? UiStatus.Danger : UiStatus.Neutral)" /></div>
                 <SequenceContractDetails Label="@T("Preview.Input")" Contract="contracts.Input" />
-                <SequenceContractDetails Label="@T("Preview.Output")" Contract="contracts.Output" />
+                <SequenceContractDetails Label="@T("Preview.Output")" Contract="contracts.Output" Provenance="@(call.DerivedItemSchemaParentHash is not null ? T("Preview.Derived") : null)" />
                 @if (function?.Function.ImplementationId == "json.explode")
                 { <div class="source-step-editor" hidden="@(selectedPosition != position + 1)" @onclick:stopPropagation>
                     @if (contracts.Collections.Count > 0)
@@ -261,6 +262,14 @@
         && value.TryGetProperty("mediaType", out var media) && media.ValueKind == JsonValueKind.String
         && value.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String
         && media.GetString()?.Split(';')[0].Trim() is "application/xml" or "text/xml" or "application/rss+xml" or "application/atom+xml" or "text/plain" ? media.GetString()!.Split(';')[0].Trim() : null;
+    private string InputFormatLabel => InputMediaType switch
+    {
+        "application/rss+xml" => T("Preview.Format.Rss"),
+        "application/atom+xml" => T("Preview.Format.Atom"),
+        "application/xml" or "text/xml" => T("Preview.Format.Xml"),
+        "text/plain" => T("Preview.Format.Text"),
+        _ => (ContentInput ?? sample?.ContentContract)?.Format == BuiltinXmlSchemaFormatHandler.Format ? T("Preview.Format.Xml") : T("Preview.Format.Json")
+    };
     private bool SampleExpired => sample is { } stored && stored.ExpiresAt <= (Services.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System).GetUtcNow();
     private bool SampleParametersStale => SampleAcquisition is { } authored && sample is { IsRawOperationResponse: true } captured
         && (!JsonElement.DeepEquals(authored.Parameters, captured.Acquisition.Parameters) || authored.Operation != captured.Acquisition.Operation);

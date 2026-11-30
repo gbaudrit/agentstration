@@ -11,7 +11,7 @@
     <p>@Localizer["ContentContract.BoundaryHelp"]</p>
     @if (Operation.Definition.Definition.TryGetProperty("outputSchema", out var transport))
     { <SequenceContractDetails Label="@Localizer["ContentContract.Discovered"]" Contract="@Transport(transport)" /> }
-    <SequenceContractDetails Label="@Localizer["ContentContract.Adopted"]" Contract="@Operation.Definition.AdoptedContentContract?.Schema" />
+    <SequenceContractDetails Label="@Localizer["ContentContract.Adopted"]" Contract="@Operation.Definition.AdoptedContentContract?.Schema" Provenance="@Localizer["ContentContract.AdoptedBadge"]" />
     <p>@Localizer[Operation.Definition.AdoptedContentContract?.ProducerDefinitionDigest is { } producer && producer != Operation.Definition.DefinitionDigest ? "ContentContract.EffectiveStale" : Operation.Definition.AdoptedContentContract is null ? "ContentContract.EffectiveDiscovered" : "ContentContract.EffectiveAdopted"]</p>
     @if (loading) { <LoadingState Message="@Localizer["ContentContract.Loading"]" /> }
     @if (CanManage && !loading)

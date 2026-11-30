@@ -37,3 +37,6 @@
 .source-sequence-help { color:var(--muted); font-size:.9rem; line-height:1.5; }
 .source-function-help { font-size:.85rem; color:var(--muted); margin:.65rem 0; }
 .source-function-help > summary { cursor:pointer; }
+
+.source-input-format { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:.5rem; margin:1rem 0 .75rem; font-size:.85rem; }
+.source-input-format-badge { padding:.2rem .5rem; border:1px solid var(--border); border-radius:.35rem; color:var(--primary); background:var(--surface-2); font-weight:600; }
