@@ -62,6 +62,7 @@ internal sealed class ConnectedServiceAcquisitionExecutor(
             (operationType, operationVersion) = await operationTypes.ResolveExactAsync(operation.Definition.Type,
                 operation.Namespace, operation.ScopeRef!.Value, cancellationToken);
         }
+        if (!await services.IsTypeEnabledAsync(type, cancellationToken)) throw Error("connected_service_type_disabled");
         var version = type.Definition.Versions.Single(item => item.Version == typeReference.Version);
         if (BuiltinHttpOperation.Owns(type, version)
             && BuiltinHttpOperation.IsCore(operationType, BuiltinHttpOperation.TypeName)

@@ -561,7 +561,7 @@ public sealed class ManagedFlowToolExecutor(
             && (provider.Value.Uid != pinnedProviderIdentity.ProviderUid
                 || provider.Value.Generation != pinnedProviderIdentity.ProviderGeneration))
             throw Error("tool_set_member_stale", $"ToolProvider resource '{provider.Value.Address}' no longer matches the published ToolSet member.");
-        if (!provider.Value.Definition.Enabled)
+        if (!(access is null ? provider.Value.Definition.Enabled : await access.IsEnabledAsync(provider.Value, cancellationToken)))
             throw Error("tool_provider_disabled", $"ToolProvider resource '{provider.Value.Address}' is disabled.");
         var externalId = tool.Definition.ExternalId
             ?? throw Error("tool_mapping_invalid", $"Tool resource '{tool.Address}' has no external Tool identity.");

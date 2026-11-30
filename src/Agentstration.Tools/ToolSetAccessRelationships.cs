@@ -40,8 +40,8 @@ public sealed class ToolSetAccessRelationships : IResourceAccessRelationshipProv
                 .Select(value => value.Identity.Uid).ToArray();
             var provider = resource.Payload.Deserialize<ToolProviderResource>(JsonOptions)!;
             return new() { Collection = true, Members = members, Groups = documents.Values.Where(value => value.Identity.Kind == ToolResourceKinds.ToolSet
-                && value.Identity.ScopeRef == resource.Identity.ScopeRef && Describe(value, documents).Members.Intersect(members).Any()).Select(value => value.Identity.Uid).ToArray(), Available = provider.Definition.Enabled
-                && provider.Definition.Discovery.Status == "connected" };
+                && value.Identity.ScopeRef == resource.Identity.ScopeRef && Describe(value, documents).Members.Intersect(members).Any()).Select(value => value.Identity.Uid).ToArray(), Enabled = provider.Definition.Enabled,
+                Available = provider.Definition.Discovery.Status == "connected" };
         }
         if (resource.Identity.Kind != ToolResourceKinds.Tool) return new();
         var sources = new HashSet<Guid>();
@@ -57,7 +57,7 @@ public sealed class ToolSetAccessRelationships : IResourceAccessRelationshipProv
             && value.Identity.Namespace == (providerReference.Namespace ?? tool.Namespace) && value.Identity.Name == providerReference.Name);
         var providerState = providerDocument?.Payload.Deserialize<ToolProviderResource>(JsonOptions);
         return new() { InheritFrom = sources.ToArray(), Enabled = resource.OperationalEnabled ?? tool.Definition.Enabled,
-            Available = tool.Definition.Discovery?.Available == true && providerState?.Definition.Enabled == true
+            Available = tool.Definition.Discovery?.Available == true && providerState is not null && (providerDocument!.OperationalEnabled ?? providerState.Definition.Enabled)
             && providerState.Definition.Discovery.Status == "connected" };
     }
     private static IReadOnlyList<Guid> Members(ResourceAccessDocument document,

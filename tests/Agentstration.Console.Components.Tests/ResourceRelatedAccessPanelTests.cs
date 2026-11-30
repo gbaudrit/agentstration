@@ -14,9 +14,9 @@ namespace Agentstration.Web.Tests;
 public sealed class ResourceRelatedAccessPanelTests
 {
     [TestMethod]
-    [DataRow("en-US", "Tenant or Workspace", "Access to features", "Unsaved changes", "Inherit", "Allow", "Deny", "Usable: 1")]
-    [DataRow("fr-FR", "Tenant ou Workspace", "Accès aux fonctionnalités", "Modifications non enregistrées", "Hériter", "Autoriser", "Refuser", "Utilisables : 1")]
-    public void ScopePickerAndPendingStateAreLocalizedWithoutWriting(string culture, string picker, string title, string pendingLabel, string inheritLabel, string allowLabel, string denyLabel, string usableLabel)
+    [DataRow("en-US", "Tenant or Workspace", "Access to features", "Unsaved changes", "Inherit", "Allow", "Deny", "Availability not reported: 2")]
+    [DataRow("fr-FR", "Tenant ou Workspace", "Accès aux fonctionnalités", "Modifications non enregistrées", "Hériter", "Autoriser", "Refuser", "Disponibilité non renseignée : 2")]
+    public void ScopePickerAndPendingStateAreLocalizedWithoutWriting(string culture, string picker, string title, string pendingLabel, string inheritLabel, string allowLabel, string denyLabel, string availabilityLabel)
     {
         using var cultureScope = new TestCultureScope(culture);
         var fixture = new Fixture { ToolEnabled = true };
@@ -32,7 +32,7 @@ public sealed class ResourceRelatedAccessPanelTests
         Switch(page, fixture.Tenant).Change(true);
         StringAssert.Contains(page.Markup, pendingLabel);
         StringAssert.Contains(Row(page, fixture.Tenant).TextContent, "3/3");
-        StringAssert.Contains(Row(page, fixture.Tenant).TextContent, usableLabel, "Unknown readiness must not be counted as ready to use.");
+        StringAssert.Contains(Row(page, fixture.Tenant).TextContent, availabilityLabel, "Unknown readiness must be reported independently from authorization.");
         Assert.IsEmpty(fixture.Writes, "Changing a switch must not save or invent effective permission counts.");
         Row(page, fixture.Tenant).QuerySelector("[data-testid=resource-related-expand]")!.Click();
         var unit = page.Find($"select[data-resource-uid='{fixture.ToolUid}']");
@@ -206,8 +206,13 @@ public sealed class ResourceRelatedAccessPanelTests
         Assert.IsTrue(identities.All(item => item.Instance.IconBadges is not null));
         var rows = page.FindAll("tbody tr");
         Assert.HasCount(2, rows);
-        Assert.IsTrue(rows.All(row => row.Children.Length == 4 && row.Children.All(cell => cell.TagName == "TD")), "Scope and type must be rendered inside the collection's table cells.");
+        Assert.IsTrue(rows.All(row => row.Children.Length == 3 && row.Children.All(cell => cell.TagName == "TD")), "Inventory has identity, operational state and activation cells; ownership stays on the icon.");
         Assert.AreEqual(fixture.ParentUid.ToString(), page.Find("[data-testid=governed-resource-inventory]").GetAttribute("data-parent-uid"));
+        Assert.HasCount(2, page.FindAll(".metric-card"));
+        var header = page.Find(".feature-group > details > summary");
+        StringAssert.Contains(header.TextContent, "ToolSet");
+        Assert.AreEqual(1, header.QuerySelectorAll(".access-count").Length, "A group has one counter, without a redundant total.");
+        Assert.IsNotNull(page.Find(".feature-group-actions .collection-actions-menu"));
         page.Find("input[type=search]").Input("tracking-read");
         page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll("tbody tr")));
         StringAssert.Contains(page.Find("[role=status]").TextContent, results);

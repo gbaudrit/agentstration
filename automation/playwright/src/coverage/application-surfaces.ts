@@ -313,6 +313,7 @@ const baseApplicationSurfaces: readonly ApplicationSurface[] = [
     pageObject: 'src/pages/connected-storage-collection.page.ts', specification: 'tests/connected-storage-collection.spec.ts',
     coverage: 'partial', trackingIssue: 1122,
   },
+  planned('connected-service-type-details', `${consolePages}/ConnectedServiceTypeDetails.razor`, ['/connected-service-types/{Name}'], 1437, ['name']),
   planned('connected-service-operation-details', `${consolePages}/ConnectedServiceOperationDetails.razor`, ['/connected-service-operations/{Name}'], 1258, ['name']),
   partialResourceAdministration('connected-service-details', `${consolePages}/ConnectedServiceDetails.razor`, ['/connected-services/{Name}'], 1048, ['name']),
   {

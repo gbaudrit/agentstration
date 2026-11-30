@@ -256,7 +256,7 @@ public sealed partial class ToolDefinitionService
         var providerNamespace = providerReference.Namespace ?? target.Namespace;
         var provider = await store.GetExactAsync<ToolProviderResource>(ScopedResourceAddress.Create(providerScope,
             providerNamespace, ToolResourceKinds.ToolProvider, providerReference.Name), cancellationToken);
-        if (provider is null || !provider.Value.Definition.Enabled)
+        if (provider is null || !(toolAccess is null ? provider.Value.Definition.Enabled : await toolAccess.IsEnabledAsync(provider.Value, cancellationToken)))
             throw new ToolDefinitionValidationException("tool_definition_target_unavailable", "The source provider is unavailable.");
         return new(tool.Value, provider.Value);
     }

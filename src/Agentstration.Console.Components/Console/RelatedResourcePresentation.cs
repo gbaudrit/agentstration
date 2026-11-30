@@ -58,6 +58,8 @@ public static class RelatedResourcePresentation
             "ToolProvider" => "/tools/providers",
             "ToolDefinition" or "ToolDefinitionVersion" => "/tools/definitions",
             "DataSourceProfile" => "/data-source-profiles",
+            "ConnectedService" => "/connected-services",
+            "ConnectedServiceType" => "/connected-service-types",
             _ => null
         };
         if (kind == "Flow")

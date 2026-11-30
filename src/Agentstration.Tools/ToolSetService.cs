@@ -385,7 +385,7 @@ public sealed class ToolSetService(
             selected.ProviderScopeRef, selected.ProviderNamespace, ToolResourceKinds.ToolProvider, selected.ProviderName), cancellationToken);
         if (provider is null || provider.Value.Uid != selected.ProviderUid || provider.Value.Generation != selected.ProviderGeneration)
             throw new ToolSetValidationException("tool_set_member_provider_stale", $"Published Tool provider '{selected.ProviderNamespace}/{selected.ProviderName}' no longer matches its pinned revision.");
-        if (!provider.Value.Definition.Enabled)
+        if (!(access is null ? provider.Value.Definition.Enabled : await access.IsEnabledAsync(provider.Value, cancellationToken)))
             throw new ToolSetValidationException("tool_set_member_provider_unavailable", $"Published Tool provider '{selected.ProviderNamespace}/{selected.ProviderName}' is unavailable.");
     }
 

@@ -336,7 +336,7 @@ public sealed class McpToolCatalog(IResourceStore store, ToolProviderAdapter pro
                 : await store.GetAsync<ToolProviderResource>(new ResourceKey(
                     ToolResourceKinds.ToolProvider, providerAddress.Name, providerAddress.Namespace), cancellationToken);
             if (provider is null) throw new ToolResolutionException("tool_provider_not_found", $"ToolProvider '{providerAddress.Name}' was not found.");
-            if (!provider.Value.Definition.Enabled) throw new ToolResolutionException("tool_provider_disabled", $"ToolProvider '{provider.Value.Metadata.Name}' is disabled.");
+            if (!(access is null ? provider.Value.Definition.Enabled : await access.IsEnabledAsync(provider.Value, cancellationToken))) throw new ToolResolutionException("tool_provider_disabled", $"ToolProvider '{provider.Value.Metadata.Name}' is disabled.");
             mappings.Add((tool, provider.Value));
         }
 
@@ -609,7 +609,7 @@ public sealed class McpToolInvoker(
         if (context.ToolProviderUid is { } providerUid && provider.Value.Uid != providerUid
             || context.ToolProviderGeneration is { } providerGeneration && provider.Value.Generation != providerGeneration)
             throw new ToolResolutionException("tool_provider_stale", $"ToolProvider '{providerId}' no longer matches the resolved execution material.");
-        if (!provider.Value.Definition.Enabled) throw new ToolResolutionException("tool_provider_disabled", $"ToolProvider '{providerId}' is disabled.");
+        if (!(access is null ? provider.Value.Definition.Enabled : await access.IsEnabledAsync(provider.Value, cancellationToken))) throw new ToolResolutionException("tool_provider_disabled", $"ToolProvider '{providerId}' is disabled.");
         return (tool.Value, provider.Value);
     }
 

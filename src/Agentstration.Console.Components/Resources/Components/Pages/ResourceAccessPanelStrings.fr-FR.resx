@@ -109,7 +109,7 @@
   <data name="RelatedSelectionHelp" xml:space="preserve"><value>La sélection limite les prochaines modifications. Sans sélection, toute la collection est concernée. Ouvrez une ressource pour vérifier ou supprimer ses exceptions explicites.</value></data>
   <data name="SelectResource" xml:space="preserve"><value>Sélectionner {0}</value></data>
   <data name="Kind.Tool" xml:space="preserve"><value>Outil</value></data>
-  <data name="Kind.ToolSet" xml:space="preserve"><value>Toolset</value></data>
+  <data name="Kind.ToolSet" xml:space="preserve"><value>ToolSet</value></data>
   <data name="Kind.ToolSetVersion" xml:space="preserve"><value>Version publiée de toolset</value></data>
   <data name="Kind.ToolProvider" xml:space="preserve"><value>Fournisseur d’outils</value></data>
   <data name="Kind.ToolDefinition" xml:space="preserve"><value>Définition d’outil</value></data>
@@ -170,7 +170,6 @@
   <data name="FeatureTechnical" xml:space="preserve"><value>Ressources techniques et publications</value></data>
   <data name="FeatureUngroupedTools" xml:space="preserve"><value>Outils sans ToolSet</value></data>
   <data name="FeatureAccessHelp" xml:space="preserve"><value>Dépliez un périmètre pour gérer l’accès à chaque fonctionnalité. Les switches de périmètre concernent toujours toute la collection et préservent les refus individuels explicites.</value></data>
-  <data name="FeatureUsable" xml:space="preserve"><value>Utilisables : {0}</value></data>
   <data name="FeatureWorkspaceOrigin" xml:space="preserve"><value>Règles héritées et exceptions individuelles</value></data>
   <data name="FeatureDisabledCount" xml:space="preserve"><value>{0} désactivées</value></data>
   <data name="FeatureUnavailableCount" xml:space="preserve"><value>{0} indisponibles</value></data>
@@ -210,4 +209,13 @@
   <data name="FeatureActivationSummary" xml:space="preserve"><value>{0}/{1} activées</value></data>
   <data name="FeatureActivateAll" xml:space="preserve"><value>Activer toutes les fonctionnalités</value></data>
   <data name="FeatureDeactivateAll" xml:space="preserve"><value>Désactiver toutes les fonctionnalités</value></data>
+  <data name="FeatureAvailabilityUnknown" xml:space="preserve"><value>Disponibilité non renseignée</value></data>
+  <data name="FeatureAvailabilityUnknownCount" xml:space="preserve"><value>Disponibilité non renseignée : {0}</value></data>
+  <data name="FeatureAvailable" xml:space="preserve"><value>Disponible</value></data>
+  <data name="FeatureActivationNotApplicable" xml:space="preserve"><value>Non applicable</value></data>
+  <data name="FeatureTotal" xml:space="preserve"><value>Fonctionnalités</value></data>
+  <data name="FeatureActivatableHelp" xml:space="preserve"><value>Ressources activables</value></data>
+  <data name="FeatureAll" xml:space="preserve"><value>Toutes les fonctionnalités</value></data>
+  <data name="FeatureActivationHelpTitle" xml:space="preserve"><value>À propos de l’activation</value></data>
+  <data name="FeatureAccessRule" xml:space="preserve"><value>Règle d’accès</value></data>
 </root>

@@ -7545,11 +7545,12 @@
       "renderer": "CollectionView",
       "itemType": "ResourceRelatedAccessItem",
       "identityLabel": "ResourceIdentity",
-      "scope": true,
+      "scope": false,
       "state": true,
       "actions": false,
       "informationKeys": [
         "FeatureState",
+        "RelatedAccessColumn",
         "ControlsLabel"
       ],
       "validation": "source-reviewed-ux-scenario-blocked",
@@ -19249,6 +19250,11 @@
       "source": "src/Agentstration.Console.Components/Components/Bootstrap/WorkspaceSeedReview.razor",
       "classification": "non-collection-control",
       "reason": "Embedded Bootstrap seed review displays a prerequisite checklist and pinned import-plan summary as read-only form review controls, not a standalone collection. Reconciled while validating #1436 against the shared #1347 baseline; the component and Bootstrap journey are unchanged."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/ConnectedServiceTypeDetails.razor",
+      "classification": "non-collection-control",
+      "reason": "The exact saved Connected Service type uses the native detail template. Its version selector inspects immutable schema contracts; it is not a resource collection. Reusable route coverage is deferred in #1437."
     }
   ],
   "reconciliation": {

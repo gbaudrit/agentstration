@@ -7,24 +7,33 @@
     else if (failed) { <p role="alert">@T("UnableToLoadMessage")</p><button type="button" class="button-secondary" @onclick="LoadAsync">@T("Retry")</button> }
     else if (snapshot is { } current)
     {
-        <div class="feature-toolbar"><p>@T("FeatureCount", Features.Count)</p><SearchBox Value="@search" ValueChanged="value => search = value" Label="@T("ResourceSearch")" Placeholder="@T("ResourceSearch")" />
-            @if (!string.IsNullOrWhiteSpace(search)) { <small role="status">@T("ResourceResults", Matches, Features.Count)</small> }
+        <div class="feature-metrics">
+            <MetricCard Label="@T("FeatureTotal")" Value="@Features.Count.ToString(System.Globalization.CultureInfo.CurrentCulture)" />
+            <MetricCard Label="@T("FeatureActivation")" Value="@($"{Features.Count(item => item.CanActivate && item.Enabled == true)}/{Features.Count(item => item.CanActivate)}")" Detail="@T("FeatureActivatableHelp")" />
         </div>
-        <p class="muted">@T("FeatureActivationHelp")</p>
-        @if (Features.Any(item => item.CanActivate))
-        {
-            <div class="feature-bulk-actions"><button type="button" class="button-secondary" disabled="@(busy || !current.CanManage)" @onclick="() => ActivateAsync(Features.Where(item => item.CanActivate).Select(item => item.Resource.Uid).ToArray(), true)">@T("FeatureActivateAll")</button>
-                <button type="button" class="button-secondary" disabled="@(busy || !current.CanManage)" @onclick="() => ActivateAsync(Features.Where(item => item.CanActivate).Select(item => item.Resource.Uid).ToArray(), false)">@T("FeatureDeactivateAll")</button></div>
-        }
+        <div class="feature-toolbar">
+            <SearchBox Value="@search" ValueChanged="value => search = value" Label="@T("ResourceSearch")" Placeholder="@T("ResourceSearch")" />
+            @if (!string.IsNullOrWhiteSpace(search)) { <small role="status">@T("ResourceResults", Matches, Features.Count)</small> }
+            @if (Features.Any(item => item.CanActivate)) {
+                <CollectionActions ResourceName="@T("FeatureAll")"><Secondary>
+                    <button type="button" disabled="@(busy || !current.CanManage)" @onclick="() => ActivateAsync(Features.Where(item => item.CanActivate).Select(item => item.Resource.Uid).ToArray(), true)">@T("FeatureActivateAll")</button>
+                    <button type="button" disabled="@(busy || !current.CanManage)" @onclick="() => ActivateAsync(Features.Where(item => item.CanActivate).Select(item => item.Resource.Uid).ToArray(), false)">@T("FeatureDeactivateAll")</button>
+                </Secondary></CollectionActions>
+            }
+        </div>
+        <details class="feature-help"><summary>@T("FeatureActivationHelpTitle")</summary><p class="muted">@T("FeatureActivationHelp")</p></details>
         <RelatedResourceCollection Snapshot="current" Search="@search" ControlsLabel="@T("FeatureActivation")">
             <Controls Context="item">
                 @if (item.CanActivate) { <label class="resource-enabled-toggle"><FormCheckbox role="switch" Value="@(item.Enabled == true)" disabled="@(busy || !current.CanManage)" aria-label="@T("FeatureActivateNamed", item.DisplayName ?? item.Name)" ValueChanged="value => ActivateAsync([item.Resource.Uid], value)" /></label> }
+                else { <span class="muted">@T("FeatureActivationNotApplicable")</span> }
             </Controls>
             <GroupActions Context="group">
                 @if (group.Items.Any(item => item.CanActivate))
                 {
-                    <button type="button" class="button-secondary" disabled="@(busy || !current.CanManage)" @onclick="() => ActivateAsync(group.Items.Where(item => item.CanActivate).Select(item => item.Resource.Uid).ToArray(), true)">@T("FeatureActivateGroup")</button>
-                    <button type="button" class="button-secondary" disabled="@(busy || !current.CanManage)" @onclick="() => ActivateAsync(group.Items.Where(item => item.CanActivate).Select(item => item.Resource.Uid).ToArray(), false)">@T("FeatureDeactivateGroup")</button>
+                    <CollectionActions ResourceName="@(group.Root?.DisplayName ?? group.Root?.Name ?? T("Kind." + group.Kind))"><Secondary>
+                    <button type="button" disabled="@(busy || !current.CanManage)" @onclick="() => ActivateAsync(group.Items.Where(item => item.CanActivate).Select(item => item.Resource.Uid).ToArray(), true)">@T("FeatureActivateGroup")</button>
+                    <button type="button" disabled="@(busy || !current.CanManage)" @onclick="() => ActivateAsync(group.Items.Where(item => item.CanActivate).Select(item => item.Resource.Uid).ToArray(), false)">@T("FeatureDeactivateGroup")</button>
+                    </Secondary></CollectionActions>
                 }
             </GroupActions>
         </RelatedResourceCollection>

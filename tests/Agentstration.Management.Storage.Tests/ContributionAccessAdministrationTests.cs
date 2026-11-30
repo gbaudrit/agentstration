@@ -315,6 +315,80 @@ public sealed class ContributionAccessAdministrationTests
         finally { SqliteConnection.ClearAllPools(); Directory.Delete(directory, true); }
     }
 
+    [TestMethod]
+    public async Task ProviderAndServiceTypeActivationBlocksUseWithoutChangingGovernedContent()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "provider-type-activation", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var host = await OpenAsync(directory);
+            var services = host.Services;
+            var factory = services.GetRequiredService<IRequestContextScopeFactory>();
+            RequestContext consumer;
+            using (factory.PushSystem()) consumer = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+            using var admin = factory.PushInstance(consumer);
+            var fixture = await SeedAsync(services);
+            var store = services.GetRequiredService<IResourceStore>();
+            var providerAddress = new ScopedResourceAddress(ResourceScopeRef.Instance, fixture.Tool.Namespace, ToolResourceKinds.ToolProvider, fixture.Tool.Definition.Provider!.Name);
+            var provider = (await store.GetExactAsync<ToolProviderResource>(providerAddress, default))!;
+            Agentstration.ConnectedServices.Contracts.ConnectedServiceTypeResource type;
+            using (services.GetRequiredService<IResourceGovernanceContext>().Push(fixture.Tool.Governance))
+            {
+                type = (await store.PutExactAsync(ResourceScopeRef.Instance, new Agentstration.ConnectedServices.Contracts.ConnectedServiceTypeResource
+                {
+                    ApiVersion = ResourceApiVersions.CoreV1, Kind = "ConnectedServiceType", ScopeRef = ResourceScopeRef.Instance,
+                    Metadata = new() { Name = "feature-service-type" }, Generation = 1,
+                    Definition = new() { DisplayName = "Service type", PreferredVersion = "1.0.0", Versions =
+                        [new("1.0.0", "sha256:fixture", JsonSerializer.SerializeToElement(new { type = "object" }), [], [])] }
+                }, null, true, default)).Value;
+            }
+            var beforeProvider = JsonSerializer.Serialize(provider.Value);
+            var beforeType = JsonSerializer.Serialize(type);
+            var related = services.GetRequiredService<ResourceRelatedAccessService>();
+            var inventory = await related.GetAsync(fixture.Registration.Uid, default);
+            Assert.IsTrue(inventory.Resources.Single(item => item.Resource.Uid == provider.Value.Uid).CanActivate);
+            Assert.IsTrue(inventory.Resources.Single(item => item.Resource.Uid == type.Uid).CanActivate);
+            var selected = new[] { provider.Value.Uid, type.Uid };
+            var command = new ResourceRelatedActivationRequest(inventory.MembershipToken, false,
+                inventory.Resources.ToDictionary(item => item.Resource.Uid, item => item.OperationalETag), selected);
+            Assert.IsTrue((await related.SetActivationAsync(fixture.Registration.Uid, command, default)).All(item => item.Applied));
+            var toolAccess = services.GetRequiredService<ToolAccessService>();
+            var connectedServices = services.GetRequiredService<Agentstration.ConnectedServices.ConnectedServiceManagementService>();
+            Assert.IsFalse(await toolAccess.IsEnabledAsync(provider.Value, default));
+            Assert.IsFalse(await connectedServices.IsTypeEnabledAsync(type, default));
+            var states = services.GetRequiredService<IResourceOperationalStateStore>();
+            await states.PutAsync(ToolAccessService.Identity(fixture.Tool), true, null, default);
+            var blocked = await Assert.ThrowsExactlyAsync<ToolResolutionException>(() => services.GetRequiredService<IToolCatalog>().ResolveAsync(
+                new[] { new RuntimeToolReference(fixture.Tool.Name, fixture.Tool.Namespace, ResourceScopeRef.Instance, fixture.Tool.Uid, fixture.Tool.Generation) }, default).AsTask());
+            Assert.AreEqual("tool_provider_disabled", blocked.Code);
+            var service = new Agentstration.ConnectedServices.Contracts.ConnectedServiceResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1, Kind = "ConnectedService", ScopeRef = ResourceScopeRef.Instance,
+                Metadata = new() { Name = "type-consumer" },
+                Definition = new() { DisplayName = "Type consumer", Options = JsonSerializer.SerializeToElement(new { }), Type = new()
+                    { Type = new(type.Name, ResourceScopeRef.Instance, type.Namespace), TypeUid = type.Uid, Version = "1.0.0", SchemaDigest = "sha256:fixture" } }
+            };
+            var disabledType = await Assert.ThrowsExactlyAsync<Agentstration.ConnectedServices.ConnectedServiceValidationException>(() => connectedServices.ValidateForCreateAsync(service, default));
+            StringAssert.Contains(disabledType.Message, "disabled");
+            Assert.IsTrue((await related.SetActivationAsync(fixture.Registration.Uid, command, default)).All(item => !item.Applied));
+            inventory = await related.GetAsync(fixture.Registration.Uid, default);
+            Assert.IsTrue(inventory.Resources.Where(item => selected.Contains(item.Resource.Uid)).All(item => item.Enabled == false));
+            await Assert.ThrowsExactlyAsync<ResourceAccessPolicyException>(() => related.SetActivationAsync(fixture.Registration.Uid,
+                command with { ResourceUids = [Guid.NewGuid()] }, default));
+            Assert.IsTrue((await related.SetActivationAsync(fixture.Registration.Uid, command with { Enabled = true,
+                OperationalETags = inventory.Resources.ToDictionary(item => item.Resource.Uid, item => item.OperationalETag) }, default)).All(item => item.Applied));
+            Assert.IsTrue(await toolAccess.IsEnabledAsync(provider.Value, default));
+            Assert.IsTrue(await connectedServices.IsTypeEnabledAsync(type, default));
+            await connectedServices.ValidateForCreateAsync(service, default);
+            Assert.AreEqual(beforeProvider, JsonSerializer.Serialize((await store.GetExactAsync<ToolProviderResource>(providerAddress, default))!.Value));
+            Assert.AreEqual(beforeType, JsonSerializer.Serialize((await store.GetExactAsync<Agentstration.ConnectedServices.Contracts.ConnectedServiceTypeResource>(
+                new(ResourceScopeRef.Instance, type.Namespace, type.Kind, type.Name), default))!.Value));
+            foreach (var item in selected) Assert.IsNull(await services.GetRequiredService<IResourceAccessPolicyService>().GetAsync(item, default));
+        }
+        finally { SqliteConnection.ClearAllPools(); Directory.Delete(directory, true); }
+    }
+
     private static ResourceRelatedAccessRequest Request(ResourceRelatedAccessSnapshot snapshot, ResourceScopeRef scope, ResourceRelatedAccessMode mode) =>
         new(scope, mode, snapshot.MembershipToken, snapshot.Resources.ToDictionary(value => value.Resource.Uid, value => value.Policy?.ETag));
 

@@ -19,6 +19,11 @@ public sealed class ToolAccessService(IResourceOperationalStateStore states,
     public async Task<bool> IsEnabledAsync(ToolResource tool, CancellationToken cancellationToken) =>
         (await states.GetAsync(Identity(tool), cancellationToken))?.Enabled ?? tool.Definition.Enabled;
 
+    public async Task<bool> IsEnabledAsync(ToolProviderResource provider, CancellationToken cancellationToken) =>
+        (await states.GetAsync(new(provider.Uid, provider.ScopeRef
+            ?? throw new ToolResourceValidationException("The ToolProvider has no ownership scope."),
+            provider.Namespace, provider.Kind), cancellationToken))?.Enabled ?? provider.Definition.Enabled;
+
     public Task<ResourceAccessDecision> CanUseAsync(ResourceAccessIdentity identity, ResourceScopeRef consumer,
         CancellationToken cancellationToken) => policies.EvaluateAsync(identity, consumer, ResourceAccessAction.Use, cancellationToken);
 

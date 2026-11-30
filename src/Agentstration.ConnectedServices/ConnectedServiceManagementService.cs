@@ -19,8 +19,14 @@ public sealed class ConnectedServiceManagementService(
     ISecretResolver secrets,
     IResourceAccessPolicyService accessPolicies,
     TimeProvider timeProvider,
-    IRequestContextScopeFactory? requestContexts = null) : IConnectedServiceResolver, IConnectedServiceExportInspector
+    IRequestContextScopeFactory? requestContexts = null,
+    IResourceOperationalStateStore? operationalStates = null) : IConnectedServiceResolver, IConnectedServiceExportInspector
 {
+    public async Task<bool> IsTypeEnabledAsync(ConnectedServiceTypeResource type, CancellationToken cancellationToken) =>
+        (operationalStates is null ? null : await operationalStates.GetAsync(new(type.Uid,
+            type.ScopeRef ?? throw new ConnectedServiceValidationException("The Connected Service type has no ownership scope."),
+            type.Namespace, type.Kind), cancellationToken))?.Enabled ?? type.Definition.Enabled;
+
     public const int MaximumDisplayNameLength = 200;
     public const int MaximumDescriptionLength = 2_000;
     public const int MaximumOptionsBytes = 256 * 1024;
@@ -447,7 +453,7 @@ public sealed class ConnectedServiceManagementService(
         if (stored.Value.Uid != resource.Definition.Type.TypeUid)
             throw new ConnectedServiceTypeRevisionException(
                 "The pinned Connected Service type UID no longer matches the stored resource.");
-        if (!stored.Value.Definition.Enabled)
+        if (!await IsTypeEnabledAsync(stored.Value, cancellationToken))
             throw new ConnectedServiceValidationException($"Connected Service type '{address}' is disabled.");
         if (!await useAuthorizer.CanUseAsync(typeScope, scopeRef,
                 stored.Value.Definition.UsePolicy, cancellationToken))

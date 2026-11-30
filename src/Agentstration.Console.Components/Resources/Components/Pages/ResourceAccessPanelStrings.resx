@@ -170,7 +170,6 @@
   <data name="FeatureTechnical" xml:space="preserve"><value>Technical resources and publications</value></data>
   <data name="FeatureUngroupedTools" xml:space="preserve"><value>Tools without a ToolSet</value></data>
   <data name="FeatureAccessHelp" xml:space="preserve"><value>Expand a scope to edit individual feature access. Scope switches always apply to the entire collection and preserve explicit individual denials.</value></data>
-  <data name="FeatureUsable" xml:space="preserve"><value>Usable: {0}</value></data>
   <data name="FeatureWorkspaceOrigin" xml:space="preserve"><value>Inherited rules and individual exceptions</value></data>
   <data name="FeatureDisabledCount" xml:space="preserve"><value>{0} disabled</value></data>
   <data name="FeatureUnavailableCount" xml:space="preserve"><value>{0} unavailable</value></data>
@@ -210,4 +209,13 @@
   <data name="FeatureActivationSummary" xml:space="preserve"><value>{0}/{1} active</value></data>
   <data name="FeatureActivateAll" xml:space="preserve"><value>Activate all features</value></data>
   <data name="FeatureDeactivateAll" xml:space="preserve"><value>Deactivate all features</value></data>
+  <data name="FeatureAvailabilityUnknown" xml:space="preserve"><value>Availability not reported</value></data>
+  <data name="FeatureAvailabilityUnknownCount" xml:space="preserve"><value>Availability not reported: {0}</value></data>
+  <data name="FeatureAvailable" xml:space="preserve"><value>Available</value></data>
+  <data name="FeatureActivationNotApplicable" xml:space="preserve"><value>Not applicable</value></data>
+  <data name="FeatureTotal" xml:space="preserve"><value>Features</value></data>
+  <data name="FeatureActivatableHelp" xml:space="preserve"><value>Resources supporting activation</value></data>
+  <data name="FeatureAll" xml:space="preserve"><value>All features</value></data>
+  <data name="FeatureActivationHelpTitle" xml:space="preserve"><value>About activation</value></data>
+  <data name="FeatureAccessRule" xml:space="preserve"><value>Access rule</value></data>
 </root>

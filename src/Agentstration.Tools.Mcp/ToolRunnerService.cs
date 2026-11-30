@@ -192,7 +192,7 @@ public sealed class ToolRunnerService(
             providerScope, providerNamespace, ToolResourceKinds.ToolProvider, providerReference.Name), cancellationToken))?.Value
             ?? throw new ToolRunException("tool_provider_not_found", 404, $"ToolProvider '{providerNamespace}/{providerReference.Name}' was not found.");
         EnsureOwnerScope(provider, ownerScope);
-        if (!provider.Definition.Enabled)
+        if (!(access is null ? provider.Definition.Enabled : await access.IsEnabledAsync(provider, cancellationToken)))
             throw new ToolRunException("tool_provider_disabled", 409, $"ToolProvider '{provider.Address}' is disabled.");
         return (tool, provider);
     }

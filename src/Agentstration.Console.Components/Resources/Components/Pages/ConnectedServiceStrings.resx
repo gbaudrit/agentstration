@@ -177,4 +177,12 @@
   <data name="OperationDefinitionDigest" xml:space="preserve"><value>Definition digest</value></data>
   <data name="OperationProvenance" xml:space="preserve"><value>Discovery manifest and timestamp</value></data>
   <data name="ValueType.Array" xml:space="preserve"><value>JSON array</value></data>
+  <data name="TypeDetails.Title" xml:space="preserve"><value>Connected Service type</value></data>
+  <data name="TypeDetails.ReadOnly" xml:space="preserve"><value>Inspect the type definition and its versioned contracts. This screen does not modify the type or activate a service instance.</value></data>
+  <data name="TypeDetails.PreferredVersion" xml:space="preserve"><value>Preferred version</value></data>
+  <data name="TypeDetails.Versions" xml:space="preserve"><value>Versioned contracts</value></data>
+  <data name="TypeDetails.Version" xml:space="preserve"><value>Contract version</value></data>
+  <data name="TypeDetails.Schema" xml:space="preserve"><value>Configuration schema</value></data>
+  <data name="TypeDetails.Inputs" xml:space="preserve"><value>Inputs</value></data>
+  <data name="TypeDetails.Exports" xml:space="preserve"><value>Exports</value></data>
 </root>

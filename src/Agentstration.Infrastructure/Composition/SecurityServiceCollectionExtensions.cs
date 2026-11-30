@@ -36,6 +36,7 @@ internal static class SecurityServiceCollectionExtensions
         services.AddSingleton<IParameterResolver>(provider => provider.GetRequiredService<ParameterManagementService>());
         services.AddSingleton<ConnectedServiceManagementService>();
         services.AddSingleton<ConnectedServiceTypeManagementService>();
+        services.AddSingleton<Agentstration.ResourceManagement.IResourceAccessRelationshipProvider, ConnectedServiceTypeAccessRelationships>();
         services.AddSingleton<ConnectedServiceOperationTypeManagementService>();
         services.AddSingleton<ConnectedServiceOperationDiscoveryService>();
         services.AddSingleton<ConnectedServiceOperationService>();

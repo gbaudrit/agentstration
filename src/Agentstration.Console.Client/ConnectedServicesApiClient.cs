@@ -9,6 +9,7 @@ namespace Agentstration.Web.Console;
 public interface IConnectedServicesClient
 {
     Task<IReadOnlyList<ConnectedServiceTypeResource>> GetTypesAsync(CancellationToken cancellationToken);
+    Task<ResourceSnapshot<ConnectedServiceTypeResource>> GetTypeAsync(ScopedResourceAddress address, CancellationToken cancellationToken) => throw new NotSupportedException();
     Task<IReadOnlyList<ConnectedServiceResource>> GetConnectedServicesAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<ResourceScopeTargetResponse>> GetScopeTargetsAsync(CancellationToken cancellationToken);
     Task<ResourceSnapshot<ConnectedServiceResource>> GetConnectedServiceAsync(string name, ResourceScopeRef scopeRef, CancellationToken cancellationToken);
@@ -41,6 +42,18 @@ public interface IConnectedServicesClient
 
 public sealed class ConnectedServicesApiClient(HttpClient httpClient) : IConnectedServicesClient
 {
+    public async Task<ResourceSnapshot<ConnectedServiceTypeResource>> GetTypeAsync(ScopedResourceAddress address, CancellationToken token)
+    {
+        var path = $"api/connected-service-types/{Uri.EscapeDataString(address.Name)}?scopeRef={Uri.EscapeDataString(address.ScopeRef.Value)}&namespace={Uri.EscapeDataString(address.Namespace.Value)}";
+        using var response = await httpClient.GetAsync(path, token);
+        await ApiResponse.EnsureSuccessAsync(response, token);
+        var value = await response.Content.ReadFromJsonAsync<ConnectedServiceTypeResource>(token)
+            ?? throw new InvalidOperationException("The Connected Service type response is empty.");
+        var etag = response.Headers.ETag?.ToString()
+            ?? throw new InvalidOperationException("The Connected Service type response has no ETag.");
+        return new(value, etag);
+    }
+
     public async Task<IReadOnlyList<ConnectedServiceTypeResource>> GetTypesAsync(CancellationToken token) =>
         await ApiResponse.ReadAsync<ConnectedServiceTypeResource[]>(httpClient, "api/connected-service-types", token);
 

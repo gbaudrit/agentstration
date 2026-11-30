@@ -247,7 +247,7 @@ else
     @if (path == "resources")
     {
         <section class="panel resource-section extension-managed-resources" data-testid="extension-governed-inventory">
-            <div class="panel-header"><div><p class="eyebrow">@T("ManagedResources")</p><h2>@T("ManagedResources")</h2><p>@T("ManagedResources.Description")</p></div><span>@(item.Extension?.BundleInstallations is { } installations ? T("InstallationCount", installations.Count) : "—")</span></div>
+            <div class="panel-header"><div><p class="eyebrow">@T("ManagedResources")</p><h2>@T("ManagedResources")</h2><p>@T("ManagedResources.Description")</p></div>@if (item.Extension?.BundleInstallations is { Count: > 0 } installations) { <span>@T("InstallationCount", installations.Count)</span> }</div>
             @if (SavedResource is not null) { <ResourceRelatedInventoryPanel ParentUid="SavedResource.Uid" FocusUid="FeatureUid" ActivationChanged="() => operationalRevision++" /> }
             @if (item.Extension?.BundleInstallations?.Count > 0)
             {

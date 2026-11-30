@@ -1,4 +1,5 @@
 export const TestIds = {
+  connectedServiceTypeDetails: { root: 'connected-service-type-details' },
   creationWizard: {
     source: 'data-source-creation-wizard', namespace: 'dataset-namespace', review: 'data-source-creation-review',
     next: 'creation-wizard-next', previous: 'creation-wizard-previous', finish: 'creation-wizard-finish',

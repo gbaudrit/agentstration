@@ -27,8 +27,6 @@
             {
                 var resources = Functional(row);
                 var allowed = resources.Count(item => item.Authorized);
-                var usable = resources.Count(item => item.Authorized && !item.Disabled && !item.Unavailable
-                    && current.Resources.Single(resource => resource.Resource.Uid == item.ResourceUid).Available == true);
                 var expanded = expandedScopes.Contains(row.Scope.ScopeRef);
                 var detailsId = $"feature-scope-{ParentUid:N}-{row.Scope.ScopeRef.TargetId:N}";
                 <div @key="row.Scope.ScopeRef" role="listitem" class="related-scope @(row.Scope.Kind == ResourceScopeKind.Workspace ? "related-workspace" : "related-tenant")" data-scope-ref="@row.Scope.ScopeRef.Value">
@@ -40,7 +38,7 @@
                         </button>
                         <div class="related-access-state"><label class="resource-enabled-toggle"><FormCheckbox role="switch" Value="@(allowed > 0)" disabled="@(Locked || !current.CanManage || !row.Preview.Evaluation.Eligible)" aria-label="@row.Scope.DisplayName"
                             ValueChanged="value => StageAsync(row.Scope.ScopeRef, value ? ResourceRelatedAccessMode.Allow : ResourceRelatedAccessMode.Deny)" /></label>
-                            <small>@T("RelatedUsage", allowed, resources.Count)<br />@T("FeatureUsable", usable)</small>
+                            <small>@T("RelatedUsage", allowed, resources.Count)</small>
                         </div>
                         <div class="related-access-origin">
                             @if (!row.Preview.Evaluation.Eligible) { <StatusBadge Text="@T("RelatedParentRequired")" Status="UiStatus.Warning" /> }
@@ -48,6 +46,7 @@
                             else { <span>@Origin(row)</span> }
                             @if (resources.Count(item => item.Disabled) is > 0 and var disabled) { <small>@T("FeatureDisabledCount", disabled)</small> }
                             @if (resources.Count(item => item.Unavailable) is > 0 and var unavailable) { <small>@T("FeatureUnavailableCount", unavailable)</small> }
+                            @if (resources.Count(item => current.Resources.Single(resource => resource.Resource.Uid == item.ResourceUid).Available is null) is > 0 and var unknown) { <small>@T("FeatureAvailabilityUnknownCount", unknown)</small> }
                         </div>
                     </div>
                     @if (expanded)
@@ -58,17 +57,21 @@
                                 <option value="Custom" disabled>@T("FeatureCustom")</option><option value="Inherit">@T("FeatureFollowInherited")</option>
                                 <option value="Allow" disabled="@(!row.Preview.Evaluation.Eligible)">@T("FeatureAllowAll")</option><option value="Deny">@T("FeatureDenyAll")</option>
                             </ClearableSelect></FormField>
-                            <RelatedResourceCollection Snapshot="current" ControlsLabel="@T("RelatedAccessColumn")">
+                            <RelatedResourceCollection Snapshot="current" ControlsLabel="@T("FeatureAccessRule")">
+                                <AccessStatus Context="item">
+                                    @if (row.Preview.Resources.SingleOrDefault(value => value.ResourceUid == item.Resource.Uid) is { } state) {
+                                        <StatusBadge Text="@T(state.Authorized ? "FeatureAuthorized" : state.Discoverable ? "FeatureDiscoverOnly" : "FeatureNotAuthorized")" Status="@(state.Authorized ? UiStatus.Success : UiStatus.Neutral)" />
+                                    }
+                                </AccessStatus>
                                 <Controls Context="item">
                                     @if (row.Preview.Resources.SingleOrDefault(value => value.ResourceUid == item.Resource.Uid) is { } state)
                                     {
-                                        <StatusBadge Text="@T(state.Authorized ? "FeatureAuthorized" : state.Discoverable ? "FeatureDiscoverOnly" : "FeatureNotAuthorized")" Status="@(state.Authorized ? UiStatus.Success : UiStatus.Neutral)" />
                                         <ClearableSelect TValue="string" Value="@Mode(state)" ValueChanged="value => StageValueAsync(row.Scope.ScopeRef, value, item.Resource.Uid)" AllowClear="false"
                                             disabled="@(Locked || !current.CanManage)" aria-label="@T("FeatureRuleFor", item.DisplayName ?? item.Name)" data-testid="resource-related-resource-mode" data-resource-uid="@item.Resource.Uid">
                                             <option value="Custom" disabled>@T("FeatureCustom")</option><option value="Inherit">@T("FeatureFollowInherited")</option>
                                             <option value="Allow" disabled="@(!row.Preview.Evaluation.Eligible)">@T("FeatureAllow")</option><option value="Deny">@T("FeatureDeny")</option>
                                         </ClearableSelect>
-                                        <small>@T("Reason." + state.ReasonCode)</small>
+                                        @if (state.ReasonCode is not (ResourceAccessDecisionReasons.ToolSetInherited or ResourceAccessDecisionReasons.PropagatedGrant)) { <small>@T("Reason." + state.ReasonCode)</small> }
                                         @if (state.Disabled || state.Unavailable)
                                         {
                                             <small>@T(state.Disabled ? "FeatureDisabledAccessHelp" : "FeatureUnavailableAccessHelp")</small>
