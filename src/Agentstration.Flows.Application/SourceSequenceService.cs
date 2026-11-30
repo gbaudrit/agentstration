@@ -56,8 +56,10 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
                 var disabledProjection = selectionInput is null ? new JsonProjectionCandidates([]) : JsonProjectionContracts.Discover(selectionInput);
                 steps.Add(new(calls.Count + 1, previous, previous, SequenceCompatibility.Undetermined, disabledCollections.Collections, "sequence_step_disabled")
                 {
-                    Disabled = true, ProjectionProperties = disabledProjection.Properties,
-                    ProjectionCollection = selectionInput is not null && JsonProjectionContracts.IsCollection(selectionInput), ProjectionDiagnostic = disabledProjection.Diagnostic
+                    Disabled = true,
+                    ProjectionProperties = disabledProjection.Properties,
+                    ProjectionCollection = selectionInput is not null && JsonProjectionContracts.IsCollection(selectionInput),
+                    ProjectionDiagnostic = disabledProjection.Diagnostic
                 });
                 calls.Add(call with { FunctionSchemaSnapshots = null });
                 continue;
