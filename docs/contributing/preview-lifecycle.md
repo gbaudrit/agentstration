@@ -8,17 +8,20 @@ See [ADR-0256](../decisions/0256-preview-lifecycle-binds-provider-neutral-reques
 
 ## Public request and result
 
-`scripts/preview/contract.py` is the executable v1 request validator. Unknown
+`scripts/preview/contract.py` is the executable request validator (v1 core-only; v2 adds selected AEP extensions; v3 freezes GUID deployment profiles; v4 separates requested/image sources; v5 adds extension recipes). Unknown
 fields, duplicate JSON keys, input above 64 KiB, unresolved revisions, mutable
 image references and invalid provider/database combinations are rejected.
 
 | Request field | Meaning |
 | --- | --- |
-| `schemaVersion` | Integer `1` |
+| `schemaVersion` | Integer `1` for core-only requests, `2` with selected extensions, `3` with frozen deployment-profile metadata, `4` with independent image sources, or `5` with extension recipes |
 | `environmentId` | 1–40 lowercase letters/digits/hyphens, starting with a letter |
 | `provider` | `docker`, `azure-vm` or `ssh-docker` |
-| `sourceSha` | Exact server commit; independent Worker source remains in its receipt |
+| `sourceSha` | Exact requested commit; image build sources remain in their own receipts (v1–v3 retain server-SHA equality) |
 | `registry`, `deliveries` | Private GHCR and canonical server/Worker metadata, reduced from existing delivery receipts |
+| `extensions` | v2–v5: sorted map (v3–v5 may be empty) of catalogue IDs to canonical AEP delivery receipts, each with its independent source/version/digest |
+| `deploymentProfiles` | v3, optionally v4/v5: ordered `{guid, settingsSha256, contentSha256}` pins, verified at requested and delivered server source SHAs |
+| `selectionPullRequest` | v3, optionally v4/v5: the PR whose current head/order must still match before deployment, or null for explicit source-pinned requests |
 | `database`, `postgresImage` | SQLite by default; PostgreSQL selects its exact supported image digest |
 | `ttlHours` | Integer 1–168; metadata for later lifecycle/retention orchestration |
 | `dataMode` | `preserve` or explicit destroy-only `reset` |
@@ -39,11 +42,20 @@ No provisioning framework, empty adapter or provider field is added to packaging
 Results contain `schemaVersion`, `environmentId`, `provider`, `sourceSha`, selected
 `images`, `database`, `observedImages`, `state`, host-local `url`, `expiresAt` and
 `providerResourceIds`. The selected receipts describe the desired deployment;
-`observedImages` exposes actual container references when resources exist. States
+`observedImages` exposes actual container references when resources exist. Azure keeps
+its bounded guest response to core image observations and verified extension IDs;
+the canonical request/result retains every selected extension digest. States
 include `validated`, `absent`, `running`, `stopped`, `unhealthy`, `drifted` and
 the `destroyed` operation outcome. The reusable workflow reports `failed` for
 failed operations; it does not substitute a successful validation result for a
 failed deployment. Validation returns no provider resources.
+
+The public `health` snapshot maps selected components to normalized container
+state, Docker health and restart count. It contains no raw inspect/configuration
+or health-log content. Missing observations do not imply healthy containers.
+The Azure comment-level `/preview redeploy` command composes an owned full reset
+and fresh deploy under one provider lease; the portable request still uses
+`deploy` with `dataMode: preserve`, and ordinary deploy preserves data.
 
 ## Run against a trusted Docker host
 
@@ -108,7 +120,9 @@ host configuration/keys remain available for a deliberate redeployment. No host
 or infrastructure is deleted, and no database-provider conversion is performed.
 
 Expiry is anchored to the first managed deployment; a retry does not renew it.
-Changing TTL recalculates from that anchor. Automatic expiration/cleanup is #1286.
+Changing TTL recalculates from that anchor. [Azure reconciliation](preview-automation.md)
+enforces that expiry with full cleanup and persists deletion completion/reason.
+The standalone Docker CLI still records expiry without scheduling a host worker.
 
 ## GitHub Actions entrypoint
 
@@ -141,3 +155,31 @@ OCI validation exercises this same lifecycle against both database profiles,
 including authenticated execution, preserve/recreate, repeated reset, stable
 expiry, refusal to delete an unmanaged same-name volume and preservation of an
 unrelated environment's volume.
+
+## Optional extension regression
+
+Issue labels and extension lifecycle semantics are documented in
+[Preview on demand](preview-on-demand.md#choose-optional-aep-extensions-with-issue-labels).
+Advanced callers can pass `extension_deliveries={"foundry": receipt}` to
+`contract.plan`; canonical receipts exclude build recipes and credentials.
+Version 1 requests remain unchanged when the map is empty.
+
+To qualify real AEP containers using already-built OCI deliveries, run:
+
+```bash
+python3 scripts/preview/extension_smoke.py \
+  --server-delivery /path/to/server/delivery.json \
+  --worker-delivery /path/to/maf-worker/delivery.json \
+  --extension-delivery /path/to/foundry/delivery.json \
+  --output /tmp/preview-extension-evidence.json
+```
+
+This uses the existing Azure guest transport locally with exact archives and a
+disposable loopback registry. It requires Docker Compose and Skopeo, but no Azure,
+GHCR credential, administrative bootstrap account or model. It checks authenticated
+enrollment before manual bootstrap, invalid discovery/enrollment proofs, persisted
+identity on recreation/reactivation, deselection and full owned-resource cleanup.
+The deployment-contract CI builds its fixtures with the shared OCI recipes and
+pinned bases; it does not publish them or create cloud infrastructure.
+
+GUID settings, independent Bootstrap references, generated private administrator initialization, and the deterministic executable example are documented in [Additional settings and GUID deployment profiles](../reference/additional-settings.md). Status/destroy validate the saved v3 pins without looking up the current PR or source.

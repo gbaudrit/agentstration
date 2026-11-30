@@ -137,5 +137,5 @@ This evidence comes from the authoritative Flow store; it is distinct from the
 explicit `/assignments/checkpoints` runtime-state endpoint. Older material omits
 this field and keeps its original behavior. Workers supporting only `1.0`/`1.1`
 cannot claim a `1.2` assignment. Wire protocol and Runtime capability versions are
-unchanged. See [ADR-0263](../docs/decisions/0263-native-acquisition-publication-is-durable-flow-execution.md)
+unchanged. See [ADR-0279](../docs/decisions/0279-native-acquisition-publication-is-durable-flow-execution.md)
 for publication commits, explicit resume and compatibility.

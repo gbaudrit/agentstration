@@ -7,6 +7,24 @@ public sealed record BootstrapInitialApplication
 {
     public IReadOnlyList<string> Profiles { get; init; } = [];
     public string TargetLevel { get; init; } = "/instance";
+    public IReadOnlyList<BootstrapInitialBinding> Bindings { get; init; } = [];
+}
+
+public sealed record BootstrapInitialProfileReference
+{
+    public string Path { get; init; } = string.Empty;
+    public string TargetLevel { get; init; } = "/instance";
+    public IReadOnlyList<BootstrapInitialBinding> Bindings { get; init; } = [];
+}
+
+/// <summary>Configuration-only selection, converted to the ordinary typed Bootstrap binding before execution.</summary>
+public sealed record BootstrapInitialBinding
+{
+    public string Profile { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public string Target { get; init; } = string.Empty;
+    public string Namespace { get; init; } = "default";
+    public string? ScopeRef { get; init; }
 }
 
 internal enum BootstrapStartupPhase { All, Topology, Policies, Resources }

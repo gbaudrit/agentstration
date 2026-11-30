@@ -49,6 +49,10 @@ class Cloud:
         self.record = copy.deepcopy(record)
 
     @contextmanager
+    def capacity(self):
+        yield
+
+    @contextmanager
     def lock(self):
         if self.leased:
             raise ValueError('Another operation holds the lease')
@@ -60,8 +64,11 @@ class Cloud:
 
     def provision(self, record):
         self.effects.append('provision')
-        self.items = [{'id': identifier, 'name': identifier.rsplit('/', 1)[1], 'tags': azure.tags(self.request, record)}
-                      for identifier in azure.resource_ids(self.request).values()]
+        identifiers = azure.resource_ids(self.request).values()
+        other = [item for item in self.items if item['id'] not in identifiers]
+        self.items = other + [{'id': identifier, 'name': identifier.rsplit('/', 1)[1], 'tags': azure.tags(self.request, record),
+                              'type': 'Microsoft.Compute/disks' if identifier.endswith(('-os', '-data')) else 'fixture'}
+                             for identifier in identifiers]
         self.running = True
 
     def metrics(self):
@@ -97,8 +104,104 @@ class AzureTests(unittest.TestCase):
         self.cloud = Cloud()
         self.value = azure_request()
 
-    def execute(self, action, value=None, now=None):
-        return azure.execute(action, value or self.value, self.cloud.factory, now=now, route_factory=lambda *args: None)
+    def execute(self, action, value=None, now=None, **kwargs):
+        return azure.execute(action, value or self.value, self.cloud.factory, now=now, route_factory=lambda *args: None, **kwargs)
+
+    def test_explicit_redeploy_resets_before_provisioning_with_new_owner_and_expiry_under_one_lease(self):
+        self.execute('deploy', now=datetime(2026, 11, 24, tzinfo=timezone.utc))
+        original = copy.deepcopy(self.cloud.record)
+        other = {'id': '/other/resource', 'name': 'some-other-preview', 'tags': {}}
+        self.cloud.items.append(other)
+        self.cloud.effects = []
+        changed = azure_request(database='postgresql')
+        changed['target']['imageVersion'] = '24.04.202611170'
+        changed['sourceSha'] = changed['deliveries']['server']['sourceSha'] = 'b' * 40
+        reset = self.cloud.reset
+        def under_lease(record):
+            self.assertTrue(self.cloud.leased)
+            self.assertEqual(original['request'], record['request'])
+            reset(record)
+        with patch.object(self.cloud, 'reset', side_effect=under_lease):
+            value = self.execute('deploy', changed, now=datetime(2026, 11, 25, tzinfo=timezone.utc), reset_before_deploy=True)
+        self.assertEqual('running', value['state'])
+        self.assertEqual(['reset', 'provision', ('transfer', False)], self.cloud.effects)
+        self.assertNotEqual(original['ownerId'], self.cloud.record['ownerId'])
+        self.assertNotEqual(original['expiresAt'], self.cloud.record['expiresAt'])
+        self.assertEqual(changed, self.cloud.record['request'])
+        self.assertIn(other, self.cloud.items)
+        self.assertFalse(self.cloud.leased)
+
+    def test_redeploy_on_absent_preview_is_a_fresh_deployment(self):
+        self.assertEqual('running', self.execute('deploy', reset_before_deploy=True)['state'])
+        self.assertNotIn('reset', self.cloud.effects)
+
+    def test_reset_failure_or_remaining_resources_never_starts_replacement(self):
+        for failure in ('exception', 'remaining'):
+            with self.subTest(failure=failure):
+                self.cloud = Cloud()
+                self.execute('deploy')
+                original = copy.deepcopy(self.cloud.record)
+                self.cloud.effects = []
+                with patch.object(self.cloud, 'reset', side_effect=RuntimeError('reset failed') if failure == 'exception' else None):
+                    with self.assertRaises((ValueError, RuntimeError)):
+                        self.execute('deploy', reset_before_deploy=True)
+                pending = copy.deepcopy(self.cloud.record)
+                self.assertIsNone(pending.pop('deletion')['completedAt'])
+                self.assertEqual(original, pending)
+                self.assertNotIn('provision', self.cloud.effects)
+                self.assertFalse(self.cloud.leased)
+
+    def test_redeploy_preflight_and_ownership_failures_leave_existing_preview_untouched(self):
+        self.execute('deploy')
+        before = copy.deepcopy(self.cloud.record)
+        self.cloud.effects = []
+        for settings in ('not-json', '{"foundry":{"Aep:Enrollment":"override"}}'):
+            with self.subTest(settings=settings), self.assertRaises(ValueError):
+                self.execute('deploy', reset_before_deploy=True, extension_configuration=settings)
+        self.cloud.items[0]['tags'][azure.OWNER] = 'foreign'
+        with self.assertRaises(ValueError):
+            self.execute('deploy', reset_before_deploy=True)
+        self.assertEqual(before, self.cloud.record)
+        self.assertEqual([], self.cloud.effects)
+
+    def test_redeploy_after_reset_and_failed_transfer_can_resume_without_another_reset(self):
+        self.execute('deploy')
+        self.cloud.fail_transfer = True
+        with self.assertRaises(RuntimeError):
+            self.execute('deploy', reset_before_deploy=True)
+        fresh = copy.deepcopy(self.cloud.record)
+        self.assertFalse(fresh['destroyed'])
+        self.cloud.effects = []
+        self.cloud.fail_transfer = False
+        self.assertEqual('running', self.execute('deploy')['state'])
+        self.assertNotIn('reset', self.cloud.effects)
+        self.assertEqual(fresh['ownerId'], self.cloud.record['ownerId'])
+
+    def test_reset_flag_is_not_accepted_for_other_operations_or_docker_hosts(self):
+        for action in ('status', 'destroy', 'validate'):
+            with self.subTest(action=action), self.assertRaises(ValueError):
+                self.execute(action, reset_before_deploy=True)
+        from test_contract import request
+        with self.assertRaises(ValueError):
+            lifecycle.execute('deploy', request(), Path('/tmp/unused-host-state'), reset_before_deploy=True)
+        for invalid in ('true', 1, None):
+            with self.subTest(flag=invalid), self.assertRaises(ValueError):
+                self.execute('deploy', reset_before_deploy=invalid)
+        self.assertEqual([], self.cloud.effects)
+
+    def test_redeploy_cannot_change_recorded_ownership_scope_or_repository(self):
+        self.execute('deploy')
+        self.cloud.effects = []
+        for field, invalid in (('subscriptionId', '00000000-0000-4000-8000-000000000002'), ('resourceGroup', 'foreign')):
+            changed = copy.deepcopy(self.value)
+            changed['target'][field] = invalid
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.execute('deploy', changed, reset_before_deploy=True)
+        changed = copy.deepcopy(self.value)
+        changed['deliveries']['server']['repository'] = 'foreign/repo'
+        with self.assertRaises(ValueError):
+            self.execute('deploy', changed, reset_before_deploy=True)
+        self.assertEqual([], self.cloud.effects)
 
     def test_validation_never_initializes_azure_or_private_state(self):
         with patch.object(azure, 'Azure', side_effect=AssertionError('No cloud access')):
@@ -131,8 +234,8 @@ class AzureTests(unittest.TestCase):
         self.assertEqual('running', first['state'])
         self.assertIsNone(first['url'])
         stopped = self.execute('destroy')
-        self.assertEqual('destroyed', stopped['state'])
-        self.assertEqual(6, len(stopped['providerResourceIds']['resources']))
+        self.assertEqual('stopped', stopped['state'])
+        self.assertEqual(7, len(stopped['providerResourceIds']['resources']))
         self.assertEqual('stopped', self.execute('status')['state'])
         again = self.execute('deploy', now=datetime(2026, 11, 25, tzinfo=timezone.utc))
         self.assertEqual(record['ownerId'], self.cloud.record['ownerId'])
@@ -253,6 +356,25 @@ class AzureTests(unittest.TestCase):
             self.assertTrue(contract.images(guest)[name]['reference'].startswith('localhost:5001/'))
         self.assertNotIn('subscriptionId', json.dumps(guest))
 
+    def test_guest_forwards_observed_bootstrap_receipt_without_claiming_requested_profiles(self):
+        guids = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002']
+        value = azure_request(deployment_profiles=[{'guid': guid, 'settingsSha256': 'a' * 64,
+            'contentSha256': 'b' * 64} for guid in guids])
+        for state, applied, outcome in (('running', guids, 'ready'), ('drifted', guids[:1], 'not-confirmed')):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / 'azure-request.json').write_text(json.dumps(value))
+                observed = {'state': state, 'observedImages': {}, 'expiresAt': None,
+                    'deploymentProfiles': applied, 'bootstrapOutcome': outcome,
+                    'privateConfiguration': 'must-not-be-exported'}
+                with patch.object(lifecycle, 'docker', return_value='actual-daemon'), \
+                        patch.object(lifecycle, 'execute', return_value=observed):
+                    result = azure_host.run('status', value, root=root)
+                self.assertEqual(applied, result['deploymentProfiles'])
+                self.assertEqual(outcome, result['bootstrapOutcome'])
+                self.assertEqual(state, result['state'])
+                self.assertNotIn('must-not-be-exported', json.dumps(result))
+
     def test_run_command_uses_only_protected_url_and_deletes_it_afterwards(self):
         self.execute('deploy')
         with tempfile.TemporaryDirectory() as temporary:
@@ -301,6 +423,21 @@ class AzureTests(unittest.TestCase):
                     client.transfer()
             self.assertEqual(set(), blobs)
 
+    def test_status_combines_legacy_guest_result_with_current_health_probe(self):
+        self.execute('deploy')
+        snapshot = {'server': {'state': 'running', 'health': 'healthy', 'restarts': 0}}
+        with tempfile.TemporaryDirectory() as temporary:
+            client = object.__new__(azure.Azure)
+            client.request, client.directory = self.value, Path(temporary)
+            client.read = self.cloud.read
+            def invoke(*args, **kwargs):
+                if args[:3] == ('rest', '--method', 'get'):
+                    output = 'AGENTSTRATION_RESULT={"state":"running","observedImages":{}}\nAGENTSTRATION_HEALTH=' + json.dumps(snapshot)
+                    return {'properties': {'instanceView': {'executionState': 'Succeeded', 'exitCode': 0, 'output': output}}}
+            client.az = invoke
+            self.assertEqual(snapshot, client.run_guest('status')['health'])
+            self.assertFalse((client.directory / 'run-command.json').exists())
+
     def test_provider_command_failure_never_echoes_credentials_or_raw_logs(self):
         secret = 'public-disposable-secret-fixture'
         with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, secret, secret)):
@@ -342,6 +479,27 @@ class AzureTests(unittest.TestCase):
         self.assertEqual([], azure.error_codes('WARNING: {"code":"SensitiveWarningContent"}\nERROR: plain failure'))
         self.assertEqual([], azure.error_codes('ERROR: plain message containing {"code":"SensitiveMessageContent"}'))
         self.assertEqual(['AuthorizationFailed'], azure.error_codes('ERROR: (AuthorizationFailed) {not-json'))
+
+    def test_rest_errors_retain_only_codes_from_a_complete_known_http_wrapper(self):
+        secret = 'https://private.example.test/fixture?sig=disposable-fixture'
+        for reason, code in (('Not Found', 'SecretNotFound'), ('Forbidden', 'AuthorizationFailed'),
+                             ('Bad Request', 'BadParameter'), ('Conflict', 'Conflict')):
+            with self.subTest(reason=reason):
+                payload = {'error': {'code': code, 'message': secret, 'target': secret,
+                                    'details': [{'code': 'NestedFailure', 'message': secret}]}}
+                failure = subprocess.CompletedProcess([], 1, secret, 'ERROR: ' + reason + '(' + json.dumps(payload) + ')')
+                with patch.object(subprocess, 'run', return_value=failure):
+                    with self.assertRaises(RuntimeError) as error:
+                        azure.command(['az', 'rest', '--method', 'get', '--url', secret])
+                self.assertIn('[' + code + ', NestedFailure]', str(error.exception))
+                self.assertNotIn(secret, str(error.exception))
+
+        for diagnostic in ('Not Found({not-json})', 'Not Found({"code":"SecretNotFound"}',
+                           'Not Found({"code":"SecretNotFound"} arbitrary message)',
+                           'plain message({"code":"SensitiveMessageContent"})',
+                           'WARNING: Not Found({"code":"SensitiveWarningContent"})\nERROR: plain failure'):
+            with self.subTest(diagnostic=diagnostic):
+                self.assertEqual([], azure.error_codes('ERROR: ' + diagnostic))
 
     def test_error_code_output_is_bounded_for_large_arm_detail_lists(self):
         payload = {'code': 'InvalidTemplateDeployment',
