@@ -32,6 +32,7 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<ISourceSampleStore, SourceSampleStore>();
         if (enableHostedServices) services.AddHostedService<SourceSampleWorker>();
         services.AddSingleton<DataSourceDatasetAcquisitionService>();
+        services.AddSingleton<DataSourceFlowOutcomeService>();
         services.AddSingleton<Agentstration.Storage.Contracts.IStorageUsageProvider, DataSourceStorageUsageProvider>();
         services.AddSingleton<DataSourceAcquisitionService>();
         services.AddSingleton<DataSourceDocumentAccessService>();

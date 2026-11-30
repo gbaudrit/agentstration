@@ -105,6 +105,26 @@ public sealed partial class DataSourceDatasetTests
             [bindingCall with { Disabled = true }, bindingCall with { DerivedProjectionInputHash = JsonProjectionContracts.InputIdentityHash(prepared.Sample.Contract) }], prepared.Sample.Contract), prepared.Sample.Value.Value, prepared.Sample.Id, default);
         Assert.IsNull(global.ErrorCode);
         Assert.IsTrue(JsonElement.DeepEquals(global.Values[0], global.Values[1]));
+        var bypassDefinition = desired with
+        {
+            Metadata = desired.Metadata with { Name = "disabled-only" },
+            Definition = desired.Definition with
+            {
+                Dataset = desired.Definition.Dataset! with
+                {
+                    Transformations = [calls[0]],
+                    Acquisition = desired.Definition.Dataset.Acquisition with
+                    { OutputSchemaBinding = new SchemaBinding { Inline = new() { Format = SchemaFormatIds.JsonSchema, Content = schema } } }
+                }
+            }
+        };
+        var bypassSource = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(bypassDefinition, default);
+        var bypassResolved = await factory.Services.GetRequiredService<DataSourceDatasetCompositionService>().ResolveAsync(bypassSource.Value, Owner, default);
+        Assert.IsTrue(bypassResolved.DurablePublication);
+        Assert.AreEqual("2.0.0", bypassResolved.Composition!.Orchestration.Version);
+        Assert.AreEqual(bypassSource.Value.Definition.Dataset!.Acquisition.OutputSchemaSnapshot!.DefinitionHash, bypassResolved.OutputSchemaSnapshot!.DefinitionHash);
+        var bypassAcquisition = await AcquireAsync(client, bypassSource.Value.Name);
+        Assert.IsTrue(JsonElement.DeepEquals(schema, bypassAcquisition.RecordContract!.Schema!.Value));
         var boundary = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => factory.Services.GetRequiredService<IFlowCompositionResolver>().ResolveAsync(
             Owner, ResourceNamespace.Default, new("data-source-orchestration-builtin", FlowCallVersionStrategy.Exact, "1.0.0", ScopeRef: Owner),
             new Dictionary<string, IReadOnlyList<FlowCompositionCall>>

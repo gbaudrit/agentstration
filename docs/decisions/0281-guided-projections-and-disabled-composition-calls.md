@@ -76,8 +76,11 @@ Knowledge projection without claiming that a generic manifest is an item schema.
   No compatibility adapter or automatic destructive reset is supplied.
 - Sample details name the raw/consumed/aggregate boundary and capture/expiry times;
   the opaque sample ID stays in technical details.
-- Continue the combined-contract reconciliation with #1369/#1376 before integration,
-  preserving its durable root selection and this branch's exact output snapshots.
+- Reconcile merged #1376 through main: retain its durable 2.0.0 root selection,
+  narrow source-owner admission and publication steps together with the exact
+  operation output snapshots. All-disabled transformations preserve the unchanged
+  raw contract. Known Artifact inputs retain manifest transport after json.explode;
+  record-content contracts stay separate. Combined regressions remain required.
 - Behavior/API/component regressions and implementation smoke remain required.
   Reusable UX scenario #1374 stays gated on explicit implemented-UX validation and
   merge of #1375; acceptance of a design direction is not that validation.
