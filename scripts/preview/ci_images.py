@@ -1,4 +1,4 @@
-"""Read-only provenance and component selection from completed PR workflows."""
+"""Read-only provenance and component selection gated by required CI validation."""
 import re
 import preview
 
@@ -33,16 +33,14 @@ def context(repository, call, number, sha, run_id=None, attempt=None, component=
     preview.require(preview.SHA.fullmatch(sha), 'Expected an exact PR source SHA.')
     root = 'repos/' + repository
     workflow = call(root + '/actions/workflows/ci.yml')
-    latest = {}
+    ci = None
     for run in items(call, root, '/actions/runs?event=pull_request&head_sha=' + sha, 'workflow_runs'):
-        if (run.get('event') != 'pull_request' or run.get('head_sha') != sha
+        if (run.get('workflow_id') != workflow['id'] or run.get('event') != 'pull_request' or run.get('head_sha') != sha
                 or (run.get('head_repository') or {}).get('full_name', '').lower() != repository
                 or run.get('pull_requests') and number not in [p.get('number') for p in run['pull_requests']]):
             continue
-        identifier = positive(run['workflow_id'])
-        if identifier not in latest or run['id'] > latest[identifier]['id']:
-            latest[identifier] = run
-    ci = latest.get(workflow['id'])
+        if ci is None or positive(run['id']) > ci['id']:
+            ci = run
     if not ci:
         raise Waiting('Waiting for the PR CI workflow.')
     ci = call(root + '/actions/runs/' + str(positive(ci['id'])))
@@ -53,20 +51,27 @@ def context(repository, call, number, sha, run_id=None, attempt=None, component=
                     'CI run does not belong to the selected repository and PR source.')
     preview.require(run_id is None or ci['id'] == run_id, 'A newer CI run superseded this publication.')
     preview.require(attempt is None or ci['run_attempt'] == attempt, 'A newer CI attempt superseded this publication.')
-    latest[workflow['id']] = ci
-    if any(r.get('status') != 'completed' for r in latest.values()):
-        raise Waiting('Waiting for all PR workflows to finish.')
-    if ci.get('conclusion') != 'success' or any(r.get('conclusion') not in ('success', 'skipped') for r in latest.values()):
-        raise Waiting('PR workflows failed or were cancelled; publication is blocked.', failed=True)
-    components = {}
+    # The required aggregate owns CI policy; optional jobs and parallel workflows
+    # must not turn its successful validation into a publication failure.
+    jobs = {}
     for job in items(call, root, '/actions/runs/' + str(ci['id']) + '/jobs?filter=all', 'jobs'):
-        match = IMAGE_JOB.fullmatch(job.get('name', ''))
-        if not match:
+        name = job.get('name', '')
+        if name != 'build-and-test' and not IMAGE_JOB.fullmatch(name):
             continue
-        preview.require(job.get('run_id') == ci['id'], 'Image validation belongs to another run.')
-        previous = components.get(match[1])
+        preview.require(job.get('run_id') == ci['id'] and 1 <= positive(job.get('run_attempt')) <= ci['run_attempt'],
+                        'CI validation belongs to another run or attempt.')
+        positive(job.get('id'))
+        previous = jobs.get(name)
         if previous is None or (job['run_attempt'], job['id']) > (previous['run_attempt'], previous['id']):
-            components[match[1]] = job
+            jobs[name] = job
+    gate = jobs.pop('build-and-test', None)
+    if gate is None:
+        raise Waiting('Required CI check build-and-test is missing.', failed=ci.get('status') == 'completed')
+    if gate.get('status') != 'completed':
+        raise Waiting('Waiting for required CI check build-and-test.')
+    if gate.get('conclusion') != 'success':
+        raise Waiting('Required CI check build-and-test did not succeed; publication is blocked.', failed=True)
+    components = {IMAGE_JOB.fullmatch(name)[1]: job for name, job in jobs.items()}
     for job in components.values():
         preview.require(job.get('status') == 'completed' and job.get('conclusion') == 'success'
                         and 1 <= job['run_attempt'] <= ci['run_attempt'], 'A selected OCI validation did not succeed.')
