@@ -299,4 +299,4 @@
 .flow-designer-page .run-dialog .flow-run-input{flex:1;min-height:0;overflow:auto}
 .flow-designer-page .run-dialog textarea{min-height:320px;max-height:60dvh;resize:vertical}
 .flow-designer-page .run-dialog .dialog-actions{flex-shrink:0;flex-wrap:wrap}
-@media(max-width:600px){.flow-designer-page .run-dialog{width:calc(100vw - 20px);max-height:calc(100dvh - 20px);min-height:0;padding:16px}.flow-designer-page .run-dialog textarea{min-height:240px}.flow-designer-page .run-dialog .dialog-actions button{flex:1}}
+@media(max-width:600px){.flow-designer-page>.dialog-backdrop:has(.run-dialog){padding:10px}.flow-designer-page .run-dialog{width:calc(100vw - 20px);max-height:calc(100dvh - 20px);min-height:0;padding:16px}.flow-designer-page .run-dialog textarea{min-height:240px}.flow-designer-page .run-dialog .dialog-actions button{flex:1}}
