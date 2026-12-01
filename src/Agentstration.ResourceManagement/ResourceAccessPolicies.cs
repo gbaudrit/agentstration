@@ -53,18 +53,24 @@ public sealed class ResourceAccessPolicyService(
     public async Task<ResourceAccessPolicyResponse> PutAsync(ResourceAccessPolicy policy, string? ifMatch,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(policy);
+        await ValidateAsync(policy, cancellationToken);
         var current = await RequireCurrentIdentityAsync(policy.Resource, cancellationToken);
-        await ValidateGrantsAsync(current.ScopeRef, policy.Grants, cancellationToken);
-        ValidateActions(policy.AllDescendantActions, allowEmpty: true);
-        if (current.ScopeRef.Kind == ResourceScopeKind.Workspace && policy.AllDescendantActions.Count != 0)
-            throw Invalid("access_descendants_unavailable", "A Workspace has no descendant scopes.");
         var canonical = policy with { Resource = CanonicalIdentity(policy.Resource, current) };
         var stored = await scopeOperations.WriteAsync(current.Kind, current.ScopeRef,
             ResourcesWritePermission,
             token => policies.PutAsync(canonical, ifMatch, token), cancellationToken);
         await AuditAsync(SecurityAuditActions.ResourceAccessPolicySet, current.ScopeRef, null, cancellationToken);
         return ToResponse(stored);
+    }
+
+    public async Task ValidateAsync(ResourceAccessPolicy policy, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        var current = await RequireCurrentIdentityAsync(policy.Resource, cancellationToken);
+        await ValidateGrantsAsync(current.ScopeRef, policy.Grants, cancellationToken);
+        ValidateActions(policy.AllDescendantActions, allowEmpty: true);
+        if (current.ScopeRef.Kind == ResourceScopeKind.Workspace && policy.AllDescendantActions.Count != 0)
+            throw Invalid("access_descendants_unavailable", "A Workspace has no descendant scopes.");
     }
 
     public async Task DeleteAsync(Guid resourceUid, string? ifMatch, CancellationToken cancellationToken)

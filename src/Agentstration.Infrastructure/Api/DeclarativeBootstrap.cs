@@ -25,7 +25,8 @@ public sealed partial class DeclarativeBootstrapService(
     IBootstrapExtensionReferenceResolver? extensionReferences = null,
     BootstrapStartupState? startup = null,
     BootstrapResourcePreparation? resourcePreparation = null,
-    TimeProvider? timeProvider = null, WorkspaceSeedService? workspaceSeeds = null)
+    TimeProvider? timeProvider = null, WorkspaceSeedService? workspaceSeeds = null, BootstrapAdministrationResources? administrationResources = null,
+    Agentstration.Extensions.Aep.AepAutomaticEnrollmentService? automaticEnrollment = null)
 {
     private readonly BootstrapExtensionReferencePreparation extensionPreparation = new(extensionReferences);
     private const string ConfigurationSection = "Agentstration:Bootstrap";
@@ -51,7 +52,7 @@ public sealed partial class DeclarativeBootstrapService(
     public Task<BootstrapCompositionPreview> PreviewAsync(BootstrapProfileSelection selection, CancellationToken cancellationToken) =>
         PreviewPhaseAsync(selection, BootstrapStartupPhase.All, cancellationToken);
 
-    private async Task<BootstrapCompositionPreview> PreviewPhaseAsync(
+    internal async Task<BootstrapCompositionPreview> PreviewPhaseAsync(
         BootstrapProfileSelection selection, BootstrapStartupPhase phase, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(selection);
@@ -62,6 +63,8 @@ public sealed partial class DeclarativeBootstrapService(
             throw new DeclarativeBootstrapException("bootstrap_selection_invalid");
         await using var loadedSelection = await LoadAsync(selection, cancellationToken, phase);
         var profiles = loadedSelection.Profiles;
+        if (phase == BootstrapStartupPhase.All && profiles.Any(profile => profile.Resources.Any(source => IsAdministration(source.Resource))))
+            return await PreviewAdministrationCompositionAsync(selection, profiles, cancellationToken);
         var scope = profiles[0].Summary.Scope;
         var incompatible = profiles.FirstOrDefault(profile => profile.Summary.Scope != scope);
         if (incompatible is not null)
@@ -69,7 +72,7 @@ public sealed partial class DeclarativeBootstrapService(
                 $"Bootstrap profile '{incompatible.Summary.Name}' has scope '{incompatible.Summary.Scope}' and cannot be composed with scope '{scope}'.");
         ValidateTarget(scope, selection.Target);
         var fingerprints = new List<string>();
-        var bindings = await ResolveBindingsAsync(profiles, selection, fingerprints, cancellationToken);
+        var bindings = await ResolveBindingsAsync(profiles, selection, fingerprints, cancellationToken, phase != BootstrapStartupPhase.All);
 
         var planning = new BootstrapPlanningContext();
         var inputs = new List<BootstrapConfigurationInput>();
@@ -91,7 +94,7 @@ public sealed partial class DeclarativeBootstrapService(
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
                     resources.Add(new(profile.Summary.Name, source.Location, source.Resource.Kind, source.Resource.Metadata.Name,
-                        BootstrapResourceDisposition.Invalid, loadedSelection.Seed is null ? exception.Message : BootstrapFailureDiagnostics.Describe(exception).Code));
+                        BootstrapResourceDisposition.Invalid, exception is BootstrapDependencyException dependency ? dependency.Code : loadedSelection.Seed is null ? exception.Message : BootstrapFailureDiagnostics.Describe(exception).Code));
                     continue;
                 }
                 if (!handlers.TryGetValue(resource.Kind, out var handler))
@@ -108,6 +111,7 @@ public sealed partial class DeclarativeBootstrapService(
                 }
                 try
                 {
+                    if (await handler.GetFingerprintAsync(resource, operation, cancellationToken) is { } fingerprint) fingerprints.Add(fingerprint);
                     var original = resource;
                     var deferred = false;
                     if (resourcePreparation is not null)
@@ -122,12 +126,12 @@ public sealed partial class DeclarativeBootstrapService(
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
                     resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
-                        BootstrapResourceDisposition.Invalid, loadedSelection.Seed is null ? exception.Message : BootstrapFailureDiagnostics.Describe(exception).Code));
+                        BootstrapResourceDisposition.Invalid, exception is BootstrapDependencyException dependency ? dependency.Code : loadedSelection.Seed is null ? exception.Message : BootstrapFailureDiagnostics.Describe(exception).Code));
                 }
             }
         }
 
-        if (selection.Inputs is { } selections && (selections.Count > 128
+        if (phase == BootstrapStartupPhase.All && selection.Inputs is { } selections && (selections.Count > 128
             || selections.GroupBy(input => (input.Profile, input.Configuration)).Any(group => group.Count() > 1)
             || selections.Any(input => !inputs.Any(declaration => declaration.Profile == input.Profile && declaration.Configuration == input.Configuration))))
             throw new DeclarativeBootstrapException("bootstrap_input_selection_invalid");
@@ -147,8 +151,7 @@ public sealed partial class DeclarativeBootstrapService(
         string? expectedDigest = null,
         Func<BootstrapExecutionProgress, CancellationToken, Task>? reportProgress = null,
         bool waitForDependencies = false, Guid? actorPrincipalId = null) =>
-        ExecutePhaseAsync(selection, BootstrapStartupPhase.All, cancellationToken,
-            expectedDigest: expectedDigest, reportProgress: reportProgress, waitForDependencies: waitForDependencies, actorPrincipalId: actorPrincipalId);
+        ExecuteCompositionAsync(selection, expectedDigest, reportProgress, waitForDependencies, actorPrincipalId, cancellationToken);
 
     internal async Task<BootstrapExecutionResult> ExecutePhaseAsync(
         BootstrapProfileSelection selection, BootstrapStartupPhase phase, CancellationToken cancellationToken,
@@ -191,7 +194,8 @@ public sealed partial class DeclarativeBootstrapService(
         await using var loadedSelection = await LoadAsync(selection, cancellationToken, phase);
         var loaded = loadedSelection.Profiles;
         var fingerprints = new List<string>();
-        var bindings = await ResolveBindingsAsync(loaded, selection, fingerprints, cancellationToken);
+        var bindings = await ResolveBindingsAsync(loaded, selection, fingerprints, cancellationToken, phase != BootstrapStartupPhase.All);
+        var reviewed = new Dictionary<string, string?>();
         var prepared = new Dictionary<string, BootstrapResourceDocument>(StringComparer.Ordinal);
         var preparationPlanning = new BootstrapPlanningContext();
         foreach (var profile in loaded)
@@ -204,6 +208,9 @@ public sealed partial class DeclarativeBootstrapService(
                 var resolved = await extensionPreparation.ResolveDocumentAsync(resource,
                     handlers[resource.Kind].ExtensionReferencePaths,
                     BootstrapExtensionReferencePreparation.ConsumerScope(operation), fingerprints, cancellationToken);
+                var reviewedFingerprint = await handlers[resource.Kind].GetFingerprintAsync(resolved, operation, cancellationToken);
+                reviewed.Add(source.Location, reviewedFingerprint);
+                if (reviewedFingerprint is not null) fingerprints.Add(reviewedFingerprint);
                 prepared.Add(source.Location, resolved);
                 if (resourcePreparation is not null)
                     _ = await resourcePreparation.PrepareAsync(resolved, operation, preparationPlanning, false, [], fingerprints, cancellationToken);
@@ -231,6 +238,7 @@ public sealed partial class DeclarativeBootstrapService(
                 try
                 {
                     resource = prepared[source.Location];
+                    operation = operation with { ReviewedFingerprint = reviewed[source.Location] };
                     if (startupTargetLevel is not null)
                         observationId = startup?.StartResource(startupTargetLevel, profile.Summary.Name, source.Location,
                             resource.Kind, resource.Metadata.Name, resource.Metadata.Namespace.Value);
@@ -360,26 +368,25 @@ public sealed partial class DeclarativeBootstrapService(
         BootstrapProfileSelection selection, CancellationToken cancellationToken,
         BootstrapStartupPhase phase = BootstrapStartupPhase.All)
     {
-        if (phase != BootstrapStartupPhase.All && (selection.Source is not null || selection.Seed is not null))
-            throw new DeclarativeBootstrapException("Phased initial Bootstrap uses local catalog profiles.");
+        LoadedBootstrapSelection loaded;
         if (selection.Seed is { } seed)
-            return await (workspaceSeeds ?? throw new DeclarativeBootstrapException("seed_not_configured"))
+            loaded = await (workspaceSeeds ?? throw new DeclarativeBootstrapException("seed_not_configured"))
                 .LoadSelectionAsync(seed, selection.Target, cancellationToken);
-        if (selection.Source is { } source)
-            return await (sourceProfiles ?? throw new DeclarativeBootstrapException("Source Bootstrap profiles are not configured."))
+        else if (selection.Source is { } source)
+            loaded = await (sourceProfiles ?? throw new DeclarativeBootstrapException("Source Bootstrap profiles are not configured."))
                 .LoadAsync(source, cancellationToken);
-        var loaded = await catalog.LoadAsync(selection.Profiles, cancellationToken);
-        return new(phase == BootstrapStartupPhase.All ? loaded : loaded.Select(profile => profile with
-        {
-            Resources = profile.Resources.Where(item => Includes(phase, item.Resource.Kind)).ToArray()
-        }).ToArray());
+        else loaded = new(await catalog.LoadAsync(selection.Profiles, cancellationToken));
+        if (phase != BootstrapStartupPhase.All)
+            loaded.Profiles = loaded.Profiles.Select(profile => profile with
+            { Resources = profile.Resources.Where(item => Includes(phase, item.Resource)).ToArray() }).ToArray();
+        return loaded;
     }
 
     private async Task<IReadOnlyList<BootstrapBindingSelection>> ResolveBindingsAsync(
         IReadOnlyList<LoadedBootstrapProfile> profiles,
         BootstrapProfileSelection application,
         List<string> fingerprints,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool onlyUsed = false)
     {
         var selections = application.Bindings ?? [];
         var selected = new Dictionary<(string Profile, string Name), BootstrapBindingSelection>();
@@ -396,6 +403,7 @@ public sealed partial class DeclarativeBootstrapService(
             foreach (var binding in profile.Summary.Bindings)
             {
                 selected.Remove((profile.Summary.Name, binding.Name), out var explicitSelection);
+                if (onlyUsed && !usedBindings.Contains(binding.Name)) continue;
                 if (explicitSelection is not null && binding.ExtensionTarget is not null)
                     throw new DeclarativeBootstrapException($"Bootstrap binding '{profile.Summary.Name}/{binding.Name}' selects a public contribution; change extensionTarget rather than supplying a local-name override.");
                 JsonElement? targetValue = null;
@@ -446,7 +454,7 @@ public sealed partial class DeclarativeBootstrapService(
     }
 
     internal async Task<IReadOnlyList<BootstrapExtensionRequirement>> GetExtensionRequirementsAsync(
-        BootstrapProfileSelection selection, CancellationToken cancellationToken)
+        BootstrapProfileSelection selection, CancellationToken cancellationToken, bool includeAdministration = true)
     {
         await using var loaded = await LoadAsync(selection, cancellationToken);
         var requirements = new List<BootstrapExtensionRequirement>();
@@ -455,7 +463,8 @@ public sealed partial class DeclarativeBootstrapService(
             ValidateTarget(profile.Summary.Scope, selection.Target);
             var operation = new BootstrapResourceOperationContext(profile.Summary.Name, profile.DirectoryPath,
                 profile.Summary.Scope, selection.Target);
-            requirements.AddRange(BootstrapExtensionReferencePreparation.Requirements(profile, operation, handlers, selection.Bindings ?? []));
+            requirements.AddRange(BootstrapExtensionReferencePreparation.Requirements(includeAdministration ? profile : profile with
+                { Resources = profile.Resources.Where(source => !IsAdministration(source.Resource)).ToArray() }, operation, handlers, selection.Bindings ?? []));
         }
         return requirements;
     }

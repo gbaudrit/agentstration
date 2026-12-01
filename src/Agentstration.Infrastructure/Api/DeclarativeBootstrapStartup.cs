@@ -9,19 +9,21 @@ public sealed record BootstrapInitialApplication
     public string TargetLevel { get; init; } = "/instance";
 }
 
-internal enum BootstrapStartupPhase { All, Topology, Policies, Resources }
+internal enum BootstrapStartupPhase { All, Topology, Policies, Administration, Resources }
 
 public sealed partial class DeclarativeBootstrapService
 {
     private static bool IsTopology(string kind) => kind is
         "PlatformAdministrator" or "Tenant" or "Workspace" or "PrincipalDefaultContext";
 
-    private static bool Includes(BootstrapStartupPhase phase, string kind) => phase switch
+    private bool Includes(BootstrapStartupPhase phase, BootstrapResourceDocument resource) => phase switch
     {
         BootstrapStartupPhase.All => true,
-        BootstrapStartupPhase.Topology => IsTopology(kind),
-        BootstrapStartupPhase.Policies => kind == ExtensionKinds.ExtensionEnrollmentPolicy,
-        BootstrapStartupPhase.Resources => !IsTopology(kind) && kind != ExtensionKinds.ExtensionEnrollmentPolicy,
+        BootstrapStartupPhase.Topology => IsTopology(resource.Kind),
+        BootstrapStartupPhase.Policies => resource.Kind == ExtensionKinds.ExtensionEnrollmentPolicy,
+        BootstrapStartupPhase.Administration => handlers.TryGetValue(resource.Kind, out var handler) && handler.IsAdministration(resource),
+        BootstrapStartupPhase.Resources => !IsTopology(resource.Kind) && resource.Kind != ExtensionKinds.ExtensionEnrollmentPolicy
+            && !(handlers.TryGetValue(resource.Kind, out var owner) && owner.IsAdministration(resource)),
         _ => false
     };
 

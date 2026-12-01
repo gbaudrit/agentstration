@@ -14,14 +14,15 @@ public sealed record ToolProviderGroup(ResourceAccessIdentity? ToolSet, string D
 public sealed record ToolProviderAdministration(IReadOnlyList<ToolProviderGroup> Groups, IReadOnlyList<ToolOperationalStatus> States);
 
 public sealed class ToolAdministrationService(IResourceStore store,
-    IResourceOperationalStateStore states, ResourceRelatedAccessService related, IResourceScopeOperations operations)
+    IResourceOperationalStateStore states, ResourceRelatedAccessService related, IResourceScopeOperations operations, ResourceOperationalStateResolver? operational = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public async Task<ToolOperationalStatus> GetAsync(ToolResource tool, CancellationToken cancellationToken)
     {
         var state = await states.GetAsync(ToolAccessService.Identity(tool), cancellationToken);
-        return new(tool.Uid, state?.Enabled ?? tool.Definition.Enabled, state?.ETag);
+        return new(tool.Uid, operational is not null ? await operational.IsEnabledAsync(ToolAccessService.Identity(tool), tool.Definition.Enabled, cancellationToken)
+            : state?.Enabled ?? tool.Definition.Enabled, state?.ETag);
     }
 
     public async Task<ToolProviderAdministration> GetProviderAsync(ToolProviderResource provider, CancellationToken cancellationToken)

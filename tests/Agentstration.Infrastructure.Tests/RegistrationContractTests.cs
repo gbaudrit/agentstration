@@ -45,7 +45,7 @@ public sealed class RegistrationContractTests
             [typeof(Agentstration.Application.Work.IWorkPlanAdmissionGate)] = (3, ServiceLifetime.Singleton),
             [typeof(Agentstration.Flows.Application.IFlowRuntimeDefinitionResolver)] = (1, ServiceLifetime.Singleton),
             [typeof(Agentstration.Runtime.Abstractions.IRuntimeCapabilityMaterialProvider)] = (1, ServiceLifetime.Singleton),
-            [typeof(IBootstrapResourceHandler)] = (36, ServiceLifetime.Scoped),
+            [typeof(IBootstrapResourceHandler)] = (37, ServiceLifetime.Scoped),
             [typeof(Agentstration.Functions.Abstractions.INativeTransformationFunction)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (3, ServiceLifetime.Singleton),
             [typeof(IPackResourceHandler)] = (11, ServiceLifetime.Singleton),

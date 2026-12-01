@@ -1,0 +1,10 @@
+apiVersion: agentstration.io/v1
+kind: ResourceActivation
+metadata: { name: github-feature-activation }
+definition:
+  resource:
+    extensionRef:
+      registration: { id: Agentstration.Extensions.GitHub }
+  selection: { related: all }
+  includeFuture: false
+  enabled: true

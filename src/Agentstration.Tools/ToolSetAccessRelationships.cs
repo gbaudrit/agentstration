@@ -57,7 +57,8 @@ public sealed class ToolSetAccessRelationships : IResourceAccessRelationshipProv
             && value.Identity.Namespace == (providerReference.Namespace ?? tool.Namespace) && value.Identity.Name == providerReference.Name);
         var providerState = providerDocument?.Payload.Deserialize<ToolProviderResource>(JsonOptions);
         return new() { InheritFrom = sources.ToArray(), Enabled = resource.OperationalEnabled ?? tool.Definition.Enabled,
-            Available = tool.Definition.Discovery?.Available == true && providerState is not null && (providerDocument!.OperationalEnabled ?? providerState.Definition.Enabled)
+            OperationalPrerequisites = providerDocument is null ? [] : [providerDocument.Identity.Uid],
+            Available = tool.Definition.Discovery?.Available == true && providerState is not null
             && providerState.Definition.Discovery.Status == "connected" };
     }
     private static IReadOnlyList<Guid> Members(ResourceAccessDocument document,

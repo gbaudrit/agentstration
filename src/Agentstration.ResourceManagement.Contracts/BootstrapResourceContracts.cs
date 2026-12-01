@@ -59,6 +59,7 @@ public sealed record BootstrapResourceOperationContext(string ProfileName, strin
     [JsonIgnore] public Action<string, string>? ObserveOperation { get; init; }
     [JsonIgnore] public string? StartupResourceId { get; init; }
     [JsonIgnore] public string? StartupProfileDigest { get; init; }
+    [JsonIgnore] public string? ReviewedFingerprint { get; init; }
 }
 public sealed record BootstrapInputSelection(string Profile, string Configuration, string Kind,
     JsonElement? Literal = null, ScopedResourceAddress? Resource = null);
@@ -90,6 +91,9 @@ public sealed class BootstrapPlanningContext
 
 public interface IBootstrapResourceHandler
 {
+    bool IsAdministration(BootstrapResourceDocument resource) => false;
+    Task<string?> GetFingerprintAsync(BootstrapResourceDocument resource, BootstrapResourceOperationContext operation,
+        CancellationToken cancellationToken) => Task.FromResult<string?>(null);
     IReadOnlyList<string> ExtensionReferencePaths => [];
     string Kind { get; }
     BootstrapProfileScope Scope { get; }

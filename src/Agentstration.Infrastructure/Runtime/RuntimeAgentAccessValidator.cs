@@ -7,7 +7,7 @@ using Agentstration.Runtime.Abstractions;
 namespace Agentstration.Infrastructure.Runtime;
 
 public sealed class RuntimeAgentAccessValidator(
-    IResourceAccessPolicyService accessPolicies, IResourceOperationalStateStore states)
+    IResourceAccessPolicyService accessPolicies, IResourceOperationalStateStore states, ResourceOperationalStateResolver? operational = null)
     : IRuntimeAgentAccessValidator
 {
     public async Task ValidateUseAsync(
@@ -24,7 +24,9 @@ public sealed class RuntimeAgentAccessValidator(
                 consumerScopeRef, ResourceAccessAction.Use, cancellationToken);
             if (!decision.Allowed) throw NotFound(agent);
         }
-        if ((await states.GetAsync(new(agent.AgentId, ownerScopeRef, agent.AgentNamespace, "Agent"), cancellationToken))?.Enabled == false)
+        if (operational is not null
+            ? !await operational.IsEnabledAsync(new(agent.AgentId, ownerScopeRef, agent.AgentNamespace, "Agent"), true, cancellationToken)
+            : (await states.GetAsync(new(agent.AgentId, ownerScopeRef, agent.AgentNamespace, "Agent"), cancellationToken))?.Enabled == false)
             throw new RuntimeAgentResolutionException("agent_disabled", "The Agent is administratively disabled.");
     }
 

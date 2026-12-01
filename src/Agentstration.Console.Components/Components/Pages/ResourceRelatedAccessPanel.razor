@@ -71,7 +71,7 @@
                                             <option value="Custom" disabled>@T("FeatureCustom")</option><option value="Inherit">@T("FeatureFollowInherited")</option>
                                             <option value="Allow" disabled="@(!row.Preview.Evaluation.Eligible)">@T("FeatureAllow")</option><option value="Deny">@T("FeatureDeny")</option>
                                         </ClearableSelect>
-                                        @if (state.ReasonCode is not (ResourceAccessDecisionReasons.ToolSetInherited or ResourceAccessDecisionReasons.PropagatedGrant)) { <small>@T("Reason." + state.ReasonCode)</small> }
+                                        @if (state.ReasonCode is not (ResourceAccessDecisionReasons.ToolSetInherited or ResourceAccessDecisionReasons.PropagatedGrant or ResourceAccessDecisionReasons.CollectionInherited)) { <small>@T("Reason." + state.ReasonCode)</small> }
                                         @if (state.Disabled || state.Unavailable)
                                         {
                                             <small>@T(state.Disabled ? "FeatureDisabledAccessHelp" : "FeatureUnavailableAccessHelp")</small>

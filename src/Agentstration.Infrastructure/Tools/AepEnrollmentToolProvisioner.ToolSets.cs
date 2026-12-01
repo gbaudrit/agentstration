@@ -39,6 +39,7 @@ public sealed partial class AepEnrollmentToolProvisioner
                 throw new ToolResourceValidationException($"ToolSet '{name}' is already owned by another authority.");
             var definition = new ToolSetProperties
             {
+                ContributionId = group.Id,
                 DisplayName = group.DisplayName, Description = group.Description, Version = group.Version,
                 Enabled = existing?.Value.Definition.Enabled ?? true, Publish = false, Members = members
             };

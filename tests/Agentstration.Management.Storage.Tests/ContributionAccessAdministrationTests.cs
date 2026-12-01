@@ -18,7 +18,7 @@ using Microsoft.Extensions.Logging;
 namespace Agentstration.Management.Tests;
 
 [TestClass]
-public sealed class ContributionAccessAdministrationTests
+public sealed partial class ContributionAccessAdministrationTests
 {
     private static readonly ResourceAccessAction[] Actions = [ResourceAccessAction.Discover, ResourceAccessAction.Use];
 

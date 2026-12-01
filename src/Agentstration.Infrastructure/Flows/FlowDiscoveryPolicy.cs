@@ -18,10 +18,11 @@ public sealed class FlowDiscoveryPolicy(IResourceAccessPolicyService accessPolic
             cancellationToken)).Allowed;
 }
 
-public sealed class FlowUsePolicy(IResourceAccessPolicyService accessPolicies, IResourceOperationalStateStore states) : IFlowUsePolicy
+public sealed class FlowUsePolicy(IResourceAccessPolicyService accessPolicies, IResourceOperationalStateStore states, ResourceOperationalStateResolver? operational = null) : IFlowUsePolicy
 {
     public async Task<bool> IsEnabledAsync(FlowResource flow, CancellationToken token) =>
-        (await states.GetAsync(new(flow.Uid, flow.ScopeRef, flow.Id.Namespace, FlowResourceKinds.Flow), token))?.Enabled ?? flow.Enabled;
+        operational is not null ? await operational.IsEnabledAsync(new(flow.Uid, flow.ScopeRef, flow.Id.Namespace, FlowResourceKinds.Flow), flow.Enabled, token)
+        : (await states.GetAsync(new(flow.Uid, flow.ScopeRef, flow.Id.Namespace, FlowResourceKinds.Flow), token))?.Enabled ?? flow.Enabled;
 
     public async Task ValidateAsync(FlowResource flow, string version, ResourceScopeRef consumer, CancellationToken cancellationToken)
     {

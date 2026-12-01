@@ -14,6 +14,7 @@ public sealed record ToolSetMember
 
 public sealed record ToolSetProperties
 {
+    public string? ContributionId { get; init; }
     public required string DisplayName { get; init; }
     public string? Description { get; init; }
     public bool Enabled { get; init; } = true;

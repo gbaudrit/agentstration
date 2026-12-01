@@ -17,6 +17,13 @@ public sealed class BootstrapToolContributionResolver(IResourceStore store, Tool
         ExtensionRegistrationResource registration, BootstrapContributionSelector selector, CancellationToken cancellationToken)
     {
         var tools = await store.ListExactAsync<ToolResource>(registration.ScopeRef!.Value, Kind, 0, 1001, cancellationToken);
+        if (access is not null)
+        {
+            var providers = await store.ListExactAsync<ToolProviderResource>(registration.ScopeRef.Value, ToolResourceKinds.ToolProvider, 0, 1001, cancellationToken);
+            foreach (var provider in providers.Where(value => value.Value.Name == registration.Name && value.Value.Namespace == registration.Namespace))
+                if (!await access.IsEnabledAsync(provider.Value, cancellationToken))
+                    throw new BootstrapDependencyException("contribution_disabled", "The Tool provider is administratively disabled.");
+        }
         var enabledUids = new HashSet<Guid>();
         foreach (var tool in tools)
             if (access is null ? tool.Value.Definition.Enabled : await access.IsEnabledAsync(tool.Value, cancellationToken)) enabledUids.Add(tool.Value.Uid);
@@ -36,7 +43,7 @@ public sealed class BootstrapToolContributionResolver(IResourceStore store, Tool
     }
 }
 
-public sealed class BootstrapConnectedServiceTypeContributionResolver(IResourceStore store) : IBootstrapContributionResourceResolver
+public sealed class BootstrapConnectedServiceTypeContributionResolver(IResourceStore store, ResourceOperationalStateResolver? operational = null) : IBootstrapContributionResourceResolver
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     public string Kind => ConnectedServiceResourceKinds.ConnectedServiceType;
@@ -44,11 +51,16 @@ public sealed class BootstrapConnectedServiceTypeContributionResolver(IResourceS
         ExtensionRegistrationResource registration, BootstrapContributionSelector selector, CancellationToken cancellationToken)
     {
         var resources = await store.ListExactAsync<ConnectedServiceTypeResource>(registration.ScopeRef!.Value, Kind, 0, 1001, cancellationToken);
+        var enabled = new HashSet<Guid>();
+        foreach (var resource in resources)
+            if (operational is null ? resource.Value.Definition.Enabled
+                : await operational.IsEnabledAsync(new(resource.Value.Uid, resource.Value.ScopeRef!.Value, resource.Value.Namespace, resource.Value.Kind), resource.Value.Definition.Enabled, cancellationToken))
+                enabled.Add(resource.Value.Uid);
         if (resources.Any(value => value.Value.Name == selector.ContributionId
-            && BootstrapExtensionReferenceResolver.IsOwnedBy(value.Value, registration) && !value.Value.Definition.Enabled))
+            && BootstrapExtensionReferenceResolver.IsOwnedBy(value.Value, registration) && !enabled.Contains(value.Value.Uid)))
             throw new BootstrapDependencyException("contribution_disabled", $"Required Connected Service Type '{selector.ContributionId}' is disabled.");
         var matches = resources.Where(value => value.Value.Name == selector.ContributionId
-            && value.Value.Definition.Enabled && BootstrapExtensionReferenceResolver.IsOwnedBy(value.Value, registration)
+            && enabled.Contains(value.Value.Uid) && BootstrapExtensionReferenceResolver.IsOwnedBy(value.Value, registration)
             && value.Value.Definition.Versions.Any(version => !version.Deprecated
                 && version.Version == (selector.Version ?? value.Value.Definition.PreferredVersion))).ToArray();
         if (resources.Count > 1000 || matches.Length > 1)

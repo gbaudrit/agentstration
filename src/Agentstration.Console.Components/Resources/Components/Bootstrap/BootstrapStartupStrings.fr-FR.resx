@@ -244,4 +244,7 @@
   <data name="DiscoveryFlowRun" xml:space="preserve"><value>Ouvrir le Flow Run de découverte</value></data>
   <data name="FailureDiscoveryActorRequired" xml:space="preserve"><value>La découverte d’opérations nécessite une identité d’exécution autorisée. Le bootstrap initial doit créer ou conserver un administrateur de plateforme dans sa phase de structure.</value></data>
   <data name="FailureDiscoveryTimeout" xml:space="preserve"><value>Le délai de découverte est dépassé. Vérifiez qu’un Worker compatible est connecté et que le fournisseur de découverte est accessible, puis relancez le bootstrap. Les ressources dépendantes n’ont pas été appliquées.</value></data>
+  <data name="Stage_administration" xml:space="preserve"><value>Accès et activation des fonctionnalités</value></data>
+  <data name="bootstrap_validation_after_administration" xml:space="preserve"><value>Validation après application des accès et de l’activation.</value></data>
+  <data name="Family_ResourceActivation" xml:space="preserve"><value>Activation des fonctionnalités</value></data>
 </root>

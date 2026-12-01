@@ -86,6 +86,14 @@ public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagem
         operationalState.Property(value => value.Kind).HasMaxLength(256);
         operationalState.Property(value => value.ETag).HasMaxLength(64).IsConcurrencyToken();
         operationalState.HasIndex(value => value.OwnerScopeRef);
+        var collectionRule = modelBuilder.Entity<ResourceCollectionRuleRow>();
+        collectionRule.ToTable("ResourceCollectionRules");
+        collectionRule.HasKey(value => value.ParentUid);
+        collectionRule.Property(value => value.OwnerScopeRef).HasMaxLength(128);
+        collectionRule.Property(value => value.Namespace).HasMaxLength(128);
+        collectionRule.Property(value => value.Kind).HasMaxLength(256);
+        collectionRule.Property(value => value.ETag).HasMaxLength(64).IsConcurrencyToken();
+        collectionRule.HasIndex(value => value.OwnerScopeRef);
         modelBuilder.ConfigureIdentityModel();
     }
 }
@@ -734,6 +742,8 @@ public sealed class PostgreSqlResourceStore(
         var uids = documents.Select(value => value.Uid).ToArray();
         var policies = await context.ResourceAccessPolicies.AsNoTracking()
             .Where(value => uids.Contains(value.ResourceUid)).ToDictionaryAsync(value => value.ResourceUid, cancellationToken);
+        var collectionRules = await context.Set<ResourceCollectionRuleRow>().AsNoTracking()
+            .Where(value => uids.Contains(value.ParentUid)).ToDictionaryAsync(value => value.ParentUid, cancellationToken);
         var sources = await LoadOperationAccessSourcesAsync(context, documents, cancellationToken);
         var operationalStates = await context.Set<ResourceOperationalStateRow>().AsNoTracking()
             .Where(value => uids.Contains(value.ResourceUid)).ToDictionaryAsync(value => value.ResourceUid, cancellationToken);
@@ -754,7 +764,10 @@ public sealed class PostgreSqlResourceStore(
                     row.Kind, row.Generation, row.Version), JsonSerializer.Deserialize<ResourceAccessGrant[]>(row.GrantsJson, JsonOptions) ?? [])
                 { AllDescendantActions = JsonSerializer.Deserialize<ResourceAccessAction[]>(row.AllDescendantActionsJson, JsonOptions) ?? [] };
             nodes.Add(document.Uid, new(identity, governance, root.Clone(), policy)
-            { PolicySourceUid = sources.GetValueOrDefault(document.Uid).Identity?.Uid,
+            { CollectionRule = collectionRules.TryGetValue(document.Uid, out var collectionRule)
+                    && collectionRule.OwnerScopeRef == document.Scope.Ref && collectionRule.Namespace == document.Namespace && collectionRule.Kind == document.Kind
+                    ? JsonSerializer.Deserialize<ResourceCollectionRule>(collectionRule.Payload, JsonOptions) : null,
+                PolicySourceUid = sources.GetValueOrDefault(document.Uid).Identity?.Uid,
                 PolicyETag = row?.ETag, PolicyUpdatedAt = row?.UpdatedAt ?? default,
                 OperationalEnabled = operationalStates.TryGetValue(document.Uid, out var state)
                     && state.OwnerScopeRef == document.Scope.Ref && state.Namespace == document.Namespace && state.Kind == document.Kind ? state.Enabled : null,
@@ -880,6 +893,7 @@ public static class PostgreSqlResourceManagementServiceCollectionExtensions
         services.AddSingleton<IResourceScopeResolver>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IResourceAccessPolicyStore, PostgreSqlResourceAccessPolicyStore>();
         services.AddSingleton<IResourceOperationalStateStore, PostgreSqlResourceOperationalStateStore>();
+        services.AddSingleton<IResourceCollectionRuleStore, PostgreSqlResourceCollectionRuleStore>();
         services.AddSingleton<ITriggerOccurrenceStore, PostgreSqlTriggerOccurrenceStore>();
         services.AddSingleton<PostgreSqlIdentityStore>();
         services.AddSingleton<IIdentityStore>(provider => provider.GetRequiredService<PostgreSqlIdentityStore>());

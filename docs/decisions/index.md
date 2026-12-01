@@ -385,3 +385,5 @@ Integration note: the Work ADRs originally numbered 0265–0272 on `codex/946-du
 307. [ADR-0307 — AEP ToolSets project governed drafts without enabling their Tools](0307-aep-toolsets-project-governed-drafts.md)
 
 310. [ADR-0310 — Provider and service type activation uses the operational overlay](0310-provider-and-service-type-operational-activation.md)
+
+311. [ADR-0311 — Bootstrap administration initializes verified feature defaults](0311-bootstrap-administration-initializes-verified-feature-defaults.md)

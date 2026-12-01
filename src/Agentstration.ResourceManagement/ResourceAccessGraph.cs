@@ -14,6 +14,7 @@ public sealed record ResourceAccessDocument(ResourceIdentitySnapshot Identity, R
     public string? OperationalETag { get; init; }
     public bool? DeclaredEnabled { get; init; }
     public bool? Available { get; init; }
+    public ResourceCollectionRule? CollectionRule { get; init; }
 }
 
 public sealed record ResourceAccessRelationships
@@ -27,6 +28,7 @@ public sealed record ResourceAccessRelationships
     public bool Valid { get; init; } = true;
     public IReadOnlyList<Guid> Prerequisites { get; init; } = [];
     public IReadOnlyList<Guid> InheritFrom { get; init; } = [];
+    public IReadOnlyList<Guid> OperationalPrerequisites { get; init; } = [];
 }
 
 /// <summary>Family-owned rules over trusted saved documents, without storage or service dependencies.</summary>
@@ -66,15 +68,39 @@ public sealed class ResourceAccessGraph(IReadOnlyDictionary<Guid, ResourceAccess
         return new()
         {
             Valid = relations.All(value => value.Valid), Collection = relations.Any(value => value.Collection),
-            Enabled = declared is null ? null : document.OperationalEnabled ?? declared,
+            Enabled = declared is null ? null : document.OperationalEnabled ?? CollectionEnabled(document) ?? declared,
             Members = relations.SelectMany(value => value.Members).Distinct().Order().ToArray(),
             Groups = relations.SelectMany(value => value.Groups).Distinct().Order().ToArray(),
             Prerequisites = relations.SelectMany(value => value.Prerequisites).Distinct().ToArray(),
             InheritFrom = relations.SelectMany(value => value.InheritFrom).Distinct().ToArray(),
             PolicySourceUid = relations.Select(value => value.PolicySourceUid).FirstOrDefault(value => value is not null),
-            Available = document.Available ?? (relations.Any(value => value.Available == false) ? false
+            Available = relations.SelectMany(value => value.OperationalPrerequisites).Any(parent => !documents.ContainsKey(parent) || Describe(parent).Enabled == false)
+                ? false : document.Available ?? (relations.Any(value => value.Available == false) ? false
                 : relations.Any(value => value.Available == true) ? true : null)
         };
+    }
+
+    private IEnumerable<ResourceAccessDocument> CollectionParents(ResourceAccessDocument member)
+    {
+        var candidates = documents.Values.Where(parent => parent.Identity.Uid != member.Identity.Uid
+            && parent.Identity.ScopeRef == member.Identity.ScopeRef && parent.CollectionRule is { } rule
+            && Matches(rule.Parent, parent.Identity) && (rule.Access is null || Matches(rule.Access.Resource, parent.Identity))).Where(parent =>
+        {
+            var relations = providers.Select(provider => provider.Describe(parent, documents)).ToArray();
+            return relations.All(value => value.Valid) && relations.Any(value => value.Collection)
+                && relations.SelectMany(value => value.Members).Contains(member.Identity.Uid)
+                && (parent.Identity.Kind != "ToolSet" || providers.SelectMany(provider => provider.Describe(member, documents).InheritFrom).Contains(parent.Identity.Uid));
+        }).ToArray();
+        return candidates;
+    }
+
+    private bool? CollectionEnabled(ResourceAccessDocument member)
+    {
+        var parents = CollectionParents(member).Where(value => value.CollectionRule!.Enabled is not null
+            && (value.CollectionRule.ActivationMembers is null || value.CollectionRule.ActivationMembers.Contains(member.Identity.Uid))).ToArray();
+        var specific = parents.Where(value => value.Identity.Kind == "ToolSet").ToArray();
+        var selected = specific.Length > 0 ? specific : parents;
+        return selected.Length == 0 ? null : selected.All(value => value.CollectionRule!.Enabled == true);
     }
 
     public ResourceAccessDecision Evaluate(ResourceAccessIdentity requested, ResourceScopeRef consumer,
@@ -114,6 +140,19 @@ public sealed class ResourceAccessGraph(IReadOnlyDictionary<Guid, ResourceAccess
                 return new(false, ResourceAccessDecisionReasons.PolicyIdentityStale);
             var local = ResourceAccessRules.Evaluate(document.Policy, consumer, ancestors, action);
             if (local.Allowed || local.ReasonCode == ResourceAccessDecisionReasons.ExplicitDeny) return local;
+            var defaults = CollectionParents(document).Where(value => !ResourceCollectionAdministrationService.IsTechnical(document.Identity.Kind)
+                && value.CollectionRule!.Access is not null
+                && (value.CollectionRule.AccessMembers is null || value.CollectionRule.AccessMembers.Contains(document.Identity.Uid))).ToArray();
+            var specificDefaults = defaults.Where(value => value.Identity.Kind == "ToolSet").ToArray();
+            var inherited = new List<ResourceAccessDecision>();
+            foreach (var parent in specificDefaults.Length > 0 ? specificDefaults : defaults)
+            {
+                if (!EvaluateCore(Identity(parent.Identity), consumer, ancestors, action, path).Allowed) continue;
+                var rule = parent.CollectionRule!.Access!;
+                inherited.Add(ResourceAccessRules.Evaluate(rule, consumer, ancestors, action));
+            }
+            if (inherited.Any(value => value.ReasonCode == ResourceAccessDecisionReasons.ExplicitDeny))
+                return new(false, ResourceAccessDecisionReasons.ExplicitDeny);
             foreach (var uid in relations.SelectMany(value => value.InheritFrom).Distinct())
             {
                 if (documents.TryGetValue(uid, out var sourceDocument)
@@ -121,6 +160,7 @@ public sealed class ResourceAccessGraph(IReadOnlyDictionary<Guid, ResourceAccess
                     && EvaluateCore(Identity(sourceDocument.Identity), consumer, ancestors, action, path).Allowed)
                     return new(true, ResourceAccessDecisionReasons.ToolSetInherited);
             }
+            if (inherited.Any(value => value.Allowed)) return new(true, ResourceAccessDecisionReasons.CollectionInherited);
             return local;
         }
         finally { path.Remove(current.Uid); }

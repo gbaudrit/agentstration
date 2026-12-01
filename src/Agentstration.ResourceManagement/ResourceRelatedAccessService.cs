@@ -15,11 +15,11 @@ public sealed class ResourceRelatedAccessService(IResourceIdentityCatalog identi
     public async Task<ResourceRelatedAccessSnapshot> GetAsync(Guid parentUid, CancellationToken cancellationToken)
     {
         var (graph, parent, members) = await ReadAsync(parentUid, cancellationToken);
-        var targets = await operations.ListTargetsAsync(parent.Identity.Kind, "resources/write", cancellationToken);
         var snapshot = Snapshot(graph, parent, members);
         var grouped = graph.Describe(parentUid).Groups.Where(uid => graph.Documents.ContainsKey(uid)
             && graph.Documents[uid].Identity.ScopeRef == parent.Identity.ScopeRef && graph.Describe(uid).Valid).ToArray();
-        return snapshot with { CanManage = targets.Any(value => value.ScopeRef == parent.Identity.ScopeRef && value.CanWrite),
+        // ReadAsync already requires exact owner administration, including the non-interactive Bootstrap actor.
+        return snapshot with { CanManage = true,
             Groups = grouped.Length == 0 ? [] : Snapshot(graph, parent, grouped).Resources.Select(item => item with
             { MemberUids = graph.Describe(item.Resource.Uid).Members.Intersect(members).ToArray() }).ToArray() };
     }

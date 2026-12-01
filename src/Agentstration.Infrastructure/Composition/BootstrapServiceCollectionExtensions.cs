@@ -33,6 +33,8 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<IBootstrapResourceHandler, ExtensionEnrollmentPolicyBootstrapHandler>();
         services.AddScoped<IBootstrapResourceHandler, ExtensionConfigurationBootstrapHandler>();
         services.AddScoped<IBootstrapResourceHandler, ResourceAccessPolicyBootstrapHandler>();
+        services.AddScoped<IBootstrapResourceHandler, ResourceActivationBootstrapHandler>();
+        services.AddScoped<BootstrapAdministrationResources>();
         services.AddScoped<IBootstrapResourceHandler, TenantBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, WorkspaceBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, PrincipalDefaultContextBootstrapResourceHandler>();

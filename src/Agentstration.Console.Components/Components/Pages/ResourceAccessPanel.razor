@@ -388,6 +388,8 @@
     }
     private string DecisionLabel(ResourceAccessDecision decision)
     {
+        if (decision.ReasonCode == ResourceAccessDecisionReasons.CollectionInherited)
+            return T(decision.Allowed ? "Evaluation.Allowed" : "Evaluation.Denied");
         if (decision.ReasonCode is "explicit_deny" or "parent_access_denied" or "all_descendants" or "toolset_inherited" or "access_relationship_invalid")
             return $"{T(decision.Allowed ? "Evaluation.Allowed" : "Evaluation.Denied")} · {T($"Rule.{decision.ReasonCode}")}";
         var key = decision.ReasonCode switch

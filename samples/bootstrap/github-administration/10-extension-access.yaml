@@ -1,0 +1,8 @@
+apiVersion: agentstration.io/v1
+kind: ResourceAccessPolicy
+metadata: { name: github-extension-access }
+definition:
+  resource:
+    extensionRef:
+      registration: { id: Agentstration.Extensions.GitHub }
+  allDescendantActions: [discover, use]

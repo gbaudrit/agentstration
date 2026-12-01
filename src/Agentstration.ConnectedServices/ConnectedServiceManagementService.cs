@@ -20,10 +20,12 @@ public sealed class ConnectedServiceManagementService(
     IResourceAccessPolicyService accessPolicies,
     TimeProvider timeProvider,
     IRequestContextScopeFactory? requestContexts = null,
-    IResourceOperationalStateStore? operationalStates = null) : IConnectedServiceResolver, IConnectedServiceExportInspector
+    IResourceOperationalStateStore? operationalStates = null, ResourceOperationalStateResolver? operational = null) : IConnectedServiceResolver, IConnectedServiceExportInspector
 {
     public async Task<bool> IsTypeEnabledAsync(ConnectedServiceTypeResource type, CancellationToken cancellationToken) =>
-        (operationalStates is null ? null : await operationalStates.GetAsync(new(type.Uid,
+        operational is not null ? await operational.IsEnabledAsync(new(type.Uid, type.ScopeRef
+            ?? throw new ConnectedServiceValidationException("The Connected Service type has no ownership scope."), type.Namespace, type.Kind), type.Definition.Enabled, cancellationToken)
+        : (operationalStates is null ? null : await operationalStates.GetAsync(new(type.Uid,
             type.ScopeRef ?? throw new ConnectedServiceValidationException("The Connected Service type has no ownership scope."),
             type.Namespace, type.Kind), cancellationToken))?.Enabled ?? type.Definition.Enabled;
 

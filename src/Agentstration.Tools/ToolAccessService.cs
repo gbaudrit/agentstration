@@ -6,7 +6,7 @@ using Agentstration.Resources;
 namespace Agentstration.Tools;
 
 public sealed class ToolAccessService(IResourceOperationalStateStore states,
-    IResourceAccessPolicyService policies, ICurrentRequestContext current)
+    IResourceAccessPolicyService policies, ICurrentRequestContext current, ResourceOperationalStateResolver? operational = null)
 {
     public ResourceScopeRef ConsumerScope => current.AccessMode switch
     {
@@ -17,10 +17,13 @@ public sealed class ToolAccessService(IResourceOperationalStateStore states,
     };
 
     public async Task<bool> IsEnabledAsync(ToolResource tool, CancellationToken cancellationToken) =>
-        (await states.GetAsync(Identity(tool), cancellationToken))?.Enabled ?? tool.Definition.Enabled;
+        operational is not null ? await operational.IsEnabledAsync(Identity(tool), tool.Definition.Enabled, cancellationToken)
+            : (await states.GetAsync(Identity(tool), cancellationToken))?.Enabled ?? tool.Definition.Enabled;
 
     public async Task<bool> IsEnabledAsync(ToolProviderResource provider, CancellationToken cancellationToken) =>
-        (await states.GetAsync(new(provider.Uid, provider.ScopeRef
+        operational is not null ? await operational.IsEnabledAsync(new(provider.Uid, provider.ScopeRef
+            ?? throw new ToolResourceValidationException("The ToolProvider has no ownership scope."), provider.Namespace, provider.Kind), provider.Definition.Enabled, cancellationToken)
+        : (await states.GetAsync(new(provider.Uid, provider.ScopeRef
             ?? throw new ToolResourceValidationException("The ToolProvider has no ownership scope."),
             provider.Namespace, provider.Kind), cancellationToken))?.Enabled ?? provider.Definition.Enabled;
 

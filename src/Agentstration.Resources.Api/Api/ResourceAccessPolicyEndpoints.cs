@@ -11,6 +11,8 @@ internal static class ResourceAccessPolicyEndpoints
     public static void Map(IEndpointRouteBuilder endpoints)
     {
         var policies = endpoints.MapGroup("/api/resource-access-policies");
+        policies.MapGet("/{resourceUid:guid}/related/defaults", GetDefaultsAsync).Produces<StoredResourceCollectionRule>().WithSummary("Inspect administrative defaults for an exact verified collection").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        policies.MapPut("/{resourceUid:guid}/related/defaults", PutDefaultsAsync).Produces<StoredResourceCollectionRule>().WithSummary("Explicitly replace reviewed collection defaults while preserving individual overrides").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         policies.MapGet("/{resourceUid:guid}/related", RelatedAsync).Produces<ResourceRelatedAccessSnapshot>().WithSummary("Inspect verified resources related to an exact parent").RequireAuthorization(AgentstrationPolicies.CanReadResources);
         policies.MapGet("/{resourceUid:guid}/related/evaluate", EvaluateRelatedAsync).Produces<ResourceRelatedAccessEvaluation>().WithSummary("Evaluate related resources in an exact consumer scope").RequireAuthorization(AgentstrationPolicies.CanReadResources);
         policies.MapPost("/{resourceUid:guid}/related/preview", PreviewRelatedAsync).Produces<ResourceRelatedAccessPreview>().WithSummary("Preview reviewed collection policies without persisting changes").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
@@ -38,6 +40,22 @@ internal static class ResourceAccessPolicyEndpoints
             .WithSummary("Evaluate an exact resource access decision")
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
     }
+
+    private static Task<IResult> GetDefaultsAsync(Guid resourceUid, ResourceCollectionAdministrationService service,
+        HttpResponse response, CancellationToken token) => ExecuteAsync(async () =>
+    {
+        var value = await service.GetDefaultsAsync(resourceUid, token);
+        if (value is null) return Results.NotFound();
+        response.Headers.ETag = value.ETag;
+        return Results.Ok(value);
+    });
+    private static Task<IResult> PutDefaultsAsync(Guid resourceUid, ResourceCollectionRuleRequest body,
+        ResourceCollectionAdministrationService service, HttpRequest request, HttpResponse response, CancellationToken token) => ExecuteAsync(async () =>
+    {
+        var value = await service.PutDefaultsAsync(resourceUid, body, request.Headers.IfMatch.FirstOrDefault(), token);
+        response.Headers.ETag = value.ETag;
+        return Results.Ok(value);
+    });
 
     private static Task<IResult> PreviewRelatedAsync(Guid resourceUid, ResourceRelatedAccessPreviewRequest body, ResourceRelatedAccessService service, CancellationToken token) =>
         ExecuteAsync(async () => Results.Ok(await service.PreviewAsync(resourceUid, body, token)));

@@ -58,3 +58,11 @@ Provider disablement blocks its Tools at runtime without changing individual Too
 
 
 ToolSets now share one native collection in Features and in each expanded consumer scope. Each row aligns the exact ToolSet identity, member activation summary, effective access badge and rule selector with the other resource families. The disclosure opens only that ToolSet's verified member Tools beneath the row; folding it never grants access or changes activation. Rows start collapsed, member searches reveal their containing sets, and exact-UID expansion survives refresh/filtering within the same parent. Table and card details use the existing CollectionView expansion contract.
+
+## Bootstrap and collection defaults
+
+Local administrative profiles can initialize the resource's own access, related-feature access and activation independently. `all` uses current verified member UIDs by default; `includeFuture: true` follows future verified membership. Defaults live separately from definitions and individual overrides, survive restart, and do not replace explicit resource policies/states. Parent eligibility remains required for discovery/use. A snapshot grant on an existing ToolSet retains normal access inheritance for its future verified Tools.
+
+Inspect saved defaults with `GET /api/resource-access-policies/{uid}/related/defaults`. An explicit `PUT` accepts `{ rule, membershipToken }` plus `If-Match`; it verifies current exact parent identity, membership, supported activation and policy ancestry before atomically replacing the default record. Null `access`/`enabled` clears those aspects without deleting individual policies or operational states. Null member lists mean future selection; non-null lists contain exact reviewed member UIDs. Bootstrap reapplication remains initialization-only.
+
+Startup and manual application administer these settings before dependent consumer validation. See [declarative Bootstrap](declarative-bootstrap.md#independent-feature-administration) and [ADR-0311](../decisions/0311-bootstrap-administration-initializes-verified-feature-defaults.md).
