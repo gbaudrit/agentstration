@@ -32,4 +32,30 @@
   <data name="ExposureFailed" xml:space="preserve"><value>The function could not be exposed. Check the name, version, dependencies and permissions.</value></data>
   <data name="Format.XmlXsd" xml:space="preserve"><value>XML Schema (XSD 1.0)</value></data>
   <data name="Format.XmlJsonTransformation" xml:space="preserve"><value>XML to JSON transformation</value></data>
+  <data name="Format.CsdlJson" xml:space="preserve"><value>CSDL JSON</value></data>
+  <data name="StructuredModel.Title" xml:space="preserve"><value>Structured data model</value></data>
+  <data name="StructuredModel.TargetMode" xml:space="preserve"><value>Target model</value></data>
+  <data name="StructuredModel.Generate" xml:space="preserve"><value>Generate a new model</value></data>
+  <data name="StructuredModel.Existing" xml:space="preserve"><value>Use a published model</value></data>
+  <data name="StructuredModel.EntityType" xml:space="preserve"><value>Entity type</value></data>
+  <data name="StructuredModel.EntitySet" xml:space="preserve"><value>Entity set</value></data>
+  <data name="StructuredModel.SourcePath" xml:space="preserve"><value>Materialization node</value></data>
+  <data name="StructuredModel.BusinessKey" xml:space="preserve"><value>Business key property</value></data>
+  <data name="StructuredModel.Selection" xml:space="preserve"><value>Fields to keep</value></data>
+  <data name="StructuredModel.Preview" xml:space="preserve"><value>Preview model and mapping</value></data>
+  <data name="StructuredModel.Model" xml:space="preserve"><value>CSDL model</value></data>
+  <data name="StructuredModel.Mapping" xml:space="preserve"><value>Property mapping</value></data>
+  <data name="StructuredModel.CreateDraft" xml:space="preserve"><value>Create Schema draft</value></data>
+  <data name="StructuredModel.PreviewFailed" xml:space="preserve"><value>The preview failed. Verify the source, target and access rights.</value></data>
+  <data name="StructuredModel.SaveFailed" xml:space="preserve"><value>The draft could not be saved. Preview the design again and check the Schema name.</value></data>
+  <data name="StructuredModel.Diagnostic.Error" xml:space="preserve"><value>Error</value></data>
+  <data name="StructuredModel.Diagnostic.Warning" xml:space="preserve"><value>Warning</value></data>
+  <data name="StructuredModel.Select" xml:space="preserve"><value>Select</value></data>
+  <data name="StructuredModel.Root" xml:space="preserve"><value>Root object</value></data>
+  <data name="StructuredModel.Collection" xml:space="preserve"><value>Collection</value></data>
+  <data name="StructuredModel.Object" xml:space="preserve"><value>Object</value></data>
+  <data name="StructuredModel.SelectFieldsHelp" xml:space="preserve"><value>Select the fields to retain. Open an object or collection to select its fields.</value></data>
+  <data name="StructuredModel.NoFields" xml:space="preserve"><value>This schema has no selectable objects or collections.</value></data>
+  <data name="StructuredModel.TargetProperty" xml:space="preserve"><value>Target property name</value></data>
+  <data name="StructuredModel.SharedSchema" xml:space="preserve"><value>Published shared Schema</value></data>
 </root>

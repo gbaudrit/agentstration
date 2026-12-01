@@ -1,0 +1,14 @@
+.structured-field-tree {
+    display: grid;
+    gap: .35rem;
+    padding-inline-start: 1.15rem;
+    list-style: none;
+}
+
+.structured-field-tree code {
+    overflow-wrap: anywhere;
+}
+
+.structured-field-alias {
+    margin-inline-start: 1.5rem;
+}

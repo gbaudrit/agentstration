@@ -106,6 +106,24 @@ public sealed class ConverterTests
         Assert.IsTrue(cyclic.Diagnostics.Any(d => d.Code == "cyclic_reference"), DiagnosticText(cyclic));
     }
 
+    [TestMethod]
+    public void MapsToExistingEntitySetWithoutCreatingOrChangingItsDefinition()
+    {
+        var schema = Parse("""{"type":"object","required":["label"],"properties":{"label":{"type":"string"}}}""");
+        var target = JsonSchemaConverter.Convert(schema, new("", [new("label", TargetName: "title")]), Options);
+        Assert.IsTrue(target.Succeeded);
+        var entitySet = target.Model!.EntityContainer.FindEntitySet("Records");
+        var mapped = JsonSchemaConverter.MapToExisting(schema, new("", [new("label", TargetName: "title")]), Options, entitySet);
+        Assert.IsNotNull(mapped.Mapping);
+        Assert.AreEqual("title", mapped.Mapping.Properties.Single().TargetName);
+        var changed = JsonSchemaConverter.MapToExisting(Parse("""
+            {"type":"object","required":["label"],"properties":{"label":{"type":"array","items":{"type":"string"}}}}
+            """), new("", [new("label", TargetName: "title")]), Options, entitySet);
+        Assert.IsNull(changed.Mapping);
+        Assert.IsTrue(changed.Diagnostics.Any(diagnostic => diagnostic.Code == "incompatible_cardinality"));
+        Assert.AreEqual(EdmPrimitiveTypeKind.String, entitySet.EntityType.FindProperty("title").Type.PrimitiveKind());
+    }
+
     private static JsonElement Parse(string input)
     {
         using var document = JsonDocument.Parse(input);

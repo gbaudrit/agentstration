@@ -132,7 +132,7 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(IBootstrapResourceHandler)] = 32,
             [typeof(NativeFunctionCatalogEntry)] = 7,
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = 7,
-            [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = 3,
+            [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = 4,
             [typeof(IPackResourceHandler)] = 11,
             [typeof(IAepEnrollmentResourceProvisioner)] = 5,
             [typeof(IToolExecutionEventSink)] = 2,
