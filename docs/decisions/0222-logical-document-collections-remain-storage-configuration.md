@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed
+Superseded
+
+Superseded by [ADR-0287](0287-dataspaces-replace-storage-owned-document-collections.md).
 
 ## Context
 

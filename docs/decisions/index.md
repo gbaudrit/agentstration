@@ -374,3 +374,9 @@ Use **Proposed** when implementation or repository evidence does not establish a
 284. [ADR-0284 — Native functions own analysis and builtin registration](0284-native-functions-own-analysis-and-registration.md)
 
 285. [ADR-0285 — Flow input shape is independent of object contracts](0285-flow-input-shape-is-independent-of-object-contracts.md)
+
+286. [ADR-0286 — CSDL conversion declares entity shape and key supply](0286-csdl-conversion-declares-entity-shape-and-key-supply.md)
+
+287. [ADR-0287 — DataSpaces replace Storage-owned document collections](0287-dataspaces-replace-storage-owned-document-collections.md)
+
+288. [ADR-0288 — Compatible model reads pin historical defaults](0288-compatible-model-reads-pin-historical-defaults.md)
