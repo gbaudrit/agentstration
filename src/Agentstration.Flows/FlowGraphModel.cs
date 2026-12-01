@@ -373,8 +373,8 @@ public static class FlowStepDefinitionExtensions
 public static class FlowGraphDefinitionExtensions
 {
     public static JsonElement? ResolveInputSchema(this FlowGraphDefinition definition) =>
-        definition.Steps.OfType<InputFlowStepDefinition>().FirstOrDefault()?.Schema
-        ?? definition.InputSchema;
+        FlowInputValues.EffectiveSchema(definition.Steps.OfType<InputFlowStepDefinition>().FirstOrDefault()?.Schema
+        ?? definition.InputSchema);
 
     public static JsonElement? ResolveSingleSuccessOutputSchema(
         this FlowGraphDefinition definition,

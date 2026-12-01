@@ -172,7 +172,7 @@ public sealed class FlowCompositionService(FlowService flows, FlowContentOptions
                         input = JsonSerializer.SerializeToElement(mapping.GetString()![..^1] + ".content}");
                     }
                     else if (source != FlowCompositionFunctionInputSource.PreviousResult) throw Error("flow_composition_function_input_incompatible");
-                    if (!FlowCompositionSchema.IsAssignable(contentSchema, inputSchema)) throw Incompatible(template, point, "flowInput", contentSchema, inputSchema);
+                    if (!FlowInputValues.SerializesObject(contentSchema, inputSchema) && !FlowCompositionSchema.IsAssignable(contentSchema, inputSchema)) throw Incompatible(template, point, "flowInput", contentSchema, inputSchema);
                     call = call with { FunctionInputSource = source };
                 }
                 else if (call.PassInputDirectly)

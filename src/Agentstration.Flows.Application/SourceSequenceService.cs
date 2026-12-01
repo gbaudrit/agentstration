@@ -69,6 +69,7 @@ public sealed class SourceSequenceService(FlowService flows, TransformationFunct
                     if (child.Graph is not { } graph || FlowContentSequence.Calls(graph) is not { } contentCalls)
                         return new(fingerprint, values, "preview_flow_unsupported", index + 1);
                     var value = call.FunctionInputSource == FlowCompositionFunctionInputSource.AcquisitionContent ? values[^1].GetProperty("content") : values[^1];
+                    value = FlowInputValues.AdaptChildInput(value, graph.ResolveInputSchema());
                     if (graph.ResolveInputSchema() is { } inputSchema) FlowCompositionSchema.ValidateValue(inputSchema, value);
                     var replay = await ReplayCoreAsync(new(request.Consumer, request.Namespace, contentCalls,
                         graph.ResolveInputSchema() is { } declaredInput ? Inline(declaredInput, "flow.input") : null), value, sampleId, ct, budget);

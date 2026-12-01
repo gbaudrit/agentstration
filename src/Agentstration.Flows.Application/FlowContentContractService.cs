@@ -45,7 +45,7 @@ public sealed class FlowContentContractService(FlowService flows, ISchemaBinding
             try
             {
                 if (node is InputFlowStepDefinition input)
-                    result = await DeclaredAsync(input.SchemaBinding ?? graph.InputSchemaBinding, input.Schema ?? graph.InputSchema, "$.steps[" + name + "].schema");
+                    result = await DeclaredAsync(input.SchemaBinding ?? graph.InputSchemaBinding, input.Schema ?? graph.ResolveInputSchema(), "$.steps[" + name + "].schema");
                 else
                 {
                     var incoming = new List<SchemaBindingSnapshot?>();

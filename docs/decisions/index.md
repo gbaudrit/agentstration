@@ -372,3 +372,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 283. [ADR-0283 — Content transformations share function editors and contract resolution](0283-content-transformations-share-function-editors-and-contract-resolution.md)
 
 284. [ADR-0284 — Native functions own analysis and builtin registration](0284-native-functions-own-analysis-and-registration.md)
+
+285. [ADR-0285 — Flow input shape is independent of object contracts](0285-flow-input-shape-is-independent-of-object-contracts.md)

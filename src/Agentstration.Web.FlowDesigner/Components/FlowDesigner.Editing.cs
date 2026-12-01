@@ -139,6 +139,17 @@ public partial class FlowDesigner
         await UpdateSelectedAsync(updated);
         await SyncFlowCallOutputsAsync(updated, flowVersions);
     }
+    private Task UpdateFlowRawMappingAsync(string value)
+    {
+        if (SelectedStep is not FlowCallStepDefinition call) return Task.CompletedTask;
+        try
+        {
+            var mapping = JsonSerializer.Deserialize<JsonElement>(value);
+            error = null;
+            return UpdateSelectedAsync(call with { InputMapping = mapping });
+        }
+        catch (JsonException) { error = T("TransformMappingInvalid"); return Task.CompletedTask; }
+    }
     private Task UpdateFlowMappingAsync(string propertyName, ChangeEventArgs e)
     {
         if (SelectedStep is not FlowCallStepDefinition call) return Task.CompletedTask;
@@ -312,6 +323,9 @@ public partial class FlowDesigner
         error = null;
         return UpdateSelectedAsync(transform with { Mapping = value });
     }
+    private Task UpdateInputTypeAsync(string kind) => SelectedStep is InputFlowStepDefinition input
+        ? DispatchAsync(new UpdateFlowInputContractCommand(input with { Schema = kind == "string" ? FlowInputValues.StringSchema : null, SchemaBinding = null }))
+        : Task.CompletedTask;
     private Task UpdateInputSchemaAsync(SchemaBindingEditorValue value) =>
         SelectedStep is InputFlowStepDefinition input
             ? DispatchAsync(new UpdateFlowInputContractCommand(input with { Schema = null, SchemaBinding = value.Binding }))

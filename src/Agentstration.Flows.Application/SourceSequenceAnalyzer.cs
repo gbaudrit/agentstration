@@ -107,7 +107,8 @@ public sealed class SourceSequenceAnalyzer(FlowService flows, ISchemaBindingReso
                         call = call with { FunctionInputSource = FlowCompositionFunctionInputSource.AcquisitionContent };
                         input = Inline(input.Content.GetProperty("properties").GetProperty("content"), "operation.content");
                     }
-                    compatibility = Compatibility(input?.Content, expected);
+                    compatibility = FlowInputValues.SerializesObject(input?.Content, expected)
+                        ? FlowInputValues.IsTypeOnly(expected) ? SequenceCompatibility.Verified : SequenceCompatibility.Undetermined : Compatibility(input?.Content, expected);
                     var produced = resolved.Graph?.ResolveSingleSuccessOutputSchema(out _);
                     output = produced is { } declared ? OutputContract(resolved, declared) : null;
                     diagnostic = resolved.Graph is { } contentGraph && FlowContentSequence.Calls(contentGraph) is not null ? null : "preview_flow_unsupported";

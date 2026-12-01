@@ -55,3 +55,15 @@ Storage collection must accept the four selected fields. Applying this profile
 neither calls the RSS endpoint nor acquires, publishes content, schedules refresh,
 changes existing Data Sources, nor activates a Knowledge Snapshot. Knowledge
 consumes the resulting item Artifacts without repeating the upstream conversion.
+
+## Run from the Designer
+
+Open the Flow's draft in the Designer. The Input step uses **Text** as its input
+type. Choose **Run draft**, paste RSS XML directly into **Input text** (without
+JSON quotes or escaping), then run the saved revision. The wider dialog remains
+bounded on desktop and mobile. The first conversion validates the RSS XSD.
+
+For other Flows, **JSON object** input can have an optional object contract. With
+no business contract the input still has to be an object. When an object is passed
+to a text-consuming child Flow it is serialized to JSON text; choose `.content`
+explicitly when the required text is an envelope's XML content.

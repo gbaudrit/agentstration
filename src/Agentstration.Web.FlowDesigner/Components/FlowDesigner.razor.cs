@@ -104,16 +104,18 @@ public partial class FlowDesigner
         _ => null
     };
     private InputFlowStepDefinition? ParentInputStep => Editor.State.Resource?.Definition.Steps.OfType<InputFlowStepDefinition>().SingleOrDefault();
-    private bool ParentInputHasExplicitContract => ParentInputStep is { Schema: not null } or { SchemaBinding: not null }
-        || Editor.State.Resource?.Definition is { InputSchema: not null } or { InputSchemaBinding: not null };
+    private bool ParentInputHasExplicitContract => FlowInputValues.IsString(EffectiveInputSchema) || ParentInputStep?.SchemaBinding is not null
+        || Editor.State.Resource?.Definition.InputSchemaBinding is not null
+        || ParentInputStep?.Schema is { } stepSchema && !FlowInputValues.IsTypeOnly(stepSchema)
+        || Editor.State.Resource?.Definition.InputSchema is { } rootSchema && !FlowInputValues.IsTypeOnly(rootSchema);
     private JsonElement? EffectiveInputSchema
     {
         get
         {
             if (Editor.State.Resource is not { } resource) return null;
             var input = resource.Definition.Steps.OfType<InputFlowStepDefinition>().FirstOrDefault();
-            return ResolveSchema(input?.SchemaBinding, input?.Schema)
-                ?? ResolveSchema(resource.Definition.InputSchemaBinding, resource.Definition.InputSchema);
+            return FlowInputValues.EffectiveSchema(ResolveSchema(input?.SchemaBinding, input?.Schema)
+                ?? ResolveSchema(resource.Definition.InputSchemaBinding, resource.Definition.InputSchema));
         }
     }
     private JsonElement? EffectiveIncomingSchema
@@ -378,7 +380,15 @@ public partial class FlowDesigner
         }
         finally { if (!token.IsCancellationRequested) publishing = false; }
     }
-    private void OpenRun() { if (!CanRunDraft) return; showRun = true; error = null; runError = null; runInputValid = true; runInput = ParseInput("{}"); }
+    private void OpenRun() { if (!CanRunDraft) return; showRun = true; error = null; runError = null; runInputValid = true; runInput = FlowInputValues.IsString(EffectiveInputSchema) ? JsonSerializer.SerializeToElement(string.Empty) : JsonSerializer.SerializeToElement(new { }); }
+    private Task UpdateRunTextAsync(string? value)
+    {
+        runInput = JsonSerializer.SerializeToElement(value ?? string.Empty);
+        var validation = JsonSchemaInputSchema.ValidateValue(EffectiveInputSchema, runInput);
+        runInputValid = validation.IsValid;
+        runError = validation.IsValid ? null : T("InputTextInvalid");
+        return Task.CompletedTask;
+    }
     private Task UpdateRunInputValidation(JsonSchemaInputValidationState value) { runInputValid = value.IsValid; return Task.CompletedTask; }
     private async Task RunDraftAsync()
     {
@@ -413,7 +423,7 @@ public partial class FlowDesigner
         catch (Exception exception) when (exception is not OperationCanceledException)
         { if (!token.IsCancellationRequested) runError = exception.Message; }
     }
-    private static JsonElement ParseInput(string value) { try { using var document = JsonDocument.Parse(value); return document.RootElement.ValueKind == JsonValueKind.Object ? document.RootElement.Clone() : JsonSerializer.SerializeToElement(new { }); } catch (JsonException) { return JsonSerializer.SerializeToElement(new { }); } }
+
     private static bool TryParseJson(string value, out JsonElement parsed)
     {
         try { using var document = JsonDocument.Parse(value); parsed = document.RootElement.Clone(); return true; }

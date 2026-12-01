@@ -77,6 +77,16 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await handler.ApplyAsync(document, operation, default));
         Assert.AreEqual(published.Value.DefinitionHash, (await flows.GetVersionExactAsync(Owner, flowId, "1.0.0", default))!.Value.DefinitionHash);
         FlowCompositionCall[] calls = [new() { Flow = new(flowId.Value, FlowCallVersionStrategy.Exact, "1.0.0", ResourceNamespace.Default, Owner) }];
+        using (var draftResponse = await client.PostAsJsonAsync($"/api/flows/{flowId.Value}/versions/1.0.0/draft?scopeRef=%2Finstance", new { }))
+            Assert.AreEqual(HttpStatusCode.OK, draftResponse.StatusCode, await draftResponse.Content.ReadAsStringAsync());
+        using (var draftRunResponse = await client.PostAsJsonAsync($"/api/flows/{flowId.Value}/draft/runs?scopeRef=%2Finstance", new { input = raw.GetProperty("content") }))
+        {
+            Assert.AreEqual(HttpStatusCode.Accepted, draftRunResponse.StatusCode, await draftRunResponse.Content.ReadAsStringAsync());
+            var draftRun = (await draftRunResponse.Content.ReadFromJsonAsync<FlowRun>())!;
+            Assert.AreEqual(JsonValueKind.String, draftRun.Input.ValueKind);
+            Assert.HasCount(4, draftRun.DefinitionSnapshot.Graph!.Steps.OfType<ToolFlowStepDefinition>().Where(step => step.FunctionBinding is not null));
+            Assert.IsNotNull(draftRun.DefinitionSnapshot.SchemaBindings!["$.content.outputs[completed]"].ArtifactContent);
+        }
         var sequence = factory.Services.GetRequiredService<ISourceSequenceService>();
         var request = new SourceSequenceRequest(Owner, ResourceNamespace.Default, calls, SourceSequenceService.Inline(transport, "operation.response"), true);
         var replay = await sequence.ReplayAsync(request, raw, "rss-content-sample", default);
