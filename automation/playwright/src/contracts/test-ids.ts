@@ -156,12 +156,6 @@ export const TestIds = {
   consoleAdministration: {
     storages: 'storages-page',
     storageEditor: 'storage-editor',
-    storageCollections: 'storage-collections',
-    storageCollectionAdd: 'storage-collection-add',
-    storageDocumentQuery: 'storage-document-query',
-    storageDocumentQueryPayload: 'storage-document-query-payload',
-    storageDocumentQueryRun: 'storage-document-query-run',
-    storageDocumentAccess: 'storage-document-access',
     storageDocumentResult: 'storage-document-result',
     settings: 'console-admin-settings',
     profileSettings: 'console-admin-profile-settings',

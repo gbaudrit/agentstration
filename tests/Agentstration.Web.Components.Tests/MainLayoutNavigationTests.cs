@@ -25,7 +25,7 @@ public sealed class MainLayoutNavigationTests
             ("Operate", [("Conversations", "/conversations"), ("Tasks", "/tasks")]),
             ("Observe", [("Agent instances", "/agent-instances"), ("Agent runs", "/agent-runs"), ("Flow runs", "/flow-runs"), ("Run events", "/run-events")]),
             ("Workplace", [("Configuration", "/workspaces")]),
-            ("Resources", [("Packs", "/packs"), ("Data Sources", "/data-sources"), ("Knowledge Sources", "/knowledge-sources"), ("Artifacts", "/artifacts"), ("Sources", "/settings/sources"), ("Source registries", "/settings/source-registries")]),
+            ("Resources", [("Packs", "/packs"), ("Data Sources", "/data-sources"), ("Data Spaces", "/data-spaces"), ("Knowledge Sources", "/knowledge-sources"), ("Artifacts", "/artifacts"), ("Sources", "/settings/sources"), ("Source registries", "/settings/source-registries")]),
             ("Integrations", [("MCP & Tools", "/tools"), ("Extensions", "/extensions"), ("Connected Services", "/connected-services"), ("Storages", "/storages"), ("Storage types", "/storage-types"), ("Model providers", "/modelproviders"), ("Source providers", "/sourceproviders")]),
             ("Configuration", [("Runtime profiles", "/runtimeprofiles"), ("Secrets", "/secrets"), ("Resource scopes", "/settings/resource-scopes")]),
             ("System", [("Workers", "/settings/runtime-workers"), ("Organization", "/settings/organization"), ("Bootstrap", "/settings/bootstrap"), ("Cleanup", "/cleanup"), ("Settings", "/settings")]));
@@ -57,6 +57,7 @@ public sealed class MainLayoutNavigationTests
         Assert.AreEqual("Types de stockage", groups[7].QuerySelector("a[href='/storage-types']")?.TextContent.Trim());
         Assert.AreEqual("Profils de source de données", groups[1].QuerySelector("a[href='/data-source-profiles']")?.TextContent.Trim());
         Assert.AreEqual("Sources de données", groups[6].QuerySelector("a[href='/data-sources']")?.TextContent.Trim());
+        Assert.AreEqual("Espaces de données", groups[6].QuerySelector("a[href='/data-spaces']")?.TextContent.Trim());
         Assert.AreEqual("Schémas", groups[1].QuerySelector("a[href='/schemas']")?.TextContent.Trim());
         Assert.AreEqual("Fonctions de transformation", groups[1].QuerySelector("a[href='/transformation-functions']")?.TextContent.Trim());
         Assert.AreEqual("Profil", rendered.Find(".topbar-actions a[href='/settings/profile']").GetAttribute("aria-label"));
@@ -120,6 +121,7 @@ public sealed class MainLayoutNavigationTests
         Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/knowledge-source-profiles']").Count);
         Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/data-source-profiles']").Count);
         Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/data-sources']").Count);
+        Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/data-spaces']").Count);
         Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/schemas']").Count);
         Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/conversations']").Count);
         Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/connected-services']").Count);

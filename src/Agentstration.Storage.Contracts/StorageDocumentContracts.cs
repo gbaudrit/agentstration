@@ -5,11 +5,17 @@ using Agentstration.Schemas.Contracts;
 namespace Agentstration.Storage.Contracts;
 
 public sealed record StorageQueryProfile(string Id, string Version, string Encoding);
+public sealed record StorageStructuredCapability(string ModelFormat, string ModelDialect,
+    StorageQueryProfile Ingestion, StorageQueryProfile Query, IReadOnlyList<string> SupportedConstructs);
+
 public sealed record StorageDocumentCapabilities(bool Get, bool Put, bool Delete, bool Query,
     bool ImmutablePublications, IReadOnlyList<StorageQueryProfile> QueryProfiles)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool DocumentSelection { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<StorageStructuredCapability>? Structured { get; init; }
 }
 public sealed record StorageDocumentPolicy(bool Get = true, bool Put = false, bool Delete = false,
     bool Query = true, bool Publish = false, int MaximumPageSize = 50, int MaximumDocumentBytes = 65536,

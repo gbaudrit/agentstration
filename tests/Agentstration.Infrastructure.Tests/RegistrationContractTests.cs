@@ -39,7 +39,7 @@ public sealed class RegistrationContractTests
         {
             [typeof(ISecretVaultProvider)] = (2, ServiceLifetime.Singleton),
             [typeof(Agentstration.Secrets.ISecretUsageProvider)] = (2, ServiceLifetime.Singleton),
-            [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = (4, ServiceLifetime.Singleton),
+            [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = (2, ServiceLifetime.Singleton),
             [typeof(IBootstrapContributionResourceResolver)] = (4, ServiceLifetime.Singleton),
             [typeof(IBootstrapResourceHandler)] = (31, ServiceLifetime.Scoped),

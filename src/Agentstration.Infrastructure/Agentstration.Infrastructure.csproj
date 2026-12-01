@@ -7,6 +7,7 @@
     <ProjectReference Include="../../asc/src/Agentstration.Asc.Abstractions/Agentstration.Asc.Abstractions.csproj" />
     <ProjectReference Include="../../asc/src/Agentstration.Asc.Client/Agentstration.Asc.Client.csproj" />
     <ProjectReference Include="../Agentstration.Storage/Agentstration.Storage.csproj" />
+    <ProjectReference Include="../Agentstration.DataSpaces/Agentstration.DataSpaces.csproj" />
     <ProjectReference Include="../Agentstration.ConnectedServices/Agentstration.ConnectedServices.csproj" />
     <ProjectReference Include="../Agentstration.ConnectedServices.Contracts/Agentstration.ConnectedServices.Contracts.csproj" />
     <ProjectReference Include="../Agentstration.DataSources/Agentstration.DataSources.csproj" />

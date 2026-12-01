@@ -1,4 +1,5 @@
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.DataSpaces;
 using Agentstration.Extensions.Aep;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Storage;
@@ -24,10 +25,12 @@ internal static class StorageResourcesServiceCollectionExtensions
         services.AddSingleton<IStorageDefinitionValidator, LocalStorageDefinitionValidator>();
         services.AddSingleton<IStorageDefinitionValidator, AscDocumentSchemaDefinitionValidator>();
         services.AddSingleton<StorageAscRemoteAdapter>();
+        services.AddSingleton<DataSpaceService>();
+        services.AddSingleton<IDataSpaceModelFormat, CsdlDataSpaceModelFormat>();
+        services.AddSingleton<StructuredDataSpaceStorage>();
+        services.AddSingleton<IDataSpaceProviderValidation>(provider => provider.GetRequiredService<StructuredDataSpaceStorage>());
         services.AddSingleton<IStorageDocumentGateway, StorageDocumentGateway>();
-        services.AddSingleton<StorageDocumentService>();
-        services.AddSingleton<IStorageDocumentToolExposure, StorageDocumentToolExposure>();
-        services.AddSingleton<IStorageUsageProvider, StorageDocumentToolUsageProvider>();
+        services.AddSingleton<IStorageUsageProvider, DataSpaceStorageUsageProvider>();
         services.AddSingleton<IStorageContentGateway, StorageContentGateway>();
         services.AddSingleton<LocalStoragePublicationGateway>();
         services.AddSingleton<IStoragePublicationGateway, StoragePublicationGateway>();

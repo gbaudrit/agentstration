@@ -103,6 +103,7 @@ public static class ConsoleHostServiceCollectionExtensions
         AddClient<StoragesApiClient, IStorageTypesClient>(services, configured.ManagementApi);
         AddClient<SchemasApiClient, ISchemasClient>(services, configured.ManagementApi, resilient: false);
         AddClient<StructuredModelsApiClient, IStructuredModelsClient>(services, configured.ManagementApi, resilient: false);
+        AddClient<DataSpacesApiClient, IDataSpacesClient>(services, configured.ManagementApi, resilient: false);
         AddClient<ResourceScopeInventoryApiClient, IResourceScopeInventoryClient>(services, configured.ManagementApi);
         AddClient<ResourceAccessPolicyApiClient, IResourceAccessPolicyClient>(services, configured.ManagementApi);
         AddClient<ManagementApiClient, IAgentRunnerManagementClient>(services, configured.ManagementApi);

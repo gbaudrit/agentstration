@@ -1,0 +1,73 @@
+using Agentstration.Api.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.Resources;
+using Agentstration.Schemas;
+using Agentstration.Schemas.Contracts;
+using Agentstration.Storage;
+using Agentstration.Web.Security;
+
+namespace Agentstration.DataSpaces.Api;
+
+public static class DataSpacesApi
+{
+    public static IEndpointRouteBuilder MapDataSpacesApi(this IEndpointRouteBuilder endpoints)
+    {
+        var group = endpoints.MapGroup("/api/data-spaces").WithTags("DataSpaces");
+        group.MapGet("/", (int? skip, int? take, HttpRequest http, DataSpaceService spaces, CancellationToken ct) =>
+            ExecuteAsync(async () =>
+            {
+                var count = take ?? 50;
+                if (count is < 1 or > 100)
+                    throw new DataSpaceException("data_space_page_invalid", "The page size must be between 1 and 100.");
+                var offset = skip ?? 0;
+                var values = await spaces.ListAsync(offset, count + 1, ct);
+                var next = values.Count > count ? $"{http.Path}?skip={checked(offset + count)}&take={count}" : null;
+                return Results.Ok(new PagedResponse<DataSpaceResource>(values.Take(count).Select(stored => stored.Value).ToArray(), next));
+            })).RequireAuthorization(AgentstrationPolicies.CanReadResources);
+
+        group.MapGet("/{name}", (string scopeRef, string? resourceNamespace, string name, HttpResponse http,
+            DataSpaceService spaces, CancellationToken ct) => ExecuteAsync(async () => Result(
+                await spaces.GetAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name, ct), http)))
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+
+        group.MapPost("/", (CreateDataSpaceRequest body, HttpResponse http, DataSpaceService spaces, CancellationToken ct) =>
+            ExecuteAsync(async () => Result(await spaces.CreateAsync(body, ct), http, StatusCodes.Status201Created)))
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+
+        group.MapPost("/{name}/adopt", (string scopeRef, string? resourceNamespace, string name, AdoptDataSpaceModelRequest body,
+            HttpContext http, DataSpaceService spaces, CancellationToken ct) => ExecuteAsync(async () => Result(
+                await spaces.AdoptAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name,
+                    body, http.Request.Headers.IfMatch.FirstOrDefault(), ct), http.Response)))
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapDelete("/{name}", (string scopeRef, string? resourceNamespace, string name,
+            HttpRequest http, DataSpaceService spaces, CancellationToken ct) => ExecuteAsync(async () =>
+            {
+                await spaces.DeleteAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name,
+                    http.Headers.IfMatch.FirstOrDefault(), ct);
+                return Results.NoContent();
+            })).RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
+        return endpoints;
+    }
+
+    private static IResult Result(StoredResource<DataSpaceResource> stored, HttpResponse response, int status = StatusCodes.Status200OK)
+    {
+        response.Headers.ETag = stored.ETag;
+        return Results.Json(stored.Value, statusCode: status);
+    }
+
+    private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
+    {
+        try { return await action(); }
+        catch (DataSpaceException error) { return Problem(error.Code, error.Message, error.Status); }
+        catch (StorageException error) { return Problem(error.Code, error.Message, error.StatusCode); }
+        catch (SchemaBindingResolutionException error) { return Problem(error.Code, error.Message, error.Code == "schema_reference_forbidden" ? 403 : 422); }
+        catch (SchemaValidationException error) { return Problem(error.Code, error.Message, 422); }
+        catch (ResourceConcurrencyException error) { return Problem("data_space_revision_conflict", error.Message, 409); }
+        catch (ResourceScopeAccessDeniedException error) { return Problem("data_space_access_denied", error.Message, 403); }
+        catch (Exception error) when (error is ResourceScopePolicyException or ArgumentException or FormatException)
+        { return Problem("data_space_invalid", error.Message, 422); }
+    }
+
+    private static IResult Problem(string code, string message, int status) =>
+        Results.Problem(statusCode: status, detail: message, extensions: new Dictionary<string, object?> { ["code"] = code });
+}

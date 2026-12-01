@@ -28,26 +28,6 @@ definition:
     put: true
     queryProfiles:
     - odata/4.01
-  collections:
-  - name: alertes
-    policy:
-      maximumDocumentBytes: 65536
-      maximumPageSize: 50
-      delete: false
-      maximumResultBytes: 196608
-      get: true
-      publish: true
-      query: true
-      put: true
-      queryProfiles:
-      - odata/4.01
-    schemaBinding:
-      reference:
-        scopeRef: /instance
-        name: nantes-alertes-response
-        namespace: default
-        version: 1.0.0
-    displayName: Réponses Alertes Nantes Métropole
   type:
     extensionContribution:
       extensionId: agentstration.extensions.postgresql

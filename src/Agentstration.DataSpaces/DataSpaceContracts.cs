@@ -1,0 +1,50 @@
+using Agentstration.Resources;
+using Agentstration.Schemas.Contracts;
+using Agentstration.Storage.Contracts;
+
+namespace Agentstration.DataSpaces;
+
+public static class DataSpaceResourceKinds
+{
+    public const string DataSpace = "DataSpace";
+}
+
+public sealed record DataSpaceDefinition(string DisplayName, StorageRevisionReference Storage, string? Description = null, bool Enabled = true);
+
+public sealed record DataSpaceEntitySet(Guid Uid, string Name);
+
+public sealed record DataSpaceModelRevision(Guid Uid, string Version, SchemaBindingSnapshot Model,
+    IReadOnlyList<DataSpaceEntitySet> EntitySets, DateTimeOffset AdoptedAt);
+
+public sealed record DataSpaceResource : Resource
+{
+    public DataSpaceDefinition Definition { get; init; } = null!;
+    public IReadOnlyList<DataSpaceModelRevision> ModelRevisions { get; init; } = [];
+}
+
+public sealed record DataSpaceReference(ScopedResourceAddress Address, Guid Uid, Guid ModelRevisionUid);
+
+public sealed record DataSpaceModelTarget(DataSpaceResource Space, DataSpaceModelRevision Revision, DataSpaceEntitySet EntitySet);
+
+public sealed record CreateDataSpaceRequest(string Name, DataSpaceDefinition Definition,
+    ResourceScopeRef? ScopeRef = null, ResourceNamespace? Namespace = null);
+
+public sealed record AdoptDataSpaceModelRequest(string Version, string Format, SchemaBinding Model,
+    string? ExpectedSchemaHash = null);
+
+public interface IDataSpaceModelFormat
+{
+    string Format { get; }
+    IReadOnlyList<string> EntitySets(SchemaBindingSnapshot model, CancellationToken cancellationToken);
+}
+
+public interface IDataSpaceProviderValidation
+{
+    Task CheckAsync(DataSpaceModelTarget target, StorageResolutionContext consumer, CancellationToken cancellationToken);
+}
+
+public sealed class DataSpaceException(string code, string message, int status = 422) : Exception(message)
+{
+    public string Code { get; } = code;
+    public int Status { get; } = status;
+}

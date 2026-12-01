@@ -1,0 +1,96 @@
+using System.Text.Json;
+using Agentstration.Asc.Abstractions;
+using Agentstration.Asc.Client;
+using Agentstration.DataSpaces;
+using Agentstration.Identity.Contracts;
+using Agentstration.Schemas;
+using Agentstration.Schemas.Contracts;
+using Agentstration.Storage.Contracts;
+
+namespace Agentstration.Infrastructure.Storage;
+
+internal sealed class CsdlDataSpaceModelFormat : IDataSpaceModelFormat
+{
+    public string Format => SchemaFormatIds.CsdlJson;
+    public IReadOnlyList<string> EntitySets(SchemaBindingSnapshot model, CancellationToken cancellationToken)
+    {
+        var parsed = BuiltinCsdlJsonFormatHandler.Parse(model.Content, model.Dialect, cancellationToken, out var edm);
+        if (!parsed.IsValid || edm?.EntityContainer is not { } container)
+            throw new DataSpaceException("data_space_model_invalid", "The model requires a valid entity container.");
+        return container.Elements.OfType<Microsoft.OData.Edm.IEdmEntitySet>().Select(set => set.Name)
+            .Order(StringComparer.Ordinal).ToArray();
+    }
+}
+
+internal sealed class StructuredDataSpaceStorage(
+    IStorageResolver storages, StorageAscRemoteAdapter remote, ICurrentRequestContext current) : IDataSpaceProviderValidation
+{
+    public async Task CheckAsync(DataSpaceModelTarget target, StorageResolutionContext consumer, CancellationToken cancellationToken)
+    {
+        var validation = await ExecuteAsync(target, consumer, null, null, false,
+            (client, token) => client.CheckModelAsync(Guid.NewGuid().ToString("N"), token), cancellationToken);
+        if (!validation.Accepted)
+            throw new DataSpaceException("data_space_provider_model_incompatible", "The Storage provider refused this model or entity set.");
+    }
+
+    internal async Task<T> ExecuteAsync<T>(
+        DataSpaceModelTarget target, StorageResolutionContext consumer, AscModelBinding? data,
+        AscDocumentPublication? publication, bool publish, Func<AscDocumentClient, CancellationToken, Task<T>> execute,
+        CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            var storage = await storages.ResolveAsync(target.Space.Definition.Storage, consumer, timeout.Token);
+            var model = target.Revision.Model;
+            var matching = storage.Documents?.Structured?.Where(capability => capability.ModelFormat == model.Format
+                && capability.ModelDialect == model.Dialect).ToArray();
+            if (matching is not { Length: > 0 })
+                throw new DataSpaceException("data_space_provider_model_unsupported", "The Storage provider does not advertise this model dialect.");
+            var modelDefinition = new AscModelDefinition(model.Format, model.Dialect!, target.Revision.Version,
+                AscStructuredEvidence.Digest(model.Content), model.Content);
+            var selectionIdentity = new AscDataSpaceTarget(target.Space.Uid.ToString("N"), target.EntitySet.Uid.ToString("N"),
+                target.Revision.Uid.ToString("N"), modelDefinition.Digest);
+            var accepted = data is null
+                ? new AscModelBinding(selectionIdentity, target.EntitySet.Name, modelDefinition, null, null, null)
+                : data with { Model = modelDefinition, Target = selectionIdentity, EntitySetName = target.EntitySet.Name };
+            var policy = new AscDocumentPolicy(selectionIdentity.EntitySetId, Get: publication is not null,
+                Query: true, Publish: publish, QueryProfiles: matching.Select(c => c.Query.Id).Distinct(StringComparer.Ordinal).ToArray());
+            if (storage.Envelope.ValueKind == JsonValueKind.Object
+                && storage.Envelope.TryGetProperty("documents", out var envelope) && envelope.ValueKind == JsonValueKind.Object)
+            {
+                var bounded = JsonSerializer.Deserialize<StorageDocumentPolicy>(envelope, AscContract.JsonOptions)
+                    ?? throw new DataSpaceException("data_space_storage_policy_invalid", "The structured Storage limit is invalid.");
+                policy = AscDocumentValidation.Intersect(policy, StorageDocumentGateway.Map(
+                    bounded with { QueryProfiles = bounded.QueryProfiles ?? policy.QueryProfiles }, selectionIdentity.EntitySetId));
+            }
+            var selection = new AscDocumentSelection(selectionIdentity.EntitySetId, publication?.Id)
+            { Target = selectionIdentity, PublicationDigest = publication?.Digest };
+            var caller = current.ActorPrincipalId?.ToString("N") ?? (current.AccessMode == ControlPlaneAccessMode.System
+                ? "system" : throw new DataSpaceException("data_space_access_denied", "Authentication is required.", 403));
+            var effective = new AscDocumentContext(
+                new(storage.Reference.StorageUid.ToString("N"), storage.Type.TypeUid.ToString("N"), storage.Reference.BindingDigest),
+                selection, caller, AscStructuredEvidence.Digest(JsonSerializer.SerializeToElement(new { consumer, policy }, AscContract.JsonOptions)), policy)
+            { ModelBinding = accepted };
+            var legacyTarget = new StorageDocumentTarget(storage.Reference, consumer, target.EntitySet.Uid, new(), publication?.Id);
+            return await remote.ExecuteDocumentsAsync(storage, legacyTarget, effective, execute, timeout.Token);
+        }
+        catch (AscException ex)
+        {
+            var status = ex.Code switch
+            {
+                "forbidden" => 403,
+                "backend_timeout" => 504,
+                "backend_unavailable" or "backend_connection_refused" or "provider_unavailable" => 503,
+                _ when ex.Code.Contains("conflict", StringComparison.Ordinal) => 409,
+                _ => 422
+            };
+            throw new DataSpaceException("data_space_provider_" + ex.Code, "The provider refused or could not complete the structured operation.", status);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new DataSpaceException("data_space_provider_timeout", "The provider did not respond within the governed deadline.", 504);
+        }
+    }
+}

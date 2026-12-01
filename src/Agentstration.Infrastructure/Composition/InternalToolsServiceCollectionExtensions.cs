@@ -80,10 +80,6 @@ internal static class InternalToolsServiceCollectionExtensions
         AddInternalTool<KnowledgeRetrievalSearchMcpTool>(services);
         AddInternalTool<KnowledgeRetrievalQueryMcpTool>(services);
         AddInternalTool<KnowledgeRetrievalReadMcpTool>(services);
-        AddInternalTool<StorageDocumentGetMcpTool>(services);
-        AddInternalTool<StorageDocumentPutMcpTool>(services);
-        AddInternalTool<StorageDocumentDeleteMcpTool>(services);
-        AddInternalTool<StorageDocumentQueryMcpTool>(services);
         services.AddSingleton<IInternalMcpToolDefinitionProvider, DataSourceDocumentQueryDefinitionProvider>();
         services.AddSingleton<IInternalMcpToolHandler, DataSourceDocumentQueryMcpTool>();
         services.AddSingleton<IInternalMcpToolDefinitionProvider, DataSourceQueryToolDefinitionProvider>();

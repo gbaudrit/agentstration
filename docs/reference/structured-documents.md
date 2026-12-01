@@ -1,9 +1,29 @@
 # Governed structured documents
 
-The active [#1150](https://github.com/gbaudrit/agentstration/issues/1150) vertical
-adds JSON documents and queries to ASC without changing the existing content
-profile. PostgreSQL JSONB is an optional autonomous provider. Memory integration
-[#1156](https://github.com/gbaudrit/agentstration/issues/1156) remains on hold.
+## Structured acquisition on the integration branch
+
+For a structured Data Source, choose a DataSpace with an adopted model, preview
+the correspondence from the logical source schema and confirm the mapping. RSS
+can use the pinned XML adaptation at this step. Saving the Data Source retains
+the DataSpace, model revision, entity set and mapping. Acquisitions publish
+through ASC. Query and Tools use the retained publication. Content acquisition
+accepts a content-capable Storage or an explicitly enabled direct acquisition.
+
+The cutover in [#1457](https://github.com/gbaudrit/agentstration/issues/1457)
+has the following consumer inventory.
+
+| Consumer | Status |
+|---|---|
+| Data Source configuration, execution, retained reads and Query selection | Structured acquisitions use DataSpace receipts. The Data Source contract rejects collection fields. |
+| Storage Console, direct document endpoints and collection Tool relays | Removed. Governed DataSpace writes and direct ingestion Tools are tracked in [#1468](https://github.com/gbaudrit/agentstration/issues/1468) and [#1469](https://github.com/gbaudrit/agentstration/issues/1469). |
+| PostgreSQL preview and Nantes fixtures | The Storage definitions contain infrastructure bindings. The Nantes sample Data Sources retain original content until configured with a DataSpace. |
+| Structured Knowledge output and Snapshot queries | Still rely on the previous immutable collection path. Their DataSpace publication and selector cutover belongs to [#1461](https://github.com/gbaudrit/agentstration/issues/1461). Removing the remaining Storage declarations and provider binding follows that cutover. |
+
+## Previous collection design
+
+The sections below describe the previous collection contract and the remaining
+Knowledge implementation. The original delivery had a separate ASC content
+profile and an autonomous PostgreSQL JSONB provider.
 
 ## Contract and responsibilities
 

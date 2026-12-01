@@ -54,7 +54,10 @@ public sealed partial class StorageAscRemoteAdapter
                 AscValidation.Digest(JsonSerializer.SerializeToUtf8Bytes(new { effective.Subject, effective.AuthorizationRevision }, AscContract.JsonOptions)),
                 clock.GetUtcNow().AddSeconds(30))
             {
-                DocumentCollections = JsonSerializer.SerializeToElement(declarations, AscContract.JsonOptions),
+                DocumentCollections = effective.ModelBinding is null
+                    ? JsonSerializer.SerializeToElement(declarations, AscContract.JsonOptions) : null,
+                ModelBinding = effective.ModelBinding is { } model
+                    ? JsonSerializer.SerializeToElement(model, AscContract.JsonOptions) : null,
                 DocumentSelection = JsonSerializer.SerializeToElement(effective.Selection, AscContract.JsonOptions)
             };
             using var http = transport.CreateConfigurationClient(extension);
@@ -71,7 +74,9 @@ public sealed partial class StorageAscRemoteAdapter
             var client = await AscDocumentClient.ConnectAsync(connection, mapping.ToolPrefix, effective.Store, effective.Selection, ct);
             AscValidation.Require(client.Description.ProviderId == mapping.ProviderId && client.Description.ProviderVersion == mapping.ProviderVersion
                 && StorageDigests.Schema(client.Description.ConfigurationSchema) == version.SchemaDigest
-                && client.Description.SchemaDigest == AscDocumentValidation.Digest(declarations.Single().Schema)
+                && (effective.ModelBinding is { } adopted
+                    ? client.Description.Structured?.Target == adopted.Target
+                    : client.Description.SchemaDigest == AscDocumentValidation.Digest(declarations.Single().Schema))
                 && AscDocumentValidation.IsNarrower(client.Description.Policy, effective.Policy), "invalid_result", "The document provider changed identity/schema or widened policy.");
             return await execute(client, ct);
         }

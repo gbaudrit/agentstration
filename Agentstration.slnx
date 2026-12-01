@@ -111,6 +111,8 @@
   </Folder>
   <Folder Name="/src/DataSources/">
     <Project Path="src/Agentstration.DataSources.Api/Agentstration.DataSources.Api.csproj" />
+    <Project Path="src/Agentstration.DataSpaces/Agentstration.DataSpaces.csproj" />
+    <Project Path="src/Agentstration.DataSpaces.Api/Agentstration.DataSpaces.Api.csproj" />
     <Project Path="src/Agentstration.DataSources.Contracts/Agentstration.DataSources.Contracts.csproj" />
     <Project Path="src/Agentstration.DataSources/Agentstration.DataSources.csproj" />
   </Folder>

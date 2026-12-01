@@ -126,7 +126,7 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = 4,
             [typeof(Agentstration.Secrets.ISecretUsageProvider)] = 2,
             [typeof(ISecretVaultProvider)] = 2,
-            [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = 4,
+            [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = 5,
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = 2,
             [typeof(IBootstrapContributionResourceResolver)] = 4,
             [typeof(IBootstrapResourceHandler)] = 32,

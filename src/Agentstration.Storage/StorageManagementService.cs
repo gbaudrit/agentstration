@@ -386,8 +386,10 @@ public sealed class StorageManagementService(
 
     private async Task EnsureUnusedAsync(StorageResource resource, CancellationToken token)
     {
-        if ((await UsagesAsync(Address(resource.ScopeRef!.Value, resource.Namespace, resource.Name), token)).Count != 0)
-            throw new StorageException("storage_in_use", "The Storage has dependencies and cannot be deactivated or rebound.", 409);
+        var address = Address(resource.ScopeRef!.Value, resource.Namespace, resource.Name);
+        foreach (var provider in usageProviders)
+            if (await provider.IsInUseAsync(address, token))
+                throw new StorageException("storage_in_use", "The Storage has dependencies and cannot be deactivated or rebound.", 409);
     }
 
     private async Task<StoredResource<StorageResource>> ObservedAsync(StoredResource<StorageResource> stored, CancellationToken token) =>

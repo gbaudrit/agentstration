@@ -259,4 +259,51 @@
   <data name="Availability.Unknown" xml:space="preserve"><value>Non observée</value></data>
   <data name="Type.Browse" xml:space="preserve"><value>Types de stockage</value></data>
   <data name="ValueType.Array" xml:space="preserve"><value>Liste JSON</value></data>
+  <data name="DataSpaces" xml:space="preserve"><value>Espaces de données</value></data>
+  <data name="DataSpace" xml:space="preserve"><value>Espace de données</value></data>
+  <data name="DataSpace.Empty" xml:space="preserve"><value>Aucun espace de données</value></data>
+  <data name="DataSpace.Create" xml:space="preserve"><value>Créer un espace de données</value></data>
+  <data name="DataSpace.ModelVersion" xml:space="preserve"><value>Version du modèle</value></data>
+  <data name="DataSpace.Schema" xml:space="preserve"><value>Schéma CSDL</value></data>
+  <data name="DataSpace.Select" xml:space="preserve"><value>Sélectionner…</value></data>
+  <data name="DataSpace.Adopt" xml:space="preserve"><value>Adopter le modèle</value></data>
+  <data name="DataSpace.Name" xml:space="preserve"><value>Nom technique</value></data>
+  <data name="DataSpace.DisplayName" xml:space="preserve"><value>Nom affiché</value></data>
+  <data name="DataSpace.Namespace" xml:space="preserve"><value>Espace de noms</value></data>
+  <data name="DataSpace.Error" xml:space="preserve"><value>L’opération a échoué. Vérifiez le périmètre, le Storage et le modèle sélectionnés, puis réessayez.</value></data>
+  <data name="DataSpace.Model" xml:space="preserve"><value>Modèle</value></data>
+  <data name="DataSpace.CurrentModel" xml:space="preserve"><value>Modèle actuel</value></data>
+  <data name="DataSpace.AdoptedModels" xml:space="preserve"><value>Modèles adoptés</value></data>
+  <data name="DataSpace.CurrentVersion" xml:space="preserve"><value>{0} · Version actuelle</value></data>
+  <data name="DataSpace.NoAdoptedModel" xml:space="preserve"><value>Aucun modèle n’a été adopté pour cet espace de données.</value></data>
+  <data name="DataSpace.OpenModel" xml:space="preserve"><value>Ouvrir la section Modèle</value></data>
+  <data name="DataSpace.ViewSchema" xml:space="preserve"><value>Consulter le schéma</value></data>
+  <data name="DataSpace.InlineSchema" xml:space="preserve"><value>Schéma intégré</value></data>
+  <data name="DataSpace.EntitySets" xml:space="preserve"><value>Ensembles d’entités</value></data>
+  <data name="DataSpace.ModelFormat" xml:space="preserve"><value>Format et dialecte</value></data>
+  <data name="DataSpace.Property" xml:space="preserve"><value>Propriété</value></data>
+  <data name="DataSpace.PropertyType" xml:space="preserve"><value>Type</value></data>
+  <data name="DataSpace.PropertyConstraints" xml:space="preserve"><value>Contraintes</value></data>
+  <data name="DataSpace.PropertyKey" xml:space="preserve"><value>Clé</value></data>
+  <data name="DataSpace.PropertyNullable" xml:space="preserve"><value>Nullable</value></data>
+  <data name="DataSpace.PropertyNonNullable" xml:space="preserve"><value>Non nullable</value></data>
+  <data name="DataSpace.PropertyDefault" xml:space="preserve"><value>Valeur par défaut</value></data>
+  <data name="DataSpace.RawSchema" xml:space="preserve"><value>Définition CSDL JSON</value></data>
+  <data name="DataSpace.SchemaStructureUnavailable" xml:space="preserve"><value>La structure n’a pas pu être affichée. La définition enregistrée est disponible ci-dessous.</value></data>
+  <data name="DataSpace.AdoptNew" xml:space="preserve"><value>Adopter un nouveau modèle</value></data>
+  <data name="DataSpace.StartAdoption" xml:space="preserve"><value>Choisir un schéma</value></data>
+  <data name="DataSpace.AdoptionHelp" xml:space="preserve"><value>Sélectionnez une version publiée d’un schéma CSDL, vérifiez sa définition et donnez une version au modèle dans cet espace de données.</value></data>
+  <data name="DataSpace.PublishedSchemaVersion" xml:space="preserve"><value>Version publiée du schéma</value></data>
+  <data name="DataSpace.CandidateSchema" xml:space="preserve"><value>Aperçu du schéma à adopter</value></data>
+  <data name="DataSpace.LoadingSchemas" xml:space="preserve"><value>Chargement des schémas CSDL…</value></data>
+  <data name="DataSpace.LoadingVersions" xml:space="preserve"><value>Chargement des versions…</value></data>
+  <data name="DataSpace.NoSchemas" xml:space="preserve"><value>Aucun schéma CSDL n’est disponible. Publiez un schéma CSDL dans le catalogue Schémas pour l’adopter ici.</value></data>
+  <data name="DataSpace.NoPublishedVersions" xml:space="preserve"><value>Ce schéma ne possède aucune version publiée.</value></data>
+  <data name="DataSpace.CatalogUnavailable" xml:space="preserve"><value>Le catalogue des schémas CSDL n’a pas pu être chargé.</value></data>
+  <data name="DataSpace.VersionsUnavailable" xml:space="preserve"><value>Les versions publiées n’ont pas pu être chargées. Sélectionnez de nouveau le schéma.</value></data>
+  <data name="DataSpace.RetrySchemas" xml:space="preserve"><value>Recharger les schémas</value></data>
+  <data name="DataSpace.ModelVersionExists" xml:space="preserve"><value>Choisissez une version de modèle encore inutilisée.</value></data>
+  <data name="DataSpace.Adopted" xml:space="preserve"><value>Version {0} du modèle adoptée.</value></data>
+  <data name="DataSpace.AdoptionConflict" xml:space="preserve"><value>Cet espace de données a changé. Actualisez-le avant d’adopter un modèle.</value></data>
+  <data name="DataSpace.AdoptionFailed" xml:space="preserve"><value>Le schéma a été refusé. Vérifiez sa version publiée et sa compatibilité avec le modèle actuel.</value></data>
 </root>
