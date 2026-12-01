@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Agentstration.Functions;
+using Agentstration.Functions.Builtins;
 using Agentstration.Infrastructure;
 using Agentstration.Schemas;
 using Microsoft.Extensions.Configuration;
@@ -29,7 +30,7 @@ public sealed class XmlContentConfigurationTests
         var result = await new XmlToJsonFunction().ExecuteAsync(JsonSerializer.SerializeToElement(new { value = xml, rules = Rules }), default);
         Assert.AreEqual(text, result.GetProperty("text").GetString());
         Assert.IsGreaterThan(65536, JsonSerializer.SerializeToUtf8Bytes(result).Length);
-        Assert.IsFalse(Agentstration.Functions.Contracts.FunctionInvocationSchemas.XmlContent.GetProperty("properties").GetProperty("value").TryGetProperty("maxLength", out _));
+        Assert.IsFalse(Agentstration.Functions.Contracts.FunctionInvocationSchemas.TextContent.GetProperty("properties").GetProperty("value").TryGetProperty("maxLength", out _));
     }
 
     [TestMethod]

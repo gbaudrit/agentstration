@@ -89,6 +89,7 @@
     private long contractVersion;
     private bool loadingOperationContract;
     private string contentAcquisitionKey = "";
+    private Guid? expandedArtifactAcquisition;
     private enum DatasetTab { Overview, Definition, Acquisitions, Content, Queries, Tools, Access, Yaml }
     private IEnumerable<DataSourceAcquisitionResource> OrderedHistory => history.OrderByDescending(item => item.CreatedAt);
     private static IReadOnlyDictionary<string, object> AcquisitionAttributes(DataSourceAcquisitionResource item) => new Dictionary<string, object> { ["data-state"] = item.State.ToString() };
@@ -207,6 +208,7 @@
         var key = $"{Name}|{Namespace}|{ScopeRef}|{new Uri(Navigation.Uri).Query}";
         if (key == loadedKey) return Task.CompletedTask;
         loadedKey = key;
+        expandedArtifactAcquisition = null;
         return LoadInitialAsync();
     }
     private void ApplySnapshot(ResourceSnapshot<DataSourceResource> snapshot)
@@ -632,7 +634,7 @@
                 @if (history.Count == 0) { <p class="muted">@T("NoAcquisitions")</p> }
                 else
                 {
-                    <CollectionView TItem="DataSourceAcquisitionResource" Items="VisibleHistory" Compact RowTestId="data-source-acquisition-row" ItemAttributes="AcquisitionAttributes" IdentityLabel="@T("Created")" InformationLabels="@(new[] { T("DatasetContent"), T("FlowRun") })">
+                    <CollectionView TItem="DataSourceAcquisitionResource" Items="VisibleHistory" Compact RowTestId="data-source-acquisition-row" ItemAttributes="AcquisitionAttributes" IsExpanded="@(item => expandedArtifactAcquisition == item.Uid && item.ContentRetiredAt is null && item.Manifest is { Artifacts.Count: > 0 })" IdentityLabel="@T("Created")" InformationLabels="@(new[] { T("DatasetContent"), T("FlowRun") })">
                         <Identity Context="item"><CollectionIdentity DisplayName="@item.CreatedAt.ToLocalTime().ToString("g")" Name="@item.Name" IconName="download">
                             <IconBadges><StatusBadge Text="@T($"AcquisitionState.{item.State}")" Status="@AcquisitionTone(item.State)" IconOnly /></IconBadges>
                         </CollectionIdentity></Identity>
@@ -642,14 +644,23 @@
                                 @if (item.ContentRetiredAt is not null) { <span data-testid="dataset-content-retired">@T("ContentRetired")</span> }
                                 else if (item.ContentRetirementPending || item.ContentRetiringAt is not null) { <span>@T("ContentRetirementPending")</span> }
                                 @if (item.Content is not null && item.ContentRetiredAt is null) { <small>@Localizer["DatasetBytes", item.Content.Length]</small> }
-                                @foreach (var artifact in item.Manifest?.Artifacts ?? []) { <a class="text-button" data-testid="dataset-artifact-link" href="@($"/artifacts/durable/{Uri.EscapeDataString(artifact.ArtifactId)}")"><code>@artifact.ArtifactId</code></a> }
+                                @if (item.Manifest?.Artifacts is { Count: > 0 } artifacts)
+                                {
+                                    <span data-testid="dataset-artifact-count">@Localizer["Acquisition.ArtifactCount", artifacts.Count]</span>
+                                    @if (artifacts.Count == 1)
+                                    { <a class="text-button" data-testid="dataset-artifact-link" href="@($"/artifacts/durable/{Uri.EscapeDataString(artifacts[0].ArtifactId)}")">@T("Acquisition.OpenArtifact")</a> }
+                                }
                                 @if (item.ErrorCode is not null) { <span role="status">@FailureMessage(item.ErrorCode) <code>@item.ErrorCode</code>
                                     @if (item.ContractFailure is { } failure) { <code>@failure.Boundary · @failure.Path · @failure.Rule</code> }
                                 </span> }
                             </CollectionValue>
                             <CollectionValue Label="@T("FlowRun")"><a class="text-button" href="@FlowUrl(item)"><code>@item.FlowRunId</code></a></CollectionValue>
                         </Information>
-                        <Actions Context="item">@if (item.Content is not null && item.ContentRetiredAt is null) { <button class="button-secondary" type="button" disabled="@(busy || !interactive)" data-testid="dataset-read-content" @onclick="() => ReadAsync(item)">@T("DatasetReadContent")</button> }</Actions>
+                        <Details Context="item">@if (item.Manifest is { Artifacts.Count: > 0 } manifest && ResourceOwnershipContext.TryGetCurrent(Services) is { } contextScope)
+                        { <DataSourceAcquisitionArtifacts @key="item.Uid" Artifacts="manifest.Artifacts" ContextScope="contextScope" /> }</Details>
+                        <Actions Context="item">@if (item.Manifest is { Artifacts.Count: > 1 } && item.ContentRetiredAt is null)
+                        { <button type="button" class="button-secondary" data-testid="dataset-view-artifacts" disabled="@(ResourceOwnershipContext.TryGetCurrent(Services) is null)" aria-expanded="@((expandedArtifactAcquisition == item.Uid).ToString().ToLowerInvariant())" @onclick="() => expandedArtifactAcquisition = expandedArtifactAcquisition == item.Uid ? null : item.Uid">@T(expandedArtifactAcquisition == item.Uid ? "HideAcquiredArtifacts" : "ViewAcquiredArtifacts")</button> }
+                        @if (item.Content is not null && item.ContentRetiredAt is null) { <button class="button-secondary" type="button" disabled="@(busy || !interactive)" data-testid="dataset-read-content" @onclick="() => ReadAsync(item)">@T("DatasetReadContent")</button> }</Actions>
                     </CollectionView>
                 }
             </section>

@@ -1,0 +1,34 @@
+@inherits FunctionContentEditorBase
+@inject IStringLocalizer<Agentstration.Web.Components.Pages.FunctionStrings> Strings
+
+<div class="function-content-editor" data-testid="function-content-editor" data-function="@Function.ImplementationId">
+@if (!Strings["ContentEditor.Description." + Function.ImplementationId].ResourceNotFound)
+{ <p class="muted" data-testid="function-description">@Strings["ContentEditor.Description." + Function.ImplementationId]</p> }
+@switch (Function.ImplementationId)
+{
+    case "xml.to_json":
+        <XmlToJsonEditor Function="Function" Value="Value" Contract="Contract" ReadOnly="ReadOnly" ValueChanged="ValueChanged" SchemaVersions="SchemaVersions" />
+        break;
+    case "json.explode":
+        <JsonExplodeEditor Function="Function" Value="Value" Contract="Contract" ReadOnly="ReadOnly" ValueChanged="ValueChanged" SchemaVersions="SchemaVersions" />
+        break;
+    case "json.project":
+        <JsonProjectEditor Function="Function" Value="Value" Contract="Contract" ReadOnly="ReadOnly" ValueChanged="ValueChanged" SchemaVersions="SchemaVersions" />
+        break;
+    case "artifact.explode":
+        <ArtifactExplodeEditor Function="Function" Value="Value" Contract="Contract" ReadOnly="ReadOnly" ValueChanged="ValueChanged" SchemaVersions="SchemaVersions" />
+        break;
+    case "json.select":
+        <JsonSelectEditor Function="Function" Value="Value" Contract="Contract" ReadOnly="ReadOnly" ValueChanged="ValueChanged" SchemaVersions="SchemaVersions" />
+        break;
+    case "collection.filter":
+        <CollectionFilterEditor Function="Function" Value="Value" Contract="Contract" ReadOnly="ReadOnly" ValueChanged="ValueChanged" SchemaVersions="SchemaVersions" />
+        break;
+    case "collection.distinct":
+        <CollectionDistinctEditor Function="Function" Value="Value" Contract="Contract" ReadOnly="ReadOnly" ValueChanged="ValueChanged" SchemaVersions="SchemaVersions" />
+        break;
+    default:
+        <FunctionContentFields Function="Function" Value="Value" ReadOnly="ReadOnly" ValueChanged="ValueChanged" SchemaVersions="SchemaVersions" />
+        break;
+}
+</div>

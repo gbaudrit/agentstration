@@ -1,5 +1,4 @@
 .operation-content-contract { min-width:0; width:100%; }
-.operation-content-contract > summary { font-weight:600; cursor:pointer; }
 .operation-content-contract > p { max-width:75ch; color:var(--muted); line-height:1.5; }
 .operation-contract-fields { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1rem; margin:1rem 0; }
 .operation-contract-fields ::deep .form-field { min-width:0; }

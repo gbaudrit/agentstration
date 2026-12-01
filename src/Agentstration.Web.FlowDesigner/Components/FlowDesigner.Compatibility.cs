@@ -30,7 +30,7 @@ public partial class FlowDesigner
             _ => null
         };
         if (MappedSchema(mapping, output) is not { } mapped || !FlowSchemaCompatibility.IsSupported(mapped) || !FlowSchemaCompatibility.IsSupported(input)) return null;
-        return FlowSchemaCompatibility.IsAssignable(mapped, input) ? null : T("ConnectionContractMismatch", source.DisplayName ?? source.Name, target.DisplayName ?? target.Name);
+        return (target is FlowCallStepDefinition && FlowInputValues.SerializesObject(mapped, input)) || FlowSchemaCompatibility.IsAssignable(mapped, input) ? null : T("ConnectionContractMismatch", source.DisplayName ?? source.Name, target.DisplayName ?? target.Name);
     }
 
     // Only infer mappings whose shape is statically known. Runtime expressions remain unresolved.

@@ -167,9 +167,10 @@ export class SourceCompositionPage {
       await expect(this.creation).toContainText(SourcePolicyTextByLocale[locale].createdTransformation);
       const draft = (await api.api('GET', `/api/flows/${name}/draft?scopeRef=%2Finstance`)).value.value;
       expect(draft.scopeRef).toBe('/instance');
-      expect(draft.definition.inputSchema.properties.value.properties.artifacts.type).toBe('array');
-      expect(draft.definition.outputSchema).toEqual(draft.definition.inputSchema.properties.value);
-      expect(draft.definition.inputSchema.required).toEqual(['value', 'parameters']);
+      expect(draft.definition.inputSchema.properties.artifacts.type).toBe('array');
+      expect(draft.definition.outputSchema).toEqual(draft.definition.inputSchema);
+      expect(draft.definition.contentTransformation).toBe(true);
+      expect(draft.definition.inputSchema.properties).not.toHaveProperty('parameters');
       expect(draft.definition.steps.some((step: any) => step.type === 'transform')).toBe(true);
       await expect(displayName).toHaveValue(pendingName);
       expect((await api.api('GET', `/api/knowledgesources/${source}?scopeRef=%2Finstance`)).value.generation).toBe(before.generation);

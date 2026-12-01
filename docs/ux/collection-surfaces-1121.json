@@ -19241,6 +19241,21 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/JsonProjectionPropertyPicker.razor",
       "classification": "non-collection-control",
       "reason": "Declared-schema property checkboxes configure one function parameter. They are bounded native form controls, with no resource identity, lifecycle or independent collection query. Populated guided authoring remains tracked by gated scenario #1374."
+    },
+    {
+      "source": "src/Agentstration.Web.FlowDesigner/Components/Functions/CollectionContentEditor.razor",
+      "classification": "non-collection-control",
+      "reason": "Schema-declared collection choices configure one function parameter; native select options are form controls, not independently navigable resource collections."
+    },
+    {
+      "source": "src/Agentstration.Web.FlowDesigner/Components/Functions/FunctionContentFields.razor",
+      "classification": "non-collection-control",
+      "reason": "Schema-generated function parameter fields and exact Schema choices retain native form-control semantics."
+    },
+    {
+      "source": "src/Agentstration.Web.FlowDesigner/Components/Functions/JsonProjectPropertyPicker.razor",
+      "classification": "non-collection-control",
+      "reason": "Recursive schema-property checkboxes configure one bounded projection parameter; they are form controls rather than a resource collection."
     }
   ],
   "reconciliation": {

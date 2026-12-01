@@ -1,6 +1,7 @@
 using System.Text.Json;
+using Agentstration.Functions.Abstractions;
 
-namespace Agentstration.Functions.Abstractions;
+namespace Agentstration.Functions.Builtins;
 
 /// <summary>Bounded property selection shared by native execution and declared-contract projection.</summary>
 public static class JsonPropertyProjection

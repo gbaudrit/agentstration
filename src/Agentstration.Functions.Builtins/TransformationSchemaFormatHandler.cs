@@ -4,7 +4,7 @@ using Agentstration.Functions.Abstractions;
 using Agentstration.Functions.Contracts;
 using Agentstration.Schemas;
 
-namespace Agentstration.Functions;
+namespace Agentstration.Functions.Builtins;
 
 public sealed class TransformationSchemaFormatHandler : ISchemaFormatHandler
 {

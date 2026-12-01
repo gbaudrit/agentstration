@@ -72,7 +72,7 @@ Knowledge binding transformations run after a retained acquisition is stored, an
 
 ## Schema arguments are resolved before execution
 
-Schema-aware native parameters declare `"x-agentstration-schema-binding": true` in their input-schema property. This is implementation contract metadata, available in the catalogue and reused by the editors and compiler. It does not add a function kind or couple the native SDK to the Schema library.
+Schema-aware native parameters declare `"x-agentstration-schema-binding": true` in their input-schema property. This is implementation contract metadata, available in the catalogue and reused by the editors and compiler. It does not add a function kind. Native authoring reuses the existing Schema binding and snapshot contracts through Functions.Contracts.
 
 In a Source sequence, configure `parameters.itemSchema`, for example:
 
@@ -102,3 +102,67 @@ It pins the declaration, engine and XML/JSON contracts separately. Bootstrap may
 declare just the Schemas or additionally request `TransformationFunctionExposure`.
 See [Transformation Schemas](transformation-schemas.md) for authoring, limits and
 the synthetic RSS example. Product execution contains no feed-specific rules.
+
+
+## Shared content editing in Sources and the Flow Designer
+
+A Data Source function sequence is the linear shortcut for the same governed
+function calls that can be authored inside a reusable transformation Flow.
+Source cards and the Designer Configuration tab use one dedicated editor per
+native function. The generic XML editor is selected by `xml.to_json`; RSS is a
+published XML input/JSON output mapping, not a separate conversion engine or UI.
+
+New transformation drafts receive their content directly. For an HTTP text
+response the Data Source selects the acquired `content` string before calling a
+text-input transformation Flow. It does not pass a generated `value/parameters`
+object to that Flow. Static function settings stay on each Transform node. The
+compiler builds native invocation arguments internally. Explicit content graph
+metadata prevents literal business fields named `value` and `parameters` from
+being interpreted as a protocol. Existing general Flow invocation contracts and
+immutable versions are not rewritten.
+
+The Configuration tab proposes collections and properties from the declared
+upstream contract. The selected collection is required, and an empty JSON Pointer
+is an explicit root choice. Input and Output show the content contracts and exact
+source version or derivation. Record/Artifact carriers remain internal execution
+contracts. Changes recompute downstream declarations; ambiguity stays unknown,
+and samples never become authoritative schemas. Publication re-resolves exact
+references and rejects missing configuration, incompatible contracts and stale
+schema evidence. The XML engine retains the exact XSD and JSON validation of its
+published transformation declaration.
+
+`POST /api/flows/content-contracts` accepts a `FlowContentAnalysisRequest` with the
+current logical `consumer`, owner `namespace` and authored `graph`. It returns
+normalized function declarations and content contracts without saving or executing
+anything. A different consumer context is forbidden. Content Transform nodes use
+`mode: Content` and static `functionParameters`; the editor and the Source shortcut
+share application contract resolution.
+
+An exact published Flow can reuse sample preview only when it is a bounded linear
+chain of supported native content functions and identity data connections. Its
+preview uses the same function permission checks, declared bindings, deadline and
+cumulative intermediate-value budget. Arbitrary Tools, Agents, nested Flows,
+branches and side effects remain unavailable to this preview path. Preview neither
+reacquires input nor publishes results. Production uses normal Flow execution and
+the existing protected Data Source publication pipeline. See [ADR-0283](../decisions/0283-content-transformations-share-function-editors-and-contract-resolution.md).
+
+## Compiled implementations and dependency injection
+
+`Agentstration.Functions.Builtins` owns each native implementation, its pure contract
+analysis and its declaration/preview capabilities. Infrastructure calls
+`AddBuiltinTransformationFunctions()`; repeated registration does not duplicate
+handlers, schema formats or catalog entries. The core registry dispatches by exact
+implementation identity and version without builtin-specific conditions. Existing
+singleton lifetimes and descriptor digests are retained.
+
+`INativeTransformationFunction` and its analysis DTOs live in Functions.Contracts.
+Analysis receives declared input, configuration and accepted schema snapshots;
+it does not execute content or inspect a sample. The host resolves and accepts
+binding proposals before a second analysis and rejects configuration that changes
+after acceptance. Function-specific property projection and collection derivation
+remain with their implementations. Authorization and publication remain governed
+by the existing services. Native preview is opt-in and does not permit arbitrary
+Flow execution or publication. See ADR-0284.
+
+No persisted migration or automatic reseed is required. Native C# consumers of the
+previous interface location must reference Functions.Contracts and recompile.

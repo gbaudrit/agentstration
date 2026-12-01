@@ -113,6 +113,8 @@ public sealed class ConnectedServiceDiscoveryPanelTests
         using var context = await SetupAsync(http, true);
         var rendered = context.Render<OperationContentContractEditor>(p => p.Add(c => c.Operation, handler.Operation).Add(c => c.CanManage, true).Add(c => c.InitiallyExpanded, true));
         rendered.WaitForAssertion(() => Assert.HasCount(2, rendered.Find("[data-testid=operation-content-schema]").QuerySelectorAll("option")));
+        Assert.AreNotEqual("DETAILS", rendered.Find("[data-testid=operation-content-contract]").TagName);
+        Assert.IsEmpty(rendered.FindAll("[data-testid=operation-content-contract] > summary"));
         rendered.Find("[data-testid=operation-content-schema]").Change($"{handler.Schema.Uid}:1.0.0");
         rendered.Find("[data-testid=operation-content-media-type]").Change("application/rss+xml");
         await rendered.Find("[data-testid=operation-content-adopt]").ClickAsync(new());

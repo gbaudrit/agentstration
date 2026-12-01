@@ -665,3 +665,17 @@ A successful startup restores ordinary admission and redirects to the validated
 local destination. A terminal failure retains correction/restart guidance. This
 increment does not add a durable startup journal or change readiness's worker
 barrier. See [ADR-0244](../../decisions/0244-authenticated-startup-progress-and-admission.md).
+
+
+### Native function analysis boundary
+
+The existing Functions.Builtins module owns compiled function algorithms, dynamic
+content-contract analysis, XML declaration semantics and standard catalog metadata.
+Its idempotent DI extension registers implementations against Functions.Contracts;
+the generic Functions registry and Flow composition do not reference concrete
+builtin identities or implementations. Artifact-aware functions retain their
+existing governed reader and consume the Artifact public use-case boundary.
+The host accepts exact SchemaBinding proposals and validates content independently
+of pure analysis. Preview eligibility is explicit and defaults to unsupported for
+new implementations. No runtime, publication or deployment boundary changes;
+see ADR-0284.

@@ -10,6 +10,18 @@ namespace Agentstration.Application.Tests;
 public sealed partial class FlowTests
 {
     [TestMethod]
+    [DataRow("\"${transition.output.content}\"")]
+    [DataRow("{\"title\":\"Nantes\"}")]
+    public async Task CalledTextFlowAcceptsASelectedTextPropertyOrSerializableObject(string mapping)
+    {
+        var resolver = new FlowCallResolverStub(new(new("text-child"), "1.0.0", FlowInputValues.StringSchema, FlowInputValues.StringSchema));
+        var graph = Graph(new FlowCallStepDefinition { Name = "text", Flow = new("text-child"), InputMapping = JsonSerializer.Deserialize<JsonElement>(mapping) });
+        var result = await new FlowGraphValidator(resolver).ValidateAsync(graph,
+            new FlowValidationContext(true, TestScope.WorkspaceId, new("parent")), default);
+        Assert.IsTrue(result.IsValid, string.Join(Environment.NewLine, result.Issues.Select(issue => issue.Message)));
+    }
+
+    [TestMethod]
     public void NamedOutputsRoundTripThroughJsonAndYamlAndExposeEffectiveSchemas()
     {
         var successSchema = JsonSerializer.SerializeToElement(new { type = "object", properties = new { answer = new { type = "string" } } });

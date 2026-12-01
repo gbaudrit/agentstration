@@ -218,22 +218,17 @@ public static class FlowDraftTemplates
                 { ContractFailure = error.Failure };
             }
         }
-        var input = JsonSerializer.SerializeToElement(new
-        {
-            type = "object",
-            properties = new { value = template.InputSchema, parameters = new { type = "object" } },
-            required = new[] { "value", "parameters" },
-            additionalProperties = false
-        });
+        var input = template.InputSchema.Clone();
         return new()
         {
+            ContentTransformation = true,
             EntryStep = "input",
             InputSchema = input,
             OutputSchema = template.OutputSchema.Clone(),
             Steps =
             [
                 new InputFlowStepDefinition { Name = "input", Schema = input },
-                new TransformFlowStepDefinition { Name = "transform", Mapping = JsonSerializer.SerializeToElement("${input.value}"), Schema = template.OutputSchema.Clone() },
+                new TransformFlowStepDefinition { Name = "transform", Mapping = JsonSerializer.SerializeToElement("${input}"), Schema = template.OutputSchema.Clone() },
                 new OutputFlowStepDefinition { Name = "completed", Outcome = FlowOutputOutcome.Success, Schema = template.OutputSchema.Clone(), OutputMapping = JsonSerializer.SerializeToElement("${transition.output}") },
                 new OutputFlowStepDefinition { Name = "error", Outcome = FlowOutputOutcome.Error }
             ],

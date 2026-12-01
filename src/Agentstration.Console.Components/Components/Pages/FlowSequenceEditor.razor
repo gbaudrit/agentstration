@@ -88,51 +88,14 @@
                     @if (function is null) { <option value="@FunctionKey(call.Function)">@call.Function.Name · @T("SequenceUnavailable")</option> }
                     @foreach (var choice in functionOptions) { <option value="@FunctionKey(choice.Function.Reference)" selected="@(FunctionKey(choice.Function.Reference) == FunctionKey(call.Function))">@choice.DisplayName</option> }
                 </ClearableSelect></FormField>
-                @if (function is not null)
-                { <details class="source-function-help"><summary>@T("Preview.FunctionHelp")</summary><FunctionDescription Description="@function.Description" ImplementationId="@function.Function.ImplementationId" BuiltIn="function.IsBuiltIn" /></details> }
                 @if (function is not null && FlowCompositionInputs.ExpectsText(function.Function.InputSchema))
                 { <p class="muted" data-testid="function-sequence-text-input-help">@T(Value.Take(position).All(c => c.Disabled) && call.FunctionInputSource != FlowCompositionFunctionInputSource.PreviousResult
                         && AcquisitionOutputSchema is { } response && FlowCompositionInputs.IsTextResponse(response)
                             ? "SequenceAcquisitionContentHelp" : "SequenceTextInputHelp")</p> }
-                @if (function?.Function.ImplementationId is ("json.explode" or "artifact.explode") && contracts is not null)
-                { <div class="source-collection-picker">
-                    @if (contracts.Collections.Count > 0)
-                    {
-                        <FormField Label="@T("Preview.Collection")" Required="@ParameterRequired(function, "path")" Help="@T("Preview.DerivedHelp")">
-                        @if (contracts.Collections.Count > 8) { <ClearableText Type="search" Value="@collectionSearches.GetValueOrDefault(position)" ValueChanged="value => collectionSearches[position] = value" Disabled="ReadOnly" aria-label="@T("Preview.SearchCollections")" placeholder="@T("Preview.SearchCollections")" /> }
-                        <ClearableSelect TValue="string" Value="@(call.Parameters.TryGetProperty("path", out _) ? "path:" + CollectionPath(call) : "")" ValueChanged="path => SetCollectionAsync(position, path, contracts)" disabled="@(ReadOnly || call.Disabled)" required="@ParameterRequired(function, "path")" data-testid="source-collection-path">
-                            <option value="">@T("Preview.SelectCollection")</option>
-                            @if (call.Parameters.TryGetProperty("path", out _) && contracts.Collections.All(c => c.DataPath != CollectionPath(call)))
-                            { <option value="@("path:" + CollectionPath(call))">@CollectionPath(call) · @T("SequenceUnavailable")</option> }
-                            @foreach (var collection in contracts.Collections.Where(c => c.DataPath.Contains(collectionSearches.GetValueOrDefault(position) ?? "", StringComparison.OrdinalIgnoreCase)))
-                            { <option value="@("path:" + collection.DataPath)">@(collection.DataPath.Length == 0 ? "$" : collection.DataPath) · @T("Preview.ObjectArray")</option> }
-                        </ClearableSelect></FormField>
-                        @if (!HasCollectionPath(call)) { <p class="muted" role="status">@T("Preview.CollectionRequired")</p> }
-                    }
-                    else { <p role="status">@T("Preview.ManualRequired") <code>@contracts.Diagnostic</code></p> }
-                </div> }
-                @if (function?.Function.ImplementationId == "json.project" && !ProjectMapping(call))
-                {
-                    @if (contracts?.ProjectionProperties.Count > 0)
-                    { <JsonProjectionPropertyPicker Options="contracts.ProjectionProperties" Paths="@ProjectionPaths(call)" PathsChanged="paths => SetProjectionPathsAsync(position, paths, contracts)" Collection="contracts.ProjectionCollection" ReadOnly="@(ReadOnly || call.Disabled)" /> }
-                    else { <p role="status">@T("Projection.Undetermined")</p> }
-                }
-                @if (function?.Function.ImplementationId is "json.explode" or "artifact.explode" or "json.project")
-                { <button type="button" class="text-button" @onclick="() => ToggleAdvanced(position)">@T("Preview.Advanced")</button> }
-                @if ((function?.Function.ImplementationId is not ("json.explode" or "artifact.explode" or "json.project")) || advanced.Contains(position) || ProjectMapping(call) || function?.Function.ImplementationId is ("json.explode" or "artifact.explode") && contracts?.Collections.Count is not > 0)
-                {
-                <JsonSchemaInputEditor Schema="@(function is null ? null : FunctionParameters(function.Function.InputSchema))" Value="OrdinaryParameters(call, function)" ValueChanged="value => SetFunctionParametersAsync(position, value, function)" Disabled="@(ReadOnly || call.Disabled)" />
                 @if (function is not null)
-                {
-                    @foreach (var parameter in FunctionInvocationSchemas.SchemaParameters(function.Function.InputSchema))
-                    {
-                        <ReusableSchemaBindingEditor @key="parameter" Title="@FunctionLocalizer["SchemaParameter", parameter]"
-                            TestId="@($"function-schema-{position}-{parameter}")" Binding="@ParameterBinding(call, parameter)"
-                            HelpText="@FunctionLocalizer["OptionalSchemaParameterHelp"]" ReadOnly="@(ReadOnly || call.Disabled)"
-                            ValueChanged="value => SetSchemaParameterAsync(position, parameter, value)" />
-                    }
-                }
-                }
+                { <Agentstration.Web.FlowDesigner.Components.Functions.FunctionContentEditor Function="function.Function" Value="call" Contract="contracts"
+                    ReadOnly="@(ReadOnly || call.Disabled)" ValueChanged="value => SetContentFunctionAsync(position, value)" /> }
+
             }
             else
             {
@@ -148,22 +111,10 @@
                 </ClearableSelect></FormField>
                 @if (selected is not null) { <a class="text-button" href="@VersionUrl(FlowReference(call))" target="_blank" rel="noopener noreferrer" data-testid="flow-sequence-open">@T("SequenceOpenVersion") ↗</a> }
             </div>
-            <div><span>@T("Parameters")</span><JsonSchemaInputEditor Schema="selected?.Parameters" Value="call.Parameters" ValueChanged="value => SetParametersAsync(position, value)" Disabled="@(ReadOnly || call.Disabled)" /></div>
+            @if (selected?.ContentInput != true)
+            { <div><span>@T("Parameters")</span><JsonSchemaInputEditor Schema="selected?.Parameters" Value="call.Parameters" ValueChanged="value => SetParametersAsync(position, value)" Disabled="@(ReadOnly || call.Disabled)" /></div> }
             }
-                        <section class="source-card-contracts" data-testid="source-card-contracts">
-                <div class="source-contract-heading"><strong>@T("Sequence.Contracts")</strong>
-                    @if (ContractsUpdating) { <span class="muted" role="status">@T("Sequence.ContractsRefreshing")</span> }
-                    else if (call.Disabled) { <span class="muted">@T("Sequence.DisabledCompatibility")</span> }
-                    else if (contracts?.ConfigurationError is not null) { <StatusBadge Text="@T("Sequence.NeedsConfiguration")" Status="UiStatus.Warning" /> }
-                    else if (contracts is not null) { <span data-testid="sequence-compatibility"><StatusBadge Text="@T("Preview.Compatibility." + contracts.Compatibility)" Status="@(contracts.Compatibility == SequenceCompatibility.Verified ? UiStatus.Success : contracts.Compatibility == SequenceCompatibility.Incompatible ? UiStatus.Danger : UiStatus.Neutral)" /></span> }
-                    else { <span class="muted">@T("Preview.Compatibility.Undetermined")</span> }
-                </div>
-                <SequenceContractDetails Label="@T("Preview.Input")" Contract="contracts?.Input" />
-                <SequenceContractDetails Label="@T("Preview.Output")" Contract="contracts?.Output" Provenance="@(call.DerivedItemSchemaParentHash is not null || call.DerivedProjectionInputHash is not null ? T("Preview.Derived") : null)" />
-                @if (!call.Disabled && contracts?.Unavailable == true) { <p role="alert">@T("Preview.Unavailable") <code>@contracts.Diagnostic</code></p> }
-                @if (!call.Disabled && contracts?.Diagnostic == "sequence_derived_contract_stale") { <p role="alert">@T("Preview.DerivedStale")</p> }
-                @if (!call.Disabled && contracts?.Diagnostic == "preview_flow_unsupported") { <p role="status">@T("Preview.UnsupportedFlow")</p> }
-            </section>
+            <Agentstration.Web.FlowDesigner.Components.Functions.FunctionContentContracts Contract="contracts" Updating="ContractsUpdating" Disabled="call.Disabled" TestId="source-card-contracts" />
             </div>
         </section>
     }
@@ -264,9 +215,6 @@
     private readonly Dictionary<int, ElementReference> stepButtons = [];
     private bool sampleBusy, authoringFailed;
     private string analyzed = "", replayDraft = "";
-    private readonly HashSet<int> advanced = [];
-    private void ToggleAdvanced(int position) { if (!advanced.Add(position)) advanced.Remove(position); }
-    private readonly Dictionary<int, string?> collectionSearches = [];
     private ISourceAuthoringClient? Authoring => Services.GetService(typeof(ISourceAuthoringClient)) as ISourceAuthoringClient;
     private SchemaBindingSnapshot? DeclaredInputContract => InputSchema is { } schema
         ? new("composition-point.input", SchemaFormatIds.JsonSchema, BuiltinJsonSchemaFormatHandler.Draft202012, schema,
@@ -402,54 +350,13 @@
         if (SampleSelectionKey is { } key) SampleSelections?.Forget(key);
         sample = null; replay = null; await SampleChanged.InvokeAsync(null);
     }
-    private static string CollectionPath(FlowCompositionCall call) => call.Parameters.TryGetProperty("path", out var path) ? path.GetString() ?? "" : "";
-    private Task SetCollectionAsync(int position, string? path, SequenceStepContract contract)
-    {
-        if (string.IsNullOrEmpty(path))
-        {
-            var current = Value[position];
-            var remaining = current.Parameters.EnumerateObject().Where(p => p.Name != "path" && (p.Name != "itemSchema" || current.DerivedItemSchemaParentHash is null))
-                .ToDictionary(p => p.Name, p => p.Value.Clone());
-            return ValueChanged.InvokeAsync(Value.Select((call, index) => index == position ? call with
-            { Parameters = JsonSerializer.SerializeToElement(remaining), FunctionSchemaSnapshots = null, DerivedItemSchemaParentHash = null } : call).ToArray());
-        }
-        if (!path.StartsWith("path:", StringComparison.Ordinal)) return Task.CompletedTask;
-        path = path[5..];
-        var collection = contract.Collections.SingleOrDefault(c => c.DataPath == path);
-        if (collection is null) return Task.CompletedTask;
-        var parameters = Value[position].Parameters.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone());
-        parameters["path"] = JsonSerializer.SerializeToElement(path);
-        parameters["itemSchema"] = JsonSerializer.SerializeToElement(collection.Binding, FunctionJson);
-        var updated = Value.Select((call, index) => index == position ? call with { Parameters = JsonSerializer.SerializeToElement(parameters), FunctionSchemaSnapshots = null,
-            DerivedItemSchemaParentHash = contract.Input?.DefinitionHash } : call).ToArray();
-        return ValueChanged.InvokeAsync(updated);
-    }
+    private Task SetContentFunctionAsync(int position, FlowCompositionCall value) => ReadOnly || Value[position].Disabled ? Task.CompletedTask
+        : ValueChanged.InvokeAsync(Value.Select((call, index) => index == position ? value : call).ToArray());
     private readonly HashSet<int> collapsed = [];
     private bool inputCollapsed;
     private void ToggleCollapsed(int position) { if (!collapsed.Add(position)) collapsed.Remove(position); }
     private void SetCollapsed(bool value) { collapsed.Clear(); if (value) foreach (var index in Enumerable.Range(0, Value.Count)) collapsed.Add(index); inputCollapsed = value; }
     private Task SetEnabledAsync(int position, bool enabled) => ValueChanged.InvokeAsync(Value.Select((call, index) => index == position ? call with { Disabled = !enabled } : call).ToArray());
-    private static bool ParameterRequired(FunctionChoice? function, string name) => function?.Function.InputSchema.TryGetProperty("required", out var required) == true
-        && required.EnumerateArray().Any(value => value.GetString() == name);
-    private static bool HasCollectionPath(FlowCompositionCall call) => call.Parameters.TryGetProperty("path", out var path) && path.ValueKind == JsonValueKind.String;
-    private static bool ProjectMapping(FlowCompositionCall call) => call.Parameters.TryGetProperty("properties", out _);
-    private static IReadOnlyList<string> ProjectionPaths(FlowCompositionCall call) => call.Parameters.TryGetProperty("paths", out var paths) && paths.ValueKind == JsonValueKind.Array
-        ? paths.EnumerateArray().Where(p => p.ValueKind == JsonValueKind.String).Select(p => p.GetString()!).ToArray() : [];
-    private Task SetProjectionPathsAsync(int position, IReadOnlyList<string> paths, SequenceStepContract contract)
-    {
-        var parameters = new Dictionary<string, object> { ["paths"] = paths };
-        var inputContract = contract.Input;
-        var valueTarget = Value[position].Parameters.TryGetProperty("target", out var target) && target.ValueKind == JsonValueKind.String && target.GetString() == "value";
-        if (valueTarget && inputContract is not null) { parameters["target"] = "value"; inputContract = inputContract with { ArtifactContent = null }; }
-        if (inputContract?.ArtifactContent is { } content)
-        {
-            parameters["target"] = "contents";
-            parameters["inputSchema"] = new SchemaBinding { Inline = new() { Format = content.Format, Dialect = content.Dialect, Content = content.Content } };
-        }
-        return ValueChanged.InvokeAsync(Value.Select((call, index) => index == position ? call with
-        { Parameters = JsonSerializer.SerializeToElement(parameters, FunctionJson), FunctionSchemaSnapshots = null,
-            DerivedProjectionInputHash = inputContract is null ? null : JsonProjectionContracts.InputIdentityHash(inputContract) } : call).ToArray());
-    }
     private readonly CancellationTokenSource cancellation = new();
     private readonly List<Option> options = [];
     private IReadOnlyList<FunctionChoice> functionOptions = [];
@@ -464,7 +371,9 @@
     private JsonElement CreationInput => (analysis?.Steps.LastOrDefault()?.Output is { Format: SchemaFormatIds.JsonSchema } output ? output.Content : (JsonElement?)null) ?? (Value.LastOrDefault(call => !call.Disabled) is { } active
         ? active.Function is { } function ? functionOptions.FirstOrDefault(option => FunctionKey(option.Function.Reference) == FunctionKey(function))?.Function.OutputSchema
             : options.FirstOrDefault(option => Key(option.Reference) == Key(FlowReference(active)))?.OutputSchema
-        : InputSchema ?? templateInput ?? (InputContract is { Format: SchemaFormatIds.JsonSchema } contract ? contract.Content : AcquisitionOutputSchema)) ?? UnconstrainedSchema;
+        : AcquisitionOutputSchema is { } acquired && SampleAcquisition is not null && FlowCompositionInputs.IsTextResponse(acquired)
+            ? acquired.GetProperty("properties").GetProperty("content")
+            : InputSchema ?? templateInput ?? (InputContract is { Format: SchemaFormatIds.JsonSchema } contract ? contract.Content : AcquisitionOutputSchema)) ?? UnconstrainedSchema;
     private JsonElement CreationOutput => OutputSchema ?? templateOutput ?? UnconstrainedSchema;
     protected override Task OnInitializedAsync() => LoadAsync();
     private async Task LoadAsync()
@@ -487,10 +396,14 @@
                         var point = version.Graph?.Steps.OfType<FlowCompositionPointStepDefinition>().SingleOrDefault(value => value.Point == TemplatePoint);
                         templateInput = point?.InputSchema.Clone(); templateOutput = point?.OutputSchema.Clone();
                     }
-                    if (version.Graph?.ResolveInputSchema() is { } input && input.TryGetProperty("properties", out var properties)
-                        && properties.TryGetProperty("value", out _) && properties.TryGetProperty("parameters", out var parameters))
+                    if (flow.Metadata.TryGetValue("systemManaged", out var managed) && bool.TryParse(managed, out var systemManaged) && systemManaged) continue;
+                    if (version.Graph?.ResolveInputSchema() is { } input && version.Graph.ResolveSingleSuccessOutputSchema(out _) is not null)
+                    {
+                        var parameters = !version.Graph.ContentTransformation && input.TryGetProperty("properties", out var properties) && properties.TryGetProperty("value", out _)
+                            && properties.TryGetProperty("parameters", out var declaredParameters) ? declaredParameters : JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false });
                         options.Add(new(new(flow.Id, FlowCallVersionStrategy.Exact, version.Version, flow.Namespace, flow.ScopeRef),
-                            $"{flow.DisplayName ?? flow.Name} · {flow.ScopeRef} · {flow.Namespace}/{flow.Name}", parameters.Clone(), version.Graph.ResolveSingleSuccessOutputSchema(out _), version.PublishedAt));
+                            $"{flow.DisplayName ?? flow.Name} · {flow.ScopeRef} · {flow.Namespace}/{flow.Name}", parameters.Clone(), version.Graph.ResolveSingleSuccessOutputSchema(out _), version.PublishedAt) { ContentInput = version.Graph.ContentTransformation || !(input.TryGetProperty("properties", out var contentProperties) && contentProperties.TryGetProperty("value", out _) && contentProperties.TryGetProperty("parameters", out _)) });
+                    }
                 }
             }
             options.Sort((left, right) => right.PublishedAt.CompareTo(left.PublishedAt));
@@ -516,37 +429,6 @@
     private string FunctionKey(FunctionReference reference) => $"{reference.ScopeRef ?? ResourceOwnershipContext.TryGetCurrent(Services)}|{reference.Namespace ?? ResourceNamespace.Default}|{reference.Name}|{reference.Version}";
     private Task SelectFunctionAsync(int position, string? key) => ValueChanged.InvokeAsync(Value.Select((value, index) => index == position
         ? new FlowCompositionCall { Function = functionOptions.Single(choice => FunctionKey(choice.Function.Reference) == key).Function.Reference } : value).ToArray());
-    private static JsonElement FunctionParameters(JsonElement schema) => FunctionInvocationSchemas.WithoutSchemaParameters(FunctionInvocationSchemas.Parameters(schema));
-    private static JsonElement OrdinaryParameters(FlowCompositionCall call, FunctionChoice? function) => function is null ? call.Parameters
-        : JsonSerializer.SerializeToElement(call.Parameters.EnumerateObject().Where(property => !FunctionInvocationSchemas.SchemaParameters(function.Function.InputSchema).Contains(property.Name))
-            .ToDictionary(property => property.Name, property => property.Value.Clone()));
-    private static readonly JsonSerializerOptions FunctionJson = new(JsonSerializerDefaults.Web);
-    private static SchemaBinding? ParameterBinding(FlowCompositionCall call, string name)
-    {
-        if (!call.Parameters.TryGetProperty(name, out var value)) return null;
-        try { return value.Deserialize<SchemaBinding>(FunctionJson); } catch (JsonException) { return null; }
-    }
-    private Task SetFunctionParametersAsync(int position, JsonElement value, FunctionChoice? function)
-    {
-        var parameters = value.EnumerateObject().ToDictionary(property => property.Name, property => property.Value.Clone());
-        foreach (var name in function is null ? [] : FunctionInvocationSchemas.SchemaParameters(function.Function.InputSchema))
-            if (Value[position].Parameters.TryGetProperty(name, out var schema)) parameters[name] = schema.Clone();
-        var derived = Value[position].DerivedItemSchemaParentHash;
-        var path = value.TryGetProperty("path", out var selected) && selected.ValueKind == JsonValueKind.String ? selected.GetString() ?? "" : "";
-        if (derived is not null && path != CollectionPath(Value[position]))
-        {
-            parameters.Remove("itemSchema");
-            derived = null;
-        }
-        return SetParametersAsync(position, JsonSerializer.SerializeToElement(parameters), derived);
-    }
-    private Task SetSchemaParameterAsync(int position, string name, Agentstration.Web.FlowDesigner.Components.SchemaBindingEditorValue value)
-    {
-        var parameters = Value[position].Parameters.EnumerateObject().ToDictionary(property => property.Name, property => property.Value.Clone());
-        if (value.Binding is null) parameters.Remove(name);
-        else parameters[name] = JsonSerializer.SerializeToElement(value.Binding, FunctionJson);
-        return SetParametersAsync(position, JsonSerializer.SerializeToElement(parameters));
-    }
     private async Task LoadFunctionsAsync()
     {
         if (Services.GetService(typeof(ITransformationFunctionsClient)) is not ITransformationFunctionsClient functions) return;
@@ -578,7 +460,7 @@
         return ValueChanged.InvokeAsync(values);
     }
     private string T(string key) => Localizer[key];
-    private sealed record Option(FlowCallReference Reference, string Label, JsonElement Parameters, JsonElement? OutputSchema, DateTimeOffset PublishedAt);
+    private sealed record Option(FlowCallReference Reference, string Label, JsonElement Parameters, JsonElement? OutputSchema, DateTimeOffset PublishedAt) { public bool ContentInput { get; init; } }
     private readonly Dictionary<int, string> searches = [];
     private static string FlowKey(FlowCallReference reference) => $"{reference.ScopeRef}|{reference.Namespace}|{reference.ResourceId}";
     private IEnumerable<Option> Versions(FlowCallReference reference) => options.Where(option => FlowKey(option.Reference) == FlowKey(reference));

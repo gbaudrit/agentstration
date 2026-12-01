@@ -4,11 +4,21 @@
 @if (ActiveTab == FlowStepSettingsTab.Input)
 {
     <section class="step-contract-section">
-        <ContractHeading Direction="Input" />
-        <SchemaBindingEditor Title="@T("InputSchema")" TestId="flow-input-schema"
-            Binding="@(Step.SchemaBinding ?? RootBinding)" LegacySchema="@(Step.Schema ?? RootSchema)"
-            SchemaVersions="SchemaVersions" ValueChanged="UpdateInputSchemaAsync" ReadOnly="ReadOnly"
-            DefinitionValidator="ValidateSchemaDefinitionAsync" InstanceValidator="ValidateSchemaInstanceAsync" />
+        <h3>@T("InputValue")</h3>
+        <FormField Label="@T("InputType")"><ChildContent><ClearableSelect TValue="string" AllowClear="false" data-testid="flow-input-type" disabled="@ReadOnly" Value="@(FlowInputValues.IsString(EffectiveInputSchema) ? "string" : "object")" ValueChanged="kind => UpdateInputTypeAsync.InvokeAsync(kind)">
+            <option value="string">@T("InputType.String")</option><option value="object">@T("InputType.Object")</option>
+        </ClearableSelect></ChildContent></FormField>
+        @if (FlowInputValues.IsString(EffectiveInputSchema))
+        {
+            <p class="muted">@T("InputType.StringHelp")</p>
+        }
+        else
+        {
+            <SchemaBindingEditor Title="@T("InputObjectContract")" TestId="flow-input-schema"
+                Binding="@(Step.SchemaBinding ?? RootBinding)" LegacySchema="@(Step.Schema ?? (FlowInputValues.IsTypeOnly(RootSchema) ? null : RootSchema))"
+                SchemaVersions="SchemaVersions" ValueChanged="UpdateInputSchemaAsync" ReadOnly="ReadOnly"
+                DefinitionValidator="ValidateSchemaDefinitionAsync" InstanceValidator="ValidateSchemaInstanceAsync" />
+        }
     </section>
 }
 @if (ActiveTab == FlowStepSettingsTab.Output)
@@ -17,7 +27,8 @@
         <ContractHeading Direction="Output" Source="@T("ContractSource.SameAsInput")" />
         @if (EffectiveInputSchema is { } inputOutputSchema)
         {
-            <SchemaDocumentEditor Value="inputOutputSchema" ReadOnly="true" />
+            @if (FlowInputValues.IsString(inputOutputSchema)) { <p>@T("InputType.String")</p> }
+            else { <SchemaDocumentEditor Value="inputOutputSchema" ReadOnly="true" /> }
         }
         else
         {
@@ -34,6 +45,7 @@
     [Parameter] public JsonElement? RootSchema { get; set; }
     [Parameter] public JsonElement? EffectiveInputSchema { get; set; }
     [Parameter] public IReadOnlyList<FlowDesignerSchemaVersion> SchemaVersions { get; set; } = [];
+    [Parameter] public EventCallback<string> UpdateInputTypeAsync { get; set; }
     [Parameter] public EventCallback<SchemaBindingEditorValue> UpdateInputSchemaAsync { get; set; }
     [Parameter] public Func<ValidateSchemaDefinitionRequest, Task<SchemaFormatValidationResult>>? ValidateSchemaDefinitionAsync { get; set; }
     [Parameter] public Func<ValidateSchemaInstanceRequest, Task<SchemaFormatValidationResult>>? ValidateSchemaInstanceAsync { get; set; }

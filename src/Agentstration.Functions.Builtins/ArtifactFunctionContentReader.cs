@@ -5,7 +5,7 @@ using Agentstration.Artifacts.Contracts;
 using Agentstration.Functions.Abstractions;
 using Agentstration.Identity.Contracts;
 
-namespace Agentstration.Infrastructure.Functions;
+namespace Agentstration.Functions.Builtins;
 
 internal sealed class ArtifactFunctionContentReader(ArtifactManagementService artifacts, IArtifactDurableStore durable,
     ICurrentRequestContext current, IRequestContextScopeFactory scopes)
