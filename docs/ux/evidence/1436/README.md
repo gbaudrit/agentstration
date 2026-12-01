@@ -6,6 +6,23 @@ Deferred reusable journey: [#1437](https://github.com/gbaudrit/agentstration/iss
 
 These are captures of the local Release executable, not design mockups. Disposable Development fixtures use deterministic AI, SQLite and local authentication without a live GitHub service or LLM. Resource names are user-authored content and remain verbatim across locales.
 
+## Bootstrap administration and wider Features search
+
+Production change: `ca88811c`. Independent local profiles initialize own Extension access, related-feature access and operational activation after verified contribution materialization. The seven startup stages place `administration` between `extensions` and `resources`; the native progress component renders its English/French heading. The runtime still validates consumer authorization, activation, availability and pins after administration. Snapshot/future selection, retained overrides, changed reviewed inventory, live registration refresh and owner isolation are covered by behavior tests.
+
+An ad hoc smoke against the local Release executable uses the disposable `GovernedInventoryHost` and the real Console, API, services and SQLite. It applies three YAML documents through `/api/bootstrap/profiles/preview` and `/api/bootstrap/applications`; the receipt reports `succeeded` with both ResourceAccessPolicy documents and ResourceActivation created. It also reads the actual startup-stage order. This smoke is not the deferred reusable journey in #1437.
+
+Eight Features captures cover 1600 × 1100 desktop and 390 × 844 mobile, English/French and light/dark. The complete native search control measures about 804px on desktop and 320/320px of its mobile toolbar. Filtering finds the disabled Tool, and clearing restores the collection. All dimensions have no document horizontal overflow or uncaught browser errors. Captures precede the administrative application and retain the fixture's initial disabled/unavailable distinctions.
+
+| Locale/theme | Desktop | Mobile |
+| --- | --- | --- |
+| English, light | [Capture](bootstrap-features-en-US-light-desktop.png) | [Capture](bootstrap-features-en-US-light-mobile.png) |
+| English, dark | [Capture](bootstrap-features-en-US-dark-desktop.png) | [Capture](bootstrap-features-en-US-dark-mobile.png) |
+| French, light | [Capture](bootstrap-features-fr-FR-light-desktop.png) | [Capture](bootstrap-features-fr-FR-light-mobile.png) |
+| French, dark | [Capture](bootstrap-features-fr-FR-dark-desktop.png) | [Capture](bootstrap-features-fr-FR-dark-mobile.png) |
+
+Current validation: full Release build passed with zero warnings/errors; all **3,400 Fast tests** and **42 Bootstrap project tests** passed. TypeScript validation and the complete documentation build passed with **305 ADRs**, LikeC4 validation/generation and Docusaurus. The existing affected browser campaign passed **14 checks in 14.3 min** and exposed one stale synchronous `201` expectation in Bootstrap provenance. Commit `8b800258` repairs that existing journey to require `202 Accepted`, poll the exact application to a terminal state, assert success and the exact target, then retain all editor/Pack provenance assertions. Its focused rerun passed (**1 check, 2.1 min**), validating all **15 distinct affected checks** without automatic retries. All **25 browser catalog/component checks** passed. Integration results are recorded after completion. System Chromium and FFmpeg are used for browser validation because the pinned download hosts are unavailable in this environment; no product assertion is relaxed.
+
 ## Features and Access
 
 The `GovernedInventoryHost` fixture supplies the exact Instance registration `qa-inventory/qa-managed`, eleven governed resources, one installed bundle, direct Tool contributions and immutable ToolSet, workflow and DataSourceProfile publications. Eight functional resources appear in five verified ToolSet/family groups; three technical resources retain their separate disclosure. Deliberately disabled and degraded contributions distinguish authorization, activation and availability.
