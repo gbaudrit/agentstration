@@ -55,6 +55,7 @@ public sealed class AscException(string code, string message, string? sessionRef
 {
     public string? SchemaPath { get; init; }
     public string? SchemaKeyword { get; init; }
+    public AscSchemaViolation? SchemaViolation { get; init; }
     public string Code { get; } = code;
     public string? SessionRef { get; } = sessionRef;
 }

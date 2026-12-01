@@ -168,10 +168,9 @@ public static class AscAepBindingEndpoints
             { return Results.Problem(statusCode: 503, title: "The protected Storage binding is unavailable."); }
         }).RequireAuthorization(AepAuthenticationDefaults.Policy);
 
-    internal static async Task<AepStorageBindingRequest> ReadAsync(HttpRequest request, CancellationToken cancellationToken)
+    internal static async Task<AepStorageBindingRequest> ReadAsync(HttpRequest request, CancellationToken cancellationToken, int maximumBytes = 100_000)
     {
-        const int maximumBytes = 100000;
-        AscValidation.Require(request.ContentLength is null or <= maximumBytes, "limit_exceeded", "The binding payload exceeds its bound.");
+        AscValidation.Require(request.ContentLength is not { } length || length <= maximumBytes, "limit_exceeded", "The binding payload exceeds its bound.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
         var buffer = new byte[maximumBytes + 1];

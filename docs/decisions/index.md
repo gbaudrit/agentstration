@@ -374,3 +374,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 284. [ADR-0284 — Native functions own analysis and builtin registration](0284-native-functions-own-analysis-and-registration.md)
 
 285. [ADR-0285 — Flow input shape is independent of object contracts](0285-flow-input-shape-is-independent-of-object-contracts.md)
+
+290. [ADR-0290 — ASC structured ingress binds model and publication evidence](0290-asc-structured-ingress-binds-model-and-publication-evidence.md)

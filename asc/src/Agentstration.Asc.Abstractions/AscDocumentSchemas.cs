@@ -6,7 +6,7 @@ namespace Agentstration.Asc.Abstractions;
 
 public static class AscDocumentSchemas
 {
-    public static IReadOnlyList<string> Operations { get; } = ["describe", "get", "put", "delete", "query", "prepare", "seal", "inspect", "retire"];
+    public static IReadOnlyList<string> Operations { get; } = ["describe", "get", "put", "delete", "query", "check_model", "ingest", "prepare", "seal", "inspect", "retire"];
     public static JsonElement Input(string operation) => operation switch
     {
         "describe" => For<AscDocumentInvocation<AscDescribeRequest>>(),
@@ -14,17 +14,21 @@ public static class AscDocumentSchemas
         "put" => For<AscDocumentInvocation<AscDocumentPut>>(),
         "delete" => For<AscDocumentInvocation<AscDocumentDelete>>(),
         "query" => For<AscDocumentInvocation<AscDocumentQuery>>(),
+        "check_model" => For<AscDocumentInvocation<AscDescribeRequest>>(),
+        "ingest" => For<AscDocumentInvocation<AscStructuredIngest>>(),
         "prepare" => For<AscDocumentInvocation<AscDocumentPrepare>>(),
         "seal" or "inspect" or "retire" => For<AscDocumentInvocation<AscDocumentPublicationRequest>>(),
         _ => throw new AscException("unsupported_operation", "Unknown document operation.")
     };
     public static JsonElement Output(string operation) => operation switch
     {
-        "describe" => For<AscReply<AscDocumentDescription>>(),
-        "get" or "put" => For<AscReply<AscDocument>>(),
-        "delete" => For<AscReply<AscDocumentDeleted>>(),
-        "query" => For<AscReply<AscDocumentPage>>(),
-        "prepare" or "seal" or "inspect" or "retire" => For<AscReply<AscDocumentPublication>>(),
+        "describe" => For<AscDocumentReply<AscDocumentDescription>>(),
+        "get" or "put" => For<AscDocumentReply<AscDocument>>(),
+        "delete" => For<AscDocumentReply<AscDocumentDeleted>>(),
+        "query" => For<AscDocumentReply<AscDocumentPage>>(),
+        "check_model" => For<AscDocumentReply<AscStructuredCheck>>(),
+        "ingest" => For<AscDocumentReply<AscIngestionReceipt>>(),
+        "prepare" or "seal" or "inspect" or "retire" => For<AscDocumentReply<AscDocumentPublication>>(),
         _ => throw new AscException("unsupported_operation", "Unknown document operation.")
     };
     private static JsonElement For<T>() => JsonSerializer.SerializeToElement(AscContract.JsonOptions.GetJsonSchemaAsNode(typeof(T),

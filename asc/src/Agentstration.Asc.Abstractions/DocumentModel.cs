@@ -70,10 +70,36 @@ public static class DocumentModel
         {
             var compiled = JsonSchema.Build(normalized, new BuildOptions
             { SchemaRegistry = new SchemaRegistry { Fetch = (_, _) => throw new AscException("unsupported_schema", "Remote schema resolution is forbidden.") } });
-            var result = compiled.Evaluate(value, new EvaluationOptions { RequireFormatValidation = true });
-            AscValidation.Require(result.IsValid, "schema_validation", "The document does not satisfy its declared schema.");
+            var result = compiled.Evaluate(value, new EvaluationOptions
+            {
+                RequireFormatValidation = true,
+                OutputFormat = OutputFormat.Hierarchical
+            });
+            if (!result.IsValid)
+                throw new AscException("schema_validation", "The document does not satisfy its declared schema.")
+                { SchemaViolation = FirstViolation(result) };
         }
         catch (JsonSchemaException)
         { throw new AscException("invalid_schema", "The document schema cannot be evaluated."); }
+    }
+
+    private static AscSchemaViolation? FirstViolation(EvaluationResults result)
+    {
+        if (result.IsValid)
+            return null;
+        if (result.Errors is { } errors)
+        {
+            foreach (var keyword in errors.Keys)
+            {
+                var violation = new AscSchemaViolation(result.InstanceLocation.ToString(), keyword);
+                if (violation.IsValid()) return violation;
+            }
+        }
+        if (result.Details is not { } details) return null;
+        foreach (var child in details)
+        {
+            if (FirstViolation(child) is { } violation) return violation;
+        }
+        return null;
     }
 }

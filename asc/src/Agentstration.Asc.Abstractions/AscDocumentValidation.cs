@@ -5,6 +5,7 @@ namespace Agentstration.Asc.Abstractions;
 
 public static class AscDocumentValidation
 {
+    private static readonly AscStructuredIngestionLimits DefaultLimits = new();
     public static string Digest(JsonElement value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, AscContract.JsonOptions)));
 
     public static void Identity(string value)
@@ -77,6 +78,8 @@ public static class AscDocumentValidation
             "delete" => context.Policy.Delete && context.Selection.Publication is null,
             "query" => context.Policy.Query,
             "prepare" => context.Policy.Publish && context.Selection.Publication is null,
+            "ingest" => context.Policy.Publish && context.Selection.Publication is null && context.Selection.Target is not null,
+            "check_model" => context.Selection.Target is not null && (context.Policy.Publish || context.Policy.Query),
             "seal" or "retire" => context.Policy.Publish,
             "inspect" => context.Policy.Get || context.Policy.Query || context.Policy.Publish,
             "describe" => true,
@@ -99,22 +102,28 @@ public static class AscDocumentValidation
         ValidateJson(value, 0);
     }
 
-    public static void ValidateJson(JsonElement value, int depth = 0)
+    public static void ValidateJson(JsonElement value, int depth = 0) =>
+        ValidateJson(value, depth, DefaultLimits);
+
+    public static void ValidateJson(JsonElement value, AscStructuredIngestionLimits limits) =>
+        ValidateJson(value, 0, limits);
+
+    private static void ValidateJson(JsonElement value, int depth, AscStructuredIngestionLimits limits)
     {
-        AscValidation.Require(depth <= 16, "limit_exceeded", "JSON nesting exceeds its limit.");
+        AscValidation.Require(depth <= limits.MaximumJsonDepth, "limit_exceeded", "JSON nesting exceeds its limit.");
         if (value.ValueKind == JsonValueKind.Object)
         {
             var names = new HashSet<string>(StringComparer.Ordinal);
             foreach (var property in value.EnumerateObject())
             {
                 AscValidation.Require(names.Add(property.Name) && !property.Name.Contains('\0'), "invalid_request", "Invalid or duplicate JSON property.");
-                ValidateJson(property.Value, depth + 1);
+                ValidateJson(property.Value, depth + 1, limits);
             }
         }
         else if (value.ValueKind == JsonValueKind.Array)
         {
-            AscValidation.Require(value.GetArrayLength() <= 1024, "limit_exceeded", "The array exceeds its limit.");
-            foreach (var item in value.EnumerateArray()) ValidateJson(item, depth + 1);
+            AscValidation.Require(value.GetArrayLength() <= limits.MaximumJsonArrayItems, "limit_exceeded", "The array exceeds its limit.");
+            foreach (var item in value.EnumerateArray()) ValidateJson(item, depth + 1, limits);
         }
         else if (value.ValueKind == JsonValueKind.String)
             AscValidation.Require(!value.GetString()!.Contains('\0'), "invalid_request", "NUL is not supported in document strings.");

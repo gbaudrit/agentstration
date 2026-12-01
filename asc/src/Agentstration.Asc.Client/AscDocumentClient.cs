@@ -17,6 +17,7 @@ public sealed class AscDocumentClient
         AscStoreRef store, AscDocumentSelection selection, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(transport);
+        AscStructuredEvidence.ValidateSelection(selection);
         AscValidation.Require(transport.NegotiatedProtocolVersion == AscContract.McpProtocolVersion,
             "incompatible_version", "Unsupported ASC MCP protocol version.");
         var tools = await transport.ListToolsAsync(cancellationToken: ct);
@@ -42,12 +43,40 @@ public sealed class AscDocumentClient
             && description.QueryProfiles.Count <= 8
             && description.QueryProfiles.All(p => p.Reference.ModelDigest == description.SchemaDigest),
             "invalid_result", "Invalid model/schema evidence.");
+        AscValidation.Require(selection.Target is null ? description.Structured is null : description.Structured is { } structured
+            && structured.Target == selection.Target && structured.Capabilities is { Count: <= 32 },
+            "invalid_result", "The provider changed the structured target or capabilities.");
         return new(transport, prefix, description);
     }
     public Task<AscDocument> GetAsync(AscDocumentGet request, CancellationToken ct = default) => CallAsync<AscDocument>("get", request, ct);
     public Task<AscDocument> PutAsync(AscDocumentPut request, CancellationToken ct = default) => CallAsync<AscDocument>("put", request, ct);
     public Task<AscDocumentDeleted> DeleteAsync(AscDocumentDelete request, CancellationToken ct = default) => CallAsync<AscDocumentDeleted>("delete", request, ct);
     public Task<AscDocumentPage> QueryAsync(AscDocumentQuery request, CancellationToken ct = default) => CallAsync<AscDocumentPage>("query", request, ct);
+    public async Task<AscStructuredCheck> CheckModelAsync(string requestId, CancellationToken ct = default)
+    {
+        var result = await CallAsync<AscStructuredCheck>("check_model", new AscDescribeRequest(requestId), ct);
+        AscValidation.Require(result.ModelDigest == Description.Selection.Target?.ModelDigest && result.Diagnostics is { Count: <= 32 }
+            && result.Diagnostics.All(message => message is { Length: > 0 and <= 256 }),
+            "invalid_result", "The provider changed the model check evidence.");
+        return result;
+    }
+
+    public async Task<AscIngestionReceipt> IngestAsync(AscStructuredIngest request, CancellationToken ct = default)
+    {
+        var receipt = await CallAsync<AscIngestionReceipt>("ingest", request, ct);
+        AscValidation.Require(receipt.Target == Description.Selection.Target && receipt.Input == request.Input
+            && receipt.LogicalDigest == AscStructuredEvidence.Digest(request.LogicalData)
+            && AscStructuredEvidence.IsDigest(receipt.SourceDigest) && AscStructuredEvidence.IsDigest(receipt.MappingDigest)
+            && receipt.Publication is { } publication && publication.Id == request.PublicationId
+            && publication.SchemaDigest == receipt.Target.ModelDigest && AscStructuredEvidence.IsDigest(publication.Digest)
+            && publication.Contract == AscDocuments.PublicationContract
+            && receipt.Members is { } members && members.Count == publication.Count
+            && members.Select(member => member.RecordId).Distinct(StringComparer.Ordinal).Count() == members.Count
+            && members.All(member => member.EntitySetId == receipt.Target.EntitySetId && AscStructuredEvidence.IsDigest(member.ContentDigest)),
+            "invalid_result", "The provider changed the accepted target or ingestion evidence.");
+        return receipt;
+    }
+
     public Task<AscDocumentPublication> PrepareAsync(AscDocumentPrepare request, CancellationToken ct = default) => CallAsync<AscDocumentPublication>("prepare", request, ct);
     public Task<AscDocumentPublication> SealAsync(AscDocumentPublicationRequest request, CancellationToken ct = default) => CallAsync<AscDocumentPublication>("seal", request, ct);
     public Task<AscDocumentPublication> InspectAsync(AscDocumentPublicationRequest request, CancellationToken ct = default) => CallAsync<AscDocumentPublication>("inspect", request, ct);
@@ -75,8 +104,11 @@ public sealed class AscDocumentClient
         if (result is AscDocumentPublication publication)
         {
             var expected = request switch { AscDocumentPrepare prepare => prepare.PublicationId, AscDocumentPublicationRequest operationRequest => operationRequest.PublicationId, _ => null };
-            AscValidation.Require(publication.Id == expected && publication.Count is >= 0 and <= 100
-                && publication.Digest is { Length: 64 } && publication.SchemaDigest == Description.SchemaDigest && publication.Contract == AscDocuments.PublicationContract,
+            AscValidation.Require(publication.Id == expected && publication.Count >= 0
+                && (Description.Structured is not null || publication.Count <= 100)
+                && publication.Digest is { Length: 64 }
+                && (Description.Structured is not null ? publication.Digest == Description.Selection.PublicationDigest : publication.SchemaDigest == Description.SchemaDigest)
+                && publication.Contract == AscDocuments.PublicationContract,
                 "invalid_result", "The provider changed immutable publication evidence.");
         }
         return result;
@@ -97,14 +129,16 @@ public sealed class AscDocumentClient
         AscValidation.Require(result.StructuredContent is { ValueKind: JsonValueKind.Object }, "invalid_result", "Structured document results are required.");
         var raw = result.StructuredContent.Value;
         AscValidation.Require(raw.GetRawText().Length <= AscDocuments.MaximumResultBytes, "invalid_result", "Oversized document result.");
-        var reply = AscValidation.Parse<AscReply<T>>(raw);
+        var reply = AscValidation.Parse<AscDocumentReply<T>>(raw);
         AscValidation.Require(reply.AscVersion == AscContract.Version && reply.RequestId == args.GetProperty("requestId").GetString()
             && (reply.Error is not null) == (result.IsError == true)
             && (reply.Error is null ? reply.Data is not null : reply.Data is null), "invalid_result", "Invalid document result envelope.");
         if (reply.Error is { } error)
         {
             AscValidation.Require(error.Code is { Length: > 0 and <= 128 } && error.Message is { Length: > 0 and <= 1024 }, "invalid_result", "Invalid error.");
-            throw new AscException(error.Code, error.Message);
+            var violation = error.Code == "schema_validation" && error.SchemaViolation?.IsValid() == true
+                ? error.SchemaViolation : null;
+            throw new AscException(error.Code, error.Message) { SchemaViolation = violation };
         }
         return reply.Data!;
     }

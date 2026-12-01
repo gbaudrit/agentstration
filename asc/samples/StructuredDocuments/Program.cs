@@ -15,6 +15,27 @@ public sealed class StructuredSampleAccess
     public bool Enabled { get; set; } = true;
     public static AscStoreRef Store { get; } = new("sample", "documents", "1");
     public static JsonElement Schema => JsonSerializer.SerializeToElement(new { type = "object" });
+    public static AscModelBinding ModelBinding { get; } = CreateModelBinding();
+
+    private static AscModelBinding CreateModelBinding()
+    {
+        static AscModelDefinition Definition(string format, string dialect, JsonElement content) =>
+            new(format, dialect, "1", AscStructuredEvidence.Digest(content), content);
+        var model = Definition("json-schema", "2020-12", Schema);
+        var source = Definition("json-schema", "2020-12", JsonSerializer.SerializeToElement(new
+        {
+            type = "object",
+            required = new[] { "items" },
+            properties = new { items = new { type = "array", items = new { type = "object" } } }
+        }));
+        var mapping = Definition("property-selection", "1", JsonSerializer.SerializeToElement(new
+        {
+            collection = "items",
+            properties = new[] { "title" }
+        }));
+        return new(new("reference-space", "sample", "revision-a", model.Digest), "SampleRecords", model, source, mapping,
+            MemoryDocumentProvider.ReferenceIngestion);
+    }
     public AscDocumentPolicy Policy { get; set; } = new("sample", Put: true, Delete: true, Publish: true, QueryProfiles: [ODataDocumentProfile.Id]);
 }
 
@@ -31,11 +52,16 @@ public static class StructuredProgram
             ct.ThrowIfCancellationRequested(); var access = sp.GetRequiredService<StructuredSampleAccess>();
             AscValidation.Require(store == StructuredSampleAccess.Store && selection.Collection == access.Policy.Collection,
                 "forbidden", "The sample target is not authorized.");
+            AscValidation.Require(selection.Target is null || selection.Target == StructuredSampleAccess.ModelBinding.Target,
+                "forbidden", "The adopted model or space is outside the sample target.");
             return ValueTask.FromResult(new AscDocumentBinding(store, access.Policy, sp.GetRequiredService<IAscDocumentProvider>(), (request, token) =>
             {
                 token.ThrowIfCancellationRequested(); AscValidation.Require(access.Enabled, "forbidden", "Access was revoked.");
                 return ValueTask.FromResult(new AscDocumentContext(store, selection, "sample-client", access.Revision, access.Policy));
-            }));
+            })
+            {
+                ModelBinding = selection.Target is null ? null : StructuredSampleAccess.ModelBinding
+            });
         }, sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddMcpServer().WithHttpTransport(o => o.SessionMode = HttpServerSessionMode.Stateless)
             .WithListToolsHandler((r, ct) => r.Services!.GetRequiredService<AscDocumentServer>().ListToolsAsync(r, ct))
