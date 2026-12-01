@@ -37,7 +37,9 @@ public sealed class PostgreSqlResourceCollectionRuleStore(
     {
         EnsureCanWrite(rule.Parent.OwnerScopeRef);
         await using var context = await contextFactory.CreateDbContextAsync(token);
-        var row = await context.Set<ResourceCollectionRuleRow>().SingleOrDefaultAsync(value => value.ParentUid == rule.Parent.Uid, token);
+        var row = await context.Set<ResourceCollectionRuleRow>().SingleOrDefaultAsync(value => value.ParentUid == rule.Parent.Uid
+            && value.OwnerScopeRef == rule.Parent.OwnerScopeRef.Value && value.Namespace == rule.Parent.Namespace.Value
+            && value.Kind == rule.Parent.Kind, token);
         if (row is null && ifMatch is not null || row is not null && row.ETag != ifMatch)
             throw new ResourceConcurrencyException("The collection rule ETag does not match.");
         if (row is not null && (row.OwnerScopeRef != rule.Parent.OwnerScopeRef.Value
