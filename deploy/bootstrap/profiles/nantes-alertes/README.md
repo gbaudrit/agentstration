@@ -131,3 +131,10 @@ the existing Storage record set, then registers each item independently. Knowled
 consumes these item Artifacts directly; do not add a second explosion there.
 Reseed disposable Development state explicitly for the unreleased updated
 `artifact.explode@1.0.0` descriptor as well. Existing user publications are immutable.
+
+To reuse the complete sequence as one Flow, apply the optional
+[`rss-2-0-flow`](../rss-2-0-flow/README.md) profile after the two RSS profiles.
+It publishes the editable `rss-2-0-items@1.0.0` Flow with `title`, `description`,
+`publishedAt` and `link` retained per article. Select this exact Flow in place of
+the equivalent direct function calls; profile application does not modify existing
+Data Sources or perform an acquisition.

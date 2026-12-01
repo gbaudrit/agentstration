@@ -8,6 +8,8 @@ using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Declarative;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
 using Microsoft.Extensions.Configuration;
@@ -29,31 +31,13 @@ public sealed partial class DataSourceDatasetTests
         using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
-        var converter = await RssTransformationTestData.CreateAsync(factory.Services, Owner);
-        var names = new[] { converter.Name, "json-explode-builtin", "json-project-builtin", "artifact-explode-builtin" };
-        JsonElement[] parameters = [Empty, JsonSerializer.SerializeToElement(new { path = "/items" }),
-            JsonSerializer.SerializeToElement(new { paths = new[] { "/title", "/link" } }), JsonSerializer.SerializeToElement(new { path = "" })];
-        var input = JsonSerializer.SerializeToElement(new { type = "string" });
-        var nodes = new List<FlowStepDefinition> { new InputFlowStepDefinition { Name = "input", Schema = input } };
-        var transitions = new List<FlowTransitionDefinition>();
-        var previous = "input";
-        for (var index = 0; index < names.Length; index++)
-        {
-            var name = "transform-" + index;
-            nodes.Add(new TransformFlowStepDefinition
-            {
-                Name = name,
-                Mode = "Content",
-                Function = new(names[index], "1.0.0", Owner),
-                FunctionParameters = parameters[index],
-                Mapping = JsonSerializer.SerializeToElement("${transition.output}")
-            });
-            transitions.Add(new(previous + "-next", previous, "completed", name));
-            previous = name;
-        }
-        nodes.Add(new OutputFlowStepDefinition { Name = "completed", Outcome = FlowOutputOutcome.Success, OutputMapping = JsonSerializer.SerializeToElement("${transition.output}") });
-        transitions.Add(new(previous + "-next", previous, "completed", "completed"));
-        var graph = new FlowGraphDefinition { ContentTransformation = true, EntryStep = "input", InputSchema = input, Steps = nodes, Transitions = transitions };
+        _ = await RssTransformationTestData.CreateAsync(factory.Services, Owner);
+        var document = RssTransformationTestData.Flow;
+        var declaration = Agentstration.ResourceManagement.ResourceManifestSerializer.FromJson<DeclarativeResourceEnvelope<DeclarativeFlowDefinition>>(
+            JsonSerializer.Serialize(document, JsonSerializerOptions.Web)).Definition;
+        var graph = declaration.Graph!;
+        var input = graph.InputSchema!.Value;
+        Assert.AreEqual("string", input.GetProperty("type").GetString());
         using (var denied = await client.PostAsJsonAsync("/api/flows/content-contracts", new FlowContentAnalysisRequest(ResourceScopeRef.Workspace(Guid.NewGuid()), ResourceNamespace.Default, graph)))
             Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
         using (var accepted = await client.PostAsJsonAsync("/api/flows/content-contracts", new FlowContentAnalysisRequest(Owner, ResourceNamespace.Default, graph)))
@@ -63,7 +47,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual("/items", analysis.Functions["transform-1"].Collections.Single().DataPath);
         Assert.AreEqual("rss-2-0-json", analysis.Functions["transform-1"].Output!.Derivation!.InputSchema!.Name);
         Assert.AreEqual("/properties/items/items", analysis.Functions["transform-1"].Output!.Derivation!.InputSchema!.SchemaPath);
-        Assert.HasCount(2, analysis.Functions["transform-2"].Output!.Content.GetProperty("properties").GetProperty("value").GetProperty("items").GetProperty("properties").EnumerateObject());
+        Assert.HasCount(4, analysis.Functions["transform-2"].Output!.Content.GetProperty("properties").GetProperty("value").GetProperty("items").GetProperty("properties").EnumerateObject());
         Assert.IsNotNull(analysis.Outputs["completed"].ArtifactContent);
         // A node explicitly connected to root input must not inherit the preceding JSON contract.
         var rootMapped = graph with
@@ -81,15 +65,18 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsNull(ambiguousAnalysis.Functions["transform-2"].Input);
         Assert.AreEqual(SequenceCompatibility.Undetermined, ambiguousAnalysis.Functions["transform-2"].Compatibility);
 
-        var drafts = factory.Services.GetRequiredService<FlowDraftService>();
-        var draft = await drafts.CreateExactAsync(new(fixture.Context.WorkspaceId), Owner,
-            new("rss-content-flow", "RSS content Flow", null, null, "EmptyFlow") { Transformation = new(input, ArtifactTransformContracts.Manifest) }, default);
-        Assert.AreEqual("string", draft.Value.Definition.ResolveInputSchema()!.Value.GetProperty("type").GetString());
-        draft = await drafts.SaveExactAsync(new(fixture.Context.WorkspaceId), Owner, draft.Value.FlowId,
-            new(draft.Value.DisplayName, null, draft.Value.Tags, graph, "test"), draft.ETag, default);
-        var published = await drafts.PublishExactAsync(new(fixture.Context.WorkspaceId), Owner, draft.Value.FlowId, "1.0.0", null, true, default);
+        var handler = factory.Services.GetServices<IBootstrapResourceHandler>().Single(value => value.Kind == "Flow");
+        var operation = RssTransformationTestData.Operation(Owner);
+        Assert.AreEqual(BootstrapResourceDisposition.Create, (await handler.PlanAsync(document, operation, new(), default)).Disposition);
+        Assert.AreEqual(BootstrapResourceApplyResult.Created, await handler.ApplyAsync(document, operation, default));
+        var flows = factory.Services.GetRequiredService<FlowService>();
+        var flowId = new FlowId(document.Metadata.Name, ResourceNamespace.Default);
+        var published = (await flows.GetVersionExactAsync(Owner, flowId, "1.0.0", default))!;
         Assert.IsNotNull(published.Value.SchemaBindings!["$.content.outputs[completed]"].ArtifactContent);
-        FlowCompositionCall[] calls = [new() { Flow = new(draft.Value.FlowId.Value, FlowCallVersionStrategy.Exact, "1.0.0", ResourceNamespace.Default, Owner) }];
+        Assert.AreEqual(BootstrapResourceDisposition.Skip, (await handler.PlanAsync(document, operation, new(), default)).Disposition);
+        Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await handler.ApplyAsync(document, operation, default));
+        Assert.AreEqual(published.Value.DefinitionHash, (await flows.GetVersionExactAsync(Owner, flowId, "1.0.0", default))!.Value.DefinitionHash);
+        FlowCompositionCall[] calls = [new() { Flow = new(flowId.Value, FlowCallVersionStrategy.Exact, "1.0.0", ResourceNamespace.Default, Owner) }];
         var sequence = factory.Services.GetRequiredService<ISourceSequenceService>();
         var request = new SourceSequenceRequest(Owner, ResourceNamespace.Default, calls, SourceSequenceService.Inline(transport, "operation.response"), true);
         var replay = await sequence.ReplayAsync(request, raw, "rss-content-sample", default);
@@ -100,7 +87,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.HasCount(2, replay.Values);
         Assert.AreEqual(2, replay.Values[1].GetProperty("artifacts").GetArrayLength());
         Assert.HasCount(0, await factory.Services.GetRequiredService<DataSourceAcquisitionService>().ListAsync(null, null, null, default));
-        var item = RssTransformationTestData.Json("""{"type":"object","properties":{"title":{"type":"string"},"link":{"type":"string"}},"required":["title","link"]}""");
+        var item = RssTransformationTestData.Json("""{"type":"object","properties":{"title":{"type":"string"},"link":{"type":"string"},"description":{"type":"string"},"publishedAt":{"type":"string"}},"required":["title","link"]}""");
         await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, false, item);
         var source = Source("rss-source", fixture, Empty);
         source = source with
@@ -125,7 +112,7 @@ public sealed partial class DataSourceDatasetTests
                 var artifact = (await catalog.GetFlowRunArtifactAsync(FlowRunArtifactId.Parse(output.ArtifactId), default))!.Value;
                 var bytes = await contentStore.ReadAsync(new(acquired.WorkspaceId), artifact.Receipt.OpaqueReference, 0, 65536, default);
                 var value = JsonSerializer.Deserialize<JsonElement>(bytes.Span);
-                Assert.HasCount(2, value.EnumerateObject());
+                Assert.HasCount(4, value.EnumerateObject());
                 Assert.IsTrue(value.GetProperty("title").GetString()!.StartsWith("Item ", StringComparison.Ordinal));
                 Assert.IsNotNull(artifact.Receipt.DataContract?.Derivation);
             }
