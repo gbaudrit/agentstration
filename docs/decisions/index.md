@@ -380,3 +380,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 287. [ADR-0287 — DataSpaces replace Storage-owned document collections](0287-dataspaces-replace-storage-owned-document-collections.md)
 
 288. [ADR-0288 — Compatible model reads pin historical defaults](0288-compatible-model-reads-pin-historical-defaults.md)
+
+289. [ADR-0289 — Structured ingestion adapts native input through pinned profiles](0289-structured-ingestion-adapts-native-input-through-pinned-profiles.md)
