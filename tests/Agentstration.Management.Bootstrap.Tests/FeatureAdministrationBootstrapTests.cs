@@ -41,6 +41,11 @@ public sealed partial class DeclarativeBootstrapTests
         Assert.IsNull(await policies.GetAsync(fixture.Registration.Uid, default));
         var result = await bootstrap.ExecuteAsync(selection, default, expectedDigest: preview.Digest);
         Assert.IsNull(result.Error, result.Error);
+        foreach (var detail in preview.Resources.SelectMany(value => value.Details ?? []))
+        {
+            Assert.IsNull(detail.Contract, "Feature administration is not a connection requirement.");
+            Assert.IsNotNull(detail.Description);
+        }
         Assert.IsTrue(await access.IsEnabledAsync(fixture.Tool.Value, default));
         var identities = services.GetRequiredService<IIdentityStore>();
         var tenant = await identities.FindTenantByNameAsync("product", default);

@@ -51,8 +51,9 @@ public sealed class ResourceActivationBootstrapHandler(BootstrapAdministrationRe
         }
         var disposition = exists ? BootstrapResourceDisposition.Skip : BootstrapResourceDisposition.Create;
         return new(disposition, members.Select(value => new BootstrapResourcePlanDetail(value.Resource.Kind, value.Name,
-            value.OperationalETag is not null ? BootstrapResourceDisposition.Skip : disposition)
-        { Reference = new(value.Name, value.Resource.OwnerScopeRef, value.Resource.Namespace), Contract = "activation", Target = definition.Enabled == true ? "enabled" : "disabled" }).ToArray());
+            value.OperationalETag is not null ? BootstrapResourceDisposition.Skip : disposition,
+            definition.Enabled == true ? "bootstrap_feature_enabled" : "bootstrap_feature_disabled")
+        { Reference = new(value.Name, value.Resource.OwnerScopeRef, value.Resource.Namespace) }).ToArray());
     }
 
     public async Task<BootstrapResourceApplyResult> ApplyAsync(BootstrapResourceDocument resource,

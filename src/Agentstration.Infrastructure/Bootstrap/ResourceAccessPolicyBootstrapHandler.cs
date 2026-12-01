@@ -60,8 +60,8 @@ public sealed class ResourceAccessPolicyBootstrapHandler(
                 ? BootstrapResourceDisposition.Create : BootstrapResourceDisposition.Skip;
             return new(disposition, snapshot.Resources.Where(value => !ResourceCollectionAdministrationService.IsTechnical(value.Resource.Kind))
                 .Select(value => new BootstrapResourcePlanDetail(value.Resource.Kind, value.Name,
-                    value.Policy is null ? disposition : BootstrapResourceDisposition.Skip)
-                { Reference = new(value.Name, value.Resource.OwnerScopeRef, value.Resource.Namespace), Contract = "relatedAccess" }).ToArray());
+                    value.Policy is null ? disposition : BootstrapResourceDisposition.Skip, "bootstrap_feature_access_default")
+                { Reference = new(value.Name, value.Resource.OwnerScopeRef, value.Resource.Namespace) }).ToArray());
         }
         if (identity is not null && await policies.GetAsync(identity.Uid, cancellationToken) is not null)
             return new(BootstrapResourceDisposition.Skip);

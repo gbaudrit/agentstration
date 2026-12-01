@@ -158,9 +158,12 @@
   <data name="Remote.NoArchive" xml:space="preserve"><value>No package selected</value></data>
   <data name="Remote.ArchiveLimit" xml:space="preserve"><value>.zip file · up to {0} MiB</value></data>
   <data name="Stage_administration" xml:space="preserve"><value>Feature access and activation</value></data>
-  <data name="bootstrap_validation_after_administration" xml:space="preserve"><value>Validation follows access and activation administration.</value></data>
-  <data name="bootstrap_administration_invalid" xml:space="preserve"><value>The administration declaration is invalid. Check its exact target, selection and explicit values.</value></data>
-  <data name="contribution_access_denied" xml:space="preserve"><value>This feature does not authorize use in the target scope.</value></data>
-  <data name="contribution_disabled" xml:space="preserve"><value>The feature or its provider is disabled.</value></data>
-  <data name="contribution_unavailable" xml:space="preserve"><value>The required contribution is not yet materialized or available.</value></data>
+  <data name="Diagnostic.bootstrap_validation_after_administration" xml:space="preserve"><value>Validation follows access and activation administration.</value></data>
+  <data name="Diagnostic.bootstrap_administration_invalid" xml:space="preserve"><value>The administration declaration is invalid. Check its exact target, selection and explicit values.</value></data>
+  <data name="Diagnostic.contribution_access_denied" xml:space="preserve"><value>This feature does not authorize use in the target scope.</value></data>
+  <data name="Diagnostic.contribution_disabled" xml:space="preserve"><value>The feature or its provider is disabled.</value></data>
+  <data name="Diagnostic.contribution_unavailable" xml:space="preserve"><value>The required contribution is not yet materialized or available.</value></data>
+  <data name="Diagnostic.bootstrap_feature_enabled" xml:space="preserve"><value>Requested activation: enabled.</value></data>
+  <data name="Diagnostic.bootstrap_feature_disabled" xml:space="preserve"><value>Requested activation: disabled.</value></data>
+  <data name="Diagnostic.bootstrap_feature_access_default" xml:space="preserve"><value>Collection access default.</value></data>
 </root>

@@ -132,7 +132,7 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(Agentstration.Application.Work.IWorkPlanAdmissionGate)] = 3,
             [typeof(Agentstration.Flows.Application.IFlowRuntimeDefinitionResolver)] = 1,
             [typeof(Agentstration.Runtime.Abstractions.IRuntimeCapabilityMaterialProvider)] = 1,
-            [typeof(IBootstrapResourceHandler)] = 37,
+            [typeof(IBootstrapResourceHandler)] = 38,
             [typeof(Agentstration.Functions.Abstractions.INativeTransformationFunction)] = 7,
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = 3,
             [typeof(IPackResourceHandler)] = 11,
