@@ -294,6 +294,7 @@
 
 .flow-designer-page:has(.step-settings-backdrop) .designer-view-controls{visibility:hidden}
 
+.flow-designer-page>.dialog-backdrop:has(.run-dialog){z-index:140}
 .flow-designer-page .run-dialog{display:flex;flex-direction:column;width:min(1100px,calc(100vw - 48px));max-width:1100px;max-height:calc(100dvh - 48px);min-height:min(650px,calc(100dvh - 48px));box-sizing:border-box;overflow:hidden}
 .flow-designer-page .run-dialog .flow-run-input{flex:1;min-height:0;overflow:auto}
 .flow-designer-page .run-dialog textarea{min-height:320px;max-height:60dvh;resize:vertical}
