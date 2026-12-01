@@ -1,3 +1,4 @@
+using Microsoft.OData.Edm;
 using System.Data;
 using System.Globalization;
 using System.Net.Sockets;
@@ -13,10 +14,58 @@ using NpgsqlTypes;
 namespace Agentstration.Extensions.PostgreSql;
 
 /// <summary>Fixed extension-owned layout; every statement is partitioned independently of the query.</summary>
-public sealed class PostgreSqlDocumentProvider(string connectionString, JsonElement schema, TimeProvider? timeProvider = null) : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider
+public sealed class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider, IAscStructuredMaterializer
 {
-    private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
-    private readonly ODataDocumentProfile profile = new(schema);
+    private readonly string connectionString;
+    private readonly JsonElement schema;
+    private readonly TimeProvider clock;
+    private readonly ODataDocumentProfile profile;
+    private readonly CsdlDocumentModel? model;
+    private readonly AscDataSpaceTarget? adopted;
+    private readonly AscStructuredIngestionLimits? limits;
+
+    public PostgreSqlDocumentProvider(string connectionString, JsonElement schema, TimeProvider? timeProvider = null)
+    {
+        this.connectionString = connectionString;
+        this.schema = schema.Clone();
+        clock = timeProvider ?? TimeProvider.System;
+        profile = new(schema);
+    }
+
+    public PostgreSqlDocumentProvider(string connectionString, AscModelBinding binding, TimeProvider? timeProvider = null,
+        AscStructuredIngestionLimits? limits = null)
+    {
+        this.connectionString = connectionString;
+        this.limits = limits;
+        schema = binding.Model.Content.Clone();
+        clock = timeProvider ?? TimeProvider.System;
+        model = new(binding, limits);
+        profile = model.Query;
+        adopted = binding.Target;
+    }
+
+    public IReadOnlyList<AscStructuredCapability> StructuredCapabilities => PostgreSqlStorageTypes.ModelCapabilities;
+
+    public ValueTask<AscStructuredCheck> CheckModelAsync(AscDocumentContext context, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        AscStructuredEvidence.ValidateBinding(context.ModelBinding!, context.Selection, limits);
+        AscValidation.Require(model is not null && adopted == context.Selection.Target, "forbidden", "The model binding is outside the provider target.");
+        var binding = context.ModelBinding!;
+        var supported = binding.IngestionProfile is null || binding.IngestionProfile == CsdlDocumentModel.Ingestion
+            && binding.Source is { Format: "json-schema" }
+            && binding.Mapping is { Format: "structural-selection", Dialect: "1" };
+        return ValueTask.FromResult(new AscStructuredCheck(binding.Model.Digest, supported,
+            supported ? [] : ["The selected source/mapping combination is unsupported."]));
+    }
+
+    public ValueTask<IReadOnlyList<AscDocumentInput>> MaterializeAsync(
+        AscDocumentContext context, AscStructuredIngest input, CancellationToken ct)
+    {
+        AscDocumentValidation.Demand(context, "ingest");
+        AscValidation.Require(model is not null && adopted == context.Selection.Target, "forbidden", "The selected model binding differs.");
+        return ValueTask.FromResult(model.Materialize(context, input, ct));
+    }
     public string ProviderId => "postgresql-jsonb";
     public string ProviderVersion => "1.0.0";
     public JsonElement ConfigurationSchema => PostgreSqlStorageTypes.ConfigurationSchema;
@@ -31,14 +80,14 @@ public sealed class PostgreSqlDocumentProvider(string connectionString, JsonElem
         await using var command = new NpgsqlCommand("""
             CREATE SCHEMA IF NOT EXISTS asc_jsonb;
             CREATE TABLE IF NOT EXISTS asc_jsonb.documents (
-              store_id text NOT NULL, binding_id text NOT NULL, collection_id text NOT NULL,
+              store_id text NOT NULL, binding_id text NOT NULL, space_id text NOT NULL, collection_id text NOT NULL,
               publication_id text NOT NULL DEFAULT '', id text NOT NULL, revision text NOT NULL, body jsonb NOT NULL,
-              PRIMARY KEY(store_id,binding_id,collection_id,publication_id,id));
+              PRIMARY KEY(store_id,binding_id,space_id,collection_id,publication_id,id));
             CREATE INDEX IF NOT EXISTS documents_body_gin ON asc_jsonb.documents USING gin(body jsonb_path_ops);
             CREATE TABLE IF NOT EXISTS asc_jsonb.publications (
-              store_id text NOT NULL, binding_id text NOT NULL, collection_id text NOT NULL, publication_id text NOT NULL,
+              store_id text NOT NULL, binding_id text NOT NULL, space_id text NOT NULL, collection_id text NOT NULL, publication_id text NOT NULL,
               digest text NOT NULL, count integer NOT NULL, model_digest text NOT NULL, sealed boolean NOT NULL DEFAULT false,
-              PRIMARY KEY(store_id,binding_id,collection_id,publication_id));
+              PRIMARY KEY(store_id,binding_id,space_id,collection_id,publication_id));
             CREATE TABLE IF NOT EXISTS asc_jsonb.receipts (
               authority text NOT NULL, request_id text NOT NULL, request_digest text NOT NULL, result jsonb NOT NULL,
               expires_at timestamptz NOT NULL, PRIMARY KEY(authority,request_id));
@@ -75,7 +124,7 @@ public sealed class PostgreSqlDocumentProvider(string connectionString, JsonElem
             AscValidation.Require(request.ExpectedRevision is not null || total < 10000, "capacity_exceeded", "The collection document limit was reached.");
             var revision = Guid.NewGuid().ToString("N");
             var sql = request.ExpectedRevision is null
-                ? "INSERT INTO asc_jsonb.documents(store_id,binding_id,collection_id,publication_id,id,revision,body) VALUES(@store,@binding,@collection,@publication,@id,@revision,@body) ON CONFLICT DO NOTHING"
+                ? "INSERT INTO asc_jsonb.documents(store_id,binding_id,space_id,collection_id,publication_id,id,revision,body) VALUES(@store,@binding,@space,@collection,@publication,@id,@revision,@body) ON CONFLICT DO NOTHING"
                 : "UPDATE asc_jsonb.documents d SET revision=@revision,body=@body WHERE " + Partition + " AND d.id=@id AND d.revision=@expected";
             await using var command = Command(connection, transaction, context, sql);
             command.Parameters.AddWithValue("id", request.Id); command.Parameters.AddWithValue("revision", revision);
@@ -142,7 +191,15 @@ public sealed class PostgreSqlDocumentProvider(string connectionString, JsonElem
         var groups = fields.ToArray();
         foreach (var aggregate in query.Aggregates)
         {
-            var function = aggregate.Method switch { "VirtualPropertyCount" => "count(*)", "Sum" => "sum", "Min" => "min", "Max" => "max", _ => throw new AscException("unsupported_query", "Unsupported aggregate.") };
+            var flag = aggregate.Method != "VirtualPropertyCount" && ODataJsonbSql.Primitive(aggregate.Expression) == EdmPrimitiveTypeKind.Boolean;
+            var function = aggregate.Method switch
+            {
+                "VirtualPropertyCount" => "count(*)",
+                "Sum" => "sum",
+                "Min" => flag ? "bool_and" : "min",
+                "Max" => flag ? "bool_or" : "max",
+                _ => throw new AscException("unsupported_query", "Unsupported aggregate.")
+            };
             fields.Add(function == "count(*)" ? function : function + "(" + builder.Expression(aggregate.Expression) + ")");
         }
         var grouping = groups.Length == 0 ? "" : " GROUP BY " + string.Join(',', groups) + " ORDER BY " + string.Join(',', groups.Select(g => g + " ASC NULLS FIRST"));
@@ -170,9 +227,10 @@ public sealed class PostgreSqlDocumentProvider(string connectionString, JsonElem
         MutateAsync(context, "prepare", request.RequestId, request.NotAfter, request, async (connection, transaction) =>
         {
             AscDocumentValidation.Identity(request.PublicationId);
-            AscValidation.Require(request.Documents.Count is > 0 and <= 100 && request.Documents.Select(d => d.Id).Distinct(StringComparer.Ordinal).Count() == request.Documents.Count,
+            var maximumRecords = request.IngestionDigest is null ? 100 : (limits ?? new()).MaximumRecordsPerPublication;
+            AscValidation.Require(request.Documents.Count <= maximumRecords && request.Documents.Select(d => d.Id).Distinct(StringComparer.Ordinal).Count() == request.Documents.Count,
                 "limit_exceeded", "Invalid publication size or duplicate identities.");
-            var digest = AscDocumentValidation.Digest(JsonSerializer.SerializeToElement(request.Documents.OrderBy(d => d.Id, StringComparer.Ordinal)));
+            var digest = AscStructuredEvidence.PublicationDigest(request);
             var selection = context with { Selection = context.Selection with { Publication = request.PublicationId } };
             await using var existing = Command(connection, transaction, selection,
                 "SELECT digest,count,model_digest FROM asc_jsonb.publications d WHERE " + PublicationPartition);
@@ -186,18 +244,19 @@ public sealed class PostgreSqlDocumentProvider(string connectionString, JsonElem
                 }
             }
             await using var capacity = Command(connection, transaction, context,
-                "SELECT count(*) FROM asc_jsonb.publications d WHERE d.store_id=@store AND d.binding_id=@binding AND d.collection_id=@collection");
+                "SELECT count(*) FROM asc_jsonb.publications d WHERE d.store_id=@store AND d.binding_id=@binding AND d.space_id=@space AND d.collection_id=@collection");
             AscValidation.Require((long)(await capacity.ExecuteScalarAsync(ct))! < 256, "capacity_exceeded", "Retire old publications before publishing more.");
             foreach (var item in request.Documents)
             {
-                AscDocumentValidation.Identity(item.Id); AscDocumentValidation.Document(item.Value, context.Policy.MaximumDocumentBytes); DocumentModel.Validate(schema, item.Value);
+                AscDocumentValidation.Identity(item.Id); AscDocumentValidation.Document(item.Value, context.Policy.MaximumDocumentBytes);
+                if (model is null) DocumentModel.Validate(schema, item.Value);
                 await using var insert = Command(connection, transaction, selection,
-                    "INSERT INTO asc_jsonb.documents(store_id,binding_id,collection_id,publication_id,id,revision,body) VALUES(@store,@binding,@collection,@publication,@id,@revision,@body)");
+                    "INSERT INTO asc_jsonb.documents(store_id,binding_id,space_id,collection_id,publication_id,id,revision,body) VALUES(@store,@binding,@space,@collection,@publication,@id,@revision,@body)");
                 insert.Parameters.AddWithValue("id", item.Id); insert.Parameters.AddWithValue("revision", digest);
                 insert.Parameters.AddWithValue("body", NpgsqlDbType.Jsonb, item.Value.GetRawText()); await insert.ExecuteNonQueryAsync(ct);
             }
             await using var publication = Command(connection, transaction, selection,
-                "INSERT INTO asc_jsonb.publications(store_id,binding_id,collection_id,publication_id,digest,count,model_digest) VALUES(@store,@binding,@collection,@publication,@digest,@count,@model)");
+                "INSERT INTO asc_jsonb.publications(store_id,binding_id,space_id,collection_id,publication_id,digest,count,model_digest) VALUES(@store,@binding,@space,@collection,@publication,@digest,@count,@model)");
             publication.Parameters.AddWithValue("digest", digest); publication.Parameters.AddWithValue("count", request.Documents.Count);
             publication.Parameters.AddWithValue("model", profile.Descriptor.Reference.ModelDigest); await publication.ExecuteNonQueryAsync(ct);
             return new AscDocumentPublication(request.PublicationId, digest, request.Documents.Count, profile.Descriptor.Reference.ModelDigest);
@@ -298,16 +357,20 @@ public sealed class PostgreSqlDocumentProvider(string connectionString, JsonElem
     }
     private static async Task LockAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, AscDocumentContext context, CancellationToken ct)
     {
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(context.Store.StoreId + ":" + context.Store.BindingId + ":" + context.Selection.Collection));
+        var bytes = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            context.Store, DataSpace = context.Selection.Target?.DataSpaceId, context.Selection.Collection
+        }, AscContract.JsonOptions));
         await using var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(@key); DELETE FROM asc_jsonb.receipts WHERE (authority,request_id) IN (SELECT authority,request_id FROM asc_jsonb.receipts WHERE expires_at < now() ORDER BY expires_at LIMIT 256)", connection, transaction) { CommandTimeout = 10 };
         command.Parameters.AddWithValue("key", BitConverter.ToInt64(bytes)); await command.ExecuteNonQueryAsync(ct);
     }
-    private const string Partition = "d.store_id=@store AND d.binding_id=@binding AND d.collection_id=@collection AND d.publication_id=@publication";
+    private const string Partition = "d.store_id=@store AND d.binding_id=@binding AND d.space_id=@space AND d.collection_id=@collection AND d.publication_id=@publication";
     private const string PublicationPartition = Partition;
     private static NpgsqlCommand Command(NpgsqlConnection connection, NpgsqlTransaction? transaction, AscDocumentContext context, string sql)
     {
         var command = new NpgsqlCommand(sql, connection, transaction) { CommandTimeout = 10 };
         command.Parameters.AddWithValue("store", context.Store.StoreId); command.Parameters.AddWithValue("binding", context.Store.BindingId);
+        command.Parameters.AddWithValue("space", context.Selection.Target?.DataSpaceId ?? "");
         command.Parameters.AddWithValue("collection", context.Selection.Collection); command.Parameters.AddWithValue("publication", context.Selection.Publication ?? "");
         if (context.Policy.DocumentIds is not null)
             command.Parameters.AddWithValue("allowed_documents", context.Policy.DocumentIds.ToArray());

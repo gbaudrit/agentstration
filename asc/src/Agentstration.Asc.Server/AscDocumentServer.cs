@@ -106,7 +106,8 @@ public sealed partial class AscDocumentServer(
                 return new AscDocumentDescription(AscContract.Version, AscDocuments.Profile, context.Store, context.Selection,
                     provider.ProviderId, provider.ProviderVersion, context.Policy,
                     provider.QueryProfiles.Where(p => context.Policy.QueryProfiles!.Contains(p.Reference.Id, StringComparer.Ordinal)).ToArray(),
-                    provider.DocumentSchema, AscDocumentValidation.Digest(provider.DocumentSchema), provider is IAscDocumentPublisher,
+                    provider.DocumentSchema, context.Selection.Target is null ? AscDocumentValidation.Digest(provider.DocumentSchema)
+                        : AscStructuredEvidence.Digest(provider.DocumentSchema), provider is IAscDocumentPublisher,
                     provider.ConfigurationSchema)
                 {
                     Structured = context.Selection.Target is { } target && provider is IAscStructuredMaterializer structured

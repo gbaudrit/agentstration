@@ -7,6 +7,7 @@ using Agentstration.Aep.Client;
 using Agentstration.Asc.Abstractions;
 using Agentstration.Asc.Aep;
 using Agentstration.Asc.Server;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol.AspNetCore;
 using Npgsql;
@@ -31,7 +32,7 @@ public sealed class PostgreSqlOptions
 }
 
 public sealed class PostgreSqlBindingFactory(IOptionsMonitor<PostgreSqlOptions> options,
-    IHttpClientFactory clients, TimeProvider? timeProvider = null) : IAscDocumentAepBindingFactory
+    IHttpClientFactory clients, TimeProvider? timeProvider = null, AscStructuredIngestionLimits? limits = null) : IAscDocumentAepBindingFactory
 {
     public IReadOnlyList<AepStorageTypeContribution> Contributions => PostgreSqlStorageTypes.Contributions;
     public async ValueTask<AscDocumentBinding> CreateAsync(AepStorageBindingRequest request, ClaimsPrincipal caller, CancellationToken ct)
@@ -41,14 +42,27 @@ public sealed class PostgreSqlBindingFactory(IOptionsMonitor<PostgreSqlOptions> 
             "invalid_request", "JSONB physical layout is owned by the provider.");
         var store = AscValidation.Parse<AscStoreRef>(request.Store);
         var requested = AscValidation.Parse<AscDocumentPolicy>(request.DatasetRule);
-        var declarations = request.DocumentCollections!.Value.Deserialize<AscDocumentCollectionDeclaration[]>(AscContract.JsonOptions)!;
-        AscValidation.Require(declarations.Length is > 0 and <= 32 && declarations.Select(c => c.Id).Distinct(StringComparer.Ordinal).Count() == declarations.Length,
-            "invalid_request", "Invalid logical collection declarations.");
-        var collection = declarations.SingleOrDefault(c => c.Id == requested.Collection)
-            ?? throw new AscException("forbidden", "The requested collection is not configured.");
-        DocumentModel.ValidateSchema(collection.Schema);
-        var envelope = AscValidation.Parse<PostgreSqlDocumentEnvelope>(request.Envelope).For(collection.Id);
-        var policy = AscDocumentValidation.Intersect(AscDocumentValidation.Intersect(envelope, collection.Policy), requested);
+        var model = request.ModelBinding is { } definition ? AscValidation.Parse<AscModelBinding>(definition) : null;
+        var selection = request.DocumentSelection is { } exact ? AscValidation.Parse<AscDocumentSelection>(exact) : new(requested.Collection);
+        var envelope = AscValidation.Parse<PostgreSqlDocumentEnvelope>(request.Envelope).For(requested.Collection);
+        var policy = AscDocumentValidation.Intersect(envelope, requested);
+        JsonElement? schema = null;
+        if (model is not null)
+        {
+            AscStructuredEvidence.ValidateBinding(model, selection, limits);
+            policy = policy with { Put = false, Delete = false };
+        }
+        else
+        {
+            var declarations = AscValidation.Parse<AscDocumentCollectionDeclaration[]>(request.DocumentCollections!.Value);
+            AscValidation.Require(declarations.Length is > 0 and <= 32 && declarations.Select(c => c.Id).Distinct(StringComparer.Ordinal).Count() == declarations.Length,
+                "invalid_request", "Invalid logical collection declarations.");
+            var collection = declarations.SingleOrDefault(c => c.Id == requested.Collection)
+                ?? throw new AscException("forbidden", "The requested collection is not configured.");
+            DocumentModel.ValidateSchema(collection.Schema);
+            schema = collection.Schema;
+            policy = AscDocumentValidation.Intersect(policy, collection.Policy);
+        }
         using var http = clients.CreateClient("postgresql-secret-access");
         var values = new AepValueResolver(request.Connection, http);
         async Task<string> Text(string name)
@@ -76,7 +90,9 @@ public sealed class PostgreSqlBindingFactory(IOptionsMonitor<PostgreSqlOptions> 
             IncludeErrorDetail = false,
             ApplicationName = "Agentstration ASC JSONB"
         };
-        var provider = new PostgreSqlDocumentProvider(connection.ConnectionString, collection.Schema, timeProvider);
+        var provider = model is null
+            ? new PostgreSqlDocumentProvider(connection.ConnectionString, schema!.Value, timeProvider)
+            : new PostgreSqlDocumentProvider(connection.ConnectionString, model, timeProvider, limits);
         if (options.CurrentValue.ProvisionSchema) await provider.InitializeAsync(ct);
         var subject = caller.FindFirstValue(ClaimTypes.NameIdentifier)!;
         return new(store, policy, provider, (call, token) =>
@@ -84,8 +100,8 @@ public sealed class PostgreSqlBindingFactory(IOptionsMonitor<PostgreSqlOptions> 
             token.ThrowIfCancellationRequested();
             AscValidation.Require(options.CurrentValue.Authorizes(call.User) && call.User!.FindFirstValue(ClaimTypes.NameIdentifier) == subject,
                 "forbidden", "The caller is no longer authorized.");
-            return ValueTask.FromResult(new AscDocumentContext(store, new(collection.Id), subject, "postgresql-grant-v1", policy));
-        });
+            return ValueTask.FromResult(new AscDocumentContext(store, selection, subject, "postgresql-grant-v1", policy));
+        }) { ModelBinding = model };
     }
 }
 
@@ -93,6 +109,10 @@ public static class PostgreSqlHosting
 {
     public static IServiceCollection AddPostgreSqlDocuments(this IServiceCollection services, IConfiguration configuration)
     {
+        var limits = configuration.GetSection(AscStructuredIngestionLimits.SectionName).Get<AscStructuredIngestionLimits>() ?? new();
+        limits.Validate();
+        services.AddSingleton(limits);
+        services.Configure<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>(o => o.Limits.MaxRequestBodySize = limits.MaximumRequestBytes);
         services.AddOptions<PostgreSqlOptions>().BindConfiguration("PostgreSqlDocuments")
             .Validate(o => o.AllowedHostsWithoutTls is { Length: <= 32 } hosts
                 && hosts.All(host => host is { Length: > 0 and <= 253 }
@@ -120,8 +140,9 @@ public static class PostgreSqlHosting
         services.AddAepEnrollmentAuthentication(configuration);
         services.AddSingleton(sp => new AscDocumentAepBindings(sp.GetRequiredService<IAscDocumentAepBindingFactory>(),
             sp.GetRequiredService<IHttpContextAccessor>(), caller => sp.GetRequiredService<IOptionsMonitor<PostgreSqlOptions>>().CurrentValue.Authorizes(caller),
-            sp.GetRequiredService<TimeProvider>()));
-        services.AddSingleton(sp => new AscDocumentServer(sp.GetRequiredService<AscDocumentAepBindings>().ResolveAsync, sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(), limits));
+        services.AddSingleton(sp => new AscDocumentServer(sp.GetRequiredService<AscDocumentAepBindings>().ResolveAsync,
+            sp.GetRequiredService<TimeProvider>(), ingestionLimits: limits));
         services.AddMcpServer().WithHttpTransport(o => o.SessionMode = HttpServerSessionMode.Stateless)
             .WithListToolsHandler((r, ct) => r.Services!.GetRequiredService<AscDocumentServer>().ListToolsAsync(r, ct))
             .WithCallToolHandler((r, ct) => r.Services!.GetRequiredService<AscDocumentServer>().CallToolAsync(r, ct));
@@ -130,7 +151,10 @@ public static class PostgreSqlHosting
     public static WebApplication MapPostgreSqlDocuments(this WebApplication app)
     {
         app.UseAuthentication(); app.UseAuthorization(); app.MapAgentstrationAep(); app.MapAscDocumentAepBindings();
-        app.MapMcp("/mcp").RequireAuthorization(AepAuthenticationDefaults.Policy); return app;
+        var limits = app.Services.GetRequiredService<AscStructuredIngestionLimits>();
+        app.MapMcp("/mcp").WithMetadata(new RequestSizeLimitAttribute(limits.MaximumIngestionRequestBytes))
+            .RequireAuthorization(AepAuthenticationDefaults.Policy);
+        return app;
     }
 }
 
@@ -139,7 +163,6 @@ public static class PostgreSqlProgram
     public static async Task Main(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
-        builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 100000);
         builder.Services.AddPostgreSqlDocuments(builder.Configuration);
         var app = builder.Build(); app.MapPostgreSqlDocuments(); await app.RunAsync();
     }

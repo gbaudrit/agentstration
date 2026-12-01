@@ -402,3 +402,19 @@ records. Intersection never widens a set. Subset policies cannot authorize
 mutation/publication and fail for providers without explicit subset support.
 PostgreSQL applies the parameterized restriction before aggregates and paging.
 No IDs or physical selectors become caller-editable relay arguments.
+
+## DataSpace model adoption and PostgreSQL development storage
+
+A DataSpace is a scoped resource with its own UID and provider-authorized
+model revisions. Create it with an exact Storage reference, then adopt a
+reviewed CSDL JSON 4.01 Schema through the DataSpace Console or the
+`/api/data-spaces/{name}/adopt` operation. Adoption checks the observed
+resource ETag and provider support before saving the model and derived
+entity-set UIDs.
+
+The PostgreSQL reference layout includes an independent DataSpace identity
+in the physical publication and record partitions. An existing disposable
+development database with the previous document layout requires an explicit
+reseed into a new empty database and a matching Storage configuration.
+Operator-controlled provisioning creates the expected layout in that
+database. Ordinary startup preserves existing tables and stored data.

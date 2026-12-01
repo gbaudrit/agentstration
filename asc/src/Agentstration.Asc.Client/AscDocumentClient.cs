@@ -39,7 +39,7 @@ public sealed class AscDocumentClient
             "forbidden", "The provider changed the selected target.");
         AscDocumentValidation.Policy(description.Policy);
         AscValidation.Require(description.Policy.Collection == selection.Collection, "invalid_result", "The provider changed the collection policy.");
-        AscValidation.Require(description.SchemaDigest == AscDocumentValidation.Digest(description.DocumentSchema)
+        AscValidation.Require(description.SchemaDigest == (selection.Target is null ? AscDocumentValidation.Digest(description.DocumentSchema) : AscStructuredEvidence.Digest(description.DocumentSchema))
             && description.QueryProfiles.Count <= 8
             && description.QueryProfiles.All(p => p.Reference.ModelDigest == description.SchemaDigest),
             "invalid_result", "Invalid model/schema evidence.");

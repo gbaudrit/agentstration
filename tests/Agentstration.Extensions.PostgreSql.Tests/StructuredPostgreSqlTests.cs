@@ -1,0 +1,120 @@
+using System.Text;
+using System.Text.Json;
+using Agentstration.Asc.Abstractions;
+using Agentstration.Asc.OData;
+using Agentstration.Extensions.PostgreSql;
+
+namespace Agentstration.Extensions.PostgreSql.Tests;
+
+[TestClass]
+public sealed class StructuredPostgreSqlTests
+{
+    private static readonly JsonElement Definition = Json("""
+        {
+          "$Version":"4.01","$EntityContainer":"Fixture.Container",
+          "Fixture":{
+            "Entry":{"$Kind":"EntityType","$Key":["Id"],"Id":{"$Type":"Edm.Guid"},
+              "title":{"$Type":"Edm.String"},"score":{"$Type":"Edm.Int64","$Nullable":true}},
+            "Container":{"$Kind":"EntityContainer","Entries":{"$Collection":true,"$Type":"Fixture.Entry"}}
+          }
+        }
+        """);
+
+    [TestMethod]
+    public async Task MapsCsdLWithStableKeysAndRejectsInvalidDomain()
+    {
+        var binding = Binding();
+        var provider = new PostgreSqlDocumentProvider("", binding);
+        var context = Context(binding);
+        var input = Ingest("""{"items":[{"title":"first","score":123},{"title":"next","discard":true}]}""");
+        var first = await provider.MaterializeAsync(context, input, default);
+        var replay = await provider.MaterializeAsync(context, input, default);
+        Assert.HasCount(2, first);
+        Assert.AreEqual(first[0].Id, replay[0].Id);
+        Assert.AreNotEqual(first[0].Id, first[1].Id);
+        Assert.IsTrue(first[0].Value.GetProperty("Id").TryGetGuid(out _));
+        Assert.IsFalse(first[1].Value.TryGetProperty("discard", out _));
+        var error = await Assert.ThrowsAsync<AscException>(async () =>
+            await provider.MaterializeAsync(context, Ingest("""{"items":[{"title":"bad","score":9223372036854775808}]}"""), default));
+        Assert.AreEqual("invalid_input", error.Code);
+    }
+
+    [TestMethod]
+    public async Task PostgreSqlKeepsSpacesAndEmptyPublicationsIndependent()
+    {
+        var connection = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
+        if (string.IsNullOrEmpty(connection))
+            Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the local PostgreSQL lane.");
+        var first = Binding();
+        var second = first with { Target = first.Target with { DataSpaceId = Guid.NewGuid().ToString("N") } };
+        var firstProvider = new PostgreSqlDocumentProvider(connection, first);
+        var secondProvider = new PostgreSqlDocumentProvider(connection, second);
+        await firstProvider.InitializeAsync(default);
+        var a = Context(first);
+        var b = Context(second) with { Store = a.Store };
+        var firstRequest = Ingest("""{"items":[{"title":"a"},{"title":"b","score":12}]}""");
+        var nextRequest = Ingest("""{"items":[]}""");
+        var aStage = await firstProvider.PrepareAsync(a, await PrepareAsync(firstProvider, a, firstRequest), default);
+        var bStage = await secondProvider.PrepareAsync(b, await PrepareAsync(secondProvider, b, nextRequest), default);
+        a = Retained(a, aStage);
+        b = Retained(b, bStage);
+        await firstProvider.SealAsync(a, new("seal", aStage.Id, aStage.Digest), default);
+        await secondProvider.SealAsync(b, new("seal", bStage.Id, bStage.Digest), default);
+        var query = new AscDocumentQuery("query", firstProvider.QueryProfiles.Single().Reference,
+            Json("""{"$orderby":"score"}"""), 1);
+        var page = await firstProvider.QueryAsync(a, query, null, default);
+        Assert.AreEqual("a", page.Documents.Single().Value.GetProperty("title").GetString());
+        Assert.IsNotNull(page.Position);
+        var next = await firstProvider.QueryAsync(a, query, page.Position, default);
+        Assert.AreEqual("b", next.Documents.Single().Value.GetProperty("title").GetString());
+        Assert.IsEmpty((await secondProvider.QueryAsync(b, query, null, default)).Documents);
+        var wrong = await Assert.ThrowsAsync<AscException>(async () =>
+            await secondProvider.InspectAsync(b, new("inspect", aStage.Id, aStage.Digest), default));
+        Assert.AreEqual("version_unavailable", wrong.Code);
+    }
+
+    private static async Task<AscDocumentPrepare> PrepareAsync(PostgreSqlDocumentProvider provider, AscDocumentContext context, AscStructuredIngest request) =>
+        new(request.RequestId, request.NotAfter, request.PublicationId, await provider.MaterializeAsync(context, request, default))
+        { IngestionDigest = AscStructuredEvidence.Digest(request.LogicalData) };
+
+    private static AscDocumentContext Retained(AscDocumentContext context, AscDocumentPublication publication) =>
+        context with { Selection = context.Selection with { Publication = publication.Id, PublicationDigest = publication.Digest } };
+
+    private static AscDocumentContext Context(AscModelBinding binding) =>
+        new(new(Guid.NewGuid().ToString("N"), "binding", "revision"),
+            new(binding.Target.EntitySetId) { Target = binding.Target },
+            "test-user", "test-grant", new(binding.Target.EntitySetId, Publish: true, QueryProfiles: [ODataDocumentProfile.Id]))
+        { ModelBinding = binding };
+
+    private static AscModelBinding Binding()
+    {
+        var model = Native(CsdlDocumentModel.Format, CsdlDocumentModel.Dialect, Definition);
+        return new(new(Guid.NewGuid().ToString("N"), "entries", "adoption", model.Digest), "Entries", model,
+            Native("json-schema", "2020-12", Json("""
+                {"type":"object","required":["items"],"properties":{
+                  "items":{"type":"array","items":{"type":"object","required":["title"],"properties":{
+                    "title":{"type":"string"},"score":{"type":"integer"}
+                  }}}
+                }}
+                """)),
+            Native("structural-selection", "1", Json("""
+                {"sourcePointer":"/items","targetEntitySet":"Entries","properties":[
+                  {"sourceName":"title","targetName":"title","children":[]},
+                  {"sourceName":"score","targetName":"score","children":[]}
+                ],"key":{"targetName":"Id","kind":1,"sourceName":null}}
+                """)), CsdlDocumentModel.Ingestion);
+    }
+
+    private static AscModelDefinition Native(string format, string dialect, JsonElement content) =>
+        new(format, dialect, "1", AscStructuredEvidence.Digest(content), content);
+
+    private static AscStructuredIngest Ingest(string input) =>
+        new("ingest", DateTimeOffset.UtcNow.AddMinutes(2), "publication", Json(input),
+            new("application/json", AscValidation.Digest(Encoding.UTF8.GetBytes(input))));
+
+    private static JsonElement Json(string input)
+    {
+        using var document = JsonDocument.Parse(input);
+        return document.RootElement.Clone();
+    }
+}

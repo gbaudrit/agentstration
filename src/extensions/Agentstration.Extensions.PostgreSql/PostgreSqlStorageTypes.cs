@@ -34,6 +34,12 @@ public static class PostgreSqlStorageTypes
      new("database", true, AepValueType.Text, AepValueProtection.Standard),
      new("username", true, AepValueType.Text, AepValueProtection.Standard),
      new("password", true, AepValueType.Text, AepValueProtection.Secured)];
+    public static IReadOnlyList<AscStructuredCapability> ModelCapabilities { get; } =
+    [
+        new(CsdlDocumentModel.Format, CsdlDocumentModel.Dialect, CsdlDocumentModel.Ingestion,
+            new(ODataDocumentProfile.Id, ODataDocumentProfile.Version, ODataDocumentProfile.Encoding),
+            ["entity-set", "entity-type", "complex-type", "simple-key", "primitive-scalar", "embedded-collection"])
+    ];
     public static IReadOnlyList<AepStorageTypeContribution> Contributions { get; } =
     [new(TypeId, "PostgreSQL JSONB documents", Version,
         [new(Version, AepSchemaDigest.Compute(ConfigurationSchema), ConfigurationSchema,
@@ -41,7 +47,14 @@ public static class PostgreSqlStorageTypes
             new(false, false, false, false), new(100, 65536, 65536),
             new(AscDocuments.Profile, "documents", "ascdoc", "postgresql-jsonb", Version)
             { Contract = AscContract.Identity, Revision = AscContract.Version, McpProtocolVersion = AepStorageProtocol.McpProtocolVersion })
-        { Documents = new(true, true, true, true, true, [new(ODataDocumentProfile.Id, ODataDocumentProfile.Version, ODataDocumentProfile.Encoding)]) { DocumentSelection = true } }])];
+        { Documents = new(true, true, true, true, true, [new(ODataDocumentProfile.Id, ODataDocumentProfile.Version, ODataDocumentProfile.Encoding)]) {
+            DocumentSelection = true,
+            Structured = ModelCapabilities.Select(capability => new AepStorageStructuredCapability(
+                capability.ModelFormat, capability.ModelDialect,
+                new(capability.Ingestion.Id, capability.Ingestion.Version, capability.Ingestion.Encoding),
+                new(capability.Query.Id, capability.Query.Version, capability.Query.Encoding),
+                capability.SupportedConstructs)).ToArray()
+        } }])];
 }
 
 /// <summary>Independent service contribution; Storage binds compatible exports, never this contributor's identity.</summary>
