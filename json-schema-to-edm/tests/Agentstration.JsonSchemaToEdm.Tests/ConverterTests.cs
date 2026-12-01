@@ -1,0 +1,117 @@
+using System.Text;
+using System.Text.Json;
+using Microsoft.OData.Edm;
+using Microsoft.OData.Edm.Csdl;
+
+namespace Agentstration.JsonSchemaToEdm.Tests;
+
+[TestClass]
+public sealed class ConverterTests
+{
+    private static readonly ConversionOptions Options = new(JsonSchemaConverter.Draft202012);
+
+    [TestMethod]
+    public void ConvertsSelectedCollectionAndNestedFields()
+    {
+        var schema = Parse("""
+            {
+              "$schema":"https://json-schema.org/draft/2020-12/schema",
+              "type":"object","properties":{
+                "channel":{"type":"object","properties":{
+                  "items":{"type":"array","items":{"$ref":"#/$defs/Item"}}
+                }}
+              },
+              "$defs":{"Item":{"type":"object","required":["title"],"properties":{
+                "title":{"type":"string"},
+                "secret":{"type":"string"},
+                "tags":{"type":"array","items":{"type":"string"}},
+                "people":{"type":"array","items":{"type":"object","properties":{
+                  "name":{"type":"string"},"password":{"type":"string"}
+                }}}
+              }}}
+            }
+            """);
+        var selection = new StructuralSelection("/channel/items",
+            [new("title"), new("tags"), new("people", [new("name", TargetName: "displayName")])]);
+        var result = JsonSchemaConverter.Convert(schema, selection, Options);
+        var again = JsonSchemaConverter.Convert(schema, selection, Options);
+        Assert.IsTrue(result.Succeeded, DiagnosticText(result));
+        Assert.AreEqual(result.Csdl!.Value.GetRawText(), again.Csdl!.Value.GetRawText());
+        Assert.AreEqual("4.01", result.Csdl.Value.GetProperty("$Version").GetString());
+        var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(result.Csdl.Value.GetRawText()));
+        Assert.IsTrue(CsdlReader.TryParse(ref reader, out var roundTrip, out var errors), string.Join(", ", errors ?? []));
+        var entity = roundTrip.EntityContainer.FindEntitySet("Records").EntityType;
+        Assert.AreEqual(EdmPrimitiveTypeKind.Guid, entity.Key().Single().Type.PrimitiveKind());
+        Assert.IsFalse(entity.FindProperty("title").Type.IsNullable);
+        Assert.IsNull(entity.FindProperty("secret"));
+        Assert.AreEqual(EdmPrimitiveTypeKind.String, entity.FindProperty("tags").Type.AsCollection().ElementType().PrimitiveKind());
+        var person = entity.FindProperty("people").Type.AsCollection().ElementType().AsComplex().ComplexDefinition();
+        Assert.IsNotNull(person.FindProperty("displayName"));
+        Assert.IsNull(person.FindProperty("password"));
+        Assert.AreEqual(new KeySupply("Id", KeySupplyKind.GeneratedGuid, null), result.Mapping!.Key);
+        Assert.AreEqual("displayName", result.Mapping.Properties[2].Children[0].TargetName);
+    }
+
+    [TestMethod]
+    public void DeclaresARequiredBusinessKeyAndNativeDefaults()
+    {
+        var schema = Parse("""
+            {"type":"object","required":["code"],"properties":{
+               "code":{"type":"integer"},"score":{"type":"number","default":12.125},
+               "active":{"type":"boolean","default":true},"notes":{"type":["string","null"]},
+               "published":{"type":"string","format":"date-time","default":"2026-03-01T10:20:30.123+01:00"},
+               "date":{"type":"string","format":"date","default":"2026-03-01"}
+            }}
+            """);
+        var select = new StructuralSelection("", [new("code", TargetName: "key"), new("score"),
+            new("active"), new("notes"), new("published"), new("date")]);
+        var result = JsonSchemaConverter.Convert(schema, select, Options with { BusinessKeySourceName = "code" });
+        Assert.IsTrue(result.Succeeded, DiagnosticText(result));
+        Assert.AreEqual(new KeySupply("key", KeySupplyKind.SourceProperty, "code"), result.Mapping!.Key);
+        var record = result.Csdl!.Value.GetProperty("Structured").GetProperty("Record");
+        Assert.IsTrue(record.GetProperty("score").TryGetProperty("$DefaultValue", out _));
+        Assert.HasCount(3, result.Diagnostics.Where(d => d.Code is "numeric_domain" or "temporal_domain"));
+        Assert.AreEqual("Edm.Int64", record.GetProperty("key").GetProperty("$Type").GetString());
+    }
+
+    [DataRow("""{"type":"object","properties":{"a":{"type":"string"}}}""", "invalid_business_key", "/properties/a")]
+    [DataRow("""{"type":"object","required":["a"],"properties":{"a":{"type":["string","null"]}}}""", "invalid_business_key", "/properties/a")]
+    [DataRow("""{"type":"object","required":["a"],"properties":{"a":{"type":"number","default":1.00000000000000000000000000001}}}""", "unsupported_default", "/properties/a/default")]
+    [DataRow("""{"type":"object","required":["a"],"properties":{"a":{"type":"integer","default":9223372036854775808}}}""", "unsupported_default", "/properties/a/default")]
+    [DataRow("""{"type":"object","required":["a"],"properties":{"a":{"type":"string","format":"time"}}}""", "unsupported_format", "/properties/a")]
+    [DataRow("""{"type":"object","required":["a"],"properties":{"a":{"type":"string","format":"date-time","default":"2026-03-01T10:20:30.12345678Z"}}}""", "unsupported_default", "/properties/a/default")]
+    [DataRow("""{"type":"object","properties":{"a":{"$ref":"#"}}}""", "invalid_property_selection", "")]
+    [DataRow("""{"type":"object","properties":{"a":{"$ref":"https://example.test/other"}}}""", "unsupported_reference", "/properties/a")]
+    [DataRow("""{"type":"object","properties":{"a":{"type":"string","oneOf":[{"const":"x"},{"const":"y"}]}}}""", "unsupported_schema_construct", "/properties/a/oneOf")]
+    [TestMethod]
+    public void RejectsUnrepresentableKeysDefaultsAndSchemaConstructs(string input, string code, string schemaPath)
+    {
+        var result = JsonSchemaConverter.Convert(Parse(input), new("", [new("a")]), Options with { BusinessKeySourceName = "a" });
+        Assert.IsFalse(result.Succeeded);
+        Assert.IsNull(result.Mapping);
+        Assert.IsTrue(result.Diagnostics.Any(d => d.Code == code && d.SchemaPointer == schemaPath), DiagnosticText(result));
+    }
+
+    [TestMethod]
+    public void ReportsCycleAndChecksExplicitDialect()
+    {
+        var schema = Parse("""
+            {"$schema":"http://json-schema.org/draft-07/schema#","type":"object",
+             "properties":{"a":{"$ref":"#/definitions/A"}},
+             "definitions":{"A":{"$ref":"#/definitions/B"},"B":{"$ref":"#/definitions/A"}}}
+            """);
+        var selection = new StructuralSelection("", [new("a")]);
+        Assert.AreEqual("dialect_mismatch", JsonSchemaConverter.Convert(schema, selection, Options).Diagnostics.Single().Code);
+        var cyclic = JsonSchemaConverter.Convert(schema, selection, Options with { SourceDialect = JsonSchemaConverter.Draft7 });
+        Assert.IsTrue(cyclic.Diagnostics.Any(d => d.Code == "cyclic_reference"), DiagnosticText(cyclic));
+    }
+
+    private static JsonElement Parse(string input)
+    {
+        using var document = JsonDocument.Parse(input);
+        return document.RootElement.Clone();
+    }
+
+    private static string DiagnosticText(ConversionResult result) =>
+        string.Join(Environment.NewLine, result.Diagnostics.Select(d => $"{d.Code} {d.SchemaPointer} {d.Message}"));
+}
