@@ -18,7 +18,7 @@ namespace Agentstration.Infrastructure.Storage;
 
 internal sealed class StructuredContentIngestion(
     DataSpaceService spaces, StructuredDataSpaceStorage storage, ISchemaBindingResolver bindings,
-    TransformationFunctionService transformations, IStorageContentGateway content, IResourceScopeOperations scopes,
+    TransformationFunctionService transformations, IStorageContentGateway content, DataSpaceMaterialization materializations, IResourceScopeOperations scopes,
     ICurrentRequestContext current, IAuthorizationService authorization, AscStructuredIngestionLimits limits,
     StorageContentOptions storageLimits) : IStructuredIngestion
 {
@@ -137,6 +137,20 @@ internal sealed class StructuredContentIngestion(
         var proof = new AscDocumentPublication(receipt.PublicationId, receipt.Digest, receipt.Count, receipt.ModelDigest);
         _ = await storage.ExecuteAsync(target, Consumer(plan), null, proof, true,
             (client, token) => client.SealAsync(new("seal-" + receipt.PublicationId, receipt.PublicationId, receipt.Digest), token), ct);
+    }
+
+    public async Task<StoragePublicationReference> RetainAsync(
+        AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct)
+    {
+        await RequireWriteAsync(ct);
+        var target = await spaces.ResolveAsync(plan.Destination, plan.EntitySetUid, ct);
+        var reference = new DataSpaceMaterializationReference(plan.Destination.Address, plan.Destination.Uid,
+            plan.Destination.ModelRevisionUid, plan.EntitySetUid, receipt.PublicationId, receipt.Digest, receipt.ModelDigest,
+            receipt.MappingDigest, receipt.AdaptationDigest, receipt.Members.Select(member => new DataSpaceMaterializedRecord(member.Id, member.ContentDigest)).ToArray());
+        var owner = Consumer(plan);
+        var bytes = await materializations.CollectAsync(target, owner, reference, ct);
+        return new(new(target.Space.Definition.Storage, owner, new(List: false, Stat: false, Read: true)), receipt.PublicationId,
+            receipt.Digest, bytes.Length, StorageRecordSets.Digest(bytes)) { DataSpace = reference };
     }
 
     private async Task<StructuredIngestionReceipt> PrepareBytesAsync(AcceptedStructuredIngestion plan,

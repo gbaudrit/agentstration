@@ -11,7 +11,7 @@ namespace Agentstration.Infrastructure.Storage;
 /// <summary>Retains the established Artifact publication boundary while selecting the actual representation explicitly.</summary>
 public sealed class StoragePublicationGateway(LocalStoragePublicationGateway local, IStorageDocumentGateway documents,
     IStorageResolver storages, ICurrentRequestContext current, TimeProvider? clock = null,
-    StorageContentOptions? options = null) : IStoragePublicationGateway
+    StorageContentOptions? options = null, IStorageStructuredMaterialization? structured = null) : IStoragePublicationGateway
 {
     private readonly StorageContentOptions limits = options ?? new();
     public async Task ValidateAsync(StorageContentRequest target, CancellationToken ct)
@@ -69,6 +69,12 @@ public sealed class StoragePublicationGateway(LocalStoragePublicationGateway loc
     }
     public async Task<ReadOnlyMemory<byte>> ReadAsync(StoragePublicationReference reference, long offset, int length, CancellationToken ct)
     {
+        if (reference.DataSpace is not null)
+        {
+            if (structured is null)
+                throw new StorageException("storage_structured_materialization_unavailable", "Structured materialization is unavailable.");
+            return await structured.ReadAsync(reference, offset, length, ct);
+        }
         if (reference.Records is not null)
         {
             if (reference.Length > limits.MaximumObjectBytes || offset < 0 || offset > reference.Length
@@ -112,6 +118,12 @@ public sealed class StoragePublicationGateway(LocalStoragePublicationGateway loc
     }
     public async Task<bool> RetireAsync(StoragePublicationReference reference, CancellationToken ct)
     {
+        if (reference.DataSpace is not null)
+        {
+            if (structured is null)
+                throw new StorageException("storage_structured_materialization_unavailable", "Structured materialization is unavailable.");
+            return await structured.RetireAsync(reference, ct);
+        }
         if (reference.Records is not null)
         {
             var members = RecordMembers(reference);

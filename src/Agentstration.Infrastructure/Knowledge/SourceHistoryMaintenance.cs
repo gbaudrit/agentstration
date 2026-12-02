@@ -67,10 +67,9 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
                     { Generation = checked(claimed.Value.Generation + 1), ContentRetiringAt = null, ContentRetirementPending = true }, claimed.ETag, false, ct));
                     continue;
                 }
-                var target = DataSourceDatasetCompositionService.Target(item, consumer);
                 var retired = item.Publication is { } publication
                     ? await publications.RetireAsync(publication, ct)
-                    : await content.RetireAsync(target, item.Content!, ct);
+                    : await content.RetireAsync(DataSourceDatasetCompositionService.Target(item, consumer), item.Content!, ct);
                 _ = await InWorkspaceAsync(() => resources.PutExactAsync(item.ScopeRef!.Value, claimed.Value with
                 {
                     Generation = checked(claimed.Value.Generation + 1),

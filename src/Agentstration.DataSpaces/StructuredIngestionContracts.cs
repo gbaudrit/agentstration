@@ -30,4 +30,5 @@ public interface IStructuredIngestion
     Task<StructuredIngestionReceipt> PrepareRetainedAsync(AcceptedStructuredIngestion plan, string publicationId,
         StructuredRetainedInput input, DateTimeOffset notAfter, CancellationToken ct);
     Task SealAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct);
+    Task<StoragePublicationReference> RetainAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct);
 }
