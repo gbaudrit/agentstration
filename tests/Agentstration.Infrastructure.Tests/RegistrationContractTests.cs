@@ -39,7 +39,7 @@ public sealed class RegistrationContractTests
         {
             [typeof(ISecretVaultProvider)] = (2, ServiceLifetime.Singleton),
             [typeof(Agentstration.Secrets.ISecretUsageProvider)] = (2, ServiceLifetime.Singleton),
-            [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = (5, ServiceLifetime.Singleton),
+            [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = (2, ServiceLifetime.Singleton),
             [typeof(IBootstrapContributionResourceResolver)] = (4, ServiceLifetime.Singleton),
             [typeof(IBootstrapResourceHandler)] = (31, ServiceLifetime.Scoped),
@@ -50,8 +50,8 @@ public sealed class RegistrationContractTests
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(IToolExecutionEventSink)] = (2, ServiceLifetime.Singleton),
-            [typeof(IInternalMcpToolDefinitionProvider)] = (60, ServiceLifetime.Singleton),
-            [typeof(IInternalMcpToolHandler)] = (60, ServiceLifetime.Singleton),
+            [typeof(IInternalMcpToolDefinitionProvider)] = (56, ServiceLifetime.Singleton),
+            [typeof(IInternalMcpToolHandler)] = (56, ServiceLifetime.Singleton),
             [typeof(IFlowVersionActivationGuard)] = (4, ServiceLifetime.Singleton),
             [typeof(IFlowDeletionGuard)] = (3, ServiceLifetime.Singleton),
             [typeof(IWorkExecutionScopeAccessor)] = (2, ServiceLifetime.Singleton)

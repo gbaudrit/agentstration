@@ -142,7 +142,42 @@ public sealed partial class AscDocumentServer(
                     && AscStructuredEvidence.IsDigest(receipt.Publication.Digest) && receipt.AffectedRecords is { Count: <= 100 },
                     "invalid_result", "The provider returned inconsistent write evidence.");
                 return receipt;
+            case "follow_related":
+                var follow = AscValidation.Parse<AscRelatedRead>(args);
+                AscDocumentValidation.Identity(follow.RecordId);
+                await VerifyPublicationAsync(provider, context, ct);
+                var reader = provider as IAscRelatedPublications
+                    ?? throw new AscException("unsupported_capability", "The provider cannot navigate this relation.");
+                var relation = context.ModelBinding!.RelatedSet!;
+                var parent = await reader.FollowRelatedAsync(context, follow, ct);
+                AscValidation.Require(parent.Target == (context.Selection.Target! with { EntitySetId = relation.EntitySetId })
+                    && parent.PublicationId == context.Selection.Publication && parent.PublicationDigest == context.Selection.PublicationDigest
+                    && parent.Record.Value.ValueKind == JsonValueKind.Object
+                    && parent.Record.Value.EnumerateObject().All(field => relation.ParentReadProperties!.Contains(field.Name, StringComparer.Ordinal)),
+                    "invalid_result", "The provider changed the authorized navigation projection.");
+                _ = Check(parent.Record, context);
+                return parent;
+            case "ingest_related":
+                var related = provider as IAscRelatedPublications
+                    ?? throw new AscException("unsupported_capability", "The provider cannot publish related sets.");
+                var relatedInput = AscValidation.Parse<AscStructuredIngest>(args);
+                CheckLogicalInputSize(relatedInput.LogicalData);
+                AscValidation.Deadline(relatedInput.NotAfter, clock);
+                AscDocumentValidation.Identity(relatedInput.PublicationId);
+                var group = await related.PublishRelatedAsync(context, relatedInput, ct);
+                AscValidation.Require(group.ChildTarget == context.Selection.Target
+                    && group.ParentTarget == (group.ChildTarget with { EntitySetId = context.ModelBinding!.RelatedSet!.EntitySetId })
+                    && group.ChildPublication.Id == relatedInput.PublicationId && group.ParentPublication.Id == relatedInput.PublicationId
+                    && group.ChildPublication.Digest == group.ParentPublication.Digest
+                    && AscStructuredEvidence.IsDigest(group.ChildPublication.Digest)
+                    && group.ChildPublication.SchemaDigest == group.ChildTarget.ModelDigest && group.ParentPublication.SchemaDigest == group.ParentTarget.ModelDigest
+                    && group.ChildPublication.Count >= 0 && group.ChildPublication.Count <= limits.MaximumRecordsPerPublication
+                    && group.ParentPublication.Count >= 0 && group.ParentPublication.Count <= limits.MaximumRecordsPerPublication
+                    && group.Members is { } && group.Members.Count == (long)group.ChildPublication.Count + group.ParentPublication.Count,
+                    "invalid_result", "The related publication proof does not match the accepted sets.");
+                return group;
             case "ingest":
+                AscValidation.Require(context.ModelBinding?.RelatedSet is null, "invalid_request", "Use atomic related publication for this binding.");
                 return await IngestAsync(provider, context, AscValidation.Parse<AscStructuredIngest>(args), ct);
             case "get":
                 await VerifyPublicationAsync(provider, context, ct);

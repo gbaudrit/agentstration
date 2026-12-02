@@ -61,7 +61,7 @@ internal sealed class StructuredDataSpaceStorage(
     internal async Task<T> ExecuteAsync<T>(
         DataSpaceModelTarget target, StorageResolutionContext consumer, StructuredIngestionBinding? data,
         AscDocumentPublication? publication, bool publish, Func<AscDocumentClient, CancellationToken, Task<T>> execute,
-        CancellationToken cancellationToken, DataSpaceModelRevision? publishedModel = null, string? writeMode = null)
+        CancellationToken cancellationToken, DataSpaceModelRevision? publishedModel = null, string? writeMode = null, AscRelatedSetBinding? related = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
@@ -81,6 +81,7 @@ internal sealed class StructuredDataSpaceStorage(
                 ? new AscModelBinding(selectionIdentity, target.EntitySet.Name, modelDefinition, null, null, null)
                 : new AscModelBinding(selectionIdentity, target.EntitySet.Name, modelDefinition,
                     data.Source, data.Mapping, data.Profile, data.Adaptation);
+            if (related is not null) accepted = accepted with { RelatedSet = related };
             if (publishedModel is not null)
                 accepted = accepted with { PublishedModel = new(publishedModel.Model.Format, publishedModel.Model.Dialect!, publishedModel.Version,
                     AscStructuredEvidence.Digest(publishedModel.Model.Content), publishedModel.Model.Content) };

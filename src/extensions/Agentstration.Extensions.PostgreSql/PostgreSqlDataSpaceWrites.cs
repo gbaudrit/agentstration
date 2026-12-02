@@ -1,3 +1,4 @@
+using Microsoft.OData.Edm;
 using System.Text.Json;
 using Agentstration.Asc.Abstractions;
 using Npgsql;
@@ -7,7 +8,7 @@ namespace Agentstration.Extensions.PostgreSql;
 
 public sealed partial class PostgreSqlDocumentProvider
 {
-    public IReadOnlyList<string> WriteModes => model is null ? [] : AscDataSpaceWriteModes.All;
+    public IReadOnlyList<string> WriteModes => model is null || model.EntitySet.EntityType.NavigationProperties().Any() ? [] : AscDataSpaceWriteModes.All;
 
     private const string HeadPartition = "d.store_id=@store AND d.binding_id=@binding AND d.space_id=@space AND d.collection_id=@collection";
 

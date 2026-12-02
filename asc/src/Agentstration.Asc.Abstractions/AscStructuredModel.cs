@@ -17,6 +17,9 @@ public sealed record AscModelBinding(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public AscModelDefinition? PublishedModel { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AscRelatedSetBinding? RelatedSet { get; init; }
 }
 
 /// <summary>Provider-specific combinability evidence, independent of model and query languages.</summary>
@@ -118,6 +121,24 @@ public static class AscStructuredEvidence
             && (binding.Mapping is null) == (binding.IngestionProfile is null)
             && (binding.Adaptation is null || binding.Mapping is not null),
             "invalid_mapping", "An ingestion binding requires source, mapping and exact profile definitions.");
+        if (binding.RelatedSet is { } related)
+        {
+            AscDocumentValidation.Identity(related.EntitySetId);
+            AscDocumentValidation.Identity(related.EntitySetName);
+            AscDocumentValidation.Identity(related.Navigation);
+            ValidateDefinition(related.Mapping, maximumDefinitionBytes);
+            if (related.ParentReadProperties is { } properties)
+            {
+                AscValidation.Require(properties is { Count: > 0 and <= 32 } && selection.Publication is not null
+                    && properties.Distinct(StringComparer.Ordinal).Count() == properties.Count,
+                    "invalid_mapping", "A navigation must declare a bounded projection over exact retained sets.");
+                foreach (var property in properties) AscDocumentValidation.Identity(property);
+            }
+            AscValidation.Require(binding.PublishedModel is null && binding.Mapping is not null
+                && related.EntitySetName != binding.EntitySetName && related.EntitySetId != target.EntitySetId
+                && related.Mapping.Format == binding.Mapping.Format && related.Mapping.Dialect == binding.Mapping.Dialect,
+                "invalid_mapping", "The related set requires its own compatible mapping in the same adoption.");
+        }
         if (binding.PublishedModel is { } published)
         {
             ValidateDefinition(published, maximumDefinitionBytes);

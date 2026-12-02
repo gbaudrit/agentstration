@@ -154,6 +154,63 @@ public sealed class StructuredPostgreSqlTests
         Assert.AreEqual("first", historical.Value.GetProperty("title").GetString());
     }
 
+    [TestMethod]
+    public async Task RelatedPublicationSealsBothSetsAndReturnsOnlyPermittedParentFields()
+    {
+        var connection = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
+        if (string.IsNullOrEmpty(connection))
+            Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the local PostgreSQL lane.");
+        var model = Native(CsdlDocumentModel.Format, CsdlDocumentModel.Dialect, Json("""
+            {"$Version":"4.01","$EntityContainer":"Fixture.Container","Fixture":{
+              "Parent":{"$Kind":"EntityType","$Key":["id"],"id":{"$Type":"Edm.String","$Nullable":false},"label":{"$Type":"Edm.String"},"hidden":{"$Type":"Edm.String"}},
+              "Child":{"$Kind":"EntityType","$Key":["id"],"id":{"$Type":"Edm.String","$Nullable":false},"parentId":{"$Type":"Edm.String","$Nullable":false},
+                "parent":{"$Kind":"NavigationProperty","$Type":"Fixture.Parent","$Nullable":false,"$ReferentialConstraint":{"parentId":"id"}}},
+              "Container":{"$Kind":"EntityContainer","Parents":{"$Collection":true,"$Type":"Fixture.Parent"},
+                "Children":{"$Collection":true,"$Type":"Fixture.Child","$NavigationPropertyBinding":{"parent":"Parents"}}}
+            }}
+            """));
+        var source = Native("json-schema", "2020-12", Json("""
+            {"type":"object","required":["parents","children"],"properties":{
+              "parents":{"type":"array","items":{"type":"object","required":["id","label","hidden"],"properties":{
+                "id":{"type":"string"},"label":{"type":"string"},"hidden":{"type":"string"}}}},
+              "children":{"type":"array","items":{"type":"object","required":["id","parentId"],"properties":{
+                "id":{"type":"string"},"parentId":{"type":"string"}}}}
+            }}
+            """));
+        static AscModelDefinition Mapping(string set, string pointer, params string[] properties) =>
+            Native("structural-selection", "1", JsonSerializer.SerializeToElement(new
+            {
+                sourcePointer = pointer, targetEntitySet = set, key = new { targetName = "id", sourceName = "id", kind = 0 },
+                properties = properties.Select(name => new { sourceName = name, targetName = name, children = Array.Empty<string>() })
+            }));
+        var target = new AscDataSpaceTarget(Guid.NewGuid().ToString("N"), "children", "adoption", model.Digest);
+        var parent = new AscRelatedSetBinding("parents", "Parents", Mapping("Parents", "/parents", "id", "label", "hidden"), "parent");
+        var binding = new AscModelBinding(target, "Children", model, source,
+            Mapping("Children", "/children", "id", "parentId"), CsdlDocumentModel.Ingestion) { RelatedSet = parent };
+        var provider = new PostgreSqlDocumentProvider(connection, binding);
+        await provider.InitializeAsync(default);
+        var context = Context(binding);
+        var unmapped = Ingest("""{"parents":[],"children":[{"id":"c","parentId":"p"}]}""") with { PublicationId = "invalid" };
+        var invalid = await Assert.ThrowsAsync<AscException>(async () => await provider.PublishRelatedAsync(context, unmapped, default));
+        Assert.AreEqual("invalid_relation", invalid.Code);
+        var input = Ingest("""{"parents":[{"id":"p","label":"visible","hidden":"secret"}],"children":[{"id":"c","parentId":"p"}]}""");
+        var publication = await provider.PublishRelatedAsync(context, input, default);
+        var replay = await provider.PublishRelatedAsync(context, input, default);
+        Assert.AreEqual(publication.ChildPublication, replay.ChildPublication);
+        Assert.AreEqual(publication.ChildPublication.Digest, publication.ParentPublication.Digest);
+        var historical = Retained(context, publication.ChildPublication) with
+        {
+            ModelBinding = binding with { RelatedSet = parent with { ParentReadProperties = ["label"] } }
+        };
+        var member = publication.Members.Single(record => record.EntitySetId == "children");
+        var followed = await provider.FollowRelatedAsync(historical, new("follow", member.RecordId), default);
+        Assert.AreEqual("visible", followed.Record.Value.GetProperty("label").GetString());
+        Assert.IsFalse(followed.Record.Value.TryGetProperty("hidden", out _));
+        var denied = await Assert.ThrowsAsync<AscException>(async () =>
+            await provider.FollowRelatedAsync(Retained(context, publication.ChildPublication), new("denied", member.RecordId), default));
+        Assert.AreEqual("forbidden", denied.Code);
+    }
+
     private static async Task<AscDocumentPrepare> PrepareAsync(PostgreSqlDocumentProvider provider, AscDocumentContext context, AscStructuredIngest request) =>
         new(request.RequestId, request.NotAfter, request.PublicationId, await provider.MaterializeAsync(context, request, default))
         { IngestionDigest = AscStructuredEvidence.Digest(request.LogicalData) };

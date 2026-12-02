@@ -14,7 +14,7 @@ using NpgsqlTypes;
 namespace Agentstration.Extensions.PostgreSql;
 
 /// <summary>Fixed extension-owned layout; every statement is partitioned independently of the query.</summary>
-public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider, IAscStructuredMaterializer, IAscDataSpaceWriter
+public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider, IAscStructuredMaterializer, IAscDataSpaceWriter, IAscRelatedPublications
 {
     private readonly string connectionString;
     private readonly JsonElement schema;
@@ -97,6 +97,10 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
               store_id text NOT NULL, binding_id text NOT NULL, space_id text NOT NULL, collection_id text NOT NULL, publication_id text NOT NULL,
               digest text NOT NULL, count integer NOT NULL, model_digest text NOT NULL, sealed boolean NOT NULL DEFAULT false,
               PRIMARY KEY(store_id,binding_id,space_id,collection_id,publication_id));
+            CREATE TABLE IF NOT EXISTS asc_jsonb.related_groups (
+              store_id text NOT NULL, binding_id text NOT NULL, space_id text NOT NULL, publication_id text NOT NULL,
+              child_set text NOT NULL, parent_set text NOT NULL, digest text NOT NULL,
+              PRIMARY KEY(store_id,binding_id,space_id,publication_id,digest));
             CREATE TABLE IF NOT EXISTS asc_jsonb.heads (
               store_id text NOT NULL, binding_id text NOT NULL, space_id text NOT NULL, collection_id text NOT NULL,
               publication_id text NOT NULL, digest text NOT NULL, model_digest text NOT NULL,
@@ -343,6 +347,13 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
         var target = context with { Selection = context.Selection with { Publication = request.PublicationId } };
         await using var connection = await OpenAsync(ct); await using var transaction = await connection.BeginTransactionAsync(ct);
         await LockAsync(connection, transaction, context, ct);
+        await using (var group = Command(connection, transaction, target, """
+            SELECT digest FROM asc_jsonb.related_groups
+            WHERE store_id=@store AND binding_id=@binding AND space_id=@space AND publication_id=@publication
+              AND (child_set=@collection OR parent_set=@collection)
+            """))
+            AscValidation.Require(await group.ExecuteScalarAsync(ct) is null,
+                "unsupported_relation", "Related sets require group retention.");
         await using (var mutable = Command(connection, transaction, target,
             "SELECT publication_id FROM asc_jsonb.heads d WHERE " + Partition))
             AscValidation.Require(await mutable.ExecuteScalarAsync(ct) is null, "conflict", "A current mutable head cannot be retired.");
@@ -433,7 +444,10 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
     {
         if (context.Selection.Publication is null) return;
         await using var command = Command(connection, transaction, context,
-            "SELECT model_digest FROM asc_jsonb.publications d WHERE " + PublicationPartition + " AND sealed");
+            "SELECT model_digest FROM asc_jsonb.publications d WHERE " + PublicationPartition + " AND sealed"
+            + (context.Selection.Target is null ? "" : " AND digest=@exact_digest"));
+        if (context.Selection.Target is not null)
+            command.Parameters.AddWithValue("exact_digest", context.Selection.PublicationDigest ?? "");
         AscValidation.Require(await command.ExecuteScalarAsync(ct) is string model && model == (publishedModelDigest ?? profile.Descriptor.Reference.ModelDigest), "version_unavailable", "The exact sealed publication is unavailable.");
     }
     private static AscDocument ReadDocument(NpgsqlDataReader reader)

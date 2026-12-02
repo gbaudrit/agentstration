@@ -23,21 +23,25 @@ public static class DataSpacesApi
                 var values = await spaces.ListAsync(offset, count + 1, ct);
                 var next = values.Count > count ? $"{http.Path}?skip={checked(offset + count)}&take={count}" : null;
                 return Results.Ok(new PagedResponse<DataSpaceResource>(values.Take(count).Select(stored => stored.Value).ToArray(), next));
-            })).RequireAuthorization(AgentstrationPolicies.CanReadResources);
+            })).Produces<PagedResponse<DataSpaceResource>>().WithSummary("List visible DataSpaces")
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
 
         group.MapGet("/{name}", (string scopeRef, string? resourceNamespace, string name, HttpResponse http,
             DataSpaceService spaces, CancellationToken ct) => ExecuteAsync(async () => Result(
                 await spaces.GetAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name, ct), http)))
+            .Produces<DataSpaceResource>().WithSummary("Get an exact DataSpace")
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
 
         group.MapPost("/", (CreateDataSpaceRequest body, HttpResponse http, DataSpaceService spaces, CancellationToken ct) =>
             ExecuteAsync(async () => Result(await spaces.CreateAsync(body, ct), http, StatusCodes.Status201Created)))
+            .Produces<DataSpaceResource>(StatusCodes.Status201Created).WithSummary("Create a DataSpace")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
 
         group.MapPost("/{name}/adopt", (string scopeRef, string? resourceNamespace, string name, AdoptDataSpaceModelRequest body,
             HttpContext http, DataSpaceService spaces, CancellationToken ct) => ExecuteAsync(async () => Result(
                 await spaces.AdoptAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name,
                     body, http.Request.Headers.IfMatch.FirstOrDefault(), ct), http.Response)))
+            .Produces<DataSpaceResource>().WithSummary("Adopt an exact model revision")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapPost("/{name}/ingestion-tools", (string scopeRef, string? resourceNamespace, string name,
             PublishDataSpaceIngestionToolRequest body, IDataSpaceIngestionToolPublisher publisher, CancellationToken ct) =>
@@ -48,21 +52,30 @@ public static class DataSpacesApi
                     ResourceNamespace.Parse(resourceNamespace), DataSpaceResourceKinds.DataSpace, name))
                     throw new DataSpaceException("data_space_tool_destination_mismatch", "The Tool must use the route's exact DataSpace.");
                 return Results.Ok(await publisher.PublishAsync(target, body, ct));
-            })).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+            })).Produces<ResourceReference>().WithSummary("Publish a governed DataSpace ingestion Tool")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapPost("/{name}/related-ingestions", (string scopeRef, string? resourceNamespace, string name,
+            DataSpaceRelatedIngestionRequest body, IDataSpaceRelatedIngestion ingestion, CancellationToken ct) =>
+            ExecuteAsync(async () => Results.Ok(await ingestion.PublishAsync(new(ResourceScopeRef.Parse(scopeRef),
+                ResourceNamespace.Parse(resourceNamespace), DataSpaceResourceKinds.DataSpace, name), body, ct))))
+            .Produces<DataSpaceRelatedPublication>().WithSummary("Publish related DataSpace entity sets atomically")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapPost("/{name}/writes", (string scopeRef, string? resourceNamespace, string name, Guid dataSpaceUid,
             DataSpaceWriteRequest body, IDataSpaceWriteService writes, CancellationToken ct) => ExecuteAsync(async () =>
             {
                 var address = new ScopedResourceAddress(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace),
                     DataSpaceResourceKinds.DataSpace, name);
                 return Results.Ok(await writes.WriteAsync(new(address, dataSpaceUid, body.ModelRevisionUid), body, ct));
-            })).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+            })).Produces<DataSpaceWriteReceipt>().WithSummary("Apply a governed DataSpace write")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapDelete("/{name}", (string scopeRef, string? resourceNamespace, string name,
             HttpRequest http, DataSpaceService spaces, CancellationToken ct) => ExecuteAsync(async () =>
             {
                 await spaces.DeleteAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name,
                     http.Headers.IfMatch.FirstOrDefault(), ct);
                 return Results.NoContent();
-            })).RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
+            })).Produces(StatusCodes.Status204NoContent).WithSummary("Delete a DataSpace")
+            .RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
         return endpoints;
     }
 

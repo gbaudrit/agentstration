@@ -86,6 +86,9 @@ public static class AscDocumentValidation
             "prepare" => context.Policy.Publish && context.Selection.Publication is null,
             "write" => context.Selection.Target is not null && context.Selection.Publication is null
                 && context.Policy.WriteModes is { Count: > 0 },
+            "follow_related" => context.Policy.Query && context.Policy.DocumentIds is null && context.Selection.Publication is not null
+                && context.ModelBinding?.RelatedSet?.ParentReadProperties is { Count: > 0 },
+            "ingest_related" => context.Policy.Publish && context.Selection.Publication is null && context.ModelBinding?.RelatedSet is not null,
             "ingest" => context.Policy.Publish && context.Selection.Publication is null && context.Selection.Target is not null,
             "check_model" => context.Selection.Target is not null && (context.Policy.Publish || context.Policy.Query),
             "seal" or "retire" => context.Policy.Publish,

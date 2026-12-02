@@ -48,6 +48,35 @@ public sealed class AscDocumentClient
             "invalid_result", "The provider changed the structured target or capabilities.");
         return new(transport, prefix, description);
     }
+    public async Task<AscRelatedRecord> FollowRelatedAsync(AscRelatedRead request, CancellationToken ct = default)
+    {
+        var result = await CallAsync<AscRelatedRecord>("follow_related", request, ct);
+        var target = Description.Selection.Target;
+        AscValidation.Require(target is not null && result.Target == (target with { EntitySetId = result.Target.EntitySetId })
+            && result.Target.EntitySetId != target.EntitySetId
+            && result.PublicationId == Description.Selection.Publication && result.PublicationDigest == Description.Selection.PublicationDigest,
+            "invalid_result", "The provider changed the related target or retained publication.");
+        Check(result.Record);
+        return result;
+    }
+
+    public async Task<AscRelatedIngestReceipt> IngestRelatedAsync(AscStructuredIngest request, CancellationToken ct = default)
+    {
+        AscValidation.Require(Description.Structured?.Capabilities.Any(capability =>
+            capability.SupportedConstructs.Contains("required-reference", StringComparer.Ordinal)) == true,
+            "unsupported_capability", "The provider does not offer related publication.");
+        var result = await CallAsync<AscRelatedIngestReceipt>("ingest_related", request, ct);
+        AscValidation.Require(result.ChildTarget == Description.Selection.Target
+            && result.ParentTarget == (result.ChildTarget with { EntitySetId = result.ParentTarget.EntitySetId })
+            && result.ParentTarget.EntitySetId != result.ChildTarget.EntitySetId
+            && result.ChildPublication.Id == request.PublicationId && result.ParentPublication.Id == request.PublicationId
+            && result.ChildPublication.Digest == result.ParentPublication.Digest
+            && AscStructuredEvidence.IsDigest(result.ChildPublication.Digest)
+            && result.Members.Count == result.ChildPublication.Count + result.ParentPublication.Count,
+            "invalid_result", "The provider changed related publication evidence.");
+        return result;
+    }
+
     public async Task<AscDataSpaceWriteReceipt> WriteAsync(AscDataSpaceWrite request, CancellationToken ct = default)
     {
         AscValidation.Require(Description.Structured?.WriteModes?.Contains(request.Mode, StringComparer.Ordinal) == true,

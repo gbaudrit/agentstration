@@ -6,7 +6,7 @@ namespace Agentstration.Asc.Abstractions;
 
 public static class AscDocumentSchemas
 {
-    public static IReadOnlyList<string> Operations { get; } = ["describe", "get", "put", "delete", "query", "check_model", "ingest", "write", "prepare", "seal", "inspect", "retire"];
+    public static IReadOnlyList<string> Operations { get; } = ["describe", "get", "put", "delete", "query", "check_model", "ingest", "ingest_related", "follow_related", "write", "prepare", "seal", "inspect", "retire"];
     public static JsonElement Input(string operation) => operation switch
     {
         "describe" => For<AscDocumentInvocation<AscDescribeRequest>>(),
@@ -15,7 +15,8 @@ public static class AscDocumentSchemas
         "delete" => For<AscDocumentInvocation<AscDocumentDelete>>(),
         "query" => For<AscDocumentInvocation<AscDocumentQuery>>(),
         "check_model" => For<AscDocumentInvocation<AscDescribeRequest>>(),
-        "ingest" => For<AscDocumentInvocation<AscStructuredIngest>>(),
+        "ingest" or "ingest_related" => For<AscDocumentInvocation<AscStructuredIngest>>(),
+        "follow_related" => For<AscDocumentInvocation<AscRelatedRead>>(),
         "write" => For<AscDocumentInvocation<AscDataSpaceWrite>>(),
         "prepare" => For<AscDocumentInvocation<AscDocumentPrepare>>(),
         "seal" or "inspect" or "retire" => For<AscDocumentInvocation<AscDocumentPublicationRequest>>(),
@@ -29,6 +30,8 @@ public static class AscDocumentSchemas
         "query" => For<AscDocumentReply<AscDocumentPage>>(),
         "check_model" => For<AscDocumentReply<AscStructuredCheck>>(),
         "ingest" => For<AscDocumentReply<AscIngestionReceipt>>(),
+        "ingest_related" => For<AscDocumentReply<AscRelatedIngestReceipt>>(),
+        "follow_related" => For<AscDocumentReply<AscRelatedRecord>>(),
         "write" => For<AscDocumentReply<AscDataSpaceWriteReceipt>>(),
         "prepare" or "seal" or "inspect" or "retire" => For<AscDocumentReply<AscDocumentPublication>>(),
         _ => throw new AscException("unsupported_operation", "Unknown document operation.")

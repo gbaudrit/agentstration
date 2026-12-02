@@ -32,14 +32,23 @@ public sealed class CsdlDocumentModel
             && version.GetString() == Dialect && !binding.Model.Content.TryGetProperty("$Reference", out _),
             "unsupported_model", "A standalone CSDL JSON 4.01 definition is required.");
         var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(binding.Model.Content.GetRawText()));
-        AscValidation.Require(CsdlReader.TryParse(ref reader, out var model, out _) && model.Validate(EdmConstants.EdmVersion401, out _),
-            "invalid_model", "The CSDL model definition is invalid.");
+        if (!CsdlReader.TryParse(ref reader, out var model, out var parseErrors))
+            throw InvalidModel(parseErrors);
+        if (!model.Validate(EdmConstants.EdmVersion401, out var validationErrors))
+            throw InvalidModel(validationErrors);
         EntitySet = model.EntityContainer?.FindEntitySet(binding.EntitySetName)
             ?? throw new AscException("unsupported_model", "The exact entity set is unavailable.");
         AscValidation.Require(EntitySet.EntityType.Key().Take(2).Count() == 1, "unsupported_model", "A single-property key is required.");
+        var navigations = EntitySet.EntityType.NavigationProperties().Take(2).ToArray();
+        AscValidation.Require(navigations.Length <= 1, "unsupported_relation", "This profile permits one required outbound navigation per entity set.");
+        foreach (var navigation in navigations)
+            _ = RequiredReference(navigation.Name);
         CheckType(EntitySet.EntityType, 0);
         Query = new(binding.Model.Content, model, EntitySet);
     }
+
+    private static AscException InvalidModel(IEnumerable<EdmError> errors) =>
+        new("invalid_model", "The CSDL model is invalid: " + string.Join(", ", errors.Take(4).Select(error => error.ErrorCode)));
 
     /// <summary>Checks that existing storage values retain their type and meaning in a later model.</summary>
     public void EnsureAdditiveFrom(CsdlDocumentModel previous)
@@ -49,6 +58,11 @@ public sealed class CsdlDocumentModel
         AscValidation.Require(before.Key().Single().Name == after.Key().Single().Name,
             "incompatible_model", "An adopted entity key cannot change.");
         EnsureProperties(before, after);
+        var beforeNavigation = before.NavigationProperties().SingleOrDefault();
+        var afterNavigation = after.NavigationProperties().SingleOrDefault();
+        AscValidation.Require(beforeNavigation?.Name == afterNavigation?.Name
+            && (beforeNavigation is null || previous.RequiredReference(beforeNavigation.Name) == RequiredReference(beforeNavigation.Name)),
+            "incompatible_model", "An adopted relationship cannot change.");
     }
 
     private static void EnsureProperties(IEdmStructuredType previous, IEdmStructuredType next)
@@ -114,7 +128,7 @@ public sealed class CsdlDocumentModel
     private static void CheckType(IEdmStructuredType type, int depth)
     {
         AscValidation.Require(depth <= 8 && type.BaseType is null && !type.IsOpen
-            && !type.NavigationProperties().Any() && type.StructuralProperties().Take(65).Count() <= 64,
+            && (depth == 0 || !type.NavigationProperties().Any()) && type.StructuralProperties().Take(65).Count() <= 64,
             "unsupported_model", "The selected model contains unsupported shape or navigation.");
         foreach (var property in type.StructuralProperties())
         {
@@ -127,9 +141,25 @@ public sealed class CsdlDocumentModel
         }
     }
 
+    public (string ParentSet, string ForeignKey) RequiredReference(string name)
+    {
+        var navigation = EntitySet.EntityType.FindProperty(name) as IEdmNavigationProperty
+            ?? throw new AscException("unsupported_relation", "The adopted model has no matching navigation.");
+        var target = EntitySet.FindNavigationTarget(navigation) as IEdmEntitySet;
+        var pair = navigation.ReferentialConstraint?.PropertyPairs.Take(2).ToArray();
+        AscValidation.Require(!navigation.ContainsTarget && !navigation.Type.IsNullable && !navigation.Type.IsCollection()
+            && target is not null && target.Name != EntitySet.Name && pair is { Length: 1 }
+            && target.EntityType.Key().Take(2).Count() == 1 && target.EntityType.Key().Single() == pair[0].PrincipalProperty
+            && !pair[0].DependentProperty.Type.IsNullable && pair[0].DependentProperty.Type.IsEquivalentTo(pair[0].PrincipalProperty.Type),
+            "unsupported_relation", "A relation needs a required scalar foreign key to a distinct set's simple key.");
+        return (target.Name, pair[0].DependentProperty.Name);
+    }
+
     public IReadOnlyList<AscDocumentInput> Materialize(AscDocumentContext context, AscStructuredIngest input, CancellationToken ct)
     {
         var binding = context.ModelBinding!;
+        AscValidation.Require(!EntitySet.EntityType.NavigationProperties().Any() || binding.RelatedSet is not null,
+            "unsupported_relation", "This entity set requires atomic related publication.");
         AscValidation.Require(binding.IngestionProfile == Ingestion && binding.Source is { Format: "json-schema" }
             && binding.Mapping?.Content.ValueKind == JsonValueKind.Object,
             "unsupported_capability", "The CSDL profile requires a JSON Schema source and a structural mapping.");
