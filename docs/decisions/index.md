@@ -376,3 +376,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 285. [ADR-0285 — Flow input shape is independent of object contracts](0285-flow-input-shape-is-independent-of-object-contracts.md)
 
 290. [ADR-0290 — ASC structured ingress binds model and publication evidence](0290-asc-structured-ingress-binds-model-and-publication-evidence.md)
+
+291. [ADR-0291 — Defer DuckLake until an embedded workload is validated](0291-defer-ducklake-until-an-embedded-workload-is-validated.md)
