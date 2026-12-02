@@ -457,10 +457,8 @@ public sealed class ConnectedServiceManagementService(
                 "The pinned Connected Service type UID no longer matches the stored resource.");
         if (!await IsTypeEnabledAsync(stored.Value, cancellationToken))
             throw new ConnectedServiceValidationException($"Connected Service type '{address}' is disabled.");
-        if (!await useAuthorizer.CanUseAsync(typeScope, scopeRef,
-                stored.Value.Definition.UsePolicy, cancellationToken))
-            throw new ConnectedServiceValidationException(
-                $"Connected Service type '{address}' cannot be used from this scope.");
+        // Type consumption uses the same live policy graph as discovery and administration.
+        // A definition-level allow list cannot require editing an extension-governed type.
         await EnsureMetadataUseAsync(stored.Value, scopeRef, cancellationToken);
         var version = stored.Value.Definition.Versions.SingleOrDefault(value =>
             string.Equals(value.Version, resource.Definition.Type.Version, StringComparison.Ordinal));
