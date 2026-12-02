@@ -4,71 +4,128 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
 
 <section class="materialization-mapping" data-testid="materialization-mapping" aria-label="@T("Materialization.Mapping")">
-    <div class="mapping-heading">
-        <div><strong>@T("Materialization.Source")</strong><code>@(Mapping.SourcePointer.Length == 0 ? T("StructuredModel.Root") : Mapping.SourcePointer)</code></div>
-        <div><strong>@T("Materialization.Target")</strong><code>@Mapping.TargetEntitySet</code>@if (Destination is not null) { <small>@Destination</small> }</div>
+    <div class="mapping-workbench">
+        <section class="mapping-panel mapping-source" data-testid="materialization-source-panel">
+            <header><span class="mapping-icon"><TablerIcon Name="code" /></span><h3>@T("Materialization.Source")</h3></header>
+            <div class="mapping-body">
+                @SourceControls
+                @if (sourceRoot is not null)
+                {
+                    @if (SourceControls is null && Source?.Source is { } sourceVersion)
+                    {
+                        <div class="mapping-facts"><strong>@sourceVersion.Name</strong><span>@sourceVersion.Version</span></div>
+                    }
+                    <details class="mapping-card" open>
+                        <summary>@T("Materialization.SourceStructure")</summary>
+                        <MaterializationSourceTree Root="sourceRoot" SelectedPointer="@selectedPointer" />
+                    </details>
+                }
+                @SourceSample
+            </div>
+        </section>
+        <section class="mapping-panel mapping-rules" data-testid="materialization-rules-panel">
+            <header><span class="mapping-icon"><TablerIcon Name="settings" /></span><h3>@T("Materialization.Rules")</h3></header>
+            <div class="mapping-body">
+                @RulesControls
+                @if (selectedRoot is { } root)
+                {
+                    <div class="mapping-mode">
+                        <div class="mapping-facts"><strong>@T(root.Collection ? "Materialization.ItemMode" : "Materialization.ObjectMode")</strong></div>
+                        @if (RulesControls is null || ShowPinnedSourcePath)
+                        {
+                            <code>@(root.Path.Length == 0 ? T("StructuredModel.Root") : root.Path)</code>
+                        }
+                        <small>@T(root.Collection ? "Materialization.OnePerItem" : "Materialization.OneRecord")</small>
+                    </div>
+                }
+                @RulesEditor
+                @if (ShowEffectiveRules && Mapping is { } mapping && selectedRoot is { } selected)
+                {
+                    <MaterializationPropertyMappings Fields="selected.Fields" Mappings="mapping.Properties" />
+                }
+            </div>
+        </section>
+        <section class="mapping-panel mapping-target" data-testid="materialization-target-panel">
+            <header><span class="mapping-icon"><TablerIcon Name="database" /></span><h3>@T("Materialization.TargetStorage")</h3></header>
+            <div class="mapping-body">
+                @TargetControls
+                @if (Mapping is { } effective)
+                {
+                    @if (TargetControls is null && !string.IsNullOrWhiteSpace(Destination))
+                    {
+                        <div class="mapping-facts"><strong>@Destination</strong></div>
+                    }
+                    <section class="mapping-card mapping-entity">
+                        <h4>@T("Materialization.TargetEntity")</h4>
+                        <div class="mapping-facts"><span>@T("StructuredModel.EntitySet")</span><strong>@effective.TargetEntitySet</strong></div>
+                        @if (targetType is not null)
+                        {
+                            <MaterializationTargetTree Model="targetType" Key="effective.Key" />
+                        }
+                    </section>
+                }
+                else
+                {
+                    <p class="mapping-placeholder">@T("Materialization.EmptyTarget")</p>
+                }
+                @TargetSample
+            </div>
+        </section>
     </div>
-    <ul class="mapping-rows">
-        @if (Mapping.Key.Kind == KeySupplyKind.GeneratedGuid)
-        {
-            <li class="mapping-row">
-                <span>@T("Materialization.GeneratedKey")</span><span class="mapping-connector" aria-hidden="true">→</span>
-                <span><code>@Mapping.Key.TargetName</code><small>Edm.Guid · @T("Materialization.Key")</small></span>
-            </li>
-        }
-        @Rows(fields, Mapping.Properties, targetType)
-    </ul>
-    <details><summary>@T("Materialization.TechnicalDefinition")</summary>
-        <DataSpaceModelSchema Content="Target.Content" Dialect="Target.Dialect" />
-        <details><summary>@T("StructuredModel.Mapping")</summary><pre><code>@JsonSerializer.Serialize(Mapping, PrettyJson)</code></pre></details>
-    </details>
+    @if (Mapping is not null && Target is not null)
+    {
+        <details class="mapping-technical"><summary>@T("Materialization.TechnicalDefinition")</summary>
+            <DataSpaceModelSchema Content="Target.Content" Dialect="Target.Dialect" />
+            <details><summary>@T("StructuredModel.Mapping")</summary><pre><code>@JsonSerializer.Serialize(Mapping, PrettyJson)</code></pre></details>
+        </details>
+    }
+    @Footer
 </section>
 
 @code {
-    [Parameter, EditorRequired] public SchemaBindingSnapshot Source { get; set; } = null!;
-    [Parameter, EditorRequired] public SchemaBindingSnapshot Target { get; set; } = null!;
-    [Parameter, EditorRequired] public StructuralMapping Mapping { get; set; } = null!;
+    [Parameter] public SchemaBindingSnapshot? Source { get; set; }
+    [Parameter] public JsonElement? SourceContent { get; set; }
+    [Parameter] public SchemaBindingSnapshot? Target { get; set; }
+    [Parameter] public StructuralMapping? Mapping { get; set; }
+    [Parameter] public string? SelectedPointer { get; set; }
     [Parameter] public string? Destination { get; set; }
+    [Parameter] public bool ShowEffectiveRules { get; set; } = true;
+    [Parameter] public bool ShowPinnedSourcePath { get; set; }
+    [Parameter] public RenderFragment? SourceControls { get; set; }
+    [Parameter] public RenderFragment? SourceSample { get; set; }
+    [Parameter] public RenderFragment? RulesControls { get; set; }
+    [Parameter] public RenderFragment? RulesEditor { get; set; }
+    [Parameter] public RenderFragment? TargetControls { get; set; }
+    [Parameter] public RenderFragment? TargetSample { get; set; }
+    [Parameter] public RenderFragment? Footer { get; set; }
 
     private static readonly JsonSerializerOptions PrettyJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-    private IReadOnlyList<StructuredSchemaField> fields = [];
-    private IEdmStructuredType? targetType;
-    private (string Source, string Target, string Pointer, string EntitySet) parsed;
+    private IReadOnlyList<StructuredSchemaNode> nodes = [];
+    private JsonElement? previousSource;
+    private IEdmEntityType? targetType;
+    private (string? Hash, string? Set) previousTarget;
+    private string? selectedPointer => Mapping?.SourcePointer ?? SelectedPointer;
+    private StructuredSchemaNode? sourceRoot => nodes.FirstOrDefault(node => node.Path.Length == 0);
+    private StructuredSchemaNode? selectedRoot => nodes.FirstOrDefault(node => node.Path == selectedPointer);
 
     protected override void OnParametersSet()
     {
-        var identity = (Source.DefinitionHash, Target.DefinitionHash, Mapping.SourcePointer, Mapping.TargetEntitySet);
-        if (identity == parsed) return;
-        parsed = identity;
-        fields = StructuredSchemaFields.Read(Source.Content).FirstOrDefault(root => root.Pointer == Mapping.SourcePointer)?.Fields ?? [];
-        var report = BuiltinCsdlJsonFormatHandler.Parse(Target.Content, Target.Dialect, CancellationToken.None, out var model);
-        targetType = report.IsValid ? model?.EntityContainer?.FindEntitySet(Mapping.TargetEntitySet)?.EntityType : null;
-    }
-
-    private RenderFragment Rows(IReadOnlyList<StructuredSchemaField> source, IReadOnlyList<PropertyMapping> mappings,
-        IEdmStructuredType? target) => @<text>
-        @foreach (var entry in source)
+        var source = Source?.Content ?? SourceContent;
+        if (!Nullable.Equals(source, previousSource))
         {
-            var mapped = mappings.FirstOrDefault(candidate => candidate.SourceName == entry.Name);
-            var type = mapped is null ? null : target?.FindProperty(mapped.TargetName)?.Type;
-            var element = type?.IsCollection() == true ? type.AsCollection().ElementType() : type;
-            <li @key="entry.Pointer">
-                <div class="mapping-row @(mapped is null ? "mapping-excluded" : null)">
-                    <span><code>@entry.Name</code><small>@entry.Type</small></span>
-                    <span class="mapping-connector" aria-hidden="true">@(mapped is null ? "·" : "→")</span>
-                    @if (mapped is null) { <span>@T("Materialization.Excluded")</span> }
-                    else
-                    {
-                        <span><code>@mapped.TargetName</code><small>@(type?.FullName()) @if (entry.Children.Count == 0 && mapped.TargetName == Mapping.Key.TargetName && Mapping.Key.Kind == KeySupplyKind.SourceProperty) { <span> · @T("Materialization.Key")</span> }</small></span>
-                    }
-                </div>
-                @if (mapped is not null && entry.Children.Count > 0)
-                {
-                    <ul class="mapping-children">@Rows(entry.Children, mapped.Children, element?.Definition as IEdmStructuredType)</ul>
-                }
-            </li>
+            previousSource = source;
+            nodes = source is { } schema ? StructuredSchemaFields.Read(schema) : [];
         }
-    </text>;
+        var identity = (Target?.DefinitionHash, Mapping?.TargetEntitySet);
+        if (identity == previousTarget) return;
+        previousTarget = identity;
+        targetType = null;
+        if (Target is { } target && Mapping is { } mapping)
+        {
+            var report = BuiltinCsdlJsonFormatHandler.Parse(target.Content, target.Dialect, CancellationToken.None, out var model);
+            if (report.IsValid) targetType = model?.EntityContainer?.FindEntitySet(mapping.TargetEntitySet)?.EntityType;
+        }
+    }
 
     private string T(string key) => Localizer[key].Value;
 }

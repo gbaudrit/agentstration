@@ -125,4 +125,20 @@
   <data name="Materialization.Diagnostic.incompatible_type" xml:space="preserve"><value>Sélectionnez une propriété cible d’un type compatible.</value></data>
   <data name="Materialization.Diagnostic.invalid_business_key" xml:space="preserve"><value>Sélectionnez une propriété source obligatoire pour alimenter la clé cible ou utilisez une clé GUID générée.</value></data>
   <data name="Materialization.ConfirmationConflict" xml:space="preserve"><value>La définition ou la destination a changé. Vérifiez les noms et les versions, puis relancez la prévisualisation.</value></data>
+  <data name="Materialization.SourceStructure" xml:space="preserve"><value>Structure des données</value></data>
+  <data name="Materialization.Rules" xml:space="preserve"><value>Règles de matérialisation</value></data>
+  <data name="Materialization.ItemMode" xml:space="preserve"><value>Unitaire</value></data>
+  <data name="Materialization.ObjectMode" xml:space="preserve"><value>Enregistrement unique</value></data>
+  <data name="Materialization.TargetStorage" xml:space="preserve"><value>Stockage cible</value></data>
+  <data name="Materialization.TargetEntity" xml:space="preserve"><value>Entité cible</value></data>
+  <data name="Materialization.EmptyTarget" xml:space="preserve"><value>Prévisualisez le mapping pour consulter l’entité cible.</value></data>
+  <data name="Materialization.RootCollection" xml:space="preserve"><value>Collection racine</value></data>
+  <data name="Materialization.RecordProperties" xml:space="preserve"><value>Propriétés de l’enregistrement</value></data>
+  <data name="Materialization.SourceProperty" xml:space="preserve"><value>Source (JSON)</value></data>
+  <data name="Materialization.TargetProperty" xml:space="preserve"><value>Propriété cible</value></data>
+  <data name="Materialization.ObjectCollection" xml:space="preserve"><value>Collection d’objets</value></data>
+  <data name="Materialization.PrimitiveCollection" xml:space="preserve"><value>Collection de {0}</value></data>
+  <data name="Materialization.TargetNameFor" xml:space="preserve"><value>Nom cible pour {0}</value></data>
+  <data name="Materialization.TargetSample" xml:space="preserve"><value>Aperçu d’un enregistrement matérialisé</value></data>
+  <data name="Materialization.TargetSampleHelp" xml:space="preserve"><value>Capturez un échantillon de la source et prévisualisez le mapping pour consulter un exemple.</value></data>
 </root>

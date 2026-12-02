@@ -125,4 +125,20 @@
   <data name="Materialization.Diagnostic.incompatible_type" xml:space="preserve"><value>Select a target property with a compatible type.</value></data>
   <data name="Materialization.Diagnostic.invalid_business_key" xml:space="preserve"><value>Select a required source property to supply the target key, or use a generated GUID key.</value></data>
   <data name="Materialization.ConfirmationConflict" xml:space="preserve"><value>The definition or destination has changed. Check the names and versions, then preview again.</value></data>
+  <data name="Materialization.SourceStructure" xml:space="preserve"><value>Source structure</value></data>
+  <data name="Materialization.Rules" xml:space="preserve"><value>Materialization rules</value></data>
+  <data name="Materialization.ItemMode" xml:space="preserve"><value>One record per item</value></data>
+  <data name="Materialization.ObjectMode" xml:space="preserve"><value>Single record</value></data>
+  <data name="Materialization.TargetStorage" xml:space="preserve"><value>Target storage</value></data>
+  <data name="Materialization.TargetEntity" xml:space="preserve"><value>Target entity</value></data>
+  <data name="Materialization.EmptyTarget" xml:space="preserve"><value>Preview the mapping to inspect the target entity.</value></data>
+  <data name="Materialization.RootCollection" xml:space="preserve"><value>Root collection</value></data>
+  <data name="Materialization.RecordProperties" xml:space="preserve"><value>Record properties</value></data>
+  <data name="Materialization.SourceProperty" xml:space="preserve"><value>Source (JSON)</value></data>
+  <data name="Materialization.TargetProperty" xml:space="preserve"><value>Target property</value></data>
+  <data name="Materialization.ObjectCollection" xml:space="preserve"><value>Object collection</value></data>
+  <data name="Materialization.PrimitiveCollection" xml:space="preserve"><value>Collection of {0}</value></data>
+  <data name="Materialization.TargetNameFor" xml:space="preserve"><value>Target name for {0}</value></data>
+  <data name="Materialization.TargetSample" xml:space="preserve"><value>Sample materialized record</value></data>
+  <data name="Materialization.TargetSampleHelp" xml:space="preserve"><value>Capture a source sample and review the mapping to preview a record.</value></data>
 </root>

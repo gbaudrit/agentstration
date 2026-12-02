@@ -24,198 +24,229 @@
     }
     else
     {
-        <fieldset disabled="@(busy || ReadOnly)" data-testid="structured-destination-editor">
-            <FormGrid>
-                <FormField Label="@T("StructuredModel.Destination")" Required="true">
-                    <ClearableSelect TValue="string" AllowClear="false" @bind-Value="mode" @bind-Value:after="ChangeMode" data-testid="structured-destination-mode">
-                        <option value="existing">@T("StructuredModel.ExistingSpace")</option>
-                        <option value="generate">@T("StructuredModel.NewSpaceGenerated")</option>
-                        <option value="reuse">@T("StructuredModel.NewSpaceShared")</option>
-                    </ClearableSelect>
-                </FormField>
-                @if (mode == "existing")
-                {
-                    <FormField Label="@T("StructuredModel.DataSpace")" Required="true">
-                        <ClearableSelect TValue="Guid?" @bind-Value="spaceId" @bind-Value:after="SelectSpace">
-                            <option value="">@T("StructuredModel.Select")</option>
-                            @foreach (var item in destinations)
-                            {
-                                <option value="@item.Uid">@item.Definition.DisplayName · @item.Namespace/@item.Name · @ScopeLabel(item.ScopeRef)</option>
-                            }
-                        </ClearableSelect>
-                    </FormField>
-                    <FormField Label="@T("StructuredModel.AdoptedRevision")" Required="true">
-                        <ClearableSelect TValue="Guid?" AllowClear="false" @bind-Value="revisionId" @bind-Value:after="SelectRevision">
-                            @foreach (var item in SelectedSpace?.ModelRevisions ?? [])
-                            {
-                                <option value="@item.Uid">@item.Version</option>
-                            }
-                        </ClearableSelect>
-                    </FormField>
-                    <FormField Label="@T("StructuredModel.EntitySet")" Required="true">
-                        <ClearableSelect TValue="Guid?" AllowClear="false" @bind-Value="setId" @bind-Value:after="Invalidate">
-                            @foreach (var item in SelectedRevision?.EntitySets ?? [])
-                            {
-                                <option value="@item.Uid">@item.Name</option>
-                            }
-                        </ClearableSelect>
-                    </FormField>
-                }
-                else
-                {
-                    <ResourceIdentityFields @bind-DisplayName="newDisplayName" @bind-TechnicalName="newName" IsNew="true"
-                        DisplayNameTestId="structured-destination-display-name" TechnicalNameTestId="structured-destination-name" />
-                    <FormField Label="@T("StructuredModel.PhysicalStorage")" Required="true">
-                        <ClearableSelect TValue="Guid?" @bind-Value="storageId" @bind-Value:after="Invalidate" data-testid="structured-destination-storage">
-                            <option value="">@T("StructuredModel.Select")</option>
-                            @foreach (var item in Storages)
-                            {
-                                <option value="@item.Uid">@item.Definition.DisplayName · @item.Namespace/@item.Name · @ScopeLabel(item.ScopeRef)</option>
-                            }
-                        </ClearableSelect>
-                    </FormField>
-                    <FormField Label="@T("StructuredModel.AdoptedRevision")" Required="true">
-                        <ClearableText @bind-Value="modelVersion" />
-                    </FormField>
-                }
-            </FormGrid>
-            <FormSection Title="@T("Materialization.Definition")">
-                <FormField Label="@T("Materialization.UsePublished")">
-                    <ClearableSelect TValue="string" Value="@publishedKey" ValueChanged="SelectPublished">
-                        <option value="">@T("Materialization.NewDefinition")</option>
-                        @foreach (var choice in definitions)
-                        {
-                            <option value="@choice.Key">@choice.Resource.DisplayName · @choice.Version.Version · @choice.Resource.Namespace/@choice.Resource.Name</option>
-                        }
-                    </ClearableSelect>
-                </FormField>
-                @if (SelectedDefinition is not { } chosen)
-                {
-                    <FormGrid>
-                        <ResourceIdentityFields @bind-DisplayName="definitionDisplayName" @bind-TechnicalName="definitionName" IsNew="true"
-                            DisplayNameTestId="materialization-display-name" TechnicalNameTestId="materialization-name" />
-                        <FormField Label="@T("Materialization.PublicationVersion")" Required="true">
-                            <ClearableText @bind-Value="definitionVersion" />
-                        </FormField>
-                    </FormGrid>
-                    <ReusableSchemaBindingEditor Title="@T("StructuredModel.LogicalSchema")" Binding="@source"
-                        ValueChanged="SetSourceAsync" ReadOnly="@(ReadOnly || busy)" TestId="dataset-logical-schema" />
-                    @if (recommendation.Count > 0)
+        <fieldset class="materialization-editor" disabled="@(busy || ReadOnly)" data-testid="structured-destination-editor">
+            <MaterializationMapping Source="@(SelectedDefinition?.Version.Source ?? preview?.Source)"
+                SourceContent="sourceContent" Target="@(SelectedDefinition?.Version.Target ?? preview?.Target)"
+                Mapping="@(SelectedDefinition?.Version.Mapping ?? preview?.Mapping)" SelectedPointer="@selection?.SourcePointer"
+                ShowEffectiveRules="@(!custom || SelectedDefinition is not null)" ShowPinnedSourcePath="@(SelectedDefinition is not null)">
+                <SourceControls>
+                    @if (SelectedDefinition is null)
                     {
-                        <div class="form-actions">
-                            <strong>@T(custom ? "Materialization.Custom" : "Materialization.Automatic")</strong>
-                            @if (!custom && selection is not null)
-                            {
-                                <button type="button" class="button-secondary" @onclick="() => custom = true">@T("Materialization.Customize")</button>
-                            }
-                            @if (custom)
-                            {
-                                <button type="button" class="text-button" @onclick="() => confirmReset = true">@T("Materialization.RestoreAutomatic")</button>
-                            }
-                        </div>
-                        @if (confirmReset)
-                        {
-                            <p role="status">@T("Materialization.ConfirmRestore")</p>
-                            <button type="button" class="button-secondary" @onclick="RestoreAutomaticAsync">@T("Materialization.RestoreAutomatic")</button>
-                            <button type="button" class="text-button" @onclick="() => confirmReset = false">@T("StructuredModel.Cancel")</button>
-                        }
-                        @if (custom || selection is null || recommendation.Count > 1)
-                        {
-                            <StructuredSelectionPicker Schema="@sourceContent" Value="@selection" ValueChanged="@SelectFields"
-                                Candidates="@recommendation" ReadOnly="@(ReadOnly || busy)" FieldsReadOnly="@(!custom)" />
-                        }
+                        <details class="mapping-card" open>
+                            <summary>@T("StructuredModel.LogicalSchema")@if (source?.Reference is { } schema) { <span> · @schema.Name · @schema.Version</span> }</summary>
+                            <ReusableSchemaBindingEditor Title="@T("StructuredModel.LogicalSchema")" Binding="@source"
+                                ValueChanged="SetSourceAsync" ReadOnly="@(ReadOnly || busy)" ShowSharedSchemaDocument="false" TestId="dataset-logical-schema" />
+                        </details>
                     }
-                }
-                else
-                {
-                    <MaterializationMapping Source="chosen.Version.Source" Target="chosen.Version.Target" Mapping="chosen.Version.Mapping" Destination="@DestinationLabel" />
-                }
-            </FormSection>
-            <details><summary>@T("Materialization.Advanced")</summary>
-                <FormGrid>
-                    <FormField Label="@T("StructuredModel.TechnicalAdaptation")">
-                        <ClearableSelect TValue="Guid?" @bind-Value="adapterId" @bind-Value:after="SetAdapterAsync" data-testid="structured-destination-adapter">
-                            <option value="">@T("StructuredModel.LogicalInput")</option>
-                            @foreach (var item in adapters)
+                    else if (SelectedDefinition.Version.Source.Source is { } schema)
+                    {
+                        <p class="form-field-help">@T("StructuredModel.LogicalSchema") · @schema.Name · @schema.Version</p>
+                    }
+                </SourceControls>
+                <SourceSample>@SampleContent</SourceSample>
+                <RulesControls>
+                    <FormField Label="@T("Materialization.UsePublished")">
+                        <ClearableSelect TValue="string" Value="@publishedKey" ValueChanged="SelectPublished">
+                            <option value="">@T("Materialization.NewDefinition")</option>
+                            @foreach (var choice in definitions)
                             {
-                                <option value="@item.Uid">@item.SchemaNamespace/@item.SchemaName · @item.Version</option>
+                                <option value="@choice.Key">@choice.Resource.DisplayName · @choice.Version.Version · @choice.Resource.Namespace/@choice.Resource.Name</option>
                             }
                         </ClearableSelect>
                     </FormField>
                     @if (SelectedDefinition is null)
                     {
-                        <FormField Label="@T("StructuredModel.BusinessKey")"><ClearableText @bind-Value="businessKey" @bind-Value:after="Invalidate" /></FormField>
-                        @if (mode == "generate")
+                        <StructuredSelectionPicker Schema="@sourceContent" Value="@selection" ValueChanged="@SelectFields"
+                            Candidates="@recommendation" ReadOnly="@(ReadOnly || busy)" ShowFields="false" />
+                        @if (recommendation.Count > 1 && selection is null)
                         {
-                            <FormField Label="@T("StructuredModel.EntityType")"><ClearableText @bind-Value="entityType" @bind-Value:after="Invalidate" /></FormField>
-                            <FormField Label="@T("StructuredModel.EntitySet")"><ClearableText @bind-Value="entitySet" @bind-Value:after="Invalidate" /></FormField>
+                            <p role="status" class="form-field-help">@T("Materialization.Ambiguous")</p>
                         }
                     }
-                    @if (mode != "existing")
+                </RulesControls>
+                <RulesEditor>
+                    @if (SelectedDefinition is null && selection is not null)
                     {
-                        <FormField Label="@T("Materialization.OptionalSchema")"><ClearableText @bind-Value="schemaName" data-testid="structured-destination-schema-name" /></FormField>
-                        @if (!string.IsNullOrWhiteSpace(schemaName))
+                        <FormActions>
+                            <strong>@T(custom ? "Materialization.Custom" : "Materialization.Automatic")</strong>
+                            @if (!custom)
+                            {
+                                <button type="button" class="button-secondary" @onclick="() => custom = true">@T("Materialization.Customize")</button>
+                            }
+                            else if (!confirmReset)
+                            {
+                                <button type="button" class="text-button" @onclick="() => confirmReset = true">@T("Materialization.RestoreAutomatic")</button>
+                            }
+                        </FormActions>
+                        @if (confirmReset)
                         {
-                            <FormField Label="@T("StructuredModel.SharedSchemaVersion")"><ClearableText @bind-Value="schemaVersion" /></FormField>
+                            <p role="status">@T("Materialization.ConfirmRestore")</p>
+                            <FormActions>
+                                <button type="button" class="button-secondary" @onclick="RestoreAutomaticAsync">@T("Materialization.RestoreAutomatic")</button>
+                                <button type="button" class="text-button" @onclick="() => confirmReset = false">@T("StructuredModel.Cancel")</button>
+                            </FormActions>
+                        }
+                        @if (custom)
+                        {
+                            <StructuredSelectionPicker Schema="@sourceContent" Value="@selection" ValueChanged="@SelectFields"
+                                Candidates="@recommendation" ReadOnly="@(ReadOnly || busy)" ShowNode="false" />
                         }
                     }
-                </FormGrid>
-                @if (mode == "reuse" && SelectedDefinition is null)
-                {
-                    <StructuredModelSchemaPicker Value="@sharedModel" ValueChanged="@SelectSharedModel" ReadOnly="@(ReadOnly || busy)" />
-                }
-            </details>
-            @if (adapterId is { } selectedAdapter && adapters.FirstOrDefault(item => item.Uid == selectedAdapter) is { } effectiveAdapter)
-            {
-                <p class="form-field-help">@T("StructuredModel.TechnicalAdaptation") <code>@effectiveAdapter.SchemaName · @effectiveAdapter.Version</code></p>
-            }
-            @if (SelectedDefinition is not null)
-            {
-                <button type="button" class="button-primary" disabled="@(!CanApply)" @onclick="ApplyAsync">@T("StructuredModel.UseMapping")</button>
-            }
-            <button type="button" class="button-secondary" disabled="@(!CanPreview)"
-                @onclick="PreviewAsync" data-testid="structured-destination-preview">@T("StructuredModel.Preview")</button>
-            <button type="button" class="text-button" @onclick="CancelAsync" data-testid="structured-destination-cancel">@T("StructuredModel.Cancel")</button>
-            @if (Value is not null)
-            {
-                <button type="button" class="text-button" @onclick="ClearAsync">@T("StructuredModel.RemoveDestination")</button>
-            }
+                </RulesEditor>
+                <TargetControls>
+                    <FormGrid>
+                        <FormField Label="@T("StructuredModel.Destination")" Required="true">
+                            <ClearableSelect TValue="string" AllowClear="false" @bind-Value="mode" @bind-Value:after="ChangeMode" data-testid="structured-destination-mode">
+                                <option value="existing">@T("StructuredModel.ExistingSpace")</option>
+                                <option value="generate">@T("StructuredModel.NewSpaceGenerated")</option>
+                                <option value="reuse">@T("StructuredModel.NewSpaceShared")</option>
+                            </ClearableSelect>
+                        </FormField>
+                        @if (mode == "existing")
+                        {
+                            <FormField Label="@T("StructuredModel.DataSpace")" Required="true">
+                                <ClearableSelect TValue="Guid?" @bind-Value="spaceId" @bind-Value:after="SelectSpace">
+                                    <option value="">@T("StructuredModel.Select")</option>
+                                    @foreach (var item in destinations)
+                                    {
+                                        <option value="@item.Uid">@item.Definition.DisplayName · @item.Namespace/@item.Name · @ScopeLabel(item.ScopeRef)</option>
+                                    }
+                                </ClearableSelect>
+                            </FormField>
+                            <FormField Label="@T("StructuredModel.AdoptedRevision")" Required="true">
+                                <ClearableSelect TValue="Guid?" AllowClear="false" @bind-Value="revisionId" @bind-Value:after="SelectRevision">
+                                    @foreach (var item in SelectedSpace?.ModelRevisions ?? [])
+                                    {
+                                        <option value="@item.Uid">@item.Version</option>
+                                    }
+                                </ClearableSelect>
+                            </FormField>
+                            <FormField Label="@T("StructuredModel.EntitySet")" Required="true">
+                                <ClearableSelect TValue="Guid?" AllowClear="false" @bind-Value="setId" @bind-Value:after="Invalidate">
+                                    @foreach (var item in SelectedRevision?.EntitySets ?? [])
+                                    {
+                                        <option value="@item.Uid">@item.Name</option>
+                                    }
+                                </ClearableSelect>
+                            </FormField>
+                        }
+                        else
+                        {
+                            <ResourceIdentityFields @bind-DisplayName="newDisplayName" @bind-TechnicalName="newName" IsNew="true"
+                                DisplayNameTestId="structured-destination-display-name" TechnicalNameTestId="structured-destination-name" />
+                            <FormField Label="@T("StructuredModel.PhysicalStorage")" Required="true">
+                                <ClearableSelect TValue="Guid?" @bind-Value="storageId" @bind-Value:after="Invalidate" data-testid="structured-destination-storage">
+                                    <option value="">@T("StructuredModel.Select")</option>
+                                    @foreach (var item in Storages)
+                                    {
+                                        <option value="@item.Uid">@item.Definition.DisplayName · @item.Namespace/@item.Name · @ScopeLabel(item.ScopeRef)</option>
+                                    }
+                                </ClearableSelect>
+                            </FormField>
+                            <FormField Label="@T("StructuredModel.AdoptedRevision")" Required="true">
+                                <ClearableText @bind-Value="modelVersion" />
+                            </FormField>
+                        }
+                    </FormGrid>
+                </TargetControls>
+                <TargetSample>
+                    @if (Sample is { State: SourceSampleState.Ready } sample && design is { } sampleDesign && preview?.Fingerprint is { } sampleFingerprint)
+                    {
+                        <MaterializationSampleResult @key="(sample.Id, sampleFingerprint, adapterId)" SampleId="@sample.Id" Design="sampleDesign"
+                            Fingerprint="@sampleFingerprint" TechnicalAdaptation="@SelectedAdapterReference" />
+                    }
+                    else if (SampleContent is not null)
+                    {
+                        <details class="mapping-card">
+                            <summary>@T("Materialization.TargetSample")</summary>
+                            <p class="form-field-help">@T("Materialization.TargetSampleHelp")</p>
+                        </details>
+                    }
+                </TargetSample>
+                <Footer>
+                    <details class="materialization-options">
+                        <summary>@T("Materialization.Advanced")</summary>
+                        @if (SelectedDefinition is null)
+                        {
+                            <FormGrid>
+                                <ResourceIdentityFields @bind-DisplayName="definitionDisplayName" @bind-TechnicalName="definitionName" IsNew="true"
+                                    DisplayNameTestId="materialization-display-name" TechnicalNameTestId="materialization-name" />
+                                <FormField Label="@T("Materialization.PublicationVersion")" Required="true">
+                                    <ClearableText @bind-Value="definitionVersion" />
+                                </FormField>
+                            </FormGrid>
+                        }
+                        <FormGrid>
+                            <FormField Label="@T("StructuredModel.TechnicalAdaptation")">
+                                <ClearableSelect TValue="Guid?" @bind-Value="adapterId" @bind-Value:after="SetAdapterAsync" data-testid="structured-destination-adapter">
+                                    <option value="">@T("StructuredModel.LogicalInput")</option>
+                                    @foreach (var item in adapters)
+                                    {
+                                        <option value="@item.Uid">@item.SchemaNamespace/@item.SchemaName · @item.Version</option>
+                                    }
+                                </ClearableSelect>
+                            </FormField>
+                            @if (SelectedDefinition is null)
+                            {
+                                <FormField Label="@T("StructuredModel.BusinessKey")"><ClearableText @bind-Value="businessKey" @bind-Value:after="Invalidate" /></FormField>
+                                @if (mode == "generate")
+                                {
+                                    <FormField Label="@T("StructuredModel.EntityType")"><ClearableText @bind-Value="entityType" @bind-Value:after="Invalidate" /></FormField>
+                                    <FormField Label="@T("StructuredModel.EntitySet")"><ClearableText @bind-Value="entitySet" @bind-Value:after="Invalidate" /></FormField>
+                                }
+                            }
+                            @if (mode != "existing")
+                            {
+                                <FormField Label="@T("Materialization.OptionalSchema")"><ClearableText @bind-Value="schemaName" data-testid="structured-destination-schema-name" /></FormField>
+                                @if (!string.IsNullOrWhiteSpace(schemaName))
+                                {
+                                    <FormField Label="@T("StructuredModel.SharedSchemaVersion")"><ClearableText @bind-Value="schemaVersion" /></FormField>
+                                }
+                            }
+                        </FormGrid>
+                        @if (mode == "reuse" && SelectedDefinition is null)
+                        {
+                            <StructuredModelSchemaPicker Value="@sharedModel" ValueChanged="@SelectSharedModel" ReadOnly="@(ReadOnly || busy)" />
+                        }
+                    </details>
+                    @if (preview is { } result)
+                    {
+                        <MaterializationDiagnostics Items="result.Diagnostics" />
+                        @if (result.Mapping is null && mode == "existing" && selection is not null)
+                        {
+                            <button type="button" class="button-secondary" disabled="@(ReadOnly || busy)" @onclick="PreviewEvolutionAsync">
+                                @T("StructuredModel.PreviewEvolution")
+                            </button>
+                        }
+                    }
+                    @if (SelectedDefinition is not null || preview?.Mapping is not null)
+                    {
+                        <MaterializationConfirmationSummary DefinitionName="@(SelectedDefinition?.Resource.Name ?? definitionName)"
+                            DefinitionVersion="@(SelectedDefinition?.Version.Version ?? definitionVersion)"
+                            TargetName="@DestinationLabel" ModelVersion="@(mode == "existing" ? SelectedRevision?.Version : modelVersion)"
+                            StorageName="@SelectedStorage?.Definition.DisplayName" SharedSchemaName="@schemaName" />
+                    }
+                    <FormActions Class="materialization-actions" Busy="busy">
+                        <button type="button" class="text-button" @onclick="CancelAsync" data-testid="structured-destination-cancel">@T("StructuredModel.Cancel")</button>
+                        @if (Value is not null)
+                        {
+                            <button type="button" class="text-button" @onclick="ClearAsync">@T("StructuredModel.RemoveDestination")</button>
+                        }
+                        @if (SelectedDefinition is null)
+                        {
+                            <button type="button" class="button-secondary" disabled="@(!CanPreview)"
+                                @onclick="PreviewAsync" data-testid="structured-destination-preview">@T("StructuredModel.Preview")</button>
+                        }
+                        @if (SelectedDefinition is not null || preview?.Mapping is not null)
+                        {
+                            <button type="button" class="button-primary" disabled="@(!CanApply)" @onclick="ApplyAsync" data-testid="structured-destination-apply">
+                                @T(mode == "existing" ? "StructuredModel.UseMapping" : "StructuredModel.CreateAndAdopt")
+                            </button>
+                        }
+                    </FormActions>
+                </Footer>
+            </MaterializationMapping>
         </fieldset>
-        @if (preview is { } result)
-        {
-            <MaterializationDiagnostics Items="result.Diagnostics" />
-            @if (result.Mapping is null && result.Recommendation.Candidates.Count > 1 && selection is null)
-            {
-                <p role="status">@T("Materialization.Ambiguous")</p>
-            }
-            @if (mode == "existing" && result.Mapping is null)
-            {
-                <button type="button" class="button-secondary" disabled="@(ReadOnly || busy)" @onclick="PreviewEvolutionAsync">
-                    @T("StructuredModel.PreviewEvolution")
-                </button>
-            }
-            @if (result.Mapping is { } mapping && result.Target is { } target)
-            {
-                <p role="status">@T(result.Recommendation.Candidates.FirstOrDefault(candidate => candidate.Selection.SourcePointer == mapping.SourcePointer)?.IsCollection == true
-                    ? "Materialization.OnePerItem" : "Materialization.OneRecord")</p>
-                <MaterializationMapping Source="result.Source" Target="target" Mapping="mapping" Destination="@DestinationLabel" />
-                <MaterializationConfirmationSummary DefinitionName="@definitionName" DefinitionVersion="@definitionVersion"
-                    TargetName="@DestinationLabel" ModelVersion="@(mode == "existing" ? SelectedRevision?.Version : modelVersion)"
-                    StorageName="@SelectedStorage?.Definition.DisplayName" SharedSchemaName="@schemaName" />
-                @if (Sample is { State: SourceSampleState.Ready } sample && design is { } sampleDesign && result.Fingerprint is { } sampleFingerprint)
-                {
-                    <MaterializationSampleResult @key="(sample.Id, sampleFingerprint, adapterId)" SampleId="@sample.Id" Design="sampleDesign"
-                        Fingerprint="@sampleFingerprint" TechnicalAdaptation="@SelectedAdapterReference" />
-                }
-                @if (mode != "existing")
-                {
-                    <p class="form-field-help">@T("StructuredModel.CreateDestinationHelp")</p>
-                }
-                <button type="button" class="button-primary" disabled="@(!CanApply)" @onclick="ApplyAsync" data-testid="structured-destination-apply">
-                    @T(mode == "existing" ? "StructuredModel.UseMapping" : "StructuredModel.CreateAndAdopt")
-                </button>
-            }
-        }
         @if (evolution is { } proposal)
         {
             @if (proposal.Diagnostics.Count > 0)
@@ -250,6 +281,7 @@
     [Parameter] public SchemaBindingSnapshot? NativeContent { get; set; }
     [Parameter] public bool NativeEnvelope { get; set; }
     [Parameter] public SourceSample? Sample { get; set; }
+    [Parameter] public RenderFragment? SampleContent { get; set; }
     [Parameter] public IReadOnlyList<StorageResource> Storages { get; set; } = [];
 
     private static readonly JsonSerializerOptions PresentationJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
@@ -364,6 +396,7 @@
         catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or JsonException or SchemaValidationException)
         { failure = T("StructuredModel.PreviewFailed"); }
         finally { busy = false; }
+        if (editing && failure is null) await PreviewAsync();
     }
 
     private async Task<JsonElement?> ReadSourceContentAsync(SchemaBinding? binding)

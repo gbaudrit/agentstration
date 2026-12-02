@@ -4,15 +4,19 @@
 @inject IDataMaterializationsClient Client
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
 
-<FormSection Title="@Localizer["Materialization.Sample"]" Collapsible="true" InitiallyCollapsed="true">
+<details class="mapping-card">
+    <summary>@Localizer["Materialization.TargetSample"]</summary>
     <button class="button-secondary" type="button" @onclick="ProjectAsync" disabled="@busy">@Localizer["Materialization.ProjectSample"]</button>
     @if (failed) { <p role="alert">@Localizer["Materialization.SampleUnavailable"]</p> }
     @if (result is { } projected)
     {
         <p role="status">@Localizer["Materialization.SampleRecords", projected.ObservedCount]</p>
-        <SourceValueInspector Value="@JsonSerializer.SerializeToElement(projected.Records)" />
+        @if (projected.Records.Count > 0)
+        {
+            <SourceValueInspector Value="projected.Records[0]" PreferSource="true" />
+        }
     }
-</FormSection>
+</details>
 
 @code {
     [Parameter, EditorRequired] public string SampleId { get; set; } = "";

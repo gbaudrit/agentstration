@@ -36,22 +36,14 @@
             <p class="form-field-help" data-testid="dataset-structured-mapping-required">@T("DatasetStructuredMappingRequired")</p>
         }
         <DataSourceStructuredDestination @key="Scope" Value="Model.Structured" ValueChanged="StructuredChanged"
-            EditingChanged="EditingChanged" OwnerScope="Scope" OwnerNamespace="OwnerNamespace" OwnerName="Model.Name"
-            NativeContent="NativeContent" NativeEnvelope="NativeEnvelope" Sample="sample" Storages="StructuredStorages" ReadOnly="ReadOnly" />
+            EditingChanged="EditingChanged" OwnerScope="Scope" OwnerNamespace="OwnerNamespace" OwnerName="@Model.Name"
+            NativeContent="NativeContent" NativeEnvelope="NativeEnvelope" Sample="CurrentSample" SampleContent="SourceSampleControls"
+            Storages="StructuredStorages" ReadOnly="ReadOnly" />
         @if (!UsesStructured)
         {
             <p class="dataset-note"><UiIcon Name="layers" />@T(Model.AllowDirect && string.IsNullOrEmpty(Model.StorageKey) ? "DirectPermissionHelp" : "DatasetIsolatedContent")</p>
         }
     </FormSection>
-    @if (SampleAcquisition is not null)
-    {
-        <FormSection Title="@MaterializationStrings["Materialization.Sample"]" Collapsible="true" InitiallyCollapsed="true">
-            <div @oninput:stopPropagation @onchange:stopPropagation>
-                <FlowSequenceEditor SampleOnly="true" SampleContextKey="@SampleContextKey" SampleOperationLabel="@SampleOperationLabel"
-                    SampleAcquisition="SampleAcquisition" ContentInput="NativeContent" OwnerNamespace="OwnerNamespace" ReadOnly="true" SampleChanged="@((SourceSample? value) => sample = value)" />
-            </div>
-        </FormSection>
-    }
     <SourceLifecycleEditor Title="@T("LifecycleTitle")" @bind-Enabled="Model.LifecycleEnabled" @bind-Enabled:after="NotifyDraftChangedAsync"
         @bind-TimeToLiveText="Model.AcquisitionTtl" @bind-TimeToLiveText:after="NotifyDraftChangedAsync"
         @bind-KeepHistory="Model.KeepHistory" @bind-KeepHistory:after="NotifyDraftChangedAsync"
@@ -83,6 +75,17 @@
 
     private Task NotifyDraftChangedAsync() => DraftChanged.InvokeAsync();
     private SourceSample? sample;
+    private RenderFragment? SourceSampleControls => SampleAcquisition is null ? null : @<details class="mapping-card">
+        <summary>@MaterializationStrings["Materialization.Sample"]</summary>
+        <div @oninput:stopPropagation @onchange:stopPropagation>
+            <FlowSequenceEditor SampleOnly="true" SampleContextKey="@SampleContextKey" SampleOperationLabel="@SampleOperationLabel"
+                SampleAcquisition="SampleAcquisition" ContentInput="NativeContent" OwnerNamespace="OwnerNamespace" ReadOnly="true"
+                SampleChanged="@((SourceSample? value) => sample = value)" />
+        </div>
+    </details>;
+    private SourceSample? CurrentSample => SampleAcquisition is { } acquisition && sample is { } captured
+        && captured.Acquisition.Operation == acquisition.Operation && JsonElement.DeepEquals(captured.Acquisition.Parameters, acquisition.Parameters)
+        ? captured : null;
     private bool UsesStructured => Model.Structured is not null || StructuredEditing;
     private string T(string key) => Localizer[key].Value;
     private static string StorageKey(StorageResource item) => $"{item.Uid}:{item.Generation}:{item.ObservedState?.BindingDigest}";

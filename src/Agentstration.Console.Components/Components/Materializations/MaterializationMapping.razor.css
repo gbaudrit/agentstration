@@ -1,11 +1,133 @@
-.materialization-mapping { display: grid; gap: .75rem; min-width: 0; }
-.mapping-heading, .mapping-row { display: grid; grid-template-columns: minmax(0, 1fr) 2rem minmax(0, 1fr); align-items: start; }
-.mapping-heading > :last-child { grid-column: 3; }
-.mapping-heading > div, .mapping-row > span { display: grid; gap: .15rem; overflow-wrap: anywhere; }
-.mapping-heading { padding: .65rem .75rem; border-bottom: 1px solid var(--border, currentColor); }
-.mapping-rows, .mapping-children { list-style: none; margin: 0; padding: 0; }
-.mapping-children { margin-inline-start: .65rem; border-inline-start: 1px solid var(--border, currentColor); }
-.mapping-row { padding: .4rem .75rem; }
-.mapping-row .mapping-connector { text-align: center; }
-.mapping-excluded { opacity: .8; }
-pre { max-width: 100%; overflow: auto; }
+.materialization-mapping {
+    container: materialization / inline-size;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .85rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.mapping-workbench {
+    --mapping-gap: 1.65rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mapping-gap);
+}
+
+.mapping-panel {
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: .75rem;
+    background: var(--surface);
+    position: relative;
+}
+
+.mapping-panel > header {
+    display: flex;
+    align-items: center;
+    gap: .65rem;
+    padding: .65rem .8rem;
+    border-radius: .7rem .7rem 0 0;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+}
+
+.mapping-target > header {
+    background: color-mix(in srgb, var(--color-success) 10%, var(--surface));
+}
+
+.mapping-panel h3, .mapping-panel h4 { margin: 0; font-size: .95rem; }
+.mapping-icon {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 2rem;
+    height: 2rem;
+    border-radius: .55rem;
+    color: var(--primary);
+    background: color-mix(in srgb, currentColor 11%, transparent);
+}
+.mapping-target .mapping-icon { color: var(--color-success); }
+.mapping-body { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: .75rem; min-width: 0; padding: .75rem; }
+.mapping-body ::deep .form-grid, .mapping-body ::deep .flow-schema-reference-fields { grid-template-columns: minmax(0, 1fr); }
+.mapping-body ::deep .form-field, .mapping-body ::deep .form-section { min-width: 0; }
+.mapping-body ::deep .form-actions { justify-content: flex-start; }
+.mapping-body ::deep .form-actions button { min-width: 0; white-space: normal; }
+.mapping-body ::deep .form-actions button, .mapping-body ::deep select { text-overflow: ellipsis; }
+
+.mapping-body ::deep .mapping-card, .mapping-mode, .mapping-technical {
+    min-width: 0;
+    padding: .55rem .65rem;
+    border: 1px solid var(--border);
+    border-radius: .55rem;
+    background: var(--surface-2);
+}
+.mapping-body ::deep .mapping-card > summary, .mapping-technical > summary {
+    font-weight: 650;
+    font-size: .85rem;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+.mapping-mode { display: grid; gap: .25rem; border-color: color-mix(in srgb, var(--primary) 42%, var(--border)); }
+.mapping-mode small, .mapping-placeholder { margin: 0; color: var(--muted); font-size: .83rem; }
+.mapping-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .4rem; overflow-wrap: anywhere; }
+.mapping-facts strong { font-size: .85rem; }
+.mapping-facts span { color: var(--muted); font-size: .79rem; }
+.mapping-entity > .mapping-facts { margin-block: .35rem; }
+
+.mapping-body ::deep .mapping-tree, .mapping-body ::deep .mapping-tree ul { margin: .25rem 0 0; padding: 0; list-style: none; }
+.mapping-body ::deep .mapping-tree ul { margin-inline-start: .45rem; padding-inline-start: .5rem; border-inline-start: 1px solid var(--border); }
+.mapping-body ::deep .mapping-tree summary { cursor: pointer; }
+.mapping-body ::deep .mapping-tree summary > .tree-node { display: inline-flex; max-width: calc(100% - 1rem); vertical-align: middle; }
+.mapping-body ::deep .tree-node {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .2rem .4rem;
+    padding: .25rem .35rem;
+    border-radius: .3rem;
+    font-size: .82rem;
+}
+.mapping-body ::deep .tree-node svg { flex: none; width: .9rem; height: .9rem; color: var(--muted); }
+.mapping-body ::deep .tree-selected { background: color-mix(in srgb, var(--primary) 17%, var(--surface)); color: var(--text); font-weight: 650; }
+.mapping-body ::deep .tree-type, .mapping-body ::deep .tree-key {
+    padding: .05rem .3rem;
+    border-radius: .3rem;
+    border: 1px solid var(--border);
+    font-size: .69rem;
+    color: var(--muted);
+}
+.mapping-body ::deep .tree-key { color: var(--primary); }
+.mapping-body ::deep .target-tree li { border-top: 1px solid var(--border); }
+
+.mapping-body ::deep .mapping-properties { width: 100%; margin-top: .35rem; border-collapse: collapse; table-layout: fixed; }
+.mapping-body ::deep .mapping-properties th, .mapping-body ::deep .mapping-properties td { text-align: start; padding: .32rem .15rem; border-bottom: 1px solid var(--border); font-size: .77rem; }
+.mapping-body ::deep .mapping-properties td:first-child code { margin-inline-start: min(1.25rem, calc(var(--mapping-depth, 0) * .35rem)); }
+.mapping-body ::deep .mapped-property { display: flex; gap: .3rem; align-items: baseline; }
+.mapping-body ::deep .mapped-property > span { flex: none; color: var(--primary); }
+.mapping-body ::deep .mapping-excluded { color: var(--muted); }
+.mapping-technical pre { max-width: 100%; overflow: auto; }
+
+@container materialization (min-width: 46rem) {
+    .mapping-workbench { grid-template-columns: minmax(0, 1fr) minmax(0, 1.17fr) minmax(0, 1fr); }
+    .mapping-source::after, .mapping-rules::after {
+        position: absolute;
+        inset-inline-start: 100%;
+        top: 50%;
+        width: var(--mapping-gap);
+        height: 1px;
+        background: var(--primary);
+        content: '';
+    }
+    .mapping-source::before, .mapping-rules::before {
+        position: absolute;
+        inset-inline-start: calc(100% + var(--mapping-gap) - .45rem);
+        top: calc(50% - .2rem);
+        width: .4rem;
+        height: .4rem;
+        border-top: 1px solid var(--primary);
+        border-right: 1px solid var(--primary);
+        transform: rotate(45deg);
+        content: '';
+    }
+}

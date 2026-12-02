@@ -40,6 +40,7 @@ public sealed class DataSourceStructuredDestinationTests
             .Add(component => component.OwnerNamespace, ResourceNamespace.Default)
             .Add(component => component.OwnerName, "rss")
             .Add(component => component.Storages, [api.Storage])
+            .Add(component => component.SampleContent, "<div data-testid='mock-source-sample'></div>")
             .Add(component => component.ValueChanged, value => saved = value));
         rendered.Find("[data-testid='structured-destination-configure']").Click();
         rendered.Find("[data-testid='structured-destination-mode']").Change(mode);
@@ -60,9 +61,21 @@ public sealed class DataSourceStructuredDestinationTests
         Assert.IsNotNull(api.Design);
         Assert.AreEqual(mode == "existing", api.Design.Draft.Target is not null);
         Assert.AreEqual("title", api.PreviousPreview!.Selection!.Properties.Single().SourceName);
+        var sourcePanel = rendered.Find("[data-testid='materialization-source-panel']");
+        Assert.IsNotNull(sourcePanel.QuerySelector("[data-source-pointer='/title']"));
+        StringAssert.Contains(sourcePanel.QuerySelector("[aria-current='true']")!.TextContent, "Root object");
+        Assert.IsNotNull(sourcePanel.QuerySelector("[data-testid='mock-source-sample']"));
+        var rulesPanel = rendered.Find("[data-testid='materialization-rules-panel']");
+        Assert.IsNotNull(rulesPanel.QuerySelector("[data-testid='structured-materialization-node']"));
+        StringAssert.Contains(rulesPanel.TextContent, "Single record");
+        var targetPanel = rendered.Find("[data-testid='materialization-target-panel']");
+        Assert.IsNotNull(targetPanel.QuerySelector("[data-testid='structured-destination-mode']"));
+        StringAssert.Contains(targetPanel.QuerySelector("[data-testid='materialization-target-tree']")!.TextContent, "Generated key");
         Assert.IsEmpty(api.Writes);
         Assert.IsNull(saved);
 
+        rendered.FindAll("button").Single(button => button.TextContent.Trim() == "Customize mapping").Click();
+        Assert.IsNotNull(rendered.Find("[data-testid='materialization-rules-panel'] [data-field-path='/title']"));
         rendered.Find("[data-testid='structured-destination-apply']").Click();
         Assert.IsNotNull(saved);
         Assert.AreEqual(api.Space.Uid, saved.Destination.Uid);

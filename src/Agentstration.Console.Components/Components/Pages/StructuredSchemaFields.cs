@@ -2,9 +2,9 @@ using System.Text.Json;
 
 namespace Agentstration.Web.Components.Pages;
 
-internal sealed record StructuredSchemaField(string Name, string Pointer, IReadOnlyList<StructuredSchemaField> Children, string Type);
+public sealed record StructuredSchemaField(string Name, string Path, IReadOnlyList<StructuredSchemaField> Children, string Type);
 
-internal sealed record StructuredSchemaNode(string Pointer, bool Collection, IReadOnlyList<StructuredSchemaField> Fields);
+public sealed record StructuredSchemaNode(string Path, bool Collection, IReadOnlyList<StructuredSchemaField> Fields);
 
 internal static class StructuredSchemaFields
 {

@@ -3,28 +3,32 @@
 
 @if (nodes.Count > 0)
 {
-    <FormField Label="@Localizer["StructuredModel.SourcePath"]" Required="true">
-        <ClearableSelect TValue="string" AllowClear="false" Value="@(Value?.SourcePointer ?? NoSelection)" ValueChanged="SelectNodeAsync" disabled="@ReadOnly" data-testid="structured-materialization-node">
-            @if (Value is null) { <option disabled value="@NoSelection">@Localizer["Materialization.ChooseRoot"]</option> }
-            @foreach (var node in nodes)
-            {
-                <option value="@node.Pointer">
-                    @(node.Pointer.Length == 0 ? Localizer["StructuredModel.Root"].Value : node.Pointer)
-                    · @Localizer[node.Collection ? "StructuredModel.Collection" : "StructuredModel.Object"]
-                </option>
-            }
-        </ClearableSelect>
-    </FormField>
-    @if (Selected is { } selected)
+    @if (ShowNode)
     {
-        <fieldset disabled="@(ReadOnly || FieldsReadOnly)">
-            <legend>@Localizer["StructuredModel.Selection"]</legend>
-            <p class="form-field-help">@Localizer["StructuredModel.SelectFieldsHelp"]</p>
-            @Fields(selected.Fields, Value?.Properties ?? [])
-        </fieldset>
+        <FormField Label="@Localizer["StructuredModel.SourcePath"]" Required="true">
+            <ClearableSelect TValue="string" AllowClear="false" Value="@(Value?.SourcePointer ?? NoSelection)" ValueChanged="SelectNodeAsync" disabled="@ReadOnly" data-testid="structured-materialization-node">
+                @if (Value is null) { <option disabled value="@NoSelection">@Localizer["Materialization.ChooseRoot"]</option> }
+                @foreach (var node in nodes)
+                {
+                    <option value="@node.Path">
+                        @(node.Path.Length == 0 ? Localizer[node.Collection ? "Materialization.RootCollection" : "StructuredModel.Root"].Value : node.Path)
+                        · @Localizer[node.Collection ? "StructuredModel.Collection" : "StructuredModel.Object"]
+                    </option>
+                }
+            </ClearableSelect>
+        </FormField>
+    }
+    @if (ShowFields && Selected is { } selected)
+    {
+        <details class="mapping-card structured-selection" open>
+            <summary>@Localizer["Materialization.RecordProperties"]</summary>
+            <fieldset disabled="@(ReadOnly || FieldsReadOnly)" aria-label="@Localizer["StructuredModel.Selection"]">
+                @Fields(selected.Fields, Value?.Properties ?? [])
+            </fieldset>
+        </details>
     }
 }
-else if (Schema is not null)
+else if (ShowNode && Schema is not null)
 {
     <p role="status">@Localizer["StructuredModel.NoFields"]</p>
 }
@@ -34,13 +38,15 @@ else if (Schema is not null)
     [Parameter] public StructuralSelection? Value { get; set; }
     [Parameter] public EventCallback<StructuralSelection?> ValueChanged { get; set; }
     [Parameter] public IReadOnlyList<MaterializationCandidate> Candidates { get; set; } = [];
+    [Parameter] public bool ShowNode { get; set; } = true;
+    [Parameter] public bool ShowFields { get; set; } = true;
     [Parameter] public bool FieldsReadOnly { get; set; }
     [Parameter] public bool ReadOnly { get; set; }
 
     private IReadOnlyList<StructuredSchemaNode> nodes = [];
     private JsonElement? previous;
     private const string NoSelection = "-";
-    private StructuredSchemaNode? Selected => nodes.FirstOrDefault(node => node.Pointer == Value?.SourcePointer);
+    private StructuredSchemaNode? Selected => nodes.FirstOrDefault(node => node.Path == Value?.SourcePointer);
 
     protected override void OnParametersSet()
     {
@@ -52,7 +58,7 @@ else if (Schema is not null)
     }
 
     private Task SelectNodeAsync(string? path) =>
-        ReadOnly || path is null || !nodes.Any(node => node.Pointer == path)
+        ReadOnly || path is null || !nodes.Any(node => node.Path == path)
             ? Task.CompletedTask
             : ValueChanged.InvokeAsync(Candidates.FirstOrDefault(candidate => candidate.Selection.SourcePointer == path)?.Selection ?? new(path, []));
 
@@ -60,46 +66,34 @@ else if (Schema is not null)
         @foreach (var field in fields)
         {
             var current = selection.FirstOrDefault(item => item.SourceName == field.Name);
-            <li @key="field.Pointer">
-                @if (field.Children.Count > 0)
-                {
-                    <details open="@(current is not null)">
-                        <summary><code>@field.Name</code> <small>@field.Type</small></summary>
-                        <label class="checkbox-field">
-                            <input type="checkbox" checked="@(current is not null)" @onchange="args => SelectFieldAsync(field.Pointer, args.Value is true)"
-                                data-field-path="@field.Pointer" />
-                            @Localizer["Materialization.IncludeBranch"]
-                        </label>
-                        @if (current is not null)
-                        {
-                            @Rename(field, current)
-                        }
-                        @Fields(field.Children, current?.Children ?? [])
-                    </details>
-                }
-                else
-                {
-                    <label class="checkbox-field">
-                        <input type="checkbox" checked="@(current is not null)" @onchange="args => SelectFieldAsync(field.Pointer, args.Value is true)"
-                            data-field-path="@field.Pointer" />
-                        <code>@field.Name</code>
+            <li @key="field.Path">
+                <div class="selection-row">
+                    <label class="selection-name">
+                        <input type="checkbox" checked="@(current is not null)" @onchange="args => SelectFieldAsync(field.Path, args.Value is true)"
+                            data-field-path="@field.Path" />
+                        <span><code>@field.Name</code>@if (field.Type.Length > 0) { <small>@field.Type</small> }</span>
                     </label>
                     @if (current is not null)
                     {
-                        @Rename(field, current)
+                        <div class="selection-target">
+                            <span aria-hidden="true">→</span>
+                            <ClearableText Value="@(current.TargetName ?? field.Name)" UpdateOnInput="false"
+                                aria-label="@Localizer["Materialization.TargetNameFor", field.Name]"
+                                ValueChanged="alias => RenameFieldAsync(field.Path, alias)" />
+                        </div>
                     }
+                    else
+                    {
+                        <small class="selection-excluded">@Localizer["Materialization.Excluded"]</small>
+                    }
+                </div>
+                @if (field.Children.Count > 0)
+                {
+                    @Fields(field.Children, current?.Children ?? [])
                 }
             </li>
         }
     </ul>;
-
-    private RenderFragment Rename(StructuredSchemaField field, PropertySelection current) => @<details class="structured-field-alias">
-        <summary>@Localizer["StructuredModel.TargetProperty"]@(current.TargetName is { } alias && alias != field.Name ? " · " + alias : "")</summary>
-        <FormField Label="@Localizer["StructuredModel.TargetProperty"]">
-            <ClearableText Value="@(current.TargetName ?? field.Name)" UpdateOnInput="false"
-                ValueChanged="alias => RenameFieldAsync(field.Pointer, alias)" />
-        </FormField>
-    </details>;
 
     private Task SelectFieldAsync(string pointer, bool selected) =>
         ChangeAsync(pointer, (current, field) => selected
@@ -115,8 +109,8 @@ else if (Schema is not null)
     private Task ChangeAsync(string pointer, Func<PropertySelection, StructuredSchemaField, PropertySelection?> change)
     {
         if (ReadOnly || FieldsReadOnly || Selected is not { } root) return Task.CompletedTask;
-        var value = Value?.SourcePointer == root.Pointer ? Value : new(root.Pointer, []);
-        var path = pointer[(root.Pointer.Length + 1)..].Split('/').Select(segment => segment.Replace("~1", "/", StringComparison.Ordinal)
+        var value = Value?.SourcePointer == root.Path ? Value : new(root.Path, []);
+        var path = pointer[(root.Path.Length + 1)..].Split('/').Select(segment => segment.Replace("~1", "/", StringComparison.Ordinal)
             .Replace("~0", "~", StringComparison.Ordinal)).ToArray();
         return ValueChanged.InvokeAsync(value with { Properties = Update(root.Fields, value.Properties, path, 0, change) });
     }

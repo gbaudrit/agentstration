@@ -5,7 +5,7 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
 @inject Microsoft.Extensions.Localization.IStringLocalizer<FunctionStrings> FunctionLocalizer
 
-<section class="form-section" data-testid="flow-sequence-editor" aria-busy="@((loading || ContractsUpdating).ToString().ToLowerInvariant())" data-contract-state="@(ContractsUpdating ? "updating" : "current")" data-load-revision="@loadRevision" data-preview-state="@(replay is null ? "none" : PreviewStale ? "stale" : "current")">
+<section class="form-section @(SampleOnly ? "source-sample-only" : null)" data-testid="flow-sequence-editor" aria-busy="@((loading || ContractsUpdating).ToString().ToLowerInvariant())" data-contract-state="@(ContractsUpdating ? "updating" : "current")" data-load-revision="@loadRevision" data-preview-state="@(replay is null ? "none" : PreviewStale ? "stale" : "current")">
     @if (!SampleOnly)
     {
     <p class="source-sequence-help">@T("SequenceHelp")</p>
@@ -63,7 +63,7 @@
     {
         @if (!SampleExpired && !SampleParametersStale && SelectedPreview is { } captured)
         {
-            <SourceValueInspector Value="captured" MediaType="InputMediaType" />
+            <SourceValueInspector Value="captured" MediaType="InputMediaType" PreferSource="true" />
         }
     }
     else
