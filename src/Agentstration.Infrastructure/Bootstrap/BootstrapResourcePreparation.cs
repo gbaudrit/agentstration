@@ -458,7 +458,9 @@ public sealed class BootstrapResourcePreparation(
         {
             if (dataset.ContainsKey("documentCollection") || dataset.ContainsKey("documentCollectionUid"))
                 throw new InvalidOperationException("bootstrap_dataset_collection_retired");
-            if (dataset["storage"] is not JsonObject || dataset["acquisition"] is not JsonObject acquisition
+            if (definition["materializationBinding"] is JsonObject ? dataset["storage"] is not null : dataset["storage"] is not JsonObject)
+                throw new InvalidOperationException("bootstrap_dataset_invalid");
+            if (dataset["acquisition"] is not JsonObject acquisition
                 || acquisition["operation"] is not JsonObject || acquisition["parameters"] is not JsonObject)
                 throw new InvalidOperationException("bootstrap_dataset_invalid");
         }

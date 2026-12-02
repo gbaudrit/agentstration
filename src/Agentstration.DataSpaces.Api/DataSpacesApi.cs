@@ -76,6 +76,7 @@ public static class DataSpacesApi
                 return Results.NoContent();
             })).Produces(StatusCodes.Status204NoContent).WithSummary("Delete a DataSpace")
             .RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
+        DataMaterializationEndpoints.Map(endpoints);
         return endpoints;
     }
 
@@ -85,7 +86,7 @@ public static class DataSpacesApi
         return Results.Json(stored.Value, statusCode: status);
     }
 
-    private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
+    internal static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
     {
         try { return await action(); }
         catch (DataSpaceException error) { return Problem(error.Code, error.Message, error.Status); }

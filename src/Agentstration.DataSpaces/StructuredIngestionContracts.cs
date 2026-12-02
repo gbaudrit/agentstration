@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Functions.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
@@ -7,12 +8,22 @@ using Agentstration.Storage.Contracts;
 namespace Agentstration.DataSpaces;
 
 public sealed record StructuredIngestionDesign(
-    DataSpaceReference Destination, Guid EntitySetUid, SchemaBinding LogicalSource,
-    JsonElement Mapping, string MappingVersion = "1", SchemaVersionReference? TechnicalAdaptation = null);
+    DataSpaceReference Destination, Guid EntitySetUid,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SchemaBinding? LogicalSource = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] JsonElement Mapping = default,
+    string MappingVersion = "1", SchemaVersionReference? TechnicalAdaptation = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DataMaterializationReference? Materialization { get; init; }
+}
 
 public sealed record AcceptedStructuredIngestion(
     DataSpaceReference Destination, Guid EntitySetUid, SchemaBindingSnapshot LogicalSource, JsonElement Mapping,
-    string MappingVersion, ScopedResourceAddress Producer, TransformationSchemaSnapshot? Adaptation);
+    string MappingVersion, ScopedResourceAddress Producer, TransformationSchemaSnapshot? Adaptation)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DataMaterializationReference? Materialization { get; init; }
+}
 
 public sealed record StructuredIngestionMember(string Id, string ContentDigest);
 

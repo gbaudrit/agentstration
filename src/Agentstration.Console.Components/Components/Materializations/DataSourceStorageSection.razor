@@ -1,0 +1,89 @@
+@using Agentstration.DataSpaces
+@using Agentstration.Storage
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> MaterializationStrings
+
+<div class="dataset-step-fields" data-testid="dataset-storage-section">
+    <FormSection Title="@T("DatasetDestination")">
+        @if (!UsesStructured)
+        {
+            <FormGrid>
+                <label class="checkbox-field resource-enabled-toggle form-field-wide">
+                    <FormCheckbox @bind-Value="Model.AllowDirect" @bind-Value:after="NotifyDraftChangedAsync" role="switch" data-testid="dataset-allow-direct" />
+                    <span>@T("DirectPermission")</span><small>@T("DirectPermissionHelp")</small>
+                </label>
+                <FormField aria-invalid="@(StorageSelectionInvalid ? "true" : null)" Label="@T("DatasetStorage")" Class="form-field-wide" Help="@T("DatasetStorageHelp")" Required="@(!Model.AllowDirect)">
+                    <ClearableSelect TValue="string" @bind-Value="Model.StorageKey" @bind-Value:after="NotifyDraftChangedAsync" data-testid="dataset-storage" required="@(!Model.AllowDirect)">
+                        <option value="">@T(Model.AllowDirect ? "DirectInput" : "Select")</option>
+                        @foreach (var storage in ContentStorages)
+                        {
+                            <option value="@StorageKey(storage)">@storage.Definition.DisplayName · @storage.Namespace/@storage.Name · @storage.Generation</option>
+                        }
+                        @if (MissingSavedStorage is { } saved)
+                        {
+                            <option value="@Model.StorageKey">@saved.Storage · @T("DatasetPinnedUnavailable")</option>
+                        }
+                    </ClearableSelect>
+                </FormField>
+                <FormField Label="@T("DatasetPrefix")" Class="form-field-wide" Help="@T("DatasetPrefixHelp")">
+                    <ClearableText UpdateOnInput="false" @bind-Value="Model.Prefix" @bind-Value:after="NotifyDraftChangedAsync" maxlength="256" data-testid="dataset-prefix" />
+                </FormField>
+            </FormGrid>
+        }
+        @if (StructuredEditing)
+        {
+            <p class="form-field-help" data-testid="dataset-structured-mapping-required">@T("DatasetStructuredMappingRequired")</p>
+        }
+        <DataSourceStructuredDestination @key="Scope" Value="Model.Structured" ValueChanged="StructuredChanged"
+            EditingChanged="EditingChanged" OwnerScope="Scope" OwnerNamespace="OwnerNamespace" OwnerName="Model.Name"
+            NativeContent="NativeContent" NativeEnvelope="NativeEnvelope" Sample="sample" Storages="StructuredStorages" ReadOnly="ReadOnly" />
+        @if (!UsesStructured)
+        {
+            <p class="dataset-note"><UiIcon Name="layers" />@T(Model.AllowDirect && string.IsNullOrEmpty(Model.StorageKey) ? "DirectPermissionHelp" : "DatasetIsolatedContent")</p>
+        }
+    </FormSection>
+    @if (SampleAcquisition is not null)
+    {
+        <FormSection Title="@MaterializationStrings["Materialization.Sample"]" Collapsible="true" InitiallyCollapsed="true">
+            <div @oninput:stopPropagation @onchange:stopPropagation>
+                <FlowSequenceEditor SampleOnly="true" SampleContextKey="@SampleContextKey" SampleOperationLabel="@SampleOperationLabel"
+                    SampleAcquisition="SampleAcquisition" ContentInput="NativeContent" OwnerNamespace="OwnerNamespace" ReadOnly="true" SampleChanged="@((SourceSample? value) => sample = value)" />
+            </div>
+        </FormSection>
+    }
+    <SourceLifecycleEditor Title="@T("LifecycleTitle")" @bind-Enabled="Model.LifecycleEnabled" @bind-Enabled:after="NotifyDraftChangedAsync"
+        @bind-TimeToLiveText="Model.AcquisitionTtl" @bind-TimeToLiveText:after="NotifyDraftChangedAsync"
+        @bind-KeepHistory="Model.KeepHistory" @bind-KeepHistory:after="NotifyDraftChangedAsync"
+        @bind-HistoryRetentionText="Model.HistoryRetention" @bind-HistoryRetentionText:after="NotifyDraftChangedAsync" />
+    @if (!StructuredEditing && Model.LifecycleEnabled && !Model.HasRetention && (!string.IsNullOrWhiteSpace(Model.AcquisitionTtl) || Model.KeepHistory))
+    {
+        <p class="form-alert form-alert-danger" role="alert">@T("LifecycleStorageRequired")</p>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DataSourceDatasetEditorModel Model { get; set; } = null!;
+    [Parameter] public IEnumerable<StorageResource> ContentStorages { get; set; } = [];
+    [Parameter] public IReadOnlyList<StorageResource> StructuredStorages { get; set; } = [];
+    [Parameter] public StorageRevisionReference? MissingSavedStorage { get; set; }
+    [Parameter] public bool StorageSelectionInvalid { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public bool StructuredEditing { get; set; }
+    [Parameter] public ResourceScopeRef? Scope { get; set; }
+    [Parameter] public ResourceNamespace OwnerNamespace { get; set; }
+    [Parameter] public SchemaBindingSnapshot? NativeContent { get; set; }
+    [Parameter] public bool NativeEnvelope { get; set; }
+    [Parameter] public DataSourceOperationAcquisitionBinding? SampleAcquisition { get; set; }
+    [Parameter] public string? SampleContextKey { get; set; }
+    [Parameter] public string? SampleOperationLabel { get; set; }
+    [Parameter] public EventCallback<StructuredIngestionDesign?> StructuredChanged { get; set; }
+    [Parameter] public EventCallback<bool> EditingChanged { get; set; }
+    [Parameter] public EventCallback DraftChanged { get; set; }
+
+    private Task NotifyDraftChangedAsync() => DraftChanged.InvokeAsync();
+    private SourceSample? sample;
+    private bool UsesStructured => Model.Structured is not null || StructuredEditing;
+    private string T(string key) => Localizer[key].Value;
+    private static string StorageKey(StorageResource item) => $"{item.Uid}:{item.Generation}:{item.ObservedState?.BindingDigest}";
+}

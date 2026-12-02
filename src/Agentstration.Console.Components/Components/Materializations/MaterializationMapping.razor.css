@@ -1,0 +1,11 @@
+.materialization-mapping { display: grid; gap: .75rem; min-width: 0; }
+.mapping-heading, .mapping-row { display: grid; grid-template-columns: minmax(0, 1fr) 2rem minmax(0, 1fr); align-items: start; }
+.mapping-heading > :last-child { grid-column: 3; }
+.mapping-heading > div, .mapping-row > span { display: grid; gap: .15rem; overflow-wrap: anywhere; }
+.mapping-heading { padding: .65rem .75rem; border-bottom: 1px solid var(--border, currentColor); }
+.mapping-rows, .mapping-children { list-style: none; margin: 0; padding: 0; }
+.mapping-children { margin-inline-start: .65rem; border-inline-start: 1px solid var(--border, currentColor); }
+.mapping-row { padding: .4rem .75rem; }
+.mapping-row .mapping-connector { text-align: center; }
+.mapping-excluded { opacity: .8; }
+pre { max-width: 100%; overflow: auto; }

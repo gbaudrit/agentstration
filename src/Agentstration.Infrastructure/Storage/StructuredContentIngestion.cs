@@ -17,7 +17,7 @@ using Microsoft.OData.Edm;
 namespace Agentstration.Infrastructure.Storage;
 
 internal sealed class StructuredContentIngestion(
-    DataSpaceService spaces, StructuredDataSpaceStorage storage, ISchemaBindingResolver bindings,
+    DataSpaceService spaces, DataMaterializationService definitions, StructuredDataSpaceStorage storage, ISchemaBindingResolver bindings,
     TransformationFunctionService transformations, IStorageContentGateway content, DataSpaceMaterialization materializations, IResourceScopeOperations scopes,
     ICurrentRequestContext current, IAuthorizationService authorization, AscStructuredIngestionLimits limits,
     StorageContentOptions storageLimits) : IStructuredIngestion
@@ -31,18 +31,41 @@ internal sealed class StructuredContentIngestion(
         var consumer = scopes.DefaultScopeRef(DataSpaceResourceKinds.DataSpace);
         var target = await spaces.ResolveAsync(design.Destination, design.EntitySetUid, ct);
         await RequireWriteAsync(ct);
-        var source = await bindings.ResolveAsync("/logicalSource", design.LogicalSource,
-            new(consumer, producer.Namespace, SchemaFormatIds.JsonSchema), ct);
-        if (design.MappingVersion != "1" || design.Mapping.ValueKind != JsonValueKind.Object || Encoding.UTF8.GetByteCount(design.Mapping.GetRawText()) > limits.MaximumDefinitionBytes)
+        var mapping = design.Mapping;
+        var mappingVersion = design.MappingVersion;
+        SchemaBindingSnapshot source;
+        if (design.Materialization is { } reference)
+        {
+            if (design.LogicalSource is not null || mapping.ValueKind != JsonValueKind.Undefined)
+                throw Error("mapping_invalid", "Choose a published materialization or an inline ingestion mapping.");
+            var definition = await definitions.ResolveAsync(reference, consumer, ct);
+            if (!DataMaterializationService.SameDefinition(definition.Target, target.Revision.Model)
+                || definition.Mapping.TargetEntitySet != target.EntitySet.Name)
+                throw Error("mapping_incompatible", "The adopted model or entity set differs from the published materialization.");
+            source = definition.Source with { Path = "/logicalSource" };
+            mapping = JsonSerializer.SerializeToElement(definition.Mapping, JsonSerializerOptions.Web);
+            mappingVersion = definition.MappingVersion;
+        }
+        else
+        {
+            if (design.LogicalSource is null)
+                throw Error("mapping_invalid", "A logical source schema is required for inline ingestion.");
+            source = await bindings.ResolveAsync("/logicalSource", design.LogicalSource,
+                new(consumer, producer.Namespace, SchemaFormatIds.JsonSchema), ct);
+        }
+        if (mappingVersion != DataMaterializationService.MappingVersion || mapping.ValueKind != JsonValueKind.Object
+            || Encoding.UTF8.GetByteCount(mapping.GetRawText()) > limits.MaximumDefinitionBytes)
             throw Error("mapping_invalid", "A bounded structural mapping is required.");
-        ValidateMapping(target, source, design.Mapping, ct);
-        var adaptation = design.TechnicalAdaptation is { } reference
-            ? await transformations.ResolveContentAdaptationAsync(reference, producer.ScopeRef, producer.Namespace, consumer, ct)
+        if (design.Materialization is null)
+            ValidateMapping(target, source, mapping, ct);
+        var adaptation = design.TechnicalAdaptation is { } adaptationReference
+            ? await transformations.ResolveContentAdaptationAsync(adaptationReference, producer.ScopeRef, producer.Namespace, consumer, ct)
             : null;
         if (adaptation is not null && adaptation.Output.DefinitionHash != source.DefinitionHash
             && !JsonElement.DeepEquals(adaptation.Output.Content, source.Content))
             throw Error("adaptation_output_mismatch", "The technical adaptation must produce the admitted logical schema.");
-        return new(design.Destination, design.EntitySetUid, source, design.Mapping.Clone(), design.MappingVersion, producer, adaptation);
+        return new(design.Destination, design.EntitySetUid, source, mapping.Clone(), mappingVersion, producer, adaptation)
+        { Materialization = design.Materialization };
     }
 
     private static void ValidateMapping(DataSpaceModelTarget target, SchemaBindingSnapshot source, JsonElement declaration, CancellationToken ct)

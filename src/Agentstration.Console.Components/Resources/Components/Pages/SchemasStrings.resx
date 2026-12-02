@@ -82,4 +82,47 @@
   <data name="StructuredModel.PreviewEvolution" xml:space="preserve"><value>Preview a model revision</value></data>
   <data name="StructuredModel.ProposedModel" xml:space="preserve"><value>Proposed model revision</value></data>
   <data name="StructuredModel.EvolutionDraftSaved" xml:space="preserve"><value>Schema draft {0} was saved for review.</value></data>
+  <data name="Materialization.Advanced" xml:space="preserve"><value>Advanced options</value></data>
+  <data name="Materialization.Ambiguous" xml:space="preserve"><value>Choose which object or collection to materialize.</value></data>
+  <data name="Materialization.Automatic" xml:space="preserve"><value>Automatic</value></data>
+  <data name="Materialization.ChooseRoot" xml:space="preserve"><value>Choose a node to materialize</value></data>
+  <data name="Materialization.ConfirmRestore" xml:space="preserve"><value>Restore the automatic selection? This replaces your custom selection.</value></data>
+  <data name="Materialization.Create" xml:space="preserve"><value>Create a materialization</value></data>
+  <data name="Materialization.Custom" xml:space="preserve"><value>Custom</value></data>
+  <data name="Materialization.Customize" xml:space="preserve"><value>Customize mapping</value></data>
+  <data name="Materialization.Definition" xml:space="preserve"><value>Materialization definition</value></data>
+  <data name="Materialization.Empty" xml:space="preserve"><value>No published materializations</value></data>
+  <data name="Materialization.Excluded" xml:space="preserve"><value>Excluded</value></data>
+  <data name="Materialization.GeneratedKey" xml:space="preserve"><value>Generated key</value></data>
+  <data name="Materialization.IncludeBranch" xml:space="preserve"><value>Include this property and its selection</value></data>
+  <data name="Materialization.InspectMapping" xml:space="preserve"><value>Inspect mapping</value></data>
+  <data name="Materialization.Key" xml:space="preserve"><value>Key</value></data>
+  <data name="Materialization.List" xml:space="preserve"><value>Materializations</value></data>
+  <data name="Materialization.Mapping" xml:space="preserve"><value>Source-to-target mapping</value></data>
+  <data name="Materialization.NameForSource" xml:space="preserve"><value>Mapping for {0}</value></data>
+  <data name="Materialization.NewDefinition" xml:space="preserve"><value>Author a new definition</value></data>
+  <data name="Materialization.OnePerItem" xml:space="preserve"><value>One queryable record per item in the selected collection.</value></data>
+  <data name="Materialization.OneRecord" xml:space="preserve"><value>One queryable record for the selected object.</value></data>
+  <data name="Materialization.OptionalSchema" xml:space="preserve"><value>Share the model as a Schema (optional)</value></data>
+  <data name="Materialization.PublicationVersion" xml:space="preserve"><value>Published version</value></data>
+  <data name="Materialization.Publish" xml:space="preserve"><value>Publish reviewed mapping</value></data>
+  <data name="Materialization.RestoreAutomatic" xml:space="preserve"><value>Restore automatic selection</value></data>
+  <data name="Materialization.Sample" xml:space="preserve"><value>Source sample</value></data>
+  <data name="Materialization.SampleRecords" xml:space="preserve"><value>Example records ({0} observed)</value></data>
+  <data name="Materialization.SampleUnavailable" xml:space="preserve"><value>The captured sample cannot be projected with this mapping.</value></data>
+  <data name="Materialization.Source" xml:space="preserve"><value>Logical source</value></data>
+  <data name="Materialization.Target" xml:space="preserve"><value>Destination model</value></data>
+  <data name="Materialization.TechnicalDefinition" xml:space="preserve"><value>Inspect technical definitions</value></data>
+  <data name="Materialization.UsePublished" xml:space="preserve"><value>Reuse a published definition</value></data>
+  <data name="Materialization.Versions" xml:space="preserve"><value>Published versions</value></data>
+  <data name="Materialization.ProjectSample" xml:space="preserve"><value>Preview records from the sample</value></data>
+  <data name="Materialization.Confirmation" xml:space="preserve"><value>Resources in this confirmation</value></data>
+  <data name="Materialization.DiagnosticError" xml:space="preserve"><value>This shape or correspondence cannot be used with the current model.</value></data>
+  <data name="Materialization.DiagnosticWarning" xml:space="preserve"><value>Check how this property is represented in the effective mapping.</value></data>
+  <data name="Materialization.Diagnostic.invalid_property_name" xml:space="preserve"><value>Choose a valid, unique target property name.</value></data>
+  <data name="Materialization.Diagnostic.unmapped_required_target" xml:space="preserve"><value>Map the required target property before confirming.</value></data>
+  <data name="Materialization.Diagnostic.incompatible_cardinality" xml:space="preserve"><value>The source and target collection cardinalities differ.</value></data>
+  <data name="Materialization.Diagnostic.incompatible_type" xml:space="preserve"><value>Select a target property with a compatible type.</value></data>
+  <data name="Materialization.Diagnostic.invalid_business_key" xml:space="preserve"><value>Select a required source property to supply the target key, or use a generated GUID key.</value></data>
+  <data name="Materialization.ConfirmationConflict" xml:space="preserve"><value>The definition or destination has changed. Check the names and versions, then preview again.</value></data>
 </root>

@@ -434,4 +434,5 @@
   <data name="Acquisition.ArtifactCount" xml:space="preserve"><value>{0} Artifacts</value></data>
   <data name="Acquisition.OpenArtifact" xml:space="preserve"><value>Ouvrir l’Artifact</value></data>
   <data name="DatasetIngestionSchemaMismatch" xml:space="preserve"><value>Les données à ingérer ne respectent pas le schéma source déclaré.</value></data>
+  <data name="DatasetStorageSection" xml:space="preserve"><value>Stockage</value></data>
 </root>

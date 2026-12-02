@@ -1,9 +1,11 @@
 @using Agentstration.DataSpaces
 @using Agentstration.JsonSchemaToEdm
+@using Agentstration.Web.Components.Materializations
 @implements IDisposable
 @inject IDataSpacesClient Spaces
 @inject ISchemasClient Schemas
 @inject IStructuredModelsClient Models
+@inject IDataMaterializationsClient Materializations
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
 
 <FormSection Title="@T("StructuredModel.Destination")">
@@ -12,6 +14,10 @@
         @if (Value is { } saved)
         {
             <div data-testid="structured-destination-selected"><code>@saved.Destination.Address.Namespace/@saved.Destination.Address.Name</code></div>
+            @if (saved.Materialization is { } reference)
+            {
+                <MaterializationPinnedVersion Reference="reference" Destination="@saved.Destination.Address.Name" />
+            }
         }
         <button type="button" class="button-secondary" disabled="@(ReadOnly || busy)" @onclick="BeginAsync"
             data-testid="structured-destination-configure">@T("StructuredModel.ConfigureDestination")</button>
@@ -60,7 +66,7 @@
                     <ResourceIdentityFields @bind-DisplayName="newDisplayName" @bind-TechnicalName="newName" IsNew="true"
                         DisplayNameTestId="structured-destination-display-name" TechnicalNameTestId="structured-destination-name" />
                     <FormField Label="@T("StructuredModel.PhysicalStorage")" Required="true">
-                        <ClearableSelect TValue="Guid?" @bind-Value="storageId" data-testid="structured-destination-storage">
+                        <ClearableSelect TValue="Guid?" @bind-Value="storageId" @bind-Value:after="Invalidate" data-testid="structured-destination-storage">
                             <option value="">@T("StructuredModel.Select")</option>
                             @foreach (var item in Storages)
                             {
@@ -71,43 +77,102 @@
                     <FormField Label="@T("StructuredModel.AdoptedRevision")" Required="true">
                         <ClearableText @bind-Value="modelVersion" />
                     </FormField>
-                    @if (mode == "generate")
-                    {
-                        <FormField Label="@T("StructuredModel.SharedSchemaName")" Required="true">
-                            <ClearableText @bind-Value="schemaName" data-testid="structured-destination-schema-name" />
-                        </FormField>
-                        <FormField Label="@T("StructuredModel.SharedSchemaVersion")" Required="true">
-                            <ClearableText @bind-Value="schemaVersion" />
-                        </FormField>
-                        <FormField Label="@T("StructuredModel.EntityType")" Required="true">
-                            <ClearableText @bind-Value="entityType" @bind-Value:after="Invalidate" />
-                        </FormField>
-                        <FormField Label="@T("StructuredModel.EntitySet")" Required="true">
-                            <ClearableText @bind-Value="entitySet" @bind-Value:after="Invalidate" />
-                        </FormField>
-                    }
                 }
-                <FormField Label="@T("StructuredModel.TechnicalAdaptation")">
-                    <ClearableSelect TValue="Guid?" @bind-Value="adapterId" @bind-Value:after="SetAdapterAsync" data-testid="structured-destination-adapter">
-                        <option value="">@T("StructuredModel.LogicalInput")</option>
-                        @foreach (var item in adapters)
+            </FormGrid>
+            <FormSection Title="@T("Materialization.Definition")">
+                <FormField Label="@T("Materialization.UsePublished")">
+                    <ClearableSelect TValue="string" Value="@publishedKey" ValueChanged="SelectPublished">
+                        <option value="">@T("Materialization.NewDefinition")</option>
+                        @foreach (var choice in definitions)
                         {
-                            <option value="@item.Uid">@item.SchemaNamespace/@item.SchemaName · @item.Version</option>
+                            <option value="@choice.Key">@choice.Resource.DisplayName · @choice.Version.Version · @choice.Resource.Namespace/@choice.Resource.Name</option>
                         }
                     </ClearableSelect>
                 </FormField>
-                <FormField Label="@T("StructuredModel.BusinessKey")">
-                    <ClearableText @bind-Value="businessKey" @bind-Value:after="Invalidate" />
-                </FormField>
-            </FormGrid>
-            @if (mode == "reuse")
+                @if (SelectedDefinition is not { } chosen)
+                {
+                    <FormGrid>
+                        <ResourceIdentityFields @bind-DisplayName="definitionDisplayName" @bind-TechnicalName="definitionName" IsNew="true"
+                            DisplayNameTestId="materialization-display-name" TechnicalNameTestId="materialization-name" />
+                        <FormField Label="@T("Materialization.PublicationVersion")" Required="true">
+                            <ClearableText @bind-Value="definitionVersion" />
+                        </FormField>
+                    </FormGrid>
+                    <ReusableSchemaBindingEditor Title="@T("StructuredModel.LogicalSchema")" Binding="@source"
+                        ValueChanged="SetSourceAsync" ReadOnly="@(ReadOnly || busy)" TestId="dataset-logical-schema" />
+                    @if (recommendation.Count > 0)
+                    {
+                        <div class="form-actions">
+                            <strong>@T(custom ? "Materialization.Custom" : "Materialization.Automatic")</strong>
+                            @if (!custom && selection is not null)
+                            {
+                                <button type="button" class="button-secondary" @onclick="() => custom = true">@T("Materialization.Customize")</button>
+                            }
+                            @if (custom)
+                            {
+                                <button type="button" class="text-button" @onclick="() => confirmReset = true">@T("Materialization.RestoreAutomatic")</button>
+                            }
+                        </div>
+                        @if (confirmReset)
+                        {
+                            <p role="status">@T("Materialization.ConfirmRestore")</p>
+                            <button type="button" class="button-secondary" @onclick="RestoreAutomaticAsync">@T("Materialization.RestoreAutomatic")</button>
+                            <button type="button" class="text-button" @onclick="() => confirmReset = false">@T("StructuredModel.Cancel")</button>
+                        }
+                        @if (custom || selection is null || recommendation.Count > 1)
+                        {
+                            <StructuredSelectionPicker Schema="@sourceContent" Value="@selection" ValueChanged="@SelectFields"
+                                Candidates="@recommendation" ReadOnly="@(ReadOnly || busy)" FieldsReadOnly="@(!custom)" />
+                        }
+                    }
+                }
+                else
+                {
+                    <MaterializationMapping Source="chosen.Version.Source" Target="chosen.Version.Target" Mapping="chosen.Version.Mapping" Destination="@DestinationLabel" />
+                }
+            </FormSection>
+            <details><summary>@T("Materialization.Advanced")</summary>
+                <FormGrid>
+                    <FormField Label="@T("StructuredModel.TechnicalAdaptation")">
+                        <ClearableSelect TValue="Guid?" @bind-Value="adapterId" @bind-Value:after="SetAdapterAsync" data-testid="structured-destination-adapter">
+                            <option value="">@T("StructuredModel.LogicalInput")</option>
+                            @foreach (var item in adapters)
+                            {
+                                <option value="@item.Uid">@item.SchemaNamespace/@item.SchemaName · @item.Version</option>
+                            }
+                        </ClearableSelect>
+                    </FormField>
+                    @if (SelectedDefinition is null)
+                    {
+                        <FormField Label="@T("StructuredModel.BusinessKey")"><ClearableText @bind-Value="businessKey" @bind-Value:after="Invalidate" /></FormField>
+                        @if (mode == "generate")
+                        {
+                            <FormField Label="@T("StructuredModel.EntityType")"><ClearableText @bind-Value="entityType" @bind-Value:after="Invalidate" /></FormField>
+                            <FormField Label="@T("StructuredModel.EntitySet")"><ClearableText @bind-Value="entitySet" @bind-Value:after="Invalidate" /></FormField>
+                        }
+                    }
+                    @if (mode != "existing")
+                    {
+                        <FormField Label="@T("Materialization.OptionalSchema")"><ClearableText @bind-Value="schemaName" data-testid="structured-destination-schema-name" /></FormField>
+                        @if (!string.IsNullOrWhiteSpace(schemaName))
+                        {
+                            <FormField Label="@T("StructuredModel.SharedSchemaVersion")"><ClearableText @bind-Value="schemaVersion" /></FormField>
+                        }
+                    }
+                </FormGrid>
+                @if (mode == "reuse" && SelectedDefinition is null)
+                {
+                    <StructuredModelSchemaPicker Value="@sharedModel" ValueChanged="@SelectSharedModel" ReadOnly="@(ReadOnly || busy)" />
+                }
+            </details>
+            @if (adapterId is { } selectedAdapter && adapters.FirstOrDefault(item => item.Uid == selectedAdapter) is { } effectiveAdapter)
             {
-                <StructuredModelSchemaPicker Value="@sharedModel" ValueChanged="@SelectSharedModel" ReadOnly="@(ReadOnly || busy)" />
+                <p class="form-field-help">@T("StructuredModel.TechnicalAdaptation") <code>@effectiveAdapter.SchemaName · @effectiveAdapter.Version</code></p>
             }
-            <ReusableSchemaBindingEditor Title="@T("StructuredModel.LogicalSchema")" Binding="@source"
-                ValueChanged="SetSource" ReadOnly="@(ReadOnly || busy)" TestId="dataset-logical-schema" />
-            <StructuredSelectionPicker Schema="@sourceContent" Value="@selection" ValueChanged="@SelectFields"
-                ReadOnly="@(ReadOnly || busy)" />
+            @if (SelectedDefinition is not null)
+            {
+                <button type="button" class="button-primary" disabled="@(!CanApply)" @onclick="ApplyAsync">@T("StructuredModel.UseMapping")</button>
+            }
             <button type="button" class="button-secondary" disabled="@(!CanPreview)"
                 @onclick="PreviewAsync" data-testid="structured-destination-preview">@T("StructuredModel.Preview")</button>
             <button type="button" class="text-button" @onclick="CancelAsync" data-testid="structured-destination-cancel">@T("StructuredModel.Cancel")</button>
@@ -118,13 +183,10 @@
         </fieldset>
         @if (preview is { } result)
         {
-            @if (result.Diagnostics.Count != 0)
+            <MaterializationDiagnostics Items="result.Diagnostics" />
+            @if (result.Mapping is null && result.Recommendation.Candidates.Count > 1 && selection is null)
             {
-                <ul role="status">@foreach (var item in result.Diagnostics) { <li><code>@item.SchemaPointer</code> @item.Message</li> }</ul>
-            }
-            @if (result.Model is { } model)
-            {
-                <details open><summary>@T("StructuredModel.Model")</summary><pre class="runner-json">@Format(model)</pre></details>
+                <p role="status">@T("Materialization.Ambiguous")</p>
             }
             @if (mode == "existing" && result.Mapping is null)
             {
@@ -132,9 +194,19 @@
                     @T("StructuredModel.PreviewEvolution")
                 </button>
             }
-            @if (result.Mapping is { } mapping)
+            @if (result.Mapping is { } mapping && result.Target is { } target)
             {
-                <details open><summary>@T("StructuredModel.Mapping")</summary><pre class="runner-json">@Format(mapping)</pre></details>
+                <p role="status">@T(result.Recommendation.Candidates.FirstOrDefault(candidate => candidate.Selection.SourcePointer == mapping.SourcePointer)?.IsCollection == true
+                    ? "Materialization.OnePerItem" : "Materialization.OneRecord")</p>
+                <MaterializationMapping Source="result.Source" Target="target" Mapping="mapping" Destination="@DestinationLabel" />
+                <MaterializationConfirmationSummary DefinitionName="@definitionName" DefinitionVersion="@definitionVersion"
+                    TargetName="@DestinationLabel" ModelVersion="@(mode == "existing" ? SelectedRevision?.Version : modelVersion)"
+                    StorageName="@SelectedStorage?.Definition.DisplayName" SharedSchemaName="@schemaName" />
+                @if (Sample is { State: SourceSampleState.Ready } sample && design is { } sampleDesign && result.Fingerprint is { } sampleFingerprint)
+                {
+                    <MaterializationSampleResult @key="(sample.Id, sampleFingerprint, adapterId)" SampleId="@sample.Id" Design="sampleDesign"
+                        Fingerprint="@sampleFingerprint" TechnicalAdaptation="@SelectedAdapterReference" />
+                }
                 @if (mode != "existing")
                 {
                     <p class="form-field-help">@T("StructuredModel.CreateDestinationHelp")</p>
@@ -174,6 +246,10 @@
     [Parameter] public bool ReadOnly { get; set; }
     [Parameter] public ResourceScopeRef? OwnerScope { get; set; }
     [Parameter] public ResourceNamespace OwnerNamespace { get; set; }
+    [Parameter] public string? OwnerName { get; set; }
+    [Parameter] public SchemaBindingSnapshot? NativeContent { get; set; }
+    [Parameter] public bool NativeEnvelope { get; set; }
+    [Parameter] public SourceSample? Sample { get; set; }
     [Parameter] public IReadOnlyList<StorageResource> Storages { get; set; } = [];
 
     private static readonly JsonSerializerOptions PresentationJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
@@ -188,24 +264,36 @@
     private StructuredModelSchemaSelection? sharedModel;
     private string mode = "existing", newName = "", newDisplayName = "", schemaName = "", schemaVersion = "1.0.0",
         modelVersion = "1.0.0", entityType = "Record", entitySet = "Records", businessKey = "";
-    private StructuredModelPreview? preview;
-    private StructuredModelPreviewRequest? design, evolutionDesign;
+    private DataMaterializationPreview? preview;
+    private DataMaterializationPreviewRequest? design;
+    private StructuredModelPreviewRequest? evolutionDesign;
+    private IReadOnlyList<MaterializationCandidate> recommendation = [];
+    private IReadOnlyList<DefinitionChoice> definitions = [];
+    private string? publishedKey, definitionETag;
+    private string definitionName = "", definitionDisplayName = "", definitionVersion = "1.0.0";
+    private bool custom, confirmReset;
+    private DefinitionChoice? SelectedDefinition => definitions.FirstOrDefault(item => item.Key == publishedKey);
+    private SchemaVersionReference? SelectedAdapterReference => adapters.FirstOrDefault(item => item.Uid == adapterId) is { } adapter ? Reference(adapter) : null;
+    private string? DestinationLabel => mode == "existing" ? SelectedSpace?.Definition.DisplayName : newDisplayName;
+    private sealed record DefinitionChoice(DataMaterializationResource Resource, DataMaterializationVersion Version)
+    {
+        public string Key => $"{Resource.Uid}:{Version.Version}";
+    }
     private StructuredModelPreview? evolution;
     private string evolutionName = "";
-    private SchemaResource? createdSchema;
-    private ResourceSnapshot<DataSpaceResource>? createdSpace;
     private string? failure, progress;
     private DataSpaceResource? SelectedSpace => destinations.SingleOrDefault(item => item.Uid == spaceId);
     private DataSpaceModelRevision? SelectedRevision => SelectedSpace?.ModelRevisions.SingleOrDefault(item => item.Uid == revisionId);
     private DataSpaceEntitySet? SelectedSet => SelectedRevision?.EntitySets.SingleOrDefault(item => item.Uid == setId);
     private StorageResource? SelectedStorage => Storages.SingleOrDefault(item => item.Uid == storageId);
-    private bool CanPreview => !ReadOnly && !busy && source is not null && selection is { Properties.Count: > 0 } &&
+    private bool CanPreview => !ReadOnly && !busy && OwnerScope is not null && SelectedDefinition is null && source is not null &&
         (mode == "existing" ? SelectedSet is not null : mode == "reuse" ? sharedModel is not null
             : !string.IsNullOrWhiteSpace(entitySet) && !string.IsNullOrWhiteSpace(entityType));
-    private bool CanApply => !ReadOnly && !busy && preview?.Mapping is not null && (mode == "existing"
-        || OwnerScope is not null && SelectedStorage is not null && !string.IsNullOrWhiteSpace(newName)
-        && !string.IsNullOrWhiteSpace(newDisplayName) && !string.IsNullOrWhiteSpace(modelVersion)
-        && (mode != "generate" || !string.IsNullOrWhiteSpace(schemaName) && !string.IsNullOrWhiteSpace(schemaVersion)));
+    private bool CanApply => !ReadOnly && !busy && OwnerScope is not null
+        && (SelectedDefinition is not null || preview?.Fingerprint is not null && !string.IsNullOrWhiteSpace(definitionName)
+            && !string.IsNullOrWhiteSpace(definitionDisplayName) && !string.IsNullOrWhiteSpace(definitionVersion))
+        && (mode == "existing" ? SelectedSet is not null : SelectedStorage is not null && !string.IsNullOrWhiteSpace(newName)
+            && !string.IsNullOrWhiteSpace(newDisplayName) && !string.IsNullOrWhiteSpace(modelVersion));
 
     private string T(string key) => Localizer[key].Value;
     private string? ScopeLabel(ResourceScopeRef? scope) => scope is { } owner ? T($"ScopeKind.{owner.Kind}") : null;
@@ -226,12 +314,24 @@
                 if (page.NextLink is null || page.Value.Count == 0) break;
             }
             destinations = inventory.Where(item => item.Definition.Enabled && item.ModelRevisions.Count > 0).ToArray();
-            var definitions = await Schemas.GetSchemasAsync(cancellation.Token);
+            var schemaDefinitions = await Schemas.GetSchemasAsync(cancellation.Token);
             var versions = new List<SchemaVersionResource>();
-            foreach (var definition in definitions.Where(item => item.Definition.Format == "xml-json-transformation" && item.ScopeRef is not null))
+            foreach (var definition in schemaDefinitions.Where(item => item.Definition.Format == "xml-json-transformation" && item.ScopeRef is not null))
                 versions.AddRange(await Schemas.GetVersionsAsync(definition.ScopeRef!.Value, definition.Namespace, definition.Name, cancellation.Token));
             adapters = versions;
-            mode = "existing";
+            var items = new List<DefinitionChoice>();
+            for (var skip = 0; ; skip += 100)
+            {
+                var page = await Materializations.ListAsync(skip, 100, cancellation.Token);
+                items.AddRange(page.Value.SelectMany(item => item.Versions.Select(version => new DefinitionChoice(item, version))));
+                if (page.NextLink is null || page.Value.Count == 0) break;
+            }
+            definitions = items;
+            publishedKey = Value?.Materialization is { } pinned ? $"{pinned.Uid}:{pinned.Version}" : null;
+            mode = Value is null && destinations.Count == 0 ? "generate" : "existing";
+            definitionName = OwnerName is { Length: > 0 } owner ? owner + "-mapping" : "";
+            definitionDisplayName = OwnerName is { Length: > 0 } ? Localizer["Materialization.NameForSource", OwnerName].Value : "";
+            definitionVersion = "1.0.0";
             sharedModel = null;
             spaceId = Value?.Destination.Uid ?? destinations.FirstOrDefault()?.Uid;
             revisionId = Value?.Destination.ModelRevisionUid ?? SelectedSpace?.ModelRevisions.LastOrDefault()?.Uid;
@@ -241,10 +341,21 @@
             adapterId = adapters.SingleOrDefault(item => Value?.TechnicalAdaptation is { } reference && Matches(item, reference))?.Uid;
             selection = null;
             businessKey = "";
-            if (Value is { } current && current.Mapping.Deserialize<StructuralMapping>(JsonSerializerOptions.Web) is { } mapping)
+            if (Value is { Mapping.ValueKind: JsonValueKind.Object } current && current.Mapping.Deserialize<StructuralMapping>(JsonSerializerOptions.Web) is { } mapping)
             {
                 selection = new(mapping.SourcePointer, mapping.Properties.Select(SelectProperty).ToArray());
                 businessKey = mapping.Key.SourceName ?? "";
+            }
+            recommendation = [];
+            custom = selection is not null;
+            if (Value is null && NativeContent?.Source is { } native)
+            {
+                var matches = adapters.Where(item => Matches(AdapterSchema(item, "input"), native)).Take(2).ToArray();
+                if (matches is [{ } match])
+                {
+                    adapterId = match.Uid;
+                    await LoadAdapterSourceAsync(match);
+                }
             }
             editing = true;
             await EditingChanged.InvokeAsync(true);
@@ -266,37 +377,48 @@
     private async Task SetAdapterAsync()
     {
         Invalidate();
-        if (busy || adapters.SingleOrDefault(item => item.Uid == adapterId) is not { } adapter
-            || !adapter.Content.TryGetProperty("output", out var output)) return;
+        if (busy || adapters.FirstOrDefault(item => item.Uid == adapterId) is not { } adapter) return;
         busy = true;
-        try
-        {
-            if (output.Deserialize<SchemaVersionReference>(JsonSerializerOptions.Web) is not { } reference) return;
-            var binding = new SchemaBinding { Reference = reference with
-            { Namespace = reference.Namespace ?? adapter.SchemaNamespace, ScopeRef = reference.ScopeRef ?? adapter.ScopeRef } };
-            SetSource(new(binding, await ReadSourceContentAsync(binding)));
-        }
+        try { await LoadAdapterSourceAsync(adapter); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or JsonException or SchemaValidationException)
         { failure = T("StructuredModel.PreviewFailed"); }
         finally { busy = false; }
     }
 
+    private async Task LoadAdapterSourceAsync(SchemaVersionResource adapter)
+    {
+        if (SelectedDefinition is not null || AdapterSchema(adapter, "output") is not { } reference) return;
+        var binding = new SchemaBinding { Reference = reference };
+        SetSource(new(binding, await ReadSourceContentAsync(binding)));
+    }
+
+    private static SchemaVersionReference? AdapterSchema(SchemaVersionResource adapter, string side) =>
+        adapter.Content.TryGetProperty(side, out var value) && value.Deserialize<SchemaVersionReference>(JsonSerializerOptions.Web) is { } reference
+            ? reference with { Namespace = reference.Namespace ?? adapter.SchemaNamespace, ScopeRef = reference.ScopeRef ?? adapter.ScopeRef }
+            : null;
+
     private async Task PreviewAsync()
     {
-        if (!CanPreview || source is null || selection is null) return;
+        if (!CanPreview || source is null || OwnerScope is not { } scope) return;
         Invalidate();
         busy = true;
         try
         {
             var adoption = mode == "existing" ? SelectedRevision : null;
-            var target = adoption is null ? mode == "reuse" ? sharedModel?.Binding : null
-                : adoption.Model.Source is { } reference ? new SchemaBinding { Reference = reference }
-                : new() { Inline = new() { Format = adoption.Model.Format, Dialect = adoption.Model.Dialect, Content = adoption.Model.Content } };
+            var target = adoption is null ? mode == "reuse" ? sharedModel?.Binding : null : DataMaterializationService.Binding(adoption.Model);
             var set = mode == "existing" ? SelectedSet!.Name : mode == "reuse" ? sharedModel!.EntitySet : entitySet.Trim();
-            design = new(source, selection, entityType.Trim(), set,
-                BusinessKeySourceName: string.IsNullOrWhiteSpace(businessKey) ? null : businessKey.Trim(), ExistingModel: target);
-            preview = await Models.PreviewAsync(design, cancellation.Token);
+            design = new(new(source, selection, target, entityType.Trim(), set,
+                BusinessKeySourceName: string.IsNullOrWhiteSpace(businessKey) ? null : businessKey.Trim()), scope, OwnerNamespace);
+            preview = await Materializations.PreviewAsync(design, cancellation.Token);
+            recommendation = preview.Recommendation.Candidates;
+            selection = preview.Selection;
+            sourceContent = preview.Source.Content;
+            definitionETag = null;
+            if (definitions.FirstOrDefault(item => item.Resource.Name == definitionName.Trim()
+                && item.Resource.Namespace == OwnerNamespace && item.Resource.ScopeRef == scope) is { } prior)
+                definitionETag = (await Materializations.GetAsync(new(scope, OwnerNamespace, prior.Resource.Kind,
+                    prior.Resource.Name), cancellation.Token)).ETag;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException)
@@ -306,12 +428,14 @@
 
     private async Task PreviewEvolutionAsync()
     {
-        if (ReadOnly || busy || mode != "existing" || design is not { ExistingModel: not null } current) return;
+        if (ReadOnly || busy || mode != "existing" || design?.Draft is not { Target: not null } current
+            || selection is not { Properties.Count: > 0 } selected) return;
         busy = true;
         failure = null;
         try
         {
-            evolutionDesign = current with { ExistingModel = null };
+            evolutionDesign = new(current.Source, selected, current.EntityType, current.EntitySet,
+                current.ModelNamespace, current.BusinessKeySourceName, current.GeneratedKeyName);
             evolution = await Models.PreviewAsync(evolutionDesign, cancellation.Token);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -341,75 +465,53 @@
 
     private async Task ApplyAsync()
     {
-        if (!CanApply || source is null || design is not { } request || preview is not { Mapping: { } mapping } result) return;
+        if (!CanApply || OwnerScope is not { } scope) return;
         busy = true;
-        progress = null;
         failure = null;
         try
         {
-            var destination = mode == "existing" && SelectedSpace is { } existing && SelectedRevision is { } revision
-                ? (Space: existing, Revision: revision)
-                : await CreateAndAdoptAsync(request, result);
-            var set = destination.Revision.EntitySets.Single(item => item.Name == mapping.TargetEntitySet);
-            var adapter = adapters.SingleOrDefault(item => item.Uid == adapterId);
-            var applied = new StructuredIngestionDesign(
-                new(new(destination.Space.ScopeRef!.Value, destination.Space.Namespace, destination.Space.Kind, destination.Space.Name),
-                    destination.Space.Uid, destination.Revision.Uid),
-                set.Uid, source, JsonSerializer.SerializeToElement(mapping, JsonSerializerOptions.Web),
-                TechnicalAdaptation: adapter is null ? null : Reference(adapter));
+            DataSpaceReference? existing = null;
+            Guid? set = null;
+            CreateDataSpaceRequest? create = null;
+            if (mode == "existing" && SelectedSpace is { } space && SelectedRevision is { } revision)
+            {
+                existing = new(new(space.ScopeRef!.Value, space.Namespace, space.Kind, space.Name), space.Uid, revision.Uid);
+                set = SelectedSet!.Uid;
+            }
+            else if (SelectedStorage is { ScopeRef: { } storageScope } storage)
+            {
+                var physical = new StorageRevisionReference(new(storageScope, storage.Namespace, storage.Kind, storage.Name),
+                    storage.Uid, storage.Generation, StorageDigests.Binding(storage.Definition));
+                create = new(newName.Trim(), new(newDisplayName.Trim(), physical), scope, OwnerNamespace);
+            }
+            var adapter = adapters.FirstOrDefault(item => item.Uid == adapterId);
+            var adaptation = adapter is null ? null : Reference(adapter);
+            var shared = create is null || string.IsNullOrWhiteSpace(schemaName) ? null
+                : new CreateMaterializationSchema(schemaName.Trim(), schemaName.Trim(), schemaVersion.Trim());
+            StructuredIngestionDesign applied;
+            if (SelectedDefinition is { } chosen)
+            {
+                var publication = DataMaterializationService.Reference(chosen.Resource, chosen.Version);
+                applied = await Materializations.BindAsync(new(publication, existing, set, create, modelVersion.Trim(), adaptation, shared), cancellation.Token);
+            }
+            else if (design is { } request && preview?.Fingerprint is { } fingerprint)
+            {
+                var publication = new PublishDataMaterializationRequest(definitionName.Trim(), definitionDisplayName.Trim(),
+                    definitionVersion.Trim(), request, fingerprint, definitionETag);
+                applied = await Materializations.ConfirmAsync(new(publication, existing, set, create, modelVersion.Trim(), adaptation, shared), cancellation.Token);
+            }
+            else return;
             await ValueChanged.InvokeAsync(applied);
             await CancelAsync();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or InvalidOperationException)
         {
-            failure = T(mode == "existing" ? "StructuredModel.SaveFailed" : "StructuredModel.CreateDestinationFailed");
-            if (exception is AgentstrationApiException { ErrorId.Length: > 0 } api) failure += " · " + api.ErrorId;
+            failure = T(exception is AgentstrationApiException { StatusCode: System.Net.HttpStatusCode.Conflict }
+                ? "Materialization.ConfirmationConflict" : "StructuredModel.SaveFailed");
+            if (exception is AgentstrationApiException api) failure += " · " + api.ErrorId;
         }
         finally { busy = false; }
-    }
-
-    private async Task<(DataSpaceResource Space, DataSpaceModelRevision Revision)> CreateAndAdoptAsync(
-        StructuredModelPreviewRequest request, StructuredModelPreview result)
-    {
-        var scope = OwnerScope!.Value;
-        var ct = cancellation.Token;
-        var published = sharedModel?.Schema;
-        if (mode == "generate")
-        {
-            if (createdSchema?.Name != schemaName.Trim() || createdSchema.Definition.SourceEvidence is not { } evidence
-                || !JsonElement.DeepEquals(evidence, result.Evidence) || result.Model is not { } model
-                || !JsonElement.DeepEquals(createdSchema.Definition.Content, model))
-            {
-                createdSchema = await Models.CreateSchemaAsync(new(schemaName.Trim(), schemaName.Trim(), OwnerNamespace,
-                    request, result.Fingerprint, scope), ct);
-            }
-            published = await Schemas.PublishAsync(createdSchema.ScopeRef!.Value, createdSchema.Namespace, createdSchema.Name,
-                new(schemaVersion.Trim(), createdSchema.Uid, createdSchema.Generation), ct);
-            progress = Localizer["StructuredModel.SchemaPublished", published.SchemaName, published.Version].Value;
-        }
-        if (published is null || SelectedStorage is not { ScopeRef: { } storageScope } storage)
-            throw new InvalidOperationException("The selected Schema or Storage is missing.");
-        var storageReference = new StorageRevisionReference(new(storageScope, storage.Namespace, storage.Kind, storage.Name),
-            storage.Uid, storage.Generation, StorageDigests.Binding(storage.Definition));
-        if (createdSpace?.Value.Name != newName.Trim() || createdSpace.Value.Definition.Storage != storageReference
-            || createdSpace.Value.Definition.DisplayName != newDisplayName.Trim())
-            createdSpace = await Spaces.CreateAsync(new(newName.Trim(), new(newDisplayName.Trim(), storageReference), scope, OwnerNamespace), ct);
-        progress = Localizer["StructuredModel.SpaceCreated", createdSpace.Value.Name].Value;
-        var address = new ScopedResourceAddress(scope, OwnerNamespace, DataSpaceResourceKinds.DataSpace, createdSpace.Value.Name);
-        var snapshot = await Spaces.GetAsync(address, ct);
-        if (snapshot.Value.Uid != createdSpace.Value.Uid)
-            throw new InvalidOperationException("The created DataSpace has been replaced.");
-        var version = modelVersion.Trim();
-        var binding = new SchemaBinding { Reference = Reference(published) };
-        if (snapshot.Value.ModelRevisions.SingleOrDefault(item => item.Version == version) is { } accepted)
-        {
-            if (accepted.Model.Source != binding.Reference || accepted.Model.DefinitionHash != published.DefinitionHash)
-                throw new InvalidOperationException("This model version was already adopted with different evidence.");
-            return (snapshot.Value, accepted);
-        }
-        createdSpace = await Spaces.AdoptAsync(address, new(version, published.Format, binding, published.DefinitionHash), snapshot.ETag, ct);
-        return (createdSpace.Value, createdSpace.Value.ModelRevisions.Single(item => item.Version == version));
     }
 
     private static SchemaVersionReference Reference(SchemaVersionResource item) =>
@@ -418,8 +520,58 @@
     private static bool Matches(SchemaVersionResource item, SchemaVersionReference reference) =>
         item.SchemaName == reference.Name && item.SchemaNamespace == reference.Namespace && item.ScopeRef == reference.ScopeRef && item.Version == reference.Version;
 
-    private void SetSource(SchemaBindingEditorValue value) { source = value.Binding; sourceContent = value.EffectiveContent; selection = null; Invalidate(); }
-    private void SelectFields(StructuralSelection? selected) { selection = selected; Invalidate(); }
+    private void SetSource(SchemaBindingEditorValue value)
+    {
+        source = value.Binding;
+        sourceContent = value.EffectiveContent;
+        selection = null;
+        recommendation = [];
+        custom = false;
+        confirmReset = false;
+        Invalidate();
+    }
+
+    private async Task SetSourceAsync(SchemaBindingEditorValue value)
+    {
+        SetSource(value);
+        SuggestAdapter(value.Binding?.Reference);
+        await PreviewAsync();
+    }
+
+    private async Task SelectFields(StructuralSelection? selected)
+    {
+        selection = selected;
+        await PreviewAsync();
+    }
+
+    private void SelectPublished(string? key)
+    {
+        publishedKey = key;
+        SuggestAdapter(SelectedDefinition?.Version.Source.Source ?? source?.Reference);
+        Invalidate();
+    }
+
+    private void SuggestAdapter(SchemaVersionReference? output)
+    {
+        if (output is null || NativeContent?.Source is null && !NativeEnvelope) return;
+        var native = NativeContent?.Source;
+        var candidates = adapters.Where(item => Matches(AdapterSchema(item, "output"), output)
+            && (native is null || Matches(AdapterSchema(item, "input"), native))).Take(2).ToArray();
+        adapterId = candidates is [{ } match] ? match.Uid : null;
+    }
+
+    private bool Matches(SchemaVersionReference? option, SchemaVersionReference expected) => option is not null
+        && option.Name == expected.Name && option.Version == expected.Version
+        && (option.Namespace ?? OwnerNamespace) == (expected.Namespace ?? OwnerNamespace)
+        && (option.ScopeRef ?? OwnerScope) == (expected.ScopeRef ?? OwnerScope)
+        && (option.SchemaPath ?? "") == (expected.SchemaPath ?? "");
+
+    private async Task RestoreAutomaticAsync()
+    {
+        confirmReset = custom = false;
+        selection = null;
+        await PreviewAsync();
+    }
     private void SelectSharedModel(StructuredModelSchemaSelection? selected) { sharedModel = selected; Invalidate(); }
     private void SelectSpace() { revisionId = SelectedSpace?.ModelRevisions.LastOrDefault()?.Uid; SelectRevision(); }
     private void SelectRevision() { setId = SelectedRevision?.EntitySets.FirstOrDefault()?.Uid; Invalidate(); }

@@ -17,7 +17,7 @@ public sealed partial class DataSourceDatasetEditorTests
         using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
         using var context = await SetupAsync(http); DataSourceScreenTestSupport.Configure(context);
         var cut = context.Render<DataSourceDatasetEditor>(p => p.Add(c => c.Name, "inventory").Add(c => c.ScopeRef, "/instance"));
-        DataSourceScreenTestSupport.Select(cut, "definition/configuration");
+        DataSourceScreenTestSupport.Select(cut, "definition/storage");
         var form = cut.FindComponent<ResourceDefinitionForm>().Instance;
         var template = cut.FindComponent<ConsoleResourceDetailsTemplate>().Instance;
         Assert.AreSame(template.SectionState, form.SectionState); Assert.AreSame(template.SectionPresentations, form.Sections);

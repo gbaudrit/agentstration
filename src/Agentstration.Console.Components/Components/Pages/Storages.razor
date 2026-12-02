@@ -5,6 +5,7 @@
 @inject ConsoleContextState Context
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 @inject Microsoft.Extensions.Localization.IStringLocalizer<StorageStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> SchemaText
 
 <PageTitle>@T("Storages") · Agentstration</PageTitle>
 <ResourceCollectionTemplate TItem="StorageResource" Title="@T("Storages")" Description="@T("List.Description")" TestId="storages-page"
@@ -12,7 +13,7 @@
                             Query="query" QueryChanged="ChangeQueryAsync" Pagination="Pagination" LoadState="loadState" Disabled="@(!interactive)"
                             PrimaryActions="CreateAction" EmptyActions="CreateAction" EmptyTitle="@T("Empty.Title")" EmptyMessage="@T("Empty.Description")"
                             OnRefresh="ReloadAsync" OnRetry="RetryAsync">
-    <Actions>@if (Context.HasPermission(AuthorizationPermissions.ResourcesRead)) { <a class="button-secondary" href="@Navigate("/storage-types")" data-testid="storage-types-manage">@T("Type.Browse")</a> <a class="button-secondary" href="@Navigate("/data-spaces")">@T("DataSpaces")</a> }</Actions>
+    <Actions>@if (Context.HasPermission(AuthorizationPermissions.ResourcesRead)) { <a class="button-secondary" href="@Navigate("/storage-types")" data-testid="storage-types-manage">@T("Type.Browse")</a> <a class="button-secondary" href="@Navigate("/data-spaces")">@T("DataSpaces")</a> <a class="button-secondary" href="@Navigate("/data-materializations")">@SchemaText["Materialization.List"]</a> }</Actions>
     <ItemActions Context="item"><CollectionActions ResourceName="@item.Name">
         <a href="@(DetailsUrl(item) + "#overview")"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a>
         @if (CanPreviewEdit(item)) { <a href="@(DetailsUrl(item) + "#definition/configuration")"><UiIcon Name="pencil" />@Shared["EditDefinition"]</a> }

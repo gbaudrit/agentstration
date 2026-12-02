@@ -32,11 +32,13 @@ public sealed class DataSourceStructuredDestinationTests
         context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(http));
         context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
         context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
+        context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(http));
         context.ComponentFactories.AddStub<ReusableSchemaBindingEditor>();
         StructuredIngestionDesign? saved = null;
         var rendered = context.Render<DataSourceStructuredDestination>(parameters => parameters
             .Add(component => component.OwnerScope, ResourceScopeRef.Instance)
             .Add(component => component.OwnerNamespace, ResourceNamespace.Default)
+            .Add(component => component.OwnerName, "rss")
             .Add(component => component.Storages, [api.Storage])
             .Add(component => component.ValueChanged, value => saved = value));
         rendered.Find("[data-testid='structured-destination-configure']").Click();
@@ -54,11 +56,10 @@ public sealed class DataSourceStructuredDestinationTests
         var source = new SchemaBinding { Inline = new() { Format = SchemaFormatIds.JsonSchema, Content = schema.RootElement } };
         var sourceEditor = rendered.FindComponent<Stub<ReusableSchemaBindingEditor>>().Instance;
         await rendered.InvokeAsync(() => sourceEditor.Parameters.Get(editor => editor.ValueChanged).InvokeAsync(new(source, schema.RootElement)));
-        rendered.Find("[data-field-path='/title']").Change(true);
         rendered.Find("[data-testid='structured-destination-preview']").Click();
         Assert.IsNotNull(api.Design);
-        Assert.AreEqual(mode == "existing", api.Design.ExistingModel is not null);
-        Assert.AreEqual("title", api.Design.Selection.Properties.Single().SourceName);
+        Assert.AreEqual(mode == "existing", api.Design.Draft.Target is not null);
+        Assert.AreEqual("title", api.PreviousPreview!.Selection!.Properties.Single().SourceName);
         Assert.IsEmpty(api.Writes);
         Assert.IsNull(saved);
 
@@ -67,8 +68,10 @@ public sealed class DataSourceStructuredDestinationTests
         Assert.AreEqual(api.Space.Uid, saved.Destination.Uid);
         Assert.AreEqual(api.Revision.Uid, saved.Destination.ModelRevisionUid);
         Assert.AreEqual(api.Revision.EntitySets.Single().Uid, saved.EntitySetUid);
-        CollectionAssert.AreEqual(mode == "existing" ? Array.Empty<string>() :
-            new[] {"/api/schemas/structured-model/schema", "/api/schemas/feed-model/versions", "/api/data-spaces", "/api/data-spaces/feed/adopt"}, api.Writes);
+        Assert.IsNotNull(saved.Materialization);
+        Assert.AreEqual(mode == "existing", api.Confirmation?.ExistingSpace is not null);
+        Assert.AreEqual(mode == "generate", api.Confirmation?.SharedSchema is not null);
+        CollectionAssert.AreEqual(new[] { "/api/data-materializations/confirm" }, api.Writes);
     }
 
     internal sealed class DestinationApi : HttpMessageHandler
@@ -81,7 +84,9 @@ public sealed class DataSourceStructuredDestinationTests
             Definition = new() { DisplayName = "PostgreSQL", Type = null!, Configuration = Empty, Envelope = Empty }
         };
         public List<string> Writes { get; } = [];
-        public StructuredModelPreviewRequest? Design { get; private set; }
+        public DataMaterializationPreviewRequest? Design { get; private set; }
+        public DataMaterializationPreview? PreviousPreview { get; private set; }
+        public ConfirmDataMaterializationRequest? Confirmation { get; private set; }
         public DataSpaceResource Space { get; } = new()
         {
             ApiVersion = ResourceApiVersions.CoreV1, Kind = DataSpaceResourceKinds.DataSpace, Uid = Guid.NewGuid(), ScopeRef = ResourceScopeRef.Instance,
@@ -93,34 +98,37 @@ public sealed class DataSourceStructuredDestinationTests
         };
         public DataSpaceModelRevision Revision { get; } = new(Guid.NewGuid(), "1.0.0",
             new("", SchemaFormatIds.CsdlJson, "4.01", Empty, "hash", Reference), [new(Guid.NewGuid(), "Records")], DateTimeOffset.UnixEpoch);
-        private readonly SchemaResource schema = new()
-        {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = SchemaResourceKinds.Schema, Uid = Guid.NewGuid(), ScopeRef = ResourceScopeRef.Instance,
-            Metadata = new() { Name = "feed-model" }, Generation = 1,
-            Definition = new() { DisplayName = "Feed model", Format = SchemaFormatIds.CsdlJson, Dialect = "4.01", Content = Empty, SourceEvidence = Empty }
-        };
-
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
-            if (path == "/api/schemas/structured-model/preview")
+            if (path == "/api/data-materializations/preview")
             {
-                Design = await request.Content!.ReadFromJsonAsync<StructuredModelPreviewRequest>(cancellationToken);
-                return Reply(new StructuredModelPreview(SchemaFormatIds.CsdlJson, "4.01", Design!.ExistingModel is null ? Empty : null,
-                    new("", "Records", [new("title", "title", [])], new("Id", KeySupplyKind.GeneratedGuid, null)), [], Empty, "preview"));
+                Design = await request.Content!.ReadFromJsonAsync<DataMaterializationPreviewRequest>(cancellationToken);
+                var source = Design!.Draft.Source.Inline!;
+                var options = new ConversionOptions(JsonSchemaConverter.Draft202012);
+                var recommended = JsonSchemaConverter.Recommend(source.Content, options);
+                var selection = Design.Draft.Selection ?? recommended.Recommended!;
+                var converted = JsonSchemaConverter.Convert(source.Content, selection, options);
+                PreviousPreview = new(new("/source", source.Format, source.Dialect, source.Content, "source"),
+                    new("/target", SchemaFormatIds.CsdlJson, "4.01", converted.Csdl!.Value, "target"), recommended,
+                    selection, converted.Mapping, options, [], "test", "preview");
+                return Reply(PreviousPreview);
             }
             if (request.Method == HttpMethod.Post) Writes.Add(path);
+            if (path == "/api/data-materializations/confirm")
+            {
+                Confirmation = await request.Content!.ReadFromJsonAsync<ConfirmDataMaterializationRequest>(cancellationToken);
+                return Reply(new StructuredIngestionDesign(new(new(ResourceScopeRef.Instance, Space.Namespace, Space.Kind, Space.Name),
+                    Space.Uid, Revision.Uid), Revision.EntitySets.Single().Uid)
+                {
+                    Materialization = new(new(ResourceScopeRef.Instance, ResourceNamespace.Default, DataMaterializationKinds.DataMaterialization,
+                        Confirmation!.Publication.Name), Guid.NewGuid(), Confirmation.Publication.Version, Confirmation.Publication.ExpectedFingerprint)
+                });
+            }
             return path switch
             {
                 "/api/schemas" => Reply(new { value = Array.Empty<SchemaResource>() }),
-                "/api/schemas/structured-model/schema" => Reply(schema),
-                "/api/schemas/feed-model/versions" => Reply(new SchemaVersionResource
-                {
-                    ApiVersion = ResourceApiVersions.CoreV1, Kind = SchemaResourceKinds.SchemaVersion, Uid = Guid.NewGuid(), ScopeRef = ResourceScopeRef.Instance,
-                    Metadata = new() { Name = "feed-model-published" }, SchemaUid = schema.Uid, SchemaName = schema.Name,
-                    SchemaNamespace = ResourceNamespace.Default, SchemaGeneration = schema.Generation, Version = "1.0.0",
-                    Format = SchemaFormatIds.CsdlJson, Dialect = "4.01", Content = Empty, DefinitionHash = "hash", PublishedAt = DateTimeOffset.UnixEpoch
-                }),
+                "/api/data-materializations" => Reply(new { value = Array.Empty<DataMaterializationResource>() }),
                 "/api/data-spaces" when request.Method == HttpMethod.Get => Reply(new { value = new[] { Space with { ModelRevisions = [Revision] } } }),
                 "/api/data-spaces" or "/api/data-spaces/feed" => Reply(Space),
                 "/api/data-spaces/feed/adopt" => Reply(Space with { ModelRevisions = [Revision] }),

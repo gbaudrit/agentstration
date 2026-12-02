@@ -12,6 +12,13 @@ public sealed record PropertySelection(
 /// <summary>SourcePointer is an RFC 6901 pointer in the instance, with an empty pointer selecting the root.</summary>
 public sealed record StructuralSelection(string SourcePointer, IReadOnlyList<PropertySelection> Properties);
 
+public sealed record MaterializationCandidate(StructuralSelection Selection, bool IsCollection);
+
+public sealed record MaterializationRecommendation(
+    IReadOnlyList<MaterializationCandidate> Candidates,
+    StructuralSelection? Recommended,
+    IReadOnlyList<ConversionDiagnostic> Diagnostics);
+
 public sealed record ConversionOptions(
     string SourceDialect,
     string DestinationDialect = JsonSchemaConverter.Csdl401,

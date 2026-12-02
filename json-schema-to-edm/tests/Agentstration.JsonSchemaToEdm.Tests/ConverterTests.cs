@@ -11,6 +11,46 @@ public sealed class ConverterTests
     private static readonly ConversionOptions Options = new(JsonSchemaConverter.Draft202012);
 
     [TestMethod]
+    public void RecommendsRecordsAndPreservesSelectedCollectionsInsideEachRecord()
+    {
+        var schema = Parse("""
+            {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{
+              "tags":{"type":"array","items":{"type":"string"}},
+              "authors":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"}}}}
+            }}}}}
+            """);
+        var result = JsonSchemaConverter.Recommend(schema, Options);
+        var selected = result.Recommended;
+        Assert.IsNotNull(selected);
+        Assert.AreEqual("/items", selected.SourcePointer);
+        CollectionAssert.AreEqual(new[] { "tags", "authors" }, selected.Properties.Select(item => item.SourceName).ToArray());
+        Assert.AreEqual("name", selected.Properties[1].Children?.Single().SourceName);
+        Assert.IsTrue(JsonSchemaConverter.Convert(schema, selected, Options).Succeeded);
+        var withoutAuthors = selected with { Properties = selected.Properties.Where(item => item.SourceName != "authors").ToArray() };
+        var resultWithoutAuthors = JsonSchemaConverter.Convert(schema, withoutAuthors, Options);
+        Assert.IsTrue(resultWithoutAuthors.Succeeded);
+        Assert.AreEqual("tags", resultWithoutAuthors.Mapping?.Properties.Single().SourceName);
+        Assert.IsTrue(JsonSchemaConverter.Convert(schema, result.Candidates.Single(item => item.Selection.SourcePointer == "").Selection, Options).Succeeded);
+    }
+
+    [TestMethod]
+    public void LeavesTheChoiceOpenWhenMoreThanOneCollectionCanBecomeAnEntitySet()
+    {
+        var schema = Parse("""
+            {"type":"object","properties":{
+              "items":{"type":"array","items":{"$ref":"#/$defs/item"}},
+              "alternatives":{"type":"array","items":{"$ref":"#/$defs/item"}}
+            },"$defs":{"item":{"type":"object","properties":{"title":{"type":"string"}}}}}
+            """);
+        var result = JsonSchemaConverter.Recommend(schema, Options);
+        Assert.IsNull(result.Recommended);
+        CollectionAssert.AreEquivalent(new[] { "/items", "/alternatives" }, result.Candidates.Where(item => item.IsCollection)
+            .Select(item => item.Selection.SourcePointer).ToArray());
+        var enclosing = result.Candidates.Single(item => item.Selection.SourcePointer == "");
+        Assert.AreEqual(2, enclosing.Selection.Properties.Count);
+    }
+
+    [TestMethod]
     public void ConvertsSelectedCollectionAndNestedFields()
     {
         var schema = Parse("""

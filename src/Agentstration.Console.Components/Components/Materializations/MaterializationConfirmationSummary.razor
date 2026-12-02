@@ -1,0 +1,24 @@
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
+
+<dl class="resource-configuration-table" aria-label="@Localizer["Materialization.Confirmation"]">
+    <dt>@Localizer["Materialization.Definition"]</dt><dd><code>@DefinitionName · @DefinitionVersion</code></dd>
+    <dt>@Localizer["StructuredModel.DataSpace"]</dt><dd>@TargetName · <code>@ModelVersion</code></dd>
+    @if (!string.IsNullOrWhiteSpace(StorageName))
+    {
+        <dt>@Localizer["StructuredModel.PhysicalStorage"]</dt><dd>@StorageName</dd>
+    }
+    @if (!string.IsNullOrWhiteSpace(SharedSchemaName))
+    {
+        <dt>@Localizer["StructuredModel.SharedSchemaName"]</dt><dd><code>@SharedSchemaName</code></dd>
+    }
+</dl>
+
+@code {
+    [Parameter] public string? DefinitionName { get; set; }
+    [Parameter] public string? DefinitionVersion { get; set; }
+    [Parameter] public string? TargetName { get; set; }
+    [Parameter] public string? ModelVersion { get; set; }
+    [Parameter] public string? StorageName { get; set; }
+    [Parameter] public string? SharedSchemaName { get; set; }
+}

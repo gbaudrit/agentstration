@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Agentstration.Web.Components.Pages;
 
-internal sealed record StructuredSchemaField(string Name, string Pointer, IReadOnlyList<StructuredSchemaField> Children);
+internal sealed record StructuredSchemaField(string Name, string Pointer, IReadOnlyList<StructuredSchemaField> Children, string Type);
 
 internal sealed record StructuredSchemaNode(string Pointer, bool Collection, IReadOnlyList<StructuredSchemaField> Fields);
 
@@ -34,7 +34,11 @@ internal static class StructuredSchemaFields
             var segment = "/" + Escape(property.Name);
             var children = Walk(root, property.Value, pointer + segment, fieldPath + segment,
                 materializable && !collection, depth + 1, nodes, ref remaining);
-            fields.Add(new(property.Name, fieldPath + segment, children));
+            var definition = property.Value;
+            var type = Resolve(root, ref definition) && definition.TryGetProperty("type", out var declared)
+                ? declared.ValueKind == JsonValueKind.String ? declared.GetString() ?? "" : declared.GetRawText()
+                : "";
+            fields.Add(new(property.Name, fieldPath + segment, children, type));
         }
         return fields;
     }

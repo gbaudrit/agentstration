@@ -1,0 +1,74 @@
+@using Agentstration.JsonSchemaToEdm
+@using Agentstration.Web.Components.Pages
+@using Microsoft.OData.Edm
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
+
+<section class="materialization-mapping" data-testid="materialization-mapping" aria-label="@T("Materialization.Mapping")">
+    <div class="mapping-heading">
+        <div><strong>@T("Materialization.Source")</strong><code>@(Mapping.SourcePointer.Length == 0 ? T("StructuredModel.Root") : Mapping.SourcePointer)</code></div>
+        <div><strong>@T("Materialization.Target")</strong><code>@Mapping.TargetEntitySet</code>@if (Destination is not null) { <small>@Destination</small> }</div>
+    </div>
+    <ul class="mapping-rows">
+        @if (Mapping.Key.Kind == KeySupplyKind.GeneratedGuid)
+        {
+            <li class="mapping-row">
+                <span>@T("Materialization.GeneratedKey")</span><span class="mapping-connector" aria-hidden="true">→</span>
+                <span><code>@Mapping.Key.TargetName</code><small>Edm.Guid · @T("Materialization.Key")</small></span>
+            </li>
+        }
+        @Rows(fields, Mapping.Properties, targetType)
+    </ul>
+    <details><summary>@T("Materialization.TechnicalDefinition")</summary>
+        <DataSpaceModelSchema Content="Target.Content" Dialect="Target.Dialect" />
+        <details><summary>@T("StructuredModel.Mapping")</summary><pre><code>@JsonSerializer.Serialize(Mapping, PrettyJson)</code></pre></details>
+    </details>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public SchemaBindingSnapshot Source { get; set; } = null!;
+    [Parameter, EditorRequired] public SchemaBindingSnapshot Target { get; set; } = null!;
+    [Parameter, EditorRequired] public StructuralMapping Mapping { get; set; } = null!;
+    [Parameter] public string? Destination { get; set; }
+
+    private static readonly JsonSerializerOptions PrettyJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private IReadOnlyList<StructuredSchemaField> fields = [];
+    private IEdmStructuredType? targetType;
+    private (string Source, string Target, string Pointer, string EntitySet) parsed;
+
+    protected override void OnParametersSet()
+    {
+        var identity = (Source.DefinitionHash, Target.DefinitionHash, Mapping.SourcePointer, Mapping.TargetEntitySet);
+        if (identity == parsed) return;
+        parsed = identity;
+        fields = StructuredSchemaFields.Read(Source.Content).FirstOrDefault(root => root.Pointer == Mapping.SourcePointer)?.Fields ?? [];
+        var report = BuiltinCsdlJsonFormatHandler.Parse(Target.Content, Target.Dialect, CancellationToken.None, out var model);
+        targetType = report.IsValid ? model?.EntityContainer?.FindEntitySet(Mapping.TargetEntitySet)?.EntityType : null;
+    }
+
+    private RenderFragment Rows(IReadOnlyList<StructuredSchemaField> source, IReadOnlyList<PropertyMapping> mappings,
+        IEdmStructuredType? target) => @<text>
+        @foreach (var entry in source)
+        {
+            var mapped = mappings.FirstOrDefault(candidate => candidate.SourceName == entry.Name);
+            var type = mapped is null ? null : target?.FindProperty(mapped.TargetName)?.Type;
+            var element = type?.IsCollection() == true ? type.AsCollection().ElementType() : type;
+            <li @key="entry.Pointer">
+                <div class="mapping-row @(mapped is null ? "mapping-excluded" : null)">
+                    <span><code>@entry.Name</code><small>@entry.Type</small></span>
+                    <span class="mapping-connector" aria-hidden="true">@(mapped is null ? "·" : "→")</span>
+                    @if (mapped is null) { <span>@T("Materialization.Excluded")</span> }
+                    else
+                    {
+                        <span><code>@mapped.TargetName</code><small>@(type?.FullName()) @if (entry.Children.Count == 0 && mapped.TargetName == Mapping.Key.TargetName && Mapping.Key.Kind == KeySupplyKind.SourceProperty) { <span> · @T("Materialization.Key")</span> }</small></span>
+                    }
+                </div>
+                @if (mapped is not null && entry.Children.Count > 0)
+                {
+                    <ul class="mapping-children">@Rows(entry.Children, mapped.Children, element?.Definition as IEdmStructuredType)</ul>
+                }
+            </li>
+        }
+    </text>;
+
+    private string T(string key) => Localizer[key].Value;
+}

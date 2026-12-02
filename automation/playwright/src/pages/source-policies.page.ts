@@ -228,7 +228,7 @@ export class SourcePoliciesPage {
     expect(response.status()).toBe(404);
   }
 
-  public async openDataset(base: string, name: string, section = 'definition/configuration'): Promise<void> {
+  public async openDataset(base: string, name: string, section = 'definition/storage'): Promise<void> {
     await this.page.goto(`${base}/data-sources/${name}?context=%2Finstance&scopeRef=%2Finstance#${section}`);
     await selectResourceSection(this.page, section);
     await expect(this.page.getByTestId(TestIds.sourcePolicies.definitionFields)).toBeEnabled();

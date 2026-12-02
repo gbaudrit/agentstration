@@ -4,7 +4,8 @@
 @if (nodes.Count > 0)
 {
     <FormField Label="@Localizer["StructuredModel.SourcePath"]" Required="true">
-        <ClearableSelect TValue="string" AllowClear="false" Value="@(Selected?.Pointer)" ValueChanged="SelectNodeAsync" disabled="@ReadOnly" data-testid="structured-materialization-node">
+        <ClearableSelect TValue="string" AllowClear="false" Value="@(Value?.SourcePointer ?? NoSelection)" ValueChanged="SelectNodeAsync" disabled="@ReadOnly" data-testid="structured-materialization-node">
+            @if (Value is null) { <option disabled value="@NoSelection">@Localizer["Materialization.ChooseRoot"]</option> }
             @foreach (var node in nodes)
             {
                 <option value="@node.Pointer">
@@ -16,7 +17,7 @@
     </FormField>
     @if (Selected is { } selected)
     {
-        <fieldset disabled="@ReadOnly">
+        <fieldset disabled="@(ReadOnly || FieldsReadOnly)">
             <legend>@Localizer["StructuredModel.Selection"]</legend>
             <p class="form-field-help">@Localizer["StructuredModel.SelectFieldsHelp"]</p>
             @Fields(selected.Fields, Value?.Properties ?? [])
@@ -32,11 +33,14 @@ else if (Schema is not null)
     [Parameter] public JsonElement? Schema { get; set; }
     [Parameter] public StructuralSelection? Value { get; set; }
     [Parameter] public EventCallback<StructuralSelection?> ValueChanged { get; set; }
+    [Parameter] public IReadOnlyList<MaterializationCandidate> Candidates { get; set; } = [];
+    [Parameter] public bool FieldsReadOnly { get; set; }
     [Parameter] public bool ReadOnly { get; set; }
 
     private IReadOnlyList<StructuredSchemaNode> nodes = [];
     private JsonElement? previous;
-    private StructuredSchemaNode? Selected => nodes.FirstOrDefault(node => node.Pointer == Value?.SourcePointer) ?? nodes.FirstOrDefault();
+    private const string NoSelection = "-";
+    private StructuredSchemaNode? Selected => nodes.FirstOrDefault(node => node.Pointer == Value?.SourcePointer);
 
     protected override void OnParametersSet()
     {
@@ -50,7 +54,7 @@ else if (Schema is not null)
     private Task SelectNodeAsync(string? path) =>
         ReadOnly || path is null || !nodes.Any(node => node.Pointer == path)
             ? Task.CompletedTask
-            : ValueChanged.InvokeAsync(new(path, []));
+            : ValueChanged.InvokeAsync(Candidates.FirstOrDefault(candidate => candidate.Selection.SourcePointer == path)?.Selection ?? new(path, []));
 
     private RenderFragment Fields(IReadOnlyList<StructuredSchemaField> fields, IReadOnlyList<PropertySelection> selection) => @<ul class="structured-field-tree">
         @foreach (var field in fields)
@@ -60,7 +64,12 @@ else if (Schema is not null)
                 @if (field.Children.Count > 0)
                 {
                     <details open="@(current is not null)">
-                        <summary><code>@field.Name</code></summary>
+                        <summary><code>@field.Name</code> <small>@field.Type</small></summary>
+                        <label class="checkbox-field">
+                            <input type="checkbox" checked="@(current is not null)" @onchange="args => SelectFieldAsync(field.Pointer, args.Value is true)"
+                                data-field-path="@field.Pointer" />
+                            @Localizer["Materialization.IncludeBranch"]
+                        </label>
                         @if (current is not null)
                         {
                             @Rename(field, current)
@@ -93,14 +102,19 @@ else if (Schema is not null)
     </details>;
 
     private Task SelectFieldAsync(string pointer, bool selected) =>
-        ChangeAsync(pointer, current => selected ? current : null);
+        ChangeAsync(pointer, (current, field) => selected
+            ? current with { Children = current.Children ?? DefaultChildren(field) }
+            : null);
+
+    private static IReadOnlyList<PropertySelection>? DefaultChildren(StructuredSchemaField field) => field.Children.Count == 0
+        ? null : field.Children.Select(child => new PropertySelection(child.Name, DefaultChildren(child))).ToArray();
 
     private Task RenameFieldAsync(string pointer, string? targetName) =>
-        ChangeAsync(pointer, current => current with { TargetName = string.IsNullOrWhiteSpace(targetName) ? null : targetName.Trim() });
+        ChangeAsync(pointer, (current, _) => current with { TargetName = string.IsNullOrWhiteSpace(targetName) ? null : targetName.Trim() });
 
-    private Task ChangeAsync(string pointer, Func<PropertySelection, PropertySelection?> change)
+    private Task ChangeAsync(string pointer, Func<PropertySelection, StructuredSchemaField, PropertySelection?> change)
     {
-        if (ReadOnly || Selected is not { } root) return Task.CompletedTask;
+        if (ReadOnly || FieldsReadOnly || Selected is not { } root) return Task.CompletedTask;
         var value = Value?.SourcePointer == root.Pointer ? Value : new(root.Pointer, []);
         var path = pointer[(root.Pointer.Length + 1)..].Split('/').Select(segment => segment.Replace("~1", "/", StringComparison.Ordinal)
             .Replace("~0", "~", StringComparison.Ordinal)).ToArray();
@@ -108,7 +122,7 @@ else if (Schema is not null)
     }
 
     private static IReadOnlyList<PropertySelection> Update(IReadOnlyList<StructuredSchemaField> fields,
-        IReadOnlyList<PropertySelection> selected, string[] path, int index, Func<PropertySelection, PropertySelection?> change)
+        IReadOnlyList<PropertySelection> selected, string[] path, int index, Func<PropertySelection, StructuredSchemaField, PropertySelection?> change)
     {
         var result = new List<PropertySelection>();
         foreach (var field in fields)
@@ -118,7 +132,7 @@ else if (Schema is not null)
             {
                 current ??= new(field.Name);
                 if (index == path.Length - 1)
-                    current = change(current);
+                    current = change(current, field);
                 else
                 {
                     var children = Update(field.Children, current.Children ?? [], path, index + 1, change);

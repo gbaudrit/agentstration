@@ -26,6 +26,9 @@ internal static class StorageResourcesServiceCollectionExtensions
         services.AddSingleton<IStorageDefinitionValidator, AscDocumentSchemaDefinitionValidator>();
         services.AddSingleton<StorageAscRemoteAdapter>();
         services.AddSingleton<DataSpaceService>();
+        services.AddSingleton<DataMaterializationService>();
+        services.AddSingleton<DataMaterializationBindingService>();
+        services.AddSingleton<IDataMaterializationSamples, DataMaterializationSamples>();
         services.AddSingleton<IDataSpaceModelFormat, CsdlDataSpaceModelFormat>();
         services.AddSingleton<StructuredDataSpaceStorage>();
         services.AddSingleton<IDataSpaceProviderValidation>(provider => provider.GetRequiredService<StructuredDataSpaceStorage>());

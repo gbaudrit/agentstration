@@ -82,4 +82,47 @@
   <data name="StructuredModel.PreviewEvolution" xml:space="preserve"><value>Prévisualiser une évolution du modèle</value></data>
   <data name="StructuredModel.ProposedModel" xml:space="preserve"><value>Évolution proposée du modèle</value></data>
   <data name="StructuredModel.EvolutionDraftSaved" xml:space="preserve"><value>Le brouillon de schéma {0} a été enregistré pour examen.</value></data>
+  <data name="Materialization.Advanced" xml:space="preserve"><value>Options avancées</value></data>
+  <data name="Materialization.Ambiguous" xml:space="preserve"><value>Choisissez l’objet ou la collection à matérialiser.</value></data>
+  <data name="Materialization.Automatic" xml:space="preserve"><value>Automatique</value></data>
+  <data name="Materialization.ChooseRoot" xml:space="preserve"><value>Sélectionner un nœud à matérialiser</value></data>
+  <data name="Materialization.ConfirmRestore" xml:space="preserve"><value>Restaurer la sélection automatique ? Cette action remplace votre sélection personnalisée.</value></data>
+  <data name="Materialization.Create" xml:space="preserve"><value>Créer une matérialisation</value></data>
+  <data name="Materialization.Custom" xml:space="preserve"><value>Personnalisé</value></data>
+  <data name="Materialization.Customize" xml:space="preserve"><value>Personnaliser le mapping</value></data>
+  <data name="Materialization.Definition" xml:space="preserve"><value>Définition de matérialisation</value></data>
+  <data name="Materialization.Empty" xml:space="preserve"><value>Aucune matérialisation publiée</value></data>
+  <data name="Materialization.Excluded" xml:space="preserve"><value>Exclu</value></data>
+  <data name="Materialization.GeneratedKey" xml:space="preserve"><value>Clé générée</value></data>
+  <data name="Materialization.IncludeBranch" xml:space="preserve"><value>Inclure cette propriété et sa sélection</value></data>
+  <data name="Materialization.InspectMapping" xml:space="preserve"><value>Consulter le mapping</value></data>
+  <data name="Materialization.Key" xml:space="preserve"><value>Clé</value></data>
+  <data name="Materialization.List" xml:space="preserve"><value>Matérialisations</value></data>
+  <data name="Materialization.Mapping" xml:space="preserve"><value>Mapping de la source à la destination</value></data>
+  <data name="Materialization.NameForSource" xml:space="preserve"><value>Mapping de {0}</value></data>
+  <data name="Materialization.NewDefinition" xml:space="preserve"><value>Créer une définition</value></data>
+  <data name="Materialization.OnePerItem" xml:space="preserve"><value>Un enregistrement interrogeable par élément de la collection sélectionnée.</value></data>
+  <data name="Materialization.OneRecord" xml:space="preserve"><value>Un enregistrement interrogeable pour l’objet sélectionné.</value></data>
+  <data name="Materialization.OptionalSchema" xml:space="preserve"><value>Partager le modèle comme schéma (facultatif)</value></data>
+  <data name="Materialization.PublicationVersion" xml:space="preserve"><value>Version publiée</value></data>
+  <data name="Materialization.Publish" xml:space="preserve"><value>Publier le mapping prévisualisé</value></data>
+  <data name="Materialization.RestoreAutomatic" xml:space="preserve"><value>Restaurer la sélection automatique</value></data>
+  <data name="Materialization.Sample" xml:space="preserve"><value>Échantillon de la source</value></data>
+  <data name="Materialization.SampleRecords" xml:space="preserve"><value>Exemples d’enregistrements ({0} observés)</value></data>
+  <data name="Materialization.SampleUnavailable" xml:space="preserve"><value>L’échantillon capturé ne peut pas être projeté avec ce mapping.</value></data>
+  <data name="Materialization.Source" xml:space="preserve"><value>Source logique</value></data>
+  <data name="Materialization.Target" xml:space="preserve"><value>Modèle de destination</value></data>
+  <data name="Materialization.TechnicalDefinition" xml:space="preserve"><value>Consulter les définitions techniques</value></data>
+  <data name="Materialization.UsePublished" xml:space="preserve"><value>Réutiliser une définition publiée</value></data>
+  <data name="Materialization.Versions" xml:space="preserve"><value>Versions publiées</value></data>
+  <data name="Materialization.ProjectSample" xml:space="preserve"><value>Prévisualiser les enregistrements à partir de l’échantillon</value></data>
+  <data name="Materialization.Confirmation" xml:space="preserve"><value>Ressources de cette confirmation</value></data>
+  <data name="Materialization.DiagnosticError" xml:space="preserve"><value>Cette structure ou cette correspondance est incompatible avec le modèle actuel.</value></data>
+  <data name="Materialization.DiagnosticWarning" xml:space="preserve"><value>Vérifiez la représentation de cette propriété dans le mapping effectif.</value></data>
+  <data name="Materialization.Diagnostic.invalid_property_name" xml:space="preserve"><value>Choisissez un nom de propriété cible valide et unique.</value></data>
+  <data name="Materialization.Diagnostic.unmapped_required_target" xml:space="preserve"><value>Renseignez la correspondance de la propriété cible obligatoire avant de confirmer.</value></data>
+  <data name="Materialization.Diagnostic.incompatible_cardinality" xml:space="preserve"><value>Les cardinalités des collections source et cible diffèrent.</value></data>
+  <data name="Materialization.Diagnostic.incompatible_type" xml:space="preserve"><value>Sélectionnez une propriété cible d’un type compatible.</value></data>
+  <data name="Materialization.Diagnostic.invalid_business_key" xml:space="preserve"><value>Sélectionnez une propriété source obligatoire pour alimenter la clé cible ou utilisez une clé GUID générée.</value></data>
+  <data name="Materialization.ConfirmationConflict" xml:space="preserve"><value>La définition ou la destination a changé. Vérifiez les noms et les versions, puis relancez la prévisualisation.</value></data>
 </root>

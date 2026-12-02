@@ -88,6 +88,7 @@ public sealed partial class DataSourceDatasetEditorTests
         context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
         context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(http));
         context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
+        context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(http));
         context.Services.AddSingleton<IDataSourcesClient>(new DataSourcesApiClient(http));
         context.Services.AddSingleton<IStoragesClient>(new StoragesApiClient(http));
         context.Services.AddSingleton<IConnectedServicesClient>(new ConnectedServicesApiClient(http));
@@ -239,7 +240,7 @@ public sealed partial class DataSourceDatasetEditorTests
         DataSourceScreenTestSupport.Configure(context);
         var rendered = context.Render<DataSourceDatasetEditor>(p => p.Add(c => c.Name, "inventory").Add(c => c.ScopeRef, "/instance"));
         rendered.WaitForElement("[data-resource-section=overview]");
-        Assert.HasCount(9, rendered.FindAll("[data-resource-section]"));
+        Assert.HasCount(10, rendered.FindAll("[data-resource-section]"));
         Assert.AreEqual(overview, rendered.Find("[data-resource-section='overview']").TextContent);
         Assert.AreEqual(definition, rendered.Find(".resource-navigation-entry[aria-expanded]").TextContent.Trim());
         Assert.AreEqual(content, rendered.Find("[data-resource-section='content']").TextContent);
@@ -247,8 +248,9 @@ public sealed partial class DataSourceDatasetEditorTests
         DataSourceScreenTestSupport.Select(rendered, "definition/identity");
         Assert.IsNotNull(rendered.Find("#data-source-dataset-definition"));
         await rendered.Find("[data-testid=data-source-display-name]").ChangeAsync("Unsaved draft");
-        DataSourceScreenTestSupport.Select(rendered, "definition/configuration");
+        DataSourceScreenTestSupport.Select(rendered, "definition/storage");
         await rendered.Find("[data-testid=dataset-prefix]").ChangeAsync("draft/");
+        DataSourceScreenTestSupport.Select(rendered, "definition/configuration");
         await rendered.Find("[data-testid=dataset-parameters] [data-schema-path='$.query'] input").InputAsync("saved-call-draft");
         DataSourceScreenTestSupport.Select(rendered, "overview");
         Assert.DoesNotContain("Unsaved draft", rendered.Find("[data-testid=dataset-overview]").TextContent);
@@ -264,6 +266,7 @@ public sealed partial class DataSourceDatasetEditorTests
         rendered.WaitForAssertion(() => Assert.AreEqual("page", rendered.Find("[data-resource-section='definition/identity']").GetAttribute("aria-current")));
         DataSourceScreenTestSupport.Select(rendered, "definition/identity");
         Assert.AreEqual("Inventory", rendered.Find("[data-testid=data-source-display-name]").GetAttribute("value"));
+        DataSourceScreenTestSupport.Select(rendered, "definition/storage");
         Assert.AreEqual("", rendered.Find("[data-testid=dataset-prefix]").GetAttribute("value"));
         Assert.IsNull(handler.Created);
         Assert.AreEqual(0, handler.Discoveries);
@@ -354,6 +357,7 @@ public sealed partial class DataSourceDatasetEditorTests
         using var context = await SetupAsync(http);
         context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(destinationHttp));
         context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(destinationHttp));
+        context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(destinationHttp));
         context.ComponentFactories.AddStub<ReusableSchemaBindingEditor>();
         DataSourceScreenTestSupport.Configure(context);
         var page = context.Render<DataSourceDatasetEditor>(p => p.Add(c => c.ScopeRef, "/instance"));
@@ -380,7 +384,6 @@ public sealed partial class DataSourceDatasetEditorTests
         var logicalSource = new SchemaBinding { Inline = new() { Format = SchemaFormatIds.JsonSchema, Content = schema.RootElement } };
         var sourceEditor = page.FindComponent<DataSourceStructuredDestination>().FindComponent<Stub<ReusableSchemaBindingEditor>>().Instance;
         await page.InvokeAsync(() => sourceEditor.Parameters.Get(editor => editor.ValueChanged).InvokeAsync(new(logicalSource, schema.RootElement)));
-        await page.Find("[data-field-path='/title']").ChangeAsync(true);
         await page.Find("[data-testid=structured-destination-preview]").ClickAsync();
         Assert.IsFalse(ConfigurationComplete(page));
         await page.Find("[data-testid=structured-destination-apply]").ClickAsync();
@@ -545,6 +548,7 @@ public sealed partial class DataSourceDatasetEditorTests
         context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
         context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(http));
         context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
+        context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(http));
         context.Services.AddSingleton<IDataSourcesClient>(new DataSourcesApiClient(http));
         context.Services.AddSingleton<IStoragesClient>(new StoragesApiClient(http));
         context.Services.AddSingleton<IConnectedServicesClient>(new ConnectedServicesApiClient(http));

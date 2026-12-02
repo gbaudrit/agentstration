@@ -1,0 +1,12 @@
+apiVersion: agentstration.io/v1
+kind: DataSpace
+metadata:
+  name: rss-items
+definition:
+  displayName: RSS items
+  storage:
+    name: preview-postgresql-documents
+  materialization:
+    name: rss-items-mapping
+    version: 1.0.0
+  modelVersion: 1.0.0

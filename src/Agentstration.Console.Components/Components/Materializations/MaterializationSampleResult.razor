@@ -1,0 +1,38 @@
+@using Agentstration.DataSpaces
+@using Agentstration.Web.Components.Pages
+@implements IDisposable
+@inject IDataMaterializationsClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
+
+<FormSection Title="@Localizer["Materialization.Sample"]" Collapsible="true" InitiallyCollapsed="true">
+    <button class="button-secondary" type="button" @onclick="ProjectAsync" disabled="@busy">@Localizer["Materialization.ProjectSample"]</button>
+    @if (failed) { <p role="alert">@Localizer["Materialization.SampleUnavailable"]</p> }
+    @if (result is { } projected)
+    {
+        <p role="status">@Localizer["Materialization.SampleRecords", projected.ObservedCount]</p>
+        <SourceValueInspector Value="@JsonSerializer.SerializeToElement(projected.Records)" />
+    }
+</FormSection>
+
+@code {
+    [Parameter, EditorRequired] public string SampleId { get; set; } = "";
+    [Parameter, EditorRequired] public DataMaterializationPreviewRequest Design { get; set; } = null!;
+    [Parameter, EditorRequired] public string Fingerprint { get; set; } = "";
+    [Parameter] public SchemaVersionReference? TechnicalAdaptation { get; set; }
+    private readonly CancellationTokenSource cancellation = new();
+    private DataMaterializationSamplePreview? result;
+    private bool busy, failed;
+
+    private async Task ProjectAsync()
+    {
+        busy = true;
+        failed = false;
+        result = null;
+        try { result = await Client.PreviewSampleAsync(new(SampleId, Design, Fingerprint, TechnicalAdaptation), cancellation.Token); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException) { failed = true; }
+        finally { busy = false; }
+    }
+
+    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
+}

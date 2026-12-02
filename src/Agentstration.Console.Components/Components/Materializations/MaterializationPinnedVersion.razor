@@ -1,0 +1,58 @@
+@using Agentstration.DataSpaces
+@using Agentstration.Web.Components.Pages
+@implements IDisposable
+@inject IDataMaterializationsClient Client
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
+
+<div @key="Reference">
+    <a class="text-button" href="@Href">@Reference.Address.Name · @Reference.Version</a>
+    @if (version is null)
+    {
+        <button type="button" class="text-button" disabled="@loading" @onclick="LoadAsync">@Localizer["Materialization.InspectMapping"]</button>
+    }
+    @if (failed) { <p role="alert">@Localizer["StructuredModel.PreviewFailed"]</p> }
+    @if (version is { } exact && loaded == Reference)
+    {
+        <MaterializationMapping Source="exact.Source" Target="exact.Target" Mapping="exact.Mapping" Destination="@Destination" />
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DataMaterializationReference Reference { get; set; } = null!;
+    [Parameter] public string? Destination { get; set; }
+    private readonly CancellationTokenSource cancellation = new();
+    private DataMaterializationVersion? version;
+    private DataMaterializationReference? loaded;
+    private bool loading, failed;
+    private string Href => ResourceOwnershipContext.Resource(Services, "/data-materializations", Reference.Address.Name,
+        Reference.Address.Namespace, Reference.Address.ScopeRef);
+
+    protected override void OnParametersSet()
+    {
+        if (loaded == Reference) return;
+        version = null;
+        failed = false;
+    }
+
+    private async Task LoadAsync()
+    {
+        var reference = Reference;
+        loading = true;
+        failed = false;
+        try
+        {
+            var snapshot = await Client.GetAsync(reference.Address, cancellation.Token);
+            if (reference != Reference) return;
+            loaded = reference;
+            version = snapshot.Value.Uid == reference.Uid ? snapshot.Value.Versions.SingleOrDefault(item =>
+                item.Version == reference.Version && item.Fingerprint == reference.Fingerprint) : null;
+            failed = version is null;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException) { failed = true; }
+        finally { loading = false; }
+    }
+
+    public void Dispose() => cancellation.Cancel();
+}

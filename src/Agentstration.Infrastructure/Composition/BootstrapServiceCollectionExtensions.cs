@@ -47,6 +47,9 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<IBootstrapResourceHandler, AgentBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, FlowBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, DataSourceProfileBootstrapResourceHandler>();
+        services.AddScoped<DataSourceMaterializationBootstrapBinding>();
+        services.AddScoped<IBootstrapResourceHandler, DataMaterializationBootstrapResourceHandler>();
+        services.AddScoped<IBootstrapResourceHandler, DataSpaceBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, DataSourceBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, KnowledgeSourceBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, KnowledgeSourceToolExposureBootstrapResourceHandler>();
