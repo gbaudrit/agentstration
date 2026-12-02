@@ -33,6 +33,8 @@ public sealed partial class ResourceRelatedAccessPanelTests
         Assert.IsEmpty(fixture.DraftSaves);
         Assert.AreEqual(0, fixture.ParentPuts);
         Assert.HasCount(1, page.FindAll(".unsaved-changes-bar"));
+        Assert.DoesNotContain("<>", page.Markup);
+        Assert.DoesNotContain("</>", page.Markup);
         Assert.IsEmpty(page.FindAll(".access-draft-actions, .related-draft-actions"));
         Assert.IsTrue(page.FindComponent<UnsavedNavigationGuard>().Instance.HasUnsavedChanges!());
         page.Find("[data-testid=resource-access-save]").Click();

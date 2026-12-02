@@ -105,7 +105,7 @@
         && ResourceOwnershipContext.CanManage(Resource.ScopeRef, Services);
     private bool HasUnsavedChanges => HasDraft || accessDirty || relatedAccessDirty || accessDraft.IsDirty || HasAdditionalDraft;
     private ResourceAccessDraftSession accessDraft = new();
-    private RenderFragment AccessDraftActions => @<><button type="button" class="button-secondary" disabled="@accessDraft.Busy" @onclick="accessDraft.DiscardAsync" data-testid="resource-access-discard">@AccessLabels["Discard"]</button><button type="button" class="button-primary" disabled="@(!accessDraft.CanSave)" @onclick="accessDraft.SaveAsync" data-testid="resource-access-save">@AccessLabels[accessDraft.Busy ? "Saving" : "Save"]</button></>;
+    private RenderFragment AccessDraftActions => @<text><button type="button" class="button-secondary" disabled="@accessDraft.Busy" @onclick="accessDraft.DiscardAsync" data-testid="resource-access-discard">@AccessLabels["Discard"]</button><button type="button" class="button-primary" disabled="@(!accessDraft.CanSave)" @onclick="accessDraft.SaveAsync" data-testid="resource-access-save">@AccessLabels[accessDraft.Busy ? "Saving" : "Save"]</button></text>;
     private ResourceReadOnlyReason? EffectiveReadOnlyReason => Resource is null ? null
         : Resource.ScopeRef is null ? DefinitionReadOnlyReason ?? ResourceReadOnlyReason.Unspecified
         : !(DefinitionContextScope is { } context ? Resource.ScopeRef == context : ResourceOwnershipContext.CanManage(Resource.ScopeRef, Services)) ? ResourceReadOnlyReason.Inherited
