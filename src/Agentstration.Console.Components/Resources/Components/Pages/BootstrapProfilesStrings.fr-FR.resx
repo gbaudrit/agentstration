@@ -156,6 +156,15 @@
   <data name="Remote.Selected" xml:space="preserve"><value>Paquet de bootstrap distant sélectionné</value></data>
   <data name="Remote.ChooseArchive" xml:space="preserve"><value>Choisir un paquet ZIP</value></data>
   <data name="Remote.NoArchive" xml:space="preserve"><value>Aucun paquet sélectionné</value></data>
+  <data name="Stage_administration" xml:space="preserve"><value>Accès et activation des fonctionnalités</value></data>
+  <data name="Diagnostic.bootstrap_validation_after_administration" xml:space="preserve"><value>Validation après application des accès et de l’activation.</value></data>
+  <data name="Diagnostic.bootstrap_administration_invalid" xml:space="preserve"><value>La déclaration d’administration est invalide. Vérifiez la cible exacte, la sélection et les valeurs explicites.</value></data>
+  <data name="Diagnostic.contribution_access_denied" xml:space="preserve"><value>L’utilisation de cette fonctionnalité n’est pas autorisée pour le périmètre cible.</value></data>
+  <data name="Diagnostic.contribution_disabled" xml:space="preserve"><value>La fonctionnalité ou son fournisseur est désactivé.</value></data>
+  <data name="Diagnostic.contribution_unavailable" xml:space="preserve"><value>La contribution requise n’est pas encore matérialisée ou disponible.</value></data>
+  <data name="Diagnostic.bootstrap_feature_enabled" xml:space="preserve"><value>Activation demandée : activée.</value></data>
+  <data name="Diagnostic.bootstrap_feature_disabled" xml:space="preserve"><value>Activation demandée : désactivée.</value></data>
+  <data name="Diagnostic.bootstrap_feature_access_default" xml:space="preserve"><value>Règle d’accès de la collection.</value></data>
   <data name="Remote.ArchiveLimit" xml:space="preserve"><value>Fichier .zip · {0} maximum</value></data>
   <data name="Size.Byte" xml:space="preserve"><value>1 octet</value></data>
   <data name="Size.Bytes" xml:space="preserve"><value>{0:N0} octets</value></data>

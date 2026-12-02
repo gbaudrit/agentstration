@@ -1,0 +1,13 @@
+apiVersion: agentstration.io/v1
+kind: ResourceAccessPolicy
+metadata: { name: github-feature-access }
+definition:
+  resource:
+    extensionRef:
+      registration: { id: Agentstration.Extensions.GitHub }
+  selection: { related: all }
+  includeFuture: false
+  grants:
+    - targetLevel: /tenants/dev
+      actions: [discover, use]
+      includeDescendants: true

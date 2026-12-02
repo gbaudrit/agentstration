@@ -5,6 +5,8 @@ namespace Agentstration.Tools;
 
 public sealed record ToolSetMember
 {
+    public Guid? ToolUid { get; init; }
+    public long? ToolGeneration { get; init; }
     public required ResourceReference Tool { get; init; }
     public required string Capability { get; init; }
     public required string Route { get; init; }
@@ -12,6 +14,7 @@ public sealed record ToolSetMember
 
 public sealed record ToolSetProperties
 {
+    public string? ContributionId { get; init; }
     public required string DisplayName { get; init; }
     public string? Description { get; init; }
     public bool Enabled { get; init; } = true;

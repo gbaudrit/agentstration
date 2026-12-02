@@ -6,7 +6,7 @@
     @if (HasMenu)
     {
         <details class="collection-actions-menu" @ref="root">
-            <summary class="button-secondary" aria-label="@Shared["ActionsFor", ResourceName]">@Shared["CollectionActions"] <UiIcon Name="chevron-down" /></summary>
+            <summary class="button-secondary" aria-label="@Shared["ActionsFor", ResourceName]">@if (IconOnly) { <UiIcon Name="dots-vertical" /> } else { @Shared["CollectionActions"] <UiIcon Name="chevron-down" /> }</summary>
             <div class="collection-actions-panel" popover="manual">
                 @SecondaryContent
                 @if (HasDestructiveActions)
@@ -20,6 +20,7 @@
 </div>
 @code {
     [Parameter, EditorRequired] public string ResourceName { get; set; } = string.Empty;
+    [Parameter] public bool IconOnly { get; set; }
     [Parameter] public RenderFragment? Primary { get; set; }
     [Parameter] public RenderFragment? Secondary { get; set; }
     [Parameter] public RenderFragment? Destructive { get; set; }

@@ -24,7 +24,7 @@ public sealed class BootstrapStartupProgressStateTests
     {
         var startup = new BootstrapStartupState();
         startup.Begin();
-        CollectionAssert.AreEqual(new[] { "topology", "workers", "builtins", "extensions", "resources", "finalization" }, startup.Read().Steps.Select(step => step.Id).ToArray());
+        CollectionAssert.AreEqual(new[] { "topology", "workers", "builtins", "extensions", "administration", "resources", "finalization" }, startup.Read().Steps.Select(step => step.Id).ToArray());
         Assert.IsFalse(startup.WorkerCommunicationOpen);
         Assert.HasCount(0, startup.ClaimableAssignmentIds!);
         var attempt = startup.Read().AttemptId;

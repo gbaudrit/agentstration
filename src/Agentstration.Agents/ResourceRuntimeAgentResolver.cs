@@ -14,7 +14,8 @@ public sealed class ResourceRuntimeAgentResolver(
     IAgentResourceQueries queries,
     IResourceAccessPolicyService accessPolicies,
     ICurrentRequestContext requestContext,
-    IRequestContextScopeFactory requestScopes) : IRuntimeAgentResolver
+    IRequestContextScopeFactory requestScopes,
+    IResourceOperationalStateStore states, ResourceOperationalStateResolver? operational = null) : IRuntimeAgentResolver
 {
     public async Task<ResolvedRuntimeAgent> ResolveLatestAsync(string resourceId, CancellationToken cancellationToken)
         => await ResolveLatestAsync(resourceId, ResourceNamespace.Default, cancellationToken);
@@ -39,6 +40,10 @@ public sealed class ResourceRuntimeAgentResolver(
             ?? throw new RuntimeAgentResolutionException("agent_not_found", $"Agent '{reference.Namespace}/{reference.ResourceId}' was not found.");
         if (reference.ResourceUid is { } resourceUid && agent.Value.Uid != resourceUid)
             throw new RuntimeAgentResolutionException("agent_reference_stale", "The Agent no longer matches the exact pinned identity.");
+        if (operational is not null
+            ? !await operational.IsEnabledAsync(new(agent.Value.Uid, agent.Value.ScopeRef!.Value, agent.Value.Namespace, AgentResourceKinds.Agent), true, cancellationToken)
+            : (await states.GetAsync(new(agent.Value.Uid, agent.Value.ScopeRef!.Value, agent.Value.Namespace, AgentResourceKinds.Agent), cancellationToken))?.Enabled == false)
+            throw new RuntimeAgentResolutionException("agent_disabled", "The Agent is administratively disabled.");
         StoredResource<AgentRevision>? revision;
         using (requestScopes.PushSystem())
             revision = await queries.FindRevisionAsync(agent.Value.Uid, reference.Version, cancellationToken);

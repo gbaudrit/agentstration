@@ -1,4 +1,6 @@
 export const TestIds = {
+  featureToolSets: { toggle: 'feature-toolset-toggle', members: 'feature-toolset-members' },
+  connectedServiceTypeDetails: { root: 'connected-service-type-details' },
   creationWizard: {
     source: 'data-source-creation-wizard', namespace: 'dataset-namespace', review: 'data-source-creation-review',
     next: 'creation-wizard-next', previous: 'creation-wizard-previous', finish: 'creation-wizard-finish',
@@ -413,6 +415,8 @@ export const TestIds = {
   },
   resourceAccess: {
     panel: 'resource-access-panel',
+    targetedToggle: 'resource-access-targeted-toggle',
+    allDescendants: 'resource-access-all-descendants',
     grant: 'resource-access-grant',
     openAdd: 'resource-access-open-add',
     target: 'resource-access-target',
@@ -421,6 +425,22 @@ export const TestIds = {
     save: 'resource-access-save',
     saved: 'resource-access-saved',
     invalidTarget: 'resource-access-invalid-target',
+  },
+  relatedFeatures: {
+    inventory: 'governed-resource-inventory',
+    collection: 'feature-collection',
+    toolSetToggle: 'feature-toolset-toggle',
+  },
+  relatedResourceAccess: {
+    panel: 'resource-related-access',
+    scope: 'resource-related-scope',
+    expand: 'resource-related-expand',
+    scopeDetails: 'resource-related-scope-details',
+    resourceMode: 'resource-related-resource-mode',
+    save: 'resource-related-save',
+    discard: 'resource-related-discard',
+    saved: 'resource-related-saved',
+    review: 'resource-related-review',
   },
   secretGrants: {
     vaultInitialize: 'vault-initialize',

@@ -11,7 +11,7 @@ internal sealed class LoadedBootstrapSelection(
     BootstrapSourceProvenance? sourceProvenance = null,
     string? temporaryRoot = null, WorkspaceSeedResolution? seed = null) : IAsyncDisposable
 {
-    public IReadOnlyList<LoadedBootstrapProfile> Profiles { get; } = profiles;
+    public IReadOnlyList<LoadedBootstrapProfile> Profiles { get; set; } = profiles;
     public BootstrapSourceProvenance? SourceProvenance { get; } = sourceProvenance;
     public WorkspaceSeedResolution? Seed { get; } = seed;
 

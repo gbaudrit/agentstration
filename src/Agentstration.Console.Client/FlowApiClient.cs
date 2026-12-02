@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Contracts;
 using Agentstration.Resources;
@@ -15,6 +16,10 @@ namespace Agentstration.Web.Console;
 
 public sealed class FlowApiClient(HttpClient httpClient) : IFlowApiClient
 {
+    public Task<ResourceActivationResponse> GetActivationAsync(FlowResponse flow, CancellationToken token) =>
+        ResourceActivationApi.GetAsync(httpClient, new(flow.Uid ?? throw new InvalidOperationException("The Flow has no saved UID."), flow.ScopeRef!.Value, flow.Namespace, FlowResourceKinds.Flow), token);
+    public Task<ResourceActivationResponse> SetActivationAsync(FlowResponse flow, bool enabled, string? etag, CancellationToken token) =>
+        ResourceActivationApi.PutAsync(httpClient, new(flow.Uid ?? throw new InvalidOperationException("The Flow has no saved UID."), flow.ScopeRef!.Value, flow.Namespace, FlowResourceKinds.Flow), enabled, etag, token);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public async Task<IReadOnlyList<FlowSummary>> GetFlowsAsync(CancellationToken cancellationToken)

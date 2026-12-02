@@ -5,7 +5,7 @@ import { test } from '../src/fixtures/test.js';
 
 test.use({ bootstrapProvenanceFixture: true });
 
-test('bootstrapped namespaced resources remain editable while Pack resources are read-only @responsive', async ({ page, product }) => {
+test('accepted Bootstrap application completes before editable resources and read-only Pack provenance checks @responsive', async ({ page, product }) => {
   const pages = new ProductPages(page);
   await exerciseBootstrapProvenance({ ...product, pages, checkpoint: ignoreCheckpoints }, {
     packPublisher: 'playwright',

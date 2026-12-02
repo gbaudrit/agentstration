@@ -270,4 +270,6 @@
 <data name="Preview" xml:space="preserve"><value>Aperçu</value></data>
 <data name="ClosePreview" xml:space="preserve"><value>Fermer l’aperçu</value></data>
 <data name="QuickActions" xml:space="preserve"><value>Actions rapides</value></data>
+  <data name="ResourceActivationFailed" xml:space="preserve"><value>L’état d’activation n’a pas pu être mis à jour. Actualisez la ressource avant de réessayer.</value></data>
+  <data name="ResourceActivationConflict" xml:space="preserve"><value>L’état d’activation a été modifié ailleurs. Actualisez la ressource et vérifiez son état avant de réessayer.</value></data>
 </root>

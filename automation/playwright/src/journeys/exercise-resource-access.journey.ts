@@ -77,6 +77,8 @@ export const exerciseResourceAccess: Journey<ExerciseResourceAccessInput> = asyn
   await access.removeGrant(authorizedScope);
   await access.assertIdentity(managedIdentity);
 
+  await access.authorizeNativeFlowAndToolSet(context.consoleUrl, authorizedScope);
+
   await workspaces.selectTenantForWorkspaceId(authorizedWorkspaceId);
   await secrets.openVault(context.consoleUrl, input.vaultName, tenantScope);
   await access.openVaultAccess();

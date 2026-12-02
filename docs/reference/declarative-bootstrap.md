@@ -231,8 +231,7 @@ of one scope and an explicit target resolved after topology creation. Scoped
 applications use an existing global Platform administrator; the initial topology
 may create it first. `InitialApplications` use the same startup sequence as instance profiles.
 
-The sequence is storage, structural preparation, topology, enrollment policies,
-required contributions, resolved references, dependent resources, then readiness.
+The sequence is storage, structural preparation, topology/workers/builtins, enrollment policies and contribution materialization, feature access/activation administration, consumer dependency/use validation and dependent resources, then readiness.
 Within each phase, file/profile order remains deterministic. Required extensions
 are derived from selected public references and consumed bindings, not a global
 list. Unrelated optional extensions do not block startup.
@@ -245,7 +244,7 @@ extension may therefore arrive after its destination Workspace is created.
 The dependency timeout is bounded between one second and thirty minutes and
 defaults to ten minutes, allowing recovery of an interrupted automatic assignment
 lease. Missing contributions report the profile/file, consumer and public identity;
-disabled contributions and ambiguous selectors fail explicitly. Newly discovered
+explicitly disabled contributions and ambiguous selectors fail explicitly at consumer validation. An explicit administrative activation declaration can initialize a missing state after materialization, before consumer validation. Newly discovered
 ordinary Tools keep their existing disabled default. An extension-declared bundle
 may enable its own required Tools through the existing trusted bundle lifecycle.
 Bootstrap never overrides an operator's disabled-resource decision just to satisfy
@@ -643,6 +642,61 @@ It starts the actual Web and Ollama extension hosts, waits for SharedKeyFile
 enrollment, checks the instance provider, Tenant model and Workspace Agent, then
 restarts both processes with retained identities. It uses a local deterministic Ollama HTTP fixture for model discovery; no live Ollama backend, model weights or inference are required.
 
+
+### Independent feature administration
+
+Extension installation/enrollment and local administration can use separate profiles. Select the administrative profile at the exact resource owner level: an Instance profile administers Instance resources and their descendant targets; a Tenant/Workspace profile cannot administer an ancestor's resources. The profile does not install an extension or configure external credentials.
+
+`ResourceAccessPolicy` accepts `allDescendantActions: [discover, use]`, action-specific targeted `deniedActions`, and optional `selection: { related: all }`. Without selection it governs the selected resource; with selection it governs its verified related features. Access to an Extension alone never grants access to those features.
+
+```yaml
+apiVersion: agentstration.io/v1
+kind: ResourceAccessPolicy
+metadata: { name: extension-access }
+definition:
+  resource:
+    extensionRef:
+      registration: { id: Agentstration.Extensions.GitHub }
+  allDescendantActions: [discover, use]
+---
+apiVersion: agentstration.io/v1
+kind: ResourceAccessPolicy
+metadata: { name: feature-access }
+definition:
+  resource:
+    extensionRef:
+      registration: { id: Agentstration.Extensions.GitHub }
+  selection: { related: all }
+  includeFuture: false
+  grants:
+    - targetLevel: /tenants/dev
+      actions: [discover, use]
+      includeDescendants: true
+---
+apiVersion: agentstration.io/v1
+kind: ResourceActivation
+metadata: { name: read-tools-enabled }
+definition:
+  resource:
+    extensionRef:
+      registration: { id: Agentstration.Extensions.GitHub }
+      contribution: { kind: ToolSet, id: github-read }
+  selection: { related: all }
+  includeFuture: true
+  enabled: true
+```
+
+A registration may instead use `{ name: exact-registration, namespace: default }`; a direct resource selector uses `{ kind: ExtensionRegistration, name: exact-registration, namespace: default }`. Add the actual `instanceId` for a public ID with several installations. Contribution IDs come from authoritative extension materialization, not generated resource-name prefixes. ToolSet IDs are persisted explicitly by the AEP projector.
+
+`ResourceActivation` without selection initializes the exact activatable resource. A ToolSet uses `related: all` to select its verified member Tools. An Extension selects all its activatable governed features; unknown/technical/composition-only resources receive no invented activation switch.
+
+Default `includeFuture: false` captures reviewed member identities. `true` deliberately follows future verified members of that exact collection. New unrelated contributions remain outside a saved snapshot; ordinary member-access inheritance from an authorized ToolSet still applies. Multiple ToolSet activation defaults use disabled-first at the same specificity. An explicit resource state remains authoritative.
+
+Administrative declarations initialize only missing settings. Existing defaults, targeted grants, explicit denials and deactivations are retained, even if a manifest changes. For an explicit update/reset, inspect and PUT `/api/resource-access-policies/{uid}/related/defaults` with its ETag and current related-inventory membership token. Clearing default aspects preserves individual overrides.
+
+Startup applies feature administration after enrollment/materialization and before consumer validation. Manual mixed compositions use the same phases and label consumer validation as deferred in the read-only preview. Denied use, disabled resources, stale pins or unavailable prerequisites remain blockers after administration; activation does not repair dependencies or publish/assign resources. Administration cannot change governed definitions or external GitHub permissions.
+
+The complete optional [GitHub administration example](https://github.com/gbaudrit/agentstration/tree/main/samples/bootstrap/github-administration) keeps installation independent, enables current features and keeps GitHub write members disabled. See [ADR-0311](../decisions/0311-bootstrap-administration-initializes-verified-feature-defaults.md).
 
 ### Required models and responsive administration
 

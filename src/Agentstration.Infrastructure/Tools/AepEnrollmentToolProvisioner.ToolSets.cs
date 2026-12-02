@@ -24,16 +24,22 @@ public sealed partial class AepEnrollmentToolProvisioner
             {
                 var tool = materialized.SingleOrDefault(value => value.Value.Definition.ExternalId == member.ToolId)?.Value
                     ?? throw new ToolResourceValidationException($"ToolSet '{group.Id}' references an unmaterialized Tool contribution '{member.ToolId}'.");
-                members.Add(new() { Tool = new(tool.Name, scope, tool.Namespace), Capability = member.Capability, Route = member.Route });
+                members.Add(new()
+                {
+                    Tool = new(tool.Name, scope, tool.Namespace), ToolUid = tool.Uid, ToolGeneration = tool.Generation,
+                    Capability = member.Capability, Route = member.Route
+                });
             }
             var existing = await toolSets.GetExactAsync(scope, registration.Namespace, name, cancellationToken);
             if (existing is not null && (existing.Value.Governance.ManagedBy?.Kind != authority.ManagedBy?.Kind
                 || existing.Value.Governance.ManagedBy?.Reference != authority.ManagedBy?.Reference
                 || existing.Value.Governance.Origin.Kind != authority.Origin.Kind
+                || existing.Value.Governance.Origin.ResourceUid != authority.Origin.ResourceUid
                 || existing.Value.Governance.Origin.Reference != authority.Origin.Reference))
                 throw new ToolResourceValidationException($"ToolSet '{name}' is already owned by another authority.");
             var definition = new ToolSetProperties
             {
+                ContributionId = group.Id,
                 DisplayName = group.DisplayName, Description = group.Description, Version = group.Version,
                 Enabled = existing?.Value.Definition.Enabled ?? true, Publish = false, Members = members
             };

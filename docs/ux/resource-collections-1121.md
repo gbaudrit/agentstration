@@ -20,6 +20,8 @@ All five compose `ResourceScopeBadge`, applicable `StatusBadge` and independent 
 
 The approved compact rules apply throughout the full inventory, superseding the original five-screen rollout. Owner names come exclusively from the already-authorized `ConsoleContextState` snapshot. The scope badge now lives in the shared component library and shows authorized readable names by default; Workplace and grant/organization adapters may supply names from their already-authorized parent responses. There is no per-row name resolution or invented name for an inaccessible owner. The I/T/W visual marker is independent from namespace. The complete authorized type/name is available through accessible text, hover/focus disclosure and a tap-pinned small native popover; Escape and leaving focus dismiss it. Native top-layer panels avoid clipping in horizontally scrollable tables. Instance is named by its localized type.
 
+Group headers may opt into `CollectionActions.IconOnly` to reuse the native three-dot menu without consuming the heading width. `ResourceName` remains required for the localized accessible name; the commands and keyboard/popover lifecycle are unchanged. Keep the menu outside a group disclosure summary.
+
 The final Actions disclosure has native Enter/Space activation, arrow/Home/End navigation, Escape, outside dismissal, Tab exit and focus restoration. Command-specific permissions, management restrictions and detail-page access policies remain family-owned. Shared tables preserve local horizontal scrolling; mobile defaults to cards without dropping identity, scope, applicable state or actions.
 
 ## Parallel work and shared ownership

@@ -31,7 +31,7 @@ public sealed partial class AepEnrollmentToolProvisioner(
         var authority = ResourceGovernance.Extension(
             $"{scopeRef.Value}/{registration.Kind}/{registration.Namespace}/{registration.Name}",
             extensionId,
-            authenticatedManifest?.Extension.Version);
+            authenticatedManifest?.Extension.Version, registration.Uid);
         using var governanceScope = governance.Push(authority);
         var extensionReference = new ResourceReference(registration.Name, scopeRef, registration.Namespace);
         var provider = new ToolProviderResource
@@ -92,6 +92,14 @@ public sealed partial class AepEnrollmentToolProvisioner(
                 Definition = tool.Value.Definition with { Enabled = true }
             }, tool.ETag, false, cancellationToken);
         }
+        // Required bundle Tools may have acquired a new generation above. Membership evidence
+        // must describe the saved identity, never the earlier discovery snapshot.
+        if (requiredTools.Count > 0 && authenticatedManifest?.Contributions.ToolSets?.Count > 0)
+            materialized = (await store.ListExactAsync<ToolResource>(scopeRef,
+                    ToolResourceKinds.Tool, 0, int.MaxValue, cancellationToken))
+                .Where(value => value.Value.Namespace == provider.Namespace
+                    && value.Value.Definition.Provider?.Name == provider.Name
+                    && value.Value.Definition.Provider.ScopeRef == scopeRef).ToArray();
         await ProvisionToolSetsAsync(registration, authenticatedManifest, scopeRef, authority, materialized, cancellationToken);
     }
 

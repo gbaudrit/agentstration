@@ -15,14 +15,67 @@ export class ResourceAccessPage {
 
   public get panel(): Locator { return this.page.getByTestId(TestIds.resourceAccess.panel); }
 
+  public async authorizeNativeFlowAndToolSet(consoleUrl: string, workspaceScope: string): Promise<void> {
+    const headers = { 'X-Agentstration-Context': '/instance' };
+    for (const resource of [
+      { api: '/api/flows/knowledge-retrieval-builtin', route: '/flows/knowledge-retrieval-builtin', members: false },
+      { api: '/api/toolsets/staged-artifacts-builtin', route: '/tools/sets/staged-artifacts-builtin', members: true },
+    ]) {
+      const api = `${consoleUrl}${resource.api}?scopeRef=%2Finstance`;
+      const before = await this.page.request.get(api, { headers });
+      expect(before.status(), await before.text()).toBe(200);
+      const definition = await before.json() as { uid: string; activeVersion?: string };
+      await this.page.goto(`${consoleUrl}${resource.route}?scopeRef=%2Finstance&context=%2Finstance#access`);
+      await selectResourceSection(this.page, 'access');
+      await expect(this.panel).toHaveAttribute('data-resource-uid', definition.uid);
+      expect((await this.identity()).version).toBe(resource.members ? '' : definition.activeVersion!);
+      if (resource.members) await expect(this.page.getByTestId(TestIds.relatedResourceAccess.panel)).toHaveAttribute('aria-busy', 'false');
+      const all = this.panel.getByTestId(TestIds.resourceAccess.allDescendants).getByRole('switch');
+      await all.check();
+      const policyUrl = `${consoleUrl}/api/resource-access-policies/${definition.uid}`;
+      let memberCount = 0;
+      if (resource.members) {
+        const related = this.page.getByTestId(TestIds.relatedResourceAccess.panel);
+        const response = await this.page.request.get(`${policyUrl}/related`, { headers });
+        expect(response.status(), await response.text()).toBe(200);
+        const snapshot = await response.json() as { resources: Array<{ name: string; displayName?: string }> };
+        memberCount = snapshot.resources.length;
+        expect(memberCount).toBeGreaterThan(0);
+        const row = related.locator(`.related-access-row[data-scope-ref="${workspaceScope}"]`);
+        await expect(row).toContainText(`${memberCount}/${memberCount}`);
+        await row.getByTestId(TestIds.relatedResourceAccess.expand).click();
+        await related.getByTestId(TestIds.relatedFeatures.toolSetToggle).click();
+        for (const member of snapshot.resources) await expect(related).toContainText(member.displayName ?? member.name);
+      }
+      await this.page.getByTestId(TestIds.resourceAccess.save).click();
+      await expect(this.page.getByTestId(resource.members ? TestIds.relatedResourceAccess.saved : TestIds.resourceAccess.saved)).toBeVisible();
+      await expect(this.page.getByTestId(TestIds.resourceAccess.save)).toHaveCount(0);
+      const saved = await this.page.request.get(policyUrl, { headers });
+      expect(saved.status(), await saved.text()).toBe(200);
+      expect((await saved.json()).allDescendantActions).toEqual(['discover', 'use']);
+      if (resource.members) {
+        const evaluated = await this.page.request.get(`${policyUrl}/related/evaluate?consumerScopeRef=${encodeURIComponent(workspaceScope)}`, { headers });
+        expect(evaluated.status(), await evaluated.text()).toBe(200);
+        expect((await evaluated.json()).usable).toBe(memberCount);
+      }
+      const after = await this.page.request.get(api, { headers });
+      expect(after.headers().etag).toBe(before.headers().etag);
+      expect(await after.json()).toEqual(definition);
+      await this.page.reload();
+      await expect(all).toBeChecked();
+    }
+  }
+
   public async openVaultAccess(): Promise<void> {
     await selectResourceSection(this.page, 'access');
     await this.panel.waitFor({ state: 'visible' });
+    await this.revealTargetedAccess();
   }
 
   public async openSecretAccess(): Promise<void> {
     await selectResourceSection(this.page, 'access');
     await this.panel.waitFor({ state: 'visible' });
+    await this.revealTargetedAccess();
   }
 
   public async ensureManagedUtilitiesTool(consoleUrl: string): Promise<string> {
@@ -101,12 +154,20 @@ export class ResourceAccessPage {
       expect(response?.status(), `Managed Tool route '${route.toString()}'`).toBe(200);
       await this.page.getByTestId(TestIds.resourceAdministration.toolDetails).waitFor({ state: 'visible' });
     }).toPass({ timeout: 30_000 });
-    await expect(this.page.getByTestId(TestIds.toolExecution.enabledToggle)).toBeDisabled();
+    await expect(this.page.getByTestId(TestIds.toolExecution.enabledToggle)).toBeEnabled();
     await selectResourceSection(this.page, 'access');
     await this.panel.waitFor({ state: 'visible' });
+    await this.revealTargetedAccess();
     await expect(this.panel).toHaveAttribute('data-resource-managed', 'true');
     await expect(this.panel).toHaveAttribute('data-resource-origin', 'Extension');
     return this.identity();
+  }
+
+  private async revealTargetedAccess(): Promise<void> {
+    const toggle = this.panel.getByTestId(TestIds.resourceAccess.targetedToggle);
+    await toggle.waitFor({ state: 'visible' });
+    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   }
 
   public async addGrant(scopeRef: string): Promise<void> {
@@ -118,6 +179,7 @@ export class ResourceAccessPage {
   }
 
   public async removeGrant(scopeRef: string): Promise<void> {
+    await this.revealTargetedAccess();
     const grant = this.grant(scopeRef);
     const remove = grant.getByTestId(TestIds.resourceAccess.remove);
     await revealCollectionAction(remove);
@@ -182,6 +244,7 @@ export class ResourceAccessPage {
   }
 
   private async openAddition(): Promise<void> {
+    await this.revealTargetedAccess();
     const toggle = this.page.getByTestId(TestIds.resourceAccess.openAdd);
     if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
     await this.page.getByTestId(TestIds.resourceAccess.target).waitFor({ state: 'visible' });

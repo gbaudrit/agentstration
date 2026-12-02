@@ -7,6 +7,7 @@ using Agentstration.Flows.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Contracts;
 using Agentstration.Triggers;
@@ -72,6 +73,7 @@ public sealed partial class FlowDetailsDesignerTests
 
         Assert.AreEqual("Version 1.0.0", page.Find(".resource-header-badges .resource-version-badge").TextContent);
         Assert.AreEqual(description, page.Find(".resource-version-badge").GetAttribute("title"));
+        Assert.AreEqual("1.0.0", page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.AccessVersion);
         Assert.HasCount(1, page.FindAll(".resource-header-badges .resource-metadata > .resource-metadata-badge"));
         Assert.IsEmpty(page.FindAll(".resource-header-copy > .resource-metadata"));
         Assert.Contains("team : data", page.Find(".resource-details-main .resource-identity-summary .labels-summary").TextContent);
@@ -883,6 +885,17 @@ public sealed partial class FlowDetailsDesignerTests
         public ResourceScopeRef ScopeRef => scopeRef;
         public IReadOnlyDictionary<string, string> Metadata { get; init; } = new Dictionary<string, string>();
         public ResourceNamespace RequestedNamespace { get; private set; }
+        public Exception? ActivationFailure { get; set; }
+        public bool? OperationalEnabled { get; set; }
+        public string? LastActivationETag { get; private set; }
+        public Task<ResourceActivationResponse> GetActivationAsync(FlowResponse flow, CancellationToken token) =>
+            Task.FromResult(new ResourceActivationResponse(new(flow.Uid ?? Guid.Empty, flow.ScopeRef!.Value, flow.Namespace, FlowResourceKinds.Flow), OperationalEnabled ?? flow.Enabled, "\"operational-etag\""));
+        public Task<ResourceActivationResponse> SetActivationAsync(FlowResponse flow, bool enabled, string? etag, CancellationToken token)
+        {
+            if (ActivationFailure is { } failure) return Task.FromException<ResourceActivationResponse>(failure);
+            LastActivationETag = etag; OperationalEnabled = enabled;
+            return GetActivationAsync(flow, token);
+        }
         public int SnapshotReads { get; private set; }
         public FlowResourceSnapshot? SnapshotOverride { get; set; }
         public Exception? SnapshotFailure { get; set; }
@@ -1050,7 +1063,7 @@ public sealed partial class FlowDetailsDesignerTests
     }
 
     [TestMethod]
-    public void HeaderActivationPreservesThePendingWorkflowAndUsesTheDefinitionEtag()
+    public void HeaderActivationPreservesThePendingWorkflowAndUsesTheOperationalEtag()
     {
         using var context = FlowContext();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
@@ -1063,9 +1076,9 @@ public sealed partial class FlowDetailsDesignerTests
         rendered.Find("[data-testid=flow-definition-display-name]").Input("Retained metadata");
         SelectFlowSection(context, "overview");
         rendered.Find("[data-testid=flow-enabled]").Change(false);
-        rendered.WaitForAssertion(() => Assert.IsNotNull(client.LastDefinitionUpdate));
-        Assert.IsFalse(client.LastDefinitionUpdate!.Enabled);
-        Assert.AreEqual("\"etag-1\"", client.LastDefinitionETag);
+        rendered.WaitForAssertion(() => Assert.AreEqual(false, client.OperationalEnabled));
+        Assert.IsNull(client.LastDefinitionUpdate);
+        Assert.AreEqual("\"operational-etag\"", client.LastActivationETag);
         Assert.AreEqual(1, client.DraftLoadCount);
         SelectFlowSection(context, "definition/identity");
         Assert.AreEqual("Retained metadata", rendered.Find("[data-testid=flow-definition-display-name]").GetAttribute("value"));
@@ -1073,6 +1086,49 @@ public sealed partial class FlowDetailsDesignerTests
         rendered.WaitForAssertion(() => Assert.AreEqual("Retained metadata", client.LastDraftUpdate?.DisplayName));
         Assert.AreEqual("\"etag-1\"", client.LastDraftETag);
         Assert.AreSame(client.OriginalGraph, client.LastDraftUpdate!.Definition);
+    }
+
+    [TestMethod]
+    [DataRow("en-US")]
+    [DataRow("fr-FR")]
+    public async Task ManagedFlowHeaderReflectsOperationalStateAndAllowsActivationWithoutEditingTheDefinition(string locale)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var context = FlowContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var client = new FlowClientStub(managed: true) { OperationalEnabled = false };
+        context.Services.AddSingleton<IFlowApiClient>(client);
+        AddConsoleContext(context);
+        var rendered = context.Render<FlowDetails>(p => p.Add(value => value.FlowId, "sample"));
+        var toggle = rendered.WaitForElement("[data-testid=flow-enabled]");
+        Assert.IsFalse(toggle.HasAttribute("checked"));
+        Assert.IsFalse(toggle.HasAttribute("disabled"));
+        await toggle.ChangeAsync(true);
+        Assert.AreEqual(true, client.OperationalEnabled);
+        Assert.IsNull(client.LastDefinitionUpdate);
+        Assert.IsEmpty(rendered.FindAll(".unsaved-changes-bar"));
+        await rendered.InvokeAsync(() => rendered.FindComponent<ConsoleResourceDetailsTemplate>().Instance.OnRefresh.InvokeAsync());
+        Assert.IsTrue(rendered.Find("[data-testid=flow-enabled]").HasAttribute("checked"));
+    }
+
+    [TestMethod]
+    [DataRow("en-US")]
+    [DataRow("fr-FR")]
+    public async Task ActivationDenialRemainsVisibleAndLocalizedWithoutChangingTheFlow(string locale)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var context = FlowContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var client = new FlowClientStub(managed: true) { ActivationFailure = new AgentstrationApiException("technical-denial", "fixture", System.Net.HttpStatusCode.Forbidden) };
+        context.Services.AddSingleton<IFlowApiClient>(client);
+        AddConsoleContext(context);
+        var page = context.Render<FlowDetails>(p => p.Add(value => value.FlowId, "sample"));
+        await page.Find("[data-testid=flow-enabled]").ChangeAsync(false);
+        var shared = context.Services.GetRequiredService<Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings>>();
+        Assert.Contains(shared["ResourceForbidden"].Value, page.Markup);
+        Assert.DoesNotContain("technical-denial", page.Markup);
+        Assert.IsTrue(page.Find("[data-testid=flow-enabled]").HasAttribute("checked"));
+        Assert.IsNull(client.LastDefinitionUpdate);
     }
 
     private static BunitContext FlowContext()

@@ -172,7 +172,7 @@ export class GovernedExtensionInventoryPage {
     }
     const ready = this.contributions.locator("[data-contribution-id='fixture.ready']");
     await ready.locator('.extension-materialized-resources a.resource-name-link').click();
-    await expect(this.page.getByTestId(TestIds.toolExecution.enabledToggle)).toBeDisabled();
+    await expect(this.page.getByTestId(TestIds.toolExecution.enabledToggle)).toBeEnabled();
     const provider = this.page.locator("a[href^='/tools/providers/qa-managed?']");
     this.assertScopedLink(await provider.getAttribute('href'));
     await expect(this.page.locator('main')).toContainText('Governed inventory fixture');

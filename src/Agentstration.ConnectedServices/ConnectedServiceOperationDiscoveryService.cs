@@ -540,6 +540,8 @@ public sealed class ConnectedServiceOperationDiscoveryService(
             ?? throw new ConnectedServiceTypeNotFoundException(address.Namespace, address.Name);
         if (stored.Value.Uid != reference.TypeUid)
             throw Error("connected_service_type_revision_changed", "The Connected Service type UID no longer matches.");
+        if (!await services.IsTypeEnabledAsync(stored.Value, cancellationToken))
+            throw Error("connected_service_type_disabled", "The Connected Service type is disabled.");
         var version = stored.Value.Definition.Versions.SingleOrDefault(item => item.Version == reference.Version)
             ?? throw Error("connected_service_type_version_missing", $"Version '{reference.Version}' no longer exists.");
         if (!string.Equals(version.SchemaDigest, reference.SchemaDigest, StringComparison.Ordinal))

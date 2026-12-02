@@ -41,6 +41,7 @@
                 OnValidSubmit="SaveAsync" InvalidInputChanged="value => invalidInput = value" Busy="Busy" ReadOnly="@(!CanEditRegistration)" data-testid="extension-registration-form" />
         </DefinitionContent>
         <DraftActions><button class="text-button" type="button" @onclick="Discard" disabled="@Busy">@Shared["Discard"]</button><button type="submit" form="extension-registration-form" class="button-primary" disabled="@Busy">@T("SaveChanges")</button></DraftActions>
+    <RelatedAccessContent>@if (SavedResource is not null) { <ResourceRelatedAccessPanel ParentUid="SavedResource.Uid" OperationalRevision="operationalRevision" /> }</RelatedAccessContent>
     </ConsoleResourceDetailsTemplate>
 }
 else
@@ -227,7 +228,7 @@ else
                                         }
                                         @foreach (var resource in resources)
                                         {
-                                            <li><CollectionIdentity DisplayName="@resource.Name" Namespace="@resource.Namespace" Name="@resource.Name" Href="@ManagedResourceUrl(resource)" IconName="layers">
+                                            <li><CollectionIdentity DisplayName="@resource.Name" Namespace="@resource.Namespace" Name="@resource.Name" Href="@ManagedResourceUrl(resource)" IconName="@RelatedResourcePresentation.IconName(resource.Kind)">
                                                 <IconBadges><ResourceScopeBadge ScopeRef="resource.ScopeRef" IconOnly /><ManagedResourceBadge IsManaged="true" IconOnly /></IconBadges>
                                                 <Badges><small>@ManagedResourceKindLabel(resource.Kind)</small></Badges>
                                             </CollectionIdentity></li>
@@ -246,9 +247,11 @@ else
     @if (path == "resources")
     {
         <section class="panel resource-section extension-managed-resources" data-testid="extension-governed-inventory">
-            <div class="panel-header"><div><p class="eyebrow">@T("ManagedResources")</p><h2>@T("ManagedResources")</h2><p>@T("ManagedResources.Description")</p></div><span>@(item.Extension?.BundleInstallations is { } installations ? T("InstallationCount", installations.Count) : "—")</span></div>
+            <div class="panel-header"><div><p class="eyebrow">@T("ManagedResources")</p><h2>@T("ManagedResources")</h2><p>@T("ManagedResources.Description")</p></div>@if (item.Extension?.BundleInstallations is { Count: > 0 } installations) { <span>@T("InstallationCount", installations.Count)</span> }</div>
+            @if (SavedResource is not null) { <ResourceRelatedInventoryPanel ParentUid="SavedResource.Uid" FocusUid="FeatureUid" ActivationChanged="() => operationalRevision++" /> }
             @if (item.Extension?.BundleInstallations?.Count > 0)
             {
+                <details open data-testid="extension-feature-technical"><summary>@T("TechnicalDetails")</summary>
                 @foreach (var installation in item.Extension.BundleInstallations)
                 {
                     var resources = installation.ManagedResources.Where(resource => !resource.Published).ToArray();
@@ -269,7 +272,7 @@ else
                         @if (resources.Length > 0)
                         {
                             <div class="extension-bundle-grid" data-testid="extension-managed-resources"><CollectionView TItem="ExtensionManagedResourceResponse" Items="resources" InformationLabels="@(new string[] { T("Type") })" IdentityLabel="@T("Identity")" ScopeLabel="@T("Scope")" StateLabel="@T("State")">
-        <Identity Context="resource"><CollectionIdentity DisplayName="@resource.Name" Namespace="@resource.Namespace" Name="@resource.Name" Href="@(installation.State != ExtensionBundleInstallationState.Degraded ? ManagedResourceUrl(resource) : null)" IconName="layers"><Versions><CollectionVersion Label="@T("Version")" Value="@(resource.Version)" /></Versions><IconBadges><ResourceScopeBadge ScopeRef="resource.ScopeRef" ShowName IconOnly /><ManagedResourceBadge IsManaged="true" IsReadOnly="@(!ResourceOwnershipContext.CanManage(resource.ScopeRef, Services))" IconOnly /></IconBadges></CollectionIdentity></Identity>
+        <Identity Context="resource"><CollectionIdentity DisplayName="@resource.Name" Namespace="@resource.Namespace" Name="@resource.Name" Href="@(installation.State != ExtensionBundleInstallationState.Degraded ? ManagedResourceUrl(resource) : null)" IconName="@RelatedResourcePresentation.IconName(resource.Kind)"><Versions><CollectionVersion Label="@T("Version")" Value="@(resource.Version)" /></Versions><IconBadges><ResourceScopeBadge ScopeRef="resource.ScopeRef" ShowName IconOnly /><ManagedResourceBadge IsManaged="true" IsReadOnly="@(!ResourceOwnershipContext.CanManage(resource.ScopeRef, Services))" IconOnly /></IconBadges></CollectionIdentity></Identity>
         <Information Context="resource">
             <CollectionValue Label="@T("Type")"><span class="extension-bundle-kind">@ManagedResourceKindLabel(resource.Kind)</span></CollectionValue>
         </Information>
@@ -283,7 +286,7 @@ else
                                 <ul class="extension-bundle-publications" data-testid="extension-published-versions">
                                     @foreach (var publication in publications)
                                     {
-                                        <li><CollectionIdentity DisplayName="@ManagedResourceKindLabel(publication.Kind)" Namespace="@publication.Namespace" Name="@publication.Name" IconName="layers">
+                                        <li><CollectionIdentity DisplayName="@ManagedResourceKindLabel(publication.Kind)" Namespace="@publication.Namespace" Name="@publication.Name" IconName="@RelatedResourcePresentation.IconName(publication.Kind)">
                                             <Versions><CollectionVersion Label="@T("Version")" Value="@publication.Version" /></Versions>
                                             <IconBadges><ResourceScopeBadge ScopeRef="publication.ScopeRef" IconOnly /><ManagedResourceBadge IsManaged="true" IconOnly /></IconBadges>
                                         </CollectionIdentity></li>
@@ -293,6 +296,7 @@ else
                         </details>
                     </article>
                 }
+                </details>
             }
             else { <p>@T("NoBundleInstallations")</p> }
         </section>

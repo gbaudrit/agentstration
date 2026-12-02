@@ -121,6 +121,20 @@ internal sealed class BootstrapExtensionReferencePreparation(IBootstrapExtension
         {
             var root = JsonNode.Parse(source.Resource.Definition.GetRawText())!;
             var selectors = new List<BootstrapContributionSelector>();
+            if (handlers.TryGetValue(source.Resource.Kind, out var administration) && administration.IsAdministration(source.Resource)
+                && root is JsonObject administrationRoot && administrationRoot["resource"] is JsonObject administrativeTarget
+                && administrativeTarget["extensionRef"] is JsonObject extension)
+            {
+                BootstrapAdministrationExtensionReference selected;
+                try { selected = extension.Deserialize<BootstrapAdministrationExtensionReference>(JsonOptions)
+                    ?? throw new DeclarativeBootstrapException("bootstrap_administration_invalid"); }
+                catch (JsonException exception) { throw new DeclarativeBootstrapException("bootstrap_administration_invalid", exception); }
+                if (selected.Registration is null) throw new DeclarativeBootstrapException("bootstrap_administration_invalid");
+                if (selected.Registration.Id is { } publicId)
+                    selectors.Add(new() { ExtensionId = publicId, InstanceId = selected.Registration.InstanceId,
+                        Kind = selected.Contribution?.Kind ?? "ExtensionRegistration",
+                        ContributionId = selected.Contribution?.Id ?? string.Empty });
+            }
             if (handlers.TryGetValue(source.Resource.Kind, out var handler))
                 foreach (var path in handler.ExtensionReferencePaths)
                     if (Property(root, path)?.Value is JsonObject value && value.ContainsKey("id"))

@@ -222,6 +222,7 @@ public sealed class ExtensionManagedResourcePresentationTests
     private static BunitContext ToolSetContext(ToolSetsClientStub client)
     {
         var context = new BunitContext().WithCollectionPresentation(); context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.ComponentFactories.AddStub<ResourceRelatedAccessPanel>();
         context.Services.AddLocalization(o => o.ResourcesPath = "Resources"); context.Services.AddSingleton<IToolSetsClient>(client);
         var uri = $"http://localhost/tools/sets/{ToolSetName}?scopeRef={Uri.EscapeDataString(client.Resource.ScopeRef!.Value.Value)}";
         context.Services.GetRequiredService<NavigationManager>().NavigateTo(uri);

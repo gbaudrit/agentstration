@@ -7,7 +7,7 @@
                     Description="@Description" TechnicalName="@TechnicalName" Namespace="@Namespace" ScopeRef="ScopeRef" ResourceUid="@(BlocksContent ? null : ResourceUid)"
                     Version="@Version" VersionDescription="@VersionDescription" StatusText="@StatusText" Status="Status" Metadata="@Metadata"
                     CollectionHref="@CollectionHref" CollectionLabel="@CollectionLabel" ShowTechnicalIdentity="false" IdentityAvailable="@(!BlocksContent)" IdentityLabels="IdentityLabels" IdentityDetails="IdentityDetails"
-                    Enabled="@(BlocksContent ? null : Enabled)" EnabledChanged="EnabledChanged" EnabledDisabled="@(EnabledDisabled || DefinitionReadOnlyReason is not null)" EnabledTestId="@EnabledTestId"
+                    Enabled="@(BlocksContent ? null : Enabled)" EnabledChanged="EnabledChanged" EnabledDisabled="@(EnabledDisabled || !OperationalActivation && DefinitionReadOnlyReason is not null)" EnabledTestId="@EnabledTestId"
                     PrimaryActions="@(BlocksContent ? null : PrimaryActions)" Actions="@(BlocksContent ? null : Actions)" MoreActions="@(BlocksContent ? null : HeaderMoreActions)" NavigationActions="@(ShowNavigation ? HeaderNavigation() : null)" />
     @if (LoadState is { BlocksContent: false, Status: ResourceLoadStatus.Refreshing or ResourceLoadStatus.Failed } refreshState)
     {
@@ -76,7 +76,11 @@
                 {
                     <FormActions Class="resource-section-actions" Busy="Busy" role="group" aria-label="@Shared["SectionActions"]">@sectionActions</FormActions>
                 }
-                @if (HasDraft && DraftActions is not null && DefinitionReadOnlyReason is null)
+                @if (SectionState.CurrentPath == "access" && AccessHasDraft && AccessDraftActions is not null)
+                {
+                    <UnsavedChangesBar IsVisible="AccessHasDraft" Actions="@AccessDraftActions" />
+                }
+                else if (HasDraft && DraftActions is not null && DefinitionReadOnlyReason is null)
                 {
                     <UnsavedChangesBar IsVisible="true" Actions="@DraftActions" />
                 }
@@ -113,6 +117,7 @@
     [Parameter] public bool? Enabled { get; set; }
     [Parameter] public EventCallback<bool> EnabledChanged { get; set; }
     [Parameter] public bool EnabledDisabled { get; set; }
+    [Parameter] public bool OperationalActivation { get; set; }
     [Parameter] public string? EnabledTestId { get; set; }
     [Parameter] public RenderFragment? Metadata { get; set; }
     [Parameter] public RenderFragment? PrimaryActions { get; set; }
@@ -158,6 +163,8 @@
     [Parameter] public string? YamlTitle { get; set; }
     [Parameter] public string? YamlDescription { get; set; }
     [Parameter] public string? SectionTestIdPrefix { get; set; }
+    [Parameter] public bool AccessHasDraft { get; set; }
+    [Parameter] public RenderFragment? AccessDraftActions { get; set; }
     [Parameter] public bool HasDraft { get; set; }
     [Parameter] public RenderFragment? DraftActions { get; set; }
     [Parameter] public string? TestId { get; set; }

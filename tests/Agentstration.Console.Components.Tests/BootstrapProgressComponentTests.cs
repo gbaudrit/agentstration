@@ -16,6 +16,37 @@ namespace Agentstration.Web.Tests;
 public sealed class BootstrapProgressComponentTests
 {
     [TestMethod]
+    [DataRow("en-US", "Preview application", "Requested activation: enabled.", "Requested activation: disabled.", "Collection access default.", "Validation follows access and activation administration.")]
+    [DataRow("fr-FR", "Prévisualiser l’application", "Activation demandée : activée.", "Activation demandée : désactivée.", "Règle d’accès de la collection.", "Validation après application des accès et de l’activation.")]
+    public void FeatureAdministrationPreviewUsesLocalizedResourceDetailsInsteadOfConnectionRequirements(string cultureName,
+        string previewAction, string enabled, string disabled, string access, string deferred)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        var client = new StubClient { ExposeCatalog = true, PreviewResources =
+        [
+            new("base", "activation.yaml", "ResourceActivation", "features", BootstrapResourceDisposition.Create, Details:
+            [new("Tool", "first", BootstrapResourceDisposition.Create, "bootstrap_feature_enabled"),
+             new("Tool", "second", BootstrapResourceDisposition.Skip, "bootstrap_feature_disabled")]),
+            new("base", "access.yaml", "ResourceAccessPolicy", "feature-access", BootstrapResourceDisposition.Create, Details:
+            [new("Tool", "first", BootstrapResourceDisposition.Create, "bootstrap_feature_access_default")]),
+            new("base", "consumer.yaml", "Agent", "consumer", BootstrapResourceDisposition.Create, "bootstrap_validation_after_administration") { ValidationDeferred = true }
+        ] };
+        using var context = Context(client, application: false);
+        var cut = context.Render<BootstrapProfiles>();
+        cut.Find("[data-profile-name='base']").Change(true);
+        cut.FindAll("button").Single(button => button.TextContent == previewAction).Click();
+        cut.WaitForAssertion(() =>
+        {
+            var text = string.Join(" ", cut.FindAll(".bootstrap-detail-list, .bootstrap-resource-diagnostic").Select(element => element.TextContent));
+            foreach (var expected in new[] { enabled, disabled, access, deferred }) StringAssert.Contains(text, expected);
+            Assert.HasCount(0, cut.FindComponents<BootstrapConnectionReview>());
+            Assert.DoesNotContain("bootstrap_feature_", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("bootstrap_validation_after_administration", text, StringComparison.Ordinal);
+        });
+        Assert.AreEqual(0, client.Submissions);
+    }
+
+    [TestMethod]
     [DataRow("en-US", "View YAML files", "Profile file")]
     [DataRow("fr-FR", "Voir les fichiers YAML", "Fichier du profil")]
     public void OriginalProfileYamlIsLoadedOnDemandAndRemainsReadOnly(string cultureName, string button, string fileLabel)
@@ -445,6 +476,7 @@ public sealed class BootstrapProgressComponentTests
         };
         public BootstrapContentOptions ContentLimits { get; init; } = new();
         public bool ExposeCatalog { get; init; }
+        public IReadOnlyList<BootstrapResourcePreview>? PreviewResources { get; init; }
         public bool MixedCatalog { get; init; }
         public BootstrapProfileSelection? LastSelection { get; private set; }
         public static Guid TenantId { get; } = Guid.NewGuid();
@@ -511,7 +543,7 @@ public sealed class BootstrapProgressComponentTests
                     applications.Select(item => new BootstrapResourcePreview(item.Profile, item.Profile + ".yaml", "Parameter", item.Profile, BootstrapResourceDisposition.Create)).ToArray())
                 { Applications = applications.Select(item => new BootstrapProfileApplicationPreview(item.Profile, MixedProfiles.Single(profile => profile.Name == item.Profile).Scope, item.PlannedTarget?.TenantName ?? item.Target?.TenantId?.ToString() ?? "/instance", item.PlannedTarget is not null)).ToArray() });
             return Task.FromResult(new BootstrapCompositionPreview([CatalogProfile], BootstrapProfileScope.Instance, null, [], new string('a', 64),
-                [new("base", "one.yaml", "Parameter", "one", BootstrapResourceDisposition.Create)]));
+                PreviewResources ?? [new("base", "one.yaml", "Parameter", "one", BootstrapResourceDisposition.Create)]));
         }
     }
 }

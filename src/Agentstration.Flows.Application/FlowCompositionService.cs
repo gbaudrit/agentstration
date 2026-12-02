@@ -256,7 +256,7 @@ public sealed class FlowCompositionService(FlowService flows, FlowContentOptions
         catch (Exception exception) when (exception is FlowReferenceOutsideScopeException or FlowReferenceAmbiguousException or FlowNotFoundException)
         { throw Error("flow_composition_child_unavailable"); }
         var resource = await flows.GetExactAsync(resolved.ScopeRef, id, ct);
-        if (resource?.Value.Enabled != true) throw Error("flow_composition_child_unavailable");
+        if (resource is null || !await flows.IsEnabledAsync(resource.Value, ct)) throw Error("flow_composition_child_unavailable");
         await flows.ValidateUseAsync(resolved.ScopeRef, id, resolved.Version, consumer, reference.ResourceUid, ct);
         if (reference.DefinitionHash is { } expected && expected != resolved.DefinitionHash) throw Error("flow_composition_child_changed");
         return resolved;

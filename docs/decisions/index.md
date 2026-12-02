@@ -376,6 +376,18 @@ Use **Proposed** when implementation or repository evidence does not establish a
 304. [ADR-0304 — Governed Work planning Tools reuse Work services](0304-governed-work-planning-tools-reuse-work-services.md)
 305. [ADR-0305 — Task providers use Project bindings and durable operation receipts](0305-task-providers-use-project-bindings-and-durable-operation-receipts.md)
 
+308. [ADR-0308 — Resource access composes descendant rules and verified contributions](0308-resource-access-composes-descendant-rules-and-verified-contributions.md)
+
+309. [ADR-0309 — Feature administration previews access independently of activation](0309-feature-administration-previews-operational-access.md)
+
 Integration note: the Work ADRs originally numbered 0265–0272 on `codex/946-durable-task-trees` were renumbered 0298–0305 when merging main to resolve identifier collisions. Their decisions are unchanged; main retains its existing ADR identifiers.
 
 307. [ADR-0307 — AEP ToolSets project governed drafts without enabling their Tools](0307-aep-toolsets-project-governed-drafts.md)
+
+310. [ADR-0310 — Provider and service type activation uses the operational overlay](0310-provider-and-service-type-operational-activation.md)
+
+311. [ADR-0311 — Bootstrap administration initializes verified feature defaults](0311-bootstrap-administration-initializes-verified-feature-defaults.md)
+
+312. [ADR-0312 — Resource access drafts compose parent and feature grants](0312-resource-access-drafts-compose-parent-and-feature-grants.md)
+
+313. [ADR-0313 — Core ToolSets compose exact published Tool members](0313-core-toolsets-compose-exact-published-tool-members.md)

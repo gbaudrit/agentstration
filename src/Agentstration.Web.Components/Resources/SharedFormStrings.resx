@@ -270,4 +270,6 @@
 <data name="Preview" xml:space="preserve"><value>Preview</value></data>
 <data name="ClosePreview" xml:space="preserve"><value>Close preview</value></data>
 <data name="QuickActions" xml:space="preserve"><value>Quick actions</value></data>
+  <data name="ResourceActivationFailed" xml:space="preserve"><value>The activation state could not be updated. Refresh the resource before trying again.</value></data>
+  <data name="ResourceActivationConflict" xml:space="preserve"><value>The activation state changed elsewhere. Refresh the resource and review its current state before trying again.</value></data>
 </root>

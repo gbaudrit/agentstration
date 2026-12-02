@@ -1,0 +1,7 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata: { name: github-administration }
+definition:
+  displayName: GitHub feature administration
+  description: Local administrative access and activation for an independently enrolled GitHub extension.
+  targetScope: instance

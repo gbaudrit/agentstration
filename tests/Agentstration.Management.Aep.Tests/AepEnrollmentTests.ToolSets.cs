@@ -4,6 +4,7 @@ using Agentstration.Extensions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Tools;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Tools;
 using Microsoft.AspNetCore.Hosting;
@@ -54,6 +55,25 @@ public sealed partial class AepEnrollmentTests
         var other = target.Kind == ResourceScopeKind.Instance ? ResourceScopeRef.Workspace(context.WorkspaceId) : ResourceScopeRef.Instance;
         await store.PutExactAsync(other, group.Value with { Uid = Guid.NewGuid(), ScopeRef = other, Governance = ResourceGovernance.User }, null, true, default);
         var registration = (await store.GetExactAsync<ExtensionRegistrationResource>(new(target, default, ExtensionKinds.ExtensionRegistration, name), default))!;
+        Assert.AreEqual(registration.Value.Uid, group.Value.Governance.Origin.ResourceUid);
+        Assert.AreEqual(tool.Value.Uid, member.ToolUid);
+        Assert.AreEqual(tool.Value.Generation, member.ToolGeneration);
+        if (target.Kind != ResourceScopeKind.Workspace)
+        {
+            var policies = factory.Services.GetRequiredService<IResourceAccessPolicyService>();
+            var consumer = ResourceScopeRef.Workspace(context.WorkspaceId);
+            ResourceAccessAction[] actions = [ResourceAccessAction.Discover, ResourceAccessAction.Use];
+            var parentIdentity = new ResourceAccessIdentity(registration.Value.Uid, target, default, ExtensionKinds.ExtensionRegistration);
+            var parentPolicy = await policies.PutAsync(new(parentIdentity, [new(consumer, actions)]), null, default);
+            await policies.PutAsync(new(new(group.Value.Uid, target, default, ToolResourceKinds.ToolSet), [new(consumer, actions)]), null, default);
+            var inherited = await policies.EvaluateAsync(ToolAccessService.Identity(tool.Value), consumer, ResourceAccessAction.Use, default);
+            Assert.IsTrue(inherited.Allowed, inherited.ReasonCode);
+            Assert.AreEqual(ResourceAccessDecisionReasons.ToolSetInherited, inherited.ReasonCode);
+            var revoked = await policies.PutAsync(parentPolicy.Policy with { Grants = [] }, parentPolicy.ETag, default);
+            Assert.AreEqual(ResourceAccessDecisionReasons.ParentAccessDenied,
+                (await policies.EvaluateAsync(ToolAccessService.Identity(tool.Value), consumer, ResourceAccessAction.Use, default)).ReasonCode);
+            await policies.PutAsync(parentPolicy.Policy, revoked.ETag, default);
+        }
         var provisioner = factory.Services.GetServices<IAepEnrollmentResourceProvisioner>().OfType<AepEnrollmentToolProvisioner>().Single();
         await provisioner.ProvisionAsync(registration.Value, handler.Manifest(), default);
         var repeated = (await sets.GetExactAsync(target, default, group.Value.Name, default))!;
@@ -74,13 +94,13 @@ public sealed partial class AepEnrollmentTests
         await Assert.ThrowsExactlyAsync<ToolResourceValidationException>(() => provisioner.ProvisionAsync(registration.Value,
             manifest with { Contributions = manifest.Contributions with { ToolSets = [updatedGroup, conflicting] } }, default));
         Assert.AreEqual(operatorGroup.ETag, (await sets.GetExactAsync(target, default, operatorName, default))!.ETag);
-        using (factory.Services.GetRequiredService<IResourceGovernanceContext>().Push(group.Value.Governance))
-        {
-            var currentTool = (await store.GetExactAsync<ToolResource>(new(target, default, ToolResourceKinds.Tool, tool.Value.Name), default))!;
-            await store.PutExactAsync(target, currentTool.Value with { Generation = checked(currentTool.Value.Generation + 1), Definition = currentTool.Value.Definition with { Enabled = true } }, currentTool.ETag, false, default);
-        }
+        var management = factory.Services.GetRequiredService<ToolManagementService>();
+        await management.SetToolEnabledExactAsync(target, tool.Value.Name, default, true, null, default);
         await provisioner.ProvisionAsync(registration.Value, manifest with { Contributions = manifest.Contributions with { ToolSets = [updatedGroup] } }, default);
-        Assert.IsTrue((await store.GetExactAsync<ToolResource>(new(target, default, ToolResourceKinds.Tool, tool.Value.Name), default))!.Value.Definition.Enabled);
+        var refreshed = (await store.GetExactAsync<ToolResource>(new(target, default, ToolResourceKinds.Tool, tool.Value.Name), default))!;
+        Assert.IsFalse(refreshed.Value.Definition.Enabled);
+        Assert.AreEqual(tool.ETag, refreshed.ETag);
+        Assert.IsTrue(await factory.Services.GetRequiredService<ToolAccessService>().IsEnabledAsync(refreshed.Value, default));
         Assert.IsNull(await sets.GetVersionExactAsync(target, default, group.Value.Name, "1.0.0", default));
 
     }

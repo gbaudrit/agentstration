@@ -15,6 +15,9 @@ public sealed partial class ExtensionsConsoleTests
 {
     private static void ConfigureExtensionNavigation(BunitContext context)
     {
+        // These tests own the Extension shell; the shared feature/access children have their own behavior suite.
+        context.ComponentFactories.AddStub<ResourceRelatedAccessPanel>();
+        context.ComponentFactories.AddStub<ResourceRelatedInventoryPanel>();
         var navigation = context.Services.GetRequiredService<NavigationManager>();
         var module = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
         module.Mode = JSRuntimeMode.Loose;

@@ -646,7 +646,7 @@ public sealed partial class ExtensionsConsoleTests
         rendered.WaitForAssertion(() =>
         {
             Assert.AreEqual(ResourceScopeRef.Instance, client.RequestedProviderScope);
-            Assert.AreEqual(managed, rendered.Find(".resource-header input[role=switch]").HasAttribute("disabled"));
+            Assert.IsFalse(rendered.Find(".resource-header input[role=switch]").HasAttribute("disabled"));
             Assert.IsEmpty(rendered.FindAll(".resource-form"));
             Assert.IsEmpty(rendered.FindAll(".unsaved-changes-bar"));
             Assert.IsNotNull(rendered.Find("a[href='/extensions/crawl4ai?namespace=default&scopeRef=%2Finstance&context=%2Finstance']"));
@@ -693,9 +693,10 @@ public sealed partial class ExtensionsConsoleTests
     }
 
     [TestMethod]
-    [DataRow("en-US", "Published versions")]
-    [DataRow("fr-FR", "Versions publiées")]
-    public async Task BundleInventoryKeepsPublicationsInTechnicalDetailsWithoutLinks(string cultureName, string publicationsLabel)
+    [DataRow("en-US", "Published versions", "inspect their verified groups")]
+    [DataRow("fr-FR", "Versions publiées", "regroupements vérifiés")]
+    public async Task BundleInventoryKeepsPublicationsInTechnicalDetailsWithoutLinks(string cultureName, string publicationsLabel,
+        string inventoryDescription)
     {
         using var culture = new TestCultureScope(cultureName);
         using var context = new BunitContext().WithCollectionPresentation();
@@ -710,6 +711,7 @@ public sealed partial class ExtensionsConsoleTests
             parameters.Add(value => value.RegistrationName, "crawl4ai"));
         await SelectExtensionSectionAsync(rendered, "resources");
 
+        StringAssert.Contains(rendered.Find(".extension-managed-resources .panel-header").TextContent, inventoryDescription);
         var grid = rendered.Find(".extension-bundle-grid");
         Assert.HasCount(3, grid.QuerySelectorAll("tbody tr"));
         Assert.HasCount(3, grid.QuerySelectorAll("a"));
@@ -873,6 +875,7 @@ public sealed partial class ExtensionsConsoleTests
 
         public static ToolResource Tool(string externalId) => new()
         {
+            Uid = Guid.NewGuid(),
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ToolResourceKinds.Tool,
             Metadata = new ResourceMetadata { Name = $"paired-crawl4ai.{externalId}" },

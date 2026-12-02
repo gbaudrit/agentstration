@@ -51,7 +51,7 @@ public sealed partial class BootstrapStartupState(TimeProvider? timeProvider = n
             created = skipped = conflicts = failed = 0; activity = null;
             resourceRows.Clear(); lastGroupByStep.Clear(); activeResourceId = null;
             steps.Clear();
-            foreach (var id in new[] { "topology", "workers", "builtins", "extensions", "resources", "finalization" }) steps.Add(id, "pending");
+            foreach (var id in new[] { "topology", "workers", "builtins", "extensions", "administration", "resources", "finalization" }) steps.Add(id, "pending");
             activeStep = "topology"; steps[activeStep] = "running";
         }
     }
@@ -109,7 +109,7 @@ public sealed partial class BootstrapStartupState(TimeProvider? timeProvider = n
     {
         lock (sync)
         {
-            if (activeStep != "extensions" || failure is not null) return;
+            if (activeStep is not ("extensions" or "administration" or "resources") || failure is not null) return;
             resourceRows.TryGetValue(resourceId ?? string.Empty, out var row);
             if (row is not null && row.WaitReason != reason)
             {
