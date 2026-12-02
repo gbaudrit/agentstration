@@ -24,10 +24,13 @@ public sealed partial class ResourceRelatedAccessService
         var expected = members.Append(parentUid).Distinct().Select(uid =>
             new ResourceAccessPolicyVersion(ResourceAccessGraph.Identity(graph.Documents[uid].Identity),
                 uid == parentUid ? request.ParentPolicyETag : request.PolicyETags[uid])).ToArray();
+        var restored = proposed.Values.Where(policy => policy.Resource.Uid != parentUid
+            && policy.Grants.Count == 0 && policy.AllDescendantActions.Count == 0).Select(policy => policy.Resource).ToArray();
+        var writes = proposed.Values.Where(policy => !restored.Any(identity => identity.Uid == policy.Resource.Uid)).ToArray();
         await operations.WriteAsync(parent.Identity.Kind, parent.Identity.ScopeRef, "resources/write", async ct =>
         {
-            await administration.CommitAsync(new(expected, proposed.Values.ToArray(),
-                ResourceAccessGraph.Identity(parent.Identity), defaults, request.DefaultsETag), ct);
+            await administration.CommitAsync(new(expected, writes,
+                ResourceAccessGraph.Identity(parent.Identity), defaults, request.DefaultsETag) { DeletePolicies = restored }, ct);
             return true;
         }, token);
         if (audit is not null)
@@ -92,10 +95,11 @@ public sealed partial class ResourceRelatedAccessService
             var targets = await ValidateAsync(graph, parent, members, command, token, false);
             foreach (var uid in targets)
             {
-                if (IsInheritedTarget(graph, uid, targets)) continue;
                 var policy = proposed.GetValueOrDefault(uid) ?? graph.Documents[uid].Policy
                     ?? new(ResourceAccessGraph.Identity(graph.Documents[uid].Identity), []);
-                var updated = ChangePolicy(policy, command, parentUid);
+                var memberCommand = MemberCommand(graph, uid, targets, command, policy, parentUid);
+                if (memberCommand is null) continue;
+                var updated = ChangePolicy(policy, memberCommand, parentUid);
                 if (updated is null) results.Add(new(uid, false, "explicit_deny_preserved"));
                 else { proposed[uid] = updated; results.Add(new(uid, true, null)); }
             }

@@ -86,8 +86,6 @@ public sealed partial class ResourceRelatedAccessService(IResourceIdentityCatalo
             foreach (var uid in targets)
             {
                 token.ThrowIfCancellationRequested();
-                // Administer an included ToolSet once; members continue to inherit without copied grants.
-                if (IsInheritedTarget(graph, uid, targets)) continue;
                 var member = graph.Documents[uid];
                 var current = await policies.GetAsync(uid, token);
                 if (!request.PolicyETags.TryGetValue(uid, out var expected) || expected != current?.ETag)
@@ -96,7 +94,9 @@ public sealed partial class ResourceRelatedAccessService(IResourceIdentityCatalo
                     continue;
                 }
                 var policy = current?.Policy ?? new(ResourceAccessGraph.Identity(member.Identity), []);
-                var updated = ChangePolicy(policy, request, parentUid);
+                var command = MemberCommand(graph, uid, targets, request, policy, parentUid);
+                if (command is null) continue;
+                var updated = ChangePolicy(policy, command, parentUid);
                 if (updated is null)
                 {
                     results.Add(new(uid, false, "explicit_deny_preserved"));
@@ -104,7 +104,11 @@ public sealed partial class ResourceRelatedAccessService(IResourceIdentityCatalo
                 }
                 try
                 {
-                    await policies.PutAsync(updated, expected, token);
+                    if (command.Mode == ResourceRelatedAccessMode.Inherit && updated.Grants.Count == 0 && updated.AllDescendantActions.Count == 0)
+                    {
+                        if (current is not null) await policies.DeleteAsync(uid, expected, token);
+                    }
+                    else await policies.PutAsync(updated, expected, token);
                     results.Add(new(uid, true, null));
                 }
                 catch (ResourceConcurrencyException) { results.Add(new(uid, false, "policy_conflict")); }
@@ -137,11 +141,22 @@ public sealed partial class ResourceRelatedAccessService(IResourceIdentityCatalo
         return targets;
     }
 
-    private static bool IsInheritedTarget(ResourceAccessGraph graph, Guid uid, IReadOnlyList<Guid> targets)
+    private static ResourceRelatedAccessRequest? MemberCommand(ResourceAccessGraph graph, Guid uid,
+        IReadOnlyList<Guid> targets, ResourceRelatedAccessRequest request, ResourceAccessPolicy policy, Guid parentUid)
     {
         var relationships = graph.Describe(uid);
-        return relationships.InheritFrom.Any(targets.Contains)
-            || relationships.PolicySourceUid is { } source && targets.Contains(source);
+        if (relationships.PolicySourceUid is { } source && targets.Contains(source)) return null;
+        if (!request.Individual && request.Mode == ResourceRelatedAccessMode.Inherit
+            && !policy.Grants.Any(grant => grant.TargetScopeRef == request.ConsumerScopeRef && grant.SourceResourceUid == parentUid))
+            return null;
+        if (!request.Individual && request.Mode == ResourceRelatedAccessMode.Allow && relationships.InheritFrom.Any(targets.Contains))
+        {
+            // Positive ToolSet grants remain inherited. Clear only a refusal authored by this collection.
+            return policy.Grants.Any(grant => grant.TargetScopeRef == request.ConsumerScopeRef && grant.SourceResourceUid == parentUid)
+                ? request with { Mode = ResourceRelatedAccessMode.Inherit } : null;
+        }
+        // A bulk refusal must also cover members that could use a different collection allowance.
+        return request;
     }
 
     private static ResourceAccessPolicy? ChangePolicy(ResourceAccessPolicy policy,

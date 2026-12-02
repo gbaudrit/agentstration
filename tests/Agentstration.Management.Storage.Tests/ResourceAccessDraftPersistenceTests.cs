@@ -128,4 +128,51 @@ public sealed partial class ContributionAccessAdministrationTests
         finally { SqliteConnection.ClearAllPools(); Directory.Delete(directory, true); }
     }
 
+    [TestMethod]
+    [DataRow(ResourceRelatedAccessMode.Allow)]
+    [DataRow(ResourceRelatedAccessMode.Inherit)]
+    public async Task BulkRefusalCannotBeBypassedByACollectionDefaultAndRestoringKeepsIndependentRefusals(ResourceRelatedAccessMode restore)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "agentstration-access-bulk-refusal", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var host = await OpenAsync(directory);
+            var services = host.Services;
+            using var system = services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+            var consumer = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+            var fixture = await SeedAsync(services);
+            var workspace = ResourceScopeRef.Workspace(consumer.WorkspaceId);
+            var related = services.GetRequiredService<ResourceRelatedAccessService>();
+            var policies = services.GetRequiredService<IResourceAccessPolicyService>();
+            var flow = new ResourceAccessIdentity(fixture.FlowUid, ResourceScopeRef.Instance, ResourceNamespace.Default, "Flow");
+            await policies.PutAsync(new(flow, [new(workspace, []) { DeniedActions = Actions }]), null, default);
+            var snapshot = await related.GetAsync(fixture.Registration.Uid, default);
+            ResourceRelatedAccessPreviewRequest Request(ResourceRelatedAccessSnapshot current, ResourceRelatedAccessMode? mode, string? parentEtag) =>
+                new(current.MembershipToken, current.Resources.ToDictionary(item => item.Resource.Uid, item => item.Policy?.ETag),
+                    mode is { } value ? [new(workspace, value)] : [], [workspace])
+                {
+                    ParentPolicy = mode is null ? new(fixture.Registration, []) { AllDescendantActions = Actions } : null,
+                    GrantParentAccessToMembers = mode is null, ParentPolicyETag = parentEtag, DefaultsETag = current.Defaults?.ETag
+                };
+            snapshot = await related.SaveDraftAsync(fixture.Registration.Uid, Request(snapshot, null, null), default);
+            var parentEtag = (await policies.GetAsync(fixture.Registration.Uid, default))!.ETag;
+            var deny = Request(snapshot, ResourceRelatedAccessMode.Deny, parentEtag);
+            var preview = await related.PreviewAsync(fixture.Registration.Uid, deny, default);
+            Assert.IsFalse(preview.Scopes.Single().Resources.Single(item => item.ResourceUid == fixture.Tool.Uid).Authorized,
+                "ToolSet membership must not escape a refusal through the Extension's default.");
+            snapshot = await related.SaveDraftAsync(fixture.Registration.Uid, deny, default);
+            Assert.AreEqual(0, (await related.EvaluateAsync(fixture.Registration.Uid, workspace, default)).Usable);
+            Assert.AreEqual(fixture.Registration.Uid, (await policies.GetAsync(fixture.Tool.Uid, default))!.Policy.Grants.Single().SourceResourceUid);
+            snapshot = await related.SaveDraftAsync(fixture.Registration.Uid, Request(snapshot, restore, parentEtag), default);
+            var restored = await related.PreviewAsync(fixture.Registration.Uid, Request(snapshot, null, parentEtag) with
+                { ParentPolicy = null, GrantParentAccessToMembers = false }, default);
+            Assert.IsTrue(restored.Scopes.Single().Resources.Single(item => item.ResourceUid == fixture.Tool.Uid).Authorized);
+            Assert.IsFalse(restored.Scopes.Single().Resources.Single(item => item.ResourceUid == fixture.FlowUid).Authorized);
+            Assert.IsNull(await policies.GetAsync(fixture.Tool.Uid, default),
+                "Restoring ToolSet inheritance removes the collection override instead of leaving a synthetic empty policy.");
+        }
+        finally { SqliteConnection.ClearAllPools(); Directory.Delete(directory, true); }
+    }
+
 }

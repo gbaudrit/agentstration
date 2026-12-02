@@ -6,7 +6,10 @@ public sealed record ResourceAccessAdministrationCommit(
     IReadOnlyList<ResourceAccessPolicy> Policies,
     ResourceAccessIdentity Parent,
     ResourceCollectionRule? Defaults,
-    string? DefaultsETag);
+    string? DefaultsETag)
+{
+    public IReadOnlyList<ResourceAccessIdentity> DeletePolicies { get; init; } = [];
+}
 
 /// <summary>Atomically persists a reviewed access draft without changing definitions or activation.</summary>
 public interface IResourceAccessAdministrationStore

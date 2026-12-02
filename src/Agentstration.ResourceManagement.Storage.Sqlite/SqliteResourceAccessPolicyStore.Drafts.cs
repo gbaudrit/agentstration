@@ -18,7 +18,12 @@ public sealed partial class SqliteResourceAccessPolicyStore
     private async Task CommitCoreAsync(ResourceAccessAdministrationCommit commit, CancellationToken token)
     {
         EnsureCanWrite(commit.Parent.OwnerScopeRef);
-        if (commit.ExpectedPolicies.Count > 1001 || commit.Policies.Count > 1001
+        if (commit.ExpectedPolicies.Count > 1001 || commit.Policies.Count > 1001 || commit.DeletePolicies.Count > 1000
+            || commit.DeletePolicies.Select(value => value.Uid).Distinct().Count() != commit.DeletePolicies.Count
+            || commit.DeletePolicies.Any(value => value.Uid == commit.Parent.Uid
+                || commit.Policies.Any(policy => policy.Resource.Uid == value.Uid)
+                || !commit.ExpectedPolicies.Any(expected => expected.Resource.Uid == value.Uid
+                    && expected.Resource.OwnerScopeRef == value.OwnerScopeRef && expected.Resource.Namespace == value.Namespace && expected.Resource.Kind == value.Kind))
             || !commit.ExpectedPolicies.Any(value => value.Resource.Uid == commit.Parent.Uid)
             || commit.Policies.Select(value => value.Resource.Uid).Distinct().Count() != commit.Policies.Count
             || commit.ExpectedPolicies.Select(value => value.Resource.Uid).Distinct().Count() != commit.ExpectedPolicies.Count
@@ -58,6 +63,8 @@ public sealed partial class SqliteResourceAccessPolicyStore
             row.AllDescendantActionsJson = JsonSerializer.Serialize(policy.AllDescendantActions, JsonOptions);
             row.ETag = NewETag(); row.UpdatedAt = timeProvider.GetUtcNow();
         }
+        foreach (var identity in commit.DeletePolicies)
+            if (rows[identity.Uid] is { } obsolete) context.Remove(obsolete);
         if (commit.Defaults is { } rule)
         {
             if (defaultRow is null)
