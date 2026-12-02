@@ -200,7 +200,9 @@ else
             var state = await Client.SetProviderActivationAsync(current, enabled, activation.ETag, cancellation.Token);
             if (version == loadVersion && provider?.Uid == current.Uid) activation = state;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException) { if (version == loadVersion) { failed = true; message = exception.Message; } }
+        catch (Exception exception) when (exception is not OperationCanceledException) { if (version == loadVersion) { failed = true; message = Shared[
+            exception is AgentstrationApiException { StatusCode: System.Net.HttpStatusCode.Conflict } ? "ResourceActivationConflict"
+            : exception is AgentstrationApiException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized } ? "ResourceForbidden" : "ResourceActivationFailed"]; } }
         finally { if (version == loadVersion) busy = false; }
     }
     private void ScopeChanged(ResourceScopeRef? value)

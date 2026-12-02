@@ -327,7 +327,8 @@ public partial class FlowDetails
             if (!Current(revision, key)) return;
             activation = state;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException) { if (Current(revision, key)) error = exception.Message; }
+        catch (Exception exception) when (exception is not OperationCanceledException) { if (Current(revision, key)) error = Shared[exception is AgentstrationApiException { StatusCode: HttpStatusCode.Conflict } ? "ResourceActivationConflict"
+            : exception is AgentstrationApiException { StatusCode: HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized } ? "ResourceForbidden" : "ResourceActivationFailed"]; }
         finally { if (Current(revision, key)) busy = false; }
     }
     private string? CurrentRenderIdentity => flow is null ? null : $"{loadedKey}|{flow.Uid}|{loadVersion}";

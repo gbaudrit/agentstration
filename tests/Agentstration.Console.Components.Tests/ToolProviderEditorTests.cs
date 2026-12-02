@@ -250,6 +250,26 @@ public sealed class ToolProviderEditorTests
         Assert.IsEmpty(cut.FindAll("[data-testid=tool-preview-edit]"));
     }
 
+    [TestMethod]
+    [DataRow("en-US")]
+    [DataRow("fr-FR")]
+    public async Task ActivationConflictIsLocalizedAndRetainsProviderDefinitionEdits(string locale)
+    {
+        using var culture = new TestCultureScope(locale);
+        var client = new ProviderClient { ActivationFailure = new AgentstrationApiException("technical-conflict", "fixture", System.Net.HttpStatusCode.Conflict) };
+        using var context = Context(client, false);
+        var page = context.Render<ToolProviderEditor>(p => p.Add(c => c.Name, "microsoft-learn"));
+        await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/identity"));
+        await page.InvokeAsync(() => page.FindComponent<ResourceIdentityEditor>().Instance.DisplayNameChanged.InvokeAsync("Retained title"));
+        await page.Find(".resource-header input[role=switch]").ChangeAsync(false);
+        var shared = context.Services.GetRequiredService<Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings>>();
+        Assert.Contains(shared["ResourceActivationConflict"].Value, page.Markup);
+        Assert.DoesNotContain("technical-conflict", page.Markup);
+        Assert.IsTrue(page.Find(".resource-header input[role=switch]").HasAttribute("checked"));
+        Assert.AreEqual("Retained title", page.FindComponent<ResourceIdentityEditor>().Instance.DisplayName);
+        Assert.AreEqual(0, client.Writes);
+    }
+
     private static BunitContext Context(ProviderClient client, bool create, bool inspectTools = false)
     {
         var context = new BunitContext().WithCollectionPresentation();
@@ -292,6 +312,7 @@ public sealed class ToolProviderEditorTests
             }
         };
 
+        public Exception? ActivationFailure { get; set; }
         public bool? OperationalEnabled { get; set; }
         public int ActivationWrites { get; private set; }
         public string? ActivationEtag { get; private set; }
@@ -299,6 +320,7 @@ public sealed class ToolProviderEditorTests
             Task.FromResult(new ResourceActivationResponse(new(provider.Uid, provider.ScopeRef!.Value, provider.Namespace, provider.Kind), OperationalEnabled ?? provider.Definition.Enabled, "\"activation-1\""));
         public Task<ResourceActivationResponse> SetProviderActivationAsync(ToolProviderResource provider, bool enabled, string? etag, CancellationToken token)
         {
+            if (ActivationFailure is { } failure) return Task.FromException<ResourceActivationResponse>(failure);
             ActivationWrites++; ActivationEtag = etag; OperationalEnabled = enabled;
             return GetProviderActivationAsync(provider, token);
         }
