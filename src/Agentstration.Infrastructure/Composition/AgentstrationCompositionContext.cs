@@ -16,6 +16,8 @@ internal sealed class AgentstrationCompositionContext
         ArgumentNullException.ThrowIfNull(options.StorageContent);
         ArgumentNullException.ThrowIfNull(options.DataSourceContent);
         options.StorageContent.Validate();
+        ArgumentNullException.ThrowIfNull(options.StructuredIngestion);
+        options.StructuredIngestion.Validate();
         options.DataSourceContent.Validate();
         ArgumentNullException.ThrowIfNull(options.FunctionContent);
         options.FunctionContent.Validate();

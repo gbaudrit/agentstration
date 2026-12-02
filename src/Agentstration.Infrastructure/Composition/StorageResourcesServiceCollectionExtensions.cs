@@ -29,6 +29,7 @@ internal static class StorageResourcesServiceCollectionExtensions
         services.AddSingleton<IDataSpaceModelFormat, CsdlDataSpaceModelFormat>();
         services.AddSingleton<StructuredDataSpaceStorage>();
         services.AddSingleton<IDataSpaceProviderValidation>(provider => provider.GetRequiredService<StructuredDataSpaceStorage>());
+        services.AddSingleton<IStructuredIngestion, StructuredContentIngestion>();
         services.AddSingleton<IStorageDocumentGateway, StorageDocumentGateway>();
         services.AddSingleton<IStorageUsageProvider, DataSpaceStorageUsageProvider>();
         services.AddSingleton<IStorageContentGateway, StorageContentGateway>();

@@ -34,7 +34,7 @@ internal sealed class StructuredDataSpaceStorage(
     }
 
     internal async Task<T> ExecuteAsync<T>(
-        DataSpaceModelTarget target, StorageResolutionContext consumer, AscModelBinding? data,
+        DataSpaceModelTarget target, StorageResolutionContext consumer, StructuredIngestionBinding? data,
         AscDocumentPublication? publication, bool publish, Func<AscDocumentClient, CancellationToken, Task<T>> execute,
         CancellationToken cancellationToken)
     {
@@ -54,7 +54,8 @@ internal sealed class StructuredDataSpaceStorage(
                 target.Revision.Uid.ToString("N"), modelDefinition.Digest);
             var accepted = data is null
                 ? new AscModelBinding(selectionIdentity, target.EntitySet.Name, modelDefinition, null, null, null)
-                : data with { Model = modelDefinition, Target = selectionIdentity, EntitySetName = target.EntitySet.Name };
+                : new AscModelBinding(selectionIdentity, target.EntitySet.Name, modelDefinition,
+                    data.Source, data.Mapping, data.Profile, data.Adaptation);
             var policy = new AscDocumentPolicy(selectionIdentity.EntitySetId, Get: publication is not null,
                 Query: true, Publish: publish, QueryProfiles: matching.Select(c => c.Query.Id).Distinct(StringComparer.Ordinal).ToArray());
             if (storage.Envelope.ValueKind == JsonValueKind.Object
@@ -94,3 +95,6 @@ internal sealed class StructuredDataSpaceStorage(
         }
     }
 }
+
+internal sealed record StructuredIngestionBinding(
+    AscModelDefinition Source, AscModelDefinition Mapping, AscProfileReference Profile, AscModelDefinition? Adaptation);

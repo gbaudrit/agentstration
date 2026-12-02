@@ -19,6 +19,29 @@ has the following consumer inventory.
 | PostgreSQL preview and Nantes fixtures | The Storage definitions contain infrastructure bindings. The Nantes sample Data Sources retain original content until configured with a DataSpace. |
 | Structured Knowledge output and Snapshot queries | Still rely on the previous immutable collection path. Their DataSpace publication and selector cutover belongs to [#1461](https://github.com/gbaudrit/agentstration/issues/1461). Removing the remaining Storage declarations and provider binding follows that cutover. |
 
+## Structured ingestion limits
+
+Set these limits under `Agentstration:StructuredIngestion` in the Web and PostgreSQL extension settings.
+When running through AppHost, set the section in AppHost to forward overrides to both processes.
+For a process environment override, use keys such as `Agentstration__StructuredIngestion__MaximumInputBytes`.
+
+| Setting | Default | Scope |
+|---|---:|---|
+| `MaximumInputBytes` | 10 MiB | Original content before adaptation, including retained objects. |
+| `MaximumLogicalBytes` | 10 MiB | Logical JSON sent to ASC, including properties later excluded by the mapping. |
+| `MaximumJsonDepth` / `MaximumJsonArrayItems` | 16 / 1024 | JSON nesting and array sizes in ingestion and protected binding requests. |
+| `MaximumRecordsPerPublication` | 100 | New structured records per entity set in a publication. |
+| `MaximumDefinitionBytes` | 64 KiB | An effective model, logical source schema, mapping or adaptation definition. |
+| `MaximumRequestBytes` | 100,000 bytes | Protected binding requests and ordinary document operations. |
+| `MaximumIngestionRequestBytes` | 11 MiB | Full MCP request budget for ingestion, including protocol overhead. |
+
+HTTP acquisition and XML adaptation also enforce their own configured
+`DataSourceContent`, `FunctionContent` and `XmlContent` budgets. Retained
+content uses the configured `StorageContent` budgets. The Storage
+envelope declares its limits per materialized record and per ASC result.
+Align the Web and provider settings when increasing the logical payload budget,
+and leave room for JSON encoding and the MCP envelope in the wire budget.
+
 ## Previous collection design
 
 The sections below describe the previous collection contract and the remaining

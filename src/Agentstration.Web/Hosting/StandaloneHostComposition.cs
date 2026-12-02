@@ -135,6 +135,8 @@ internal static class StandaloneHostCompositionExtensions
             Storage = storageOptions,
             StorageContent = builder.Configuration.GetSection(Agentstration.Storage.StorageContentOptions.SectionName)
                 .Get<Agentstration.Storage.StorageContentOptions>() ?? new(),
+            StructuredIngestion = builder.Configuration.GetSection(Agentstration.Asc.Abstractions.AscStructuredIngestionLimits.SectionName)
+                .Get<Agentstration.Asc.Abstractions.AscStructuredIngestionLimits>() ?? new(),
             DataSourceContent = builder.Configuration.GetSection(Agentstration.DataSources.DataSourceContentOptions.SectionName)
                 .Get<Agentstration.DataSources.DataSourceContentOptions>() ?? new(),
             XmlContent = builder.Configuration.GetSection(Agentstration.Schemas.XmlContentOptions.SectionName)

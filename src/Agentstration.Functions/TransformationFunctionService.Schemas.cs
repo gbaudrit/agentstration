@@ -46,6 +46,33 @@ public sealed partial class TransformationFunctionService
         return new(declaration, input, output, engine.Reference, FunctionDigests.Compute(engine));
     }
 
+    public Task<TransformationSchemaSnapshot> ResolveContentAdaptationAsync(SchemaVersionReference reference,
+        ResourceScopeRef owner, ResourceNamespace ns, ResourceScopeRef consumer, CancellationToken ct) =>
+        ResolveTransformationAsync(reference, owner, ns, consumer, ct);
+
+    public async Task<JsonElement> AdaptContentAsync(TransformationSchemaSnapshot accepted, JsonElement content,
+        ResourceScopeRef owner, ResourceNamespace ns, ResourceScopeRef consumer, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(accepted);
+        var reference = accepted.Declaration.Source
+            ?? throw Error("transformation_reference_invalid", "An exact published adaptation is required.");
+        var resolved = await ResolveTransformationAsync(reference, owner, ns, consumer, ct);
+        if (FunctionDigests.Compute(resolved) != FunctionDigests.Compute(accepted))
+            throw Error("transformation_contract_changed", "The accepted adaptation contract is unavailable.");
+        var engine = await ResolveAsync(accepted.Engine, consumer, ct);
+        if (FunctionDigests.Compute(engine) != accepted.EngineContractDigest)
+            throw Error("transformation_contract_changed", "The accepted adaptation implementation has changed.");
+        using var invocation = execution.Enter(Guid.NewGuid().ToString("N"), null);
+        var input = JsonSerializer.SerializeToElement(new { value = content });
+        var result = await ExecuteResolvedAsync(engine with { Transformation = accepted }, input, ct);
+        var validator = await schemaFormats.ResolveAsync(accepted.Output.Format, SchemaFormatCapabilities.ValidateInstance,
+            cancellationToken: ct);
+        var validation = await validator.ValidateInstanceAsync(accepted.Output.Content, result, accepted.Output.Dialect, ct);
+        if (!validation.IsValid)
+            throw Error("transformation_output_invalid", "The adapted value does not match the pinned logical schema.");
+        return result;
+    }
+
     private async Task<SchemaBindingSnapshot> Bind(SchemaVersionReference reference, string format,
         ResourceScopeRef consumer, ResourceNamespace ns, CancellationToken ct, ISchemaBindingResolver? resolver = null)
     {
