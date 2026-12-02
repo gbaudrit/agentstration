@@ -1,4 +1,5 @@
 using Agentstration.Agents;
+using Agentstration.DataSpaces;
 using Agentstration.Extensions.Aep;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
@@ -42,11 +43,11 @@ public sealed class RegistrationContractTests
             [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = (2, ServiceLifetime.Singleton),
             [typeof(IBootstrapContributionResourceResolver)] = (4, ServiceLifetime.Singleton),
-            [typeof(IBootstrapResourceHandler)] = (31, ServiceLifetime.Scoped),
+            [typeof(IBootstrapResourceHandler)] = (33, ServiceLifetime.Scoped),
             [typeof(NativeFunctionCatalogEntry)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (4, ServiceLifetime.Singleton),
-            [typeof(IPackResourceHandler)] = (11, ServiceLifetime.Singleton),
+            [typeof(IPackResourceHandler)] = (12, ServiceLifetime.Singleton),
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(IToolExecutionEventSink)] = (2, ServiceLifetime.Singleton),
@@ -77,6 +78,9 @@ public sealed class RegistrationContractTests
         Assert.HasCount(0, accidentalDuplicates, string.Join(Environment.NewLine, accidentalDuplicates));
         AssertSingleton<IRuntimeRunExecutionScope>(services, typeof(WorkspaceRuntimeRunExecutionScope));
         AssertSingleton<ConnectedServiceAcquisitionExecutor>(services);
+        AssertSingleton<DataMaterializationService>(services);
+        AssertSingleton<DataMaterializationBindingService>(services);
+        AssertSingleton<IDataMaterializationSamples>(services);
         AssertSingleton<ConnectedServiceBoundValues>(services);
         AssertSingleton<ICurrentRequestContext>(services);
         AssertSingleton<IRequestContextScopeFactory>(services);
