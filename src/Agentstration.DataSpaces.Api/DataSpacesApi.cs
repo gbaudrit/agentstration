@@ -39,6 +39,13 @@ public static class DataSpacesApi
                 await spaces.AdoptAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name,
                     body, http.Request.Headers.IfMatch.FirstOrDefault(), ct), http.Response)))
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapPost("/{name}/writes", (string scopeRef, string? resourceNamespace, string name, Guid dataSpaceUid,
+            DataSpaceWriteRequest body, IDataSpaceWriteService writes, CancellationToken ct) => ExecuteAsync(async () =>
+            {
+                var address = new ScopedResourceAddress(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace),
+                    DataSpaceResourceKinds.DataSpace, name);
+                return Results.Ok(await writes.WriteAsync(new(address, dataSpaceUid, body.ModelRevisionUid), body, ct));
+            })).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapDelete("/{name}", (string scopeRef, string? resourceNamespace, string name,
             HttpRequest http, DataSpaceService spaces, CancellationToken ct) => ExecuteAsync(async () =>
             {

@@ -48,6 +48,17 @@ public sealed class AscDocumentClient
             "invalid_result", "The provider changed the structured target or capabilities.");
         return new(transport, prefix, description);
     }
+    public async Task<AscDataSpaceWriteReceipt> WriteAsync(AscDataSpaceWrite request, CancellationToken ct = default)
+    {
+        AscValidation.Require(Description.Structured?.WriteModes?.Contains(request.Mode, StringComparer.Ordinal) == true,
+            "unsupported_capability", "The selected target does not offer this write operation.");
+        var receipt = await CallAsync<AscDataSpaceWriteReceipt>("write", request, ct);
+        AscValidation.Require(receipt.Target == Description.Selection.Target && receipt.Mode == request.Mode
+            && receipt.Publication.SchemaDigest == Description.SchemaDigest && AscStructuredEvidence.IsDigest(receipt.Publication.Digest)
+            && receipt.AffectedRecords is { Count: <= 100 }, "invalid_result", "The provider changed write evidence.");
+        return receipt;
+    }
+
     public Task<AscDocument> GetAsync(AscDocumentGet request, CancellationToken ct = default) => CallAsync<AscDocument>("get", request, ct);
     public Task<AscDocument> PutAsync(AscDocumentPut request, CancellationToken ct = default) => CallAsync<AscDocument>("put", request, ct);
     public Task<AscDocumentDeleted> DeleteAsync(AscDocumentDelete request, CancellationToken ct = default) => CallAsync<AscDocumentDeleted>("delete", request, ct);

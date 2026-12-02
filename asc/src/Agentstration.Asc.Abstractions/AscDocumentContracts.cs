@@ -45,6 +45,9 @@ public sealed record AscDocumentPolicy(string Collection, bool Get = true, bool 
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? DocumentIds { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? WriteModes { get; init; }
 }
 public sealed record AscDocumentContext(AscStoreRef Store, AscDocumentSelection Selection,
     string Subject, string AuthorizationRevision, AscDocumentPolicy Policy)

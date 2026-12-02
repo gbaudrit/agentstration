@@ -19,7 +19,11 @@ public sealed record StorageDocumentCapabilities(bool Get, bool Put, bool Delete
 }
 public sealed record StorageDocumentPolicy(bool Get = true, bool Put = false, bool Delete = false,
     bool Query = true, bool Publish = false, int MaximumPageSize = 50, int MaximumDocumentBytes = 65536,
-    int MaximumResultBytes = 196608, IReadOnlyList<string>? QueryProfiles = null);
+    int MaximumResultBytes = 196608, IReadOnlyList<string>? QueryProfiles = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? WriteModes { get; init; }
+}
 public sealed record StorageDocumentCollection
 {
     public Guid Uid { get; init; }

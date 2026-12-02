@@ -24,7 +24,11 @@ public sealed record AscStructuredCapability(
     string ModelFormat, string ModelDialect, AscProfileReference Ingestion, AscProfileReference Query,
     IReadOnlyList<string> SupportedConstructs);
 
-public sealed record AscStructuredDescription(AscDataSpaceTarget Target, IReadOnlyList<AscStructuredCapability> Capabilities);
+public sealed record AscStructuredDescription(AscDataSpaceTarget Target, IReadOnlyList<AscStructuredCapability> Capabilities)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? WriteModes { get; init; }
+}
 
 public sealed record AscStructuredCheck(string ModelDigest, bool Accepted, IReadOnlyList<string> Diagnostics);
 

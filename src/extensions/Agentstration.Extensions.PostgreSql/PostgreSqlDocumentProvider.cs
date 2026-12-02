@@ -14,7 +14,7 @@ using NpgsqlTypes;
 namespace Agentstration.Extensions.PostgreSql;
 
 /// <summary>Fixed extension-owned layout; every statement is partitioned independently of the query.</summary>
-public sealed class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider, IAscStructuredMaterializer
+public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider, IAscStructuredMaterializer, IAscDataSpaceWriter
 {
     private readonly string connectionString;
     private readonly JsonElement schema;
@@ -97,6 +97,10 @@ public sealed class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocum
               store_id text NOT NULL, binding_id text NOT NULL, space_id text NOT NULL, collection_id text NOT NULL, publication_id text NOT NULL,
               digest text NOT NULL, count integer NOT NULL, model_digest text NOT NULL, sealed boolean NOT NULL DEFAULT false,
               PRIMARY KEY(store_id,binding_id,space_id,collection_id,publication_id));
+            CREATE TABLE IF NOT EXISTS asc_jsonb.heads (
+              store_id text NOT NULL, binding_id text NOT NULL, space_id text NOT NULL, collection_id text NOT NULL,
+              publication_id text NOT NULL, digest text NOT NULL, model_digest text NOT NULL,
+              PRIMARY KEY(store_id,binding_id,space_id,collection_id));
             CREATE TABLE IF NOT EXISTS asc_jsonb.receipts (
               authority text NOT NULL, request_id text NOT NULL, request_digest text NOT NULL, result jsonb NOT NULL,
               expires_at timestamptz NOT NULL, PRIMARY KEY(authority,request_id));
@@ -339,6 +343,9 @@ public sealed class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocum
         var target = context with { Selection = context.Selection with { Publication = request.PublicationId } };
         await using var connection = await OpenAsync(ct); await using var transaction = await connection.BeginTransactionAsync(ct);
         await LockAsync(connection, transaction, context, ct);
+        await using (var mutable = Command(connection, transaction, target,
+            "SELECT publication_id FROM asc_jsonb.heads d WHERE " + Partition))
+            AscValidation.Require(await mutable.ExecuteScalarAsync(ct) is null, "conflict", "A current mutable head cannot be retired.");
         await using var existing = Command(connection, transaction, target, "SELECT digest FROM asc_jsonb.publications d WHERE " + PublicationPartition);
         var retained = await existing.ExecuteScalarAsync(ct);
         AscValidation.Require(retained is null || retained is string digest && digest == request.Digest, "conflict", "The exact publication digest differs.");

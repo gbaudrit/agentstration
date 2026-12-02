@@ -151,7 +151,7 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
         return (context, collection, policy);
     }
     internal static AscDocumentPolicy Map(StorageDocumentPolicy p, string id) => new(id, p.Get, p.Put, p.Delete, p.Query, p.Publish,
-        p.MaximumPageSize, p.MaximumDocumentBytes, p.MaximumResultBytes, p.QueryProfiles ?? []);
+        p.MaximumPageSize, p.MaximumDocumentBytes, p.MaximumResultBytes, p.QueryProfiles ?? []) { WriteModes = p.WriteModes };
     internal static StorageDocumentPolicy From(AscDocumentPolicy p) => new(p.Get, p.Put, p.Delete, p.Query, p.Publish,
         p.MaximumPageSize, p.MaximumDocumentBytes, p.MaximumResultBytes, p.QueryProfiles);
     private static StorageDocumentValue Value(AscDocument d) => new(d.Id, d.Revision, d.Value);

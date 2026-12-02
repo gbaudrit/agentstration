@@ -61,7 +61,7 @@ internal sealed class StructuredDataSpaceStorage(
     internal async Task<T> ExecuteAsync<T>(
         DataSpaceModelTarget target, StorageResolutionContext consumer, StructuredIngestionBinding? data,
         AscDocumentPublication? publication, bool publish, Func<AscDocumentClient, CancellationToken, Task<T>> execute,
-        CancellationToken cancellationToken, DataSpaceModelRevision? publishedModel = null)
+        CancellationToken cancellationToken, DataSpaceModelRevision? publishedModel = null, string? writeMode = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
@@ -84,8 +84,12 @@ internal sealed class StructuredDataSpaceStorage(
             if (publishedModel is not null)
                 accepted = accepted with { PublishedModel = new(publishedModel.Model.Format, publishedModel.Model.Dialect!, publishedModel.Version,
                     AscStructuredEvidence.Digest(publishedModel.Model.Content), publishedModel.Model.Content) };
+            if (writeMode is not null && !matching.Any(capability =>
+                    capability.SupportedConstructs.Contains("write-" + writeMode, StringComparer.Ordinal)))
+                throw new DataSpaceException("data_space_write_unsupported", "The provider does not declare the requested write operation.");
             var policy = new AscDocumentPolicy(selectionIdentity.EntitySetId, Get: publication is not null,
-                Query: true, Publish: publish, QueryProfiles: matching.Select(c => c.Query.Id).Distinct(StringComparer.Ordinal).ToArray());
+                Query: true, Publish: publish, QueryProfiles: matching.Select(c => c.Query.Id).Distinct(StringComparer.Ordinal).ToArray())
+            { WriteModes = writeMode is null ? null : [writeMode] };
             if (storage.Envelope.ValueKind == JsonValueKind.Object
                 && storage.Envelope.TryGetProperty("documents", out var envelope) && envelope.ValueKind == JsonValueKind.Object)
             {

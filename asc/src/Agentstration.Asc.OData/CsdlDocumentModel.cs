@@ -175,6 +175,34 @@ public sealed class CsdlDocumentModel
         return result;
     }
 
+    public AscDocumentInput ValidateTargetRecord(JsonElement input)
+    {
+        var value = JsonSerializer.SerializeToElement(Project(input, EntitySet.EntityType, WritableFields(input, EntitySet.EntityType), null, 0));
+        var key = EntitySet.EntityType.Key().Single();
+        AscValidation.Require(value.TryGetProperty(key.Name, out var identity) && identity.ValueKind != JsonValueKind.Null,
+            "invalid_input", "A mutable record requires an explicit adopted key.");
+        return new(AscStructuredEvidence.Digest(identity), value);
+    }
+
+    private static IReadOnlyList<Field> WritableFields(JsonElement input, IEdmStructuredType type)
+    {
+        AscValidation.Require(input.ValueKind == JsonValueKind.Object, "invalid_input", "A record object is required.");
+        var fields = new List<Field>();
+        foreach (var member in input.EnumerateObject())
+        {
+            var property = type.FindProperty(member.Name) as IEdmStructuralProperty
+                ?? throw new AscException("invalid_input", "A supplied property does not belong to the adopted model.");
+            var target = property.Type.IsCollection() ? property.Type.AsCollection().ElementType() : property.Type;
+            IReadOnlyList<Field> children = [];
+            if (target.IsComplex() && member.Value.ValueKind == JsonValueKind.Object)
+                children = WritableFields(member.Value, target.AsComplex().ComplexDefinition());
+            else if (target.IsComplex() && member.Value.ValueKind == JsonValueKind.Array)
+                throw new AscException("unsupported_value", "Mutable writes do not accept arrays of complex values.");
+            fields.Add(new(member.Name, member.Name, children));
+        }
+        return fields;
+    }
+
     private static JsonElement Select(JsonElement data, string path)
     {
         if (path == "") return data;

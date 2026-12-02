@@ -23,8 +23,11 @@ public static class AscDocumentValidation
             AscValidation.Require(ids.Count <= 100 && ids.Distinct(StringComparer.Ordinal).Count() == ids.Count,
                 "invalid_policy", "Document selection exceeds its bound or contains duplicates.");
             foreach (var id in ids) Identity(id);
-            AscValidation.Require(!policy.Put && !policy.Delete && !policy.Publish, "invalid_policy", "A document subset is read-only.");
+            AscValidation.Require(!policy.Put && !policy.Delete && !policy.Publish && policy.WriteModes is not { Count: > 0 }, "invalid_policy", "A document subset is read-only.");
         }
+        AscValidation.Require(policy.WriteModes is null || policy.WriteModes.Count <= AscDataSpaceWriteModes.All.Count
+            && policy.WriteModes.Distinct(StringComparer.Ordinal).Count() == policy.WriteModes.Count
+            && policy.WriteModes.All(AscDataSpaceWriteModes.All.Contains), "invalid_policy", "Invalid DataSpace write restrictions.");
         AscValidation.Require(policy.MaximumPageSize is > 0 and <= 100
             && policy.MaximumDocumentBytes is > 0 and <= AscDocuments.MaximumDocumentBytes
             && policy.MaximumResultBytes is >= AscDocuments.MaximumDocumentBytes and <= AscDocuments.MaximumResultBytes
@@ -51,15 +54,18 @@ public static class AscDocumentValidation
             MaximumResultBytes = Math.Min(maximum.MaximumResultBytes, grant.MaximumResultBytes),
             DocumentIds = maximum.DocumentIds is null ? grant.DocumentIds : grant.DocumentIds is null ? maximum.DocumentIds
                 : maximum.DocumentIds.Intersect(grant.DocumentIds, StringComparer.Ordinal).ToArray(),
-            QueryProfiles = profiles
+            QueryProfiles = profiles,
+            WriteModes = maximum.WriteModes is null || grant.WriteModes is null ? null
+                : maximum.WriteModes.Intersect(grant.WriteModes, StringComparer.Ordinal).ToArray()
         };
     }
 
     public static bool IsNarrower(AscDocumentPolicy candidate, AscDocumentPolicy maximum)
     {
         var effective = Intersect(maximum, candidate);
-        return effective with { QueryProfiles = candidate.QueryProfiles, DocumentIds = candidate.DocumentIds } == candidate
+        return effective with { QueryProfiles = candidate.QueryProfiles, DocumentIds = candidate.DocumentIds, WriteModes = candidate.WriteModes } == candidate
             && (effective.DocumentIds is null ? candidate.DocumentIds is null : candidate.DocumentIds is not null && effective.DocumentIds.SequenceEqual(candidate.DocumentIds, StringComparer.Ordinal))
+            && (effective.WriteModes ?? []).SequenceEqual(candidate.WriteModes ?? [], StringComparer.Ordinal)
             && effective.QueryProfiles!.SequenceEqual(candidate.QueryProfiles!, StringComparer.Ordinal);
     }
 
@@ -78,6 +84,8 @@ public static class AscDocumentValidation
             "delete" => context.Policy.Delete && context.Selection.Publication is null,
             "query" => context.Policy.Query,
             "prepare" => context.Policy.Publish && context.Selection.Publication is null,
+            "write" => context.Selection.Target is not null && context.Selection.Publication is null
+                && context.Policy.WriteModes is { Count: > 0 },
             "ingest" => context.Policy.Publish && context.Selection.Publication is null && context.Selection.Target is not null,
             "check_model" => context.Selection.Target is not null && (context.Policy.Publish || context.Policy.Query),
             "seal" or "retire" => context.Policy.Publish,

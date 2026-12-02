@@ -111,6 +111,49 @@ public sealed class StructuredPostgreSqlTests
         Assert.IsFalse(originalRow.Value.TryGetProperty("rank", out _));
     }
 
+    [TestMethod]
+    public async Task MutableWritesUseExactHeadsAndRetainSealedHistory()
+    {
+        var connection = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
+        if (string.IsNullOrEmpty(connection))
+            Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the local PostgreSQL lane.");
+        var binding = Binding();
+        var provider = new PostgreSqlDocumentProvider(connection, binding);
+        await provider.InitializeAsync(default);
+        var context = Context(binding);
+        context = context with { Policy = context.Policy with { WriteModes = AscDataSpaceWriteModes.All } };
+        var key = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var deadline = DateTimeOffset.UtcNow.AddMinutes(2);
+        JsonElement Record(Guid id, string title) => JsonSerializer.SerializeToElement(new { Id = id, title });
+        var append = new AscDataSpaceWrite("append", deadline, "append", null, [Record(key, "first")]);
+        var first = await provider.WriteAsync(context, append, default);
+        var replay = await provider.WriteAsync(context, append with { NotAfter = deadline.AddSeconds(5) }, default);
+        Assert.AreEqual(first.Publication, replay.Publication);
+        var denied = await Assert.ThrowsAsync<AscException>(async () =>
+            await provider.WriteAsync(context with { Policy = context.Policy with { WriteModes = ["append"] } },
+                new("denied", deadline, "create", first.Publication.Digest, [Record(other, "second")]), default));
+        Assert.AreEqual("forbidden", denied.Code);
+        var created = await provider.WriteAsync(context, new("create", deadline, "create", first.Publication.Digest,
+            [Record(other, "second")]), default);
+        var record = await provider.GetAsync(Retained(context, created.Publication), new("get", first.AffectedRecords.Single()), default);
+        var updated = await provider.WriteAsync(context, new("update", deadline, "update", created.Publication.Digest,
+            [Record(key, "updated")], record.Id, record.Revision), default);
+        var stale = await Assert.ThrowsAsync<AscException>(async () =>
+            await provider.WriteAsync(context, new("stale", deadline, "replace", created.Publication.Digest, []), default));
+        Assert.AreEqual("conflict", stale.Code);
+        var upsert = await provider.WriteAsync(context, new("upsert", deadline, "upsert", updated.Publication.Digest,
+            [Record(key, "merged")]), default);
+        var current = await provider.GetAsync(Retained(context, upsert.Publication), new("get", record.Id), default);
+        var deleted = await provider.WriteAsync(context, new("delete", deadline, "delete", upsert.Publication.Digest, [],
+            current.Id, current.Revision), default);
+        Assert.AreEqual(1, deleted.Publication.Count);
+        var empty = await provider.WriteAsync(context, new("replace", deadline, "replace", deleted.Publication.Digest, []), default);
+        Assert.AreEqual(0, empty.Publication.Count);
+        var historical = await provider.GetAsync(Retained(context, first.Publication), new("get", record.Id), default);
+        Assert.AreEqual("first", historical.Value.GetProperty("title").GetString());
+    }
+
     private static async Task<AscDocumentPrepare> PrepareAsync(PostgreSqlDocumentProvider provider, AscDocumentContext context, AscStructuredIngest request) =>
         new(request.RequestId, request.NotAfter, request.PublicationId, await provider.MaterializeAsync(context, request, default))
         { IngestionDigest = AscStructuredEvidence.Digest(request.LogicalData) };
