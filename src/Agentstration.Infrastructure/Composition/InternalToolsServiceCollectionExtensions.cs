@@ -84,6 +84,9 @@ internal static class InternalToolsServiceCollectionExtensions
         services.AddSingleton<IInternalMcpToolHandler, DataSourceDocumentQueryMcpTool>();
         services.AddSingleton<IInternalMcpToolDefinitionProvider, DataSourceQueryToolDefinitionProvider>();
         services.AddSingleton<IInternalMcpToolHandler, DataSourceQueryMcpTool>();
+        services.AddSingleton<Agentstration.DataSpaces.IDataSpaceIngestionToolPublisher, DataSpaceIngestionToolPublisher>();
+        services.AddSingleton<IInternalMcpToolDefinitionProvider, DataSpaceIngestionToolDefinition>();
+        services.AddSingleton<IInternalMcpToolHandler, DataSpaceIngestionTool>();
         AddInternalTool<KnowledgeDocumentQueryMcpTool>(services);
         AddInternalTool<KnowledgeContentReadMcpTool>(services);
         AddInternalTool<KnowledgeContentRegexMcpTool>(services);

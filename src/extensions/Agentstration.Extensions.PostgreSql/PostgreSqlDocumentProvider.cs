@@ -274,7 +274,7 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
     }
 
     public ValueTask<AscDocumentPublication> PrepareAsync(AscDocumentContext context, AscDocumentPrepare request, CancellationToken ct) =>
-        MutateAsync(context, "prepare", request.RequestId, request.NotAfter, request, async (connection, transaction) =>
+        MutateAsync(context, "prepare", request.RequestId, request.NotAfter, request with { NotAfter = default }, async (connection, transaction) =>
         {
             AscDocumentValidation.Identity(request.PublicationId);
             var maximumRecords = request.IngestionDigest is null ? 100 : (limits ?? new()).MaximumRecordsPerPublication;

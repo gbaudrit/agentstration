@@ -309,6 +309,7 @@ public sealed record InternalMcpToolInvocation(
     string? FlowStepId = null)
 {
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }
+    public bool Simulation { get; init; }
 }
 
 public interface IInternalMcpToolDefinitionProvider

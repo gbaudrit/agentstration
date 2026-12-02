@@ -39,6 +39,16 @@ public static class DataSpacesApi
                 await spaces.AdoptAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name,
                     body, http.Request.Headers.IfMatch.FirstOrDefault(), ct), http.Response)))
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapPost("/{name}/ingestion-tools", (string scopeRef, string? resourceNamespace, string name,
+            PublishDataSpaceIngestionToolRequest body, IDataSpaceIngestionToolPublisher publisher, CancellationToken ct) =>
+            ExecuteAsync(async () =>
+            {
+                var target = body.Design?.Destination;
+                if (target is null || target.Address != new ScopedResourceAddress(ResourceScopeRef.Parse(scopeRef),
+                    ResourceNamespace.Parse(resourceNamespace), DataSpaceResourceKinds.DataSpace, name))
+                    throw new DataSpaceException("data_space_tool_destination_mismatch", "The Tool must use the route's exact DataSpace.");
+                return Results.Ok(await publisher.PublishAsync(target, body, ct));
+            })).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapPost("/{name}/writes", (string scopeRef, string? resourceNamespace, string name, Guid dataSpaceUid,
             DataSpaceWriteRequest body, IDataSpaceWriteService writes, CancellationToken ct) => ExecuteAsync(async () =>
             {
