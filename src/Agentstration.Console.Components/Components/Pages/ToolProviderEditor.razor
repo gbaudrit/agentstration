@@ -35,12 +35,12 @@ else
 {
     <ConsoleResourceDetailsTemplate Resource="provider" Name="@(provider?.Definition.DisplayName ?? Name!)" ResourceType="@T("ToolProvider")" Domain="tool" IconName="server" CollectionHref="@BackUrl" CollectionLabel="@ProviderLabels["Title"]"
         StatusText="@(provider is null ? null : StatusLabel(provider.Definition.Discovery.Status))" Status="@ProviderStatus(provider?.Definition.Discovery.Status)"
-        Enabled="model.Enabled" EnabledChanged="EnabledChanged" EnabledDisabled="@(!CanMutate || busy || refreshing)"
+        Enabled="@(activation?.Enabled ?? model.Enabled)" EnabledChanged="ToggleActivationAsync" EnabledDisabled="@(!CanActivate || busy || refreshing || activation is null)" OperationalActivation="true"
         LoadState="loadState" OnRetry="RetryAsync" OnRefresh="ReloadAsync" ResourceIdentity="@(loadedKey ?? Name!)" SectionState="sectionState" SectionPresentations="presentations"
         AdditionalSections="AdditionalSections" Feedback="feedback" HasDraft="IsDirty" DefinitionReadOnlyReason="@(CanMutate ? null : ResourceReadOnlyReason.InsufficientPermissions)"
         Yaml="@SavedYaml" Busy="busy" TestId="resource-tool-provider-editor" SectionTestIdPrefix="provider">
         <OverviewMetrics>@if (provider is not null) { <MetricCard Label="@T("Tools")" Value="@ToolCount(tools.Count)" /><MetricCard Label="@T("LastDiscovery")" Value="@(provider.Definition.Discovery.LastDiscoveryAt?.ToString("g") ?? T("Never"))" /> }</OverviewMetrics>
-        <OverviewSummary Context="identity">@if (provider is not null) { <ToolProviderResourceSummary Resource="provider" Identity="identity" AdditionalContent="Ownership" /> }</OverviewSummary>
+        <OverviewSummary Context="identity">@if (provider is not null) { <ToolProviderResourceSummary Resource="provider" OperationalEnabled="activation?.Enabled" Identity="identity" AdditionalContent="Ownership" /> }</OverviewSummary>
         <DefinitionContent Context="path"><ResourceDefinitionForm @key="model" @ref="definitionForm" EditContext="FormContext" FieldLabels="FieldLabels" Id="tool-provider-resource-form" FormName="tool-provider-editor" data-resource-etag="@etag"
             Sections="presentations" SectionState="sectionState" SectionContent="DefinitionSection" SectionRequested="ShowSection" OnValidSubmit="SaveAsync"
             InvalidInputChanged="value => invalidInput = value" Busy="busy" ReadOnly="@(!CanMutate)" /></DefinitionContent>
@@ -122,6 +122,9 @@ else
     private readonly ResourceSectionState sectionState = new();
     private ToolProviderEditorModel model = new();
     private ToolProviderResource? provider, newerProvider;
+    private Agentstration.ResourceManagement.Contracts.ResourceActivationResponse? activation;
+    private bool CanActivate => provider is not null && ResourceOwnershipContext.CanManage(provider.ScopeRef, Services)
+        && (Services.GetService<ConsoleContextState>()?.HasPermission("resources/write") ?? true);
     private IReadOnlyList<ToolResource> tools = [];
     private ToolProviderAdministration administration = new([], []);
     private readonly HashSet<Guid> selectedTools = [];
@@ -188,7 +191,18 @@ else
         foreach (var result in model.Validate()) foreach (var field in result.MemberNames) messages.Add(context.Field(field), T(result.ErrorMessage!));
         context.NotifyValidationStateChanged(); return !context.GetValidationMessages().Any();
     }
-    private void EnabledChanged(bool value) { if (!CanMutate || busy || refreshing) return; model.Enabled = value; sectionState.Visit("definition/identity"); }
+    private async Task ToggleActivationAsync(bool enabled)
+    {
+        if (!CanActivate || busy || refreshing || provider is null || activation is null) return;
+        var current = provider; var version = loadVersion; busy = true; failed = false; message = null;
+        try
+        {
+            var state = await Client.SetProviderActivationAsync(current, enabled, activation.ETag, cancellation.Token);
+            if (version == loadVersion && provider?.Uid == current.Uid) activation = state;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException) { if (version == loadVersion) { failed = true; message = exception.Message; } }
+        finally { if (version == loadVersion) busy = false; }
+    }
     private void ScopeChanged(ResourceScopeRef? value)
     {
         if (!IsNew) return;
@@ -215,7 +229,7 @@ else
         if (loadedKey == key) return Task.CompletedTask;
         loadedKey = key; return LoadAsync();
     }
-    private void Clear() { toolPreview?.Close(); provider = newerProvider = null; etag = newerEtag = null; model = new(); tools = []; invalidInput = baselinePending = false; baseline = string.Empty; }
+    private void Clear() { toolPreview?.Close(); activation = null; provider = newerProvider = null; etag = newerEtag = null; model = new(); tools = []; invalidInput = baselinePending = false; baseline = string.Empty; }
     private async Task LoadAsync()
     {
         var version = ++loadVersion; loading = true; busy = refreshing = false; failed = false; message = null; Clear(); loadState = new(ResourceLoadStatus.Loading);
@@ -233,7 +247,8 @@ else
             var snapshot = await Client.GetProviderAsync(owner, ns, Name!, cancellation.Token); if (version != loadVersion) return;
             if (snapshot.Value.Name != Name || snapshot.Value.Namespace != ns || snapshot.Value.ScopeRef != owner) throw new InvalidOperationException(T("ResourceIdentityMismatch"));
             var rows = await LoadToolsAsync(snapshot.Value); if (version != loadVersion) return;
-            Apply(snapshot.Value, snapshot.ETag); tools = rows; loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
+            var state = await Client.GetProviderActivationAsync(snapshot.Value, cancellation.Token); if (version != loadVersion) return;
+            Apply(snapshot.Value, snapshot.ETag); activation = state; tools = rows; loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) { if (version == loadVersion) { Clear(); if (IsNew) { failed = true; message = exception.Message; } loadState = Failure(exception); } }
@@ -250,6 +265,8 @@ else
             var value = snapshot.Value;
             if (value.Uid != current.Uid || value.ScopeRef != owner || value.Address != current.Address) { Clear(); loadState = new(ResourceLoadStatus.NotFound); return; }
             var rows = await LoadToolsAsync(value); if (version != loadVersion) return;
+            var state = await Client.GetProviderActivationAsync(value, cancellation.Token); if (version != loadVersion) return;
+            activation = state;
             if (IsDirty) { if (etag != snapshot.ETag) { newerProvider = value; newerEtag = snapshot.ETag; } else provider = value; }
             else Apply(value, snapshot.ETag);
             tools = rows; loadState = new(ResourceLoadStatus.Ready) { HasContent = true };

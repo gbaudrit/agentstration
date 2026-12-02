@@ -350,6 +350,26 @@ public sealed partial class ResourceRelatedAccessPanelTests
         Assert.AreEqual(string.Empty, page.Find("input[type=search]").GetAttribute("value"), "A refresh after activation must not reset a filter the user cleared.");
     }
 
+    [TestMethod]
+    [DataRow("en-US", "Configuration retained")]
+    [DataRow("fr-FR", "Configuration conservée")]
+    public async Task RevokedParentKeepsDefaultOnlyConfigurationVisibleAndInspectable(string locale, string retained)
+    {
+        using var culture = new TestCultureScope(locale);
+        var fixture = new Fixture { SavedDefault = true, ParentAllowed = false };
+        using var context = Context(fixture);
+        var page = Render(context, fixture);
+        Assert.Contains(retained, Row(page, fixture.Workspace).TextContent);
+        Assert.IsTrue(Switch(page, fixture.Workspace).HasAttribute("disabled"));
+        Assert.IsFalse(Switch(page, fixture.Workspace).HasAttribute("checked"));
+        await Row(page, fixture.Workspace).QuerySelector("button")!.ClickAsync(new());
+        Assert.IsNotNull(page.Find("[data-testid=resource-related-scope-details]"));
+        Assert.IsEmpty(fixture.Writes);
+        fixture.ParentAllowed = true;
+        await page.Find(".panel-header button").ClickAsync(new());
+        Assert.IsFalse(Switch(page, fixture.Workspace).HasAttribute("disabled"));
+    }
+
     private static AngleSharp.Dom.IElement Row(IRenderedComponent<ResourceRelatedAccessPanel> page, ResourceScopeRef scope) => page.Find($".related-access-row[data-scope-ref='{scope.Value}']");
     private static AngleSharp.Dom.IElement Switch(IRenderedComponent<ResourceRelatedAccessPanel> page, ResourceScopeRef scope) => Row(page, scope).QuerySelector("input[role=switch]")!;
     private static IRenderedComponent<ResourceRelatedAccessPanel> Render(BunitContext context, Fixture fixture)
@@ -450,7 +470,7 @@ public sealed partial class ResourceRelatedAccessPanelTests
                     return new ResourceRelatedAccessResourceEvaluation(resource, allow, allow, allow ? "propagated_grant" : "explicit_deny", direct?.Mode,
                         resource == ToolUid && !ToolEnabled, false) { HasExplicitRule = direct is not null || HasWorkspaceException && scope == Workspace };
                 }).ToArray();
-                return new ResourceRelatedAccessScopePreview(scope, new(eligible, items.Count(item => item.Authorized), items.Count(item => item.Authorized), 3, 0, []), items);
+                return new ResourceRelatedAccessScopePreview(scope, new(eligible, items.Count(item => item.Authorized), items.Count(item => item.Authorized), 3, 0, []), items) { HasConfiguredAccess = SavedDefault && scope != OtherTenant };
             }).ToArray();
             var result = new ResourceRelatedAccessPreview(scopes, []);
             if (HoldFirstPreview && Previews.Count == 1) { FirstPreviewResult = result; return FirstPreview.Task; }

@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Api.Contracts;
 using Agentstration.Resources;
 using Agentstration.Tools;
@@ -9,6 +10,9 @@ namespace Agentstration.Web.Console;
 
 public interface IToolsClient
 {
+    Task<ResourceActivationResponse> GetProviderActivationAsync(ToolProviderResource provider, CancellationToken token) =>
+        Task.FromResult(new ResourceActivationResponse(new(provider.Uid, provider.ScopeRef!.Value, provider.Namespace, provider.Kind), provider.Definition.Enabled, null));
+    Task<ResourceActivationResponse> SetProviderActivationAsync(ToolProviderResource provider, bool enabled, string? etag, CancellationToken token) => throw new NotSupportedException();
     Task<ToolOperationalStatus> GetOperationalStateAsync(ToolResource tool, CancellationToken token) => Task.FromResult(new ToolOperationalStatus(tool.Uid, tool.Definition.Enabled, null));
     Task<ToolProviderAdministration> GetProviderAdministrationAsync(ToolProviderResource provider, CancellationToken token) => Task.FromResult(new ToolProviderAdministration([], []));
     Task<IReadOnlyList<Agentstration.ResourceManagement.Contracts.ResourceRelatedAccessResult>> SetCollectionEnabledAsync(Guid parentUid, SetToolCollectionEnabledRequest request, CancellationToken token) => throw new NotSupportedException();
@@ -46,6 +50,10 @@ public interface IToolsClient
 
 public sealed class ToolsApiClient(HttpClient httpClient) : IToolsClient
 {
+    public Task<ResourceActivationResponse> GetProviderActivationAsync(ToolProviderResource provider, CancellationToken token) =>
+        ResourceActivationApi.GetAsync(httpClient, new(provider.Uid, provider.ScopeRef!.Value, provider.Namespace, provider.Kind), token);
+    public Task<ResourceActivationResponse> SetProviderActivationAsync(ToolProviderResource provider, bool enabled, string? etag, CancellationToken token) =>
+        ResourceActivationApi.PutAsync(httpClient, new(provider.Uid, provider.ScopeRef!.Value, provider.Namespace, provider.Kind), enabled, etag, token);
     public Task<ResourceSnapshot<ToolProviderResource>> GetProviderAsync(ResourceScopeRef scopeRef,
         ResourceNamespace @namespace, string name, CancellationToken cancellationToken) =>
         ReadProviderAsync(HttpMethod.Get, ProviderPath(name) + $"?resourceNamespace={Uri.EscapeDataString(@namespace.Value)}&scopeRef={Uri.EscapeDataString(scopeRef.Value)}", null, null, cancellationToken);

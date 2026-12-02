@@ -21,6 +21,7 @@ public partial class FlowDetails
     private readonly CancellationToken lifetimeToken;
     private readonly ResourceSectionState sectionState = new();
     private FlowResponse? flow;
+    private Agentstration.ResourceManagement.Contracts.ResourceActivationResponse? activation;
     private FlowResourceSnapshot? snapshot, newerSnapshot;
     private FlowOrchestrationEditor? orchestrationEditor;
     private IReadOnlyList<FlowVersionResponse> versions = [];
@@ -47,7 +48,8 @@ public partial class FlowDetails
     private ResourceScopeRef FlowScopeRef => flow!.ScopeRef!.Value;
     private bool IsOwnerContext => ResourceOwnershipContext.CanManage(flow?.ScopeRef, Services);
     private bool IsEditable => !disposed && flow is { Governance.IsManaged: false } && IsOwnerContext && ContextState.HasPermission("resources/write");
-    private bool CanExecute => !disposed && flow?.Definition is not RuntimeFlowDefinition && ContextState.HasPermission("runs/execute");
+    private bool CanActivate => !disposed && flow is not null && IsOwnerContext && ContextState.HasPermission("resources/write");
+    private bool CanExecute => !disposed && activation?.Enabled == true && flow?.Definition is not RuntimeFlowDefinition && ContextState.HasPermission("runs/execute");
     private bool Busy => loading || busy || definitionSaving || orchestrationSaving;
     private bool HasWorkflowDesigner => flow?.Definition is not (OrchestrationFlowDefinition or RuntimeFlowDefinition);
     private bool IsOrchestration => flow?.Definition is OrchestrationFlowDefinition;
@@ -119,7 +121,7 @@ public partial class FlowDetails
     } : ResourceLoadStatus.Failed;
     private void ClearPrivate()
     {
-        flow = null; snapshot = newerSnapshot = null; versions = []; runs = []; versionsKnown = runsKnown = false;
+        activation = null; flow = null; snapshot = newerSnapshot = null; versions = []; runs = []; versionsKnown = runsKnown = false;
         definitionDraft = newerDefinitionDraft = null; definitionForm = null; orchestrationEditor = null;
         DetachDefinitionContext(); definitionModel = new(); definitionBaseline = null;
         error = definitionError = null; definitionLoaded = definitionLoading = definitionSaving = definitionSaved = definitionInvalid = false;
@@ -149,6 +151,9 @@ public partial class FlowDetails
             if (!Current(revision, key)) return;
             ValidateIdentity(saved.Value, id, resourceNamespace, owner);
             if (flow is not null && !SameIdentity(saved.Value, flow)) { ClearPrivate(); loadState = new(ResourceLoadStatus.NotFound); return; }
+            var state = await Client.GetActivationAsync(saved.Value, lifetimeToken);
+            if (!Current(revision, key)) return;
+            activation = state;
             var changed = snapshot is null || snapshot.ETag != saved.ETag || !Equivalent(saved.Value, snapshot.Value);
             if (HasDefinitionDraft) newerSnapshot = changed ? saved : null;
             else if (changed)
@@ -314,15 +319,13 @@ public partial class FlowDetails
     }
     private async Task ToggleEnabledAsync(bool value)
     {
-        if (Busy || !IsEditable || snapshot is null) return;
+        if (Busy || !CanActivate || snapshot is null || activation is null) return;
         var current = snapshot; var revision = loadVersion; var key = loadedKey; busy = true; error = null;
         try
         {
-            var saved = await Client.UpdateFlowAsync(current.Value.Namespace, current.Value.Id, current.Value.ScopeRef!.Value,
-                new(current.Value.Description, current.Value.Version, value, current.Value.Definition, current.Value.Metadata) { DisplayName = current.Value.DisplayName }, current.ETag, lifetimeToken);
+            var state = await Client.SetActivationAsync(current.Value, value, activation.ETag, lifetimeToken);
             if (!Current(revision, key)) return;
-            if (!SameIdentity(saved.Value, current.Value)) { ClearPrivate(); loadState = new(ResourceLoadStatus.NotFound); return; }
-            snapshot = saved; flow = saved.Value; newerSnapshot = null; orchestrationEditor?.ApplyActivationSnapshot(saved);
+            activation = state;
         }
         catch (Exception exception) when (exception is not OperationCanceledException) { if (Current(revision, key)) error = exception.Message; }
         finally { if (Current(revision, key)) busy = false; }

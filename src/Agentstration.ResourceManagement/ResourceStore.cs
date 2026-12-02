@@ -66,12 +66,16 @@ public sealed class ResourceIdentityCatalog(
             foreach (var contributor in contributors.OfType<IResourceAccessGraphContributor>())
                 if (await contributor.GetAccessDocumentAsync(resourceUid, cancellationToken) is { } document)
                 { external = document; break; }
-            if (external?.Governance.Origin.Kind != ResourceOriginKind.Extension) return null;
-            graph = external.Governance.Origin.ResourceUid is { } sourceUid
-                ? await reader.GetAccessGraphAsync(sourceUid, cancellationToken) : null;
-            // A missing source must never fall back to a standalone direct grant on a governed Flow.
-            if (graph is null) return new ResourceAccessGraph(new Dictionary<Guid, ResourceAccessDocument>
-                { [external.Identity.Uid] = external with { Policy = null } }, relationships ?? []);
+            if (external is null) return null;
+            if (external.Governance.Origin.Kind == ResourceOriginKind.Extension)
+            {
+                graph = external.Governance.Origin.ResourceUid is { } sourceUid
+                    ? await reader.GetAccessGraphAsync(sourceUid, cancellationToken) : null;
+                // A missing source must never fall back to a standalone direct grant on a governed Flow.
+                if (graph is null) return new ResourceAccessGraph(new Dictionary<Guid, ResourceAccessDocument>
+                    { [external.Identity.Uid] = external with { Policy = null } }, relationships ?? []);
+            }
+            else graph = new ResourceAccessGraph(new Dictionary<Guid, ResourceAccessDocument>(), relationships ?? []);
         }
         if (graph is null) return null;
         var scope = external?.Identity.ScopeRef ?? graph.Documents[resourceUid].Identity.ScopeRef;

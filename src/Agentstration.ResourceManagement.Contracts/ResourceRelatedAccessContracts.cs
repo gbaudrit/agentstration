@@ -54,7 +54,13 @@ public sealed record ResourceRelatedAccessResourceEvaluation(Guid ResourceUid, b
     public bool HasExplicitRule { get; init; }
 }
 public sealed record ResourceRelatedAccessScopePreview(ResourceScopeRef ConsumerScopeRef,
-    ResourceRelatedAccessEvaluation Evaluation, IReadOnlyList<ResourceRelatedAccessResourceEvaluation> Resources);
+    ResourceRelatedAccessEvaluation Evaluation, IReadOnlyList<ResourceRelatedAccessResourceEvaluation> Resources)
+{
+    public bool HasConfiguredAccess { get; init; }
+}
+
+public sealed record ResourceActivationResponse(ResourceAccessIdentity Resource, bool Enabled, string? ETag);
+public sealed record ResourceActivationRequest(ResourceAccessIdentity Resource, bool Enabled);
 public sealed record ResourceRelatedAccessPreview(IReadOnlyList<ResourceRelatedAccessScopePreview> Scopes,
     IReadOnlyList<ResourceRelatedAccessResult> Results);
 public sealed record ResourceRelatedActivationRequest(string MembershipToken, bool Enabled,

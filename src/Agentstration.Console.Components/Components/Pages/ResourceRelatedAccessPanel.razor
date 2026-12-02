@@ -41,7 +41,8 @@
                             <small>@T("RelatedUsage", allowed, resources.Count)</small>
                         </div>
                         <div class="related-access-origin">
-                            @if (!row.Preview.Evaluation.Eligible) { <StatusBadge Text="@T("RelatedParentRequired")" Status="UiStatus.Warning" /> }
+                            @if (!row.Preview.Evaluation.Eligible) { <StatusBadge Text="@T("RelatedParentRequired")" Status="UiStatus.Warning" />
+                                @if (row.Preview.HasConfiguredAccess) { <small>@T("RelatedConfigurationRetained")</small> } }
                             else if (allowed > 0 && allowed < resources.Count || resources.Any(item => item.Discoverable != item.Authorized)) { <StatusBadge Text="@T("PartialAccess")" Status="UiStatus.Warning" /> }
                             else { <span>@Origin(row)</span> }
                             @if (resources.Count(item => item.Disabled) is > 0 and var disabled) { <small>@T("FeatureDisabledCount", disabled)</small> }
@@ -125,7 +126,7 @@
     private string Title => T(snapshot?.Parent.Kind switch { "ExtensionRegistration" => "RelatedGovernedTitle", "ToolSet" => "RelatedMembersTitle", "ToolProvider" => "RelatedToolsTitle", _ => "RelatedTitle" });
     private IReadOnlyList<ResourceRelatedAccessResourceEvaluation> Functional(ScopeRow row) => row.Preview.Resources.Where(value => snapshot?.Resources.Any(item => item.Resource.Uid == value.ResourceUid && !RelatedResourcePresentation.IsTechnical(item)) == true).ToArray();
     private bool HasDirectRule(ScopeRow row) => row.Preview.Resources.Any(item => item.HasExplicitRule);
-    private bool IsVisible(ScopeRow row) => row.Preview.Evaluation.Eligible || HasDirectRule(row) || pending.Any(change => change.ConsumerScopeRef == row.Scope.ScopeRef);
+    private bool IsVisible(ScopeRow row) => row.Preview.Evaluation.Eligible || row.Preview.HasConfiguredAccess || HasDirectRule(row) || pending.Any(change => change.ConsumerScopeRef == row.Scope.ScopeRef);
     private IEnumerable<ScopeGroup> PickerGroups => rows.Where(IsVisible).GroupBy(row => row.Scope.Kind == ResourceScopeKind.Tenant ? row.Scope.ScopeRef : row.Scope.ParentScopeRef)
         .Select(group => new ScopeGroup(group.First().Scope.Kind == ResourceScopeKind.Tenant ? group.First().Scope.DisplayName : inventory?.Scopes.SingleOrDefault(scope => scope.ScopeRef == group.First().Scope.ParentScopeRef)?.DisplayName ?? T("ScopeKind.Workspace"),
             group.OrderBy(row => row.Scope.Kind == ResourceScopeKind.Tenant ? 0 : 1).ThenBy(row => row.Scope.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToArray()))

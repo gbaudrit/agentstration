@@ -22,7 +22,7 @@
         Version="@PublishedVersion" VersionDescription="@T("PublishedVersion")"
         CollectionHref="@ResourceOwnershipContext.PreserveNavigation("/flows", Services)" CollectionLabel="@T("ListFlows")"
         StatusText="@(flow is null ? null : StatusLabel)" Status="@(HasPublishedVersion ? UiStatus.Success : UiStatus.Neutral)"
-        Enabled="flow?.Enabled" EnabledChanged="ToggleEnabledAsync" EnabledDisabled="@(!IsEditable || Busy)" EnabledTestId="flow-enabled"
+        Enabled="@(activation?.Enabled ?? flow?.Enabled)" EnabledChanged="ToggleEnabledAsync" EnabledDisabled="@(!CanActivate || Busy || activation is null)" OperationalActivation="true" EnabledTestId="flow-enabled"
         ResourceIdentity="@($"{loadedKey}|{flow?.Uid}")" SectionState="sectionState" SectionPresentations="presentations" SelectionChanged="SelectSectionAsync"
         AdditionalSections="AdditionalSections" NavigationLabel="@T("DetailsAriaLabel")" SectionTestIdPrefix="flow"
         LoadState="loadState" OnRetry="RefreshAsync" OnRefresh="RefreshAsync" Busy="Busy" HasDraft="HasDefinitionDraft" HasAdditionalDraft="HasRunDraft"
@@ -54,7 +54,7 @@
         <OverviewSummary Context="identity">
             @if (flow is not null)
             {
-                <FlowResourceSummary Resource="flow" Identity="identity" HeaderOwnsIdentity="true" PublishedVersion="@PublishedVersion" ReadOnly="@(!IsOwnerContext)"
+                <FlowResourceSummary Resource="flow" OperationalEnabled="activation?.Enabled" Identity="identity" HeaderOwnsIdentity="true" PublishedVersion="@PublishedVersion" ReadOnly="@(!IsOwnerContext)"
                     LastPublication="@(!versionsKnown || versions.Count == 0 ? null : versions.Max(value => value.PublishedAt))" />
             }
         </OverviewSummary>

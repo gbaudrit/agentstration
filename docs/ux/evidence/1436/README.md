@@ -1,5 +1,22 @@
 # Feature activation and scoped access smoke evidence
 
+## Activation headers and retained scopes (UX follow-up)
+
+Flow (native and extension-governed) and ToolProvider headers now read effective operational state and use the exact-resource operational command. The real Release executable verified enable/disable, reload persistence, unchanged definition bodies/content ETags and retained definition drafts (component regression). Revoking the Extension parent's access leaves collection-default-only scopes visible, disabled and expandable; regranting restores their valid decisions. Empty guidance explains immediate preview instead of an intermediate parent save.
+
+The disposable governed-inventory host supplies `qa-inventory/qa-managed`, and `UX gap` is a synthetic Workspace. All four screens (native Flow, managed Flow, ToolProvider, retained Extension access) passed en-US/fr-FR at 1600 × 1100 and 390 × 844: **16 views**, no document overflow or uncaught page errors. Inspection confirmed the native family layout and localized disabled/retained states.
+
+- [Native Flow, desktop English](activation-native-flow-desktop-en.png)
+- [Managed Flow, mobile French](activation-managed-flow-mobile-fr.png)
+- [ToolProvider, mobile French](activation-provider-mobile-fr.png)
+- [Retained scopes, desktop French](retained-access-desktop-fr.png)
+- [Retained scopes, mobile English](retained-access-mobile-en.png)
+
+Full Release build: zero warnings/errors. Fast lane: **3,429 passed**. Focused API and persistence regressions: **one each passed**. The complete **210-test Runtime project** passed outside the outer command sandbox, retaining its native Bubblewrap isolation; the ordinary sandbox rejects its nested user namespaces. Documentation validation/build passed (307 ADRs, LikeC4 and Docusaurus). Maintained browser checks and the remaining integration results are recorded with the final PR validation. Initial ad-hoc scripts had fixture-credential/synchronization errors and are superseded by the successful complete smoke; no product assertion was removed.
+
+No maintainer UX approval is implied. #1437 remains deferred until the existing validation/merge gate.
+
+
 ## Native Flow and ToolSet access (latest)
 
 Code: `d8f1c6a0` and `6f43e6fa`. The local Release executable uses a fresh deterministic Development instance and a dedicated user Workspace. The published Knowledge retrieval Flow saves its all-descendants policy with its actual published version. Staged artifacts uses its live catalog identity and exposes nine exact published Core Tool members, even when the composing Core components differ. Foreign authorities/owners, stale pins and ambiguous publications remain excluded.

@@ -94,7 +94,7 @@
   <data name="RelatedInherited" xml:space="preserve"><value>Inherited</value></data>
   <data name="RelatedException" xml:space="preserve"><value>Exception</value></data>
   <data name="RelatedRestore" xml:space="preserve"><value>Restore inheritance</value></data>
-  <data name="RelatedEmpty" xml:space="preserve"><value>No eligible descendant scope. Save parent access first.</value></data>
+  <data name="RelatedEmpty" xml:space="preserve"><value>No descendant scope currently has the required parent access. Adjust parent access above; the preview updates before saving.</value></data>
   <data name="RelatedFailures" xml:space="preserve"><value>{0} changes were not applied. Review exceptions or reload after a conflict.</value></data>
   <data name="RelatedDetails" xml:space="preserve"><value>Resource exceptions</value></data>
   <data name="RelatedUsage" xml:space="preserve"><value>{0}/{1} authorized</value></data>
@@ -224,4 +224,5 @@
   <data name="FeatureMemberTools" xml:space="preserve"><value>Member tools — {0}</value></data>
   <data name="AllDescendantsWithFeaturesHelp" xml:space="preserve"><value>Grant access to this resource and its verified features in current and future descendant scopes. Explicit feature denials remain effective.</value></data>
   <data name="RelatedSharedHelp" xml:space="preserve"><value>Parent grants also authorize the verified features shown below. Changes are previewed immediately and saved together; activation is unchanged.</value></data>
+  <data name="RelatedConfigurationRetained" xml:space="preserve"><value>Configuration retained; inactive while parent access is missing.</value></data>
 </root>

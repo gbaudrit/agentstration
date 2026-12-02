@@ -31,6 +31,7 @@
 </div>
 
 @code {
+    [Parameter] public bool? OperationalEnabled { get; set; }
     [Parameter, EditorRequired] public FlowResponse Resource { get; set; } = null!;
     [Parameter] public RenderFragment? QuickActions { get; set; }
     [Parameter] public RenderFragment? Identity { get; set; }
@@ -47,7 +48,7 @@
     private IReadOnlyList<SavedSetting> SavedConfiguration =>
     [
         new(T("Kind"), FlowLabels[$"Kind.{Resource.Definition.Kind}"]),
-        new(Shared["Enabled"], Shared[Resource.Enabled ? "Enabled" : "Disabled"]),
+        new(Shared["Enabled"], Shared[(OperationalEnabled ?? Resource.Enabled) ? "Enabled" : "Disabled"]),
         new(T("PublishedVersion"), EffectivePublishedVersion ?? "—"),
         .. ShowLastPublication ? new[] { new SavedSetting(T("LastPublication"), LastPublication?.LocalDateTime.ToString("g") ?? "—") } : []
     ];

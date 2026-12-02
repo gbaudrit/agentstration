@@ -94,7 +94,7 @@
   <data name="RelatedInherited" xml:space="preserve"><value>Hérité</value></data>
   <data name="RelatedException" xml:space="preserve"><value>Exception</value></data>
   <data name="RelatedRestore" xml:space="preserve"><value>Rétablir l’héritage</value></data>
-  <data name="RelatedEmpty" xml:space="preserve"><value>Aucun périmètre descendant éligible. Enregistrez d’abord les accès du parent.</value></data>
+  <data name="RelatedEmpty" xml:space="preserve"><value>Aucun périmètre descendant ne dispose actuellement de l’accès au parent requis. Ajustez les accès ci-dessus ; la prévisualisation se met à jour avant l’enregistrement.</value></data>
   <data name="RelatedFailures" xml:space="preserve"><value>{0} modifications n’ont pas été appliquées. Vérifiez les exceptions ou rechargez après un conflit.</value></data>
   <data name="RelatedDetails" xml:space="preserve"><value>Exceptions par ressource</value></data>
   <data name="RelatedUsage" xml:space="preserve"><value>{0}/{1} autorisées</value></data>
@@ -224,4 +224,5 @@
   <data name="FeatureMemberTools" xml:space="preserve"><value>Outils membres — {0}</value></data>
   <data name="AllDescendantsWithFeaturesHelp" xml:space="preserve"><value>Accorder l’accès à cette ressource et à ses fonctionnalités vérifiées dans les périmètres descendants actuels et futurs. Les refus explicites sur les fonctionnalités restent effectifs.</value></data>
   <data name="RelatedSharedHelp" xml:space="preserve"><value>Les autorisations du parent accordent aussi l’accès aux fonctionnalités vérifiées ci-dessous. Les changements sont prévisualisés immédiatement et enregistrés ensemble ; leur activation reste inchangée.</value></data>
+  <data name="RelatedConfigurationRetained" xml:space="preserve"><value>Configuration conservée ; inactive tant que l’accès au parent est absent.</value></data>
 </root>

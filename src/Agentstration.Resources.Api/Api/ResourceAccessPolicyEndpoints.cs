@@ -17,6 +17,10 @@ internal static class ResourceAccessPolicyEndpoints
         policies.MapGet("/{resourceUid:guid}/related/evaluate", EvaluateRelatedAsync).Produces<ResourceRelatedAccessEvaluation>().WithSummary("Evaluate related resources in an exact consumer scope").RequireAuthorization(AgentstrationPolicies.CanReadResources);
         policies.MapPost("/{resourceUid:guid}/related/draft", SaveDraftAsync).Produces<ResourceRelatedAccessSnapshot>().WithSummary("Atomically save a reviewed parent and feature access draft").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         policies.MapPost("/{resourceUid:guid}/related/preview", PreviewRelatedAsync).Produces<ResourceRelatedAccessPreview>().WithSummary("Preview reviewed collection policies without persisting changes").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        policies.MapGet("/{resourceUid:guid}/activation", GetActivationAsync).Produces<ResourceActivationResponse>()
+            .WithSummary("Read effective operational activation for an exact resource").RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        policies.MapPut("/{resourceUid:guid}/activation", SetActivationAsync).Produces<ResourceActivationResponse>()
+            .WithSummary("Set operational activation without changing a governed definition").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         policies.MapPost("/{resourceUid:guid}/related/activation", ActivateRelatedAsync).Produces<ResourceRelatedAccessResult[]>().WithSummary("Set operational activation for verified collection members").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         policies.MapPost("/{resourceUid:guid}/related", ApplyRelatedAsync).Produces<ResourceRelatedAccessResult[]>().WithSummary("Administer access for reviewed related resources").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
 
@@ -41,6 +45,12 @@ internal static class ResourceAccessPolicyEndpoints
             .WithSummary("Evaluate an exact resource access decision")
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
     }
+
+    private static Task<IResult> GetActivationAsync(Guid resourceUid, ResourceRelatedAccessService service, CancellationToken token) =>
+        ExecuteAsync(async () => Results.Ok(await service.GetActivationAsync(resourceUid, token)));
+    private static Task<IResult> SetActivationAsync(Guid resourceUid, ResourceActivationRequest body, HttpRequest request,
+        ResourceRelatedAccessService service, CancellationToken token) =>
+        ExecuteAsync(async () => Results.Ok(await service.SetActivationAsync(resourceUid, body, request.Headers.IfMatch.FirstOrDefault(), token)));
 
     private static Task<IResult> GetDefaultsAsync(Guid resourceUid, ResourceCollectionAdministrationService service,
         HttpResponse response, CancellationToken token) => ExecuteAsync(async () =>

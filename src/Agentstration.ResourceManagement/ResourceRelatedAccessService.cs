@@ -70,7 +70,15 @@ public sealed partial class ResourceRelatedAccessService(IResourceIdentityCatalo
             resources.Count(value => value.Authorized), members.Count, resources.Count(value => value.HasExplicitRule),
             resources.Where(value => !value.Authorized).Select(value => value.ReasonCode).Distinct().ToArray())
             { Unavailable = resources.Count(value => value.Disabled || value.Unavailable) };
-        return new(consumer, evaluation, resources);
+        bool HasRules(ResourceAccessPolicy? policy) => policy is not null &&
+            (policy.AllDescendantActions.Count > 0 || policy.Grants.Any(grant =>
+                (grant.TargetScopeRef == consumer || grant.IncludeDescendants && ancestors.Contains(grant.TargetScopeRef))
+                && (grant.Actions.Count > 0 || grant.DeniedActions.Count > 0)));
+        var defaults = graph.Documents[parent.Identity.Uid].CollectionRule;
+        var configured = members.Any(uid => HasRules(graph.Documents[uid].Policy))
+            || defaults is not null && HasRules(defaults.Access)
+                && members.Any(uid => defaults.AccessMembers is null || defaults.AccessMembers.Contains(uid));
+        return new(consumer, evaluation, resources) { HasConfiguredAccess = configured };
     }
 
     public async Task<IReadOnlyList<ResourceRelatedAccessResult>> ApplyAsync(Guid parentUid,

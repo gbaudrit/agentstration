@@ -18,6 +18,50 @@ namespace Agentstration.Management.Tests;
 public sealed class ResourceAccessPolicyApiTests : ModelManagementApiTestBase
 {
     [TestMethod]
+    public async Task OperationalActivationIsReadableForInheritedResourcesAndRejectsForeignWritesAndStaleEtags()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        var context = await GetBootstrapContextAsync(factory);
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
+        const string flowPath = "/api/flows/knowledge-retrieval-builtin?scopeRef=%2Finstance";
+        using var before = await client.GetAsync(flowPath);
+        var definition = await before.Content.ReadAsStringAsync();
+        using var flow = JsonDocument.Parse(definition);
+        var uid = flow.RootElement.GetProperty("uid").GetGuid();
+        var path = $"/api/resource-access-policies/{uid}/activation";
+        var initial = (await client.GetFromJsonAsync<ResourceActivationResponse>(path))!;
+        using var disabledResponse = await client.PutAsJsonAsync(path, new ResourceActivationRequest(initial.Resource, false));
+        Assert.AreEqual(HttpStatusCode.OK, disabledResponse.StatusCode, await disabledResponse.Content.ReadAsStringAsync());
+        var disabled = (await disabledResponse.Content.ReadFromJsonAsync<ResourceActivationResponse>())!;
+        Assert.IsFalse(disabled.Enabled);
+        using var stale = await client.PutAsJsonAsync(path, new ResourceActivationRequest(initial.Resource, true));
+        Assert.AreEqual(HttpStatusCode.Conflict, stale.StatusCode);
+        using var forged = await client.PutAsJsonAsync(path, new ResourceActivationRequest(initial.Resource with { Namespace = ResourceNamespace.Parse("foreign") }, true));
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, forged.StatusCode);
+        using var after = await client.GetAsync(flowPath);
+        Assert.AreEqual(definition, await after.Content.ReadAsStringAsync());
+        Assert.AreEqual(before.Headers.ETag, after.Headers.ETag);
+        using var grant = await client.PutAsJsonAsync($"/api/resource-access-policies/{uid}",
+            new ResourceAccessPolicy(initial.Resource, []) { AllDescendantActions = [ResourceAccessAction.Discover, ResourceAccessAction.Use] });
+        Assert.AreEqual(HttpStatusCode.OK, grant.StatusCode);
+        SelectConsoleContext(client, ResourceScopeRef.Workspace(context.WorkspaceId));
+        Assert.IsFalse((await client.GetFromJsonAsync<ResourceActivationResponse>(path))!.Enabled);
+        using var unauthorizedRequest = new HttpRequestMessage(HttpMethod.Put, path) { Content = JsonContent.Create(new ResourceActivationRequest(initial.Resource, true)) };
+        unauthorizedRequest.Headers.IfMatch.ParseAdd(disabled.ETag!);
+        using var unauthorized = await client.SendAsync(unauthorizedRequest);
+        Assert.AreEqual(HttpStatusCode.Forbidden, unauthorized.StatusCode);
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
+        using var denied = await client.GetAsync(path.Replace(uid.ToString(), Guid.NewGuid().ToString(), StringComparison.Ordinal));
+        Assert.AreEqual(HttpStatusCode.NotFound, denied.StatusCode);
+        using var enableRequest = new HttpRequestMessage(HttpMethod.Put, path) { Content = JsonContent.Create(new ResourceActivationRequest(initial.Resource, true)) };
+        enableRequest.Headers.IfMatch.ParseAdd(disabled.ETag!);
+        using var enabled = await client.SendAsync(enableRequest);
+        Assert.AreEqual(HttpStatusCode.OK, enabled.StatusCode);
+        Assert.IsTrue((await client.GetFromJsonAsync<ResourceActivationResponse>(path))!.Enabled);
+    }
+
+    [TestMethod]
     public async Task NativePublishedFlowAndToolSetAllowDescendantsWithoutChangingTheirDefinitions()
     {
         await using var factory = Factory();
