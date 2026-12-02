@@ -49,9 +49,14 @@ public sealed class ResourceAccessInheritanceTests
     }
 
     [TestMethod]
-    public void ParentEligibilityDoesNotGrantMembersAndRevocationPreservesTheirRules()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ParentEligibilityDoesNotGrantMembersAndRevocationPreservesTheirRules(bool allDescendants)
     {
         var parent = Node("ExtensionRegistration", granted: true);
+        if (allDescendants)
+            parent = parent with { Policy = new(ResourceAccessGraph.Identity(parent.Identity), []) { AllDescendantActions = Actions } };
+        Assert.IsTrue(Evaluate(Graph([parent]), parent).Allowed, "The Extension itself is accessible.");
         var tool = Node("Tool");
         var relations = new Relations(tool.Identity.Uid, [parent.Identity.Uid], []);
         var graph = Graph([parent, tool], relations);

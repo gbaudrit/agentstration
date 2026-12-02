@@ -14,9 +14,9 @@ namespace Agentstration.Web.Tests;
 public sealed class ResourceRelatedAccessPanelTests
 {
     [TestMethod]
-    [DataRow("en-US", "Tenant or Workspace", "Access to features", "Unsaved changes", "Inherit", "Allow", "Deny", "Availability not reported: 2")]
-    [DataRow("fr-FR", "Tenant ou Workspace", "Accès aux fonctionnalités", "Modifications non enregistrées", "Hériter", "Autoriser", "Refuser", "Disponibilité non renseignée : 2")]
-    public void ScopePickerAndPendingStateAreLocalizedWithoutWriting(string culture, string picker, string title, string pendingLabel, string inheritLabel, string allowLabel, string denyLabel, string availabilityLabel)
+    [DataRow("en-US", "Tenant or Workspace", "Access to features", "Unsaved changes", "Inherit", "Allow", "Deny", "Availability not reported: 2", "parent access alone does not grant it")]
+    [DataRow("fr-FR", "Tenant ou Workspace", "Accès aux fonctionnalités", "Modifications non enregistrées", "Hériter", "Autoriser", "Refuser", "Disponibilité non renseignée : 2", "l’accès au parent seul ne les autorise pas")]
+    public void ScopePickerAndPendingStateAreLocalizedWithoutWriting(string culture, string picker, string title, string pendingLabel, string inheritLabel, string allowLabel, string denyLabel, string availabilityLabel, string parentAccessHelp)
     {
         using var cultureScope = new TestCultureScope(culture);
         var fixture = new Fixture { ToolEnabled = true };
@@ -24,6 +24,7 @@ public sealed class ResourceRelatedAccessPanelTests
         var page = Render(context, fixture);
         StringAssert.Contains(page.Markup, picker);
         Assert.AreEqual(title, page.Find("h2").TextContent);
+        StringAssert.Contains(page.Find(".related-heading p").TextContent, parentAccessHelp);
         Assert.HasCount(2, page.FindAll("select optgroup"));
         Assert.IsEmpty(page.FindAll($"select option[value='{fixture.OtherTenant.Value}']"), "An ineligible Tenant must not become selectable through its eligible Workspace.");
         Assert.HasCount(1, page.FindAll($"select option[value='{fixture.DirectWorkspace.Value}']"));

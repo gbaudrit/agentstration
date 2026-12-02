@@ -82,13 +82,13 @@
   <data name="CurrentPolicy" xml:space="preserve"><value>Current saved grants</value></data>
   <data name="ExactTargetOnly" xml:space="preserve"><value>Exact target only</value></data>
   <data name="AllDescendants" xml:space="preserve"><value>Allow all descendant scopes</value></data>
-  <data name="AllDescendantsHelp" xml:space="preserve"><value>Grant discovery and use to current and future descendants. Explicit exceptions remain effective.</value></data>
+  <data name="AllDescendantsHelp" xml:space="preserve"><value>Grant discovery and use of this resource to current and future descendant scopes. Explicit exceptions remain effective.</value></data>
   <data name="AllDescendantsOffHelp" xml:space="preserve"><value>Turning this rule off preserves targeted access rules.</value></data>
   <data name="PartialAccess" xml:space="preserve"><value>Partial access</value></data>
   <data name="DenyDiscover" xml:space="preserve"><value>Deny discovery</value></data>
   <data name="DenyUse" xml:space="preserve"><value>Deny use</value></data>
   <data name="RelatedTitle" xml:space="preserve"><value>Access to related resources</value></data>
-  <data name="RelatedHelp" xml:space="preserve"><value>Manage discovery and use of this resource collection.</value></data>
+  <data name="RelatedHelp" xml:space="preserve"><value>Access to the parent resource makes a scope eligible. Enable its switch below to grant access to the features; parent access alone does not grant it.</value></data>
   <data name="RelatedSearch" xml:space="preserve"><value>Search a Tenant or Workspace</value></data>
   <data name="RelatedResources" xml:space="preserve"><value>{0} related resources</value></data>
   <data name="RelatedInherited" xml:space="preserve"><value>Inherited</value></data>

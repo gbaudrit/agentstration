@@ -82,13 +82,13 @@
   <data name="CurrentPolicy" xml:space="preserve"><value>Autorisations actuellement enregistrées</value></data>
   <data name="ExactTargetOnly" xml:space="preserve"><value>Cible exacte uniquement</value></data>
   <data name="AllDescendants" xml:space="preserve"><value>Autoriser tous les périmètres descendants</value></data>
-  <data name="AllDescendantsHelp" xml:space="preserve"><value>Accorder la découverte et l’utilisation aux descendants actuels et futurs. Les exceptions explicites restent effectives.</value></data>
+  <data name="AllDescendantsHelp" xml:space="preserve"><value>Accorder la découverte et l’utilisation de cette ressource aux périmètres descendants actuels et futurs. Les exceptions explicites restent effectives.</value></data>
   <data name="AllDescendantsOffHelp" xml:space="preserve"><value>Désactiver cette règle conserve les accès ciblés.</value></data>
   <data name="PartialAccess" xml:space="preserve"><value>Accès partiel</value></data>
   <data name="DenyDiscover" xml:space="preserve"><value>Interdire la découverte</value></data>
   <data name="DenyUse" xml:space="preserve"><value>Interdire l’utilisation</value></data>
   <data name="RelatedTitle" xml:space="preserve"><value>Accès aux ressources liées</value></data>
-  <data name="RelatedHelp" xml:space="preserve"><value>Gérez la découverte et l’utilisation de cette collection de ressources.</value></data>
+  <data name="RelatedHelp" xml:space="preserve"><value>L’accès à la ressource parente rend un périmètre éligible. Activez son switch ci-dessous pour autoriser les fonctionnalités ; l’accès au parent seul ne les autorise pas.</value></data>
   <data name="RelatedSearch" xml:space="preserve"><value>Rechercher un tenant ou un workspace</value></data>
   <data name="RelatedResources" xml:space="preserve"><value>{0} ressources liées</value></data>
   <data name="RelatedInherited" xml:space="preserve"><value>Hérité</value></data>
