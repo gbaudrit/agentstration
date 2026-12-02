@@ -5,6 +5,8 @@ import { ProductPages } from '../src/pages/product.pages.js';
 import { expect, test } from '../src/fixtures/test.js';
 
 test('Console opens targeted rules and administers exact descendant access independently from governed definitions @smoke', async ({ page, product }) => {
+  // Includes editable grants, AEP enrollment, localization and two native governed resources.
+  test.setTimeout(180_000);
   const pages = new ProductPages(page);
   const context = { ...product, pages, checkpoint: ignoreCheckpoints };
   await createWorkspace(context, { name: 'resource-access-authorized', displayName: 'Resource access authorized' });
