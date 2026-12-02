@@ -389,3 +389,5 @@ Integration note: the Work ADRs originally numbered 0265–0272 on `codex/946-du
 311. [ADR-0311 — Bootstrap administration initializes verified feature defaults](0311-bootstrap-administration-initializes-verified-feature-defaults.md)
 
 312. [ADR-0312 — Resource access drafts compose parent and feature grants](0312-resource-access-drafts-compose-parent-and-feature-grants.md)
+
+313. [ADR-0313 — Core ToolSets compose exact published Tool members](0313-core-toolsets-compose-exact-published-tool-members.md)

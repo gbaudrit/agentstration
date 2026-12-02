@@ -53,11 +53,16 @@ public sealed class ToolSetAccessEvidenceTests
     }
 
     [TestMethod]
-    public void CurrentPublicationPinsSupplyTheSameMembersForAdministrationAndInheritance()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void CurrentPublicationPinsSupplyTheSameMembersForAdministrationAndInheritance(bool core)
     {
         var governance = ResourceGovernance.Extension("registration-a", "tests.a", "1.0.0", Guid.NewGuid());
         var tool = Tool(ResourceScopeRef.Instance, governance);
-        var set = Set(tool, ResourceScopeRef.Instance, ResourceGovernance.Extension("bundle-installation", "tests.a", "1.0.0", governance.Origin.ResourceUid));
+        if (core) governance = ResourceGovernance.Core("tools.internal-mcp");
+        tool = tool with { Governance = governance };
+        var set = Set(tool, ResourceScopeRef.Instance, core ? ResourceGovernance.Core("artifacts.platform")
+            : ResourceGovernance.Extension("bundle-installation", "tests.a", "1.0.0", governance.Origin.ResourceUid));
         set = set with { Definition = set.Definition with { Members = [set.Definition.Members[0] with { ToolUid = null, ToolGeneration = null }] } };
         var member = new PublishedToolSetMember
         {
@@ -77,6 +82,13 @@ public sealed class ToolSetAccessEvidenceTests
         var provider = new ToolSetAccessRelationships();
         CollectionAssert.AreEqual(new[] { tool.Uid }, provider.Describe(documents[set.Uid], documents).Members.ToArray());
         CollectionAssert.AreEqual(new[] { set.Uid }, provider.Describe(documents[tool.Uid], documents).InheritFrom.ToArray());
+        documents[tool.Uid] = Document(tool with { Governance = ResourceGovernance.User });
+        Assert.IsEmpty(provider.Describe(documents[set.Uid], documents).Members);
+        documents[tool.Uid] = Document(tool with { ScopeRef = ResourceScopeRef.Workspace(Guid.NewGuid()) });
+        Assert.IsEmpty(provider.Describe(documents[set.Uid], documents).Members);
+        documents[tool.Uid] = Document(tool with { Governance = ResourceGovernance.Extension("foreign", "foreign", "1.0.0", Guid.NewGuid()) });
+        Assert.IsEmpty(provider.Describe(documents[set.Uid], documents).Members);
+        documents[tool.Uid] = Document(tool);
         documents[version.Uid] = Document(version with { Members = [member with { ToolGeneration = 99 }] });
         Assert.IsEmpty(provider.Describe(documents[set.Uid], documents).Members);
         Assert.IsEmpty(provider.Describe(documents[tool.Uid], documents).InheritFrom);

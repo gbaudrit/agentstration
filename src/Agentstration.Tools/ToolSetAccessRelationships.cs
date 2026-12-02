@@ -69,6 +69,7 @@ public sealed class ToolSetAccessRelationships : IResourceAccessRelationshipProv
             && tool.Identity.ScopeRef == document.Identity.ScopeRef
             && (!document.Governance.IsManaged || SameManager(document.Governance, tool.Governance)
                 && document.Governance.Origin.ResourceUid == tool.Governance.Origin.ResourceUid
+                || published && IsCore(document.Governance) && IsCore(tool.Governance)
                 || published && document.Governance.ManagedBy?.Kind == ResourceManagementAuthorityKind.ExtensionInstallation
                     && tool.Governance.ManagedBy?.Kind == ResourceManagementAuthorityKind.ExtensionInstallation
                     && document.Governance.Origin.Kind == ResourceOriginKind.Extension && tool.Governance.Origin.Kind == ResourceOriginKind.Extension
@@ -102,6 +103,11 @@ public sealed class ToolSetAccessRelationships : IResourceAccessRelationshipProv
         }
         return members.ToArray();
     }
+    // Core components can compose each other only through the exact current immutable publication.
+    private static bool IsCore(ResourceGovernance governance) =>
+        governance.ManagedBy?.Kind == ResourceManagementAuthorityKind.Core
+        && governance.Origin.Kind == ResourceOriginKind.BuiltIn;
+
     private static bool SameManager(ResourceGovernance left, ResourceGovernance right) =>
         left.ManagedBy is { } manager && right.ManagedBy is { } other
         && manager.Kind == other.Kind && manager.Reference == other.Reference;

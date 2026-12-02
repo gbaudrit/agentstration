@@ -416,6 +416,7 @@ export const TestIds = {
   resourceAccess: {
     panel: 'resource-access-panel',
     targetedToggle: 'resource-access-targeted-toggle',
+    allDescendants: 'resource-access-all-descendants',
     grant: 'resource-access-grant',
     openAdd: 'resource-access-open-add',
     target: 'resource-access-target',

@@ -72,6 +72,7 @@ public sealed partial class FlowDetailsDesignerTests
 
         Assert.AreEqual("Version 1.0.0", page.Find(".resource-header-badges .resource-version-badge").TextContent);
         Assert.AreEqual(description, page.Find(".resource-version-badge").GetAttribute("title"));
+        Assert.AreEqual("1.0.0", page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.AccessVersion);
         Assert.HasCount(1, page.FindAll(".resource-header-badges .resource-metadata > .resource-metadata-badge"));
         Assert.IsEmpty(page.FindAll(".resource-header-copy > .resource-metadata"));
         Assert.Contains("team : data", page.Find(".resource-details-main .resource-identity-summary .labels-summary").TextContent);

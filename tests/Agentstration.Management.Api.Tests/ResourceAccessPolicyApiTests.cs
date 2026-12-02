@@ -18,6 +18,57 @@ namespace Agentstration.Management.Tests;
 public sealed class ResourceAccessPolicyApiTests : ModelManagementApiTestBase
 {
     [TestMethod]
+    public async Task NativePublishedFlowAndToolSetAllowDescendantsWithoutChangingTheirDefinitions()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        var context = await GetBootstrapContextAsync(factory);
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
+        const string flowPath = "/api/flows/knowledge-retrieval-builtin?scopeRef=%2Finstance";
+        using var beforeFlow = await client.GetAsync(flowPath);
+        var flowJson = await beforeFlow.Content.ReadAsStringAsync();
+        using var flow = JsonDocument.Parse(flowJson);
+        var root = flow.RootElement;
+        var flowIdentity = new ResourceAccessIdentity(root.GetProperty("uid").GetGuid(), ResourceScopeRef.Instance,
+            ResourceNamespace.Default, "Flow", 0, root.GetProperty("activeVersion").GetString());
+        var actions = new[] { ResourceAccessAction.Discover, ResourceAccessAction.Use };
+        using var rejected = await client.PutAsJsonAsync($"/api/resource-access-policies/{flowIdentity.Uid}",
+            new ResourceAccessPolicy(flowIdentity with { Version = "PublishedVersion" }, []) { AllDescendantActions = actions });
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, rejected.StatusCode);
+        using var granted = await client.PutAsJsonAsync($"/api/resource-access-policies/{flowIdentity.Uid}",
+            new ResourceAccessPolicy(flowIdentity, []) { AllDescendantActions = actions });
+        Assert.AreEqual(HttpStatusCode.OK, granted.StatusCode, await granted.Content.ReadAsStringAsync());
+        using var afterFlow = await client.GetAsync(flowPath);
+        Assert.AreEqual(beforeFlow.Headers.ETag, afterFlow.Headers.ETag);
+        Assert.AreEqual(flowJson, await afterFlow.Content.ReadAsStringAsync());
+
+        const string setPath = "/api/toolsets/staged-artifacts-builtin?scopeRef=%2Finstance";
+        using var beforeSet = await client.GetAsync(setPath);
+        var set = (await beforeSet.Content.ReadFromJsonAsync<ToolSetResource>())!;
+        var snapshot = (await client.GetFromJsonAsync<ResourceRelatedAccessSnapshot>($"/api/resource-access-policies/{set.Uid}/related"))!;
+        Assert.IsNotEmpty(snapshot.Resources, "Core components compose native Tools through their exact immutable publication.");
+        var workspace = ResourceScopeRef.Workspace(context.WorkspaceId);
+        var request = new ResourceRelatedAccessPreviewRequest(snapshot.MembershipToken,
+            snapshot.Resources.ToDictionary(item => item.Resource.Uid, item => item.Policy?.ETag), [], [workspace])
+        {
+            ParentPolicy = new(snapshot.Parent, []) { AllDescendantActions = actions },
+            GrantParentAccessToMembers = true
+        };
+        using var preview = await client.PostAsJsonAsync($"/api/resource-access-policies/{set.Uid}/related/preview", request);
+        Assert.AreEqual(HttpStatusCode.OK, preview.StatusCode, await preview.Content.ReadAsStringAsync());
+        Assert.IsTrue((await preview.Content.ReadFromJsonAsync<ResourceRelatedAccessPreview>())!.Scopes.Single().Resources.All(item => item.Authorized));
+        using var saved = await client.PostAsJsonAsync($"/api/resource-access-policies/{set.Uid}/related/draft", request);
+        Assert.AreEqual(HttpStatusCode.OK, saved.StatusCode, await saved.Content.ReadAsStringAsync());
+        var evaluation = (await client.GetFromJsonAsync<ResourceRelatedAccessEvaluation>(
+            $"/api/resource-access-policies/{set.Uid}/related/evaluate?consumerScopeRef={Uri.EscapeDataString(workspace.Value)}"))!;
+        Assert.AreEqual(snapshot.Resources.Count, evaluation.Usable);
+        using var afterSet = await client.GetAsync(setPath);
+        Assert.AreEqual(beforeSet.Headers.ETag, afterSet.Headers.ETag);
+        Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(set),
+            JsonSerializer.SerializeToElement((await afterSet.Content.ReadFromJsonAsync<ToolSetResource>())!)));
+    }
+
+    [TestMethod]
     public async Task CrudAndEvaluationUseExactResourceIdentityAndIndependentConcurrency()
     {
         await using var factory = Factory();
