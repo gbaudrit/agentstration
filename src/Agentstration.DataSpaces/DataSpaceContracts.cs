@@ -36,6 +36,7 @@ public interface IDataSpaceModelFormat
 {
     string Format { get; }
     IReadOnlyList<string> EntitySets(SchemaBindingSnapshot model, CancellationToken cancellationToken);
+    void EnsureAdditive(DataSpaceModelRevision previous, SchemaBindingSnapshot next, CancellationToken ct);
 }
 
 public interface IDataSpaceProviderValidation
@@ -46,9 +47,9 @@ public interface IDataSpaceProviderValidation
 public interface IDataSpacePublicationQuery
 {
     Task<StorageDocumentDescription> DescribeAsync(DataSpaceMaterializationReference publication,
-        StorageResolutionContext consumer, CancellationToken ct);
+        StorageResolutionContext consumer, CancellationToken ct, Guid? readModelRevisionUid = null);
     Task<StorageDocumentPage> QueryAsync(DataSpaceMaterializationReference publication,
-        StorageResolutionContext consumer, StorageDocumentQuery request, CancellationToken ct);
+        StorageResolutionContext consumer, StorageDocumentQuery request, CancellationToken ct, Guid? readModelRevisionUid = null);
 }
 
 public sealed class DataSpaceException(string code, string message, int status = 422) : Exception(message)

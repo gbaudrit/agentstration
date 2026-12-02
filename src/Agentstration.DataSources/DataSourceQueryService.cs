@@ -250,8 +250,10 @@ public sealed class DataSourceQueryService(IResourceStore resources, IResourceSc
             .OrderBy(p => p.Name, StringComparer.Ordinal).ToDictionary(p => p.Name, p => p.Value);
         var contract = new { value.Selection.Source, value.Selection.SourceUid, value.Selection.AcquisitionScope, value.Selection.Contract, shape };
         if (value.Selection.DataSpacePublication is { } standalone)
-            return Digest(new { Contract = contract, standalone });
-        return Digest(contract);
+            return Digest(new { Contract = contract, standalone, value.Selection.ReadModelRevisionUid });
+        return value.Selection.ReadModelRevisionUid is { } readModel
+            ? Digest(new { Contract = contract, ReadModelRevisionUid = readModel })
+            : Digest(contract);
     }
     internal static string Digest<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, Json)));
     private static string VersionName(string name, string version) => "query-" + Digest(new { name, version });

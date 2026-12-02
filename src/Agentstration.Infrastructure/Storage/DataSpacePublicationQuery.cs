@@ -7,28 +7,32 @@ namespace Agentstration.Infrastructure.Storage;
 internal sealed class DataSpacePublicationQuery(DataSpaceService spaces, StructuredDataSpaceStorage storage) : IDataSpacePublicationQuery
 {
     public async Task<StorageDocumentDescription> DescribeAsync(DataSpaceMaterializationReference publication,
-        StorageResolutionContext consumer, CancellationToken ct)
+        StorageResolutionContext consumer, CancellationToken ct, Guid? readModelRevisionUid = null)
     {
-        var target = await ResolveAsync(publication, ct);
-        return await storage.ExecuteAsync(target, consumer, null, Proof(publication), false, (client, _) =>
+        var (target, original) = await ResolveAsync(publication, readModelRevisionUid, ct);
+        return await storage.ExecuteAsync(target, consumer, null, Proof(publication), false, async (client, token) =>
         {
+            var proof = Proof(publication);
+            var confirmed = await client.InspectAsync(new("inspect-publication", proof.Id, proof.Digest), token);
+            if (confirmed.Count != proof.Count || confirmed.SchemaDigest != proof.SchemaDigest)
+                throw Invalid();
             var description = client.Description;
             var policy = description.Policy;
             var profiles = description.QueryProfiles.Select(profile => new StorageQueryProfilePin(profile.Reference.Id,
                 profile.Reference.Version, profile.Reference.Encoding, profile.Reference.ModelDigest)).ToArray();
             var capabilities = new StorageDocumentCapabilities(policy.Get, false, false, policy.Query, description.ImmutablePublications,
                 profiles.Select(profile => new StorageQueryProfile(profile.Id, profile.Version, profile.Encoding)).ToArray());
-            return Task.FromResult(new StorageDocumentDescription(capabilities,
+            return new StorageDocumentDescription(capabilities,
                 new(policy.Get, false, false, policy.Query, false, policy.MaximumPageSize, policy.MaximumDocumentBytes,
                     policy.MaximumResultBytes, policy.QueryProfiles), profiles, description.DocumentSchema, description.SchemaDigest)
-            { SchemaSnapshot = target.Revision.Model });
-        }, ct);
+            { SchemaSnapshot = target.Revision.Model };
+        }, ct, original);
     }
 
     public async Task<StorageDocumentPage> QueryAsync(DataSpaceMaterializationReference publication,
-        StorageResolutionContext consumer, StorageDocumentQuery request, CancellationToken ct)
+        StorageResolutionContext consumer, StorageDocumentQuery request, CancellationToken ct, Guid? readModelRevisionUid = null)
     {
-        var target = await ResolveAsync(publication, ct);
+        var (target, original) = await ResolveAsync(publication, readModelRevisionUid, ct);
         return await storage.ExecuteAsync(target, consumer, null, Proof(publication), false, async (client, token) =>
         {
             var proof = Proof(publication);
@@ -39,15 +43,22 @@ internal sealed class DataSpacePublicationQuery(DataSpaceService spaces, Structu
             var page = await client.QueryAsync(new(request.RequestId, profile, request.Query, request.PageSize, request.Cursor), token);
             return new StorageDocumentPage(page.Documents.Select(record => new StorageDocumentValue(record.Id, record.Revision, record.Value)).ToArray(),
                 page.Groups, page.Cursor);
-        }, ct);
+        }, ct, original);
     }
 
-    private async Task<DataSpaceModelTarget> ResolveAsync(DataSpaceMaterializationReference publication, CancellationToken ct)
+    private async Task<(DataSpaceModelTarget Target, DataSpaceModelRevision? Original)> ResolveAsync(
+        DataSpaceMaterializationReference publication, Guid? readModelRevisionUid, CancellationToken ct)
     {
         var target = await spaces.ResolveAsync(new(publication.Address, publication.DataSpaceUid, publication.ModelRevisionUid), publication.EntitySetUid, ct);
         if (AscStructuredEvidence.Digest(target.Revision.Model.Content) != publication.ModelDigest)
             throw Invalid();
-        return target;
+        if (readModelRevisionUid is null || readModelRevisionUid == target.Revision.Uid) return (target, null);
+        var revisions = target.Space.ModelRevisions.SkipWhile(revision => revision.Uid != target.Revision.Uid).Skip(1);
+        var newer = revisions.SingleOrDefault(revision => revision.Uid == readModelRevisionUid)
+            ?? throw Invalid();
+        var entitySet = newer.EntitySets.SingleOrDefault(set => set.Uid == target.EntitySet.Uid) ?? throw Invalid();
+        if (AscStructuredEvidence.Digest(newer.Model.Content) == publication.ModelDigest) return (new(target.Space, newer, entitySet), null);
+        return (new(target.Space, newer, entitySet), target.Revision);
     }
 
     private static AscDocumentPublication Proof(DataSpaceMaterializationReference publication) =>

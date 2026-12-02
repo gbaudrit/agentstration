@@ -216,13 +216,13 @@ public sealed partial class DataSourceDatasetTests
     {
         public bool PaginateNext { get; set; }
         public Task<StorageDocumentDescription> DescribeAsync(DataSpaceMaterializationReference publication,
-            StorageResolutionContext consumer, CancellationToken ct) =>
-            inner.DescribeAsync(publication, consumer, ct);
+            StorageResolutionContext consumer, CancellationToken ct, Guid? readModelRevisionUid = null) =>
+            inner.DescribeAsync(publication, consumer, ct, readModelRevisionUid);
 
         public async Task<StorageDocumentPage> QueryAsync(DataSpaceMaterializationReference publication,
-            StorageResolutionContext consumer, StorageDocumentQuery request, CancellationToken ct)
+            StorageResolutionContext consumer, StorageDocumentQuery request, CancellationToken ct, Guid? readModelRevisionUid = null)
         {
-            var page = await inner.QueryAsync(publication, consumer, request with { Cursor = null }, ct);
+            var page = await inner.QueryAsync(publication, consumer, request with { Cursor = null }, ct, readModelRevisionUid);
             if (!PaginateNext) return page;
             PaginateNext = false;
             return page with { Cursor = "fixture-peer-page-2" };

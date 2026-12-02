@@ -22,6 +22,8 @@ public sealed class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocum
     private readonly ODataDocumentProfile profile;
     private readonly CsdlDocumentModel? model;
     private readonly AscDataSpaceTarget? adopted;
+    private readonly string? publishedModelDigest;
+    private readonly JsonElement? historicalDefaults;
     private readonly AscStructuredIngestionLimits? limits;
 
     public PostgreSqlDocumentProvider(string connectionString, JsonElement schema, TimeProvider? timeProvider = null)
@@ -42,6 +44,13 @@ public sealed class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocum
         model = new(binding, limits);
         profile = model.Query;
         adopted = binding.Target;
+        if (binding.PublishedModel is { } original)
+        {
+            var previous = new CsdlDocumentModel(binding with { Model = original, PublishedModel = null }, limits);
+            model.EnsureAdditiveFrom(previous);
+            publishedModelDigest = original.Digest;
+            historicalDefaults = model.HistoricalDefaults();
+        }
     }
 
     public IReadOnlyList<AscStructuredCapability> StructuredCapabilities => PostgreSqlStorageTypes.ModelCapabilities;
@@ -92,6 +101,32 @@ public sealed class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocum
               authority text NOT NULL, request_id text NOT NULL, request_digest text NOT NULL, result jsonb NOT NULL,
               expires_at timestamptz NOT NULL, PRIMARY KEY(authority,request_id));
             CREATE INDEX IF NOT EXISTS receipts_expiry ON asc_jsonb.receipts(expires_at);
+            CREATE OR REPLACE FUNCTION asc_jsonb.effective_object(body jsonb, shape jsonb) RETURNS jsonb
+              LANGUAGE plpgsql IMMUTABLE STRICT
+              SET search_path = pg_catalog, asc_jsonb
+              AS $$
+            DECLARE property record;
+            DECLARE member jsonb;
+            BEGIN
+              IF jsonb_typeof(body) <> 'object' THEN RETURN body; END IF;
+              FOR property IN SELECT key, value FROM jsonb_each(shape) LOOP
+                member := body -> property.key;
+                IF member IS NULL AND property.value ->> 'missing' = 'true' THEN
+                  member := coalesce(property.value -> 'value', 'null'::jsonb);
+                ELSIF property.value ? 'fields' AND jsonb_typeof(member) = 'object' THEN
+                  member := asc_jsonb.effective_object(member, property.value -> 'fields');
+                ELSIF property.value ? 'fields' AND property.value ->> 'array' = 'true'
+                      AND jsonb_typeof(member) = 'array' THEN
+                  SELECT coalesce(jsonb_agg(asc_jsonb.effective_object(value, property.value -> 'fields') ORDER BY ordinal), '[]'::jsonb)
+                  INTO member FROM jsonb_array_elements(member) WITH ORDINALITY AS items(value, ordinal);
+                END IF;
+                IF member IS NOT NULL THEN
+                  body := jsonb_set(body, ARRAY[property.key], member, true);
+                END IF;
+              END LOOP;
+              RETURN body;
+            END;
+            $$;
             """, connection) { CommandTimeout = 30 };
         await command.ExecuteNonQueryAsync(ct);
     }
@@ -157,14 +192,17 @@ public sealed class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocum
         await using var connection = await OpenAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
         await EnsurePublishedAsync(connection, transaction, context, ct);
-        if (query.IsAggregate) return await AggregateAsync(connection, transaction, context, request, position, query, builder, filter, ct);
+        var from = historicalDefaults is null ? "asc_jsonb.documents d WHERE " + Partition
+            : "(SELECT d.id,d.revision,asc_jsonb.effective_object(d.body,@historical_shape) AS body FROM asc_jsonb.documents d WHERE "
+                + Partition + ") d WHERE TRUE";
+        if (query.IsAggregate) return await AggregateAsync(connection, transaction, context, request, position, query, builder, filter, from, ct);
         var after = position is null ? "TRUE" : builder.After(query,
             JsonSerializer.Deserialize<ODataDocumentPosition>(position, AscContract.JsonOptions) ?? throw new AscException("invalid_reference", "Invalid query position."));
         var order = builder.Order(query);
         await using var command = Command(connection, transaction, context,
-            "SELECT d.id,d.revision,d.body::text FROM asc_jsonb.documents d WHERE " + Partition
+            "SELECT d.id,d.revision,d.body::text FROM " + from
             + " AND (" + filter + ") AND (" + after + ") ORDER BY " + order + " LIMIT @limit");
-        command.Parameters.AddRange(builder.Parameters.ToArray()); command.Parameters.AddWithValue("limit", request.PageSize + 1);
+        AddQueryParameters(command, builder, request.PageSize);
         var documents = new List<AscDocument>(); long bytes = 0;
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
@@ -183,8 +221,16 @@ public sealed class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocum
         return new(documents.Select(query.Project).ToArray(), [], next);
     }
 
-    private static async Task<AscDocumentProviderPage> AggregateAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, AscDocumentContext context,
-        AscDocumentQuery request, string? position, ODataDocumentQuery query, ODataJsonbSql builder, string filter, CancellationToken ct)
+    private void AddQueryParameters(NpgsqlCommand command, ODataJsonbSql builder, int pageSize)
+    {
+        command.Parameters.AddRange(builder.Parameters.ToArray());
+        command.Parameters.AddWithValue("limit", pageSize + 1);
+        if (historicalDefaults is { } shape)
+            command.Parameters.AddWithValue("historical_shape", NpgsqlDbType.Jsonb, shape.GetRawText());
+    }
+
+    private async Task<AscDocumentProviderPage> AggregateAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, AscDocumentContext context,
+        AscDocumentQuery request, string? position, ODataDocumentQuery query, ODataJsonbSql builder, string filter, string from, CancellationToken ct)
     {
         AscValidation.Require(position is null, "invalid_reference", "Bounded aggregate results have no continuation.");
         var fields = query.GroupBy.Select(g => builder.Expression(g.Expression)).ToList();
@@ -204,8 +250,8 @@ public sealed class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocum
         }
         var grouping = groups.Length == 0 ? "" : " GROUP BY " + string.Join(',', groups) + " ORDER BY " + string.Join(',', groups.Select(g => g + " ASC NULLS FIRST"));
         await using var command = Command(connection, transaction, context,
-            "SELECT " + string.Join(',', fields) + " FROM asc_jsonb.documents d WHERE " + Partition + " AND (" + filter + ")" + grouping + " LIMIT @limit");
-        command.Parameters.AddRange(builder.Parameters.ToArray()); command.Parameters.AddWithValue("limit", request.PageSize + 1);
+            "SELECT " + string.Join(',', fields) + " FROM " + from + " AND (" + filter + ")" + grouping + " LIMIT @limit");
+        AddQueryParameters(command, builder, request.PageSize);
         var results = new List<JsonElement>();
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
@@ -272,7 +318,7 @@ public sealed class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocum
         command.Parameters.AddWithValue("digest", request.Digest);
         await using var reader = await command.ExecuteReaderAsync(ct);
         AscValidation.Require(await reader.ReadAsync(ct), "version_unavailable", "The exact publication is unavailable.");
-        AscValidation.Require(reader.GetString(1) == profile.Descriptor.Reference.ModelDigest, "version_unavailable", "The publication model is unavailable.");
+        AscValidation.Require(reader.GetString(1) == (publishedModelDigest ?? profile.Descriptor.Reference.ModelDigest), "version_unavailable", "The publication model is unavailable.");
         return new(request.PublicationId, request.Digest, reader.GetInt32(0), reader.GetString(1));
     }
     public async ValueTask<AscDocumentPublication> InspectAsync(AscDocumentContext context, AscDocumentPublicationRequest request, CancellationToken ct)
@@ -284,7 +330,7 @@ public sealed class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocum
             "SELECT count,model_digest FROM asc_jsonb.publications d WHERE " + PublicationPartition + " AND digest=@digest AND sealed");
         command.Parameters.AddWithValue("digest", request.Digest); await using var reader = await command.ExecuteReaderAsync(ct);
         AscValidation.Require(await reader.ReadAsync(ct), "version_unavailable", "The sealed publication is unavailable.");
-        AscValidation.Require(reader.GetString(1) == profile.Descriptor.Reference.ModelDigest, "version_unavailable", "The publication model is unavailable.");
+        AscValidation.Require(reader.GetString(1) == (publishedModelDigest ?? profile.Descriptor.Reference.ModelDigest), "version_unavailable", "The publication model is unavailable.");
         return new(request.PublicationId, request.Digest, reader.GetInt32(0), reader.GetString(1));
     }
     public async ValueTask RetireAsync(AscDocumentContext context, AscDocumentPublicationRequest request, CancellationToken ct)
@@ -381,7 +427,7 @@ public sealed class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocum
         if (context.Selection.Publication is null) return;
         await using var command = Command(connection, transaction, context,
             "SELECT model_digest FROM asc_jsonb.publications d WHERE " + PublicationPartition + " AND sealed");
-        AscValidation.Require(await command.ExecuteScalarAsync(ct) is string model && model == profile.Descriptor.Reference.ModelDigest, "version_unavailable", "The exact sealed publication is unavailable.");
+        AscValidation.Require(await command.ExecuteScalarAsync(ct) is string model && model == (publishedModelDigest ?? profile.Descriptor.Reference.ModelDigest), "version_unavailable", "The exact sealed publication is unavailable.");
     }
     private static AscDocument ReadDocument(NpgsqlDataReader reader)
     {

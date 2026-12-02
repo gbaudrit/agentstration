@@ -74,6 +74,8 @@ public sealed partial class AscDocumentServer(
             };
             if (context.Selection.Target is not null)
                 AscStructuredEvidence.ValidateBinding(binding.ModelBinding!, context.Selection, limits);
+            if (context.ModelBinding?.PublishedModel is not null)
+                AscValidation.Require(operation is "describe" or "query" or "inspect", "forbidden", "An effective historical model is read-only.");
             AscDocumentValidation.Demand(context, operation);
             AscValidation.Require(context.Policy.DocumentIds is null || binding.Provider is IAscDocumentSubsetProvider,
                 "unsupported_capability", "The provider does not implement governed document subsets.");
@@ -146,6 +148,7 @@ public sealed partial class AscDocumentServer(
                 var authority = AscStructuredEvidence.Digest(JsonSerializer.SerializeToElement(new
                 {
                     context.Store, context.Selection, context.Subject, context.AuthorizationRevision, context.Policy,
+                    PublishedModel = context.ModelBinding?.PublishedModel?.Digest,
                     query.Profile, query.Query, query.PageSize
                 }, AscContract.JsonOptions));
                 var position = query.Cursor is null ? null : Open(query.Cursor, authority);

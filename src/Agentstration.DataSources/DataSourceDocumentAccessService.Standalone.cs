@@ -18,7 +18,7 @@ public sealed partial class DataSourceDocumentAccessService
         var consumer = await AuthorizeStandaloneAsync(selection, publication, ct);
         try
         {
-            var capabilities = await structured!.DescribeAsync(publication, consumer, ct);
+            var capabilities = await structured!.DescribeAsync(publication, consumer, ct, selection.ReadModelRevisionUid);
             EnsureStructuredContract(selection, capabilities);
             return new(selection, "", Guid.Empty, publication.PublicationId, capabilities);
         }
@@ -51,7 +51,7 @@ public sealed partial class DataSourceDocumentAccessService
             }
             else
             {
-                var document = await structured!.DescribeAsync(publication, consumer, ct);
+                var document = await structured!.DescribeAsync(publication, consumer, ct, selection.ReadModelRevisionUid);
                 EnsureStructuredContract(selection, document);
                 var pageSize = request.PageSize ?? Math.Min(50, document.Policy.MaximumPageSize);
                 if (request.Query is not { ValueKind: JsonValueKind.Object } query || JsonSerializer.SerializeToUtf8Bytes(query).Length > 8192
@@ -61,7 +61,7 @@ public sealed partial class DataSourceDocumentAccessService
                     clock.GetUtcNow().AddMinutes(4), new(Guid.NewGuid().ToString("N"), selection.Contract.Profile, query.Clone(), pageSize));
             }
             var page = await structured!.QueryAsync(publication, consumer, cursor.Query with { RequestId = Guid.NewGuid().ToString("N") },
-                ct);
+                ct, selection.ReadModelRevisionUid);
             var membership = publication.Members.Select((member, position) => new DataSourceDocumentRecord(member.Id, position))
                 .ToDictionary(member => member.DocumentId, StringComparer.Ordinal);
             if (page.Documents.Any(document => !membership.ContainsKey(document.Id)))

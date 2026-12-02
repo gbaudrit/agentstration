@@ -74,8 +74,11 @@ public sealed partial class DataSpaceService(
             var space = existing.Value;
             if (!space.Definition.Enabled)
                 throw new DataSpaceException("data_space_disabled", "The DataSpace is disabled.", 409);
-            if (space.ModelRevisions.Count != 0)
-                throw new DataSpaceException("data_space_model_already_adopted", "This adoption requires the model evolution workflow.", 409);
+            if (space.ModelRevisions.Count >= 32 || space.ModelRevisions.Any(revision => revision.Version == request.Version))
+                throw new DataSpaceException("data_space_model_version_unavailable", "The revision version is already retained or retention capacity is exhausted.", 409);
+            var previous = space.ModelRevisions.LastOrDefault();
+            if (previous is not null && request.ExpectedSchemaHash is null)
+                throw new DataSpaceException("data_space_model_preview_required", "Review the changed schema before adopting it.", 409);
             var handler = formats.SingleOrDefault(format => format.Format == request.Format)
                 ?? throw new DataSpaceException("data_space_model_format_unsupported", "The model format is not supported.");
             var model = await schemaBindings.ResolveAsync("/model", request.Model, new(scope, ns, request.Format), token);
@@ -84,8 +87,16 @@ public sealed partial class DataSpaceService(
             var sets = handler.EntitySets(model, token);
             if (sets is not { Count: > 0 and <= 32 } || sets.Distinct(StringComparer.Ordinal).Count() != sets.Count)
                 throw new DataSpaceException("data_space_entity_sets_invalid", "Choose a model with bounded unique entity sets.");
-            var revision = new DataSpaceModelRevision(Guid.NewGuid(), request.Version, model,
-                sets.Select(set => new DataSpaceEntitySet(Guid.NewGuid(), set)).ToArray(), clock.GetUtcNow());
+            if (previous is not null)
+            {
+                if (previous.Model.Format != model.Format || previous.Model.Dialect != model.Dialect
+                    || !previous.EntitySets.All(set => sets.Contains(set.Name, StringComparer.Ordinal)))
+                    throw new DataSpaceException("data_space_model_incompatible", "Existing entity sets and their model dialect must remain available.", 409);
+                handler.EnsureAdditive(previous, model, token);
+            }
+            var values = sets.Select(set => previous?.EntitySets.SingleOrDefault(old => old.Name == set)
+                ?? new DataSpaceEntitySet(Guid.NewGuid(), set)).ToArray();
+            var revision = new DataSpaceModelRevision(Guid.NewGuid(), request.Version, model, values, clock.GetUtcNow());
             foreach (var set in revision.EntitySets)
                 await provider.CheckAsync(new(space, revision, set), new(scope, space.Address), token);
 

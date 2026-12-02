@@ -28,6 +28,8 @@ public sealed record DataSourceDocumentSelection
     public string? AcquisitionId { get; init; }
     public Guid? AcquisitionUid { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ReadModelRevisionUid { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DataSpaceMaterializationReference? DataSpacePublication { get; init; }
 }
 

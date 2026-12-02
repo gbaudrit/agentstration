@@ -41,6 +41,76 @@ public sealed class CsdlDocumentModel
         Query = new(binding.Model.Content, model, EntitySet);
     }
 
+    /// <summary>Checks that existing storage values retain their type and meaning in a later model.</summary>
+    public void EnsureAdditiveFrom(CsdlDocumentModel previous)
+    {
+        var before = previous.EntitySet.EntityType;
+        var after = EntitySet.EntityType;
+        AscValidation.Require(before.Key().Single().Name == after.Key().Single().Name,
+            "incompatible_model", "An adopted entity key cannot change.");
+        EnsureProperties(before, after);
+    }
+
+    private static void EnsureProperties(IEdmStructuredType previous, IEdmStructuredType next)
+    {
+        foreach (var oldProperty in previous.StructuralProperties())
+        {
+            AscValidation.Require(next.FindProperty(oldProperty.Name) is IEdmStructuralProperty,
+                "incompatible_model", "An adopted property cannot be removed.");
+            var newProperty = (IEdmStructuralProperty)next.FindProperty(oldProperty.Name);
+            AscValidation.Require(oldProperty.DefaultValueString == newProperty.DefaultValueString,
+                "incompatible_model", "An adopted property default cannot change.");
+            EnsureType(oldProperty.Type, newProperty.Type);
+        }
+        foreach (var newProperty in next.StructuralProperties().Where(property => previous.FindProperty(property.Name) is null))
+        {
+            AscValidation.Require(newProperty.Type.IsNullable || newProperty.DefaultValueString is not null,
+                "incompatible_model", "A new property must allow missing historical values.");
+        }
+    }
+
+    private static void EnsureType(IEdmTypeReference previous, IEdmTypeReference next)
+    {
+        AscValidation.Require(previous.IsNullable == next.IsNullable && previous.TypeKind() == next.TypeKind(),
+            "incompatible_model", "An adopted property type, cardinality or nullability cannot change.");
+        if (previous.IsCollection())
+            EnsureType(previous.AsCollection().ElementType(), next.AsCollection().ElementType());
+        else if (previous.IsComplex())
+            EnsureProperties(previous.AsComplex().ComplexDefinition(), next.AsComplex().ComplexDefinition());
+        else
+            AscValidation.Require(previous.IsEquivalentTo(next), "incompatible_model", "An adopted property type or facet cannot change.");
+    }
+
+    /// <summary>Bounded shape used by the provider to apply effective values without modifying retained data.</summary>
+    public JsonElement HistoricalDefaults() => JsonSerializer.SerializeToElement(DefaultShape(EntitySet.EntityType));
+
+    private static Dictionary<string, object> DefaultShape(IEdmStructuredType type)
+    {
+        var result = new Dictionary<string, object>(StringComparer.Ordinal);
+        foreach (var property in type.StructuralProperties())
+        {
+            var reference = property.Type.IsCollection() ? property.Type.AsCollection().ElementType() : property.Type;
+            if (reference.IsComplex())
+            {
+                result.Add(property.Name, new { fields = DefaultShape(reference.AsComplex().ComplexDefinition()),
+                    array = property.Type.IsCollection(), missing = property.Type.IsNullable });
+            }
+            else if (property.DefaultValueString is { } literal)
+            {
+                var value = reference.PrimitiveKind() switch
+                {
+                    EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Int64 or EdmPrimitiveTypeKind.Decimal or EdmPrimitiveTypeKind.Boolean
+                        => JsonSerializer.Deserialize<JsonElement>(literal),
+                    _ => JsonSerializer.SerializeToElement(literal)
+                };
+                result.Add(property.Name, new { value = Value(value, property.Type, [], 0), missing = true });
+            }
+            else if (property.Type.IsNullable)
+                result.Add(property.Name, new { missing = true });
+        }
+        return result;
+    }
+
     private static void CheckType(IEdmStructuredType type, int depth)
     {
         AscValidation.Require(depth <= 8 && type.BaseType is null && !type.IsOpen

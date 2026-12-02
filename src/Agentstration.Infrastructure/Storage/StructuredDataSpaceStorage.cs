@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Agentstration.Asc.Abstractions;
 using Agentstration.Asc.Client;
+using Agentstration.Asc.OData;
 using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.Schemas;
@@ -9,7 +10,7 @@ using Agentstration.Storage.Contracts;
 
 namespace Agentstration.Infrastructure.Storage;
 
-internal sealed class CsdlDataSpaceModelFormat : IDataSpaceModelFormat
+internal sealed class CsdlDataSpaceModelFormat(AscStructuredIngestionLimits limits) : IDataSpaceModelFormat
 {
     public string Format => SchemaFormatIds.CsdlJson;
     public IReadOnlyList<string> EntitySets(SchemaBindingSnapshot model, CancellationToken cancellationToken)
@@ -19,6 +20,30 @@ internal sealed class CsdlDataSpaceModelFormat : IDataSpaceModelFormat
             throw new DataSpaceException("data_space_model_invalid", "The model requires a valid entity container.");
         return container.Elements.OfType<Microsoft.OData.Edm.IEdmEntitySet>().Select(set => set.Name)
             .Order(StringComparer.Ordinal).ToArray();
+    }
+
+    public void EnsureAdditive(DataSpaceModelRevision previous, SchemaBindingSnapshot next, CancellationToken ct)
+    {
+        try
+        {
+            foreach (var set in previous.EntitySets)
+            {
+                ct.ThrowIfCancellationRequested();
+                Model(next, set.Name).EnsureAdditiveFrom(Model(previous.Model, set.Name));
+            }
+        }
+        catch (AscException exception)
+        {
+            throw new DataSpaceException("data_space_model_incompatible", exception.Message, 409);
+        }
+    }
+
+    private CsdlDocumentModel Model(SchemaBindingSnapshot snapshot, string set)
+    {
+        var definition = new AscModelDefinition(snapshot.Format, snapshot.Dialect!, snapshot.Source?.Version ?? "inline",
+            AscStructuredEvidence.Digest(snapshot.Content), snapshot.Content);
+        var target = new AscDataSpaceTarget(new string('0', 32), new string('0', 32), new string('0', 32), definition.Digest);
+        return new(new AscModelBinding(target, set, definition, null, null, null), limits);
     }
 }
 
@@ -36,7 +61,7 @@ internal sealed class StructuredDataSpaceStorage(
     internal async Task<T> ExecuteAsync<T>(
         DataSpaceModelTarget target, StorageResolutionContext consumer, StructuredIngestionBinding? data,
         AscDocumentPublication? publication, bool publish, Func<AscDocumentClient, CancellationToken, Task<T>> execute,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, DataSpaceModelRevision? publishedModel = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
@@ -56,6 +81,9 @@ internal sealed class StructuredDataSpaceStorage(
                 ? new AscModelBinding(selectionIdentity, target.EntitySet.Name, modelDefinition, null, null, null)
                 : new AscModelBinding(selectionIdentity, target.EntitySet.Name, modelDefinition,
                     data.Source, data.Mapping, data.Profile, data.Adaptation);
+            if (publishedModel is not null)
+                accepted = accepted with { PublishedModel = new(publishedModel.Model.Format, publishedModel.Model.Dialect!, publishedModel.Version,
+                    AscStructuredEvidence.Digest(publishedModel.Model.Content), publishedModel.Model.Content) };
             var policy = new AscDocumentPolicy(selectionIdentity.EntitySetId, Get: publication is not null,
                 Query: true, Publish: publish, QueryProfiles: matching.Select(c => c.Query.Id).Distinct(StringComparer.Ordinal).ToArray());
             if (storage.Envelope.ValueKind == JsonValueKind.Object
@@ -76,6 +104,17 @@ internal sealed class StructuredDataSpaceStorage(
             { ModelBinding = accepted };
             var legacyTarget = new StorageDocumentTarget(storage.Reference, consumer, target.EntitySet.Uid, new(), publication?.Id);
             return await remote.ExecuteDocumentsAsync(storage, legacyTarget, effective, execute, timeout.Token);
+        }
+        catch (AscException ex) when (ex.Code is "structured_ingestion_logical_limit" or "structured_ingestion_request_limit"
+            or "structured_ingestion_records_limit")
+        {
+            var message = ex.Code switch
+            {
+                "structured_ingestion_records_limit" => "The projected collection exceeds the storage provider's configured record limit.",
+                "structured_ingestion_request_limit" => "The ingestion request exceeds the storage provider's configured request size limit.",
+                _ => "The logical input exceeds the storage provider's configured size limit."
+            };
+            throw new DataSpaceException(ex.Code, message);
         }
         catch (AscException ex)
         {

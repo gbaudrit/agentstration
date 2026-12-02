@@ -13,7 +13,11 @@ public sealed record AscDataSpaceTarget(string DataSpaceId, string EntitySetId, 
 public sealed record AscModelBinding(
     AscDataSpaceTarget Target, string EntitySetName, AscModelDefinition Model,
     AscModelDefinition? Source = null, AscModelDefinition? Mapping = null, AscProfileReference? IngestionProfile = null,
-    AscModelDefinition? Adaptation = null);
+    AscModelDefinition? Adaptation = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AscModelDefinition? PublishedModel { get; init; }
+}
 
 /// <summary>Provider-specific combinability evidence, independent of model and query languages.</summary>
 public sealed record AscStructuredCapability(
@@ -110,6 +114,13 @@ public static class AscStructuredEvidence
             && (binding.Mapping is null) == (binding.IngestionProfile is null)
             && (binding.Adaptation is null || binding.Mapping is not null),
             "invalid_mapping", "An ingestion binding requires source, mapping and exact profile definitions.");
+        if (binding.PublishedModel is { } published)
+        {
+            ValidateDefinition(published, maximumDefinitionBytes);
+            AscValidation.Require(binding.Source is null && selection.Publication is not null && selection.PublicationDigest is not null
+                && published.Format == binding.Model.Format && published.Dialect == binding.Model.Dialect
+                && published.Digest != binding.Model.Digest, "invalid_reference", "An explicit historical read needs a different compatible model.");
+        }
         if (binding.IngestionProfile is { } profile)
         {
             AscValidation.RequestId(profile.Id);

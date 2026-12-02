@@ -48,7 +48,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         var (_, workspace) = await AuthorizeAsync(selection, false, ct);
         var acquisition = await ResolveAcquisitionAsync(selection, null, workspace, ct);
         var retained = StructuredPublication(acquisition);
-        var capabilities = await StructuredDescriptionAsync(acquisition, retained, ct);
+        var capabilities = await StructuredDescriptionAsync(acquisition, retained, ct, selection.ReadModelRevisionUid);
         EnsureStructuredContract(selection, capabilities);
         return new(selection, acquisition.Name, acquisition.Uid, retained.PublicationId, capabilities);
     }
@@ -183,7 +183,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         DataSourceDocumentSelection selection, CancellationToken ct)
     {
         var retained = StructuredPublication(acquisition);
-        var capabilities = await StructuredDescriptionAsync(acquisition, retained, ct);
+        var capabilities = await StructuredDescriptionAsync(acquisition, retained, ct, selection.ReadModelRevisionUid);
         EnsureStructuredContract(selection, capabilities);
         return capabilities;
     }
@@ -195,7 +195,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         _ = await DescribeSelectedAsync(acquisition, selection, ct);
         try
         {
-            var result = await structured!.QueryAsync(retained, acquisition.Publication!.Target.Consumer with { ConsumerScopeRef = execution.ConsumerScope }, request, ct);
+            var result = await structured!.QueryAsync(retained, acquisition.Publication!.Target.Consumer with { ConsumerScopeRef = execution.ConsumerScope }, request, ct, selection.ReadModelRevisionUid);
             return (retained.PublicationId, result, retained.Members.Select((member, index) =>
                 new DataSourceDocumentRecord(member.Id, index)).ToDictionary(record => record.DocumentId, StringComparer.Ordinal));
         }
@@ -203,13 +203,13 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
     }
 
     private async Task<StorageDocumentDescription> StructuredDescriptionAsync(DataSourceAcquisitionResource acquisition,
-        DataSpaceMaterializationReference retained, CancellationToken ct)
+        DataSpaceMaterializationReference retained, CancellationToken ct, Guid? readModelRevisionUid = null)
     {
         if (structured is null) throw Error("data_source_document_acquisition_unsupported");
         try
         {
             return await structured.DescribeAsync(retained,
-                acquisition.Publication!.Target.Consumer with { ConsumerScopeRef = execution.ConsumerScope }, ct);
+                acquisition.Publication!.Target.Consumer with { ConsumerScopeRef = execution.ConsumerScope }, ct, readModelRevisionUid);
         }
         catch (DataSpaceException ex) { throw Error(ex.Code); }
     }

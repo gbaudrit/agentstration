@@ -73,6 +73,44 @@ public sealed class StructuredPostgreSqlTests
         Assert.AreEqual("version_unavailable", wrong.Code);
     }
 
+    [TestMethod]
+    public async Task NewerModelUsesTheSameEffectiveDefaultsForProjectionFilterSortAndAggregates()
+    {
+        var connection = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
+        if (string.IsNullOrEmpty(connection))
+            Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the local PostgreSQL lane.");
+        var binding = Binding();
+        var original = new PostgreSqlDocumentProvider(connection, binding);
+        await original.InitializeAsync(default);
+        var context = Context(binding);
+        var request = Ingest("""{"items":[{"title":"x"},{"title":"y"},{"title":"z"}]}""");
+        var publication = await original.PrepareAsync(context, await PrepareAsync(original, context, request), default);
+        context = Retained(context, publication);
+        await original.SealAsync(context, new("seal", publication.Id, publication.Digest), default);
+        var content = Json(Definition.GetRawText().Replace(
+            "\"title\":{\"$Type\":\"Edm.String\"}",
+            "\"rank\":{\"$Type\":\"Edm.Int64\",\"$DefaultValue\":7},\"title\":{\"$Type\":\"Edm.String\"}", StringComparison.Ordinal));
+        var model = Native(CsdlDocumentModel.Format, CsdlDocumentModel.Dialect, content);
+        var newer = new AscModelBinding(binding.Target with { AdoptionId = "updated", ModelDigest = model.Digest },
+            binding.EntitySetName, model, null, null, null) { PublishedModel = binding.Model };
+        var evolved = new PostgreSqlDocumentProvider(connection, newer);
+        var historical = context with { Selection = context.Selection with { Target = newer.Target }, ModelBinding = newer };
+        var profile = evolved.QueryProfiles.Single().Reference;
+        var query = new AscDocumentQuery("query", profile,
+            Json("""{"$select":"title,rank","$filter":"rank eq 7","$orderby":"rank,title"}"""), 1);
+        var first = await evolved.QueryAsync(historical, query, null, default);
+        Assert.AreEqual(7L, first.Documents.Single().Value.GetProperty("rank").GetInt64());
+        Assert.AreEqual("x", first.Documents.Single().Value.GetProperty("title").GetString());
+        Assert.IsNotNull(first.Position);
+        var second = await evolved.QueryAsync(historical, query, first.Position, default);
+        Assert.AreEqual("y", second.Documents.Single().Value.GetProperty("title").GetString());
+        var aggregated = await evolved.QueryAsync(historical, new("aggregate", profile,
+            Json("""{"$apply":"aggregate(rank with sum as Total)"}"""), 5), null, default);
+        Assert.AreEqual(21L, aggregated.Groups.Single().GetProperty("Total").GetInt64());
+        var originalRow = await original.GetAsync(context, new("get", first.Documents.Single().Id), default);
+        Assert.IsFalse(originalRow.Value.TryGetProperty("rank", out _));
+    }
+
     private static async Task<AscDocumentPrepare> PrepareAsync(PostgreSqlDocumentProvider provider, AscDocumentContext context, AscStructuredIngest request) =>
         new(request.RequestId, request.NotAfter, request.PublicationId, await provider.MaterializeAsync(context, request, default))
         { IngestionDigest = AscStructuredEvidence.Digest(request.LogicalData) };
