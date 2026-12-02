@@ -204,6 +204,7 @@ public sealed class DataSourceQueryService(IResourceStore resources, IResourceSc
         var selection = version.Definition.Selection;
         if (acquisition is not null)
         {
+            if (selection.DataSpacePublication is not null) throw Error("data_source_query_acquisition_not_applicable");
             if (request.AcquisitionId is not null && request.AcquisitionId != acquisition.Id) throw Error("data_source_document_acquisition_mismatch");
             selection = selection with { Mode = DataSourceDocumentSelectionModes.Exact, AcquisitionId = acquisition.Id, AcquisitionUid = acquisition.Uid };
         }
@@ -247,7 +248,10 @@ public sealed class DataSourceQueryService(IResourceStore resources, IResourceSc
         var shape = value.Query.EnumerateObject().Where(p => value.Selection.Contract.Profile.Id != "odata/4.01"
             || p.Name is not ("$filter" or "$orderby" or "$top" or "$skip"))
             .OrderBy(p => p.Name, StringComparer.Ordinal).ToDictionary(p => p.Name, p => p.Value);
-        return Digest(new { value.Selection.Source, value.Selection.SourceUid, value.Selection.AcquisitionScope, value.Selection.Contract, shape });
+        var contract = new { value.Selection.Source, value.Selection.SourceUid, value.Selection.AcquisitionScope, value.Selection.Contract, shape };
+        if (value.Selection.DataSpacePublication is { } standalone)
+            return Digest(new { Contract = contract, standalone });
+        return Digest(contract);
     }
     internal static string Digest<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, Json)));
     private static string VersionName(string name, string version) => "query-" + Digest(new { name, version });

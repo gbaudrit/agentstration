@@ -11,13 +11,17 @@ using Agentstration.Asc.Aep;
 using Agentstration.Asc.Server;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.DataSpaces;
 using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Extensions.PostgreSql;
 using Agentstration.Infrastructure.ConnectedServices;
 using Agentstration.Infrastructure.Storage;
+using Agentstration.JsonSchemaToEdm;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Schemas;
+using Agentstration.Schemas.Contracts;
 using Agentstration.Secrets;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Storage;
@@ -48,6 +52,28 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
     public Guid Collection => Storage.Definition.Collections.Single(c => c.Name == "shared").Uid;
     public StorageDocumentTarget Target(ResourceScopeRef consumer) => new(Reference, new(consumer, Storage.Address), Collection,
         Storage.Definition.Collections.Single(c => c.Uid == Collection).Policy);
+    internal async Task<StructuredIngestionDesign> AdoptAsync(IServiceProvider services, ResourceScopeRef owner, string name,
+        SchemaBinding schema, IReadOnlyList<string> properties, string materializationPath = "", SchemaBinding? sharedModel = null)
+    {
+        var models = services.GetRequiredService<IStructuredModelAuthoring>();
+        var draft = new StructuredModelPreviewRequest(schema,
+            new(materializationPath, properties.Select(property => new PropertySelection(property)).ToArray()), "Record", "Records");
+        var preview = await models.PreviewAsync(draft, default);
+        Assert.IsNotNull(preview.Model, JsonSerializer.Serialize(preview.Diagnostics));
+        Assert.IsNotNull(preview.Mapping, JsonSerializer.Serialize(preview.Diagnostics));
+        var spaces = services.GetRequiredService<DataSpaceService>();
+        var space = await spaces.CreateAsync(new(name, new(name, Reference), owner), default);
+        var adopted = await spaces.AdoptAsync(owner, space.Value.Namespace, space.Value.Name,
+            new("1.0.0", preview.Format, sharedModel ?? InlineSchema(preview.Model.Value, preview.Format, preview.Dialect)),
+            space.ETag, default);
+        var revision = adopted.Value.ModelRevisions.Single();
+        return new(new(new(owner, space.Value.Namespace, space.Value.Kind, space.Value.Name), space.Value.Uid, revision.Uid),
+            revision.EntitySets.Single().Uid, schema, JsonSerializer.SerializeToElement(preview.Mapping, JsonSerializerOptions.Web));
+    }
+
+    internal static SchemaBinding InlineSchema(JsonElement schema, string format = SchemaFormatIds.JsonSchema, string? dialect = null) =>
+        new() { Inline = new() { Format = format, Dialect = dialect, Content = schema } };
+
     public async ValueTask DisposeAsync() { await extension.StopAsync(); await extension.DisposeAsync(); }
 
     internal static async Task<StructuredStorageFixture> StartAsync(IServiceProvider services, HttpClient secretClient,

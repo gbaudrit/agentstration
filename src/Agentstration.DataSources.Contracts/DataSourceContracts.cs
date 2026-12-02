@@ -108,13 +108,11 @@ public sealed record DataSourceOperationAcquisitionBinding(
 }
 
 /// <summary>A logical dataset rule. Its effective UID partition is assigned by the server, never by a caller.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record DataSourceDatasetProperties(
     StorageRevisionReference? Storage, StorageContentPolicy Rule,
     DataSourceOperationAcquisitionBinding Acquisition)
 {
-    /// <summary>Explicit structured acquisition target; null retains the content profile.</summary>
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public Guid? DocumentCollectionUid { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StructuredIngestionDesign? Structured { get; init; }
     [JsonIgnore] public bool Retained => Storage is not null || Structured is not null;

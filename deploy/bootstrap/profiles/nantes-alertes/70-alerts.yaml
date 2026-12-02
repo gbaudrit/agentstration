@@ -7,8 +7,7 @@ definition:
   dataset:
     storage:
       resourceRef:
-        name: nantes-alertes-jsonb
-    documentCollection: alertes
+        name: nantes-alertes-content
     rule:
       read: true
       prefix: ""

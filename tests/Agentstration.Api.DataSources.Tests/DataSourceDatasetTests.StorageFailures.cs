@@ -4,8 +4,6 @@ using System.Text.Json;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
-using Agentstration.Storage;
-using Agentstration.Storage.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -14,10 +12,10 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    [DataRow("backend_connection_refused", 503)]
-    [DataRow("backend_unavailable", 503)]
-    [DataRow("backend_timeout", 504)]
-    public async Task StructuredAcquisitionRetriesTransientBackendFailureWithItsAcceptedIdentity(string reason, int status)
+    [DataRow("backend_connection_refused")]
+    [DataRow("backend_unavailable")]
+    [DataRow("backend_timeout")]
+    public async Task StructuredAcquisitionRetriesTransientBackendFailureWithItsAcceptedIdentity(string reason)
     {
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
@@ -25,25 +23,20 @@ public sealed partial class DataSourceDatasetTests
         var inputs = await PrepareAsync(factory.Services);
         using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(inputs.Context);
         using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
-        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, false);
-        storage.Bindings.FailureCode = reason;
-        var target = await factory.Services.GetRequiredService<StorageDocumentService>().ResolveTargetAsync(Owner,
-            storage.Storage.Namespace, storage.Storage.Name, storage.Collection, default);
-        var failure = await Assert.ThrowsAsync<StorageException>(() => factory.Services.GetRequiredService<IStorageDocumentGateway>()
-            .PutAsync(target, new("unavailable", DateTimeOffset.UtcNow.AddMinutes(1), "document", JsonSerializer.SerializeToElement(new { })), default));
-        Assert.AreEqual("storage_documents_" + reason, failure.Code);
-        Assert.AreEqual(status, failure.StatusCode);
-        Assert.DoesNotContain("PRIVATE", failure.ToString());
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
+        var schema = StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""{"type":"object","properties":{"dataset":{"type":"string"}}}"""));
+        var design = await storage.AdoptAsync(factory.Services, Owner, "retry-space", schema, ["dataset"]);
         var source = Source("unavailable-documents", inputs, JsonSerializer.SerializeToElement(new { dataset = "alerts" }));
         source = source with
         {
             Definition = source.Definition with
             {
                 Dataset = source.Definition.Dataset! with
-                { Storage = storage.Reference, DocumentCollectionUid = storage.Collection }
+                { Storage = null, Structured = design }
             }
         };
         var saved = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(source, default);
+        storage.Bindings.FailureCode = reason;
         using var started = await client.PostAsJsonAsync($"/api/datasources/{saved.Value.Name}/acquisitions?scopeRef=/instance", new StartDataSourceAcquisitionRequest());
         Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode);
         var acquisition = (await started.Content.ReadFromJsonAsync<DataSourceAcquisitionResource>())!;
@@ -55,10 +48,13 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsNotNull(acquisition.WriteNotAfter);
         Assert.IsTrue(acquisition.State is DataSourceAcquisitionState.Pending or DataSourceAcquisitionState.Running);
         Assert.IsNull(acquisition.Manifest);
+        Assert.IsNull(acquisition.StructuredReceipt);
         storage.Bindings.FailureCode = null;
         var recovered = await WaitAsync(client, acquisition.Name);
         Assert.AreEqual(acquisition.Uid, recovered.Uid);
         Assert.HasCount(1, recovered.Manifest!.Artifacts);
-        Assert.HasCount(1, recovered.Publication!.Records!.Members);
+        Assert.HasCount(1, recovered.Publication!.DataSpace!.Members);
+        Assert.AreEqual(recovered.Name, recovered.StructuredReceipt!.PublicationId);
+        Assert.AreEqual(design.Destination.Uid, recovered.Publication.DataSpace.DataSpaceUid);
     }
 }

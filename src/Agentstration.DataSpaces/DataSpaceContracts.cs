@@ -43,6 +43,14 @@ public interface IDataSpaceProviderValidation
     Task CheckAsync(DataSpaceModelTarget target, StorageResolutionContext consumer, CancellationToken cancellationToken);
 }
 
+public interface IDataSpacePublicationQuery
+{
+    Task<StorageDocumentDescription> DescribeAsync(DataSpaceMaterializationReference publication,
+        StorageResolutionContext consumer, CancellationToken ct);
+    Task<StorageDocumentPage> QueryAsync(DataSpaceMaterializationReference publication,
+        StorageResolutionContext consumer, StorageDocumentQuery request, CancellationToken ct);
+}
+
 public sealed class DataSpaceException(string code, string message, int status = 422) : Exception(message)
 {
     public string Code { get; } = code;

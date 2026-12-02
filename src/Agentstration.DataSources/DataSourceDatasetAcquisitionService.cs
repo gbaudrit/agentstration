@@ -21,7 +21,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
     IDataSourceAcquisitionFlowGateway flows,
     TimeProvider clock,
     IStoredArtifactRegistrar artifacts, IDataSourceHistoryMaintenance? history = null,
-    DataSourceDocumentStorage? documentStorage = null, IStoragePublicationGateway? recordPublications = null,
+    IStoragePublicationGateway? recordPublications = null,
     IStructuredIngestion? structuredIngestion = null)
 {
     private readonly DataSourceExecutionContext execution = new(current, scopes);
@@ -438,26 +438,22 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             throw Invalid("data_source_content_unavailable", "The dataset content is unavailable.");
         if (acquisition.ContentRetiredAt is not null || acquisition.Content is not { } item || acquisition.State != DataSourceAcquisitionState.Succeeded)
             throw Invalid("data_source_content_unavailable", "The acquisition has no published content.");
-        if (acquisition.Publication is { DataSpace: not null } structured)
+        if (recordPublications is null || acquisition.Publication is not { } publication
+            || publication.Records?.DocumentPublication is not null || acquisition.RecordContract is null
+            || publication.Key != item.Key || publication.Version != item.Version
+            || publication.Length != item.Length || publication.Sha256 != item.Sha256)
+            throw ContentVersionUnavailable();
+        if (publication.DataSpace is null)
         {
-            if (recordPublications is null || structured.Key != item.Key || structured.Version != item.Version
-                || structured.Length != item.Length || structured.Sha256 != item.Sha256)
+            var target = DataSourceDatasetCompositionService.Target(acquisition, execution.ConsumerScope);
+            if (publication.Records is null || publication.Target.Storage != target.Storage || publication.Target.DocumentCollectionUid is not null)
                 throw ContentVersionUnavailable();
-            var bytes = await recordPublications.ReadAsync(structured, offset, maximumBytes, cancellationToken);
-            return new(item, offset, Convert.ToBase64String(bytes.Span), offset + bytes.Length == item.Length);
         }
-        var target = DataSourceDatasetCompositionService.Target(acquisition, execution.ConsumerScope);
-        if (acquisition.Publication is { } publication)
-        {
-            if (documentStorage is null || publication.Records is null || acquisition.RecordContract is null || publication.Target.Storage != target.Storage
-                || publication.Target.DocumentCollectionUid != target.DocumentCollectionUid
-                || publication.Key != item.Key || publication.Version != item.Version
-                || publication.Length != item.Length || publication.Sha256 != item.Sha256)
-                throw ContentVersionUnavailable();
-            return await documentStorage.ReadAsync(publication,
-                item, offset, maximumBytes, cancellationToken);
-        }
-        throw ContentVersionUnavailable();
+        if (offset < 0 || offset > publication.Length || maximumBytes < 1 || publication.Target.Policy.MaximumReadBytes < 1)
+            throw Invalid("data_source_content_range_invalid", "The acquired content read exceeds its bounds.");
+        var bytes = await recordPublications.ReadAsync(publication, offset,
+            Math.Min(maximumBytes, publication.Target.Policy.MaximumReadBytes), cancellationToken);
+        return new(item, offset, Convert.ToBase64String(bytes.Span), offset + bytes.Length == item.Length);
     }
 
     public async Task<StoredResource<DataSourceAcquisitionResource>> ReconcileArtifactAsync(

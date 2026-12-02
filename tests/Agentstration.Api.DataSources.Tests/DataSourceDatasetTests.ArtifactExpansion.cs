@@ -19,10 +19,9 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(true, false)]
-    [DataRow(false, true)]
-    public async Task ProjectedRecordsExpandIntoIndependentDataSourceArtifactsAndConsumedInputs(bool structuredStorage, bool direct)
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ProjectedRecordsExpandIntoIndependentDataSourceArtifactsAndConsumedInputs(bool direct)
     {
         await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
@@ -33,7 +32,6 @@ public sealed partial class DataSourceDatasetTests
         var inputs = await PrepareAsync(factory.Services, emptyInput: true, operationResult: raw, declareAcquisitionOutput: false, operationOutputSchema: schema);
         using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(inputs.Context);
         using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
-        await using var structured = structuredStorage ? await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, false, item) : null;
         FlowCompositionCall[] calls =
         [
             new() { Function = new("json-explode-builtin", "1.0.0", Owner), Parameters = JsonSerializer.SerializeToElement(new { path = "/items" }) },
@@ -58,8 +56,7 @@ public sealed partial class DataSourceDatasetTests
                 Dataset = source.Definition.Dataset! with
                 {
                     Transformations = analysis.Calls,
-                    Storage = direct ? null : structured?.Reference ?? inputs.Storage,
-                    DocumentCollectionUid = structured?.Collection,
+                    Storage = direct ? null : inputs.Storage,
                     Lifecycle = direct ? new() { AllowDirect = true } : new() { TimeToLive = TimeSpan.FromHours(1), KeepHistory = true, HistoryRetention = TimeSpan.FromDays(1) }
                 }
             }

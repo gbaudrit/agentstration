@@ -15,7 +15,7 @@ public sealed class DataSourceDatasetCompositionService(
     ConnectedServiceOperationService operations,
     IStorageResolver storage,
     IDataSourceAcquisitionCompositionResolver flows, IFlowCompositionResolver? sequences = null,
-    DataSourceDocumentStorage? documentStorage = null, ISchemaBindingResolver? schemaBindings = null,
+    ISchemaBindingResolver? schemaBindings = null,
     IStoragePublicationGateway? publications = null, DataSourceContentOptions? options = null,
     IStructuredIngestion? structuredIngestion = null)
 {
@@ -49,20 +49,12 @@ public sealed class DataSourceDatasetCompositionService(
         {
             var consumerContext = new StorageResolutionContext(consumer, source.Address);
             var target = await storage.ResolveAsync(inputStorage, consumerContext, cancellationToken);
-            if (definition.DocumentCollectionUid is not null)
-            {
-                if (documentStorage is null) throw Invalid("data_source_document_storage_unavailable", "Structured acquisition storage is unavailable.");
-                await documentStorage.ValidateAsync(inputStorage, consumerContext, definition, cancellationToken);
-            }
-            else
-            {
-                if (!target.Capabilities.List || !target.Capabilities.Read || !target.Capabilities.Write
-                    || !definition.Rule.List || !definition.Rule.Read || !definition.Rule.Write)
-                    throw Invalid("data_source_storage_capability_required", "Acquisition requires list, read and write capabilities.");
-                var effective = definition.Rule with { Prefix = partition };
-                if (publications is null) throw Invalid("data_source_record_storage_unavailable", "JSON record publication is unavailable.");
-                await publications.ValidateAsync(new(inputStorage, consumerContext, effective), cancellationToken);
-            }
+            if (!target.Capabilities.List || !target.Capabilities.Read || !target.Capabilities.Write
+                || !definition.Rule.List || !definition.Rule.Read || !definition.Rule.Write)
+                throw Invalid("data_source_storage_capability_required", "Acquisition requires list, read and write capabilities.");
+            var effective = definition.Rule with { Prefix = partition };
+            if (publications is null) throw Invalid("data_source_record_storage_unavailable", "JSON record publication is unavailable.");
+            await publications.ValidateAsync(new(inputStorage, consumerContext, effective), cancellationToken);
         }
         AcceptedStructuredIngestion? ingestion = null;
         if (definition.Structured is { } design)
@@ -208,9 +200,7 @@ public sealed class DataSourceDatasetCompositionService(
 
     public static void ValidateLifecycle(DataSourceDatasetProperties definition)
     {
-        if (definition.DocumentCollectionUid is { } collection && (collection == Guid.Empty || definition.Storage is null))
-            throw Invalid("data_source_document_collection_required", "Structured acquisition requires an exact Storage and collection.");
-        if (definition.Structured is not null && (definition.Storage is not null || definition.DocumentCollectionUid is not null))
+        if (definition.Structured is not null && definition.Storage is not null)
             throw Invalid("data_source_structured_destination_conflict", "Choose a DataSpace as the sole structured destination.");
         var policy = definition.Lifecycle;
         if (!definition.Retained && policy?.AllowDirect != true)
@@ -240,8 +230,7 @@ public sealed class DataSourceDatasetCompositionService(
         var dataset = acquisition.Dataset!;
         return new(dataset.Definition.Storage ?? throw Invalid("data_source_content_unavailable", "This acquisition has no retained input Storage."),
             new(consumer, ResourceAddress.Create(acquisition.DataSourceNamespace, DataSourceResourceKinds.DataSource, acquisition.DataSourceName)),
-            dataset.Definition.Rule with { Prefix = dataset.Partition })
-        { DocumentCollectionUid = dataset.Definition.DocumentCollectionUid };
+            dataset.Definition.Rule with { Prefix = dataset.Partition });
     }
 
     public static void ValidateValue(JsonElement schema, JsonElement value, int maximumBytes = DataSourceContentOptions.DefaultMaximumValueBytes)
