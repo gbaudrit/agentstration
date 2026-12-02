@@ -1,5 +1,21 @@
 # Feature activation and scoped access smoke evidence
 
+## Unified Access draft (latest)
+
+Code: `6fcf701e`, including the transactional implementation `f99188de`, valid shared action rendering `fdeb9724` and grouped refusal/inheritance refinement `c1105659`. The earlier sections below record previous iterations.
+
+The local Release executable uses the governed-inventory fixture, a newly created user Workspace and an independently refused Tool. Upper global and targeted Workspace/Tenant grants immediately preview verified feature access without writing a policy. Lower scope changes share that draft. One native bottom `UnsavedChangesBar` saves or discards both panels, including when a resource definition is governed. The Workspace remains partially authorized when its independent refusal applies.
+
+The smoke verified read-only preview through the policy/default/member APIs, shared discard, targeted Workspace and propagated Tenant saves, retained governed definition and operational-state payloads, and an external collection-activation-default ETag conflict. The conflict rejects the complete access save, keeps the original parent/default state and leaves the draft and review action visible. No real GitHub credentials, external provider or LLM are used.
+
+- [French desktop draft and shared save bar](shared-access-draft-desktop-fr.png)
+- [French mobile draft and shared save bar](shared-access-draft-mobile-fr.png)
+- [English desktop draft and shared save bar](shared-access-draft-desktop-en.png)
+- [English mobile draft and shared save bar](shared-access-draft-mobile-en.png)
+
+Captured at 1600 × 1100 and 390 × 844, with no horizontal document overflow or uncaught page errors. The mobile full-page capture includes the standard sticky save bar above the fixed mobile navigation; its viewport position is retained in the capture. Focused component/persistence tests also cover refusal priority, collection-owned exception cleanup, forged membership, owner isolation and transaction rollback. Exact final suite totals are recorded in PR #1438. Reusable journey #1437 remains blocked by maintainer UX validation and merge.
+
+
 Related feature: [#1436](https://github.com/gbaudrit/agentstration/issues/1436).
 Implementation: [#1438](https://github.com/gbaudrit/agentstration/pull/1438).
 Deferred reusable journey: [#1437](https://github.com/gbaudrit/agentstration/issues/1437), blocked by maintainer UX validation and implementation merge.
