@@ -1,6 +1,24 @@
 # Feature activation and scoped access smoke evidence
 
-## Unified Access draft (latest)
+## Native Flow and ToolSet access (latest)
+
+Code: `d8f1c6a0` and `6f43e6fa`. The local Release executable uses a fresh deterministic Development instance and a dedicated user Workspace. The published Knowledge retrieval Flow saves its all-descendants policy with its actual published version. Staged artifacts uses its live catalog identity and exposes nine exact published Core Tool members, even when the composing Core components differ. Foreign authorities/owners, stale pins and ambiguous publications remain excluded.
+
+The maintained resource-access regression now opens both native resources, grants descendants through the real Console, expands the scope and ToolSet rows, checks API authorization and reload persistence, and compares governed bodies and ETags before/after. An additional deterministic component regression blocks the first related preview, edits the parent rule and then releases it: the lower panel must replay the latest draft without an intermediate save or a write during preview. That regression fails before the presentation fix and passes after it.
+
+Ad hoc executable smoke passed both saves, nine verified members, saved grants after reload, unchanged governed definitions and eight English/French desktop/mobile views. All views have no horizontal document overflow and no uncaught page errors. Full-page captures start at the top so fixed shell navigation retains its normal position.
+
+| Resource / locale | Desktop 1600 × 1100 | Mobile 390 × 844 |
+| --- | --- | --- |
+| Published Flow, English | [Capture](native-flow-en-US-1600.png) | [Capture](native-flow-en-US-390.png) |
+| Published Flow, French | [Capture](native-flow-fr-FR-1600.png) | [Capture](native-flow-fr-FR-390.png) |
+| Native ToolSet members, English | [Capture](native-toolset-en-US-1600.png) | [Capture](native-toolset-en-US-390.png) |
+| Native ToolSet members, French | [Capture](native-toolset-fr-FR-1600.png) | [Capture](native-toolset-fr-FR-390.png) |
+
+Exact final suite results are recorded in PR #1438. Reusable journey #1437 remains blocked by maintainer UX validation and merge; the existing browser regression is maintained independently of that gate.
+
+## Unified Access draft
+
 
 Code: `6fcf701e`, including the transactional implementation `f99188de`, valid shared action rendering `fdeb9724` and grouped refusal/inheritance refinement `c1105659`. The earlier sections below record previous iterations.
 
