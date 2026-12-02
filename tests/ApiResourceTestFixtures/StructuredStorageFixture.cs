@@ -52,7 +52,8 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
 
     internal static async Task<StructuredStorageFixture> StartAsync(IServiceProvider services, HttpClient secretClient,
         ResourceScopeRef owner, bool postgres, JsonElement? documentSchema = null,
-        Agentstration.Schemas.Contracts.SchemaBinding? schemaBinding = null)
+        Agentstration.Schemas.Contracts.SchemaBinding? schemaBinding = null, bool legacyCollections = true,
+        IReadOnlyDictionary<string, string?>? extensionSettings = null)
     {
         var connectionText = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
         if (postgres && string.IsNullOrWhiteSpace(connectionText)) Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the disposable local provider.");
@@ -65,9 +66,12 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
             ["PostgreSqlDocuments:AllowedClients:0"] = "product",
             ["PostgreSqlDocuments:AllowLoopbackWithoutTls"] = "true"
         });
+        if (extensionSettings is not null)
+            builder.Configuration.AddInMemoryCollection(extensionSettings);
         builder.Services.AddPostgreSqlDocuments(builder.Configuration);
         builder.Services.AddAepStaticBearerAuthentication(o => o.AddToken("fixture", "product", Credential));
-        var factory = new BindingFactory(postgres, secretClient);
+        var factory = new BindingFactory(postgres, secretClient,
+            builder.Configuration.GetSection(AscStructuredIngestionLimits.SectionName).Get<AscStructuredIngestionLimits>());
         builder.Services.Replace(ServiceDescriptor.Singleton<IAscDocumentAepBindingFactory>(factory));
         var app = builder.Build(); app.MapPostgreSqlDocuments(); await app.StartAsync();
         try
@@ -101,7 +105,7 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
                 using var bytes = new SecretValue(Encoding.UTF8.GetBytes(value)); await secrets.SetValueExactAsync(owner, name, bytes, default); return name;
             }
             var transportSecret = await Secret("transport", Credential);
-            var passwordSecret = await Secret("password", "public-disposable-database-fixture");
+            var passwordSecret = await Secret("password", (postgres ? connection.Password : null) ?? "public-disposable-database-fixture");
             var resources = services.GetRequiredService<IResourceStore>();
             var registration = await resources.PutExactAsync(owner, new ExtensionRegistrationResource
             {
@@ -171,10 +175,10 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
                     Bindings = version.Requirements.Select(r => new StorageExportBinding(r.Id, serviceVersion.Exports.Single(e => e.Id == r.Id))).ToArray(),
                     Configuration = Json("{}"),
                     Envelope = Json("""{"get":true,"put":true,"delete":true,"query":true,"publish":true,"queryProfiles":["odata/4.01"]}"""),
-                    Collections = [new() { Name = "shared", DisplayName = "Shared", Schema = documentSchema ?? Schema, SchemaBinding = schemaBinding,
+                    Collections = legacyCollections ? [new() { Name = "shared", DisplayName = "Shared", Schema = documentSchema ?? Schema, SchemaBinding = schemaBinding,
                         Policy = new(Put: true, Delete: true, Publish: true, QueryProfiles: ["odata/4.01"]) },
                         new() { Name = "private", DisplayName = "Private", Schema = Schema,
-                            Policy = new(Put: true, QueryProfiles: ["odata/4.01"]) }]
+                            Policy = new(Put: true, QueryProfiles: ["odata/4.01"]) }] : []
                 }
             }, default)).Value;
             var reference = new StorageRevisionReference(new(owner, storage.Namespace, storage.Kind, storage.Name), storage.Uid, storage.Generation, StorageDigests.Binding(storage.Definition));
@@ -183,7 +187,7 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
         catch { await app.StopAsync(); await app.DisposeAsync(); throw; }
     }
 
-    internal sealed class BindingFactory(bool postgres, HttpClient secrets) : IAscDocumentAepBindingFactory
+    internal sealed class BindingFactory(bool postgres, HttpClient secrets, AscStructuredIngestionLimits? limits = null) : IAscDocumentAepBindingFactory
     {
         private readonly ConcurrentDictionary<string, MemoryDocumentProvider> providers = new(StringComparer.Ordinal);
         public int Configurations { get; private set; }
@@ -195,7 +199,7 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
         {
             Configurations++; Last = request;
             if (FailureCode is { } failure) throw new AscException(failure, "PRIVATE PROVIDER DETAILS");
-            var production = new PostgreSqlBindingFactory(new Options(), new Clients(secrets));
+            var production = new PostgreSqlBindingFactory(new Options(), new Clients(secrets), limits: limits);
             var binding = await production.CreateAsync(request, caller, ct);
             if (postgres) return binding;
             var declared = request.DocumentCollections!.Value.Deserialize<AscDocumentCollectionDeclaration[]>(AscContract.JsonOptions)!.Single();

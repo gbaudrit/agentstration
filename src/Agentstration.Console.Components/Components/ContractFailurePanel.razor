@@ -10,8 +10,13 @@
                 @if (Failure is { } boundaryFailure) { <span class="contract-boundary">@Localizer[BoundaryKey(boundaryFailure.Boundary)]</span> }
             </div>
         </header>
-        <p class="contract-failure-summary">@(Failure?.Limit is { } limit ? LimitSummary(limit) : IsContract ? Localizer[SummaryKey].Value : Code == "artifact_storage_failed" ? Localizer["FailureSummary.Storage"].Value : Code == "model_output_token_limit" ? Localizer["Error.ModelOutputTokenLimit"].Value : Code == "model_empty_response" ? Localizer["Error.ModelEmptyResponse"].Value : Message)</p>
-        @if (Collapsible && (Failure is not null || !IsContract))
+        <p class="contract-failure-summary">@(Failure?.Limit is { } limit ? LimitSummary(limit) : IsContract ? Localizer[SummaryKey].Value : Code == "artifact_storage_failed" ? Localizer["FailureSummary.Storage"].Value : Code == "model_output_token_limit" ? Localizer["Error.ModelOutputTokenLimit"].Value : Code == "model_empty_response" ? Localizer["Error.ModelEmptyResponse"].Value : Message)
+            @if (IsIngestionSchemaFailure && Failure is { Rule: not "schema" } ingestion)
+            {
+                <span>@Localizer["ContractSummary.IngestionRule", ingestion.Path, ingestion.Rule]</span>
+            }
+        </p>
+        @if (Collapsible && (Failure is not null || !IsContract || IsIngestionSchemaFailure))
         {
             <button type="button" class="contract-failure-toggle" disabled="@(!interactive)" aria-expanded="@(expanded ? "true" : "false")" aria-controls="@bodyId" @onclick="() => expanded = !expanded">@Localizer[IsContract ? (expanded ? "ContractHideDetails" : "ContractShowDetails") : (expanded ? "FailureHideDetails" : "FailureShowDetails")] <UiIcon Name="chevron-down" /></button>
         }
@@ -84,7 +89,7 @@
                 </details>
             }
         }
-        else if (!IsContract)
+        else if (!IsContract || IsIngestionSchemaFailure)
         {
             <div class="contract-failure-technical">
                 <dl class="details-list"><dt>@Localizer["ContractCode"]</dt><dd><code>@Code</code></dd></dl>
@@ -112,16 +117,18 @@
     private readonly string bodyId = "contract-failure-" + Guid.NewGuid().ToString("N");
     private DataContractFailure? Failure => DataContracts.ParseFailure(Details);
     private string? Code => Failure?.Code ?? ErrorCode;
-    public static bool IsContractCode(string? code) => code == "transformation_input_invalid" || code?.StartsWith("data_contract_", StringComparison.Ordinal) == true
+    public static bool IsContractCode(string? code) => code is "transformation_input_invalid" or "data_space_provider_schema_validation" || code?.StartsWith("data_contract_", StringComparison.Ordinal) == true
         || code is "flow_input_invalid" or "flow_input_required" or "flow_input_type_invalid" or "flow_composition_value_invalid"
             or "tool_argument_type_invalid" or "tool_argument_required" or "tool_argument_unknown"
             or "artifact_processing_json_invalid" or "artifact_processing_input_json_invalid";
+    private bool IsIngestionSchemaFailure => Code == "data_space_provider_schema_validation";
     private bool IsJson => Code is "data_contract_json_invalid" or "artifact_processing_json_invalid" or "artifact_processing_input_json_invalid";
     private bool IsContract => Failure is not null || IsContractCode(Code);
     private string TitleKey => Failure?.Limit is not null ? "ContractTitle.Limit" : Failure?.Xml is not null || Code == "transformation_input_invalid" ? "ContractTitle.Xml" : !IsContract ? Code switch { "artifact_storage_failed" => "FailureTitle.Storage", "tool_contract_required" or "tool_contract_stale" => "FailureTitle.ToolContract", _ => "FailureTitle.Execution" } : Code == "data_contract_mapping_unavailable" ? "ContractTitle.Mapping" : IsJson || Code is "data_contract_encoding_invalid" or "data_contract_media_mismatch" ? "ContractTitle.Format" : "ContractTitle.Schema";
     private string SummaryKey => Failure?.Xml is { } xml ? "ContractSummary.Xml." + xml.Kind
         : Code == "transformation_input_invalid" ? "ContractSummary.Xml.legacy" : Failure?.Rule == "json_schema_instance_length" ? "ContractSummary.LengthLegacy" : Code == "artifact_processing_input_json_invalid" ? "Error.ArtifactInputJsonInvalid" : Code == "artifact_processing_json_invalid" ? "Error.ArtifactOutputJsonInvalid" : IsJson ? "ContractSummary.Json" : Code switch
     {
+        "data_space_provider_schema_validation" => "ContractSummary.IngestionSchema",
         "data_contract_mapping_unavailable" => "ContractSummary.Mapping",
         "data_contract_encoding_invalid" => "ContractSummary.Encoding",
         "data_contract_media_mismatch" => "ContractSummary.Media",
@@ -129,11 +136,11 @@
         "data_contract_conflict" => "ContractSummary.Conflict",
         _ => "ContractSummary.Schema"
     };
-    private string AdviceKey => Failure?.Xml is { } xml ? "ContractAdvice.Xml." + xml.Kind
+    private string AdviceKey => IsIngestionSchemaFailure ? "ContractAdvice.IngestionSchema" : Failure?.Xml is { } xml ? "ContractAdvice.Xml." + xml.Kind
         : Failure?.Limit is { Setting: not null } ? "ContractAdvice.OperatorLimit" : Failure?.Limit is not null ? "ContractAdvice.SchemaLimit" : Code == "transformation_input_invalid" ? "ContractAdvice.Xml.legacy" : Failure?.Rule == "json_schema_instance_length" ? "ContractAdvice.SchemaLimit" : Code == "data_contract_mapping_unavailable" ? "ContractAdvice.Mapping" : IsJson ? "ContractAdvice.Json" : Code == "data_contract_unresolved" ? "Error.ContractUnresolved" : "ContractFailureHelp";
     private FlowRun? Producer => RelatedRuns.FirstOrDefault(value => value.Id == Failure?.FlowRunId)
         ?? (Run?.Id == Failure?.FlowRunId ? Run : null);
-    private ResolvedDataContract? ExpectedContract => Producer?.Steps.FirstOrDefault(step => step.StepName == Failure?.StepName)?.Contracts?.ExpectedOutput
+    private ResolvedDataContract? ExpectedContract => IsIngestionSchemaFailure ? null : Producer?.Steps.FirstOrDefault(step => step.StepName == Failure?.StepName)?.Contracts?.ExpectedOutput
         ?? Producer?.ContractContext?.ExpectedOutput;
     private string ExpectedText => Failure?.Xml is not null ? Localizer["ContractXml.Expected"].Value : Failure?.Limit is { } limit
         ? limit.Maximum is { } max && limit.Actual > max ? Localizer["ContractLimit.AtMost", LimitValue(max, limit.Unit)].Value
@@ -155,6 +162,8 @@
         "required property" => Localizer["ContractValue.Required"],
         "only declared properties" => Localizer["ContractValue.DeclaredProperties"],
         "undeclared property (name withheld)" => Localizer["ContractValue.ExtraProperty"],
+        "value matching the source schema" => Localizer["ContractValue.IngestionSchema"],
+        "invalid value" => Localizer["ContractValue.InvalidIngestionValue"],
         "available step output" => Localizer["ContractValue.AvailableStep"],
         "unavailable step output" => Localizer["ContractValue.UnavailableStep"],
         "valid UTF-8 content" => Localizer["ContractValue.Utf8"], "invalid UTF-8 bytes" => Localizer["ContractValue.InvalidUtf8"],
@@ -162,6 +171,7 @@
     };
     private static string BoundaryKey(string boundary) => boundary switch
     {
+        "ingestion-input" => "ContractLevel.IngestionInput",
         "function-input" => "ContractLevel.FunctionInput", "function-output" => "ContractLevel.FunctionOutput",
         "agent-input" => "ContractLevel.AgentInput", "agent-output" => "ContractLevel.AgentOutput",
         "tool-input" => "ContractLevel.ToolInput", "tool-output" => "ContractLevel.ToolOutput",

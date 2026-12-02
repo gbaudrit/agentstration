@@ -5,12 +5,15 @@ using Agentstration.ConnectedServices.Contracts;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
+using Agentstration.Schemas;
+using Agentstration.Schemas.Contracts;
 using Agentstration.Storage.Contracts;
 using Agentstration.Web.Components;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
 using Bunit;
+using Bunit.TestDoubles;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -83,6 +86,8 @@ public sealed partial class DataSourceDatasetEditorTests
         await state.EnsureLoadedAsync(default);
         context.Services.AddSingleton(state);
         context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
+        context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(http));
+        context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
         context.Services.AddSingleton<IDataSourcesClient>(new DataSourcesApiClient(http));
         context.Services.AddSingleton<IStoragesClient>(new StoragesApiClient(http));
         context.Services.AddSingleton<IConnectedServicesClient>(new ConnectedServicesApiClient(http));
@@ -287,6 +292,24 @@ public sealed partial class DataSourceDatasetEditorTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "structured_ingestion_input_limit", "The acquired content exceeds the structured ingestion size limit.")]
+    [DataRow("fr-FR", "structured_ingestion_logical_limit", "Le contenu acquis dépasse la taille maximale autorisée pour l’ingestion structurée.")]
+    [DataRow("fr-FR", "structured_ingestion_records_limit", "Le nombre d’enregistrements dépasse la limite configurée par publication.")]
+    public async Task AcquisitionHistoryReportsConfiguredIngestionLimits(string cultureName, string errorCode, string expected)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        using var handler = new DatasetHandler { Existing = true, WithHistory = true, HistoryErrorCode = errorCode };
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = await SetupAsync(http);
+        DataSourceScreenTestSupport.Configure(context);
+        var rendered = context.Render<DataSourceDatasetEditor>(p => p.Add(c => c.Name, "inventory").Add(c => c.ScopeRef, "/instance"));
+        rendered.WaitForElement("[data-testid=dataset-latest-acquisition]");
+        DataSourceScreenTestSupport.Select(rendered, "acquisitions");
+        rendered.WaitForAssertion(() =>
+            Assert.Contains(expected, rendered.Find(".resource-details-section:not([hidden]) [data-state=Failed]").TextContent));
+    }
+
+    [TestMethod]
     public async Task OverviewOrdersAndLimitsHistoryAndReadingAnAcquisitionOpensTheContentTab()
     {
         using var handler = new DatasetHandler { Existing = true, WithHistory = true };
@@ -318,34 +341,62 @@ public sealed partial class DataSourceDatasetEditorTests
     }
 
     [TestMethod]
-    [DataRow("en-US", false)]
-    [DataRow("fr-FR", false)]
-    [DataRow("en-US", true)]
-    [DataRow("fr-FR", true)]
-    public async Task DocumentAcquisitionRequiresAnExplicitCollectionAndPinsItsIdentity(string cultureName, bool hasCollection)
+    [DataRow("en-US")]
+    [DataRow("fr-FR")]
+    public async Task DataSpaceMappingIsTheOnlyStructuredDestination(string cultureName)
     {
         using var culture = new TestCultureScope(cultureName);
-        using var documents = new StructuredStorageUiFixture(hasCollection);
+        using var documents = new StructuredStorageUiFixture(collection: true);
         using var handler = new DatasetHandler { Storage = documents.Storage, StorageTypes = [documents.Type] };
         using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var destination = new DataSourceStructuredDestinationTests.DestinationApi();
+        using var destinationHttp = new HttpClient(destination, disposeHandler: false) { BaseAddress = new("https://agentstration.test/") };
         using var context = await SetupAsync(http);
+        context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(destinationHttp));
+        context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(destinationHttp));
+        context.ComponentFactories.AddStub<ReusableSchemaBindingEditor>();
         DataSourceScreenTestSupport.Configure(context);
         var page = context.Render<DataSourceDatasetEditor>(p => p.Add(c => c.ScopeRef, "/instance"));
-        await SelectAsync(page, handler);
-        await page.Find("[data-testid=data-source-display-name]").ChangeAsync("Acquired alerts");
-        await page.Find("[data-testid=data-source-name]").ChangeAsync("acquired-alerts");
+        await SelectAsync(page, handler, selectContentStorage: false);
+        Assert.IsEmpty(page.FindAll($"[data-testid=dataset-storage] option[value^='{handler.Storage.Uid}']"));
+        Assert.IsEmpty(page.FindAll("[data-testid=dataset-document-collection]"));
         Assert.IsFalse(ConfigurationComplete(page));
-        Assert.IsNotNull(page.Find("[data-testid=dataset-document-collection-required] a[href$='#definition/configuration']"));
+
+        await page.Find("[data-testid=structured-destination-configure]").ClickAsync();
+        Assert.IsEmpty(page.FindAll("[data-testid=dataset-storage], [data-testid=dataset-document-collection-required], [data-testid=dataset-allow-direct]"));
+        Assert.IsNotNull(page.Find("[data-testid=dataset-structured-mapping-required]"));
+        Assert.IsFalse(ConfigurationComplete(page));
         Assert.IsNull(handler.Created);
-        if (!hasCollection) return;
-        await page.Find("[data-testid=dataset-document-collection]").ChangeAsync(documents.Collection.ToString());
+
+        await page.Find("[data-testid=structured-destination-cancel]").ClickAsync();
+        Assert.IsNotNull(page.Find("[data-testid=dataset-storage]"));
+        Assert.IsEmpty(page.FindAll("[data-testid=dataset-document-collection]"));
+        Assert.IsFalse(ConfigurationComplete(page));
+
+        await page.Find("[data-testid=structured-destination-configure]").ClickAsync();
+        using var schema = JsonDocument.Parse("""
+            {"type":"object","properties":{"title":{"type":"string"}}}
+            """);
+        var logicalSource = new SchemaBinding { Inline = new() { Format = SchemaFormatIds.JsonSchema, Content = schema.RootElement } };
+        var sourceEditor = page.FindComponent<DataSourceStructuredDestination>().FindComponent<Stub<ReusableSchemaBindingEditor>>().Instance;
+        await page.InvokeAsync(() => sourceEditor.Parameters.Get(editor => editor.ValueChanged).InvokeAsync(new(logicalSource, schema.RootElement)));
+        await page.Find("[data-field-path='/title']").ChangeAsync(true);
+        await page.Find("[data-testid=structured-destination-preview]").ClickAsync();
+        Assert.IsFalse(ConfigurationComplete(page));
+        await page.Find("[data-testid=structured-destination-apply]").ClickAsync();
         Assert.IsTrue(ConfigurationComplete(page));
+        Assert.IsEmpty(page.FindAll("[data-testid=dataset-document-collection], [data-testid=dataset-structured-mapping-required]"));
+
         await CompleteCreationAsync(page);
-        page.WaitForAssertion(() => Assert.AreEqual(documents.Collection, handler.Created?.Properties.Dataset?.DocumentCollectionUid));
+        var saved = handler.Created?.Properties.Dataset;
+        Assert.IsNotNull(saved);
+        Assert.IsNull(saved.Storage);
+        Assert.AreEqual(destination.Space.Uid, saved.Structured?.Destination.Uid);
+        Assert.AreEqual(destination.Revision.EntitySets.Single().Uid, saved.Structured?.EntitySetUid);
+
         handler.Existing = true;
         page.Render(p => p.Add(c => c.Name, "inventory"));
-        page.WaitForAssertion(() => Assert.HasCount(11, page.FindAll("[data-resource-section]")));
-        Assert.IsNotNull(page.Find("[data-resource-section='queries']"));
+        page.WaitForElement("[data-resource-section='queries']");
         Assert.IsNotNull(page.Find("[data-resource-section='tools']"));
     }
 
@@ -464,13 +515,16 @@ public sealed partial class DataSourceDatasetEditorTests
         await page.Find("form").SubmitAsync();
     }
 
-    private static async Task SelectAsync(IRenderedComponent<DataSourceDatasetEditor> rendered, DatasetHandler handler)
+    private static async Task SelectAsync(IRenderedComponent<DataSourceDatasetEditor> rendered, DatasetHandler handler, bool selectContentStorage = true)
     {
         rendered.WaitForElement("[data-testid='dataset-storage']");
         await rendered.Find("[data-testid=data-source-display-name]").ChangeAsync("Inventory");
         await rendered.Find("[data-testid=data-source-name]").ChangeAsync("inventory");
-        var storage = handler.Storage;
-        await rendered.Find("[data-testid='dataset-storage']").ChangeAsync($"{storage.Uid}:{storage.Generation}:{storage.ObservedState!.BindingDigest}");
+        if (selectContentStorage)
+        {
+            var storage = handler.Storage;
+            await rendered.Find("[data-testid='dataset-storage']").ChangeAsync($"{storage.Uid}:{storage.Generation}:{storage.ObservedState!.BindingDigest}");
+        }
         await rendered.Find("[data-testid='dataset-service']").ChangeAsync(handler.Service.Uid.ToString());
         var operation = handler.Operation;
         await rendered.Find("[data-testid='dataset-operation']").ChangeAsync($"{operation.Uid}:{operation.Generation}:{operation.Definition.DefinitionDigest}");
@@ -489,6 +543,8 @@ public sealed partial class DataSourceDatasetEditorTests
         await state.EnsureLoadedAsync(default);
         context.Services.AddSingleton(state);
         context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
+        context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(http));
+        context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
         context.Services.AddSingleton<IDataSourcesClient>(new DataSourcesApiClient(http));
         context.Services.AddSingleton<IStoragesClient>(new StoragesApiClient(http));
         context.Services.AddSingleton<IConnectedServicesClient>(new ConnectedServicesApiClient(http));
@@ -556,6 +612,7 @@ public sealed partial class DataSourceDatasetEditorTests
         public string ReadEtag { get; set; } = "\"fixture\"";
         public HttpStatusCode? ReadFailure { get; set; }
         public bool WithHistory { get; set; }
+        public string? HistoryErrorCode { get; set; }
         public int ArtifactCount { get; set; }
         public int ContentReads { get; private set; }
         public IReadOnlyList<DataSourceAcquisitionResource> Acquisitions => Enumerable.Range(0, 4).Select(index => new DataSourceAcquisitionResource
@@ -571,14 +628,15 @@ public sealed partial class DataSourceDatasetEditorTests
             DataSourceNamespace = Source.Namespace,
             DataSourceGeneration = 1,
             FlowRunId = $"flow-{index}",
-            State = DataSourceAcquisitionState.Succeeded,
+            State = index == 3 && HistoryErrorCode is not null ? DataSourceAcquisitionState.Failed : DataSourceAcquisitionState.Succeeded,
+            ErrorCode = index == 3 ? HistoryErrorCode : null,
             CorrelationId = "fixture",
             RequestHash = "fixture",
             CreatedBy = Guid.Empty,
             TenantId = Guid.Empty,
             WorkspaceId = Guid.Empty,
             CreatedAt = DateTimeOffset.Parse("2026-11-09T10:00:00Z", System.Globalization.CultureInfo.InvariantCulture).AddHours(index),
-            Content = new($"acq-{index}", "v1", 20, "digest", "reference"),
+            Content = index == 3 && HistoryErrorCode is not null ? null : new($"acq-{index}", "v1", 20, "digest", "reference"),
             Manifest = ArtifactCount == 0 ? null : new()
             {
                 Artifacts = Enumerable.Range(0, ArtifactCount).Select(value => new DataSourceAcquisitionArtifact

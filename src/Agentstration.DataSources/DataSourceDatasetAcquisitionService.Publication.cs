@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Agentstration.Artifacts.Contracts;
 using Agentstration.DataSources.Contracts;
+using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -26,6 +27,8 @@ public sealed partial class DataSourceDatasetAcquisitionService
         var state = Terminal(run.State) && !includeTerminalOutcome ? value.State : run.State;
         if (state == DataSourceAcquisitionState.Succeeded && (value.Manifest is null || value.PublicationSealedAt is null))
             state = DataSourceAcquisitionState.Failed;
+        var errorCode = run.ErrorCode ?? (state == DataSourceAcquisitionState.Failed
+            ? value.ErrorCode ?? "data_source_publication_unconfirmed" : null);
         return stored with
         {
             Value = value with
@@ -34,11 +37,21 @@ public sealed partial class DataSourceDatasetAcquisitionService
                 Progress = run.Progress,
                 ContractFailure = run.ContractFailure ?? value.ContractFailure,
                 CompletedAt = Terminal(state) ? run.CompletedAt ?? value.CompletedAt : null,
-                ErrorCode = run.ErrorCode ?? (state == DataSourceAcquisitionState.Failed ? value.ErrorCode ?? "data_source_publication_unconfirmed" : null),
-                ErrorMessage = run.ErrorMessage ?? value.ErrorMessage
+                ErrorCode = errorCode,
+                ErrorMessage = run.ErrorMessage ?? value.ErrorMessage ?? StructuredIngestionErrorMessage(errorCode)
             }
         };
     }
+
+    internal static string? StructuredIngestionErrorMessage(string? code) => code switch
+    {
+        "data_space_provider_schema_validation" => "The logical input does not match the declared source schema.",
+        "structured_ingestion_input_limit" => "The original input exceeds the configured ingestion size limit.",
+        "structured_ingestion_logical_limit" => "The logical input exceeds the configured ingestion size limit.",
+        "structured_ingestion_request_limit" => "The request exceeds the configured ingestion request size limit.",
+        "structured_ingestion_records_limit" => "The projected collection exceeds the configured publication record limit.",
+        _ => null
+    };
 
     /// <summary>Called exclusively by the accepted root's governed publication Tool steps.</summary>
     public async Task ExecutePublicationStepAsync(string id, string runId, string phase, CancellationToken token)
@@ -52,6 +65,11 @@ public sealed partial class DataSourceDatasetAcquisitionService
         acquisition = stored.Value;
         await ValidateExecutionAsync(acquisition, token);
         var dataset = acquisition.Dataset!;
+        if (dataset.StructuredIngestion is { } ingestion)
+        {
+            await ExecuteStructuredPublicationAsync(stored, ingestion, phase, token);
+            return;
+        }
         var target = DataSourceDatasetCompositionService.Target(acquisition, execution.ConsumerScope);
         if (recordPublications is null) throw Invalid("data_source_record_storage_unavailable", "Record publication is unavailable.");
         switch (phase)
@@ -106,4 +124,89 @@ public sealed partial class DataSourceDatasetAcquisitionService
         }
         _ = await execution.InWorkspaceAsync(() => store.PutExactAsync(address.ScopeRef, acquisition, stored.ETag, false, token));
     }
+
+    private async Task ExecuteStructuredPublicationAsync(
+        StoredResource<DataSourceAcquisitionResource> stored, AcceptedStructuredIngestion plan, string phase, CancellationToken ct)
+    {
+        var acquisition = stored.Value;
+        var address = new ScopedResourceAddress(acquisition.ScopeRef!.Value, acquisition.Namespace, acquisition.Kind, acquisition.Name);
+        var ingestion = structuredIngestion ?? throw Invalid("data_source_structured_storage_unavailable", "Structured ingestion is unavailable.");
+        try
+        {
+            switch (phase)
+            {
+                case "prepare":
+                    if (acquisition.StructuredReceipt is not null) return;
+                    var run = await flows.GetAsync(acquisition.WorkspaceId, acquisition.FlowRunId, acquisition.TenantId, acquisition.CreatedBy, ct);
+                    if (run?.ProcessingOutput is not { } output)
+                        throw Invalid("data_source_output_missing", "The acquisition did not return input for ingestion.");
+                    var deadline = acquisition.WriteNotAfter;
+                    if (deadline is null)
+                    {
+                        deadline = clock.GetUtcNow().AddMinutes(4);
+                        acquisition = acquisition with { Generation = checked(acquisition.Generation + 1), WriteNotAfter = deadline, State = DataSourceAcquisitionState.Running };
+                        stored = await execution.InWorkspaceAsync(() => store.PutExactAsync(address.ScopeRef, acquisition, stored.ETag, false, ct));
+                    }
+                    if (deadline <= clock.GetUtcNow())
+                        throw Invalid("data_source_write_outcome_unknown", "The publication deadline expired without confirmation.");
+                    var (mediaType, bytes) = StructuredInput(output, plan.Adaptation is not null);
+                    if (bytes.Length > compositions.MaximumValueBytes)
+                        throw Invalid("structured_ingestion_input_limit", FormattableString.Invariant(
+                            $"The original input exceeds the acquisition limit of {compositions.MaximumValueBytes} bytes."));
+                    using (var stream = new MemoryStream(bytes, writable: false))
+                    {
+                        var receipt = await ingestion.PrepareAsync(plan, acquisition.Name, mediaType, stream, deadline.Value, ct);
+                        acquisition = acquisition with { Generation = checked(acquisition.Generation + 1), StructuredReceipt = receipt };
+                    }
+                    break;
+                case "seal":
+                    if (acquisition.PublicationSealedAt is not null) return;
+                    if (acquisition.StructuredReceipt is not { } prepared)
+                        throw Invalid("data_source_publication_not_prepared", "Publication must be prepared first.");
+                    await ingestion.SealAsync(plan, prepared, ct);
+                    acquisition = acquisition with { Generation = checked(acquisition.Generation + 1), PublicationSealedAt = clock.GetUtcNow() };
+                    break;
+                case "register":
+                    if (acquisition.Manifest is not null) return;
+                    if (acquisition.PublicationSealedAt is null || acquisition.StructuredReceipt is not { } sealedReceipt)
+                        throw Invalid("data_source_publication_not_sealed", "Artifact registration requires confirmed sealing.");
+                    var publication = await ingestion.RetainAsync(plan, sealedReceipt, ct);
+                    var recordContract = DataContracts.Declared(JsonSerializer.SerializeToElement(new { type = "object" }),
+                        $"dataspace:{plan.Destination.Uid:N}/{plan.Destination.ModelRevisionUid:N}/{plan.EntitySetUid:N}", "application/json")!
+                        with { Validated = true };
+                    var manifest = await RegisterPublicationArtifactsAsync(acquisition, publication, recordContract, "publication-register", ct);
+                    acquisition = acquisition with
+                    {
+                        Generation = checked(acquisition.Generation + 1), Publication = publication, RecordContract = recordContract,
+                        Content = new(publication.Key, publication.Version, publication.Length, publication.Sha256, string.Empty), Manifest = manifest
+                    };
+                    break;
+                default:
+                    throw Invalid("data_source_publication_phase_invalid", "Unknown publication phase.");
+            }
+            _ = await execution.InWorkspaceAsync(() => store.PutExactAsync(address.ScopeRef, acquisition, stored.ETag, false, ct));
+        }
+        catch (DataSpaceException exception) when (exception.Status is 503 or 504)
+        {
+            throw new Agentstration.Storage.StorageException(exception.Code, exception.Message, exception.Status);
+        }
+        catch (DataSpaceException exception)
+        {
+            throw Invalid(exception.Code, exception.Message);
+        }
+    }
+
+    private static (string MediaType, byte[] Bytes) StructuredInput(JsonElement output, bool hasAdaptation)
+    {
+        if (output.ValueKind == JsonValueKind.Object && output.TryGetProperty("mediaType", out var media)
+            && media.ValueKind == JsonValueKind.String && output.TryGetProperty("content", out var content)
+            && content.ValueKind == JsonValueKind.String)
+        {
+            var mediaType = media.GetString()!;
+            if (hasAdaptation || mediaType == "application/json" || mediaType.EndsWith("+json", StringComparison.Ordinal))
+                return (mediaType, System.Text.Encoding.UTF8.GetBytes(content.GetString()!));
+        }
+        return ("application/json", JsonSerializer.SerializeToUtf8Bytes(output));
+    }
+
 }

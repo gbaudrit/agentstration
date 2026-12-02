@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agentstration.ConnectedServices;
+using Agentstration.DataSpaces;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Resources;
@@ -15,7 +16,8 @@ public sealed class DataSourceDatasetCompositionService(
     IStorageResolver storage,
     IDataSourceAcquisitionCompositionResolver flows, IFlowCompositionResolver? sequences = null,
     DataSourceDocumentStorage? documentStorage = null, ISchemaBindingResolver? schemaBindings = null,
-    IStoragePublicationGateway? publications = null, DataSourceContentOptions? options = null)
+    IStoragePublicationGateway? publications = null, DataSourceContentOptions? options = null,
+    IStructuredIngestion? structuredIngestion = null)
 {
     public const string FlowContract = "connected-service-operation-acquisition/v1";
     public int MaximumValueBytes { get; } = (options ?? new()).MaximumValueBytes;
@@ -62,8 +64,26 @@ public sealed class DataSourceDatasetCompositionService(
                 await publications.ValidateAsync(new(inputStorage, consumerContext, effective), cancellationToken);
             }
         }
+        AcceptedStructuredIngestion? ingestion = null;
+        if (definition.Structured is { } design)
+        {
+            if (structuredIngestion is null)
+                throw Invalid("data_source_structured_storage_unavailable", "Structured ingestion is unavailable.");
+            try
+            {
+                var producer = new ScopedResourceAddress(source.ScopeRef ?? consumer, source.Namespace, source.Kind, source.Name);
+                ingestion = await structuredIngestion.AdmitAsync(design, producer, cancellationToken);
+                if (accepted?.StructuredIngestion is { } pinnedIngestion
+                    && !JsonElement.DeepEquals(JsonSerializer.SerializeToElement(ingestion, JsonSerializerOptions.Web),
+                        JsonSerializer.SerializeToElement(pinnedIngestion, JsonSerializerOptions.Web)))
+                    throw Invalid("data_source_structured_binding_changed", "The accepted ingestion binding has changed.");
+                ingestion = accepted?.StructuredIngestion ?? ingestion;
+            }
+            catch (DataSpaceException exception)
+            { throw Invalid(exception.Code, exception.Message); }
+        }
         var flow = await flows.ResolveOperationAsync(operation.ScopeRef!.Value, adapter.Flow, cancellationToken);
-        if (definition.Orchestration is null && definition.Transformations.Count == 0 && definition.Compositions.Count == 0 && accepted?.Composition is null && (definition.Storage is null || accepted is not null))
+        if (definition.Orchestration is null && definition.Transformations.Count == 0 && definition.Compositions.Count == 0 && accepted?.Composition is null && (!definition.Retained || accepted is not null) && ingestion is null)
             return new(definition, operation, type, input, output, partition, flow)
             { OperationOutputSchema = rawOutput, OutputSchemaSnapshot = finalSnapshot ?? definition.Acquisition.OutputSchemaSnapshot };
         if (sequences is null || definition.Compositions.ContainsKey("acquisition"))
@@ -77,15 +97,17 @@ public sealed class DataSourceDatasetCompositionService(
         bindings.Add("acquisition", [new() { Flow = new(flow.Name, FlowCallVersionStrategy.Exact, flow.Version, flow.Namespace, flow.ScopeRef)
             { DefinitionHash = flow.DefinitionHash, OutputSchema = rawOutput.Clone(), OutputSchemaSnapshot = definition.Acquisition.OutputSchemaSnapshot }, PassInputDirectly = true }]);
         var root = definition.Orchestration ?? new FlowCallReference("data-source-orchestration-builtin",
-            FlowCallVersionStrategy.Exact, definition.Storage is null ? "1.0.0" : "2.0.0", ScopeRef: ResourceScopeRef.Instance);
-        if (definition.Storage is null && root.ResourceId == "data-source-orchestration-builtin" && root.VersionStrategy == FlowCallVersionStrategy.Active)
+            FlowCallVersionStrategy.Exact, definition.Retained ? "2.0.0" : "1.0.0", ScopeRef: ResourceScopeRef.Instance);
+        if (!definition.Retained && root.ResourceId == "data-source-orchestration-builtin" && root.VersionStrategy == FlowCallVersionStrategy.Active)
             root = root with { VersionStrategy = FlowCallVersionStrategy.Exact, Version = "1.0.0" };
-        if (definition.Storage is null && root.ResourceId == "data-source-orchestration-builtin" && root.Version == "2.0.0")
+        if (!definition.Retained && root.ResourceId == "data-source-orchestration-builtin" && root.Version == "2.0.0")
             throw Invalid("data_source_orchestration_storage_required", "This orchestration requires retained Storage.");
         if (accepted?.Composition is { } pinned)
         { root = pinned.Orchestration; bindings = pinned.Receipt!.Bindings.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal); }
-        var durablePublication = accepted?.DurablePublication ?? (definition.Storage is not null
+        var durablePublication = accepted?.DurablePublication ?? (definition.Retained
             && root.ResourceId == "data-source-orchestration-builtin" && root.ScopeRef == ResourceScopeRef.Instance && root.Version == "2.0.0");
+        if (ingestion is not null && !durablePublication)
+            throw Invalid("data_source_structured_orchestration_required", "Structured ingestion requires the durable acquisition orchestration.");
         var templateUseScope = durablePublication && definition.Orchestration is null ? ResourceScopeRef.Instance : (ResourceScopeRef?)null;
         var unchangedOutput = definition.Transformations.All(call => call.Disabled) && definition.Compositions.All(pair => pair.Value.All(call => call.Disabled));
         try
@@ -99,9 +121,10 @@ public sealed class DataSourceDatasetCompositionService(
             { ScopeRef = composed.Orchestration.ScopeRef, DefinitionUseScopeRef = templateUseScope };
             return new(definition, operation, type, input, finalSnapshot is not null || unchangedOutput ? output : composed.OutputSchema ?? output, partition, targetFlow)
             {
-                DurablePublication = accepted?.DurablePublication ?? (definition.Storage is not null
+                DurablePublication = accepted?.DurablePublication ?? (definition.Retained
                     && composed.Orchestration.ResourceId == "data-source-orchestration-builtin"
                     && composed.Orchestration.ScopeRef == ResourceScopeRef.Instance && composed.Orchestration.Version == "2.0.0"),
+                StructuredIngestion = ingestion,
                 OperationFlow = flow,
                 Composition = composed,
                 OperationOutputSchema = rawOutput,
@@ -187,15 +210,17 @@ public sealed class DataSourceDatasetCompositionService(
     {
         if (definition.DocumentCollectionUid is { } collection && (collection == Guid.Empty || definition.Storage is null))
             throw Invalid("data_source_document_collection_required", "Structured acquisition requires an exact Storage and collection.");
+        if (definition.Structured is not null && (definition.Storage is not null || definition.DocumentCollectionUid is not null))
+            throw Invalid("data_source_structured_destination_conflict", "Choose a DataSpace as the sole structured destination.");
         var policy = definition.Lifecycle;
-        if (definition.Storage is null && policy?.AllowDirect != true)
+        if (!definition.Retained && policy?.AllowDirect != true)
             throw Invalid("data_source_direct_permission_required", "Direct acquisition requires explicit permission.");
         if (policy is null) return;
         if (policy.TimeToLive is { } ttl && (ttl <= TimeSpan.Zero || ttl > TimeSpan.FromDays(3650))
             || policy.HistoryRetention is { } retention && (retention <= TimeSpan.Zero || retention > TimeSpan.FromDays(3650))
             || policy.KeepHistory && policy.HistoryRetention is null || !policy.KeepHistory && policy.HistoryRetention is not null)
             throw Invalid("data_source_lifecycle_invalid", "Lifecycle durations must be positive, bounded, and consistent with the history setting.");
-        if (definition.Storage is null && (policy.TimeToLive is not null || policy.KeepHistory))
+        if (!definition.Retained && (policy.TimeToLive is not null || policy.KeepHistory))
             throw Invalid("data_source_retained_storage_required", "Acquisition freshness and history require an exact-readable input Storage.");
     }
 

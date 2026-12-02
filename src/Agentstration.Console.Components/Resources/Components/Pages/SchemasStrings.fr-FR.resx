@@ -50,7 +50,16 @@
   <data name="StructuredModel.SaveFailed" xml:space="preserve"><value>Le brouillon n’a pas été enregistré. Prévisualisez à nouveau la sélection et vérifiez le nom du Schema.</value></data>
   <data name="StructuredModel.Diagnostic.Error" xml:space="preserve"><value>Erreur</value></data>
   <data name="StructuredModel.Diagnostic.Warning" xml:space="preserve"><value>Avertissement</value></data>
+  <data name="StructuredModel.Destination" xml:space="preserve"><value>Destination structurée</value></data>
+  <data name="StructuredModel.ConfigureDestination" xml:space="preserve"><value>Configurer un DataSpace</value></data>
+  <data name="StructuredModel.AdoptedRevision" xml:space="preserve"><value>Version du modèle adopté</value></data>
+  <data name="StructuredModel.TechnicalAdaptation" xml:space="preserve"><value>Adaptation du format entrant</value></data>
+  <data name="StructuredModel.LogicalInput" xml:space="preserve"><value>Entrée JSON logique</value></data>
+  <data name="StructuredModel.LogicalSchema" xml:space="preserve"><value>Schéma logique source</value></data>
   <data name="StructuredModel.Select" xml:space="preserve"><value>Sélectionner</value></data>
+  <data name="StructuredModel.Cancel" xml:space="preserve"><value>Annuler</value></data>
+  <data name="StructuredModel.RemoveDestination" xml:space="preserve"><value>Retirer le DataSpace</value></data>
+  <data name="StructuredModel.UseMapping" xml:space="preserve"><value>Utiliser ce mapping</value></data>
   <data name="StructuredModel.Root" xml:space="preserve"><value>Objet racine</value></data>
   <data name="StructuredModel.Collection" xml:space="preserve"><value>Collection</value></data>
   <data name="StructuredModel.Object" xml:space="preserve"><value>Objet</value></data>
@@ -58,4 +67,19 @@
   <data name="StructuredModel.NoFields" xml:space="preserve"><value>Ce schéma ne contient aucun objet ni aucune collection sélectionnable.</value></data>
   <data name="StructuredModel.TargetProperty" xml:space="preserve"><value>Nom de la propriété cible</value></data>
   <data name="StructuredModel.SharedSchema" xml:space="preserve"><value>Schéma partagé publié</value></data>
+  <data name="StructuredModel.ExistingSpace" xml:space="preserve"><value>Utiliser un DataSpace existant</value></data>
+  <data name="StructuredModel.NewSpaceGenerated" xml:space="preserve"><value>Créer un DataSpace avec un nouveau modèle</value></data>
+  <data name="StructuredModel.NewSpaceShared" xml:space="preserve"><value>Créer un DataSpace avec un modèle partagé</value></data>
+  <data name="StructuredModel.DataSpace" xml:space="preserve"><value>DataSpace</value></data>
+  <data name="StructuredModel.SharedSchemaName" xml:space="preserve"><value>Nom technique du schéma partagé</value></data>
+  <data name="StructuredModel.SharedSchemaVersion" xml:space="preserve"><value>Version du schéma partagé</value></data>
+  <data name="StructuredModel.PhysicalStorage" xml:space="preserve"><value>Stockage physique</value></data>
+  <data name="StructuredModel.CreateAndAdopt" xml:space="preserve"><value>Créer le DataSpace et adopter le modèle</value></data>
+  <data name="StructuredModel.CreateDestinationHelp" xml:space="preserve"><value>Cette action crée le DataSpace et adopte le modèle. Le mapping est enregistré lorsque vous enregistrez la Data Source.</value></data>
+  <data name="StructuredModel.CreateDestinationFailed" xml:space="preserve"><value>Impossible de configurer le DataSpace. Vérifiez les noms, les autorisations et le stockage, puis réessayez.</value></data>
+  <data name="StructuredModel.SchemaPublished" xml:space="preserve"><value>Le schéma {0}, version {1}, a été publié.</value></data>
+  <data name="StructuredModel.SpaceCreated" xml:space="preserve"><value>Le DataSpace {0} a été créé.</value></data>
+  <data name="StructuredModel.PreviewEvolution" xml:space="preserve"><value>Prévisualiser une évolution du modèle</value></data>
+  <data name="StructuredModel.ProposedModel" xml:space="preserve"><value>Évolution proposée du modèle</value></data>
+  <data name="StructuredModel.EvolutionDraftSaved" xml:space="preserve"><value>Le brouillon de schéma {0} a été enregistré pour examen.</value></data>
 </root>

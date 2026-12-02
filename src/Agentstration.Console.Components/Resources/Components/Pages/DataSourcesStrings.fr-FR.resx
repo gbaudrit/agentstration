@@ -85,9 +85,9 @@
 <data name="VersionState.Active"><value>Active</value></data><data name="VersionState.Published"><value>Publiée</value></data>  <data name="PublishedVersion" xml:space="preserve"><value>Version publiée</value></data>
   <data name="DatasetStorageOrProfile" xml:space="preserve"><value>Storage / profil</value></data>
   <data name="DatasetHelp" xml:space="preserve"><value>Un dataset logique acquis depuis une opération gouvernée dans un Storage existant.</value></data>
-  <data name="DatasetStorage" xml:space="preserve"><value>Storage</value></data>
+  <data name="DatasetStorage" xml:space="preserve"><value>Storage de contenu</value></data>
   <data name="DatasetPinnedUnavailable" xml:space="preserve"><value>Révision épinglée indisponible — sélectionnez explicitement une révision actuelle.</value></data>
-  <data name="DatasetStorageHelp" xml:space="preserve"><value>Le Storage sélectionné reste propriétaire de sa connexion, de ses mappings et de ses contraintes fixes.</value></data>
+  <data name="DatasetStorageHelp" xml:space="preserve"><value>Sélectionnez un Storage capable de conserver et de relire le contenu acquis.</value></data>
   <data name="DatasetPrefix" xml:space="preserve"><value>Préfixe du dataset</value></data>
   <data name="DatasetPrefixHelp" xml:space="preserve"><value>Répertoire relatif facultatif se terminant par /. Le segment datasets est réservé ; une partition unique du dataset est toujours ajoutée.</value></data>
   <data name="DatasetOperation" xml:space="preserve"><value>Opération</value></data>
@@ -100,6 +100,8 @@
   <data name="DatasetNotReady" xml:space="preserve"><value>La composition sauvegardée est indisponible. Vérifiez ses révisions exactes, son activation et ses accès avant une acquisition.</value></data>
   <data name="DatasetContent" xml:space="preserve"><value>Contenu acquis</value></data>
   <data name="DatasetReadContent" xml:space="preserve"><value>Lire le contenu</value></data>
+  <data name="DatasetStructuredRecordLimit" xml:space="preserve"><value>Le nombre d’enregistrements dépasse la limite configurée par publication.</value></data>
+  <data name="DatasetStructuredInputTooLarge" xml:space="preserve"><value>Le contenu acquis dépasse la taille maximale autorisée pour l’ingestion structurée.</value></data>
   <data name="DatasetExecutionFailed" xml:space="preserve"><value>Échec de l’acquisition.</value></data>
   <data name="DatasetContentUntrusted" xml:space="preserve"><value>Le contenu est affiché comme des données et n’est jamais exécuté.</value></data>
   <data name="DatasetContentTruncated" xml:space="preserve"><value>Cet aperçu est limité au premier segment du contenu.</value></data>
@@ -186,12 +188,7 @@
   <data name="SequenceOpenVersion" xml:space="preserve"><value>Ouvrir cette version du Flow</value></data>
   <data name="BeforePublicationTitle" xml:space="preserve"><value>Transformations avant publication</value></data>
   <data name="BeforePublicationHelp" xml:space="preserve"><value>Ces transformations traitent les résultats réunis de toutes les sources d’entrée, avant la création et la publication du Snapshot.</value></data>
-  <data name="DatasetDocumentCollection" xml:space="preserve"><value>Collection documentaire des acquisitions</value></data>
-  <data name="DatasetDocumentSelect" xml:space="preserve"><value>Sélectionnez une collection</value></data>
-  <data name="DatasetContentStorage" xml:space="preserve"><value>Stockage de contenu (sans collection documentaire)</value></data>
-  <data name="DatasetDocumentHelp" xml:space="preserve"><value>Chaque objet JSON acquis est conservé dans une publication immuable. Utilisez un Flow de transformation pour normaliser les autres formes de résultat.</value></data>
-  <data name="DatasetDocumentRequired" xml:space="preserve"><value>Sélectionnez une collection activée autorisant la lecture, les requêtes et la publication immuable. Si aucune n’est disponible, configurez-en une dans le Storage.</value></data>
-  <data name="DatasetConfigureStorage" xml:space="preserve"><value>Configurer les collections du Storage</value></data>
+  <data name="DatasetStructuredMappingRequired" xml:space="preserve"><value>Confirmez le mapping du DataSpace avant d’enregistrer la Data Source.</value></data>
   <data name="SequenceFunction" xml:space="preserve"><value>Fonction et version</value></data>
   <data name="SequenceAddFunction" xml:space="preserve"><value>Ajouter une fonction</value></data>
   <data name="AcquisitionOutputSchema" xml:space="preserve"><value>Schéma adopté pour la réponse de l’opération</value></data>
@@ -245,7 +242,7 @@
   <data name="Queries.Reference" xml:space="preserve"><value>JSON d’appel du Tool générique</value></data>
   <data name="WizardIdentity" xml:space="preserve"><value>Identité</value></data>
   <data name="WizardAcquisition" xml:space="preserve"><value>Acquisition</value></data>
-  <data name="WizardStorage" xml:space="preserve"><value>Stockage</value></data>
+  <data name="WizardStorage" xml:space="preserve"><value>Destination</value></data>
   <data name="WizardTreatments" xml:space="preserve"><value>Traitements</value></data>
   <data name="WizardContracts" xml:space="preserve"><value>Contrats</value></data>
   <data name="WizardReview" xml:space="preserve"><value>Vérification</value></data>
@@ -255,7 +252,7 @@
   <data name="WizardEdit" xml:space="preserve"><value>Modifier</value></data>
   <data name="WizardIdentityRequired" xml:space="preserve"><value>Renseignez le nom d’affichage, le nom technique, un espace de noms valide et le périmètre propriétaire.</value></data>
   <data name="WizardAcquisitionRequired" xml:space="preserve"><value>Sélectionnez un service connecté et une opération d’acquisition exacte.</value></data>
-  <data name="WizardStorageRequired" xml:space="preserve"><value>Sélectionnez un Storage ou autorisez explicitement l’acquisition directe.</value></data>
+  <data name="WizardStorageRequired" xml:space="preserve"><value>Configurez un DataSpace ou sélectionnez un Storage de contenu. Vous pouvez aussi autoriser explicitement l’acquisition directe.</value></data>
   <data name="WizardLifecycleInvalid" xml:space="preserve"><value>Vérifiez les durées de fraîcheur et d’historique et leurs exigences de Storage.</value></data>
   <data name="WizardInlineContract" xml:space="preserve"><value>Contrat intégré</value></data>
   <data name="WizardNoContract" xml:space="preserve"><value>Non configuré</value></data>
@@ -436,4 +433,5 @@
   <data name="Sequence.ContractsRefreshing" xml:space="preserve"><value>Actualisation des contrats…</value></data>
   <data name="Acquisition.ArtifactCount" xml:space="preserve"><value>{0} Artifacts</value></data>
   <data name="Acquisition.OpenArtifact" xml:space="preserve"><value>Ouvrir l’Artifact</value></data>
+  <data name="DatasetIngestionSchemaMismatch" xml:space="preserve"><value>Les données à ingérer ne respectent pas le schéma source déclaré.</value></data>
 </root>

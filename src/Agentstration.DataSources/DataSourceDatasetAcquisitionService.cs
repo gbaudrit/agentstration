@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Artifacts.Contracts;
 using Agentstration.DataSources.Contracts;
+using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -20,7 +21,8 @@ public sealed partial class DataSourceDatasetAcquisitionService(
     IDataSourceAcquisitionFlowGateway flows,
     TimeProvider clock,
     IStoredArtifactRegistrar artifacts, IDataSourceHistoryMaintenance? history = null,
-    DataSourceDocumentStorage? documentStorage = null, IStoragePublicationGateway? recordPublications = null)
+    DataSourceDocumentStorage? documentStorage = null, IStoragePublicationGateway? recordPublications = null,
+    IStructuredIngestion? structuredIngestion = null)
 {
     private readonly DataSourceExecutionContext execution = new(current, scopes);
     private readonly SemaphoreSlim admission = new(1, 1);
@@ -91,11 +93,11 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             }
         }
         var dataset = await compositions.ResolveAsync(source, execution.ConsumerScope, cancellationToken);
-        if (dataset.Definition.Storage is null && records.Count(item => item.Value.Dataset is { Definition.Storage: null }
+        if (!dataset.Definition.Retained && records.Count(item => item.Value.Dataset is { Definition.Retained: false }
             && !Terminal(item.Value.State)) >= MaximumActiveDirectAcquisitions)
             throw Invalid("data_source_direct_capacity", "The Workspace direct acquisition capacity has been reached.");
         var hash = Digest(JsonSerializer.SerializeToUtf8Bytes(new { source.Uid, source.Generation, dataset }, JsonSerializerOptions.Web));
-        foreach (var prior in records.Where(item => dataset.Definition.Storage is not null && item.Value.DataSourceUid == source.Uid))
+        foreach (var prior in records.Where(item => dataset.Definition.Retained && item.Value.DataSourceUid == source.Uid))
             if (!Terminal((await SynchronizeAsync(prior, cancellationToken)).Value.State))
                 throw Invalid("data_source_acquisition_already_running", "An acquisition is already active for this dataset.");
         var id = string.IsNullOrWhiteSpace(idempotencyKey) ? $"acquisition-{Guid.NewGuid():N}"
@@ -143,7 +145,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             CompositionDefinitionUseScopes = acquisition.Dataset!.Composition is not null
                 ? new Dictionary<string, ResourceScopeRef> { ["acquisition"] = acquisition.Dataset.OperationFlow!.DefinitionUseScopeRef ?? acquisition.Dataset.Operation.ScopeRef!.Value }
                 : new Dictionary<string, ResourceScopeRef>(),
-            TransientPayloads = acquisition.Dataset!.Definition.Storage is null,
+            TransientPayloads = !acquisition.Dataset!.Definition.Retained,
             Compositions = acquisition.Dataset.Composition?.Receipt?.Bindings
             ?? new Dictionary<string, IReadOnlyList<Agentstration.Flows.FlowCompositionCall>>()
         }, cancellationToken);
@@ -256,7 +258,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
                 var bytes = StorageRecordSets.Encode(output.EnumerateArray().ToArray());
                 if (bytes.Length > compositions.MaximumValueBytes)
                     throw Invalid("data_source_output_too_large", "The normalized output exceeds the bounded JSON payload limit.");
-                if (acquisition.Dataset.Definition.Storage is null)
+                if (!acquisition.Dataset.Definition.Retained)
                 {
                     directResult = new(bytes.Length, Digest(bytes), clock.GetUtcNow().AddMinutes(5), acquisition.IdempotencyKey ?? acquisition.Name);
                 }
@@ -408,7 +410,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsRead, cancellationToken);
         if (acquisition.WorkspaceId != context.WorkspaceId || acquisition.TenantId != context.TenantId || acquisition.CreatedBy != context.PrincipalId
             || acquisition.LogicalScopeRef != execution.ConsumerScope || acquisition.State != DataSourceAcquisitionState.Succeeded
-            || acquisition.Dataset?.Definition.Storage is not null || acquisition.Dataset?.Definition.Lifecycle?.AllowDirect != true
+            || acquisition.Dataset?.Definition.Retained == true || acquisition.Dataset?.Definition.Lifecycle?.AllowDirect != true
             || acquisition.DirectResult is not { } receipt || receipt.RequestId != requestId || receipt.ExpiresAt <= clock.GetUtcNow())
             throw Invalid("data_source_direct_content_unavailable", "The direct result is unavailable outside its accepted projection handoff.");
         await ValidateExecutionAsync(acquisition, cancellationToken);
@@ -436,6 +438,14 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             throw Invalid("data_source_content_unavailable", "The dataset content is unavailable.");
         if (acquisition.ContentRetiredAt is not null || acquisition.Content is not { } item || acquisition.State != DataSourceAcquisitionState.Succeeded)
             throw Invalid("data_source_content_unavailable", "The acquisition has no published content.");
+        if (acquisition.Publication is { DataSpace: not null } structured)
+        {
+            if (recordPublications is null || structured.Key != item.Key || structured.Version != item.Version
+                || structured.Length != item.Length || structured.Sha256 != item.Sha256)
+                throw ContentVersionUnavailable();
+            var bytes = await recordPublications.ReadAsync(structured, offset, maximumBytes, cancellationToken);
+            return new(item, offset, Convert.ToBase64String(bytes.Span), offset + bytes.Length == item.Length);
+        }
         var target = DataSourceDatasetCompositionService.Target(acquisition, execution.ConsumerScope);
         if (acquisition.Publication is { } publication)
         {

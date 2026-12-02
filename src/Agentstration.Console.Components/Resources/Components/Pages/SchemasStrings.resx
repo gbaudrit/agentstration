@@ -50,7 +50,16 @@
   <data name="StructuredModel.SaveFailed" xml:space="preserve"><value>The draft could not be saved. Preview the design again and check the Schema name.</value></data>
   <data name="StructuredModel.Diagnostic.Error" xml:space="preserve"><value>Error</value></data>
   <data name="StructuredModel.Diagnostic.Warning" xml:space="preserve"><value>Warning</value></data>
+  <data name="StructuredModel.Destination" xml:space="preserve"><value>Structured destination</value></data>
+  <data name="StructuredModel.ConfigureDestination" xml:space="preserve"><value>Configure a DataSpace</value></data>
+  <data name="StructuredModel.AdoptedRevision" xml:space="preserve"><value>Adopted model version</value></data>
+  <data name="StructuredModel.TechnicalAdaptation" xml:space="preserve"><value>Input format adaptation</value></data>
+  <data name="StructuredModel.LogicalInput" xml:space="preserve"><value>Logical JSON input</value></data>
+  <data name="StructuredModel.LogicalSchema" xml:space="preserve"><value>Logical source schema</value></data>
   <data name="StructuredModel.Select" xml:space="preserve"><value>Select</value></data>
+  <data name="StructuredModel.Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="StructuredModel.RemoveDestination" xml:space="preserve"><value>Remove DataSpace destination</value></data>
+  <data name="StructuredModel.UseMapping" xml:space="preserve"><value>Use this mapping</value></data>
   <data name="StructuredModel.Root" xml:space="preserve"><value>Root object</value></data>
   <data name="StructuredModel.Collection" xml:space="preserve"><value>Collection</value></data>
   <data name="StructuredModel.Object" xml:space="preserve"><value>Object</value></data>
@@ -58,4 +67,19 @@
   <data name="StructuredModel.NoFields" xml:space="preserve"><value>This schema has no selectable objects or collections.</value></data>
   <data name="StructuredModel.TargetProperty" xml:space="preserve"><value>Target property name</value></data>
   <data name="StructuredModel.SharedSchema" xml:space="preserve"><value>Published shared Schema</value></data>
+  <data name="StructuredModel.ExistingSpace" xml:space="preserve"><value>Use an existing DataSpace</value></data>
+  <data name="StructuredModel.NewSpaceGenerated" xml:space="preserve"><value>Create a DataSpace with a new model</value></data>
+  <data name="StructuredModel.NewSpaceShared" xml:space="preserve"><value>Create a DataSpace with a shared model</value></data>
+  <data name="StructuredModel.DataSpace" xml:space="preserve"><value>DataSpace</value></data>
+  <data name="StructuredModel.SharedSchemaName" xml:space="preserve"><value>Shared Schema technical name</value></data>
+  <data name="StructuredModel.SharedSchemaVersion" xml:space="preserve"><value>Shared Schema version</value></data>
+  <data name="StructuredModel.PhysicalStorage" xml:space="preserve"><value>Physical Storage</value></data>
+  <data name="StructuredModel.CreateAndAdopt" xml:space="preserve"><value>Create DataSpace and adopt model</value></data>
+  <data name="StructuredModel.CreateDestinationHelp" xml:space="preserve"><value>This action creates the DataSpace and adopts the model. The mapping is saved when you save the Data Source.</value></data>
+  <data name="StructuredModel.CreateDestinationFailed" xml:space="preserve"><value>The DataSpace could not be configured. Check the names, permissions and Storage, then retry.</value></data>
+  <data name="StructuredModel.SchemaPublished" xml:space="preserve"><value>Schema {0}, version {1}, was published.</value></data>
+  <data name="StructuredModel.SpaceCreated" xml:space="preserve"><value>DataSpace {0} was created.</value></data>
+  <data name="StructuredModel.PreviewEvolution" xml:space="preserve"><value>Preview a model revision</value></data>
+  <data name="StructuredModel.ProposedModel" xml:space="preserve"><value>Proposed model revision</value></data>
+  <data name="StructuredModel.EvolutionDraftSaved" xml:space="preserve"><value>Schema draft {0} was saved for review.</value></data>
 </root>

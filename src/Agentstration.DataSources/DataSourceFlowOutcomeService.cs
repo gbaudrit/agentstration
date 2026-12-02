@@ -21,7 +21,7 @@ public sealed class DataSourceFlowOutcomeService(IResourceStore store, IRequestC
         using var system = scopes.PushSystem();
         var owner = ResourceScopeRef.Workspace(workspaceId);
         var records = await store.ListExactAsync<DataSourceAcquisitionResource>(owner, DataSourceResourceKinds.DataSourceAcquisition, 0, 10000, token);
-        foreach (var original in records.Where(item => item.Value.FlowRunId == runId && (item.Value.Dataset?.DurablePublication == true || item.Value.Dataset is { Definition.Storage: null })))
+        foreach (var original in records.Where(item => item.Value.FlowRunId == runId && (item.Value.Dataset?.DurablePublication == true || item.Value.Dataset is { Definition.Retained: false })))
         {
             var stored = original;
             for (var retry = 0; ; retry++)
@@ -30,7 +30,7 @@ public sealed class DataSourceFlowOutcomeService(IResourceStore store, IRequestC
                 var completionTime = value.CompletedAt ?? ResolveCompletedAt(value, completedAt);
                 var finalState = state;
                 var errorCode = code;
-                if (state == DataSourceAcquisitionState.Succeeded && value.Dataset is { Definition.Storage: null } direct)
+                if (state == DataSourceAcquisitionState.Succeeded && value.Dataset is { Definition.Retained: false } direct)
                 {
                     try
                     {
@@ -76,6 +76,7 @@ public sealed class DataSourceFlowOutcomeService(IResourceStore store, IRequestC
                         Progress = progress with { State = finalState.ToString(), ErrorCode = errorCode, CompletedAt = progress.CompletedAt ?? completedAt },
                         CompletedAt = completionTime,
                         ErrorCode = errorCode,
+                        ErrorMessage = value.ErrorMessage ?? DataSourceDatasetAcquisitionService.StructuredIngestionErrorMessage(errorCode),
                         ContractFailure = contractFailure,
                         Status = new() { ProvisioningState = finalState == DataSourceAcquisitionState.Succeeded ? ProvisioningState.Succeeded : ProvisioningState.Failed }
                     }, stored.ETag, false, token);

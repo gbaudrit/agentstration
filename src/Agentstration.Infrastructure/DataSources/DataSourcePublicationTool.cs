@@ -56,7 +56,11 @@ internal sealed class DataSourcePublicationTool(string phase, DataSourceDatasetA
             }
             catch (DataSourceAcquisitionException error)
             {
-                throw new ToolDefinitionInvocationException(error.Code, "The accepted publication is unavailable or no longer authorized.");
+                var message = error.Code is "structured_ingestion_input_limit" or "structured_ingestion_logical_limit"
+                    or "structured_ingestion_request_limit" or "structured_ingestion_records_limit"
+                    or "structured_ingestion_request_limit" or "structured_ingestion_records_limit"
+                    ? error.Message : "The accepted publication is unavailable or no longer authorized.";
+                throw new ToolDefinitionInvocationException(error.Code, message);
             }
         }
     }
