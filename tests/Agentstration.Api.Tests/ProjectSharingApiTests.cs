@@ -182,7 +182,7 @@ public sealed partial class ProjectSharingApiTests
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
         return (await response.Content.ReadFromJsonAsync<WorkSharingStateResponse>())!;
     }
-    private static async Task<SharingHost> ConnectedHostAsync(AuthenticatedGitFixture native, string name, bool publishRelay = true, WebApplicationFactory<GitHubExtension::Program>? github = null, bool coding = false)
+    private static async Task<SharingHost> ConnectedHostAsync(AuthenticatedGitFixture native, string name, bool publishRelay = true, WebApplicationFactory<GitHubExtension::Program>? github = null, bool coding = false, string? bootstrapPath = null)
     {
         var extension = new WebApplicationFactory<GitExtension::Program>().WithWebHostBuilder(builder =>
         {
@@ -195,6 +195,7 @@ public sealed partial class ProjectSharingApiTests
         Func<WebApplicationFactory<global::Program>> hostFactory = () => new WebApplicationFactory<global::Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Development"); builder.UseSetting("Data:Directory", Path.Combine(native.Root, name, "host"));
+            if (bootstrapPath is not null) builder.UseSetting("Agentstration:Bootstrap:Path", bootstrapPath);
             builder.UseSetting("Agentstration:Authentication:Mode", "Development"); builder.UseSetting("AI:Provider", "Deterministic");
             builder.UseSetting("Agentstration:Authentication:DevelopmentGrantPlatformAdministrator", (!publishRelay).ToString());
             builder.UseSetting("Agentstration:Extensions:DiscoverOnStartup", "false"); builder.UseSetting("Logging:LogLevel:Default", "Warning");

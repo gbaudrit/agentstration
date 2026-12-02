@@ -143,14 +143,14 @@ public sealed partial class ProjectSharingApiTests
         Assert.AreEqual(0, vendor.IssuePosts); Assert.AreEqual(0, vendor.LabelPosts);
     }
 
-    private static async Task<BootstrapApplicationResource> ApplyNamedSeedAsync(SharingHost host, BootstrapProfilePreviewRequest request, string digest)
+    private static async Task<BootstrapApplicationResource> ApplyNamedSeedAsync(SharingHost host, BootstrapProfilePreviewRequest request, string digest, TimeSpan? applicationTimeout = null)
     {
-        using var response = await host.Http.PostAsJsonAsync("/api/bootstrap/applications", new ApplyBootstrapProfilesRequest([], digest, request.Target,
+        using var response = await host.Http.PostAsJsonAsync("/api/bootstrap/applications", new ApplyBootstrapProfilesRequest(request.Profiles, digest, request.Target,
             Bindings: request.Bindings, RequestId: Guid.NewGuid(), Inputs: request.Inputs)
         { Seed = request.Seed });
         Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync());
         var application = (await response.Content.ReadFromJsonAsync<BootstrapApplicationResource>())!;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var timeout = new CancellationTokenSource(applicationTimeout ?? TimeSpan.FromSeconds(60));
         while (application.Definition.Status == BootstrapApplicationStatus.Running)
         {
             await Task.Delay(50, timeout.Token);

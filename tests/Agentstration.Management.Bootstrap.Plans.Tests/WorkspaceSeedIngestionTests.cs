@@ -46,6 +46,29 @@ public sealed class WorkspaceSeedIngestionTests
     }
 
     [TestMethod]
+    [DataRow(32, true)]
+    [DataRow(33, false)]
+    public async Task ContributionPrerequisitesSupportTheCompleteCodingVerticalWithABoundedInventory(int count, bool accepted)
+    {
+        await using var host = LoadTestFactory();
+        var actor = await host.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        using var http = host.CreateClient();
+        var request = new IngestWorkspaceSeedRequest(Guid.NewGuid(), new(actor.TenantId, actor.WorkspaceId),
+            Convert.ToBase64String(Archive(contributionCount: count)));
+        using var response = await http.PostAsJsonAsync("/api/bootstrap/workspace-seeds", request);
+        Assert.AreEqual(accepted ? HttpStatusCode.Created : HttpStatusCode.BadRequest, response.StatusCode,
+            await response.Content.ReadAsStringAsync());
+        if (accepted)
+            Assert.HasCount(count, (await response.Content.ReadFromJsonAsync<WorkspaceSeedReceipt>())!.Manifest.Requirements.Contributions);
+        else
+        {
+            Assert.Contains("seed_manifest_invalid", await response.Content.ReadAsStringAsync());
+            using var missing = await http.GetAsync($"/api/bootstrap/workspaces/{actor.WorkspaceId:D}/seeds/{request.RequestId:D}?tenantId={actor.TenantId:D}");
+            Assert.Contains("seed_not_found", await missing.Content.ReadAsStringAsync());
+        }
+    }
+
+    [TestMethod]
     [DataRow("MaximumArchiveBytes", "128", "seed_input_invalid")]
     [DataRow("MaximumExpandedBytes", "1", "seed_archive_size_limit")]
     [DataRow("MaximumEntries", "2", "seed_archive_size_limit")]
@@ -230,11 +253,14 @@ public sealed class WorkspaceSeedIngestionTests
         return (await response.Content.ReadFromJsonAsync<WorkspaceSeedReceipt>())!;
     }
 
-    private static byte[] Archive(string scope = "workspace", bool traversal = false, string selectedResource = "connections/project.yaml", int paddingBytes = 0)
+    private static byte[] Archive(string scope = "workspace", bool traversal = false, string selectedResource = "connections/project.yaml", int paddingBytes = 0, int contributionCount = 1)
     {
         var manifest = new WorkspaceSeedManifest(WorkspaceSeedFormat.Version, "1.0.0", "fixture-v1", "workspace-coding", "bootstrap", new("fixture", default),
             new([new() { Kind = "Tool", ExtensionId = "Agentstration.Extensions.Git", ContributionId = "git.repository" }], [new("seed-model", ResourceScopeRef.Instance)], [new("coding-local", ResourceScopeRef.Instance)],
                 new("coding-cli", "1.0", "1.0")));
+        manifest = manifest with { Requirements = manifest.Requirements with { Contributions =
+            [.. manifest.Requirements.Contributions, .. Enumerable.Range(1, contributionCount - 1).Select(index =>
+                new BootstrapContributionSelector { Kind = "Tool", ExtensionId = "Agentstration.Extensions.GitHub", ContributionId = $"fixture.{index}" })] } };
         using var memory = new MemoryStream();
         using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true))
         {

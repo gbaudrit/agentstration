@@ -292,26 +292,27 @@ public sealed partial class DeclarativeBootstrapTests
         """;
 
     private sealed record BootstrapFeatureFixture(ResourceAccessIdentity Registration, StoredResource<ToolResource> Tool, ResourceGovernance Authority, Guid SetUid);
-    private static async Task<BootstrapFeatureFixture> SeedBootstrapFeaturesAsync(IServiceProvider services)
+    private static async Task<BootstrapFeatureFixture> SeedBootstrapFeaturesAsync(IServiceProvider services,
+        string name = "feature-extension", string extensionId = "tests.bootstrap-features")
     {
         var store = services.GetRequiredService<IResourceStore>();
         var registration = await store.PutExactAsync(ResourceScopeRef.Instance, new ExtensionRegistrationResource
         {
             ApiVersion = ResourceApiVersions.CoreV1, Kind = ExtensionKinds.ExtensionRegistration, ScopeRef = ResourceScopeRef.Instance,
-            Metadata = new() { Name = "feature-extension" }, Definition = new() { DisplayName = "Feature extension", Endpoint = new("http://localhost:1"), ExpectedExtensionId = "tests.bootstrap-features" }
+            Metadata = new() { Name = name }, Definition = new() { DisplayName = "Feature extension", Endpoint = new("http://localhost:1"), ExpectedExtensionId = extensionId }
         }, null, true, default);
-        var authority = ResourceGovernance.Extension("/instance/ExtensionRegistration/default/feature-extension", "tests.bootstrap-features", "1.0.0", registration.Value.Uid);
+        var authority = ResourceGovernance.Extension($"/instance/ExtensionRegistration/default/{name}", extensionId, "1.0.0", registration.Value.Uid);
         using var governance = services.GetRequiredService<IResourceGovernanceContext>().Push(authority);
         var provider = await store.PutExactAsync(ResourceScopeRef.Instance, new ToolProviderResource
         {
             ApiVersion = ResourceApiVersions.CoreV1, Kind = "ToolProvider", ScopeRef = ResourceScopeRef.Instance,
-            Metadata = new() { Name = "feature-extension" }, Definition = new() { DisplayName = "Feature provider", ProviderType = ToolProviderType.Aep,
-                Aep = new() { Extension = new("feature-extension", ResourceScopeRef.Instance, ResourceNamespace.Default) } }
+            Metadata = new() { Name = name }, Definition = new() { DisplayName = "Feature provider", ProviderType = ToolProviderType.Aep,
+                Aep = new() { Extension = new(name, ResourceScopeRef.Instance, ResourceNamespace.Default) } }
         }, null, true, default);
         var tool = await store.PutExactAsync(ResourceScopeRef.Instance, new ToolResource
         {
             ApiVersion = ResourceApiVersions.CoreV1, Kind = "Tool", ScopeRef = ResourceScopeRef.Instance,
-            Metadata = new() { Name = "generated-tool-name" }, Definition = new() { DisplayName = "Read", Enabled = false, ExternalId = "read",
+            Metadata = new() { Name = name == "feature-extension" ? "generated-tool-name" : name + "-tool" }, Definition = new() { DisplayName = "Read", Enabled = false, ExternalId = "read",
                 Provider = new(provider.Value.Name, ResourceScopeRef.Instance, ResourceNamespace.Default),
                 Discovery = new() { Available = true, FirstSeenAt = DateTimeOffset.UnixEpoch, LastSeenAt = DateTimeOffset.UnixEpoch },
                 Schema = new() { Input = JsonSerializer.SerializeToElement(new { type = "object" }) } }
@@ -319,7 +320,7 @@ public sealed partial class DeclarativeBootstrapTests
         var set = await store.PutExactAsync(ResourceScopeRef.Instance, new ToolSetResource
         {
             ApiVersion = ResourceApiVersions.CoreV1, Kind = "ToolSet", ScopeRef = ResourceScopeRef.Instance,
-            Metadata = new() { Name = "opaque-group-name" }, Definition = new() { DisplayName = "Reads", ContributionId = "reads", Members = [new()
+            Metadata = new() { Name = name == "feature-extension" ? "opaque-group-name" : name + "-set" }, Definition = new() { DisplayName = "Reads", ContributionId = "reads", Members = [new()
             { Tool = new(tool.Value.Name, ResourceScopeRef.Instance, ResourceNamespace.Default), ToolUid = tool.Value.Uid,
                 ToolGeneration = tool.Value.Generation, Route = "read", Capability = "repository.read" }] }
         }, null, true, default);

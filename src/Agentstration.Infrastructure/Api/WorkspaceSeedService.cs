@@ -213,7 +213,7 @@ public sealed partial class WorkspaceSeedService(IResourceStore resources, IIden
         if (value is not { FormatVersion: WorkspaceSeedFormat.Version, Project: { } project, Requirements: { } requirements }
             || !SourceSemanticVersion.TryParse(value.Version, out _) || value.ProviderRevision is not { Length: > 0 and <= 128 } revision
             || revision.Any(char.IsControl) || !WorkProjectDefinition.ValidName(project.Name)
-            || requirements.Contributions is not { Count: > 0 and <= 8 } || requirements.Contributions.Any(item => item is null)
+            || requirements.Contributions is not { Count: > 0 and <= 32 } || requirements.Contributions.Any(item => item is null)
             || !requirements.Contributions.Any(item => item.Kind == "Tool" && item.ExtensionId == "Agentstration.Extensions.Git" && item.ContributionId == "git.repository")
             || requirements.ModelProviders is not { Count: > 0 and <= 8 } || requirements.RuntimeProfiles is not { Count: > 0 and <= 8 }
             || requirements.Runtime is not { Name.Length: > 0 and <= 64, CapabilityVersion.Length: > 0 and <= 64, MaterialVersion.Length: > 0 and <= 64 }

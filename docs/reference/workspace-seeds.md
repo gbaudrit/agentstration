@@ -18,6 +18,31 @@ or perform authorization. Other hosts can compose Instance or Tenant target sele
 application service and package format support it. The Workspace seed adapter on this page continues
 to enforce its Workspace-only contract. No additional scope support is implied by the dialog.
 
+## Coding demo extension administration
+
+For the coding demo with Git and GitHub enrolled at Instance scope, select the
+optional catalog profile `coding-demo-extensions` under **System > Bootstrap profiles**
+before inspecting the Workspace seed. Set its non-secret configured input
+`Agentstration:Bootstrap:Parameters:DemoWorkspaceLevel` to the exact consumer level,
+for example `/tenants/<tenant-id>/workspaces/<workspace-id>`, and review the Instance application.
+The Workspace must already exist. The profile's public extension selectors must
+resolve one enrolled installation each; select an exact installation in the profile
+when more than one exists.
+
+The six declarations grant `discover` and `use` on both registrations and their
+current verified features only to that Workspace. They enable current activatable
+features, including GitHub write operations. The declarations snapshot current members instead of
+opening Extension-wide future-member rules. Normal inheritance from an authorized verified ToolSet
+still applies to its members. Explicit refusals and deactivations remain authoritative on replay.
+No credentials, governed definitions, publications or Agent assignments are changed.
+
+Apply the Workspace seed afterward to create its Secrets and Connected Services.
+An administrative profile must run at the extensions' actual owner scope: a Workspace
+seed cannot administer Instance-owned extensions. This profile does not install
+extensions or supply the required model provider, runtime profile or native worker.
+Use the ordinary review/application flow at each stage; there is no automatic access
+grant from merely starting an extension.
+
 ## Operator limits
 
 Configure the authoritative server under `Agentstration:BootstrapContent`:
@@ -80,7 +105,8 @@ importPlans: []
 
 `version` is semantic version evidence; `providerRevision` identifies the provider's immutable source
 revision. Acquisition additionally calculates the archive SHA-256 and exact selected profile digest.
-The profile must declare exactly one matching semantic `ProjectSharing` name/namespace. Topology,
+The contribution prerequisite inventory accepts up to 32 entries, allowing a complete coding vertical
+to declare its read and write requirements. The profile must declare exactly one matching semantic `ProjectSharing` name/namespace. Topology,
 access-policy, enrollment, Instance ModelProvider and RuntimeProfile declarations are refused in this
 entry path. It does not change support for ordinary Instance/Tenant catalog applications.
 

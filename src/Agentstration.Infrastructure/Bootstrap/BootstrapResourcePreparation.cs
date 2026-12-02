@@ -61,7 +61,7 @@ public sealed partial class BootstrapResourcePreparation(
             var configured = status == SecretValueStatus.Configured;
             _ = await InputAsync(initializer, secured: true, configured, null);
         }
-        else if (resource.Kind is "Parameter" or "DataSource" or "ProjectSharing")
+        else if (resource.Kind is "Parameter" or "DataSource" or "ProjectSharing" or "ResourceAccessPolicy")
             await InitializeAsync(root);
 
         if (resource.Kind is "ConnectedService" or "Storage")

@@ -1,0 +1,15 @@
+apiVersion: agentstration.io/v1
+kind: ResourceAccessPolicy
+metadata:
+  name: coding-demo-git-extension-access
+definition:
+  resource:
+    extensionRef:
+      registration:
+        id: Agentstration.Extensions.Git
+  grants:
+    - targetLevel:
+        valueFrom:
+          configuration: Agentstration:Bootstrap:Parameters:DemoWorkspaceLevel
+          type: string
+      actions: [discover, use]

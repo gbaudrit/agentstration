@@ -35,9 +35,13 @@ public sealed class ResourceAccessPolicyBootstrapHandler(
     {
         if (!IsAdministration(resource)) return null;
         RequireAdministrativeInput();
-        var definition = Read(resource);
-        var identity = await administrationResources.ResolveAsync(definition.Resource, BootstrapExtensionReferencePreparation.ConsumerScope(operation), token);
-        return await administrationResources.FingerprintAsync(identity, definition.Selection is not null, token);
+        // Fingerprint exact ownership before input resolution. Grants may still contain
+        // configured value expressions; Plan/Apply validate their resolved definition.
+        var selector = resource.Definition.GetProperty("resource").Deserialize<BootstrapAdministrationResourceSelector>(JsonOptions)
+            ?? throw BootstrapAdministrationResources.Invalid("An administration resource selector is required.");
+        var identity = await administrationResources.ResolveAsync(selector, BootstrapExtensionReferencePreparation.ConsumerScope(operation), token);
+        var relatedSelection = resource.Definition.TryGetProperty("selection", out var selection) && selection.ValueKind != JsonValueKind.Null;
+        return await administrationResources.FingerprintAsync(identity, relatedSelection, token);
     }
 
     public async Task<BootstrapResourcePlanResult> PlanAsync(BootstrapResourceDocument resource,
@@ -72,7 +76,7 @@ public sealed class ResourceAccessPolicyBootstrapHandler(
         _ = await ResolveGrantsAsync(definition, owner, cancellationToken);
         if (owner.Kind == ResourceScopeKind.Workspace && definition.AllDescendantActions.Count > 0)
             throw BootstrapAdministrationResources.Invalid("A Workspace has no descendant scopes.");
-        var selector = $"{owner}/{ns}/{definition.Resource.Kind}/{definition.Resource.Name}";
+        var selector = identity is not null ? identity.Uid + ":self" : $"{owner}/{ns}/{definition.Resource.Kind}/{definition.Resource.Name}";
         if (planning.Contains(Kind, selector))
             throw new DeclarativeBootstrapException($"Several access policies select '{selector}'.");
         planning.Register(Kind, selector);

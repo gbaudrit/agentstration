@@ -1,0 +1,15 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata:
+  name: coding-demo-extensions
+definition:
+  displayName: Coding demo extension administration
+  description: Authorize one demo Workspace and enable current Git and GitHub features, including write operations.
+  targetScope: instance
+  resources:
+  - 10-git-extension-access.yaml
+  - 20-git-feature-access.yaml
+  - 30-git-feature-activation.yaml
+  - 40-github-extension-access.yaml
+  - 50-github-feature-access.yaml
+  - 60-github-feature-activation.yaml

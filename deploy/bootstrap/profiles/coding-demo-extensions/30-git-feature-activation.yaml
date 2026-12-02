@@ -1,0 +1,12 @@
+apiVersion: agentstration.io/v1
+kind: ResourceActivation
+metadata:
+  name: coding-demo-git-feature-activation
+definition:
+  resource:
+    extensionRef:
+      registration:
+        id: Agentstration.Extensions.Git
+  selection: { related: all }
+  includeFuture: false
+  enabled: true
