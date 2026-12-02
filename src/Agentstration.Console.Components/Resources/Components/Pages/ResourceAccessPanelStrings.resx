@@ -222,4 +222,6 @@
   <data name="FeatureToolSetCount" xml:space="preserve"><value>ToolSets: {0}</value></data>
   <data name="FeatureToggleMembers" xml:space="preserve"><value>Member tools for {0}</value></data>
   <data name="FeatureMemberTools" xml:space="preserve"><value>Member tools — {0}</value></data>
+  <data name="AllDescendantsWithFeaturesHelp" xml:space="preserve"><value>Grant access to this resource and its verified features in current and future descendant scopes. Explicit feature denials remain effective.</value></data>
+  <data name="RelatedSharedHelp" xml:space="preserve"><value>Parent grants also authorize the verified features shown below. Changes are previewed immediately and saved together; activation is unchanged.</value></data>
 </root>

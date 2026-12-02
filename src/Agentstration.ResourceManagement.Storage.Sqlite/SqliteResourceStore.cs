@@ -978,6 +978,7 @@ public static class SqliteResourceManagementServiceCollectionExtensions
         services.AddSingleton<IAgentProfileUsageQueries>(provider => (SqliteResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IResourceScopeResolver>(provider => (SqliteResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IResourceAccessPolicyStore, SqliteResourceAccessPolicyStore>();
+        services.AddSingleton<IResourceAccessAdministrationStore, SqliteResourceAccessPolicyStore>();
         services.AddSingleton<IResourceOperationalStateStore, SqliteResourceOperationalStateStore>();
         services.AddSingleton<IResourceCollectionRuleStore, SqliteResourceCollectionRuleStore>();
         services.AddSingleton<ITriggerOccurrenceStore, SqliteTriggerOccurrenceStore>();

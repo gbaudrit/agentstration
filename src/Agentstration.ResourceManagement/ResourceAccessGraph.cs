@@ -60,6 +60,10 @@ public sealed class ResourceAccessGraph(IReadOnlyDictionary<Guid, ResourceAccess
         new(documents.ToDictionary(pair => pair.Key, pair => policies.TryGetValue(pair.Key, out var policy)
             ? pair.Value with { Policy = policy } : pair.Value), providers);
 
+    public ResourceAccessGraph WithCollectionRule(ResourceCollectionRule rule) =>
+        new(documents.ToDictionary(pair => pair.Key, pair => pair.Key == rule.Parent.Uid
+            ? pair.Value with { CollectionRule = rule } : pair.Value), providers);
+
     public ResourceAccessRelationships Describe(Guid uid)
     {
         if (!documents.TryGetValue(uid, out var document)) return new() { Valid = false };

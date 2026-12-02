@@ -6,8 +6,8 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceAccessPanelStrings> Localizer
 
 <section class="panel related-access" data-testid="resource-related-access" data-parent-uid="@ParentUid" aria-busy="@((loading || previewing).ToString().ToLowerInvariant())">
-    <div class="panel-header"><div class="related-heading"><h2>@Title</h2><p>@T("RelatedHelp")</p></div>
-        <button class="button-secondary" type="button" disabled="@(busy || loading || previewing || pending.Count > 0)" @onclick="LoadAsync"><UiIcon Name="refresh" />@T("RelatedRefresh")</button>
+    <div class="panel-header"><div class="related-heading"><h2>@Title</h2><p>@T(AccessDraft is null ? "RelatedHelp" : "RelatedSharedHelp")</p></div>
+        <button class="button-secondary" type="button" disabled="@(busy || loading || previewing || pending.Count > 0 || AccessDraft?.IsDirty == true || AccessDraft?.Busy == true)" @onclick="LoadAsync"><UiIcon Name="refresh" />@T("RelatedRefresh")</button>
     </div>
     @if (loading && snapshot is null) { <LoadingState Message="@T("Loading")" /> }
     else if (snapshot is { } current)
@@ -89,7 +89,7 @@
         @if (failed || saveError || unapplied > 0) { <p class="form-alert form-alert-warning" role="alert">@T(failed ? "FeaturePreviewFailed" : saveError ? "RelatedSaveFailed" : "RelatedFailures", unapplied)</p> }
         @if (reviewRequired) { <button class="button-secondary" type="button" disabled="@(busy || loading || previewing)" data-testid="resource-related-review" @onclick="ReviewAsync">@T("RelatedReview")</button> }
         @if (saved) { <p class="access-success" role="status" data-testid="resource-related-saved"><UiIcon Name="circle-check" />@T("AccessRefreshed")</p> }
-        @if (pending.Count > 0)
+        @if (pending.Count > 0 && AccessDraft is null)
         {
             <div class="related-draft-actions"><span>@T("FeatureDraftHelp")</span><FormActions>
                 <button type="button" class="button-secondary" disabled="@(busy || loading || previewing)" data-testid="resource-related-discard" @onclick="DiscardAsync">@T("Discard")</button>
@@ -101,6 +101,7 @@
 </section>
 
 @code {
+    [CascadingParameter] public ResourceAccessDraftSession? AccessDraft { get; set; }
     [Parameter, EditorRequired] public Guid ParentUid { get; set; }
     [Parameter] public int OperationalRevision { get; set; }
     [CascadingParameter(Name = "RelatedAccessDraftChanged")] public EventCallback<bool> DraftChanged { get; set; }
@@ -118,7 +119,7 @@
     private bool? reportedDraft;
     private int unapplied;
     private string scopeFilter = string.Empty;
-    private bool Locked => busy || loading || previewing;
+    private bool Locked => busy || loading || previewing || AccessDraft?.Busy == true;
     private bool CannotGrant => pending.Any(change => change.Mode == ResourceRelatedAccessMode.Allow && !rows.Any(row => row.Scope.ScopeRef == change.ConsumerScopeRef && row.Preview.Evaluation.Eligible));
     private string T(string key, params object[] values) => Localizer[key, values];
     private string Title => T(snapshot?.Parent.Kind switch { "ExtensionRegistration" => "RelatedGovernedTitle", "ToolSet" => "RelatedMembersTitle", "ToolProvider" => "RelatedToolsTitle", _ => "RelatedTitle" });
@@ -154,6 +155,13 @@
     private IReadOnlyList<ResourceRelatedAccessChange> OrderedChanges => pending.OrderBy(change => change.ConsumerScopeRef.Kind == ResourceScopeKind.Tenant ? 0 : 1).ThenBy(change => change.Individual ? 1 : 0).ToArray();
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (AccessDraft is { } shared)
+        {
+            shared.PreviewRelated = PreviewSharedAsync;
+            shared.SaveRelated = SaveSharedAsync;
+            shared.DiscardRelated = DiscardAsync;
+            await shared.SetRelatedAsync(pending.Count > 0, snapshot?.CanManage == true && !loading && !previewing && !failed && !reviewRequired && !CannotGrant);
+        }
         var dirty = pending.Count > 0; if (reportedDraft == dirty) return; reportedDraft = dirty; await DraftChanged.InvokeAsync(dirty);
     }
     protected override async Task OnParametersSetAsync()
@@ -174,7 +182,7 @@
             snapshot = current; inventory = scopes;
             targets = scopes.Scopes.Where(scope => IsDescendant(scope, current.Parent.OwnerScopeRef, scopes)).ToArray();
             if (targets.Count > 256) throw new InvalidOperationException("The scope inventory exceeds its bounded limit.");
-            if (pending.Count == 0) draftSnapshot = null;
+            if (pending.Count == 0 && AccessDraft?.ParentDirty != true) draftSnapshot = null;
             await PreviewAsync();
         }
         catch (Exception exception) when (exception is not OperationCanceledException) { if (version == revision) failed = true; }
@@ -186,12 +194,40 @@
         var current = draftSnapshot ?? snapshot; var uid = ParentUid; var version = ++previewRevision; previewing = true;
         try
         {
-            var result = await Policies.PreviewRelatedAsync(uid, new(current.MembershipToken, current.Resources.ToDictionary(item => item.Resource.Uid, item => item.Policy?.ETag), OrderedChanges, targets.Select(scope => scope.ScopeRef).ToArray()), cancellation.Token);
+            var result = await Policies.PreviewRelatedAsync(uid, DraftRequest(current), cancellation.Token);
             if (version != previewRevision || uid != ParentUid) return;
             rows = result.Scopes.Select(scope => new ScopeRow(targets.Single(target => target.ScopeRef == scope.ConsumerScopeRef), scope)).ToArray(); failed = false;
         }
         catch (AgentstrationApiException) { if (version == previewRevision) { failed = true; reviewRequired = pending.Count > 0; } }
         finally { if (version == previewRevision) previewing = false; }
+    }
+    private ResourceRelatedAccessPreviewRequest DraftRequest(ResourceRelatedAccessSnapshot current) => new(
+        current.MembershipToken, current.Resources.ToDictionary(item => item.Resource.Uid, item => item.Policy?.ETag),
+        OrderedChanges, targets.Select(scope => scope.ScopeRef).ToArray())
+    {
+        ParentPolicy = AccessDraft?.ParentDirty == true ? AccessDraft.ParentPolicy : null,
+        ParentPolicyETag = AccessDraft?.ParentETag,
+        DefaultsETag = current.Defaults?.ETag,
+        GrantParentAccessToMembers = AccessDraft?.ParentDirty == true
+    };
+    private async Task PreviewSharedAsync()
+    {
+        if (loading || busy || snapshot is null) return;
+        if (AccessDraft?.ParentDirty == true && draftSnapshot is null) draftSnapshot = snapshot;
+        await PreviewAsync(); StateHasChanged();
+    }
+    private async Task<bool> SaveSharedAsync()
+    {
+        if (failed || reviewRequired || CannotGrant || snapshot?.CanManage != true) return false;
+        busy = true; saved = saveError = false;
+        try
+        {
+            snapshot = await Policies.SaveAccessDraftAsync(ParentUid, DraftRequest(draftSnapshot ?? snapshot), cancellation.Token);
+            pending.Clear(); draftSnapshot = null; saved = true;
+            return true;
+        }
+        catch (AgentstrationApiException) { saveError = reviewRequired = true; return false; }
+        finally { busy = false; StateHasChanged(); }
     }
     private Task StageValueAsync(ResourceScopeRef scope, string value, Guid? resource = null) =>
         Enum.TryParse<ResourceRelatedAccessMode>(value, out var mode) && Enum.IsDefined(mode)
@@ -205,7 +241,15 @@
         await PreviewAsync();
     }
     private async Task DiscardAsync() { if (busy) return; pending.Clear(); draftSnapshot = null; saved = saveError = reviewRequired = false; unapplied = 0; await LoadAsync(); }
-    private async Task ReviewAsync() { draftSnapshot = null; await LoadAsync(); if (!failed) { draftSnapshot = snapshot; reviewRequired = saveError = false; unapplied = 0; } }
+    private async Task ReviewAsync()
+    {
+        if (busy || loading || previewing) return;
+        loading = true;
+        try { if (AccessDraft?.ReviewParent is { } review) await review(); }
+        finally { loading = false; }
+        draftSnapshot = null; await LoadAsync();
+        if (!failed) { draftSnapshot = snapshot; reviewRequired = saveError = false; unapplied = 0; }
+    }
     private async Task SaveAsync()
     {
         if (Locked || failed || CannotGrant || pending.Count == 0 || snapshot?.CanManage != true || reviewRequired) return;

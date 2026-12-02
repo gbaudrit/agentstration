@@ -5,9 +5,11 @@ using Agentstration.Resources;
 
 namespace Agentstration.ResourceManagement;
 
-public sealed class ResourceRelatedAccessService(IResourceIdentityCatalog identities,
+public sealed partial class ResourceRelatedAccessService(IResourceIdentityCatalog identities,
     IResourceAccessPolicyService policies, IResourceScopeResolver scopes, IResourceScopeOperations operations,
-    IResourceOperationalStateStore states)
+    IResourceOperationalStateStore states, IResourceCollectionRuleStore? collectionRules = null,
+    IResourceAccessAdministrationStore? administration = null,
+    Agentstration.Security.Contracts.ISecurityAuditWriter? audit = null)
 {
     private const int MaximumMembers = 1000;
     private static readonly ResourceAccessAction[] Actions = [ResourceAccessAction.Discover, ResourceAccessAction.Use];
@@ -19,7 +21,7 @@ public sealed class ResourceRelatedAccessService(IResourceIdentityCatalog identi
         var grouped = graph.Describe(parentUid).Groups.Where(uid => graph.Documents.ContainsKey(uid)
             && graph.Documents[uid].Identity.ScopeRef == parent.Identity.ScopeRef && graph.Describe(uid).Valid).ToArray();
         // ReadAsync already requires exact owner administration, including the non-interactive Bootstrap actor.
-        return snapshot with { CanManage = true,
+        return snapshot with { Defaults = collectionRules is null ? null : await collectionRules.GetAsync(snapshot.Parent, cancellationToken), CanManage = true,
             Groups = grouped.Length == 0 ? [] : Snapshot(graph, parent, grouped).Resources.Select(item => item with
             { MemberUids = graph.Describe(item.Resource.Uid).Members.Intersect(members).ToArray() }).ToArray() };
     }
@@ -34,33 +36,7 @@ public sealed class ResourceRelatedAccessService(IResourceIdentityCatalog identi
     public async Task<ResourceRelatedAccessPreview> PreviewAsync(Guid parentUid,
         ResourceRelatedAccessPreviewRequest request, CancellationToken cancellationToken)
     {
-        if (request.Changes is null || request.ConsumerScopes is null || request.PolicyETags is null
-            || request.Changes.Count > 2000 || request.ConsumerScopes.Count > 256 || request.Changes.Any(change => change is null))
-            throw Invalid("related_access_limit", "The preview exceeds its bounded limit.");
-        var (graph, parent, members) = await ReadAsync(parentUid, cancellationToken);
-        if (request.MembershipToken != Token(graph, parent, members))
-            throw new ResourceConcurrencyException("The related resource membership changed.");
-        foreach (var uid in members)
-            if (!request.PolicyETags.TryGetValue(uid, out var expected) || expected != graph.Documents[uid].PolicyETag)
-                throw new ResourceConcurrencyException("An access policy changed. Review the current policies.");
-        var proposed = new Dictionary<Guid, ResourceAccessPolicy>();
-        var results = new List<ResourceRelatedAccessResult>();
-        foreach (var change in request.Changes)
-        {
-            var command = new ResourceRelatedAccessRequest(change.ConsumerScopeRef, change.Mode,
-                request.MembershipToken, request.PolicyETags) { ResourceUids = change.ResourceUids, Individual = change.Individual };
-            var targets = await ValidateAsync(graph, parent, members, command, cancellationToken, false);
-            foreach (var uid in targets)
-            {
-                if (IsInheritedTarget(graph, uid, targets)) continue;
-                var policy = proposed.GetValueOrDefault(uid) ?? graph.Documents[uid].Policy
-                    ?? new(ResourceAccessGraph.Identity(graph.Documents[uid].Identity), []);
-                var updated = ChangePolicy(policy, command, parentUid);
-                if (updated is null) results.Add(new(uid, false, "explicit_deny_preserved"));
-                else { proposed[uid] = updated; results.Add(new(uid, true, null)); }
-            }
-        }
-        graph = graph.WithPolicies(proposed);
+        var (graph, parent, members, _, results, _) = await PrepareDraftAsync(parentUid, request, cancellationToken);
         var evaluated = new List<ResourceRelatedAccessScopePreview>();
         foreach (var consumer in request.ConsumerScopes.Distinct())
             evaluated.Add(await EvaluateScopeAsync(graph, parent, members, consumer, cancellationToken));

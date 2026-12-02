@@ -20,11 +20,11 @@ internal sealed class ResourceAccessPolicyRow
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
-public sealed class PostgreSqlResourceAccessPolicyStore(
+public sealed partial class PostgreSqlResourceAccessPolicyStore(
     IDbContextFactory<ResourceManagementDbContext> contextFactory,
     ICurrentRequestContext requestContext,
     IResourceScopeResolver scopes,
-    TimeProvider timeProvider) : IResourceAccessPolicyStore
+    TimeProvider timeProvider) : IResourceAccessPolicyStore, IResourceAccessAdministrationStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 

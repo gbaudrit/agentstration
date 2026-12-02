@@ -76,7 +76,11 @@
                 {
                     <FormActions Class="resource-section-actions" Busy="Busy" role="group" aria-label="@Shared["SectionActions"]">@sectionActions</FormActions>
                 }
-                @if (HasDraft && DraftActions is not null && DefinitionReadOnlyReason is null)
+                @if (SectionState.CurrentPath == "access" && AccessHasDraft && AccessDraftActions is not null)
+                {
+                    <UnsavedChangesBar IsVisible="AccessHasDraft" Actions="@AccessDraftActions" />
+                }
+                else if (HasDraft && DraftActions is not null && DefinitionReadOnlyReason is null)
                 {
                     <UnsavedChangesBar IsVisible="true" Actions="@DraftActions" />
                 }
@@ -159,6 +163,8 @@
     [Parameter] public string? YamlTitle { get; set; }
     [Parameter] public string? YamlDescription { get; set; }
     [Parameter] public string? SectionTestIdPrefix { get; set; }
+    [Parameter] public bool AccessHasDraft { get; set; }
+    [Parameter] public RenderFragment? AccessDraftActions { get; set; }
     [Parameter] public bool HasDraft { get; set; }
     [Parameter] public RenderFragment? DraftActions { get; set; }
     [Parameter] public string? TestId { get; set; }

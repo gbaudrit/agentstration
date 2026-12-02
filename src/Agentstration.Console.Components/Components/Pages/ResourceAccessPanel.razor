@@ -30,8 +30,8 @@
         @if (OwnerScopeRef.Kind != ResourceScopeKind.Workspace)
         {
             <div class="access-global" data-testid="resource-access-all-descendants">
-                <div class="panel-header"><UiIcon Name="shield" /><div><h3>@T("AllDescendants")</h3><p>@T("AllDescendantsHelp")</p></div>
-                    <label class="resource-enabled-toggle"><FormCheckbox role="switch" Value="AllDescendants" ValueChanged="SetAllDescendants" disabled="@(!canManage || saving)" aria-label="@T("AllDescendants")" /></label>
+                <div class="panel-header"><UiIcon Name="shield" /><div><h3>@T("AllDescendants")</h3><p>@T(AccessDraft?.HasRelated == true ? "AllDescendantsWithFeaturesHelp" : "AllDescendantsHelp")</p></div>
+                    <label class="resource-enabled-toggle"><FormCheckbox role="switch" Value="AllDescendants" ValueChanged="SetAllDescendants" disabled="@(!canManage || Saving)" aria-label="@T("AllDescendants")" /></label>
                 </div>
                 @if (allDescendantActions.Length == 1) { <p>@T("PartialAccess")</p> }
             </div>
@@ -81,13 +81,13 @@
                         <div class="access-grant" role="listitem" data-testid="resource-access-grant" data-scope-ref="@grant.TargetScopeRef.Value">
                             <div class="access-target"><ResourceScopeBadge ScopeRef="grant.TargetScopeRef" DisplayName="@TargetName(grant.TargetScopeRef)" /><code>@grant.TargetScopeRef.Value</code></div>
                             <div class="access-actions" aria-label="@T("AllowedActions")">
-                                <label><FormCheckbox Value="@grant.Discover" disabled="@(!canManage || saving)" ValueChanged="changed => SetAction(grant, ResourceAccessAction.Discover, (bool)((new ChangeEventArgs { Value = changed }).Value ?? false))" />@T("Discover")</label>
-                                <label><FormCheckbox Value="@grant.Use" disabled="@(!canManage || saving)" ValueChanged="changed => SetAction(grant, ResourceAccessAction.Use, (bool)((new ChangeEventArgs { Value = changed }).Value ?? false))" />@T("Use")</label>
-                                <label><FormCheckbox Value="@grant.DenyDiscover" disabled="@(!canManage || saving)" ValueChanged="value => SetDeny(grant, ResourceAccessAction.Discover, value)" />@T("DenyDiscover")</label>
-                                <label><FormCheckbox Value="@grant.DenyUse" disabled="@(!canManage || saving)" ValueChanged="value => SetDeny(grant, ResourceAccessAction.Use, value)" />@T("DenyUse")</label>
-                                <label class="resource-enabled-toggle"><FormCheckbox role="switch" Value="@grant.IncludeDescendants" disabled="@(!canManage || saving || grant.TargetScopeRef.Kind == ResourceScopeKind.Workspace)" ValueChanged="changed => SetPropagation(grant, (bool)((new ChangeEventArgs { Value = changed }).Value ?? false))" />@T("IncludeDescendants")</label>
+                                <label><FormCheckbox Value="@grant.Discover" disabled="@(!canManage || Saving)" ValueChanged="changed => SetAction(grant, ResourceAccessAction.Discover, (bool)((new ChangeEventArgs { Value = changed }).Value ?? false))" />@T("Discover")</label>
+                                <label><FormCheckbox Value="@grant.Use" disabled="@(!canManage || Saving)" ValueChanged="changed => SetAction(grant, ResourceAccessAction.Use, (bool)((new ChangeEventArgs { Value = changed }).Value ?? false))" />@T("Use")</label>
+                                <label><FormCheckbox Value="@grant.DenyDiscover" disabled="@(!canManage || Saving)" ValueChanged="value => SetDeny(grant, ResourceAccessAction.Discover, value)" />@T("DenyDiscover")</label>
+                                <label><FormCheckbox Value="@grant.DenyUse" disabled="@(!canManage || Saving)" ValueChanged="value => SetDeny(grant, ResourceAccessAction.Use, value)" />@T("DenyUse")</label>
+                                <label class="resource-enabled-toggle"><FormCheckbox role="switch" Value="@grant.IncludeDescendants" disabled="@(!canManage || Saving || grant.TargetScopeRef.Kind == ResourceScopeKind.Workspace)" ValueChanged="changed => SetPropagation(grant, (bool)((new ChangeEventArgs { Value = changed }).Value ?? false))" />@T("IncludeDescendants")</label>
                             </div>
-                            @if (canManage) { <CollectionActions ResourceName="@TargetName(grant.TargetScopeRef)"><button class="button-secondary" type="button" disabled="@saving" data-testid="resource-access-remove" @onclick="() => Remove(grant)">@T("Remove")</button></CollectionActions> }
+                            @if (canManage) { <CollectionActions ResourceName="@TargetName(grant.TargetScopeRef)"><button class="button-secondary" type="button" disabled="@Saving" data-testid="resource-access-remove" @onclick="() => Remove(grant)">@T("Remove")</button></CollectionActions> }
                         </div>
                     }
                 </div>
@@ -95,18 +95,18 @@
 
             @if (canManage && AvailableTargets.Count > 0)
             {
-                <button class="button-secondary" type="button" disabled="@saving" @onclick="ToggleAddition" aria-expanded="@adding.ToString().ToLowerInvariant()" aria-controls="@addId" data-testid="resource-access-open-add">@(adding ? T("CloseAdd") : T("Add"))</button>
+                <button class="button-secondary" type="button" disabled="@Saving" @onclick="ToggleAddition" aria-expanded="@adding.ToString().ToLowerInvariant()" aria-controls="@addId" data-testid="resource-access-open-add">@(adding ? T("CloseAdd") : T("Add"))</button>
                 <div class="access-add" id="@addId" hidden="@(!adding)">
-                    <FormField Label="@T("SearchTargets")"><ClearableText Value="@targetSearch" ValueChanged="value => { targetSearch = value; SelectTarget(string.Empty); }" Type="search" Disabled="@saving" data-testid="resource-access-search" /></FormField>
-                    <FormField Label="@T("TargetScope")"><ClearableSelect TValue="string" disabled="@saving" Value="@selectedTarget" ValueChanged="SelectTarget" ValueExpression="@(() => selectedTarget)" data-testid="resource-access-target"><option value="">@T("SelectTarget")</option>@foreach (var target in FilteredTargets.Take(50)) { <option value="@target.ScopeRef.Value">@TargetLabel(target)</option> }</ClearableSelect></FormField>
+                    <FormField Label="@T("SearchTargets")"><ClearableText Value="@targetSearch" ValueChanged="value => { targetSearch = value; SelectTarget(string.Empty); }" Type="search" Disabled="@Saving" data-testid="resource-access-search" /></FormField>
+                    <FormField Label="@T("TargetScope")"><ClearableSelect TValue="string" disabled="@Saving" Value="@selectedTarget" ValueChanged="SelectTarget" ValueExpression="@(() => selectedTarget)" data-testid="resource-access-target"><option value="">@T("SelectTarget")</option>@foreach (var target in FilteredTargets.Take(50)) { <option value="@target.ScopeRef.Value">@TargetLabel(target)</option> }</ClearableSelect></FormField>
                     <small>@T("TargetResults", Math.Min(50, FilteredTargets.Count), FilteredTargets.Count)</small>
                     <div class="access-actions">
-                        <label><FormCheckbox @bind-Value="addDiscover" disabled="@saving" />@T("Discover")</label>
-                        <label><FormCheckbox @bind-Value="addUse" disabled="@saving" />@T("Use")</label>
-                        <label class="resource-enabled-toggle"><FormCheckbox role="switch" @bind-Value="addDescendants" disabled="@(saving || ResourceScopeRef.TryParse(selectedTarget, out var targetScope) && targetScope.Kind == ResourceScopeKind.Workspace)" />@T("IncludeDescendants")</label>
+                        <label><FormCheckbox @bind-Value="addDiscover" disabled="@Saving" />@T("Discover")</label>
+                        <label><FormCheckbox @bind-Value="addUse" disabled="@Saving" />@T("Use")</label>
+                        <label class="resource-enabled-toggle"><FormCheckbox role="switch" @bind-Value="addDescendants" disabled="@(Saving || ResourceScopeRef.TryParse(selectedTarget, out var targetScope) && targetScope.Kind == ResourceScopeKind.Workspace)" />@T("IncludeDescendants")</label>
                     </div>
                     <small>@T("PendingGrantHelp")</small>
-                    <button class="button-secondary" type="button" data-testid="resource-access-add" disabled="@(saving || string.IsNullOrWhiteSpace(selectedTarget) || (!addDiscover && !addUse))" @onclick="Add">@T("AddToList")</button>
+                    <button class="button-secondary" type="button" data-testid="resource-access-add" disabled="@(Saving || string.IsNullOrWhiteSpace(selectedTarget) || (!addDiscover && !addUse))" @onclick="Add">@T("AddToList")</button>
                 </div>
             }
             else if (!canManage)
@@ -119,7 +119,7 @@
             @if (saveError)
             {
                 <p class="error-panel" role="alert">@T("SaveFailed")</p>
-                <button type="button" class="button-secondary" @onclick="ReviewPolicyAsync" disabled="@saving" data-testid="resource-access-review">@T("ReviewCurrent")</button>
+                <button type="button" class="button-secondary" @onclick="ReviewPolicyAsync" disabled="@Saving" data-testid="resource-access-review">@T("ReviewCurrent")</button>
             }
             @if (reviewedPolicy)
             {
@@ -141,9 +141,9 @@
 
         </article>
         </div>
-            @if (canManage)
+            @if (canManage && AccessDraft is null)
             {
-                <div class="access-draft-actions" hidden="@(!dirty && !adding && !saving)"><span class="access-pending">@T("PendingChanges")</span><FormActions><button class="button-secondary" type="button" @onclick="Discard" disabled="@(saving || (!dirty && !adding))" data-testid="resource-access-discard">@T("Discard")</button><button class="button-primary" type="button" data-testid="resource-access-save" disabled="@(saving || invalidGrant || (!dirty && !HasPendingGrant))" @onclick="SaveAsync">@(saving ? T("Saving") : T("Save"))</button></FormActions></div>
+                <div class="access-draft-actions" hidden="@(!dirty && !adding && !Saving)"><span class="access-pending">@T("PendingChanges")</span><FormActions><button class="button-secondary" type="button" @onclick="Discard" disabled="@(Saving || (!dirty && !adding))" data-testid="resource-access-discard">@T("Discard")</button><button class="button-primary" type="button" data-testid="resource-access-save" disabled="@(Saving || invalidGrant || (!dirty && !HasPendingGrant))" @onclick="SaveAsync">@(Saving ? T("Saving") : T("Save"))</button></FormActions></div>
             }
         <div hidden="@(!targetedExpanded)"><details class="access-details"><summary>@T("ResourceDetails")</summary>
         <article class="access-identity">
@@ -221,10 +221,35 @@
         .OrderBy(value => ScopeRank(value.Kind)).ThenBy(value => value.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToArray();
 
     [Parameter] public EventCallback PolicySaved { get; set; }
+    [CascadingParameter] public ResourceAccessDraftSession? AccessDraft { get; set; }
+    private bool Saving => saving || AccessDraft?.Busy == true;
+    private ResourceAccessPolicy? ProposedPolicy => identity is null ? null : new(identity,
+        grants.Select(value => value.ToGrant()).Concat(PendingGrant is { } pending ? new[] { pending } : []).ToArray())
+        { AllDescendantActions = allDescendantActions };
+    private ResourceAccessGrant? PendingGrant => HasPendingGrant && ResourceScopeRef.TryParse(selectedTarget, out var scope)
+        && AvailableTargets.Any(target => target.ScopeRef == scope) && (addDiscover || addUse)
+        ? new(scope, new[] { (addDiscover, ResourceAccessAction.Discover), (addUse, ResourceAccessAction.Use) }
+            .Where(item => item.Item1).Select(item => item.Item2).ToArray(), addDescendants && scope.Kind != ResourceScopeKind.Workspace) : null;
+    private Task PublishDraftAsync() => AccessDraft?.SetParentAsync(ProposedPolicy, etag, dirty || HasPendingGrant,
+        canManage && !loading && !loadError && identity is not null && !invalidGrant && (!HasPendingGrant || PendingGrant is not null)) ?? Task.CompletedTask;
+    private async Task<bool> PrepareSharedAsync()
+    {
+        if (HasPendingGrant && !TryAddPendingGrant()) return false;
+        await PublishDraftAsync(); return !invalidGrant;
+    }
     private bool targetedExpanded;
     private bool? reportedDraft;
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (AccessDraft is { } shared)
+        {
+            shared.PrepareParent = PrepareSharedAsync;
+            shared.SaveParent = async () => { await SaveAsync(); await PublishDraftAsync(); StateHasChanged(); return !dirty && !saveError; };
+            shared.DiscardParent = async () => { await LoadAsync(); await PublishDraftAsync(); StateHasChanged(); };
+            shared.ReloadParent = async () => { await LoadAsync(); saved = true; await PublishDraftAsync(); StateHasChanged(); };
+            shared.ReviewParent = ReviewSharedParentAsync;
+            await PublishDraftAsync();
+        }
         var draft = dirty || HasPendingGrant;
         if (reportedDraft == draft) return;
         reportedDraft = draft;
@@ -364,6 +389,21 @@
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (AgentstrationApiException) { saveError = true; targetedExpanded = true; }
         finally { saving = false; }
+    }
+
+    private async Task ReviewSharedParentAsync()
+    {
+        await ReviewPolicyAsync();
+        if (saveError) return;
+        // A grouped allow must preserve denials discovered during explicit conflict review.
+        foreach (var current in reviewedGrants.Where(value => value.DeniedActions.Count > 0))
+        {
+            var draft = grants.SingleOrDefault(value => value.TargetScopeRef == current.TargetScopeRef);
+            if (draft is null) { draft = GrantModel.From(current); grants.Add(draft); }
+            foreach (var action in current.DeniedActions) SetDeny(draft, action, true);
+        }
+        targetedExpanded = true;
+        await PublishDraftAsync(); StateHasChanged();
     }
 
     private void ClearEvaluation() { discoverDecision = useDecision = null; evaluationError = false; }

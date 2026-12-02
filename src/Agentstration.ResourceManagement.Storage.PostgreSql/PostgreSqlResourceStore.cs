@@ -892,6 +892,7 @@ public static class PostgreSqlResourceManagementServiceCollectionExtensions
         services.AddSingleton<IAgentProfileUsageQueries>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IResourceScopeResolver>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IResourceAccessPolicyStore, PostgreSqlResourceAccessPolicyStore>();
+        services.AddSingleton<IResourceAccessAdministrationStore, PostgreSqlResourceAccessPolicyStore>();
         services.AddSingleton<IResourceOperationalStateStore, PostgreSqlResourceOperationalStateStore>();
         services.AddSingleton<IResourceCollectionRuleStore, PostgreSqlResourceCollectionRuleStore>();
         services.AddSingleton<ITriggerOccurrenceStore, PostgreSqlTriggerOccurrenceStore>();

@@ -15,6 +15,7 @@ internal static class ResourceAccessPolicyEndpoints
         policies.MapPut("/{resourceUid:guid}/related/defaults", PutDefaultsAsync).Produces<StoredResourceCollectionRule>().WithSummary("Explicitly replace reviewed collection defaults while preserving individual overrides").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         policies.MapGet("/{resourceUid:guid}/related", RelatedAsync).Produces<ResourceRelatedAccessSnapshot>().WithSummary("Inspect verified resources related to an exact parent").RequireAuthorization(AgentstrationPolicies.CanReadResources);
         policies.MapGet("/{resourceUid:guid}/related/evaluate", EvaluateRelatedAsync).Produces<ResourceRelatedAccessEvaluation>().WithSummary("Evaluate related resources in an exact consumer scope").RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        policies.MapPost("/{resourceUid:guid}/related/draft", SaveDraftAsync).Produces<ResourceRelatedAccessSnapshot>().WithSummary("Atomically save a reviewed parent and feature access draft").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         policies.MapPost("/{resourceUid:guid}/related/preview", PreviewRelatedAsync).Produces<ResourceRelatedAccessPreview>().WithSummary("Preview reviewed collection policies without persisting changes").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         policies.MapPost("/{resourceUid:guid}/related/activation", ActivateRelatedAsync).Produces<ResourceRelatedAccessResult[]>().WithSummary("Set operational activation for verified collection members").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         policies.MapPost("/{resourceUid:guid}/related", ApplyRelatedAsync).Produces<ResourceRelatedAccessResult[]>().WithSummary("Administer access for reviewed related resources").RequireAuthorization(AgentstrationPolicies.CanWriteResources);
@@ -57,6 +58,8 @@ internal static class ResourceAccessPolicyEndpoints
         return Results.Ok(value);
     });
 
+    private static Task<IResult> SaveDraftAsync(Guid resourceUid, ResourceRelatedAccessPreviewRequest body, ResourceRelatedAccessService service, CancellationToken token) =>
+        ExecuteAsync(async () => Results.Ok(await service.SaveDraftAsync(resourceUid, body, token)));
     private static Task<IResult> PreviewRelatedAsync(Guid resourceUid, ResourceRelatedAccessPreviewRequest body, ResourceRelatedAccessService service, CancellationToken token) =>
         ExecuteAsync(async () => Results.Ok(await service.PreviewAsync(resourceUid, body, token)));
     private static Task<IResult> ActivateRelatedAsync(Guid resourceUid, ResourceRelatedActivationRequest body, ResourceRelatedAccessService service, CancellationToken token) =>

@@ -2,6 +2,7 @@
 @using Agentstration.Web.Components.Pages
 @inject IServiceProvider Services
 @inject NavigationManager Navigation
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceAccessPanelStrings> AccessLabels
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedUiStrings> Ui
 
 <UnsavedNavigationGuard IsDirty="@HasUnsavedChanges" HasUnsavedChanges="@(() => HasUnsavedChanges)" ViewQueryParameters="@(new[] { "view", "tab" })" />
@@ -11,7 +12,7 @@
                          Version="@Version" VersionDescription="@VersionDescription" StatusText="@StatusText" Status="Status" Metadata="@Metadata" PrimaryActions="@PrimaryActions" Actions="@Actions" MoreActions="@MoreActions"
                          CollectionHref="@CollectionHref" CollectionLabel="@CollectionLabel" ShowRefreshAction="ShowRefreshAction"
                          Enabled="Enabled" EnabledChanged="EnabledChanged" EnabledDisabled="EnabledDisabled" OperationalActivation="OperationalActivation" EnabledTestId="@EnabledTestId"
-                         Feedback="@Feedback" State="@State" LoadState="EffectiveLoadState" OnRetry="OnRetry" OnRefresh="OnRefresh" HasDraft="HasDraft" DraftActions="@DraftActions" Busy="Busy"
+                         Feedback="@Feedback" State="@State" LoadState="EffectiveLoadState" OnRetry="OnRetry" OnRefresh="OnRefresh" HasDraft="HasDraft" DraftActions="@DraftActions" Busy="Busy" AccessHasDraft="accessDraft.IsDirty" AccessDraftActions="@(CanManageAccess ? AccessDraftActions : null)"
                          DefinitionReadOnlyReason="EffectiveReadOnlyReason" ReadOnlyContextActions="@(EffectiveReadOnlyReason == ResourceReadOnlyReason.Inherited ? OwnerContextAction : null)"
                          ReadOnlyTestId="@(EffectiveReadOnlyReason == ResourceReadOnlyReason.Inherited ? "inherited-resource-notice" : null)"
                          ResourceIdentity="@EffectiveIdentity" SectionState="SectionState" SelectionChanged="SelectionChanged" SectionPresentations="SectionPresentations"
@@ -102,7 +103,9 @@
     private ResourceLoadState? EffectiveLoadState => LoadState is null ? null : LoadState with { HasContent = Resource is not null && LoadState.HasContent };
     private bool CanManageAccess => AllowAccess && Resource is { ScopeRef: not null } && Resource.Uid != Guid.Empty
         && ResourceOwnershipContext.CanManage(Resource.ScopeRef, Services);
-    private bool HasUnsavedChanges => HasDraft || accessDirty || relatedAccessDirty || HasAdditionalDraft;
+    private bool HasUnsavedChanges => HasDraft || accessDirty || relatedAccessDirty || accessDraft.IsDirty || HasAdditionalDraft;
+    private ResourceAccessDraftSession accessDraft = new();
+    private RenderFragment AccessDraftActions => @<><button type="button" class="button-secondary" disabled="@accessDraft.Busy" @onclick="accessDraft.DiscardAsync" data-testid="resource-access-discard">@AccessLabels["Discard"]</button><button type="button" class="button-primary" disabled="@(!accessDraft.CanSave)" @onclick="accessDraft.SaveAsync" data-testid="resource-access-save">@AccessLabels[accessDraft.Busy ? "Saving" : "Save"]</button></>;
     private ResourceReadOnlyReason? EffectiveReadOnlyReason => Resource is null ? null
         : Resource.ScopeRef is null ? DefinitionReadOnlyReason ?? ResourceReadOnlyReason.Unspecified
         : !(DefinitionContextScope is { } context ? Resource.ScopeRef == context : ResourceOwnershipContext.CanManage(Resource.ScopeRef, Services)) ? ResourceReadOnlyReason.Inherited
@@ -114,7 +117,7 @@
         {
             var identity = EffectiveIdentity;
             var resource = Resource ?? throw new InvalidOperationException("Access requires a saved resource.");
-            return @<div class="resource-editor-view"><ResourceAccessPanel OwnerScopeRef="resource.ScopeRef!.Value" Namespace="resource.Namespace"
+            return @<CascadingValue Value="accessDraft"><div class="resource-editor-view"><ResourceAccessPanel OwnerScopeRef="resource.ScopeRef!.Value" Namespace="resource.Namespace"
                 Kind="@resource.Kind" Name="@resource.Name" ResourceUid="resource.Uid" Generation="resource.Generation" Version="@AccessVersion"
                 Governance="resource.Governance" EvaluateSavedAccess="EvaluateSavedAccess" DraftChanged="value => AccessDraftChanged(identity, value)" PolicySaved="() => accessRevision++" />
                 @if (RelatedAccessContent is not null)
@@ -123,7 +126,7 @@
                         <CascadingValue TValue="int" Name="ResourceAccessRevision" Value="@accessRevision">@RelatedAccessContent</CascadingValue>
                     </CascadingValue>
                 }
-            </div>;
+            </div></CascadingValue>;
         }
     }
     private void AccessDraftChanged(string identity, bool value)
@@ -148,7 +151,9 @@
         if (Resource is null && EffectiveLoadState?.BlocksContent != true)
             throw new InvalidOperationException("A pending resource requires a blocking load state.");
         var identity = EffectiveIdentity;
-        if (accessIdentity != identity || !CanManageAccess) { accessDirty = relatedAccessDirty = false; accessRevision = 0; }
+        if (accessIdentity != identity || !CanManageAccess) { accessDirty = relatedAccessDirty = false; accessRevision = 0; accessDraft = new(); }
         accessIdentity = identity;
+        accessDraft.HasRelated = RelatedAccessContent is not null;
+        accessDraft.Changed = EventCallback.Factory.Create(this, StateHasChanged);
     }
 }

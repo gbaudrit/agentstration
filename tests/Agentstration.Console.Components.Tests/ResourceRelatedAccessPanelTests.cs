@@ -11,7 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Agentstration.Web.Tests;
 
 [TestClass]
-public sealed class ResourceRelatedAccessPanelTests
+public sealed partial class ResourceRelatedAccessPanelTests
 {
     [TestMethod]
     [DataRow("en-US", "Tenant or Workspace", "Access to features", "Unsaved changes", "Inherit", "Allow", "Deny", "Availability not reported: 2", "parent access alone does not grant it")]
@@ -397,6 +397,11 @@ public sealed class ResourceRelatedAccessPanelTests
         public ResourceScopeRef Workspace { get; } = ResourceScopeRef.Workspace(Guid.NewGuid());
         public ResourceScopeRef OtherTenant { get; } = ResourceScopeRef.Tenant(Guid.NewGuid());
         public ResourceScopeRef DirectWorkspace { get; } = ResourceScopeRef.Workspace(Guid.NewGuid());
+        public bool Combined { get; set; }
+        public bool SavedDefault { get; set; }
+        public ResourceAccessPolicySnapshot? SavedParent { get; set; }
+        public List<ResourceRelatedAccessPreviewRequest> DraftSaves { get; } = [];
+        public int ParentPuts { get; private set; }
         public bool CanManage { get; set; } = true;
         public bool Partial { get; set; }
         public bool PreviewFails { get; set; }
@@ -427,13 +432,17 @@ public sealed class ResourceRelatedAccessPanelTests
             var proposed = Writes.Select(write => new ResourceRelatedAccessChange(write.ConsumerScopeRef, write.Mode, write.ResourceUids, write.Individual)).Concat(request.Changes).ToArray();
             var scopes = request.ConsumerScopes.Select(scope =>
             {
-                var eligible = ParentAllowed && scope != OtherTenant;
+                var parentPolicy = request.ParentPolicy ?? SavedParent?.Policy;
+                var eligible = Combined ? parentPolicy is not null &&
+                    (parentPolicy.AllDescendantActions.Count == 2 || parentPolicy.Grants.Any(grant => grant.Actions.Count == 2
+                        && (grant.TargetScopeRef == scope || grant.IncludeDescendants && grant.TargetScopeRef == Tenant && scope == Workspace)))
+                    : ParentAllowed && scope != OtherTenant;
                 var items = new[] { ToolUid, ProviderUid, SetUid }.Select(resource =>
                 {
                     var direct = proposed.LastOrDefault(change => change.ConsumerScopeRef == scope && (change.ResourceUids is null || change.ResourceUids.Contains(resource)));
                     var inherited = scope == Workspace ? proposed.LastOrDefault(change => change.ConsumerScopeRef == Tenant && (change.ResourceUids is null || change.ResourceUids.Contains(resource))) : null;
                     var mode = direct?.Mode == ResourceRelatedAccessMode.Inherit ? inherited?.Mode : direct?.Mode ?? inherited?.Mode;
-                    var allow = eligible && mode == ResourceRelatedAccessMode.Allow && !(Partial && resource == ProviderUid);
+                    var allow = eligible && (mode == ResourceRelatedAccessMode.Allow || mode is null && Combined && (request.GrantParentAccessToMembers || SavedDefault)) && !(Partial && resource == ProviderUid);
                     return new ResourceRelatedAccessResourceEvaluation(resource, allow, allow, allow ? "propagated_grant" : "explicit_deny", direct?.Mode,
                         resource == ToolUid && !ToolEnabled, false) { HasExplicitRule = direct is not null || HasWorkspaceException && scope == Workspace };
                 }).ToArray();
@@ -459,14 +468,26 @@ public sealed class ResourceRelatedAccessPanelTests
             return Task.FromResult<IReadOnlyList<ResourceRelatedAccessResult>>([new(ToolUid, !RejectWrites, RejectWrites ? "policy_conflict" : null)]);
         }
         public Task<ResourceScopeInventoryResponse> GetAsync(CancellationToken cancellationToken) => Task.FromResult(new ResourceScopeInventoryResponse([
-            new(ResourceScopeRef.Instance, ResourceScopeKind.Instance, "Instance", null, false, []),
+            new(ResourceScopeRef.Instance, ResourceScopeKind.Instance, "Instance", null, false, Combined ? [new(ParentUid, ResourceNamespace.Default, "ExtensionRegistration", "fixture-root", DateTimeOffset.UnixEpoch)] : []),
             new(Tenant, ResourceScopeKind.Tenant, "Development", ResourceScopeRef.Instance, false, []),
             new(Workspace, ResourceScopeKind.Workspace, "Default workspace", Tenant, false, []),
             new(OtherTenant, ResourceScopeKind.Tenant, "Services", ResourceScopeRef.Instance, false, []),
             new(DirectWorkspace, ResourceScopeKind.Workspace, "Direct workspace", OtherTenant, false, [])]));
-        public Task<IReadOnlyList<ResourceScopeTargetResponse>> GetTargetsAsync(string kind, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ResourceScopeTargetResponse>> GetTargetsAsync(string kind, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<ResourceScopeTargetResponse>>([new(ResourceScopeRef.Instance, ResourceScopeKind.Instance, "Instance", true), new(Tenant, ResourceScopeKind.Tenant, "Development", true), new(Workspace, ResourceScopeKind.Workspace, "Default workspace", true)]);
         public Task<ResourceAccessDecision> EvaluateAsync(EvaluateResourceAccessRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<ResourceAccessPolicySnapshot?> GetAsync(Guid resourceUid, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<ResourceAccessPolicySnapshot> PutAsync(ResourceAccessPolicy policy, string? etag, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ResourceAccessPolicySnapshot?> GetAsync(Guid resourceUid, CancellationToken cancellationToken) => Task.FromResult(SavedParent);
+        public Task<ResourceAccessPolicySnapshot> PutAsync(ResourceAccessPolicy policy, string? etag, CancellationToken cancellationToken)
+        {
+            ParentPuts++; SavedParent = new(policy, "parent-saved"); return Task.FromResult(SavedParent);
+        }
+        public async Task<ResourceRelatedAccessSnapshot> SaveAccessDraftAsync(Guid uid, ResourceRelatedAccessPreviewRequest request, CancellationToken token)
+        {
+            DraftSaves.Add(request);
+            if (ThrowOnWrite) throw new AgentstrationApiException("Draft conflict", "fixture", HttpStatusCode.Conflict);
+            if (request.ParentPolicy is { } policy) SavedParent = new(policy, "parent-saved");
+            SavedDefault |= request.GrantParentAccessToMembers;
+            return await GetRelatedAsync(uid, token);
+        }
     }
 }

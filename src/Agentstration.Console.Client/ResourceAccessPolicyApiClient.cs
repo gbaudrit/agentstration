@@ -9,6 +9,7 @@ public sealed record ResourceAccessPolicySnapshot(ResourceAccessPolicy Policy, s
 
 public interface IResourceAccessPolicyClient
 {
+    Task<ResourceRelatedAccessSnapshot> SaveAccessDraftAsync(Guid uid, ResourceRelatedAccessPreviewRequest request, CancellationToken token) => throw new NotSupportedException();
     Task<ResourceRelatedAccessPreview> PreviewRelatedAsync(Guid uid, ResourceRelatedAccessPreviewRequest request, CancellationToken token) => throw new NotSupportedException();
     Task<IReadOnlyList<ResourceRelatedAccessResult>> ActivateRelatedAsync(Guid uid, ResourceRelatedActivationRequest request, CancellationToken token) => throw new NotSupportedException();
     Task<ResourceRelatedAccessSnapshot> GetRelatedAsync(Guid uid, CancellationToken token) => throw new NotSupportedException();
@@ -22,6 +23,13 @@ public interface IResourceAccessPolicyClient
 
 public sealed class ResourceAccessPolicyApiClient(HttpClient httpClient) : IResourceAccessPolicyClient
 {
+    public async Task<ResourceRelatedAccessSnapshot> SaveAccessDraftAsync(Guid uid, ResourceRelatedAccessPreviewRequest body, CancellationToken token)
+    {
+        using var response = await httpClient.PostAsJsonAsync($"{Path(uid)}/related/draft", body, token);
+        await ApiResponse.EnsureSuccessAsync(response, token);
+        return await response.Content.ReadFromJsonAsync<ResourceRelatedAccessSnapshot>(token)
+            ?? throw new InvalidOperationException("The saved access draft response is empty.");
+    }
     public async Task<ResourceRelatedAccessPreview> PreviewRelatedAsync(Guid uid, ResourceRelatedAccessPreviewRequest body, CancellationToken token)
     {
         using var response = await httpClient.PostAsJsonAsync($"{Path(uid)}/related/preview", body, token);

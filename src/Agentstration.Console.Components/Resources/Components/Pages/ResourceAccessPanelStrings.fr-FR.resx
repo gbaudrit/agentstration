@@ -222,4 +222,6 @@
   <data name="FeatureToolSetCount" xml:space="preserve"><value>ToolSets : {0}</value></data>
   <data name="FeatureToggleMembers" xml:space="preserve"><value>Outils membres de {0}</value></data>
   <data name="FeatureMemberTools" xml:space="preserve"><value>Outils membres — {0}</value></data>
+  <data name="AllDescendantsWithFeaturesHelp" xml:space="preserve"><value>Accorder l’accès à cette ressource et à ses fonctionnalités vérifiées dans les périmètres descendants actuels et futurs. Les refus explicites sur les fonctionnalités restent effectifs.</value></data>
+  <data name="RelatedSharedHelp" xml:space="preserve"><value>Les autorisations du parent accordent aussi l’accès aux fonctionnalités vérifiées ci-dessous. Les changements sont prévisualisés immédiatement et enregistrés ensemble ; leur activation reste inchangée.</value></data>
 </root>

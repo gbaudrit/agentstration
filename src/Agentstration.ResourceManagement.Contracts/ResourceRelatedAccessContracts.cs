@@ -20,6 +20,7 @@ public sealed record ResourceRelatedAccessItem(ResourceAccessIdentity Resource, 
 public sealed record ResourceRelatedAccessSnapshot(ResourceAccessIdentity Parent,
     string MembershipToken, IReadOnlyList<ResourceRelatedAccessItem> Resources)
 {
+    public StoredResourceCollectionRule? Defaults { get; init; }
     public bool CanManage { get; init; }
     public IReadOnlyList<ResourceRelatedAccessItem> Groups { get; init; } = [];
 }
@@ -40,7 +41,13 @@ public sealed record ResourceRelatedAccessChange(ResourceScopeRef ConsumerScopeR
     IReadOnlyList<Guid>? ResourceUids = null, bool Individual = false);
 public sealed record ResourceRelatedAccessPreviewRequest(string MembershipToken,
     IReadOnlyDictionary<Guid, string?> PolicyETags, IReadOnlyList<ResourceRelatedAccessChange> Changes,
-    IReadOnlyList<ResourceScopeRef> ConsumerScopes);
+    IReadOnlyList<ResourceScopeRef> ConsumerScopes)
+{
+    public ResourceAccessPolicy? ParentPolicy { get; init; }
+    public string? ParentPolicyETag { get; init; }
+    public string? DefaultsETag { get; init; }
+    public bool GrantParentAccessToMembers { get; init; }
+}
 public sealed record ResourceRelatedAccessResourceEvaluation(Guid ResourceUid, bool Discoverable, bool Authorized,
     string ReasonCode, ResourceRelatedAccessMode? ExplicitMode, bool Disabled, bool Unavailable)
 {
