@@ -399,6 +399,9 @@ public sealed partial class ResourceRelatedAccessPanelTests
         public ResourceScopeRef DirectWorkspace { get; } = ResourceScopeRef.Workspace(Guid.NewGuid());
         public bool FailPreviewAfterWrite { get; set; }
         public bool Combined { get; set; }
+        public bool HoldFirstPreview { get; set; }
+        public TaskCompletionSource<ResourceRelatedAccessPreview> FirstPreview { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ResourceRelatedAccessPreview? FirstPreviewResult { get; private set; }
         public bool SavedDefault { get; set; }
         public ResourceAccessPolicySnapshot? SavedParent { get; set; }
         public List<ResourceRelatedAccessPreviewRequest> DraftSaves { get; } = [];
@@ -449,7 +452,9 @@ public sealed partial class ResourceRelatedAccessPanelTests
                 }).ToArray();
                 return new ResourceRelatedAccessScopePreview(scope, new(eligible, items.Count(item => item.Authorized), items.Count(item => item.Authorized), 3, 0, []), items);
             }).ToArray();
-            return Task.FromResult(new ResourceRelatedAccessPreview(scopes, []));
+            var result = new ResourceRelatedAccessPreview(scopes, []);
+            if (HoldFirstPreview && Previews.Count == 1) { FirstPreviewResult = result; return FirstPreview.Task; }
+            return Task.FromResult(result);
         }
         public Task<IReadOnlyList<ResourceRelatedAccessResult>> ActivateRelatedAsync(Guid uid, ResourceRelatedActivationRequest request, CancellationToken token)
         {

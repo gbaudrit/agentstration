@@ -46,6 +46,21 @@ public sealed partial class ResourceRelatedAccessPanelTests
     }
 
     [TestMethod]
+    public async Task ParentGrantDuringInitialRelatedPreviewReplaysTheLatestDraft()
+    {
+        var fixture = new Fixture { Combined = true, ParentAllowed = false, HoldFirstPreview = true };
+        using var context = Context(fixture);
+        var page = RenderCombined(context, fixture);
+        page.WaitForAssertion(() => Assert.IsNotNull(fixture.FirstPreviewResult));
+        page.Find("[data-testid=resource-access-all-descendants] input").Change(true);
+        await page.InvokeAsync(() => fixture.FirstPreview.SetResult(fixture.FirstPreviewResult!));
+        page.WaitForAssertion(() => StringAssert.Contains(page.Find($".related-access-row[data-scope-ref='{fixture.Workspace.Value}']").TextContent, "3/3"));
+        page.WaitForAssertion(() => Assert.IsFalse(page.Find("[data-testid=resource-access-save]").HasAttribute("disabled")));
+        Assert.IsNull(fixture.SavedParent);
+        Assert.IsEmpty(fixture.DraftSaves);
+    }
+
+    [TestMethod]
     public void DiscardRestoresBothPanelsAndConflictKeepsTheWholeDraft()
     {
         var fixture = new Fixture { Combined = true, ParentAllowed = false };

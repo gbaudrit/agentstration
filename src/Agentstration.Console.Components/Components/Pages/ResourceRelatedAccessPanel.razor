@@ -194,9 +194,19 @@
         var current = draftSnapshot ?? snapshot; var uid = ParentUid; var version = ++previewRevision; previewing = true;
         try
         {
-            var result = await Policies.PreviewRelatedAsync(uid, DraftRequest(current), cancellation.Token);
-            if (version != previewRevision || uid != ParentUid) return;
-            rows = result.Scopes.Select(scope => new ScopeRow(targets.Single(target => target.ScopeRef == scope.ConsumerScopeRef), scope)).ToArray(); failed = false;
+            while (true)
+            {
+                cancellation.Token.ThrowIfCancellationRequested();
+                var request = DraftRequest(current);
+                var result = await Policies.PreviewRelatedAsync(uid, request, cancellation.Token);
+                if (version != previewRevision || uid != ParentUid) return;
+                // The first preview can finish after a parent edit made while this panel was loading.
+                // Re-evaluate that retained draft instead of publishing the older eligibility result.
+                var latestParent = AccessDraft?.ParentDirty == true ? AccessDraft.ParentPolicy : null;
+                if (!ReferenceEquals(request.ParentPolicy, latestParent) || request.ParentPolicyETag != AccessDraft?.ParentETag) continue;
+                rows = result.Scopes.Select(scope => new ScopeRow(targets.Single(target => target.ScopeRef == scope.ConsumerScopeRef), scope)).ToArray(); failed = false;
+                break;
+            }
         }
         catch (AgentstrationApiException) { if (version == previewRevision) { failed = true; reviewRequired = reviewRequired || pending.Count > 0 || AccessDraft?.ParentDirty == true; } }
         finally { if (version == previewRevision) previewing = false; }

@@ -429,6 +429,7 @@ export const TestIds = {
   relatedFeatures: {
     inventory: 'governed-resource-inventory',
     collection: 'feature-collection',
+    toolSetToggle: 'feature-toolset-toggle',
   },
   relatedResourceAccess: {
     panel: 'resource-related-access',

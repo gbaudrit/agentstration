@@ -29,6 +29,7 @@ export class ResourceAccessPage {
       await selectResourceSection(this.page, 'access');
       await expect(this.panel).toHaveAttribute('data-resource-uid', definition.uid);
       expect((await this.identity()).version).toBe(resource.members ? '' : definition.activeVersion!);
+      if (resource.members) await expect(this.page.getByTestId(TestIds.relatedResourceAccess.panel)).toHaveAttribute('aria-busy', 'false');
       const all = this.panel.getByTestId(TestIds.resourceAccess.allDescendants).getByRole('switch');
       await all.check();
       const policyUrl = `${consoleUrl}/api/resource-access-policies/${definition.uid}`;
@@ -43,6 +44,7 @@ export class ResourceAccessPage {
         const row = related.locator(`.related-access-row[data-scope-ref="${workspaceScope}"]`);
         await expect(row).toContainText(`${memberCount}/${memberCount}`);
         await row.getByTestId(TestIds.relatedResourceAccess.expand).click();
+        await related.getByTestId(TestIds.relatedFeatures.toolSetToggle).click();
         for (const member of snapshot.resources) await expect(related).toContainText(member.displayName ?? member.name);
       }
       await this.page.getByTestId(TestIds.resourceAccess.save).click();
