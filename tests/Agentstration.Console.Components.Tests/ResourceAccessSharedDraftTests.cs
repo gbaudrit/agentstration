@@ -58,7 +58,7 @@ public sealed partial class ResourceRelatedAccessPanelTests
         Assert.IsFalse(page.Find("[data-testid=resource-access-all-descendants] input").HasAttribute("checked"));
         Assert.IsNull(fixture.SavedParent);
         page.Find("[data-testid=resource-access-all-descendants] input").Change(true);
-        fixture.ThrowOnWrite = true;
+        fixture.ThrowOnWrite = fixture.FailPreviewAfterWrite = true;
         page.Find("[data-testid=resource-access-save]").Click();
         page.WaitForAssertion(() => Assert.HasCount(1, fixture.DraftSaves));
         Assert.IsNull(fixture.SavedParent);

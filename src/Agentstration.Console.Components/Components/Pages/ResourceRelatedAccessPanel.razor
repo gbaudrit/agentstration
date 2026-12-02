@@ -198,7 +198,7 @@
             if (version != previewRevision || uid != ParentUid) return;
             rows = result.Scopes.Select(scope => new ScopeRow(targets.Single(target => target.ScopeRef == scope.ConsumerScopeRef), scope)).ToArray(); failed = false;
         }
-        catch (AgentstrationApiException) { if (version == previewRevision) { failed = true; reviewRequired = pending.Count > 0; } }
+        catch (AgentstrationApiException) { if (version == previewRevision) { failed = true; reviewRequired = reviewRequired || pending.Count > 0 || AccessDraft?.ParentDirty == true; } }
         finally { if (version == previewRevision) previewing = false; }
     }
     private ResourceRelatedAccessPreviewRequest DraftRequest(ResourceRelatedAccessSnapshot current) => new(

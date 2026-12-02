@@ -397,6 +397,7 @@ public sealed partial class ResourceRelatedAccessPanelTests
         public ResourceScopeRef Workspace { get; } = ResourceScopeRef.Workspace(Guid.NewGuid());
         public ResourceScopeRef OtherTenant { get; } = ResourceScopeRef.Tenant(Guid.NewGuid());
         public ResourceScopeRef DirectWorkspace { get; } = ResourceScopeRef.Workspace(Guid.NewGuid());
+        public bool FailPreviewAfterWrite { get; set; }
         public bool Combined { get; set; }
         public bool SavedDefault { get; set; }
         public ResourceAccessPolicySnapshot? SavedParent { get; set; }
@@ -484,7 +485,11 @@ public sealed partial class ResourceRelatedAccessPanelTests
         public async Task<ResourceRelatedAccessSnapshot> SaveAccessDraftAsync(Guid uid, ResourceRelatedAccessPreviewRequest request, CancellationToken token)
         {
             DraftSaves.Add(request);
-            if (ThrowOnWrite) throw new AgentstrationApiException("Draft conflict", "fixture", HttpStatusCode.Conflict);
+            if (ThrowOnWrite)
+            {
+                if (FailPreviewAfterWrite) PreviewFails = true;
+                throw new AgentstrationApiException("Draft conflict", "fixture", HttpStatusCode.Conflict);
+            }
             if (request.ParentPolicy is { } policy) SavedParent = new(policy, "parent-saved");
             SavedDefault |= request.GrantParentAccessToMembers;
             return await GetRelatedAsync(uid, token);
