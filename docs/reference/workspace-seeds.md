@@ -18,9 +18,34 @@ or perform authorization. Other hosts can compose Instance or Tenant target sele
 application service and package format support it. The Workspace seed adapter on this page continues
 to enforce its Workspace-only contract. No additional scope support is implied by the dialog.
 
+## Operator limits
+
+Configure the authoritative server under `Agentstration:BootstrapContent`:
+
+```json
+"BootstrapContent": {
+  "MaximumArchiveBytes": 4194304,
+  "MaximumExpandedBytes": 33554432,
+  "MaximumEntries": 8192,
+  "MaximumDocumentBytes": 65536
+}
+```
+
+All limits must be positive and are validated during startup. Environment variables use, for example,
+`Agentstration__BootstrapContent__MaximumArchiveBytes`. Restart the server after changing these values.
+`MaximumDocumentBytes` bounds the YAML pointer and seed manifest; other Bootstrap/profile validation
+rules remain independent. A complete ZIP and a pointer download enforce the same archive budget.
+The HTTP request ceiling includes the JSON/Base64 envelope and follows the configured content limits.
+
+The Console obtains the effective limits from `GET /api/bootstrap/profiles`; its upload control and
+both help messages use that snapshot rather than separate Console configuration. Sizes are displayed
+with an appropriate localized binary unit (for example, 512 KiB, 4.5 MiB, or French 4,5 Mio). The upload
+help tooltip retains the exact byte count. Lowering archive, expansion or entry limits also applies
+when pinned content is reloaded.
+
 ## Accepted package
 
-Format `2.0` accepts at most 4 MiB compressed, 32 MiB expanded and 8192 entries. Paths, duplicate/case
+Format `2.0` defaults to at most 4 MiB compressed, 32 MiB expanded and 8192 entries. Paths, duplicate/case
 collisions, links and traversal use Source archive validation. Include exactly one `profile.yaml`,
 with `targetScope: workspace`, under the manifest's `path`. The path is relative to the ZIP root.
 The package may contain supporting repository content. A root `agentstration-workspace-seed.yaml`
@@ -155,7 +180,7 @@ allocate or execute a plan, and later sharing pulls never reapply Bootstrap. See
 
 ## Minimal document and HTTP
 
-A YAML pointer is at most 64 KiB:
+A YAML pointer defaults to at most 64 KiB, controlled by `MaximumDocumentBytes`:
 
 ```yaml
 formatVersion: '2.0'

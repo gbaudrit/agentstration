@@ -38,6 +38,7 @@ public sealed partial class BootstrapProfileManagementService(
     ISecurityAuditWriter audit,
     TimeProvider timeProvider,
     BootstrapApplicationLock applicationLock,
+    BootstrapContentOptions contentOptions,
     ILogger<BootstrapProfileManagementService>? logger = null,
     WorkspaceSeedService? workspaceSeeds = null,
     WorkProjectService? workProjects = null,
@@ -94,7 +95,8 @@ public sealed partial class BootstrapProfileManagementService(
                 .Select(tenant => new BootstrapTargetTenant(tenant.Id, tenant.Name, tenant.DisplayName))
                 .ToArray(),
             workspaces,
-            applications.Where(value => CanViewSeedApplication(value, actorPrincipalId)).ToArray());
+            applications.Where(value => CanViewSeedApplication(value, actorPrincipalId)).ToArray(),
+            contentOptions);
     }
 
     private static bool CanViewSeedApplication(BootstrapApplicationResource application, Guid actor) =>

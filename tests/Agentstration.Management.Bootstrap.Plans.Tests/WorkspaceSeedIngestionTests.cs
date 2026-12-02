@@ -11,6 +11,8 @@ using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using static Agentstration.Management.Tests.BootstrapApplicationTestFixture;
 
@@ -20,6 +22,80 @@ namespace Agentstration.Management.Tests;
 public sealed class WorkspaceSeedIngestionTests
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    [TestMethod]
+    public async Task ConfiguredArchiveLimitAllowsLargerPackagesAndIsReturnedToTheConsole()
+    {
+        var bytes = Archive(paddingBytes: 5 * 1024 * 1024);
+        await using var host = LoadTestFactory().WithWebHostBuilder(builder =>
+            builder.UseSetting($"{BootstrapContentOptions.SectionName}:MaximumArchiveBytes", bytes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        var actor = await host.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        using var http = host.CreateClient();
+        var view = (await http.GetFromJsonAsync<BootstrapManagementView>("/api/bootstrap/profiles"))!;
+        Assert.AreEqual(bytes.Length, view.ContentLimits.MaximumArchiveBytes);
+        var request = new IngestWorkspaceSeedRequest(Guid.NewGuid(), new(actor.TenantId, actor.WorkspaceId), Convert.ToBase64String(bytes));
+        var endpoint = host.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Single(value => value.RoutePattern.RawText == "/api/bootstrap/workspace-seeds");
+        var requestLimit = endpoint.Metadata.GetMetadata<IRequestSizeLimitMetadata>()!.MaxRequestBodySize;
+        Assert.IsGreaterThan(6L * 1024 * 1024, requestLimit!.Value);
+        Assert.IsTrue(requestLimit.Value >= JsonSerializer.SerializeToUtf8Bytes(request, Json).LongLength);
+        _ = await IngestAsync(http, request);
+        using var rejected = await http.PostAsJsonAsync("/api/bootstrap/workspace-seeds", request with
+        { RequestId = Guid.NewGuid(), ArchiveBase64 = Convert.ToBase64String([.. bytes, 0]) });
+        Assert.AreEqual(HttpStatusCode.BadRequest, rejected.StatusCode);
+    }
+
+    [TestMethod]
+    [DataRow("MaximumArchiveBytes", "128", "seed_input_invalid")]
+    [DataRow("MaximumExpandedBytes", "1", "seed_archive_size_limit")]
+    [DataRow("MaximumEntries", "2", "seed_archive_size_limit")]
+    [DataRow("MaximumDocumentBytes", "1", "seed_content_invalid")]
+    public async Task ConfiguredContentLimitsAreEnforcedBeforeASeedReceiptIsCreated(string name, string limit, string code)
+    {
+        await using var host = LoadTestFactory().WithWebHostBuilder(builder =>
+            builder.UseSetting($"{BootstrapContentOptions.SectionName}:{name}", limit));
+        var actor = await host.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        using var http = host.CreateClient();
+        var request = new IngestWorkspaceSeedRequest(Guid.NewGuid(), new(actor.TenantId, actor.WorkspaceId), Convert.ToBase64String(Archive()));
+        using var rejected = await http.PostAsJsonAsync("/api/bootstrap/workspace-seeds", request);
+        Assert.AreEqual(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Contains(code, await rejected.Content.ReadAsStringAsync());
+        using var missing = await http.GetAsync($"/api/bootstrap/workspaces/{actor.WorkspaceId:D}/seeds/{request.RequestId:D}?tenantId={actor.TenantId:D}");
+        Assert.Contains("seed_not_found", await missing.Content.ReadAsStringAsync());
+    }
+
+    [TestMethod]
+    public async Task ConfiguredDocumentLimitAlsoAppliesToRawPointerInput()
+    {
+        await using var host = LoadTestFactory().WithWebHostBuilder(builder =>
+            builder.UseSetting($"{BootstrapContentOptions.SectionName}:MaximumDocumentBytes", "8"));
+        var actor = await host.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        using var http = host.CreateClient();
+        using var rejected = await http.PostAsJsonAsync("/api/bootstrap/workspace-seeds",
+            new IngestWorkspaceSeedRequest(Guid.NewGuid(), new(actor.TenantId, actor.WorkspaceId), Document: "formatVersion: '2.0'"));
+        Assert.AreEqual(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Contains("seed_input_invalid", await rejected.Content.ReadAsStringAsync());
+    }
+
+    [TestMethod]
+    public async Task ConfiguredArchiveLimitAlsoAppliesToPointerDownloads()
+    {
+        var bytes = Archive();
+        var remote = new SeedHttp(bytes);
+        await using var host = LoadTestFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting($"{BootstrapContentOptions.SectionName}:MaximumArchiveBytes", (bytes.Length - 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            builder.ConfigureServices(services => services.AddHttpClient("workspace-seed-ingestion").ConfigurePrimaryHttpMessageHandler(() => remote));
+        });
+        var actor = await host.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        using var http = host.CreateClient();
+        using var rejected = await http.PostAsJsonAsync("/api/bootstrap/workspace-seeds",
+            new IngestWorkspaceSeedRequest(Guid.NewGuid(), new(actor.TenantId, actor.WorkspaceId), Document:
+                ResourceManifestSerializer.ToYaml(new WorkspaceSeedPointer(WorkspaceSeedFormat.Version, new("https://seed.example/content.zip"), Digest(bytes)))));
+        Assert.AreEqual(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Contains("seed_download_size_limit", await rejected.Content.ReadAsStringAsync());
+        Assert.AreEqual(1, remote.Calls);
+    }
 
     [TestMethod]
     public async Task FullArchiveAndMinimalPointerRetainTheSamePinnedProfileWithoutAnExistingSourceOrProject()
@@ -154,7 +230,7 @@ public sealed class WorkspaceSeedIngestionTests
         return (await response.Content.ReadFromJsonAsync<WorkspaceSeedReceipt>())!;
     }
 
-    private static byte[] Archive(string scope = "workspace", bool traversal = false, string selectedResource = "connections/project.yaml")
+    private static byte[] Archive(string scope = "workspace", bool traversal = false, string selectedResource = "connections/project.yaml", int paddingBytes = 0)
     {
         var manifest = new WorkspaceSeedManifest(WorkspaceSeedFormat.Version, "1.0.0", "fixture-v1", "workspace-coding", "bootstrap", new("fixture", default),
             new([new() { Kind = "Tool", ExtensionId = "Agentstration.Extensions.Git", ContributionId = "git.repository" }], [new("seed-model", ResourceScopeRef.Instance)], [new("coding-local", ResourceScopeRef.Instance)],
@@ -166,6 +242,11 @@ public sealed class WorkspaceSeedIngestionTests
             Write(zip, "bootstrap/profile.yaml", $"apiVersion: agentstration.io/v1\nkind: BootstrapProfile\nmetadata:\n  name: workspace-coding\ndefinition:\n  targetScope: {scope}\n  resources:\n    - {JsonSerializer.Serialize(selectedResource)}\n");
             Write(zip, "bootstrap/connections/project.yaml", "apiVersion: agentstration.io/v1\nkind: ProjectSharing\nmetadata:\n  name: fixture\ndefinition:\n  projectId:\n    value: 04bf923e-0c0a-4c30-a013-43a9b6ed90a0\n  participantId:\n    value: b7d1e58a-4526-4f6a-9b92-e1577f1be3c8\n  location: shared\n  toolName: agentstration.fixture.v1.0.0\n");
             if (traversal) Write(zip, "../outside.yaml", "refused");
+            if (paddingBytes > 0)
+            {
+                using var padding = zip.CreateEntry("data/padding.bin", CompressionLevel.NoCompression).Open();
+                padding.Write(new byte[paddingBytes]);
+            }
         }
         return memory.ToArray();
     }

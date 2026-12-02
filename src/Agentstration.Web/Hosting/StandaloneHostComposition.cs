@@ -138,6 +138,8 @@ internal static class StandaloneHostCompositionExtensions
                 .Get<Agentstration.Functions.FunctionContentOptions>() ?? new(),
             FlowContent = builder.Configuration.GetSection(Agentstration.Flows.Application.FlowContentOptions.SectionName)
                 .Get<Agentstration.Flows.Application.FlowContentOptions>() ?? new(),
+            BootstrapContent = builder.Configuration.GetSection(Agentstration.Bootstrap.Contracts.BootstrapContentOptions.SectionName)
+                .Get<Agentstration.Bootstrap.Contracts.BootstrapContentOptions>() ?? new(),
             ControlPlaneConnectionString = controlPlaneConnectionString,
             WorkPlaneConnectionString = workPlaneConnectionString,
             FlowConnectionString = flowConnectionString,

@@ -23,6 +23,8 @@ internal sealed class AgentstrationCompositionContext
         options.XmlContent.Validate();
         ArgumentNullException.ThrowIfNull(options.FlowContent);
         options.FlowContent.Validate();
+        ArgumentNullException.ThrowIfNull(options.BootstrapContent);
+        options.BootstrapContent.Validate();
         StorageProvider = options.Storage.GetProvider();
         options.SourceRegistryTransport.Validate();
         options.RuntimeWorkerLease.Validate();

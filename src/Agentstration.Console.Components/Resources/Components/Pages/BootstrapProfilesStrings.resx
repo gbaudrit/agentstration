@@ -103,7 +103,7 @@
   <data name="ReloadSourceFiles" xml:space="preserve"><value>Reload files</value></data>
   <data name="LoadingSourceFiles" xml:space="preserve"><value>Loading profile files…</value></data>
   <data name="SourceFile" xml:space="preserve"><value>Profile file</value></data>
-  <data name="Seed.Help" xml:space="preserve"><value>Select an existing Workspace and supply exactly one input: a ZIP package (up to 4 MiB), a raw YAML pointer document, or its public HTTPS URL. Installed capabilities and access grants must already be available.</value></data>
+  <data name="Seed.Help" xml:space="preserve"><value>Select an existing Workspace and supply exactly one input: a ZIP package (up to {0}), a raw YAML pointer document, or its public HTTPS URL. Installed capabilities and access grants must already be available.</value></data>
   <data name="Seed.Workspace" xml:space="preserve"><value>Target Workspace</value></data>
   <data name="Seed.Document" xml:space="preserve"><value>Raw seed document (YAML)</value></data>
   <data name="Seed.Url" xml:space="preserve"><value>Seed document URL (HTTPS .yaml/.yml)</value></data>
@@ -156,7 +156,6 @@
   <data name="Remote.Selected" xml:space="preserve"><value>Selected remote bootstrap</value></data>
   <data name="Remote.ChooseArchive" xml:space="preserve"><value>Choose a ZIP package</value></data>
   <data name="Remote.NoArchive" xml:space="preserve"><value>No package selected</value></data>
-  <data name="Remote.ArchiveLimit" xml:space="preserve"><value>.zip file · up to {0} MiB</value></data>
   <data name="Stage_administration" xml:space="preserve"><value>Feature access and activation</value></data>
   <data name="Diagnostic.bootstrap_validation_after_administration" xml:space="preserve"><value>Validation follows access and activation administration.</value></data>
   <data name="Diagnostic.bootstrap_administration_invalid" xml:space="preserve"><value>The administration declaration is invalid. Check its exact target, selection and explicit values.</value></data>
@@ -166,4 +165,10 @@
   <data name="Diagnostic.bootstrap_feature_enabled" xml:space="preserve"><value>Requested activation: enabled.</value></data>
   <data name="Diagnostic.bootstrap_feature_disabled" xml:space="preserve"><value>Requested activation: disabled.</value></data>
   <data name="Diagnostic.bootstrap_feature_access_default" xml:space="preserve"><value>Collection access default.</value></data>
+  <data name="Remote.ArchiveLimit" xml:space="preserve"><value>.zip file · up to {0}</value></data>
+  <data name="Size.Byte" xml:space="preserve"><value>1 byte</value></data>
+  <data name="Size.Bytes" xml:space="preserve"><value>{0:N0} bytes</value></data>
+  <data name="Size.KiB" xml:space="preserve"><value>{0:0.##} KiB</value></data>
+  <data name="Size.MiB" xml:space="preserve"><value>{0:0.##} MiB</value></data>
+  <data name="Size.GiB" xml:space="preserve"><value>{0:0.##} GiB</value></data>
 </root>

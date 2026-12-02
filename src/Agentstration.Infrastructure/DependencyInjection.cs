@@ -17,7 +17,7 @@ public static class DependencyInjection
         services.AddAgentstrationAi(context);
         services.AddAgentstrationStorage(context);
         services.AddAgentstrationSecurity(context);
-        services.AddAgentstrationBootstrapHandlers();
+        services.AddAgentstrationBootstrapHandlers(context);
         services.AddAgentstrationResourcePlanning();
         services.AddAgentstrationAgents(context);
         services.AddAgentstrationPacks(context);

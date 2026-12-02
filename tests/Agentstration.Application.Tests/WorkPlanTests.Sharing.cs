@@ -245,7 +245,7 @@ public sealed partial class WorkPlanTests
     {
         private readonly object sync = new(); private readonly Dictionary<string, WorkSharingSnapshot> history = []; private readonly Dictionary<string, WorkSharingProviderResult> receipts = [];
         private WorkSharingSnapshot? latest;
-        public TwoWriters? Concurrent { get; init; }
+        public TwoWriters? Concurrent { get; set; }
         public bool Supported { get; set; } = true;
         public Action<CancellationToken>? BeforePublish { get; set; }
         public bool LoseResponse { get; set; }

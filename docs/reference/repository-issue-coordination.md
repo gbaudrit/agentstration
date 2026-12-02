@@ -59,6 +59,12 @@ GET /api/workspaces/{workspace}/projects/{projectId}/coding/plans/{planId}/issue
 
 The result reports issue eligibility, native revision, observation time, waits and observed
 prerequisites. Each wait names the upstream issue and its different shared plan when known.
+The root observation, each identified wait and every observed prerequisite retain
+`tracking: { providerId, targetId, itemId }`. A wait for an unknown upstream plan
+retains the native dependency identity without borrowing the current issue's
+repository display name. When the upstream plan is known, its own repository name
+is used. Equal item numbers in different authorities or targets never establish
+an association.
 Only native ATC `BlockedBy` relationships introduce cross-plan waits. Every upstream target resolves through its own explicitly named shared issue connection; no first-match service or cross-target fallback is permitted. Native parentage is descriptive:
 a child has its own plan but does not automatically wait for its parent.
 
@@ -80,6 +86,17 @@ Each observation is bounded to 16 native prerequisites and 45 seconds overall. C
 current private Workspace/Principal, Runs Execute and current binding Discover/Use authorization.
 Trackerless local Projects remain offline. Optional live GitHub tests are separate from the
 required deterministic fixtures; no live credentials or LLM are required.
+
+Removing the sharing connection from a Project with a confirmed issue intake does
+not turn that plan into trackerless work. Readiness reports
+`sharing_connection_required` while retaining the private acknowledgment receipt;
+restoring the same authorized connection allows fresh observations without another
+native acknowledgment write. Plans with no confirmed issue intake retain ordinary
+local behavior. This is a current-state check, not a resource migration.
+
+Local epic grouping, moving and ungrouping leave shared issue associations, native
+relationships, acknowledgment receipts and active plan revisions unchanged. Only
+native dependencies and their fresh completion evidence affect issue readiness.
 
 ## Local routes and explicit reconciliation
 

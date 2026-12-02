@@ -22,12 +22,19 @@ public sealed record CodingIssueIntakeResponse(Guid Id, Guid ProjectId, Guid Pla
     public Guid? ConflictingPlanId { get; init; }
 }
 public sealed record CodingIssueWait(string Repository, string IssueId, Guid? PlanId, string Reason, string? State,
-    string? CompletionReason, string? Revision);
+    string? CompletionReason, string? Revision)
+{
+    public WorkTrackingItem? Tracking { get; init; }
+}
 public sealed record CodingIssueReadiness(Guid ProjectId, Guid PlanId, bool Eligible, string? Repository, string? IssueId,
     string? IssueRevision, IReadOnlyList<CodingIssueWait> Waits, DateTimeOffset ObservedAt)
 {
     public IReadOnlyList<CodingIssuePrerequisite> Prerequisites { get; init; } = [];
     public string? ConnectionDigest { get; init; }
+    public WorkTrackingItem? Tracking { get; init; }
 }
 public sealed record CodingIssuePrerequisite(string Repository, string IssueId, Guid PlanId, string State,
-    string? CompletionReason, string Revision, bool Satisfied);
+    string? CompletionReason, string Revision, bool Satisfied)
+{
+    public required WorkTrackingItem Tracking { get; init; }
+}

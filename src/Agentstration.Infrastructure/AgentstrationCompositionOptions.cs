@@ -16,6 +16,7 @@ public sealed record AgentstrationCompositionOptions
     public Agentstration.Schemas.XmlContentOptions XmlContent { get; init; } = new();
     public Agentstration.Functions.FunctionContentOptions FunctionContent { get; init; } = new();
     public Agentstration.Flows.Application.FlowContentOptions FlowContent { get; init; } = new();
+    public Agentstration.Bootstrap.Contracts.BootstrapContentOptions BootstrapContent { get; init; } = new();
     public string? ControlPlaneConnectionString { get; init; }
     public string? WorkPlaneConnectionString { get; init; }
     public string? FlowConnectionString { get; init; }
