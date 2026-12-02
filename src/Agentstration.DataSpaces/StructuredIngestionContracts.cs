@@ -7,12 +7,26 @@ using Agentstration.Storage.Contracts;
 
 namespace Agentstration.DataSpaces;
 
-public sealed record StructuredIngestionDesign(
-    DataSpaceReference Destination, Guid EntitySetUid,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SchemaBinding? LogicalSource = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] JsonElement Mapping = default,
+[method: JsonConstructor]
+public sealed record StructuredIngestionDesign(DataSpaceReference Destination, Guid EntitySetUid,
     string MappingVersion = "1", SchemaVersionReference? TechnicalAdaptation = null)
 {
+    public StructuredIngestionDesign(DataSpaceReference Destination, Guid EntitySetUid, SchemaBinding LogicalSource,
+        JsonElement Mapping, string MappingVersion = "1", SchemaVersionReference? TechnicalAdaptation = null)
+        : this(Destination, EntitySetUid, MappingVersion, TechnicalAdaptation)
+    {
+        this.LogicalSource = LogicalSource;
+        this.Mapping = Mapping;
+    }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SchemaBinding? LogicalSource { get; init; }
+
+    // Keep the absent mapping off the constructor defaults. OpenAPI exports defaults,
+    // and an undefined JsonElement cannot be represented as a JSON value.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public JsonElement Mapping { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DataMaterializationReference? Materialization { get; init; }
 }
