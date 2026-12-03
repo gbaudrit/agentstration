@@ -18337,6 +18337,27 @@
         ],
         "interpretation": "New reusable journey remains blocked pending maintainer UX validation and implementation merge in #928. Ad hoc implementation smoke checks are documented separately."
       }
+    },
+    {
+      "id": "workplace-coding-deliveries",
+      "source": "src/Agentstration.Workplace.Web/Components/Planning/ProjectCodingPanel.razor",
+      "host": "workplace",
+      "routes": [
+        "/w/{WorkspaceName}/projects/{ProjectId}?section=coding"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Owner-scoped deliveries use 25-item pages, retained checks, native review links and explicit recovery of original operations.",
+      "validation": "source-reviewed-ux-scenario-blocked",
+      "trackingIssue": 943,
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "FormSection / shared controls / canonical Work contracts",
+        "domainSpecifications": [],
+        "componentTests": [
+          "tests/Agentstration.Workplace.Web.Tests/ProjectPlanningTests.cs"
+        ],
+        "interpretation": "New reusable journey remains blocked pending maintainer UX validation and implementation merge in #943. Ad hoc implementation smoke checks are documented separately."
+      }
     }
   ],
   "sourceAudit": [

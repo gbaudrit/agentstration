@@ -23,9 +23,52 @@
   <data name="BindingPurpose.Sharing" xml:space="preserve"><value>Partage</value></data>
   <data name="BindingPurpose.TaskOperations" xml:space="preserve"><value>Opérations sur les tâches</value></data>
   <data name="BindingPurpose.Tracking" xml:space="preserve"><value>Suivi</value></data>
+  <data name="Coding.Acknowledge" xml:space="preserve"><value>Prendre en charge cette issue</value></data>
+  <data name="Coding.Attempt" xml:space="preserve"><value>Tentative d’exécution conservée</value></data>
+  <data name="Coding.Body" xml:space="preserve"><value>Description de la proposition</value></data>
+  <data name="Coding.CheckFailed" xml:space="preserve"><value>Échoué ou incomplet</value></data>
+  <data name="Coding.CheckPassed" xml:space="preserve"><value>Réussi</value></data>
+  <data name="Coding.CheckReadiness" xml:space="preserve"><value>Vérifier les prérequis de l’issue</value></data>
+  <data name="Coding.ChooseAttempt" xml:space="preserve"><value>Choisir une tentative terminée</value></data>
+  <data name="Coding.ChooseConnection" xml:space="preserve"><value>Choisir une connexion</value></data>
+  <data name="Coding.CodeConnection" xml:space="preserve"><value>Connexion de publication du code</value></data>
+  <data name="Coding.ConfirmDelivery" xml:space="preserve"><value>Je confirme la publication des preuves, du code et de la consommation conservés. Une exécution réussie produit une proposition brouillon.</value></data>
+  <data name="Coding.ConfirmSharedPlan" xml:space="preserve"><value>J’ai examiné ce plan partagé, son issue et l’affectation des participants.</value></data>
+  <data name="Coding.Deliver" xml:space="preserve"><value>Livrer le résultat conservé</value></data>
+  <data name="Coding.Deliveries" xml:space="preserve"><value>Livraisons Coding</value></data>
+  <data name="Coding.DeliveriesHelp" xml:space="preserve"><value>Suivez les effets des livraisons conservées et reprenez les opérations incertaines avec leur identité d’origine.</value></data>
+  <data name="Coding.Eligible" xml:space="preserve"><value>Prérequis de l’issue satisfaits</value></data>
+  <data name="Coding.ForgeConnection" xml:space="preserve"><value>Connexion de forge</value></data>
+  <data name="Coding.Help" xml:space="preserve"><value>Examinez l’association à l’issue partagée avant la prise en charge ou la livraison. Le serveur vérifie l’autorité du dépôt et les conditions d’exécution locales.</value></data>
+  <data name="Coding.NoDeliveries" xml:space="preserve"><value>Aucune livraison Coding</value></data>
+  <data name="Coding.NoDeliveriesHelp" xml:space="preserve"><value>Ouvrez un plan pour examiner une exécution terminée et préparer sa livraison.</value></data>
+  <data name="Coding.NoSharedIssue" xml:space="preserve"><value>Aucune association à une issue n’a été trouvée dans la révision partagée de ce plan.</value></data>
+  <data name="Coding.OpenDraft" xml:space="preserve"><value>Ouvrir la proposition brouillon</value></data>
+  <data name="Coding.OpenPlan" xml:space="preserve"><value>Ouvrir le plan</value></data>
+  <data name="Coding.ResumeDelivery" xml:space="preserve"><value>Reprendre la livraison initiale</value></data>
+  <data name="Coding.ReviewSharedPlan" xml:space="preserve"><value>Examiner le plan partagé</value></data>
+  <data name="Coding.Satisfied" xml:space="preserve"><value>Satisfait</value></data>
+  <data name="Coding.SharingConnection" xml:space="preserve"><value>Connexion de partage</value></data>
+  <data name="Coding.Title" xml:space="preserve"><value>Coordination Coding</value></data>
+  <data name="Coding.TitleField" xml:space="preserve"><value>Titre de la proposition brouillon</value></data>
+  <data name="Coding.UsageRecords" xml:space="preserve"><value>{0} enregistrements de consommation conservés</value></data>
+  <data name="Coding.Waiting" xml:space="preserve"><value>En attente des prérequis</value></data>
   <data name="DataStatus.Partial" xml:space="preserve"><value>Import partiel</value></data>
   <data name="DataStatus.Pending" xml:space="preserve"><value>Import en attente</value></data>
   <data name="DataStatus.Succeeded" xml:space="preserve"><value>Import terminé</value></data>
+  <data name="DeliveryStage.CodePublication" xml:space="preserve"><value>Publication du code</value></data>
+  <data name="DeliveryStage.Contribution" xml:space="preserve"><value>Contribution partagée</value></data>
+  <data name="DeliveryStage.Evidence" xml:space="preserve"><value>Preuves</value></data>
+  <data name="DeliveryStage.Finished" xml:space="preserve"><value>Terminée</value></data>
+  <data name="DeliveryStage.Prepared" xml:space="preserve"><value>Préparée</value></data>
+  <data name="DeliveryStage.PullRequest" xml:space="preserve"><value>Proposition brouillon</value></data>
+  <data name="DeliveryStage.Usage" xml:space="preserve"><value>Publication de la consommation</value></data>
+  <data name="DeliveryStatus.Cancelled" xml:space="preserve"><value>Annulée</value></data>
+  <data name="DeliveryStatus.Delivered" xml:space="preserve"><value>Livrée</value></data>
+  <data name="DeliveryStatus.Failed" xml:space="preserve"><value>Échouée</value></data>
+  <data name="DeliveryStatus.Pending" xml:space="preserve"><value>En attente</value></data>
+  <data name="DeliveryStatus.Rejected" xml:space="preserve"><value>Rejetée</value></data>
+  <data name="DeliveryStatus.Uncertain" xml:space="preserve"><value>Incertaine</value></data>
   <data name="ExecutionStatus.Cancelled" xml:space="preserve"><value>Annulée</value></data>
   <data name="ExecutionStatus.Completed" xml:space="preserve"><value>Terminée</value></data>
   <data name="ExecutionStatus.Failed" xml:space="preserve"><value>Échouée</value></data>
@@ -35,6 +78,9 @@
   <data name="ExecutionStatus.Running" xml:space="preserve"><value>En cours</value></data>
   <data name="ExecutionStatus.WaitingForApproval" xml:space="preserve"><value>En attente d’approbation</value></data>
   <data name="ExecutionStatus.WaitingForInput" xml:space="preserve"><value>En attente d’entrée</value></data>
+  <data name="IntakeStatus.Confirmed" xml:space="preserve"><value>Prise en charge confirmée</value></data>
+  <data name="IntakeStatus.Conflict" xml:space="preserve"><value>Conflit de prise en charge</value></data>
+  <data name="IntakeStatus.Pending" xml:space="preserve"><value>Prise en charge en attente</value></data>
   <data name="Outcome.Accepted" xml:space="preserve"><value>Acceptée</value></data>
   <data name="Outcome.Cancelled" xml:space="preserve"><value>Annulée</value></data>
   <data name="Outcome.Failed" xml:space="preserve"><value>Échouée</value></data>
@@ -158,6 +204,9 @@
   <data name="Readiness.Accepted" xml:space="preserve"><value>Acceptée</value></data>
   <data name="Readiness.Blocked" xml:space="preserve"><value>Bloquée</value></data>
   <data name="Readiness.Ready" xml:space="preserve"><value>Prête</value></data>
+  <data name="WorkError.coding_delivery_attempt_already_retained" xml:space="preserve"><value>Cette tentative possède déjà une livraison conservée. Ouvrez Livraisons Coding pour la reprendre.</value></data>
+  <data name="WorkError.coding_delivery_execution_not_final" xml:space="preserve"><value>Attendez la fin de l’exécution conservée avant la livraison.</value></data>
+  <data name="WorkError.coding_issue_prerequisite_open" xml:space="preserve"><value>Une issue préalable est encore ouverte.</value></data>
   <data name="WorkError.dependency_not_accepted" xml:space="preserve"><value>Un prérequis n’a pas été accepté.</value></data>
   <data name="WorkError.plan_inactive" xml:space="preserve"><value>Le plan est inactif.</value></data>
   <data name="WorkError.task_not_pending" xml:space="preserve"><value>Cette tâche n’est plus en attente d’exécution.</value></data>
@@ -183,6 +232,9 @@
   <data name="WorkError.task_outcome_terminal" xml:space="preserve"><value>Cette tâche possède déjà un résultat fonctionnel définitif.</value></data>
   <data name="WorkError.task_review_required" xml:space="preserve"><value>Examinez le résultat d’exécution avant d’enregistrer un résultat fonctionnel.</value></data>
   <data name="WorkError.task_unavailable" xml:space="preserve"><value>Cette tâche est indisponible.</value></data>
+  <data name="Coding.BaseRevision" xml:space="preserve"><value>Commit de base du code</value></data>
+  <data name="Coding.BaseRevisionHelp" xml:space="preserve"><value>Indiquez le SHA du commit source examiné sur 40 caractères (git rev-parse HEAD). Il fixe le code utilisé par le worker local.</value></data>
+  <data name="Coding.HarnessBindings" xml:space="preserve"><value>Paramètres avancés du harness</value></data>
   <data name="Plans.ExecutionOutput" xml:space="preserve"><value>Sortie d’exécution</value></data>
   <data name="Plans.InspectOutput" xml:space="preserve"><value>Examiner la sortie d’exécution</value></data>
   <data name="Plans.NoOutput" xml:space="preserve"><value>Aucune sortie n’a été conservée pour cette exécution.</value></data>

@@ -1,0 +1,50 @@
+@implements IDisposable
+@inject IWorkplaceApiClient Api
+@inject Microsoft.Extensions.Localization.IStringLocalizer<WorkplacePageStrings> Localizer
+<FormSection Title="@T("Coding.Deliveries")" Description="@T("Coding.DeliveriesHelp")">
+    <div class="work-actions"><button class="button-secondary" disabled="@busy" @onclick="LoadAsync">@T("Projects.Refresh")</button></div>
+    @if (error is not null) { <p role="alert" class="error-banner">@error</p> }
+    @if (loading) { <LoadingState /> }
+    else if (page?.Items.Count == 0) { <EmptyState Title="@T("Coding.NoDeliveries")" Message="@T("Coding.NoDeliveriesHelp")" /> }
+    @if (page is not null)
+    {
+        @foreach (var delivery in page.Items)
+        {
+            <article class="work-card"><h3>@delivery.Intent.Title</h3><p>@T("DeliveryStatus." + delivery.Status) · @T("DeliveryStage." + delivery.Stage)</p>
+                <p><a href="@PlanUrl(delivery.Intent.PlanId.Value)">@T("Coding.OpenPlan")</a></p>
+                @foreach (var check in delivery.Intent.Checks) { <p>@check.Name · @(check.Completed && check.ExitCode == 0 ? T("Coding.CheckPassed") : T("Coding.CheckFailed"))</p> }
+                @if (delivery.PullRequest is { } review && SafeUrl(review.Url)) { <a href="@review.Url" target="_blank" rel="noopener noreferrer">@T("Coding.OpenDraft") #@review.Number</a> }
+                <p>@Localizer["Coding.UsageRecords", delivery.Usage.Count]</p>
+                @if (delivery.ErrorCode is not null) { <p>@WorkplaceWorkPresentation.Diagnostic(delivery.ErrorCode, Localizer)</p> }
+                @if (CanExecute && delivery.Status is WorkTaskDeliveryStatus.Pending or WorkTaskDeliveryStatus.Uncertain) { <button class="button-secondary" disabled="@busy" @onclick="() => ResumeAsync(delivery.Id.Value)">@T("Coding.ResumeDelivery")</button> }
+            </article>
+        }
+        <div class="work-pagination"><button class="button-secondary" disabled="@(busy || skip == 0)" @onclick="PreviousAsync">@T("Projects.Previous")</button><span>@Localizer["Projects.Loaded", page.Items.Count]</span><button class="button-secondary" disabled="@(busy || !page.HasMore)" @onclick="NextAsync">@T("Projects.Next")</button></div>
+    }
+</FormSection>
+@code {
+    [Parameter, EditorRequired] public string WorkspaceName { get; set; } = "";
+    [Parameter, EditorRequired] public WorkProjectResponse Project { get; set; } = default!;
+    [Parameter] public bool CanExecute { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private WorkTaskDeliveryPage? page;
+    private bool busy, loading = true;
+    private int skip;
+    private string? error;
+    protected override Task OnInitializedAsync() => LoadAsync();
+    private async Task LoadAsync()
+    {
+        busy = true; error = null; page = null;
+        try { page = await Api.ListDeliveriesAsync(WorkspaceName, Project.Id, skip, lifetime.Token); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) { error = WorkplaceWorkPresentation.Error(exception, Localizer); }
+        finally { busy = false; loading = false; }
+    }
+    private async Task ResumeAsync(Guid id) { if (busy || !CanExecute) return; busy = true; error = null; try { await Api.ResumeDeliveryAsync(WorkspaceName, Project.Id, id, lifetime.Token); await LoadAsync(); } catch (Exception exception) { error = WorkplaceWorkPresentation.Error(exception, Localizer); } finally { busy = false; } }
+    private Task PreviousAsync() { skip = Math.Max(0, skip - 25); return LoadAsync(); }
+    private Task NextAsync() { skip += 25; return LoadAsync(); }
+    private string PlanUrl(Guid id) => $"/w/{Uri.EscapeDataString(WorkspaceName)}/projects/{Project.Id:D}/plans/{id:D}";
+    private static bool SafeUrl(Uri uri) => uri.IsAbsoluteUri && uri.Scheme is "https" or "http" && string.IsNullOrEmpty(uri.UserInfo);
+    private string T(string key) => Localizer[key];
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); GC.SuppressFinalize(this); }
+}

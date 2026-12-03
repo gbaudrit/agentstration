@@ -127,6 +127,41 @@ public sealed class ProjectPlanningTests
     }
 
     [TestMethod]
+    public void CodingDeliveryRequiresReviewAndExplicitConnectionsThenRetainsItsOriginalRequest()
+    {
+        var participant = new WorkParticipantId(Guid.NewGuid());
+        var shared = new WorkSharingPlan(new(PlanId), new("Shared intent", [new(Guid.Empty)], []), [], [new(new(Guid.Empty), participant)])
+        { Issue = new("fixture", "fixture/repository", "1", "plan:", "participant:") { ConnectionName = "issues" } };
+        using var handler = new PlanningHandler { SharedWork = new(new(WorkSharingDomain.Plan, PlanId.ToString()), 3, JsonSerializer.SerializeToElement(shared, Json), new string('c', 64), participant, Now) };
+        using var context = Context(handler);
+        var reference = new WorkProjectResourceReference(ScopedResourceAddress.Create(ResourceScopeRef.Workspace(Workspace), ResourceNamespace.Default, "Tool", "fixture-tool"), Guid.NewGuid(), 1);
+        var project = Project(true) with { Sharing = new(new(ProjectId), participant, "sharing", "fixture"),
+            ConnectionRequirements = [new("issues", WorkProjectConnectionRules.Tracking, "1.0", ["read"]), new("forge", WorkProjectConnectionRules.Forge, "1.0", ["read"])],
+            Bindings = [new("code", WorkProjectBindingPurpose.CodePublication, reference), new("sharing", WorkProjectBindingPurpose.Sharing, reference)] };
+        var attemptId = Guid.NewGuid();
+        var plan = Plan() with { Attempts = [new(attemptId, Guid.Empty, 1, new string('b', 64), 1, new string('a', 64), Guid.NewGuid(), "flowrun-fixture", new(new("fixture-flow")), [], WorkPlanAttemptStatus.Completed, false, Now, Now, null, [])] };
+        var page = context.Render<PlanCodingPanel>(parameters => parameters.Add(value => value.WorkspaceName, "personal").Add(value => value.Project, project).Add(value => value.Plan, plan).Add(value => value.CanExecute, true));
+        Assert.AreEqual(0, handler.Mutations.Count);
+        page.FindAll("button").Single(button => button.TextContent == "Review shared plan").Click();
+        page.WaitForElement("#delivery-attempt");
+        Assert.AreEqual("", page.Find("#delivery-forge").GetAttribute("value") ?? "");
+        Assert.AreEqual(0, handler.Mutations.Count(item => item.Path.EndsWith("/issues/acknowledge", StringComparison.Ordinal)));
+        page.FindAll("input[type=checkbox]")[0].Change(true);
+        page.Find("#delivery-attempt").Change(attemptId.ToString());
+        page.Find("#delivery-forge").Change("forge"); page.Find("#delivery-code").Change("code"); page.Find("#delivery-sharing").Change("sharing");
+        page.FindAll("input[type=checkbox]")[1].Change(true);
+        page.Find("form").Submit(); page.WaitForElement("[role=alert]");
+        page.Find("form").Submit();
+        page.WaitForAssertion(() => Assert.AreEqual(2, handler.Mutations.Count(item => item.Path.EndsWith("/coding/deliveries/", StringComparison.Ordinal))));
+        var requests = handler.Mutations.Where(item => item.Path.EndsWith("/coding/deliveries/", StringComparison.Ordinal)).ToArray();
+        Assert.AreEqual(requests[0].Body, requests[1].Body);
+        var request = JsonSerializer.Deserialize<Agentstration.Coding.Contracts.BeginCodingDeliveryRequest>(requests[0].Body, Json)!;
+        Assert.AreEqual(attemptId, request.AttemptId); Assert.AreEqual(3, request.ExpectedSharedPlanVersion);
+        Assert.AreEqual("issues", request.TrackingConnection); Assert.AreEqual("forge", request.ForgeConnection);
+        Assert.AreEqual("code", request.CodePublicationConnection); Assert.AreEqual("sharing", request.SharingConnection);
+    }
+
+    [TestMethod]
     public async Task ExecutionOutputUsesTheExistingFlowRunsHttpRoute()
     {
         using var handler = new PlanningHandler { Denied = true };

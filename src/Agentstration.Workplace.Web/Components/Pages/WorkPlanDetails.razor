@@ -78,7 +78,13 @@ else if (plan is not null && project is not null && capabilities is not null)
                     <FormField Label="@T("Plans.ExecutionTask")" Id="execution-task"><ClearableSelect TValue="Guid?" id="execution-task" @bind-Value="selectedTask"><option value="">@T("Plans.ChooseTask")</option>@foreach (var task in tasks.Values.Where(value => plan.Revision.TaskIds.Contains(value.Id) && value.Kind == WorkTaskKind.Atomic && executionTargets.All(target => target.TaskId != value.Id))) { <option value="@task.Id">@task.Title</option> }</ClearableSelect></FormField>
                     <FormField Label="@T("Plans.Flow")" Id="execution-flow"><ClearableSelect TValue="string" id="execution-flow" Value="@selectedFlow" ValueChanged="SelectFlowAsync"><option value="">@T("Plans.ChooseFlow")</option>@for (var index = 0; index < flows.Count; index++) { var flow = flows[index]; <option value="@index">@(flow.DisplayName ?? flow.Name) · @flow.Namespace.Value · @flow.PublishedVersion</option> }</ClearableSelect></FormField>
                     <div class="work-pagination"><button type="button" class="button-secondary" disabled="@(flowSkip == 0)" @onclick="PreviousFlowsAsync">@T("Projects.Previous")</button><span>@T("Plans.PublishedFlows")</span><button type="button" class="button-secondary" disabled="@(!moreFlows)" @onclick="NextFlowsAsync">@T("Projects.Next")</button></div>
-                    @if (flowVersion is not null) { <JsonSchemaInputEditor @key="flowVersion" Schema="@flowVersion.Graph?.ResolveInputSchema()" Value="input" ValueChanged="InputChanged" ValidationChanged="state => inputValid = state.IsValid" Disabled="@busy" /> }
+                    @if (IsCodingFlow)
+                    {
+                        <FormField Label="@T("Coding.BaseRevision")" Id="coding-base-revision"><ClearableText id="coding-base-revision" required pattern="[0-9a-f]{40}" maxlength="40" @bind-Value="baseRevision" @bind-Value:after="CodingInputChanged" /></FormField>
+                        <p>@T("Coding.BaseRevisionHelp")</p>
+                        <details><summary>@T("Coding.HarnessBindings")</summary><JsonSchemaInputEditor Value="codingBindings" ValueChanged="CodingBindingsChanged" ValidationChanged="CodingBindingsValidated" Disabled="@busy" /></details>
+                    }
+                    else if (flowVersion is not null) { <JsonSchemaInputEditor @key="flowVersion" Schema="@flowVersion.Graph?.ResolveInputSchema()" Value="input" ValueChanged="InputChanged" ValidationChanged="state => inputValid = state.IsValid" Disabled="@busy" /> }
                     @if (project.ConnectionRequirements.Count > 0)
                     {
                         <p>@T("Plans.ExecutionConnections")</p>@foreach (var connection in project.ConnectionRequirements) { <label class="work-check"><input type="checkbox" checked="@selectedConnections.Contains(connection.Name)" @onchange="args => ToggleConnection(connection.Name, args.Value is true)" />@connection.Name · @connection.Contract</label> }
@@ -91,6 +97,7 @@ else if (plan is not null && project is not null && capabilities is not null)
             <button class="button-primary" disabled="@(busy || !confirmExecution || !AllTargetsConfigured)" @onclick="StartAsync">@T("Plans.Start")</button>
         }
     </FormSection>
+    @if (project.Sharing is not null && project.ConnectionRequirements.Any(value => value.Contract == WorkProjectConnectionRules.Tracking)) { <PlanCodingPanel @key="identity" WorkspaceName="@WorkspaceName" Project="project" Plan="plan" CanExecute="capabilities.CanExecute" OnChanged="LoadAsync" /> }
 }
 @code {
     [Parameter] public string WorkspaceName { get; set; } = "";
@@ -116,6 +123,10 @@ else if (plan is not null && project is not null && capabilities is not null)
     private Guid? selectedTask, reviewTask;
     private WorkTaskOutcome outcome = WorkTaskOutcome.Accepted;
     private JsonElement input = JsonSerializer.SerializeToElement(new { });
+    private string baseRevision = "";
+    private JsonElement codingBindings = JsonSerializer.SerializeToElement(new Dictionary<string, string>());
+    private bool codingBindingsValid = true;
+    private bool IsCodingFlow => flowVersion?.Definition is RuntimeFlowDefinition { RuntimeCapability: CodingExecutionProtocol.RuntimeCapability };
     private bool inputValid, confirmExecution, executionEdited, moreFlows;
     private HashSet<string> selectedConnections = [];
     private List<WorkPlanExecutionTargetRequest> executionTargets = [];
@@ -180,10 +191,18 @@ else if (plan is not null && project is not null && capabilities is not null)
         selectedFlow = value ?? ""; flowVersion = null; executionEdited = true; confirmExecution = false;
         if (!int.TryParse(selectedFlow, out var index) || index < 0 || index >= flows.Count) return;
         busy = true; error = null;
-        try { var flow = flows[index]; flowVersion = await Api.GetWorkFlowAsync(flow.Id, flow.Namespace, flow.PublishedVersion!, flow.ScopeRef, lifetime.Token); input = JsonSerializer.SerializeToElement(new { }); inputValid = true; }
+        try { var flow = flows[index]; flowVersion = await Api.GetWorkFlowAsync(flow.Id, flow.Namespace, flow.PublishedVersion!, flow.ScopeRef, lifetime.Token); input = JsonSerializer.SerializeToElement(new { }); baseRevision = ""; codingBindings = JsonSerializer.SerializeToElement(new Dictionary<string, string>()); codingBindingsValid = true; inputValid = !IsCodingFlow; }
         catch (Exception exception) { error = WorkplaceWorkPresentation.Error(exception, Localizer); }
         finally { busy = false; }
     }
+    private void CodingInputChanged()
+    {
+        inputValid = baseRevision.Length == 40 && baseRevision.All(value => value is >= '0' and <= '9' or >= 'a' and <= 'f') && codingBindingsValid;
+        if (inputValid) input = JsonSerializer.SerializeToElement(new { baseRevision, bindings = codingBindings });
+        executionEdited = true; confirmExecution = false;
+    }
+    private void CodingBindingsChanged(JsonElement value) { codingBindings = value; CodingInputChanged(); }
+    private void CodingBindingsValidated(JsonSchemaInputValidationState state) { codingBindingsValid = state.IsValid && state.Value is { ValueKind: JsonValueKind.Object } value && value.EnumerateObject().All(property => property.Value.ValueKind == JsonValueKind.String); CodingInputChanged(); }
     private void InputChanged(JsonElement value) { input = value; executionEdited = true; }
     private void ToggleConnection(string name, bool enabled) { if (enabled) selectedConnections.Add(name); else selectedConnections.Remove(name); executionEdited = true; }
     private Task TransitionAsync(string action)

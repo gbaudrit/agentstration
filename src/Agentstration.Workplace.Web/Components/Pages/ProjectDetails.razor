@@ -35,6 +35,7 @@ else if (project is not null && capabilities is not null)
         @if (visited.Contains("plans")) { <div hidden="@(section != "plans")"><ProjectPlansPanel @key="identity" WorkspaceName="@WorkspaceName" Project="project" CanCreate="capabilities.CanCreate" CanExecute="capabilities.CanExecute" OnChanged="ReloadProjectAsync" /></div> }
         @if (visited.Contains("connections")) { <div hidden="@(section != "connections")"><ProjectConnectionsPanel @key="identity" WorkspaceName="@WorkspaceName" Project="project" CanExecute="capabilities.CanExecute" OnChanged="ReloadProjectAsync" /></div> }
         @if (visited.Contains("sharing")) { <div hidden="@(section != "sharing")"><ProjectSharingPanel @key="identity" WorkspaceName="@WorkspaceName" Project="project" CanExecute="capabilities.CanExecute" OnChanged="ReloadProjectAsync" /></div> }
+        @if (visited.Contains("coding")) { <div hidden="@(section != "coding")"><ProjectCodingPanel @key="identity" WorkspaceName="@WorkspaceName" Project="project" CanExecute="capabilities.CanExecute" /></div> }
         @if (visited.Contains("usage")) { <div hidden="@(section != "usage")"><ProjectUsagePanel @key="identity" WorkspaceName="@WorkspaceName" ProjectId="ProjectId" /></div> }
     </div>
 }
@@ -53,7 +54,7 @@ else if (project is not null && capabilities is not null)
     private bool loading = true, busy;
     private string? error, notice;
     private HashSet<string> visited = ["overview"];
-    private IReadOnlyList<ResourcePageTab> Tabs => new[] { "overview", "plans", "connections", "sharing", "usage" }.Select(value => new ResourcePageTab(value, T("Projects.Tab." + value))).ToArray();
+    private IReadOnlyList<ResourcePageTab> Tabs => new[] { "overview", "plans", "connections", "sharing", "coding", "usage" }.Select(value => new ResourcePageTab(value, T("Projects.Tab." + value))).ToArray();
     private string CollectionUrl => $"/w/{Uri.EscapeDataString(WorkspaceName)}/projects";
     private bool IsDirty => project is not null && (saveIntent is not null || displayName != project.DisplayName || description != (project.Description ?? ""));
     protected override async Task OnParametersSetAsync()
@@ -68,7 +69,7 @@ else if (project is not null && capabilities is not null)
     private void ReadSection()
     {
         var value = Section ?? "overview";
-        section = new[] { "overview", "plans", "connections", "sharing", "usage" }.Contains(value) ? value : "overview";
+        section = new[] { "overview", "plans", "connections", "sharing", "coding", "usage" }.Contains(value) ? value : "overview";
         visited.Add(section);
     }
     private void SelectSection(string value) { section = value; visited.Add(value); Navigation.NavigateTo($"{CollectionUrl}/{ProjectId:D}?section={Uri.EscapeDataString(value)}"); }

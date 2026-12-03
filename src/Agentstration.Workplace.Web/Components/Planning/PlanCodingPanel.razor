@@ -1,0 +1,98 @@
+@implements IDisposable
+@inject IWorkplaceApiClient Api
+@inject Microsoft.Extensions.Localization.IStringLocalizer<WorkplacePageStrings> Localizer
+<UnsavedNavigationGuard HasUnsavedChanges="@(() => intakeIntent is not null || deliveryIntent is not null || reviewed)" />
+<FormSection Title="@T("Coding.Title")" Description="@T("Coding.Help")">
+    <div class="work-actions"><button class="button-secondary" disabled="@(busy || intakeIntent is not null || deliveryIntent is not null)" @onclick="ReviewAsync">@T("Coding.ReviewSharedPlan")</button><button class="button-secondary" disabled="@busy" @onclick="CheckAsync">@T("Coding.CheckReadiness")</button></div>
+    @if (error is not null) { <p role="alert" class="error-banner">@error</p> }
+    @if (readiness is not null)
+    {
+        <p role="status">@(readiness.Eligible ? T("Coding.Eligible") : T("Coding.Waiting"))</p>
+        @foreach (var wait in readiness.Waits) { <p>@wait.Repository #@wait.IssueId · @WorkplaceWorkPresentation.Diagnostic(wait.Reason, Localizer)</p> }
+        @foreach (var prerequisite in readiness.Prerequisites) { <p>@prerequisite.Repository #@prerequisite.IssueId · @(prerequisite.Satisfied ? T("Coding.Satisfied") : T("Coding.Waiting"))</p> }
+    }
+    @if (sharedPlan?.Issue is { } issue && sharedRecord is not null)
+    {
+        <article class="work-card"><h3>@sharedPlan.Definition.Intent</h3><p>@issue.Repository #@issue.TaskId</p><p>@Localizer["Plans.Revision", sharedRecord.Version]</p><p>@Localizer["Projects.Participant", Project.Sharing!.ParticipantId]</p></article>
+        @if (CanExecute)
+        {
+            <fieldset class="work-form-fields" disabled="@(busy || intakeIntent is not null || deliveryIntent is not null)"><label class="work-check"><input type="checkbox" @bind="reviewed" />@T("Coding.ConfirmSharedPlan")</label></fieldset>
+            <div class="work-actions"><button class="button-primary" disabled="@(busy || !reviewed || deliveryIntent is not null || intake?.Status == CodingIssueIntakeStatus.Confirmed)" @onclick="AcknowledgeAsync">@(intakeIntent is null ? T("Coding.Acknowledge") : T("Projects.RetryOriginal"))</button></div>
+        }
+        @if (intake is not null) { <p role="status">@T("IntakeStatus." + intake.Status)</p> }
+        @if (CanExecute && delivery is null && Plan.Attempts.Any(value => value.Status is WorkPlanAttemptStatus.Completed or WorkPlanAttemptStatus.Failed or WorkPlanAttemptStatus.Cancelled))
+        {
+            <form @onsubmit="DeliverAsync" @onsubmit:preventDefault>
+                <fieldset class="work-form-fields" disabled="@(busy || deliveryIntent is not null)">
+                    <FormField Label="@T("Coding.Attempt")" Id="delivery-attempt"><ClearableSelect TValue="Guid?" id="delivery-attempt" @bind-Value="attemptId"><option value="">@T("Coding.ChooseAttempt")</option>@foreach (var attempt in Plan.Attempts.Where(value => value.Status is WorkPlanAttemptStatus.Completed or WorkPlanAttemptStatus.Failed or WorkPlanAttemptStatus.Cancelled)) { <option value="@attempt.Id">@T("AttemptStatus." + attempt.Status) · @attempt.UpdatedAt.LocalDateTime.ToString("g") · @attempt.Id</option> }</ClearableSelect></FormField>
+                    <FormField Label="@T("Coding.TitleField")" Id="delivery-title"><ClearableText id="delivery-title" required maxlength="512" @bind-Value="title" /></FormField>
+                    <FormField Label="@T("Coding.Body")" Id="delivery-body"><ClearableText Multiline="true" id="delivery-body" maxlength="16000" @bind-Value="body" /></FormField>
+                    <FormField Label="@T("Coding.ForgeConnection")" Id="delivery-forge"><ClearableSelect TValue="string" id="delivery-forge" required @bind-Value="forge"><option value="">@T("Coding.ChooseConnection")</option>@foreach (var value in Project.ConnectionRequirements.Where(value => value.Contract == WorkProjectConnectionRules.Forge)) { <option value="@value.Name">@value.Name</option> }</ClearableSelect></FormField>
+                    <FormField Label="@T("Coding.CodeConnection")" Id="delivery-code"><ClearableSelect TValue="string" id="delivery-code" required @bind-Value="code"><option value="">@T("Coding.ChooseConnection")</option>@foreach (var value in Project.Bindings.Where(value => value.Purpose == WorkProjectBindingPurpose.CodePublication)) { <option value="@value.Name">@value.Name</option> }</ClearableSelect></FormField>
+                    <FormField Label="@T("Coding.SharingConnection")" Id="delivery-sharing"><ClearableSelect TValue="string" id="delivery-sharing" required @bind-Value="sharing"><option value="">@T("Coding.ChooseConnection")</option>@foreach (var value in Project.Bindings.Where(value => value.Purpose == WorkProjectBindingPurpose.Sharing)) { <option value="@value.Name">@value.Name</option> }</ClearableSelect></FormField>
+                    <label class="work-check"><input type="checkbox" @bind="confirmDelivery" />@T("Coding.ConfirmDelivery")</label>
+                </fieldset>
+                <button class="button-primary" type="submit" disabled="@(busy || !reviewed || !confirmDelivery || attemptId is null)">@(deliveryIntent is null ? T("Coding.Deliver") : T("Projects.RetryOriginal"))</button>
+            </form>
+        }
+    }
+    @if (delivery is not null) { <p role="status">@T("DeliveryStatus." + delivery.Status) · @T("DeliveryStage." + delivery.Stage)</p><p><a href="@($"/w/{Uri.EscapeDataString(WorkspaceName)}/projects/{Project.Id:D}?section=coding")">@T("Coding.Deliveries")</a></p> }
+</FormSection>
+@code {
+    [Parameter, EditorRequired] public string WorkspaceName { get; set; } = "";
+    [Parameter, EditorRequired] public WorkProjectResponse Project { get; set; } = default!;
+    [Parameter, EditorRequired] public WorkPlanResponse Plan { get; set; } = default!;
+    [Parameter] public bool CanExecute { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private CodingIssueReadiness? readiness;
+    private WorkSharingPlan? sharedPlan;
+    private WorkSharingRecord? sharedRecord;
+    private CodingIssueIntakeResponse? intake;
+    private AcknowledgeCodingIssueRequest? intakeIntent;
+    private BeginCodingDeliveryRequest? deliveryIntent;
+    private WorkTaskDeliveryOperation? delivery;
+    private Guid? attemptId;
+    private string title = "", body = "", forge = "", code = "", sharing = "";
+    private string? error;
+    private bool busy, reviewed, confirmDelivery;
+    private Task ReviewAsync() => CommandAsync(async () =>
+    {
+        sharedRecord = null; sharedPlan = null; reviewed = false;
+        var snapshot = await Api.PullProjectAsync(WorkspaceName, Project.Id, lifetime.Token);
+        foreach (var record in snapshot.Records.Where(value => value.Key.Domain == WorkSharingDomain.Plan))
+        {
+            var candidate = record.Content.Deserialize<WorkSharingPlan>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            if (candidate?.PlanId.Value == Plan.Id) { sharedRecord = record; sharedPlan = candidate; title = candidate.Definition.Intent.Length > 512 ? candidate.Definition.Intent[..512] : candidate.Definition.Intent; break; }
+        }
+        if (sharedPlan?.Issue is null) error = T("Coding.NoSharedIssue");
+    });
+    private Task CheckAsync() => CommandAsync(async () => { readiness = null; readiness = await Api.GetCodingReadinessAsync(WorkspaceName, Project.Id, Plan.Id, lifetime.Token); });
+    private Task AcknowledgeAsync() => CommandAsync(async () =>
+    {
+        if (!CanExecute || !reviewed || sharedPlan?.Issue is not { } issue || sharedRecord is null) return;
+        intakeIntent ??= new(Guid.NewGuid(), Project.Version, Plan.Id, issue.Repository, issue.TaskId, issue.Provider, issue.PlanLabelPrefix, issue.ParticipantLabelPrefix, sharedRecord.Version, sharedPlan.Allocation) { TrackingConnection = issue.ConnectionName };
+        intake = await Api.AcknowledgeCodingAsync(WorkspaceName, Project.Id, intakeIntent, lifetime.Token);
+        if (intake.Status == CodingIssueIntakeStatus.Confirmed) { intakeIntent = null; reviewed = false; await OnChanged.InvokeAsync(); }
+    });
+    private Task DeliverAsync() => CommandAsync(async () =>
+    {
+        if (!CanExecute || !reviewed || !confirmDelivery || attemptId is null || sharedPlan?.Issue is not { } issue || sharedRecord is null) return;
+        var attempt = Plan.Attempts.Single(value => value.Id == attemptId);
+        var state = Plan.Tasks.Single(value => value.TaskId == attempt.TaskId);
+        deliveryIntent ??= new(Guid.NewGuid(), Plan.Id, attempt.Id, Project.Version, Plan.Version, state.Version, sharedRecord.Version, sharedRecord.Digest, title.Trim(), body)
+        { TrackingConnection = issue.ConnectionName, ForgeConnection = forge, CodePublicationConnection = code, SharingConnection = sharing };
+        delivery = await Api.BeginDeliveryAsync(WorkspaceName, Project.Id, deliveryIntent, lifetime.Token);
+        deliveryIntent = null; reviewed = false; confirmDelivery = false;
+    });
+    private async Task CommandAsync(Func<Task> action)
+    {
+        if (busy) return; busy = true; error = null;
+        try { await action(); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) { error = WorkplaceWorkPresentation.Error(exception, Localizer); }
+        finally { busy = false; }
+    }
+    private string T(string key) => Localizer[key];
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); GC.SuppressFinalize(this); }
+}
