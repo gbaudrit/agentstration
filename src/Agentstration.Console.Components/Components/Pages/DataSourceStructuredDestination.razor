@@ -11,16 +11,27 @@
 <FormSection Title="@T("StructuredModel.Destination")">
     @if (!editing)
     {
-        @if (Value is { } saved)
+        @if (Value is { Materialization: { } reference } saved)
         {
-            <div data-testid="structured-destination-selected"><code>@saved.Destination.Address.Namespace/@saved.Destination.Address.Name</code></div>
-            @if (saved.Materialization is { } reference)
-            {
-                <MaterializationPinnedVersion Reference="reference" Destination="@saved.Destination.Address.Name" />
-            }
+            <MaterializationPinnedVersion Reference="reference" Destination="@($"{saved.Destination.Address.Namespace}/{saved.Destination.Address.Name}")">
+                <Actions>
+                    @if (!ReadOnly)
+                    {
+                        <button type="button" class="button-secondary" disabled="@busy" @onclick="BeginAsync"
+                            data-testid="structured-destination-configure">@T("Materialization.EditMapping")</button>
+                    }
+                </Actions>
+            </MaterializationPinnedVersion>
         }
-        <button type="button" class="button-secondary" disabled="@(ReadOnly || busy)" @onclick="BeginAsync"
-            data-testid="structured-destination-configure">@T("StructuredModel.ConfigureDestination")</button>
+        else
+        {
+            @if (Value is { } destination)
+            {
+                <div data-testid="structured-destination-selected"><code>@destination.Destination.Address.Namespace/@destination.Destination.Address.Name</code></div>
+            }
+            <button type="button" class="button-secondary" disabled="@(ReadOnly || busy)" @onclick="BeginAsync"
+                data-testid="structured-destination-configure">@T("StructuredModel.ConfigureDestination")</button>
+        }
     }
     else
     {

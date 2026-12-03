@@ -5,54 +5,75 @@
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
 
-<div @key="Reference">
-    <a class="text-button" href="@Href">@Reference.Address.Name · @Reference.Version</a>
-    @if (version is null)
-    {
-        <button type="button" class="text-button" disabled="@loading" @onclick="LoadAsync">@Localizer["Materialization.InspectMapping"]</button>
-    }
-    @if (failed) { <p role="alert">@Localizer["StructuredModel.PreviewFailed"]</p> }
-    @if (version is { } exact && loaded == Reference)
-    {
-        <MaterializationMapping Source="exact.Source" Target="exact.Target" Mapping="exact.Mapping" Destination="@Destination" />
-    }
-</div>
+@if (version is { } exact)
+{
+    <MaterializationMapping Source="exact.Source" Target="exact.Target" Mapping="exact.Mapping" Destination="@Destination" Footer="VersionActions" />
+}
+else if (loading)
+{
+    <p role="status">@Localizer["Materialization.LoadingMapping"]</p>
+}
+else if (failed)
+{
+    <p class="form-alert form-alert-danger" role="alert">@Localizer["Materialization.MappingLoadFailed"]</p>
+    <button type="button" class="button-secondary" @onclick="LoadAsync">@Localizer["Materialization.RetryMapping"]</button>
+    @VersionActions
+}
 
 @code {
     [Parameter, EditorRequired] public DataMaterializationReference Reference { get; set; } = null!;
     [Parameter] public string? Destination { get; set; }
-    private readonly CancellationTokenSource cancellation = new();
+    [Parameter] public RenderFragment? Actions { get; set; }
+    private CancellationTokenSource? request;
     private DataMaterializationVersion? version;
-    private DataMaterializationReference? loaded;
+    private DataMaterializationReference? requested;
     private bool loading, failed;
     private string Href => ResourceOwnershipContext.Resource(Services, "/data-materializations", Reference.Address.Name,
         Reference.Address.Namespace, Reference.Address.ScopeRef);
+    private RenderFragment VersionActions => @<FormActions Class="materialization-actions">
+        <a class="text-button" href="@Href">@Reference.Address.Name · @Reference.Version</a>
+        @Actions
+    </FormActions>;
 
-    protected override void OnParametersSet()
-    {
-        if (loaded == Reference) return;
-        version = null;
-        failed = false;
-    }
+    protected override Task OnParametersSetAsync() => requested == Reference ? Task.CompletedTask : LoadAsync();
 
     private async Task LoadAsync()
     {
         var reference = Reference;
+        request?.Cancel();
+        using var pending = new CancellationTokenSource();
+        request = pending;
+        requested = reference;
+        version = null;
         loading = true;
         failed = false;
         try
         {
-            var snapshot = await Client.GetAsync(reference.Address, cancellation.Token);
-            if (reference != Reference) return;
-            loaded = reference;
+            var snapshot = await Client.GetAsync(reference.Address, pending.Token);
+            if (request != pending) return;
             version = snapshot.Value.Uid == reference.Uid ? snapshot.Value.Versions.SingleOrDefault(item =>
                 item.Version == reference.Version && item.Fingerprint == reference.Fingerprint) : null;
             failed = version is null;
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException) { failed = true; }
-        finally { loading = false; }
+        catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException)
+        {
+            if (request == pending) failed = true;
+        }
+        finally
+        {
+            if (request == pending)
+            {
+                request = null;
+                loading = false;
+            }
+        }
     }
 
-    public void Dispose() => cancellation.Cancel();
+    public void Dispose()
+    {
+        var pending = request;
+        request = null;
+        pending?.Cancel();
+    }
 }

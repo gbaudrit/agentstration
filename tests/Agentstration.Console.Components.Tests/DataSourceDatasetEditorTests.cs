@@ -387,6 +387,7 @@ public sealed partial class DataSourceDatasetEditorTests
         await page.Find("[data-testid=structured-destination-preview]").ClickAsync();
         Assert.IsFalse(ConfigurationComplete(page));
         await page.Find("[data-testid=structured-destination-apply]").ClickAsync();
+        page.WaitForAssertion(() => Assert.IsNotNull(page.Find("[data-testid=dataset-storage-section] [data-testid=materialization-mapping]")));
         Assert.IsTrue(ConfigurationComplete(page));
         Assert.IsEmpty(page.FindAll("[data-testid=dataset-document-collection], [data-testid=dataset-structured-mapping-required]"));
 

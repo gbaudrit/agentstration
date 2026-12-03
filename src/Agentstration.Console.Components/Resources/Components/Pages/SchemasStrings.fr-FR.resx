@@ -95,7 +95,10 @@
   <data name="Materialization.Excluded" xml:space="preserve"><value>Exclu</value></data>
   <data name="Materialization.GeneratedKey" xml:space="preserve"><value>Clé générée</value></data>
   <data name="Materialization.IncludeBranch" xml:space="preserve"><value>Inclure cette propriété et sa sélection</value></data>
-  <data name="Materialization.InspectMapping" xml:space="preserve"><value>Consulter le mapping</value></data>
+  <data name="Materialization.LoadingMapping" xml:space="preserve"><value>Chargement du mapping enregistré…</value></data>
+  <data name="Materialization.MappingLoadFailed" xml:space="preserve"><value>La version enregistrée du mapping n’a pas pu être chargée. Vérifiez la référence et les droits d’accès.</value></data>
+  <data name="Materialization.RetryMapping" xml:space="preserve"><value>Recharger le mapping</value></data>
+  <data name="Materialization.EditMapping" xml:space="preserve"><value>Modifier la matérialisation</value></data>
   <data name="Materialization.Key" xml:space="preserve"><value>Clé</value></data>
   <data name="Materialization.List" xml:space="preserve"><value>Matérialisations</value></data>
   <data name="Materialization.Mapping" xml:space="preserve"><value>Mapping de la source à la destination</value></data>

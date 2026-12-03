@@ -20,6 +20,42 @@ namespace Agentstration.Web.Tests;
 public sealed class DataSourceStructuredDestinationTests
 {
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void SavedMappingOpensDirectlyOnThePinnedVersion(bool readOnly)
+    {
+        using var locale = new TestCultureScope("en-US");
+        using var context = new BunitContext();
+        using var api = new DestinationApi();
+        using var http = new HttpClient(api, disposeHandler: false) { BaseAddress = new("http://localhost/") };
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(http));
+        context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
+        context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
+        context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(http));
+
+        var saved = api.SeedPinnedMapping();
+        var rendered = context.Render<DataSourceStructuredDestination>(parameters => parameters
+            .Add(component => component.OwnerScope, ResourceScopeRef.Instance)
+            .Add(component => component.Value, saved)
+            .Add(component => component.ReadOnly, readOnly));
+
+        rendered.WaitForAssertion(() =>
+        {
+            var mapping = rendered.Find("[data-testid='materialization-mapping']");
+            Assert.Contains("default/feed", mapping.TextContent);
+            Assert.Contains("records · 1.0.0", mapping.QuerySelector("a")!.TextContent);
+            Assert.Contains("title", mapping.QuerySelector("[data-testid='materialization-rules-panel']")!.TextContent);
+            Assert.Contains("SavedRecords", mapping.QuerySelector("[data-testid='materialization-target-panel']")!.TextContent);
+            Assert.DoesNotContain("LatestRecords", mapping.TextContent);
+            Assert.HasCount(readOnly ? 0 : 1, mapping.QuerySelectorAll("[data-testid='structured-destination-configure']"));
+            Assert.IsEmpty(rendered.FindAll("[data-testid='structured-destination-editor']"));
+            Assert.DoesNotContain("Inspect mapping", rendered.Markup);
+            Assert.IsEmpty(api.Writes);
+        });
+    }
+
+    [TestMethod]
     [DataRow("existing")]
     [DataRow("generate")]
     public async Task PreviewHasNoSideEffectsAndConfirmPinsTheAdoptedModel(string mode)
@@ -97,6 +133,7 @@ public sealed class DataSourceStructuredDestinationTests
             Definition = new() { DisplayName = "PostgreSQL", Type = null!, Configuration = Empty, Envelope = Empty }
         };
         public List<string> Writes { get; } = [];
+        private DataMaterializationResource? pinned;
         public DataMaterializationPreviewRequest? Design { get; private set; }
         public DataMaterializationPreview? PreviousPreview { get; private set; }
         public ConfirmDataMaterializationRequest? Confirmation { get; private set; }
@@ -111,6 +148,33 @@ public sealed class DataSourceStructuredDestinationTests
         };
         public DataSpaceModelRevision Revision { get; } = new(Guid.NewGuid(), "1.0.0",
             new("", SchemaFormatIds.CsdlJson, "4.01", Empty, "hash", Reference), [new(Guid.NewGuid(), "Records")], DateTimeOffset.UnixEpoch);
+
+        public StructuredIngestionDesign SeedPinnedMapping()
+        {
+            var content = JsonSerializer.SerializeToElement(new { type = "object", properties = new { title = new { type = "string" } } });
+            var selection = new StructuralSelection("", [new("title")]);
+            DataMaterializationVersion Version(string version, string entitySet)
+            {
+                var options = new ConversionOptions(JsonSchemaConverter.Draft202012, EntitySet: entitySet);
+                var converted = JsonSchemaConverter.Convert(content, selection, options);
+                return new(version, version,
+                    new("/source", SchemaFormatIds.JsonSchema, options.SourceDialect, content, "source"),
+                    new("/target", SchemaFormatIds.CsdlJson, "4.01", converted.Csdl!.Value, version),
+                    selection, converted.Mapping!, "1", "test", "test", options, [], DateTimeOffset.UnixEpoch, "digest");
+            }
+            pinned = new()
+            {
+                ApiVersion = ResourceApiVersions.CoreV1, Kind = DataMaterializationKinds.DataMaterialization,
+                Uid = Guid.NewGuid(), ScopeRef = ResourceScopeRef.Instance, Metadata = new() { Name = "records" },
+                DisplayName = "Records", Versions = [Version("2.0.0", "LatestRecords"), Version("1.0.0", "SavedRecords")]
+            };
+            return new(new(new(ResourceScopeRef.Instance, Space.Namespace, Space.Kind, Space.Name), Space.Uid, Revision.Uid),
+                Revision.EntitySets.Single().Uid)
+            {
+                Materialization = new(new(ResourceScopeRef.Instance, pinned.Namespace, pinned.Kind, pinned.Name), pinned.Uid, "1.0.0", "1.0.0")
+            };
+        }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
@@ -131,16 +195,28 @@ public sealed class DataSourceStructuredDestinationTests
             if (path == "/api/data-materializations/confirm")
             {
                 Confirmation = await request.Content!.ReadFromJsonAsync<ConfirmDataMaterializationRequest>(cancellationToken);
+                var publication = Confirmation!.Publication;
+                var preview = PreviousPreview!;
+                pinned = new()
+                {
+                    ApiVersion = ResourceApiVersions.CoreV1, Kind = DataMaterializationKinds.DataMaterialization,
+                    Uid = Guid.NewGuid(), ScopeRef = ResourceScopeRef.Instance,
+                    Metadata = new() { Name = publication.Name }, DisplayName = publication.DisplayName,
+                    Versions = [new(publication.Version, publication.ExpectedFingerprint, preview.Source, preview.Target!,
+                        preview.Selection!, preview.Mapping!, "1", "test", preview.ConverterVersion, preview.Options,
+                        preview.Diagnostics, DateTimeOffset.UnixEpoch, "digest")]
+                };
                 return Reply(new StructuredIngestionDesign(new(new(ResourceScopeRef.Instance, Space.Namespace, Space.Kind, Space.Name),
                     Space.Uid, Revision.Uid), Revision.EntitySets.Single().Uid)
                 {
-                    Materialization = new(new(ResourceScopeRef.Instance, ResourceNamespace.Default, DataMaterializationKinds.DataMaterialization,
-                        Confirmation!.Publication.Name), Guid.NewGuid(), Confirmation.Publication.Version, Confirmation.Publication.ExpectedFingerprint)
+                    Materialization = new(new(ResourceScopeRef.Instance, pinned.Namespace, pinned.Kind, pinned.Name),
+                        pinned.Uid, publication.Version, publication.ExpectedFingerprint)
                 });
             }
             return path switch
             {
                 "/api/schemas" => Reply(new { value = Array.Empty<SchemaResource>() }),
+                _ when request.Method == HttpMethod.Get && pinned is { } stored && path == $"/api/data-materializations/{stored.Name}" => Reply(stored),
                 "/api/data-materializations" => Reply(new { value = Array.Empty<DataMaterializationResource>() }),
                 "/api/data-spaces" when request.Method == HttpMethod.Get => Reply(new { value = new[] { Space with { ModelRevisions = [Revision] } } }),
                 "/api/data-spaces" or "/api/data-spaces/feed" => Reply(Space),
