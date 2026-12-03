@@ -1,0 +1,19 @@
+.structured-selection {
+    min-width: 0;
+    padding: .55rem .65rem;
+    border: 1px solid var(--border);
+    border-radius: .55rem;
+    background: var(--surface-2);
+}
+.structured-selection > summary { cursor: pointer; font-weight: 650; }
+.structured-selection > fieldset { margin: .35rem 0 0; padding: 0; border: 0; min-width: 0; }
+.structured-field-tree { margin: 0; padding: 0; list-style: none; }
+.structured-field-tree .structured-field-tree { margin-inline-start: .45rem; padding-inline-start: .5rem; border-inline-start: 1px solid var(--border); }
+.selection-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: center; gap: .35rem; padding: .35rem 0; border-bottom: 1px solid var(--border); }
+.selection-name, .selection-target { display: flex; align-items: center; gap: .3rem; min-width: 0; }
+.selection-name input { flex: none; margin: 0; }
+.selection-name span { min-width: 0; overflow-wrap: anywhere; }
+.selection-name small { display: block; }
+.selection-name small, .selection-excluded { font-size: .73rem; color: var(--muted); }
+.selection-target > span { flex: none; color: var(--primary); }
+.selection-target ::deep input { min-width: 0; width: 100%; padding-block: .3rem; font-size: .8rem; }

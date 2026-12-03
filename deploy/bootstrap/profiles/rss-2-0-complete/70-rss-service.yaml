@@ -1,0 +1,15 @@
+apiVersion: agentstration.io/v1
+kind: ConnectedService
+metadata:
+  name: rss-2-0-google-news
+definition:
+  displayName: RSS 2.0 - Google News
+  options: {}
+  type:
+    resourceRef:
+      name: http-endpoint
+      version: 1.0.0
+  bindings:
+    - inputId: baseUrl
+      kind: literal
+      literal: 'https://news.google.com/rss/search?q=Nantes&hl=fr&gl=FR&ceid=FR:fr'

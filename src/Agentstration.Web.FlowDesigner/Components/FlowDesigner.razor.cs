@@ -104,16 +104,18 @@ public partial class FlowDesigner
         _ => null
     };
     private InputFlowStepDefinition? ParentInputStep => Editor.State.Resource?.Definition.Steps.OfType<InputFlowStepDefinition>().SingleOrDefault();
-    private bool ParentInputHasExplicitContract => ParentInputStep is { Schema: not null } or { SchemaBinding: not null }
-        || Editor.State.Resource?.Definition is { InputSchema: not null } or { InputSchemaBinding: not null };
+    private bool ParentInputHasExplicitContract => FlowInputValues.IsString(EffectiveInputSchema) || ParentInputStep?.SchemaBinding is not null
+        || Editor.State.Resource?.Definition.InputSchemaBinding is not null
+        || ParentInputStep?.Schema is { } stepSchema && !FlowInputValues.IsTypeOnly(stepSchema)
+        || Editor.State.Resource?.Definition.InputSchema is { } rootSchema && !FlowInputValues.IsTypeOnly(rootSchema);
     private JsonElement? EffectiveInputSchema
     {
         get
         {
             if (Editor.State.Resource is not { } resource) return null;
             var input = resource.Definition.Steps.OfType<InputFlowStepDefinition>().FirstOrDefault();
-            return ResolveSchema(input?.SchemaBinding, input?.Schema)
-                ?? ResolveSchema(resource.Definition.InputSchemaBinding, resource.Definition.InputSchema);
+            return FlowInputValues.EffectiveSchema(ResolveSchema(input?.SchemaBinding, input?.Schema)
+                ?? ResolveSchema(resource.Definition.InputSchemaBinding, resource.Definition.InputSchema));
         }
     }
     private JsonElement? EffectiveIncomingSchema
@@ -142,6 +144,7 @@ public partial class FlowDesigner
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
     private string IssueMessage(FlowValidationIssue issue) => issue.Code == "expression_step_unavailable" ? T("OutputMappingReferenceUnavailable", issue.StepId ?? string.Empty) : issue.Message;
     [Parameter] public ResourceScopeRef? ScopeRef { get; set; }
+    [Parameter] public ResourceScopeRef? ConsumerScopeRef { get; set; }
     private FlowDesignerTarget Target => new(Namespace, ResourceId, ScopeRef, PublishedVersion);
     private ResourceScopeRef OwnerScope => Editor.State.Resource?.ScopeRef ?? ScopeRef
         ?? throw new InvalidOperationException("The Flow owner scope is unavailable.");
@@ -157,9 +160,10 @@ public partial class FlowDesigner
     protected override async Task OnParametersSetAsync()
     {
         var target = Target;
-        var targetKey = $"{target.ScopeRef?.Value}/{target.Namespace.Value}/{target.ResourceId}/{target.PublishedVersion}";
+        var targetKey = $"{target.ScopeRef?.Value}/{target.Namespace.Value}/{target.ResourceId}/{target.PublishedVersion}/{ConsumerScopeRef?.Value}";
         if (loadedResource == targetKey) return;
         loadedResource = targetKey;
+        contentAnalysis = null; contentAnalysisKey = null; contentContractsUpdating = false; contentAnalysisRevision++;
         resourceLoadRevision++;
         loadingResources = true;
         targetCancellation?.Cancel();
@@ -205,6 +209,7 @@ public partial class FlowDesigner
             flowVersions = [];
             loadingTarget = false;
             await RefreshFlowCallOutputsAsync(loaded.Resource.Definition);
+            await RefreshContentContractsAsync();
             token.ThrowIfCancellationRequested();
             if (!ReadOnly) publishVersion = SuggestedPublishVersion(versions);
             transitionFrom = loaded.Resource.Definition.EntryStep;
@@ -333,7 +338,12 @@ public partial class FlowDesigner
         return InvokeAsync(StateHasChanged);
     }
     private void ToggleValidation() => validationExpanded = !validationExpanded;
-    private void EditorChanged(object? sender, EventArgs args) => _ = InvokeAsync(StateHasChanged);
+    private void EditorChanged(object? sender, EventArgs args) => _ = InvokeAsync(async () =>
+    {
+        if (disposed) return;
+        StateHasChanged();
+        if (!loadingTarget) await RefreshContentContractsAsync();
+    });
     private void SourceChanged(string source) { if (ReadOnly) return; Editor.SetSource(source, null); }
 
     private Task SaveAsync() => WithSavedDraftAsync();
@@ -370,7 +380,15 @@ public partial class FlowDesigner
         }
         finally { if (!token.IsCancellationRequested) publishing = false; }
     }
-    private void OpenRun() { if (!CanRunDraft) return; showRun = true; error = null; runError = null; runInputValid = true; runInput = ParseInput("{}"); }
+    private void OpenRun() { if (!CanRunDraft) return; showRun = true; error = null; runError = null; runInputValid = true; runInput = FlowInputValues.IsString(EffectiveInputSchema) ? JsonSerializer.SerializeToElement(string.Empty) : JsonSerializer.SerializeToElement(new { }); }
+    private Task UpdateRunTextAsync(string? value)
+    {
+        runInput = JsonSerializer.SerializeToElement(value ?? string.Empty);
+        var validation = JsonSchemaInputSchema.ValidateValue(EffectiveInputSchema, runInput);
+        runInputValid = validation.IsValid;
+        runError = validation.IsValid ? null : T("InputTextInvalid");
+        return Task.CompletedTask;
+    }
     private Task UpdateRunInputValidation(JsonSchemaInputValidationState value) { runInputValid = value.IsValid; return Task.CompletedTask; }
     private async Task RunDraftAsync()
     {
@@ -405,7 +423,7 @@ public partial class FlowDesigner
         catch (Exception exception) when (exception is not OperationCanceledException)
         { if (!token.IsCancellationRequested) runError = exception.Message; }
     }
-    private static JsonElement ParseInput(string value) { try { using var document = JsonDocument.Parse(value); return document.RootElement.ValueKind == JsonValueKind.Object ? document.RootElement.Clone() : JsonSerializer.SerializeToElement(new { }); } catch (JsonException) { return JsonSerializer.SerializeToElement(new { }); } }
+
     private static bool TryParseJson(string value, out JsonElement parsed)
     {
         try { using var document = JsonDocument.Parse(value); parsed = document.RootElement.Clone(); return true; }
@@ -534,6 +552,7 @@ public partial class FlowDesigner
             ForeachArtifactsFlowStepDefinition => ArtifactTransformContracts.Manifest,
             AgentFlowStepDefinition agent => agent.Agent.OutputSchema ?? (ReadOnly ? null : ResolveAgent(agent.Agent)?.OutputSchema),
             FlowCompositionPointStepDefinition point => point.OutputSchema,
+            TransformFlowStepDefinition { Mode: "Content" } transform => ContentContractFor(transform.Name)?.Output?.Content,
             TransformFlowStepDefinition transform => ResolveSchema(transform.SchemaBinding, transform.Schema),
             ToolFlowStepDefinition tool => tool.Tool.OutputSchema ?? (ReadOnly ? null : tools.FirstOrDefault(candidate => ToolKey(candidate) == ToolKey(tool.Tool))?.OutputSchema),
             FlowCallStepDefinition call => call.Flow.OutputSchema ?? FlowVersion(call)?.OutputSchema,

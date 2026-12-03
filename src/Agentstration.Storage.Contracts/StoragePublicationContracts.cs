@@ -1,4 +1,5 @@
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.Resources;
 
 namespace Agentstration.Storage.Contracts;
 
@@ -15,11 +16,26 @@ public sealed record StoragePublicationReference(StorageContentRequest Target, s
     public StorageDocumentArtifactReference? Document { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StorageRecordSet? Records { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DataSpaceMaterializationReference? DataSpace { get; init; }
 }
 public sealed record StorageRecordMember(string Id, long Length, string Sha256);
 public sealed record StorageRecordSet(IReadOnlyList<StorageRecordMember> Members,
     StorageDocumentPublicationReference? DocumentPublication = null);
 public sealed record StorageDocumentArtifactReference(StorageDocumentPublicationReference Publication, string DocumentId, string Revision);
+
+public sealed record DataSpaceMaterializationReference(
+    ScopedResourceAddress Address, Guid DataSpaceUid, Guid ModelRevisionUid, Guid EntitySetUid,
+    string PublicationId, string PublicationDigest, string ModelDigest, string MappingDigest, string? AdaptationDigest,
+    IReadOnlyList<DataSpaceMaterializedRecord> Members);
+
+public sealed record DataSpaceMaterializedRecord(string Id, string Digest);
+
+public interface IStorageStructuredMaterialization
+{
+    Task<ReadOnlyMemory<byte>> ReadAsync(StoragePublicationReference reference, long offset, int length, CancellationToken ct);
+    Task<bool> RetireAsync(StoragePublicationReference reference, CancellationToken ct);
+}
 
 /// <summary>Provider-owned publication semantics. Generic read/write capability does not imply support.</summary>
 public interface IStoragePublicationGateway

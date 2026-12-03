@@ -53,7 +53,7 @@ public sealed class ImplicitProcessExecutionTests
             await PublishAsync("named-leaf", leaf);
             var graph = new FlowGraphDefinition
             {
-                EntryStep = "input",
+                EntryStep = "input", InputSchema = FlowInputValues.StringSchema,
                 Steps = [new InputFlowStepDefinition { Name = "input" },
                     new ForeachFlowStepDefinition { Name = "partition", DisplayName = "Process fragments", Partition = new()
                         { Partition = FlowProcessPartition.TextChunks, UnitSize = 2, MaximumConcurrency = 2, MaximumUnits = 3 } },

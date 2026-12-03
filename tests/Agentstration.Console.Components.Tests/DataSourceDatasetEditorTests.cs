@@ -5,12 +5,15 @@ using Agentstration.ConnectedServices.Contracts;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
+using Agentstration.Schemas;
+using Agentstration.Schemas.Contracts;
 using Agentstration.Storage.Contracts;
 using Agentstration.Web.Components;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
 using Bunit;
+using Bunit.TestDoubles;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -19,6 +22,22 @@ namespace Agentstration.Web.Tests;
 [TestClass]
 public sealed partial class DataSourceDatasetEditorTests
 {
+    [TestMethod]
+    public async Task AuthorizedOperationContractCanBeSavedWithoutTypeCatalogueAccess()
+    {
+        using var handler = new DatasetHandler { HideTypeCatalogue = true };
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = await SetupAsync(http);
+        DataSourceScreenTestSupport.Configure(context);
+        var rendered = context.Render<DataSourceDatasetEditor>(p => p.Add(c => c.ScopeRef, "/instance"));
+        await SelectAsync(rendered, handler);
+        Assert.IsEmpty(rendered.FindAll("[data-testid='dataset-operation-ineligible']"));
+        Assert.IsTrue(ConfigurationComplete(rendered));
+        await CompleteCreationAsync(rendered);
+        rendered.WaitForAssertion(() => Assert.IsNotNull(handler.Created));
+        Assert.AreEqual(handler.Operation.Uid, handler.Created!.Properties.Dataset!.Acquisition.Operation.OperationUid);
+    }
+
     [TestMethod]
     [DataRow("en-US", "Freshness duration (hh:mm:ss)")]
     [DataRow("fr-FR", "Durée de fraîcheur (hh:mm:ss)")]
@@ -67,6 +86,9 @@ public sealed partial class DataSourceDatasetEditorTests
         await state.EnsureLoadedAsync(default);
         context.Services.AddSingleton(state);
         context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
+        context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(http));
+        context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
+        context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(http));
         context.Services.AddSingleton<IDataSourcesClient>(new DataSourcesApiClient(http));
         context.Services.AddSingleton<IStoragesClient>(new StoragesApiClient(http));
         context.Services.AddSingleton<IConnectedServicesClient>(new ConnectedServicesApiClient(http));
@@ -187,8 +209,8 @@ public sealed partial class DataSourceDatasetEditorTests
     [TestMethod]
     [DataRow("en-US", "data_source_rule_invalid", "relative directory prefix")]
     [DataRow("fr-FR", "data_source_rule_invalid", "préfixe de répertoire relatif")]
-    [DataRow("en-US", "data_source_composition_invalid", "input, parameter and output contracts are compatible")]
-    [DataRow("fr-FR", "data_source_composition_invalid", "contrats d’entrée, de paramètres et de sortie sont compatibles")]
+    [DataRow("en-US", "data_source_composition_invalid", "JSON selection or projection")]
+    [DataRow("fr-FR", "data_source_composition_invalid", "sélection ou une projection JSON")]
     public async Task SaveFailureShowsLocalizedReasonAndCorrelationWithoutRawValues(string cultureName, string code, string expected)
     {
         using var culture = new TestCultureScope(cultureName);
@@ -218,7 +240,7 @@ public sealed partial class DataSourceDatasetEditorTests
         DataSourceScreenTestSupport.Configure(context);
         var rendered = context.Render<DataSourceDatasetEditor>(p => p.Add(c => c.Name, "inventory").Add(c => c.ScopeRef, "/instance"));
         rendered.WaitForElement("[data-resource-section=overview]");
-        Assert.HasCount(9, rendered.FindAll("[data-resource-section]"));
+        Assert.HasCount(10, rendered.FindAll("[data-resource-section]"));
         Assert.AreEqual(overview, rendered.Find("[data-resource-section='overview']").TextContent);
         Assert.AreEqual(definition, rendered.Find(".resource-navigation-entry[aria-expanded]").TextContent.Trim());
         Assert.AreEqual(content, rendered.Find("[data-resource-section='content']").TextContent);
@@ -226,8 +248,9 @@ public sealed partial class DataSourceDatasetEditorTests
         DataSourceScreenTestSupport.Select(rendered, "definition/identity");
         Assert.IsNotNull(rendered.Find("#data-source-dataset-definition"));
         await rendered.Find("[data-testid=data-source-display-name]").ChangeAsync("Unsaved draft");
-        DataSourceScreenTestSupport.Select(rendered, "definition/configuration");
+        DataSourceScreenTestSupport.Select(rendered, "definition/storage");
         await rendered.Find("[data-testid=dataset-prefix]").ChangeAsync("draft/");
+        DataSourceScreenTestSupport.Select(rendered, "definition/configuration");
         await rendered.Find("[data-testid=dataset-parameters] [data-schema-path='$.query'] input").InputAsync("saved-call-draft");
         DataSourceScreenTestSupport.Select(rendered, "overview");
         Assert.DoesNotContain("Unsaved draft", rendered.Find("[data-testid=dataset-overview]").TextContent);
@@ -243,9 +266,50 @@ public sealed partial class DataSourceDatasetEditorTests
         rendered.WaitForAssertion(() => Assert.AreEqual("page", rendered.Find("[data-resource-section='definition/identity']").GetAttribute("aria-current")));
         DataSourceScreenTestSupport.Select(rendered, "definition/identity");
         Assert.AreEqual("Inventory", rendered.Find("[data-testid=data-source-display-name]").GetAttribute("value"));
+        DataSourceScreenTestSupport.Select(rendered, "definition/storage");
         Assert.AreEqual("", rendered.Find("[data-testid=dataset-prefix]").GetAttribute("value"));
         Assert.IsNull(handler.Created);
         Assert.AreEqual(0, handler.Discoveries);
+    }
+
+    [TestMethod]
+    public async Task ExpandedAcquisitionShowsABoundedArtifactCountAndOpensDetailsOnDemand()
+    {
+        using var handler = new DatasetHandler { Existing = true, WithHistory = true, ArtifactCount = 100 };
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = await SetupAsync(http);
+        context.Services.AddSingleton<IConsoleNavigationContext>(new ArtifactNavigationContext());
+        DataSourceScreenTestSupport.Configure(context);
+        context.ComponentFactories.AddStub<DataSourceAcquisitionArtifacts>("<div data-testid='artifact-inspection'></div>");
+        var rendered = context.Render<DataSourceDatasetEditor>(parameters => parameters.Add(value => value.Name, "inventory").Add(value => value.ScopeRef, "/instance"));
+        rendered.WaitForAssertion(() => Assert.HasCount(3, rendered.FindAll(".resource-overview [data-testid=dataset-artifact-count]")));
+        DataSourceScreenTestSupport.Select(rendered, "acquisitions");
+        var pane = rendered.Find(".resource-details-section:not([hidden])");
+        Assert.HasCount(4, pane.QuerySelectorAll("[data-testid=dataset-artifact-count]"));
+        Assert.IsEmpty(pane.QuerySelectorAll("[data-testid=dataset-artifact-link]"));
+        Assert.DoesNotContain(handler.Acquisitions[0].Manifest!.Artifacts[0].ArtifactId, pane.TextContent);
+        Assert.IsEmpty(rendered.FindAll("[data-testid=artifact-inspection]"));
+        rendered.Find(".resource-details-section:not([hidden]) [data-testid=dataset-view-artifacts]").Click();
+        Assert.HasCount(1, rendered.FindAll(".resource-details-section:not([hidden]) [data-testid=artifact-inspection]"));
+        Assert.AreEqual("true", rendered.Find(".resource-details-section:not([hidden]) [data-testid=dataset-view-artifacts]").GetAttribute("aria-expanded"));
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "structured_ingestion_input_limit", "The acquired content exceeds the structured ingestion size limit.")]
+    [DataRow("fr-FR", "structured_ingestion_logical_limit", "Le contenu acquis dépasse la taille maximale autorisée pour l’ingestion structurée.")]
+    [DataRow("fr-FR", "structured_ingestion_records_limit", "Le nombre d’enregistrements dépasse la limite configurée par publication.")]
+    public async Task AcquisitionHistoryReportsConfiguredIngestionLimits(string cultureName, string errorCode, string expected)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        using var handler = new DatasetHandler { Existing = true, WithHistory = true, HistoryErrorCode = errorCode };
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = await SetupAsync(http);
+        DataSourceScreenTestSupport.Configure(context);
+        var rendered = context.Render<DataSourceDatasetEditor>(p => p.Add(c => c.Name, "inventory").Add(c => c.ScopeRef, "/instance"));
+        rendered.WaitForElement("[data-testid=dataset-latest-acquisition]");
+        DataSourceScreenTestSupport.Select(rendered, "acquisitions");
+        rendered.WaitForAssertion(() =>
+            Assert.Contains(expected, rendered.Find(".resource-details-section:not([hidden]) [data-state=Failed]").TextContent));
     }
 
     [TestMethod]
@@ -280,34 +344,63 @@ public sealed partial class DataSourceDatasetEditorTests
     }
 
     [TestMethod]
-    [DataRow("en-US", false)]
-    [DataRow("fr-FR", false)]
-    [DataRow("en-US", true)]
-    [DataRow("fr-FR", true)]
-    public async Task DocumentAcquisitionRequiresAnExplicitCollectionAndPinsItsIdentity(string cultureName, bool hasCollection)
+    [DataRow("en-US")]
+    [DataRow("fr-FR")]
+    public async Task DataSpaceMappingIsTheOnlyStructuredDestination(string cultureName)
     {
         using var culture = new TestCultureScope(cultureName);
-        using var documents = new StructuredStorageUiFixture(hasCollection);
+        using var documents = new StructuredStorageUiFixture(collection: true);
         using var handler = new DatasetHandler { Storage = documents.Storage, StorageTypes = [documents.Type] };
         using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var destination = new DataSourceStructuredDestinationTests.DestinationApi();
+        using var destinationHttp = new HttpClient(destination, disposeHandler: false) { BaseAddress = new("https://agentstration.test/") };
         using var context = await SetupAsync(http);
+        context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(destinationHttp));
+        context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(destinationHttp));
+        context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(destinationHttp));
+        context.ComponentFactories.AddStub<ReusableSchemaBindingEditor>();
         DataSourceScreenTestSupport.Configure(context);
         var page = context.Render<DataSourceDatasetEditor>(p => p.Add(c => c.ScopeRef, "/instance"));
-        await SelectAsync(page, handler);
-        await page.Find("[data-testid=data-source-display-name]").ChangeAsync("Acquired alerts");
-        await page.Find("[data-testid=data-source-name]").ChangeAsync("acquired-alerts");
+        await SelectAsync(page, handler, selectContentStorage: false);
+        Assert.IsEmpty(page.FindAll($"[data-testid=dataset-storage] option[value^='{handler.Storage.Uid}']"));
+        Assert.IsEmpty(page.FindAll("[data-testid=dataset-document-collection]"));
         Assert.IsFalse(ConfigurationComplete(page));
-        Assert.IsNotNull(page.Find("[data-testid=dataset-document-collection-required] a[href$='#definition/configuration']"));
+
+        await page.Find("[data-testid=structured-destination-configure]").ClickAsync();
+        Assert.IsEmpty(page.FindAll("[data-testid=dataset-storage], [data-testid=dataset-document-collection-required], [data-testid=dataset-allow-direct]"));
+        Assert.IsNotNull(page.Find("[data-testid=dataset-structured-mapping-required]"));
+        Assert.IsFalse(ConfigurationComplete(page));
         Assert.IsNull(handler.Created);
-        if (!hasCollection) return;
-        await page.Find("[data-testid=dataset-document-collection]").ChangeAsync(documents.Collection.ToString());
+
+        await page.Find("[data-testid=structured-destination-cancel]").ClickAsync();
+        Assert.IsNotNull(page.Find("[data-testid=dataset-storage]"));
+        Assert.IsEmpty(page.FindAll("[data-testid=dataset-document-collection]"));
+        Assert.IsFalse(ConfigurationComplete(page));
+
+        await page.Find("[data-testid=structured-destination-configure]").ClickAsync();
+        using var schema = JsonDocument.Parse("""
+            {"type":"object","properties":{"title":{"type":"string"}}}
+            """);
+        var logicalSource = new SchemaBinding { Inline = new() { Format = SchemaFormatIds.JsonSchema, Content = schema.RootElement } };
+        var sourceEditor = page.FindComponent<DataSourceStructuredDestination>().FindComponent<Stub<ReusableSchemaBindingEditor>>().Instance;
+        await page.InvokeAsync(() => sourceEditor.Parameters.Get(editor => editor.ValueChanged).InvokeAsync(new(logicalSource, schema.RootElement)));
+        await page.Find("[data-testid=structured-destination-preview]").ClickAsync();
+        Assert.IsFalse(ConfigurationComplete(page));
+        await page.Find("[data-testid=structured-destination-apply]").ClickAsync();
+        page.WaitForAssertion(() => Assert.IsNotNull(page.Find("[data-testid=dataset-storage-section] [data-testid=materialization-mapping]")));
         Assert.IsTrue(ConfigurationComplete(page));
+        Assert.IsEmpty(page.FindAll("[data-testid=dataset-document-collection], [data-testid=dataset-structured-mapping-required]"));
+
         await CompleteCreationAsync(page);
-        page.WaitForAssertion(() => Assert.AreEqual(documents.Collection, handler.Created?.Properties.Dataset?.DocumentCollectionUid));
+        var saved = handler.Created?.Properties.Dataset;
+        Assert.IsNotNull(saved);
+        Assert.IsNull(saved.Storage);
+        Assert.AreEqual(destination.Space.Uid, saved.Structured?.Destination.Uid);
+        Assert.AreEqual(destination.Revision.EntitySets.Single().Uid, saved.Structured?.EntitySetUid);
+
         handler.Existing = true;
         page.Render(p => p.Add(c => c.Name, "inventory"));
-        page.WaitForAssertion(() => Assert.HasCount(11, page.FindAll("[data-resource-section]")));
-        Assert.IsNotNull(page.Find("[data-resource-section='queries']"));
+        page.WaitForElement("[data-resource-section='queries']");
         Assert.IsNotNull(page.Find("[data-resource-section='tools']"));
     }
 
@@ -426,13 +519,16 @@ public sealed partial class DataSourceDatasetEditorTests
         await page.Find("form").SubmitAsync();
     }
 
-    private static async Task SelectAsync(IRenderedComponent<DataSourceDatasetEditor> rendered, DatasetHandler handler)
+    private static async Task SelectAsync(IRenderedComponent<DataSourceDatasetEditor> rendered, DatasetHandler handler, bool selectContentStorage = true)
     {
         rendered.WaitForElement("[data-testid='dataset-storage']");
         await rendered.Find("[data-testid=data-source-display-name]").ChangeAsync("Inventory");
         await rendered.Find("[data-testid=data-source-name]").ChangeAsync("inventory");
-        var storage = handler.Storage;
-        await rendered.Find("[data-testid='dataset-storage']").ChangeAsync($"{storage.Uid}:{storage.Generation}:{storage.ObservedState!.BindingDigest}");
+        if (selectContentStorage)
+        {
+            var storage = handler.Storage;
+            await rendered.Find("[data-testid='dataset-storage']").ChangeAsync($"{storage.Uid}:{storage.Generation}:{storage.ObservedState!.BindingDigest}");
+        }
         await rendered.Find("[data-testid='dataset-service']").ChangeAsync(handler.Service.Uid.ToString());
         var operation = handler.Operation;
         await rendered.Find("[data-testid='dataset-operation']").ChangeAsync($"{operation.Uid}:{operation.Generation}:{operation.Definition.DefinitionDigest}");
@@ -451,6 +547,9 @@ public sealed partial class DataSourceDatasetEditorTests
         await state.EnsureLoadedAsync(default);
         context.Services.AddSingleton(state);
         context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
+        context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(http));
+        context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
+        context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(http));
         context.Services.AddSingleton<IDataSourcesClient>(new DataSourcesApiClient(http));
         context.Services.AddSingleton<IStoragesClient>(new StoragesApiClient(http));
         context.Services.AddSingleton<IConnectedServicesClient>(new ConnectedServicesApiClient(http));
@@ -458,6 +557,12 @@ public sealed partial class DataSourceDatasetEditorTests
         context.Services.AddSingleton<IResourceAccessPolicyClient>(new ResourceAccessPolicyApiClient(http));
         context.Services.AddSingleton<IResourceScopeInventoryClient>(new ResourceScopeInventoryApiClient(http));
         return context;
+    }
+
+    private sealed class ArtifactNavigationContext : IConsoleNavigationContext
+    {
+        public string? ScopeRef => "/instance";
+        public string AddToUri(string uri) => Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(uri, "context", "/instance");
     }
 
     private sealed class DatasetHandler : HttpMessageHandler
@@ -479,6 +584,7 @@ public sealed partial class DataSourceDatasetEditorTests
             };
         }
         public IReadOnlyList<StorageTypeResource> StorageTypes { get; set; } = [];
+        public bool HideTypeCatalogue { get; set; }
         public bool MissingAdapter { get; set; }
         public bool FailSave { get; set; }
         public string SaveFailureCode { get; set; } = "data_source_rule_invalid";
@@ -511,6 +617,8 @@ public sealed partial class DataSourceDatasetEditorTests
         public string ReadEtag { get; set; } = "\"fixture\"";
         public HttpStatusCode? ReadFailure { get; set; }
         public bool WithHistory { get; set; }
+        public string? HistoryErrorCode { get; set; }
+        public int ArtifactCount { get; set; }
         public int ContentReads { get; private set; }
         public IReadOnlyList<DataSourceAcquisitionResource> Acquisitions => Enumerable.Range(0, 4).Select(index => new DataSourceAcquisitionResource
         {
@@ -525,14 +633,25 @@ public sealed partial class DataSourceDatasetEditorTests
             DataSourceNamespace = Source.Namespace,
             DataSourceGeneration = 1,
             FlowRunId = $"flow-{index}",
-            State = DataSourceAcquisitionState.Succeeded,
+            State = index == 3 && HistoryErrorCode is not null ? DataSourceAcquisitionState.Failed : DataSourceAcquisitionState.Succeeded,
+            ErrorCode = index == 3 ? HistoryErrorCode : null,
             CorrelationId = "fixture",
             RequestHash = "fixture",
             CreatedBy = Guid.Empty,
             TenantId = Guid.Empty,
             WorkspaceId = Guid.Empty,
             CreatedAt = DateTimeOffset.Parse("2026-11-09T10:00:00Z", System.Globalization.CultureInfo.InvariantCulture).AddHours(index),
-            Content = new($"acq-{index}", "v1", 20, "digest", "reference")
+            Content = index == 3 && HistoryErrorCode is not null ? null : new($"acq-{index}", "v1", 20, "digest", "reference"),
+            Manifest = ArtifactCount == 0 ? null : new()
+            {
+                Artifacts = Enumerable.Range(0, ArtifactCount).Select(value => new DataSourceAcquisitionArtifact
+                {
+                    ArtifactId = (value + 1).ToString("D32", System.Globalization.CultureInfo.InvariantCulture),
+                    Kind = DataSourceArtifactKind.Durable,
+                    Disposition = DataSourceArtifactDisposition.Publishable,
+                    Name = "Item " + value
+                }).ToArray()
+            }
         }).ToArray();
         public ConnectedServiceResource Service => new()
         {
@@ -653,7 +772,12 @@ public sealed partial class DataSourceDatasetEditorTests
                     Definition = Created.Properties
                 };
             }
-            else if (path == "/api/connected-service-operation-types") body = new[] { OperationType };
+            else if (path == "/api/connected-service-operation-types") body = HideTypeCatalogue ? Array.Empty<ConnectedServiceOperationTypeResource>() : new[] { OperationType };
+            else if (path == "/api/connected-service-operations/contract")
+            {
+                var reference = await request.Content!.ReadFromJsonAsync<ConnectedServiceOperationRevisionReference>(cancellationToken);
+                body = new ConnectedServiceOperationContract(reference!, OperationType.Definition.Versions.Single());
+            }
             else if (path == "/api/connected-service-operations") body = new[] { NewerOperation ? Operation with { Generation = Operation.Generation + 1 } : Operation, OtherOperation };
             else if (path == "/api/connected-services/fixture/operations") body = new[] { NewerOperation ? Operation with { Generation = Operation.Generation + 1 } : Operation, OtherOperation };
             else if (path == "/api/connected-services/other/operations") body = new[] { OtherOperation, Operation };

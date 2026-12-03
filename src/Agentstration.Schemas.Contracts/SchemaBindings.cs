@@ -51,6 +51,10 @@ public sealed record SchemaBindingSnapshot(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ParentDefinitionHash { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Agentstration.Schemas.SchemaDerivationEvidence? Derivation { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SchemaBindingSnapshot? ArtifactContent { get; init; }
 }
 
 public interface ISchemaBindingResolver

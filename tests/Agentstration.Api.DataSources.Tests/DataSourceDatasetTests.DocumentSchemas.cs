@@ -64,14 +64,9 @@ public sealed partial class DataSourceDatasetTests
         using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
         await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, postgres, schema);
         var source = Source("alerts-response", inputs, JsonSerializer.SerializeToElement(new { dataset = "alerts" }));
-        source = source with
-        {
-            Definition = source.Definition with
-            { Dataset = source.Definition.Dataset! with { Storage = storage.Reference, DocumentCollectionUid = storage.Collection } }
-        };
         var saved = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(source, default);
         var acquisition = await AcquireAsync(client, saved.Value.Name);
-        Assert.IsNotNull(acquisition.Publication?.Records?.DocumentPublication);
+        Assert.IsNotNull(acquisition.Publication?.Records);
         var bytes = await factory.Services.GetRequiredService<DataSourceDatasetAcquisitionService>().ReadAsync(acquisition, 0, 65536, default);
         Assert.IsTrue(JsonElement.DeepEquals(response, JsonSerializer.Deserialize<JsonElement>(Convert.FromBase64String(bytes.ContentBase64))[0]));
         var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()

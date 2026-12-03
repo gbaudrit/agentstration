@@ -15,8 +15,8 @@ public sealed record JsonRecordProjection
 
     [JsonIgnore] public ResolvedDataContract CollectionContract => Collection(RecordContract);
 
-    public static ResolvedDataContract Collection(ResolvedDataContract record) => DataContracts.Declared(
-        JsonSerializer.SerializeToElement(new { type = "array", minItems = 1, maxItems = MaximumRecords, items = record.Schema }),
+    public static ResolvedDataContract Collection(ResolvedDataContract record, bool allowEmpty = false) => DataContracts.Declared(
+        JsonSerializer.SerializeToElement(new { type = "array", minItems = allowEmpty ? 0 : 1, maxItems = MaximumRecords, items = record.Schema }),
         "json.explode/collection", "application/json")! with
     { Validated = true };
 

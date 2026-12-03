@@ -24,7 +24,7 @@ public sealed class ModelProviderCollectionTests
         using var context = Context(handler);
         var cut = context.Render<ModelProviders>();
         cut.WaitForAssertion(() => Assert.HasCount(20, cut.FindAll("tbody tr")));
-        Assert.IsEmpty(cut.FindAll(".collection-actions"));
+        Assert.HasCount(20, cut.FindAll(".collection-actions"));
         var originalUrl = cut.Find(".resource-name-link").GetAttribute("href");
         StringAssert.Contains(originalUrl!, "/modelproviders/provider-0?namespace=team");
         await cut.FindAll(".collection-page-number")[2].ClickAsync(new());
@@ -41,6 +41,31 @@ public sealed class ModelProviderCollectionTests
         await cut.Find(".empty-state button").ClickAsync(new());
         Assert.HasCount(20, cut.FindAll(".collection-card"));
         Assert.AreEqual(1, handler.Requests);
+    }
+
+    [TestMethod]
+    public async Task UndiscoveredModelCountsAreNotFilteredAsKnownZero()
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var handler = new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new
+            {
+                Value = new[]
+            {
+                new ModelProviderResponse("pending", "pending", new("Pending", "aep", "chat", "extension", "default", "manual", "unknown", null, 0, Discovery: new() { State = "never" }), ScopeRef: ResourceScopeRef.Instance),
+                new ModelProviderResponse("known-empty", "known-empty", new("Known empty", "aep", "chat", "extension", "default", "manual", "available", null, 0, Discovery: new() { State = "succeeded", LastSuccessAt = DateTimeOffset.UnixEpoch }), ScopeRef: ResourceScopeRef.Instance)
+            }
+            })
+        }));
+        using var context = Context(handler);
+        var cut = context.Render<ModelProviders>();
+        cut.WaitForAssertion(() => Assert.HasCount(2, cut.FindAll("tbody tr")));
+        StringAssert.Contains(cut.Find("tbody").TextContent, "Not yet discovered");
+        await cut.Find(".resource-toolbar button[aria-controls]").ClickAsync(new());
+        await cut.Find("[data-filter-key=models] input").ChangeAsync(new() { Value = "0" });
+        Assert.HasCount(1, cut.FindAll("tbody tr"));
+        StringAssert.Contains(cut.Find("tbody .resource-name-link").GetAttribute("href"), "/modelproviders/known-empty");
     }
 
     [TestMethod]

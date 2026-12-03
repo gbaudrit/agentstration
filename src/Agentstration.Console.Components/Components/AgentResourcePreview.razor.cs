@@ -22,7 +22,7 @@ public partial class AgentResourcePreview
     private long revision;
     private bool disposed;
     private string SelectionKey => $"{Context.Current?.UserId:D}|{Context.Current?.SelectedScopeRef}|{(Address.ScopeRef == default ? string.Empty : Address.ScopeRef.Value)}|{Address.Namespace}|{Address.Kind}|{Address.Name}|{Expectation}";
-    private bool CanEdit => resource is not null && resource.Namespace.IsDefault && !resource.Governance.IsManaged
+    private bool CanEdit => resource is not null && !resource.Governance.IsManaged
         && resource.ScopeRef?.Value == Context.Current?.SelectedScopeRef && Context.HasPermission(AuthorizationPermissions.ResourcesWrite);
 
     protected override void OnInitialized() => Context.Changed += ContextChanged;
@@ -52,7 +52,7 @@ public partial class AgentResourcePreview
         {
             var snapshot = await Client.GetAgentAsync(target.Namespace, target.Name, target.ScopeRef, token);
             if (!IsCurrent(requestRevision, key)) return;
-            if (snapshot.Value.ScopeRef != target.ScopeRef || snapshot.Value.Namespace != target.Namespace || snapshot.Value.Name != target.Name)
+            if (snapshot.Value.Kind != target.Kind || snapshot.Value.ScopeRef != target.ScopeRef || snapshot.Value.Namespace != target.Namespace || snapshot.Value.Name != target.Name)
             {
                 loadState = new(ResourceLoadStatus.Forbidden);
                 return;
@@ -84,10 +84,10 @@ public partial class AgentResourcePreview
     {
         if (disposed) return;
         disposed = true;
+        Context.Changed -= ContextChanged;
         revision++;
         pending?.Cancel();
         pending?.Dispose();
-        Context.Changed -= ContextChanged;
         GC.SuppressFinalize(this);
     }
 }

@@ -53,6 +53,15 @@ Every successful projection creates and activates a distinct immutable Snapshot.
 
 ## Native datasets and independent Snapshot output
 
+Native acquisition history lists read the authorized persisted acquisition state.
+Listing a source's acquisitions, or the Workspace acquisition collection, does
+not synchronize its Flow, publish records, seal Storage content or repair missing
+Artifact catalog metadata. Publication continues through the existing durable
+recovery worker, independently of a Console refresh or its cancellation. The
+displayed state changes after that work is persisted; the recovery scan currently
+runs every 30 seconds. Exact acquisition detail and explicit content/execution
+operations retain their existing synchronization and authorization behavior.
+
 JSON storage accepts a collection of object records under one logical Artifact.
 By default the acquired root object is one record, with its root contract. Use
 `json.explode` and an exact item Schema to select `/results` into multiple records
@@ -71,7 +80,7 @@ manual export mapping. A disabled native preparation can still be saved before
 an output Storage is selected.
 
 The initial retained-publication implementation supports builtin local Storages.
-It stores sealed content separately from mutable ASP objects and never overwrites
+It stores sealed content separately from mutable ASC objects and never overwrites
 a sealed publication. A provider supporting ordinary object reads and writes is
 not automatically compatible. The bounded initial inline Flow profile supports
 64 KiB per content object, subject to lower Storage limits.
@@ -357,3 +366,97 @@ and explicitly adopt a new exposure to use contribution-specific access. Older
 native relay contracts which no longer match their platform source fail
 explicitly and require republication; historical Snapshot content remains intact.
 See [ADR-0237](../decisions/0237-knowledge-toolsets-describe-and-restrict-contributions.md).
+
+## Guided contracts and authoring samples
+
+Source sequence cards expose effective input/output contracts and exact origin.
+Expand a summary on the left to inspect its Schema; select a card to inspect its
+value on the right. Compact disclosures keep full contract names readable across
+multiple lines, with a separate version badge and exact references inside the
+detail. Native content and its JSON transport envelope remain distinct. The right
+panel has no independent step navigation.
+Compatibility is verified, incompatible or undetermined. Matching media types do
+not prove structural compatibility.
+
+`json.explode` offers object-collection paths from the preceding declared JSON
+Schema and derives the exact item binding, parent/version/hash and Schema path.
+Manual configuration remains available for ambiguous or unsupported selections.
+Samples never define authoritative contracts. Correct a stale derived choice
+explicitly after an upstream contract change.
+
+Operation discovery exposes separate transport and adopted content contracts.
+Adopt an exact published Schema version explicitly. XSD validates the matching
+`mediaType` envelope's `content` string; the JSON transport contract remains enforced.
+New Schema publications do not change adoption or accepted consumer pins.
+
+**Acquire a sample** calls only the configured read-only operation and captures
+its response before Data Source transformations. **Recalculate preview** replays
+the supported draft sequence against that same sample without another operation
+call. Neither publishes a production result, changes last success/freshness nor
+activates a Knowledge Snapshot. Unsupported steps stop preview explicitly. Draft
+changes mark results stale; changed operation parameters require explicit sampling.
+
+Samples are principal/context-bound ephemeral evidence, limited to 1 MiB and
+15 minutes within the existing bounded execution payload budgets. They support
+explicit deletion and disappear on restart. Invalid responses remain inspectable
+with failed validation but cannot be replayed as valid input. Display excerpts do
+not truncate engine execution.
+
+Knowledge bindings explicitly select compatible completed retained acquisitions.
+These are already transformed Data Source results, represented by the same Artifact
+manifest consumed in production. They are not raw operation samples. Prepare named
+bindings before the aggregate input. Missing required inputs block preparation;
+optional failures stay explicit. Global transformations run once on the builtin
+projection result. Custom points are compatible only when their input directly maps
+to a supported governed boundary. When no retained result exists, acquire a raw sample explicitly on the Data Source and
+prepare its saved sequence result once by sample ID. This supports direct inputs without
+publishing production content. Historical Profile inputs without an exact native
+consumption boundary remain unavailable; rendering never starts production acquisition.
+
+See [ADR-0280](../decisions/0280-source-authoring-keeps-contracts-and-raw-samples-separate.md)
+for lifecycle, compatibility and integration boundaries.
+
+### Property projection and inactive draft steps
+
+`json.select` extracts one JSON Pointer value. Use `json.project` with `paths` to keep
+selected properties on an object or on every object in a collection. Selection is
+based on the input contract; nested objects retain their structure, optional absent
+properties stay absent, and collection order and record granularity are preserved.
+The derived output keeps exact input/configuration evidence instead of claiming an
+unchanged published Schema. Explicit `properties` name/path mappings remain available
+in advanced configuration. The two modes cannot be combined.
+
+Cards retain their controls and drafts when collapsed. Collapse does not select the
+preview or change the definition. A disabled call keeps its parameters but produces
+no executable node; the following step receives its unchanged input and contract.
+Required source boundaries cannot be disabled. Changes mark the preview stale;
+replay still uses the same sample, with no operation call or production publication.
+Compatibility appears beside the contracts; missing required configuration is shown
+separately and never presented as a ready-to-run success.
+
+Knowledge property choices use declared consumed-content contracts, after Data Source
+transformations. An optional `inputSchema` uses the existing SchemaBinding parameter
+and validates actual consumed contents. `target: contents` explicitly selects Artifact
+content processing; default `target: value` retains literal JSON selection. A global point offers common properties only
+when the successful named bindings provide the same declared content identity.
+Ambiguous or heterogeneous inputs remain explicit and require manual configuration.
+
+This unreleased increment changes the `json.project` 1.0.0 descriptor. Reseed disposable
+Development state before using the new catalogue; retain or back up existing data.
+A fresh `Data:Directory` exercises the normal Development Bootstrap without modifying
+the prior directory. The change does not automatically reset an instance or rewrite
+immutable versions and accepted executions. See [ADR-0281](../decisions/0281-guided-projections-and-disabled-composition-calls.md).
+
+A Data Source can append `artifact.explode` after collection extraction and property
+projection to produce one Artifact per item. Its declared collection root appears
+as `$`; the saved JSON Pointer is empty. The production pipeline retains the same
+bounded record publication and registers each exact member separately. Plain
+`json.explode` continues to produce one Artifact containing multiple records.
+Both retained Knowledge inputs and their consumed previews preserve this distinction.
+The preview never prepares Storage, registers production Artifacts or activates a
+Snapshot. See ADR-0282 for publication membership and recovery evidence.
+
+Creating a transformation Flow also works at a point without declared input or
+output constraints. The draft inherits available declarations; an absent contract
+initializes an unconstrained boundary. Publishing and explicitly adding the Flow
+remain separate actions, and source drafts stay in the original tab.

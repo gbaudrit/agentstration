@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.AspNetCore;
 using Agentstration.Aep.Client;
@@ -64,6 +65,36 @@ namespace Agentstration.ArchitectureTests;
 public sealed class DependencyTests
 {
     [TestMethod]
+    public void DedicatedExtensionTestsDoNotBuildOtherExtensionExecutables()
+    {
+        var root = FindRepositoryRoot();
+        var extensionsRoot = Path.Combine(root, "src", "extensions") + Path.DirectorySeparatorChar;
+        var testProjects = Directory.EnumerateDirectories(Path.Combine(root, "tests"), "Agentstration.Extensions.*.Tests")
+            .Select(directory => Path.Combine(directory, Path.GetFileName(directory) + ".csproj")).ToArray();
+        Assert.IsNotEmpty(testProjects);
+        foreach (var testProject in testProjects)
+        {
+            var extensionName = Path.GetFileNameWithoutExtension(testProject)[..^".Tests".Length];
+            var expected = Path.Combine(extensionsRoot, extensionName, extensionName + ".csproj");
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var pending = new Stack<string>();
+            pending.Push(testProject);
+            while (pending.TryPop(out var project))
+            {
+                if (!visited.Add(project)) continue;
+                var directory = Path.GetDirectoryName(project)!;
+                foreach (var reference in XDocument.Load(project).Descendants("ProjectReference"))
+                {
+                    pending.Push(Path.GetFullPath(Path.Combine(directory, reference.Attribute("Include")!.Value)));
+                }
+            }
+
+            CollectionAssert.AreEquivalent(new[] { expected }, visited.Where(project =>
+                project.StartsWith(extensionsRoot, StringComparison.OrdinalIgnoreCase)).ToArray(), testProject);
+        }
+    }
+
+    [TestMethod]
     public void PostgreSqlDocumentImplementationRemainsOutsideProductFamilies()
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
@@ -71,7 +102,7 @@ public sealed class DependencyTests
         var references = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
             .Where(path => File.ReadAllText(path).Contains("Agentstration.Extensions.PostgreSql.csproj", StringComparison.Ordinal)).ToArray();
         CollectionAssert.AreEqual(new[] { appHostProject }, references);
-        var generic = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "asp", "src", "Agentstration.Asp.Abstractions", "Agentstration.Asp.Abstractions.csproj"));
+        var generic = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "asc", "src", "Agentstration.Asc.Abstractions", "Agentstration.Asc.Abstractions.csproj"));
         Assert.DoesNotContain("OData", generic, StringComparison.Ordinal);
         Assert.DoesNotContain("Npgsql", generic, StringComparison.Ordinal);
     }
@@ -92,13 +123,13 @@ public sealed class DependencyTests
     public void OpenApiDependenciesStayInsideTheAutonomousExtension()
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
-        var extensionProject = Path.Combine(sourceRoot, "Agentstration.Extensions.OpenApi", "Agentstration.Extensions.OpenApi.csproj");
+        var extensionProject = Path.Combine(sourceRoot, "extensions", "Agentstration.Extensions.OpenApi", "Agentstration.Extensions.OpenApi.csproj");
         var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
         Assert.IsTrue(File.Exists(extensionProject));
         var project = File.ReadAllText(extensionProject);
         Assert.Contains("<PackageReference Include=\"Microsoft.OpenApi\"", project);
         Assert.Contains("<PackageReference Include=\"YamlDotNet\"", project);
-        Assert.Contains("../Agentstration.Extensions.OpenApi/Agentstration.Extensions.OpenApi.csproj", File.ReadAllText(appHostProject));
+        Assert.Contains("../extensions/Agentstration.Extensions.OpenApi/Agentstration.Extensions.OpenApi.csproj", File.ReadAllText(appHostProject));
         CollectionAssert.DoesNotContain(typeof(OpenApiContractParser).Assembly.GetReferencedAssemblies()
             .Select(value => value.Name).ToArray(), "Agentstration.DataSources.Contracts");
         CollectionAssert.DoesNotContain(typeof(OpenApiContractParser).Assembly.GetReferencedAssemblies()
@@ -114,7 +145,7 @@ public sealed class DependencyTests
     }
 
     [TestMethod]
-    public void AspireOpenApiRegistrationIsOptInAndForwardsOnlyBoundedProviderPolicy()
+    public void AspireOpenApiRegistrationIsOptInAndAllowsConfigurationAfterEnrollment()
     {
         var root = FindRepositoryRoot();
         var appHost = File.ReadAllText(Path.Combine(root, "src", "Agentstration.AppHost", "Program.cs"));
@@ -123,7 +154,7 @@ public sealed class DependencyTests
         Assert.Contains("OpenApi:Enabled", appHost, StringComparison.Ordinal);
         Assert.Contains("if (openApiEnabled)", appHost, StringComparison.Ordinal);
         Assert.Contains("AddProject<Projects.Agentstration_Extensions_OpenApi>(\"openapi-extension\")", appHost, StringComparison.Ordinal);
-        Assert.Contains("OpenApi:AllowedDomains must contain at least one domain", appHost, StringComparison.Ordinal);
+        Assert.DoesNotContain("openApiEnabled && openApiAllowedDomains.Length == 0", appHost, StringComparison.Ordinal);
         Assert.Contains("OpenApi__AllowedDomains__{index}", appHost, StringComparison.Ordinal);
         Assert.Contains("Agentstration.Extensions.OpenApi\", \"openapi-extension", appHost, StringComparison.Ordinal);
         Assert.Contains("\"OpenApi\"", settings, StringComparison.Ordinal);
@@ -135,10 +166,10 @@ public sealed class DependencyTests
     public void Crawl4AiDependenciesStayInsideTheAutonomousExtension()
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
-        var extensionProject = Path.Combine(sourceRoot, "Agentstration.Extensions.Crawl4AI", "Agentstration.Extensions.Crawl4AI.csproj");
+        var extensionProject = Path.Combine(sourceRoot, "extensions", "Agentstration.Extensions.Crawl4AI", "Agentstration.Extensions.Crawl4AI.csproj");
         var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
         Assert.IsTrue(File.Exists(extensionProject));
-        Assert.Contains("../Agentstration.Extensions.Crawl4AI/Agentstration.Extensions.Crawl4AI.csproj", File.ReadAllText(appHostProject));
+        Assert.Contains("../extensions/Agentstration.Extensions.Crawl4AI/Agentstration.Extensions.Crawl4AI.csproj", File.ReadAllText(appHostProject));
         Assert.IsFalse(typeof(Crawl4AiClient).Assembly.GetReferencedAssemblies().Any(reference =>
             reference.Name is "Agentstration.Knowledge" or "Agentstration.Knowledge.Contracts"));
 
@@ -182,11 +213,11 @@ public sealed class DependencyTests
     public void FoundryDependenciesStayInsideTheAutonomousExtension()
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
-        var foundryProject = Path.Combine(sourceRoot, "Agentstration.Extensions.Foundry", "Agentstration.Extensions.Foundry.csproj");
+        var foundryProject = Path.Combine(sourceRoot, "extensions", "Agentstration.Extensions.Foundry", "Agentstration.Extensions.Foundry.csproj");
         var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
         Assert.IsTrue(File.Exists(foundryProject));
         Assert.Contains("<PackageReference Include=\"Azure.Identity\"", File.ReadAllText(foundryProject));
-        Assert.Contains("../Agentstration.Extensions.Foundry/Agentstration.Extensions.Foundry.csproj", File.ReadAllText(appHostProject));
+        Assert.Contains("../extensions/Agentstration.Extensions.Foundry/Agentstration.Extensions.Foundry.csproj", File.ReadAllText(appHostProject));
 
         var violations = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
             .Where(path => !string.Equals(path, foundryProject, StringComparison.OrdinalIgnoreCase))
@@ -899,7 +930,7 @@ public sealed class DependencyTests
             "Agentstration.Extensions", "Agentstration.Infrastructure", "Agentstration.Web"
         };
         Assert.IsFalse(references.Any(reference => forbidden.Contains(reference, StringComparer.Ordinal)
-            || reference.StartsWith("Agentstration.Asp.", StringComparison.Ordinal)
+            || reference.StartsWith("Agentstration.Asc.", StringComparison.Ordinal)
             || reference.StartsWith("Agentstration.Aep.", StringComparison.Ordinal)
             || reference.Contains("EntityFramework", StringComparison.Ordinal)));
         var projects = new[] { "Agentstration.Storage", "Agentstration.Storage.Contracts", "Agentstration.Storage.Api" };
@@ -914,15 +945,15 @@ public sealed class DependencyTests
     }
 
     [TestMethod]
-    public void StorageContentPortsRemainNeutralAndAspConfigurationCannotDependOnProductResources()
+    public void StorageContentPortsRemainNeutralAndAscConfigurationCannotDependOnProductResources()
     {
         Assert.AreEqual(typeof(IStorageResolver).Assembly, typeof(IStorageContentGateway).Assembly);
         var contracts = typeof(IStorageContentGateway).Assembly.GetReferencedAssemblies().Select(a => a.Name!).ToArray();
-        Assert.IsFalse(contracts.Any(name => name.StartsWith("Agentstration.Asp.", StringComparison.Ordinal)
+        Assert.IsFalse(contracts.Any(name => name.StartsWith("Agentstration.Asc.", StringComparison.Ordinal)
             || name.StartsWith("Agentstration.Aep.", StringComparison.Ordinal)
             || name.Contains("EntityFramework", StringComparison.Ordinal)
             || name is "Agentstration.Infrastructure" or "Agentstration.Web"));
-        var adapter = typeof(Agentstration.Asp.Aep.AspAepBindings).Assembly.GetReferencedAssemblies().Select(a => a.Name!).ToArray();
+        var adapter = typeof(Agentstration.Asc.Aep.AscAepBindings).Assembly.GetReferencedAssemblies().Select(a => a.Name!).ToArray();
         Assert.IsFalse(adapter.Any(name => name.StartsWith("Agentstration.Storage", StringComparison.Ordinal)
             || name.StartsWith("Agentstration.ConnectedServices", StringComparison.Ordinal)
             || name.StartsWith("Agentstration.Identity", StringComparison.Ordinal)
@@ -1518,15 +1549,64 @@ public sealed class DependencyTests
 
                 // This opt-in instrumentation is owned by the test root, not another module.
                 if (include.Replace('\\', '/') == "../TestHostMetrics.cs"
-                    && Path.GetFileName(projectDirectory) is "Agentstration.Api.Tests" or "Agentstration.Management.Api.Tests" or "Agentstration.Management.Security.Tests") continue;
+                    && Path.GetFileName(projectDirectory) is "Agentstration.Api.Tests" or "Agentstration.Management.Api.Tests"
+                        or "Agentstration.Management.Models.Api.Tests" or "Agentstration.Management.Security.Tests") continue;
+
+                if (include.Replace('\\', '/') == "../AepEnrollmentTestFixture.cs"
+                    && Path.GetFileName(projectDirectory) is "Agentstration.Management.Aep.Tests"
+                        or "Agentstration.Management.Aep.Automatic.Tests") continue;
+
+                // The extension deadline and product two-hop scenarios share only this Ollama host fixture.
+                if (include.Replace('\\', '/') == "../OllamaInferenceTestFixture.cs"
+                    && Path.GetFileName(projectDirectory) is "Agentstration.Extensions.Ollama.Tests"
+                        or "Agentstration.ModelProviders.Tests") continue;
+
+                // Declarative fixtures are shared only by these bounded Bootstrap modules.
+                if (include.Replace('\\', '/') == "../BootstrapDeclarativeTestFixture.cs"
+                    && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Tests"
+                        or "Agentstration.Management.Bootstrap.Startup.Tests") continue;
+
+                // This fixture belongs to the test root and is compiled into
+                // independently bounded Bootstrap test processes.
+                if (include.Replace('\\', '/') == "../BootstrapApiOnlyWebApplicationFactory.cs"
+                    && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Tests"
+                        or "Agentstration.Management.Bootstrap.Scenarios.Tests"
+                        or "Agentstration.Management.Bootstrap.Plans.Tests"
+                        or "Agentstration.Management.Bootstrap.Startup.Tests"
+                        or "Agentstration.Management.Bootstrap.Progress.Tests") continue;
+
+                if (include.Replace('\\', '/') == "../BootstrapApplicationTestFixture.cs"
+                    && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Scenarios.Tests"
+                        or "Agentstration.Management.Bootstrap.Plans.Tests"
+                        or "Agentstration.Management.Bootstrap.Progress.Tests") continue;
+
+                // Binding plans and GUID startup share test-root setup, but execute
+                // in separate bounded processes; neither module owns this fixture.
+                if (include.Replace('\\', '/') == "../BootstrapConnectedServiceBindingFixture.cs"
+                    && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Plans.Tests"
+                        or "Agentstration.Management.Bootstrap.Startup.Tests") continue;
+
+                if (include.Replace('\\', '/') is "../ApiResourceTestFixtures/DataSourceDatasetTestFixture.cs"
+                        or "../ApiResourceTestFixtures/StructuredStorageFixture.cs"
+                    && Path.GetFileName(projectDirectory) is "Agentstration.Api.DataSources.Tests"
+                        or "Agentstration.Api.DataSources.Rss.Tests") continue;
 
                 // These fixtures belong to the test root and are compiled into
                 // separate processes for the three resource-family test modules.
                 if (include.Replace('\\', '/') is "../ApiResourceTestFixtures/ResourceManagementApiTestBase.cs"
                         or "../ApiResourceTestFixtures/ResourceServiceFixture.cs"
                         or "../ApiResourceTestFixtures/AwpTestWorker.cs"
+                        or "../ApiResourceTestFixtures/RssTransformationTestData.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Api.Resources.Tests"
-                        or "Agentstration.Api.DataSources.Tests" or "Agentstration.Api.Artifacts.Tests") continue;
+                        or "Agentstration.Api.DataSources.Tests" or "Agentstration.Api.Artifacts.Tests"
+                        or "Agentstration.Api.DataSources.Rss.Tests") continue;
+
+                // These test-root fixtures are compiled into the independently
+                // bounded Management API and Model API test processes.
+                if (include.Replace('\\', '/') is "../ManagementApiTestFixtures/ModelManagementApiTestBase.cs"
+                        or "../ManagementApiTestFixtures/AwpTestWorker.cs"
+                    && Path.GetFileName(projectDirectory) is "Agentstration.Management.Api.Tests"
+                        or "Agentstration.Management.Models.Api.Tests") continue;
 
                 var normalized = include.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
                 var sourcePath = Path.GetFullPath(Path.Combine(projectDirectory, normalized));
@@ -1690,7 +1770,7 @@ public sealed class DependencyTests
             var enabled = variables.TryGetProperty("Agentstration__Lan__Enabled", out var lan)
                 && bool.Parse(lan.GetString()!);
             Assert.AreEqual(profile.Name is "https-LAN" or "https-LAN-NoBootstrap", enabled);
-            Assert.AreEqual(profile.Name is "https" or "https-LAN",
+            Assert.AreEqual(profile.Name is "https" or "https-LAN" or "https-BootstrapExtensions" or "https-BootstrapOllama",
                 bool.Parse(variables.GetProperty("Agentstration__Bootstrap__InitialBootstrapEnabled").GetString()!));
 
             foreach (var key in new[] { "ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL", "ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL" })

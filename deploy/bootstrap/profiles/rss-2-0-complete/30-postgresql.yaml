@@ -1,0 +1,47 @@
+apiVersion: agentstration.io/v1
+kind: ConnectedService
+metadata:
+  name: rss-2-0-postgresql
+definition:
+  displayName: RSS 2.0 PostgreSQL
+  options: {}
+  type:
+    extensionContribution:
+      extensionId: agentstration.extensions.postgresql
+      contributionId: postgresql
+      version: 1.0.0
+      kind: ConnectedServiceType
+  bindings:
+    - inputId: host
+      kind: literal
+      literal:
+        valueFrom:
+          configuration: Agentstration:Bootstrap:Parameters:PostgreSqlDocumentsHost
+          type: string
+          default: localhost
+    - inputId: port
+      kind: literal
+      literal:
+        valueFrom:
+          configuration: Agentstration:Bootstrap:Parameters:PostgreSqlDocumentsPort
+          type: integer
+          default: 5432
+    - inputId: database
+      kind: literal
+      literal:
+        valueFrom:
+          configuration: Agentstration:Bootstrap:Parameters:PostgreSqlDocumentsDatabase
+          type: string
+          default: agentstration_documents
+    - inputId: username
+      kind: literal
+      literal:
+        valueFrom:
+          configuration: Agentstration:Bootstrap:Parameters:PostgreSqlDocumentsUsername
+          type: string
+          default: agentstration
+    - inputId: password
+      kind: secret
+      secret:
+        resourceRef:
+          name: rss-2-0-postgresql-password

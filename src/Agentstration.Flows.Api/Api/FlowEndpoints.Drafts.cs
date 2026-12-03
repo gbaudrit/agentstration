@@ -12,6 +12,13 @@ namespace Agentstration.Web;
 
 public static partial class FlowEndpoints
 {
+    private static Task<IResult> AnalyzeContentContractsAsync(FlowContentAnalysisRequest body, FlowContentContractService service,
+        ICurrentRequestContext current, CancellationToken token) => ExecuteAsync(async () =>
+    {
+        if (body.Consumer != CurrentConsumerScope(current)) return Results.Forbid();
+        return Results.Ok(await service.AnalyzeAsync(body, token));
+    });
+
     private static Task<IResult> CreateDraftAsync(CreateFlowDraftRequest body, HttpResponse response, FlowDraftService service, IResourceScopeOperations scopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
     {
         var workspaceId = CurrentWorkspace(requestContext);

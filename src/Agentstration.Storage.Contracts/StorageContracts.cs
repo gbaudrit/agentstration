@@ -49,7 +49,7 @@ public sealed record StorageTypeVersionDescriptor
     public StorageCapabilities Capabilities { get; init; } = new();
     public StorageLimits Limits { get; init; } = new(100, 1024 * 1024, 1024 * 1024);
     public StorageContributionEvidence? Contribution { get; init; }
-    public StorageAspBindingDescriptor? Asp { get; init; }
+    public StorageAscBindingDescriptor? Asc { get; init; }
     public bool Deprecated { get; init; }
     public string ContractDigest => StorageDigests.Version(this);
 }
@@ -169,6 +169,9 @@ public interface IStorageUsageProvider
 {
     Task<IReadOnlyList<StorageUsage>> GetUsagesAsync(ScopedResourceAddress storage,
         CancellationToken cancellationToken = default);
+
+    async Task<bool> IsInUseAsync(ScopedResourceAddress storage, CancellationToken cancellationToken) =>
+        (await GetUsagesAsync(storage, cancellationToken)).Count > 0;
 }
 
 public sealed record CreateStorageRequest(string Name, StorageProperties Properties,

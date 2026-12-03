@@ -1,0 +1,21 @@
+@using Agentstration.JsonSchemaToEdm
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
+
+@if (Items.Count > 0)
+{
+    <ul role="status" class="materialization-diagnostics">
+        @foreach (var entry in Items.Distinct())
+        {
+            var specific = Localizer["Materialization.Diagnostic." + entry.Code];
+            <li><span>@(specific.ResourceNotFound ? Localizer[entry.Severity == ConversionDiagnosticSeverity.Error
+                ? "Materialization.DiagnosticError" : "Materialization.DiagnosticWarning"] : specific)</span>
+                <code>@entry.Code</code> <code>@entry.SchemaPointer</code>
+            </li>
+        }
+    </ul>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<ConversionDiagnostic> Items { get; set; } = [];
+}

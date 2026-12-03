@@ -15,6 +15,23 @@ namespace Agentstration.Management.Tests;
 public sealed class ControlPlaneStoreHardeningTests
 {
     [TestMethod]
+    public async Task ExactReadOfAMissingOwnerReturnsMissingWithoutFallingBackToAHomonym()
+    {
+        await using var fixture = await StoreFixture.CreateAsync(new SystemOperationRequestContext());
+        var known = await fixture.Store.PutExactAsync(ResourceScopeRef.Instance, new ExtensionResource
+        {
+            ApiVersion = "extensions.agentstration.io/v1",
+            Kind = "MemoryProvider",
+            ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "preview-homonym" },
+            Definition = new ExtensionDefinition("local")
+        }, null, true, default);
+        var target = ScopedResourceAddress.Create(ResourceScopeRef.Workspace(Guid.NewGuid()), ResourceNamespace.Default, "MemoryProvider", "preview-homonym");
+        Assert.IsNull(await fixture.Store.GetExactAsync<ExtensionResource>(target, default));
+        Assert.AreEqual(known.Value.Uid, (await fixture.Store.GetExactAsync<ExtensionResource>(target with { ScopeRef = ResourceScopeRef.Instance }, default))!.Value.Uid);
+    }
+
+    [TestMethod]
     public async Task DiscoveryWindowDoesNotDeserializeResourcesOutsideItsBound()
     {
         await using var fixture = await StoreFixture.CreateAsync(new SystemOperationRequestContext());
@@ -303,7 +320,7 @@ public sealed class ControlPlaneStoreHardeningTests
     }
 
     [TestMethod]
-    public async Task WorkspaceDiscoveryIsDefaultDenyWhileTenantAdministrationIsExactScoped()
+    public async Task WorkspaceAndTenantAdministrationDiscoverOnlyExplicitlySharedAncestors()
     {
         var principalId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
@@ -344,15 +361,22 @@ public sealed class ControlPlaneStoreHardeningTests
         context.UseTenantAdministration(principalId, tenantId);
         var tenantVisible = await fixture.Store.ListAsync<ExtensionResource>("MemoryProvider", 0, 20, default);
         CollectionAssert.AreEquivalent(
-            new[] { sharedTenant.Value.Name, tenantOnly.Value.Name },
+            new[] { sharedInstance.Value.Name, sharedTenant.Value.Name, tenantOnly.Value.Name },
             tenantVisible.Select(value => value.Value.Name).ToArray());
         var tenantDesignerVisible = await fixture.Store.ListVisibleAsync<ExtensionResource>(
             ResourceScopeRef.Tenant(tenantId), "MemoryProvider", 0, 20, default);
         CollectionAssert.AreEquivalent(
             new[] { sharedInstance.Value.Name, sharedTenant.Value.Name, tenantOnly.Value.Name },
             tenantDesignerVisible.Select(value => value.Value.Name).ToArray());
-        Assert.IsNull(await fixture.Store.GetByUidAsync<ExtensionResource>(sharedInstance.Value.Uid, default));
+        Assert.IsNotNull(await fixture.Store.GetByUidAsync<ExtensionResource>(sharedInstance.Value.Uid, default));
+        Assert.IsNull(await fixture.Store.GetByUidAsync<ExtensionResource>(hiddenInstance.Value.Uid, default));
         Assert.IsNull(await fixture.Store.GetByUidAsync<ExtensionResource>(workspaceOwned.Value.Uid, default));
+        await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() =>
+            fixture.Store.ListExactInventoryAsync(ResourceScopeRef.Instance, 0, 20, default));
+        await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() =>
+            fixture.Store.ListExactAsync<ExtensionResource>(ResourceScopeRef.Instance, "MemoryProvider", 0, 20, default));
+        await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() =>
+            ((IAgentProfileUsageQueries)fixture.Store).FindProfileCandidatesAsync(ResourceScopeRef.Instance, "private-profile", null, 0, 20, default));
     }
 
     [TestMethod]

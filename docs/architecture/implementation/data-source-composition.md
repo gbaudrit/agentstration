@@ -150,8 +150,9 @@ Source or acquired content, or implement native Knowledge Snapshot composition.
   Published output is not reacquired. A conditional write has a persisted
   validity window; recovery confirms its unique key and digest first.
 - Cancellation follows the existing durable Flow lifecycle. A cancelled or
-  failed Flow publishes no dataset content. Storage failures preserve the Flow
-  and acceptance evidence and expose a bounded failure code.
+  failed Flow never advertises usable dataset output. Prepared or sealed Storage
+  evidence can remain for recovery and cleanup by its existing owner. Storage
+  failures preserve the Flow and acceptance evidence and expose a bounded failure code.
 - Parameters/results are bounded to 64 KiB by the initial schema profile and
   intersected Storage limits. The profile includes typed objects/arrays/scalars,
   required fields, enums and the existing validator's supported constraints;
@@ -279,9 +280,13 @@ cancellation, foreign references/Workspaces, reserved-prefix isolation, Storage
 envelope refusal, and pending/completed acquisitions across real host restarts.
 
 The protected OpenAPI acquisition fixture grants builtin StorageType use explicitly
-in Workspace context. Tenant administration deliberately cannot read Instance
-resources; its offline acquisition fixture seeds a Tenant-owned Core local type
-and Storage instead. Production authorization and default provisioning are unchanged.
+in Workspace context. The historical Tenant acquisition fixture seeds a Tenant-owned Core local type
+and Storage. Following ADR-0240, Tenant administration can also read Instance
+resources explicitly shared with the selected Tenant. Native operation acquisition
+resolves private type and adapter dependencies under the operation owner while
+retaining the consumer Workspace for execution. The offline shared-service fixture
+covers contract inspection, save and acquisition without consumer type or Flow grants.
+Production provisioning does not create additional grants.
 
 The architecture and route framing was approved before UI work. Explicit
 maintainer approval of the implemented UX and a merged implementation PR are
@@ -367,7 +372,7 @@ applicable to datasets without the new lifecycle.
 History maintenance uses the existing recovery worker, current authorization,
 conditional retirement claims and exact provider checks. Running projections,
 native input/read leases and conservatively all nonterminal Workspace Flows defer
-retirement. Local providers remove exact content; remote ASP providers may use a
+retirement. Local providers remove exact content; remote ASC providers may use a
 verified conditional empty replacement when supported, otherwise cleanup remains
 pending. Immutable Snapshots and Artifact provenance remain visible after their
 bytes retire. See [ADR-0212](../../decisions/0212-source-content-lifecycle-and-ephemeral-handoff.md).
@@ -415,3 +420,55 @@ direct handoffs keep concrete content evidence; Flow Run diagnostics preserve
 causal contract failures across child executions.
 
 OpenAPI acquisition schema discovery recognizes `application/json` with media-type parameters such as `charset=utf-8`, including case variants and local schema references. Conflicting JSON representations are rejected rather than silently choosing one. Existing Operation revisions remain pinned; rediscovery is explicit. Contract mismatch diagnostics include the composition point, boundary, template/version and JSON type summaries, without invocation values or schema defaults.
+
+## Durable standard publication
+
+New Storage-backed standard acquisitions select
+`data-source-orchestration-builtin@2.0.0`. Its ordinary Flow graph executes
+`publication-prepare`, `publication-seal` and `publication-register` after the
+operation and configured transformations. The root remains nonterminal until
+publication is confirmed and its logical Artifact is registered. These Tools are
+internal and run through the existing governed Flow/AWP boundary and Storage ports.
+
+AWP material 1.2 carries successful step checkpoints from the Flow store; updated
+Workers reuse their outputs/transitions on recovery. A publication retry retains
+the acquisition/publication identity and Artifact registration key. Provider wait,
+active work, attempts and safe errors are persisted. The Data Source progress is a
+projection of this same evidence, with a link to the root Flow Run. No per-record
+percentage is inferred. Metadata history/detail/status reads perform no execution
+or repair, and cancelling a reader cannot cancel accepted work.
+
+Existing immutable versions and accepted acquisitions are unchanged. Profile/custom
+or explicitly selected older orchestration keeps its original path. Direct results
+have no Storage step. See [ADR-0279](../../decisions/0279-native-acquisition-publication-is-durable-flow-execution.md)
+for the shared #1373 interface, commit boundaries and Worker compatibility.
+
+
+Source authoring follows [ADR-0280](../../decisions/0280-source-authoring-keeps-contracts-and-raw-samples-separate.md)
+and [ADR-0281](../../decisions/0281-guided-projections-and-disabled-composition-calls.md).
+Raw operation samples and sequence previews never invoke the production publication
+steps or change acquisition freshness. Exact operation output snapshots survive
+composition with the durable root. Disabled calls remain in authored receipts but
+emit no executable node and cannot satisfy a required acquisition/projection
+boundary. An entirely disabled sequence retains its unchanged raw contract.
+Knowledge collection extraction retains the Artifact manifest contract and a
+separate declared content contract; it does not substitute a record envelope for
+the manifest consumed by publication.
+
+
+### Content transformation authoring
+
+Source function shortcuts and reusable transformation Flows share the same
+application-owned declared-contract analysis and native execution steps. New
+transformation drafts consume their content directly, including a string selected
+from an HTTP acquisition response. Per-function Razor editors are shared between
+the Source sequence and Designer inspector; they do not own contract resolution
+or execution. Exact derived output snapshots retain content evidence across a
+published Flow boundary. The existing publication, membership and sealing path
+remains unchanged. The authoring graph marker is removed before executable hashing.
+
+A whitelisted linear content-function Flow may be replayed on an existing sample
+through the bounded function preview engine. It does not execute arbitrary Flow
+runtime steps or bypass Tool/Agent governance. Nonlinear, nested and side-effecting
+Flows remain explicitly unsupported by this shortcut. See ADR-0283 and gated UX
+child #1374.

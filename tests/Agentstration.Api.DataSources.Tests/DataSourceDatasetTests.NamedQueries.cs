@@ -2,13 +2,13 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.DataSources;
+using Agentstration.DataSpaces;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.DataSources;
-using Agentstration.Infrastructure.Storage;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Storage.Contracts;
@@ -32,15 +32,16 @@ public sealed partial class DataSourceDatasetTests
         var fixture = await PrepareAsync(factory.Services);
         using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
         using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
-        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, false,
-            StructuredStorageFixture.Json("""{"type":"object","properties":{"dataset":{"type":"string"}}}"""));
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
+        var schema = StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""{"type":"object","properties":{"dataset":{"type":"string"}}}"""));
+        var design = await storage.AdoptAsync(factory.Services, Owner, "named-query-space", schema, ["dataset"]);
         var desired = Source("named-query-source", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" }));
         desired = desired with
         {
             Definition = desired.Definition with
             {
                 Dataset = desired.Definition.Dataset! with
-                { Storage = storage.Reference, DocumentCollectionUid = storage.Collection, Lifecycle = new() { KeepHistory = true, HistoryRetention = TimeSpan.FromDays(1) } }
+                { Storage = null, Structured = design, Lifecycle = new() { KeepHistory = true, HistoryRetention = TimeSpan.FromDays(1) } }
             }
         };
         var source = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(desired, default);
@@ -228,21 +229,21 @@ public sealed partial class DataSourceDatasetTests
     {
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" }))
-            .ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IStorageDocumentGateway>(sp =>
-                new PagedAcquisitionGateway(ActivatorUtilities.CreateInstance<StorageDocumentGateway>(sp))))));
+            .ConfigureServices(UsePagedDataSpaceQueries));
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var fixture = await PrepareAsync(factory.Services);
         using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
         using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
-        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, false,
-            StructuredStorageFixture.Json("""{"type":"object","properties":{"dataset":{"type":"string"}}}"""));
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
+        var schema = StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""{"type":"object","properties":{"dataset":{"type":"string"}}}"""));
+        var design = await storage.AdoptAsync(factory.Services, Owner, "named-query-space", schema, ["dataset"]);
         var desired = Source("query-pagination", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" }));
         desired = desired with
         {
             Definition = desired.Definition with
             {
                 Dataset = desired.Definition.Dataset! with
-                { Storage = storage.Reference, DocumentCollectionUid = storage.Collection, Lifecycle = new() { KeepHistory = true, HistoryRetention = TimeSpan.FromDays(1) } }
+                { Storage = null, Structured = design, Lifecycle = new() { KeepHistory = true, HistoryRetention = TimeSpan.FromDays(1) } }
             }
         };
         var sources = factory.Services.GetRequiredService<DataSourceManagementService>();
@@ -261,7 +262,7 @@ public sealed partial class DataSourceDatasetTests
         }, default);
         _ = await service.PublishAsync(Owner, default, query.Value.Name, "A", query.ETag, default);
         var reference = new DataSourceQueryReference { Query = new(query.Value.Name, Owner, ResourceNamespace.Default), QueryUid = query.Value.Uid };
-        ((PagedAcquisitionGateway)factory.Services.GetRequiredService<IStorageDocumentGateway>()).PaginateNext = true;
+        ((PagedAcquisitionGateway)factory.Services.GetRequiredService<IDataSpacePublicationQuery>()).PaginateNext = true;
         var page1 = await service.ExecuteAsync(reference, new(), null, null, default);
         Assert.IsNotNull(page1.NextCursor); Assert.IsNull(page1.Result.NextCursor);
         var changed = await service.UpdateAsync(Owner, default, query.Value.Name, query.Value.Definition with

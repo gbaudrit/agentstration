@@ -151,6 +151,12 @@ public sealed record TransformFlowStepDefinition : FlowStepDefinition
     public IReadOnlyDictionary<string, SchemaBindingSnapshot>? FunctionSchemaSnapshots { get; init; }
     public Agentstration.Functions.Contracts.FunctionReference? Function { get; init; }
     public JsonElement? FunctionInputSchema { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? FunctionParameters { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DerivedItemSchemaParentHash { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DerivedProjectionInputHash { get; init; }
     public string Mode { get; init; } = "Mapping";
     public JsonElement? Mapping { get; init; }
     public string? Expression { get; init; }
@@ -183,6 +189,7 @@ public sealed record FlowCallReference(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public JsonElement? InputSchema { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public JsonElement? OutputSchema { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? OutputMediaType { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Agentstration.Schemas.Contracts.SchemaBindingSnapshot? OutputSchemaSnapshot { get; init; }
     public FlowId Resolve(ResourceNamespace ownerNamespace) => new(ResourceId, Namespace ?? ownerNamespace);
 }
 
@@ -286,6 +293,8 @@ public sealed record FlowTransitionDefinition(
 
 public sealed record FlowGraphDefinition
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ContentTransformation { get; init; }
     public required string EntryStep { get; init; }
     public JsonElement? InputSchema { get; init; }
     public SchemaBinding? InputSchemaBinding { get; init; }
@@ -364,8 +373,8 @@ public static class FlowStepDefinitionExtensions
 public static class FlowGraphDefinitionExtensions
 {
     public static JsonElement? ResolveInputSchema(this FlowGraphDefinition definition) =>
-        definition.Steps.OfType<InputFlowStepDefinition>().FirstOrDefault()?.Schema
-        ?? definition.InputSchema;
+        FlowInputValues.EffectiveSchema(definition.Steps.OfType<InputFlowStepDefinition>().FirstOrDefault()?.Schema
+        ?? definition.InputSchema);
 
     public static JsonElement? ResolveSingleSuccessOutputSchema(
         this FlowGraphDefinition definition,

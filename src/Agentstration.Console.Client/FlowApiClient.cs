@@ -15,6 +15,13 @@ namespace Agentstration.Web.Console;
 
 public sealed class FlowApiClient(HttpClient httpClient) : IFlowApiClient
 {
+    public async Task<FlowContentAnalysis?> AnalyzeContentContractsAsync(FlowContentAnalysisRequest request, CancellationToken ct)
+    {
+        using var response = await httpClient.PostAsJsonAsync("api/flows/content-contracts", request, ct);
+        await ApiResponse.EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<FlowContentAnalysis>(ct);
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public async Task<IReadOnlyList<FlowSummary>> GetFlowsAsync(CancellationToken cancellationToken)

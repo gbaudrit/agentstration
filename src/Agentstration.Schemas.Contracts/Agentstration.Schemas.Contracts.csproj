@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <ProjectReference Include="../../json-schema-to-edm/src/Agentstration.JsonSchemaToEdm/Agentstration.JsonSchemaToEdm.csproj" />
     <ProjectReference Include="../Agentstration.Resources/Agentstration.Resources.csproj" />
     <ProjectReference Include="../Agentstration.Schemas/Agentstration.Schemas.csproj" />
   </ItemGroup>
