@@ -74,13 +74,15 @@ public sealed class DataSourceBootstrapResourceHandler(
         var value = Parse(resource, declaration);
         var scope = value.ScopeRef ?? DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
         value = value with { ScopeRef = scope };
+        var existing = await service.GetAsync(value.Namespace, value.Name, scope, cancellationToken);
         if (declaration is not null)
         {
-            if (DataSourceMaterializationBootstrapBinding.IsPlanned(value, declaration, planning))
+            var dependenciesArePlanned = DataSourceMaterializationBootstrapBinding.IsPlanned(value, declaration, planning);
+            if (existing is null && dependenciesArePlanned)
                 return WorkspaceBootstrapResource.Created(planning, Kind, value.Name, value.Namespace, resource);
             value = await materializationBindings.ResolveAsync(value, declaration, cancellationToken);
         }
-        if (await service.GetAsync(value.Namespace, value.Name, scope, cancellationToken) is { } existing)
+        if (existing is not null)
         {
             EnsureSameDependencies(existing.Value, value);
             return new(BootstrapResourceDisposition.Skip);

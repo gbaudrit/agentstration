@@ -113,6 +113,8 @@ public sealed partial class DataSourceDatasetTests
             await handlers[schema.Kind].ApplyAsync(schema, operation, default);
         foreach (var document in declarations)
             Assert.AreEqual(BootstrapResourceApplyResult.Created, await handlers[document.Kind].ApplyAsync(document, operation, default));
+        Assert.AreEqual(BootstrapResourceDisposition.Skip,
+            (await handlers[producer.Kind].PlanAsync(producer, operation, planning, default)).Disposition);
         foreach (var document in declarations)
             Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await handlers[document.Kind].ApplyAsync(document, operation, default));
 

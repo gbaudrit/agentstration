@@ -1,0 +1,8 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata:
+  name: rss-2-0-complete
+definition:
+  displayName: RSS 2.0 - Complete structured ingestion
+  description: Creates the RSS schemas, PostgreSQL JSONB Storage, versioned mapping, DataSpace and Data Source in one application. Requires a configured PostgreSQL database, an enrolled PostgreSQL extension and an available Worker.
+  targetScope: instance
