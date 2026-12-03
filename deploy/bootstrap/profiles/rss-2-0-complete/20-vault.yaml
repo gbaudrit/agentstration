@@ -1,0 +1,7 @@
+apiVersion: agentstration.io/v1
+kind: Vault
+metadata:
+  name: rss-2-0-postgresql-vault
+definition:
+  providerType: local
+  displayName: RSS 2.0 PostgreSQL credentials

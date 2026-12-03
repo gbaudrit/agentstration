@@ -1,0 +1,23 @@
+.data-space-model-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: 1rem;
+    margin: 0 0 1rem;
+}
+
+.data-space-model-facts dt {
+    color: var(--muted);
+    font-size: .875rem;
+}
+
+.data-space-model-facts dd {
+    margin: .25rem 0 0;
+    overflow-wrap: anywhere;
+}
+
+.data-space-overview-sets ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem 1rem;
+    padding-inline-start: 1.25rem;
+}

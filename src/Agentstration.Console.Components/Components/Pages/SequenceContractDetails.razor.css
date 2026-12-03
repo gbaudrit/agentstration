@@ -1,0 +1,17 @@
+.sequence-contract { min-width:0; border:1px solid var(--border); border-radius:.5rem; background:var(--surface-2); margin:.6rem 0; }
+summary { display:grid; grid-template-columns:1.1rem minmax(0,1fr) 1rem; align-items:center; gap:.6rem; padding:.65rem; cursor:pointer; list-style:none; }
+summary::-webkit-details-marker { display:none; }
+summary:focus-visible { outline:2px solid var(--primary); outline-offset:2px; border-radius:.5rem; }
+.sequence-contract-summary { min-width:0; display:grid; gap:.25rem; }
+.sequence-contract-label { font-size:.75rem; color:var(--muted); overflow-wrap:anywhere; }
+.sequence-contract-main { display:flex; flex-wrap:wrap; gap:.3rem .45rem; align-items:center; min-width:0; }
+.sequence-contract-main strong { flex:1 0 100%; min-width:0; overflow-wrap:anywhere; font-size:.875rem; line-height:1.4; }
+.sequence-contract-version,.sequence-contract-origin { max-width:100%; overflow-wrap:anywhere; font-size:.7rem; line-height:1.4; padding:.1rem .35rem; border:1px solid var(--border); border-radius:.3rem; }
+.sequence-contract-origin { color:var(--primary); }
+.sequence-contract-chevron { display:inline-flex; }
+.sequence-contract[open] > summary > .sequence-contract-chevron { transform:rotate(90deg); }
+.sequence-contract-body { padding:.75rem; border-top:1px solid var(--border); background:var(--surface); min-width:0; }
+dl { display:grid; grid-template-columns:minmax(0,1fr); gap:.3rem; margin:0 0 1rem; font-size:.8rem; }
+dt { color:var(--muted); }
+dd { margin:0 0 .5rem; min-width:0; overflow-wrap:anywhere; }
+.sequence-contract-body ::deep code,.sequence-contract-body ::deep .copyable-value { overflow-wrap:anywhere; min-width:0; max-width:100%; }

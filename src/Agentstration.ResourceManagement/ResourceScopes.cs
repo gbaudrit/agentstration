@@ -54,7 +54,7 @@ public static class ResourceScopePolicy
 
     public static IReadOnlySet<ResourceScopeKind> AllowedScopes(string kind) => kind switch
     {
-        "Model" or "ModelProvider" or "RuntimeProfile" => InstanceOnly,
+        "Model" or "ModelProvider" or "ModelProviderDiscovery" or "RuntimeProfile" or "ExtensionEnrollmentPolicy" or "ExtensionConfiguration" => InstanceOnly,
         "ModelProfile" => InstanceTenantWorkspace,
         "SourceProvider" => InstanceTenantWorkspace,
         "SourceRegistryRegistration" or "SourceRegistryObservedState" or "SourceRegistryRefreshRecord" => InstanceOnly,
@@ -62,7 +62,7 @@ public static class ResourceScopePolicy
             or "SourceChannelSnapshot" or "SourceChannelObservedState" or "SourceChannelRefreshRecord" => InstanceTenantWorkspace,
         "Vault" or "Secret" or "Parameter" or "ConnectedServiceType" or "ConnectedService"
             or "ConnectedServiceOperationType" or "ConnectedServiceOperation"
-            or "FunctionKind" or "TransformationFunction" or "StorageType" or "Storage" or "Schema" or "SchemaVersion" or "DataSource"
+            or "FunctionKind" or "TransformationFunction" or "StorageType" or "Storage" or "DataSpace" or "DataMaterialization" or "Schema" or "SchemaVersion" or "DataSource"
             or "KnowledgeToolExposureVersion" or "DataSourceProfile" or "DataSourceProfileRevision" or "DataSourceQuery" or "DataSourceQueryVersion" or "KnowledgeSource" => InstanceTenantWorkspace,
         "ToolProvider" or "Tool" or "ToolSet" or "ToolSetVersion" or "ToolDefinition" or "ToolDefinitionVersion" => InstanceTenantWorkspace,
         "ToolCategory" or "ToolExecutionHook" or "ConnectedServiceOperationDiscovery" or "DataSourceAcquisition"

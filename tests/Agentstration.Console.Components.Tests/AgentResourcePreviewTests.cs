@@ -14,6 +14,30 @@ namespace Agentstration.Web.Tests;
 [TestClass]
 public sealed class AgentResourcePreviewTests
 {
+    [TestMethod]
+    public async Task LosingReadPermissionClearsTheSnapshotWithoutAnotherRead()
+    {
+        using var handler = new Handler((_, _) => Task.FromResult(Response(Resource("agent-a"))));
+        using var context = await ContextAsync(handler);
+        var cut = Render(context, Target("agent-a"));
+        var provider = (ResourceListContextProvider)context.Services.GetRequiredService<IConsoleContextProvider>();
+        provider.Permissions = new HashSet<string>();
+        await cut.InvokeAsync(() => context.Services.GetRequiredService<ConsoleContextState>().LoadAsync(default));
+        Assert.IsEmpty(cut.FindComponents<AgentResourceSummary>());
+        Assert.AreEqual(ResourceLoadStatus.Forbidden, cut.FindComponent<ResourceLoadFeedback>().Instance.State.Status);
+        Assert.AreEqual(1, handler.Reads);
+    }
+
+    [TestMethod]
+    public async Task WrongKindCannotMasqueradeAsTheSelectedAgent()
+    {
+        using var handler = new Handler((_, _) => Task.FromResult(Response(Resource("agent-a") with { Kind = "Other" })));
+        using var context = await ContextAsync(handler);
+        var cut = Render(context, Target("agent-a"));
+        Assert.IsEmpty(cut.FindComponents<AgentResourceSummary>());
+        Assert.AreEqual(ResourceLoadStatus.Forbidden, cut.FindComponent<ResourceLoadFeedback>().Instance.State.Status);
+    }
+
     private static readonly ResourceScopeRef Scope = ResourceScopeRef.Workspace(Guid.Parse("bbbbbbbb-0000-0000-0000-000000000001"));
 
     [TestMethod]

@@ -48,12 +48,17 @@ src/
   Agentstration.ResourcePlanning*/ Resource Plan contracts, lifecycle, API and relational storage
   ../aep/                            autonomous AEP SDK, CLI, Inspector, samples and tests
   ../awp/src/Agentstration.Awp.Abstractions/ provider-neutral AWP v1 wire contracts
-  Agentstration.Extensions.Ollama/   autonomous AEP-to-Ollama service
-  Agentstration.Extensions.LlamaCpp/ autonomous AEP-to-llama.cpp service
-  Agentstration.Extensions.LocalAI/  autonomous AEP-to-LocalAI service
-  Agentstration.Extensions.Git/      bounded AEP Git Source Provider service
-  Agentstration.Extensions.Crawl4AI/ optional bounded AEP web-acquisition Tool Provider service
-  Agentstration.Extensions.OpenApi/ optional bounded AEP OpenAPI schema-format and acquisition service
+  extensions/                      autonomous AEP extension executables
+    Agentstration.Extensions.Foundry/ optional Microsoft Foundry model provider
+    Agentstration.Extensions.Ollama/   AEP-to-Ollama service
+    Agentstration.Extensions.LlamaCpp/ AEP-to-llama.cpp service
+    Agentstration.Extensions.LocalAI/  AEP-to-LocalAI service
+    Agentstration.Extensions.Git/      bounded Git Source Provider service
+    Agentstration.Extensions.Crawl4AI/ bounded web-acquisition Tool Provider service
+    Agentstration.Extensions.OpenApi/ bounded OpenAPI schema-format and acquisition service
+    Agentstration.Extensions.OpenDal/ native OpenDAL storage service
+    Agentstration.Extensions.PostgreSql/ PostgreSQL document storage service
+    Agentstration.Extensions.Utilities/ deterministic utility Tool Provider service
   Agentstration.ModelProviders/      provider-neutral model-provider resolution through AEP
   Agentstration.Tools.Mcp/           Tool catalog, AEP-to-MCP resolution, official MCP client
   Agentstration.Runtime.Abstractions/
@@ -82,6 +87,7 @@ tests/
   Agentstration.Management.Storage.Tests/
   Agentstration.Management.Sources.Tests/
   Agentstration.Management.Api.Tests/
+  Agentstration.Management.Models.Api.Tests/
   Agentstration.Management.Bootstrap.Tests/
   Agentstration.Management.Security.Tests/
   Agentstration.Management.Aep.Tests/
@@ -144,8 +150,8 @@ The optional Foundry AEP extension is process-stateless with respect to projects
 | Control storage | SQLite by default or optional PostgreSQL in seven module-owned schemas, with optimistic concurrency and versioned migrations | richer relational projections and supported export/import |
 | Resource Planning | durable Workspace-scoped Resource Plans, deterministic materialization with explicit per-Agent Model and Runtime Profile bindings, reviewable ChangeSets, validation, governed application through canonical services, planning Tools, specialist Flows, and Console review UX | an official installable Pack |
 | Runtime plane | durable Run resources and events, SSE observation, cancellation/retry, durable Worker assignments with renewable leases and fencing, authenticated AWP registration and governed operations, independent MAF Worker processes, bounded pull-based claim/heartbeat transport, governed AWP model streaming over typed SSE events, Aspire/Compose/manual hosting, registry, reconciliation, and provider-neutral AWP v1 wire contracts | additional Runtime implementations, Kubernetes integration, and automatic checkpoint-based recovery after Worker loss |
-| Model providers | SQLite-backed extension registrations and provider bindings with ETag CRUD and usage protection, explicit configuration/Aspire refresh, dynamic AEP health/model discovery, persisted logical profiles, and provider-neutral `IChatClient` resolution | additional AEP extensions, cached discovery |
-| Storages | Governed immutable types, independent StorageType and Storage Console administration, explicit version publication, discoverable references, scoped generic Discover/Use grant administration/evaluation, manual Connected Service export mappings, JSON Schema validation, ETag lifecycle/reconciliation, Bootstrap, protected neutral resolution | ASP/AEP/Artifact adapters (#1040), dataset/Snapshot consumers (#1041/#1042), new user-permission work (#1077), UsePolicy administration (#1078), gated administration scenario (#1065) |
+| Model providers | SQLite-backed extension registrations and provider bindings with ETag CRUD and usage protection, explicit configuration/Aspire refresh, durable asynchronous AEP health/model discovery with bounded retries and cached status reads, exact-model staged Bootstrap dependencies, persisted logical profiles, and provider-neutral `IChatClient` resolution | additional AEP extensions |
+| Storages | Governed immutable types, independent StorageType and Storage Console administration, explicit version publication, discoverable references, scoped generic Discover/Use grant administration/evaluation, manual Connected Service export mappings, JSON Schema validation, ETag lifecycle/reconciliation, Bootstrap, protected neutral resolution | ASC/AEP/Artifact adapters (#1040), dataset/Snapshot consumers (#1041/#1042), new user-permission work (#1077), UsePolicy administration (#1078), gated administration scenario (#1065) |
 | Connected Services | Governed service and operation types (Core-, user-, Bootstrap- or extension-owned), exact type/Flow pins, Instance-/Tenant-/Workspace-owned remote-service definitions, durable Flow-backed operation discovery, schema-validated read-only operation materialization, typed Literal and late-bound Parameter/Secret inputs, scoped CRUD and reconciliation | invocation dispatch and explicit consumer export bindings, including Storage/OpenDAL adapters |
 | Work plane | `WorkItem` lifecycle, interactions, idempotent runtime events, results, canonical REST API | durable dispatch, retry/recovery, requester authorization, artifact storage |
 | Work storage | independent SQLite snapshots, indexed query fields, optimistic version concurrency | migrations and richer projections |
@@ -595,7 +601,7 @@ Storage and narrowing rule are selected. The existing transformation/projection
 Flows execute through Runtime/AWP; Storage preparation and sealing precede
 immutable Snapshot creation and separate activation. The first retained-output
 adapter supports builtin local Storages using a namespace distinct from mutable
-ASP objects. Existing Artifact-only Snapshots remain readable through their
+ASC objects. Existing Artifact-only Snapshots remain readable through their
 receipts. Projection request identities and pending evidence support restart
 recovery through the existing worker; current authorization is checked again.
 See [ADR-0207](../../decisions/0207-knowledge-publishes-retained-storage-content.md).
@@ -642,3 +648,34 @@ access uses its own publication TTL and explicit expired-serving option. Bounded
 history reconciliation preserves active work, read leases and immutable provenance;
 provider-qualified retirement can remain pending. See
 [ADR-0212](../../decisions/0212-source-content-lifecycle-and-ephemeral-handoff.md).
+
+Standalone startup always opens the listener after storage initialization and before
+phased Bootstrap. Readiness and execution remain fenced until initialization
+completes; `InitialBootstrapEnabled` controls only initial profile application.
+See [ADR-0243](../../decisions/0243-standalone-startup-always-runs-in-phases.md).
+
+During pending or failed startup, global Platform administrators alone can sign in
+or use retained Console/API sessions. Browser entry opens the dedicated
+`/startup/progress` view through the shared StepProgress component. A process-local
+Bootstrap observation port projects four actual coordinator stages and safe
+resource/dependency activity; authenticated admission and PlatformAdmin progress
+reads are non-cacheable and do not call providers or provision defaults. The same
+typed Console client supports embedded and independently hosted Console routing.
+A successful startup restores ordinary admission and redirects to the validated
+local destination. A terminal failure retains correction/restart guidance. This
+increment does not add a durable startup journal or change readiness's worker
+barrier. See [ADR-0244](../../decisions/0244-authenticated-startup-progress-and-admission.md).
+
+
+### Native function analysis boundary
+
+The existing Functions.Builtins module owns compiled function algorithms, dynamic
+content-contract analysis, XML declaration semantics and standard catalog metadata.
+Its idempotent DI extension registers implementations against Functions.Contracts;
+the generic Functions registry and Flow composition do not reference concrete
+builtin identities or implementations. Artifact-aware functions retain their
+existing governed reader and consume the Artifact public use-case boundary.
+The host accepts exact SchemaBinding proposals and validates content independently
+of pure analysis. Preview eligibility is explicit and defaults to unsupported for
+new implementations. No runtime, publication or deployment boundary changes;
+see ADR-0284.

@@ -390,13 +390,15 @@ public sealed class McpToolInvoker(
     Lazy<IToolDefinitionExecutor>? internalTools = null,
     Lazy<IEnumerable<IInternalMcpToolHandler>>? builtInTools = null,
     ICurrentRequestContext? requestContext = null,
-    Lazy<ISecretInputResolver>? secretInputs = null) : IToolInvoker
+    Lazy<ISecretInputResolver>? secretInputs = null,
+    AepMcpTransport? aepTransport = null) : IToolInvoker
 {
     public async ValueTask<JsonElement?> InvokeAsync(ToolExecutionContext context, CancellationToken cancellationToken = default) =>
         (await InvokeDetailedAsync(context, cancellationToken)).Output;
 
     public async ValueTask ValidateAsync(ToolExecutionContext context, CancellationToken cancellationToken = default)
     {
+        using var discovery = aepTransport?.BeginDiscoveryOperation(cancellationToken);
         var (tool, provider) = await ResolveAsync(context, cancellationToken);
         using var resolved = await ResolveInputsAsync(context, cancellationToken);
         ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, resolved.Value);
@@ -415,6 +417,7 @@ public sealed class McpToolInvoker(
 
     public async ValueTask<ToolInvocationResult> InvokeDetailedAsync(ToolExecutionContext context, CancellationToken cancellationToken = default)
     {
+        using var discovery = aepTransport?.BeginDiscoveryOperation(cancellationToken);
         try { return await InvokeCoreAsync(context, cancellationToken); }
         catch (Exception exception) when (exception is not OperationCanceledException && context.SecretInputs.Count > 0)
         {
@@ -508,7 +511,7 @@ public sealed class McpToolInvoker(
         var callerId = context.AgentId is not null ? $"agent:{context.AgentId}" : context.RunId is not null ? $"flow:{context.RunId}" : context.OwnerKind == ToolExecutionOwnerKind.Console ? $"console:{principalId:D}" : null;
         var invocation = new InternalMcpToolInvocation(tenantId, workspaceId, principalId, context.ToolCallId, context.CorrelationId,
             resolved.Value, callerKind, callerId, context.RunId, context.FlowStepId)
-        { ExposedTools = context.ExposedTools };
+        { ExposedTools = context.ExposedTools, Simulation = true };
         var builtIn = builtInTools?.Value.SingleOrDefault(value => string.Equals(value.Definition.Name, externalId, StringComparison.Ordinal));
         if (builtIn is not null)
             return new ToolInvocationResult(resolved.Protect(await builtIn.ExecuteAsync(invocation, cancellationToken)), null);

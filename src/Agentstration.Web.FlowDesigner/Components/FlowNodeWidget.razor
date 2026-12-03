@@ -4,14 +4,14 @@
         <UiIcon Name="settings" />
     </button>
     <span class="flow-port-handle input @(Node.Input.ContractProblem is null ? null : "contract-incompatible") @(Node.Locked ? "locked" : null)" tabindex="@(Node.Locked ? -1 : 0)" aria-disabled="@Node.Locked.ToString().ToLowerInvariant()" title="@PortTitle("input")" aria-label="@Localizer["InputConnectionHandle"]">
-        <PortRenderer Port="Node.Input" />
+        <FlowPortRenderer @key="Node.Input" Port="Node.Input" />
             <button type="button" class="flow-port-inspect input" title="@PortTitle("input")" aria-label="@Localizer["InspectPortNamed", "input"]"
                 @onpointerdown:stopPropagation="true" @onmousedown:stopPropagation="true" @onclick:stopPropagation="true" @onclick='() => InspectPortAsync("input")' aria-disabled="false"><span aria-hidden="true">i</span></button>
     </span>
     @if (Node.Outputs.FirstOrDefault(port => port.EventName == "process") is { } processingStart)
     {
         <span class="flow-port-handle processing-start @(processingStart.ContractProblem is null ? null : "contract-incompatible") @(Node.Locked ? "locked" : null)" tabindex="@(Node.Locked ? -1 : 0)" aria-disabled="@Node.Locked.ToString().ToLowerInvariant()" data-testid="artifact-processing-start-port" title="@PortTitle("process")" aria-label="@Localizer["ArtifactProcessingStartPort"]">
-            <PortRenderer Port="processingStart" />
+            <FlowPortRenderer @key="processingStart" Port="processingStart" />
             <button type="button" class="flow-port-inspect processing-start" title="@PortTitle("process")" aria-label="@Localizer["InspectPortNamed", "process"]"
                 @onpointerdown:stopPropagation="true" @onmousedown:stopPropagation="true" @onclick:stopPropagation="true" @onclick='() => InspectPortAsync("process")' aria-disabled="false"><span aria-hidden="true">i</span></button>
         </span>
@@ -19,7 +19,7 @@
     @if (Node.ProcessingResult is { } processingResult)
     {
         <span class="flow-port-handle processing-result @(processingResult.ContractProblem is null ? null : "contract-incompatible") @(Node.Locked ? "locked" : null)" tabindex="@(Node.Locked ? -1 : 0)" aria-disabled="@Node.Locked.ToString().ToLowerInvariant()" data-testid="artifact-processing-result-port" title="@PortTitle("result")" aria-label="@Localizer["ArtifactProcessingResultPort"]">
-            <PortRenderer Port="processingResult" />
+            <FlowPortRenderer @key="processingResult" Port="processingResult" />
             <button type="button" class="flow-port-inspect processing-result" title="@PortTitle("result")" aria-label="@Localizer["InspectPortNamed", "result"]"
                 @onpointerdown:stopPropagation="true" @onmousedown:stopPropagation="true" @onclick:stopPropagation="true" @onclick='() => InspectPortAsync("result")' aria-disabled="false"><span aria-hidden="true">i</span></button>
         </span>
@@ -36,7 +36,7 @@
             {
                 <span class="flow-port-label">@OutcomeSymbol(output)@output.EventName</span>
             }
-            <PortRenderer Port="output" />
+            <FlowPortRenderer @key="output" Port="output" />
             <button type="button" class="flow-port-inspect output" title="@PortTitle(output.EventName ?? "output")" aria-label="@Localizer["InspectPortNamed", output.EventName ?? "output"]"
                 @onpointerdown:stopPropagation="true" @onmousedown:stopPropagation="true" @onclick:stopPropagation="true" @onclick='() => InspectPortAsync(output.EventName ?? "output")' aria-disabled="false"><span aria-hidden="true">i</span></button>
         </span>

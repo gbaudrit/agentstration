@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Artifacts.Contracts;
 using Agentstration.DataSources.Contracts;
+using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -10,7 +11,7 @@ using Agentstration.Storage.Contracts;
 
 namespace Agentstration.DataSources;
 
-public sealed class DataSourceDatasetAcquisitionService(
+public sealed partial class DataSourceDatasetAcquisitionService(
     IResourceStore store,
     ICurrentRequestContext current,
     IRequestContextScopeFactory scopes,
@@ -20,7 +21,8 @@ public sealed class DataSourceDatasetAcquisitionService(
     IDataSourceAcquisitionFlowGateway flows,
     TimeProvider clock,
     IStoredArtifactRegistrar artifacts, IDataSourceHistoryMaintenance? history = null,
-    DataSourceDocumentStorage? documentStorage = null, IStoragePublicationGateway? recordPublications = null)
+    IStoragePublicationGateway? recordPublications = null,
+    IStructuredIngestion? structuredIngestion = null)
 {
     private readonly DataSourceExecutionContext execution = new(current, scopes);
     private readonly SemaphoreSlim admission = new(1, 1);
@@ -91,11 +93,11 @@ public sealed class DataSourceDatasetAcquisitionService(
             }
         }
         var dataset = await compositions.ResolveAsync(source, execution.ConsumerScope, cancellationToken);
-        if (dataset.Definition.Storage is null && records.Count(item => item.Value.Dataset is { Definition.Storage: null }
+        if (!dataset.Definition.Retained && records.Count(item => item.Value.Dataset is { Definition.Retained: false }
             && !Terminal(item.Value.State)) >= MaximumActiveDirectAcquisitions)
             throw Invalid("data_source_direct_capacity", "The Workspace direct acquisition capacity has been reached.");
         var hash = Digest(JsonSerializer.SerializeToUtf8Bytes(new { source.Uid, source.Generation, dataset }, JsonSerializerOptions.Web));
-        foreach (var prior in records.Where(item => dataset.Definition.Storage is not null && item.Value.DataSourceUid == source.Uid))
+        foreach (var prior in records.Where(item => dataset.Definition.Retained && item.Value.DataSourceUid == source.Uid))
             if (!Terminal((await SynchronizeAsync(prior, cancellationToken)).Value.State))
                 throw Invalid("data_source_acquisition_already_running", "An acquisition is already active for this dataset.");
         var id = string.IsNullOrWhiteSpace(idempotencyKey) ? $"acquisition-{Guid.NewGuid():N}"
@@ -140,7 +142,10 @@ public sealed class DataSourceDatasetAcquisitionService(
             acquisition.TenantId, acquisition.WorkspaceId, acquisition.CreatedBy)
         {
             LogicalScopeRef = acquisition.LogicalScopeRef,
-            TransientPayloads = acquisition.Dataset!.Definition.Storage is null,
+            CompositionDefinitionUseScopes = acquisition.Dataset!.Composition is not null
+                ? new Dictionary<string, ResourceScopeRef> { ["acquisition"] = acquisition.Dataset.OperationFlow!.DefinitionUseScopeRef ?? acquisition.Dataset.Operation.ScopeRef!.Value }
+                : new Dictionary<string, ResourceScopeRef>(),
+            TransientPayloads = !acquisition.Dataset!.Definition.Retained,
             Compositions = acquisition.Dataset.Composition?.Receipt?.Bindings
             ?? new Dictionary<string, IReadOnlyList<Agentstration.Flows.FlowCompositionCall>>()
         }, cancellationToken);
@@ -167,6 +172,26 @@ public sealed class DataSourceDatasetAcquisitionService(
     public async Task<StoredResource<DataSourceAcquisitionResource>> SynchronizeAsync(
         StoredResource<DataSourceAcquisitionResource> stored, CancellationToken cancellationToken)
     {
+        if (stored.Value.Dataset?.DurablePublication == true)
+        {
+            var observed = await ObserveCoreAsync(stored, true, cancellationToken);
+            if (observed.Value.State == stored.Value.State) return stored;
+            var observedValue = observed.Value with
+            {
+                Generation = checked(stored.Value.Generation + 1),
+                CompletedAt = Terminal(observed.Value.State)
+                    ? stored.Value.CompletedAt ?? DataSourceFlowOutcomeService.ResolveCompletedAt(stored.Value, observed.Value.CompletedAt) : null,
+                Progress = observed.Value.Progress is { } progress
+                    ? progress with { State = observed.Value.State.ToString(), ErrorCode = observed.Value.ErrorCode } : null,
+                Status = new()
+                {
+                    ProvisioningState = observed.Value.State == DataSourceAcquisitionState.Succeeded ? ProvisioningState.Succeeded
+                        : Terminal(observed.Value.State) ? ProvisioningState.Failed : ProvisioningState.Accepted
+                }
+            };
+            try { return await execution.InWorkspaceAsync(() => store.PutExactAsync(observedValue.ScopeRef!.Value, observedValue, stored.ETag, false, cancellationToken)); }
+            catch (ResourceConcurrencyException) { return stored; }
+        }
         if (Terminal(stored.Value.State))
         {
             if (stored.Value.State == DataSourceAcquisitionState.Succeeded && stored.Value.Manifest is null
@@ -196,18 +221,21 @@ public sealed class DataSourceDatasetAcquisitionService(
         DirectDataSourceResult? directResult = acquisition.DirectResult;
         var publication = acquisition.Publication;
         var recordContract = acquisition.RecordContract;
+        var expandedArtifacts = acquisition.ExpandedArtifacts;
         if (state == DataSourceAcquisitionState.Succeeded)
         {
             try
             {
                 await ValidateExecutionAsync(acquisition, cancellationToken);
                 if (run.Output is not { } output) throw Invalid("data_source_output_missing", "The operation returned no content.");
+                var expanded = acquisition.Dataset!.Composition is null ? null : ExpandedOutput(output);
+                expandedArtifacts = expanded?.Artifacts;
                 JsonRecordProjection? recordProjection;
-                try { recordProjection = acquisition.Dataset!.Composition is null ? null : JsonRecordProjection.Parse(output); }
+                try { recordProjection = expanded?.Records ?? (acquisition.Dataset.Composition is null ? null : JsonRecordProjection.Parse(output)); }
                 catch (ArgumentException) { throw Invalid("data_source_record_projection_invalid", "The JSON record result or contract is invalid."); }
                 if (recordProjection is not null)
                 {
-                    output = recordProjection.Value;
+                    if (expanded is null) output = recordProjection.Value;
                     recordContract = recordProjection.RecordContract;
                 }
                 if (output.ValueKind == JsonValueKind.Undefined || JsonSerializer.SerializeToUtf8Bytes(output).Length > compositions.MaximumValueBytes)
@@ -230,7 +258,7 @@ public sealed class DataSourceDatasetAcquisitionService(
                 var bytes = StorageRecordSets.Encode(output.EnumerateArray().ToArray());
                 if (bytes.Length > compositions.MaximumValueBytes)
                     throw Invalid("data_source_output_too_large", "The normalized output exceeds the bounded JSON payload limit.");
-                if (acquisition.Dataset.Definition.Storage is null)
+                if (!acquisition.Dataset.Definition.Retained)
                 {
                     directResult = new(bytes.Length, Digest(bytes), clock.GetUtcNow().AddMinutes(5), acquisition.IdempotencyKey ?? acquisition.Name);
                 }
@@ -242,7 +270,7 @@ public sealed class DataSourceDatasetAcquisitionService(
                     var digest = Digest(bytes);
                     if (acquisition.WriteNotAfter is null)
                     {
-                        var writing = acquisition with { Generation = checked(acquisition.Generation + 1), WriteNotAfter = clock.GetUtcNow().AddMinutes(4) };
+                        var writing = acquisition with { Generation = checked(acquisition.Generation + 1), WriteNotAfter = clock.GetUtcNow().Add(compositions.PublicationWriteTimeout) };
                         try
                         {
                             stored = await execution.InWorkspaceAsync(() => store.PutExactAsync(writing.ScopeRef!.Value, writing, stored.ETag, false, cancellationToken));
@@ -262,7 +290,7 @@ public sealed class DataSourceDatasetAcquisitionService(
                             throw Invalid("data_source_write_outcome_unknown", "The publication deadline expired without a confirmed record set.");
                         publication = await recordPublications.PrepareRecordsAsync(target, acquisition.Name, output.EnumerateArray().ToArray(), cancellationToken, acquisition.WriteNotAfter);
                         // Persist immutable membership before sealing. A retry never reruns acquisition or changes its publication identity.
-                        var prepared = acquisition with { Generation = checked(acquisition.Generation + 1), Publication = publication, RecordContract = recordContract };
+                        var prepared = acquisition with { Generation = checked(acquisition.Generation + 1), Publication = publication, RecordContract = recordContract, ExpandedArtifacts = expandedArtifacts };
                         stored = await execution.InWorkspaceAsync(() => store.PutExactAsync(prepared.ScopeRef!.Value, prepared, stored.ETag, false, cancellationToken));
                         acquisition = stored.Value;
                     }
@@ -270,20 +298,7 @@ public sealed class DataSourceDatasetAcquisitionService(
                         throw Invalid("data_source_publication_conflict", "The prepared record publication differs from the accepted output.");
                     await recordPublications.SealAsync(publication, cancellationToken);
                     result = new(publication.Key, publication.Version, publication.Length, publication.Sha256, string.Empty);
-                    var materialization = new ArtifactStorageMaterialization(new(acquisition.WorkspaceId), publication?.Target ?? target,
-                        result.Key, result.Version, bytes.Length, digest, publication)
-                    { RecordContract = recordContract };
-                    var artifact = await execution.InWorkspaceAsync(() => artifacts.RegisterStoredAsync(new(
-                        "dataset:" + acquisition.Uid.ToString("N"), acquisition.FlowRunId,
-                        new(acquisition.DataSourceScopeRef, acquisition.DataSourceNamespace, DataSourceResourceKinds.DataSource, acquisition.DataSourceName),
-                        acquisition.Name, "application/json", materialization, ProducerUid: acquisition.DataSourceUid,
-                        ProducerGeneration: acquisition.DataSourceGeneration, DataContract: JsonRecordProjection.Collection(recordContract)), cancellationToken));
-                    manifest = new()
-                    {
-                        Artifacts = [new() { ArtifactId = artifact.ArtifactId.ToString(),
-                    Kind = DataSourceArtifactKind.Durable, Disposition = DataSourceArtifactDisposition.Publishable,
-                    Name = acquisition.Name, MediaType = artifact.Receipt.MediaType, Digest = artifact.Receipt.Sha256 }]
-                    };
+                    manifest = await RegisterPublicationArtifactsAsync(acquisition with { ExpandedArtifacts = expandedArtifacts }, publication, recordContract, null, cancellationToken);
                 }
             }
             catch (Agentstration.Storage.StorageException exception) when (exception.StatusCode is 503 or 504 || exception.Code == "storage_publication_unavailable")
@@ -325,6 +340,7 @@ public sealed class DataSourceDatasetAcquisitionService(
             Content = result,
             Publication = state == DataSourceAcquisitionState.Succeeded ? publication : null,
             RecordContract = state == DataSourceAcquisitionState.Succeeded ? recordContract : null,
+            ExpandedArtifacts = state == DataSourceAcquisitionState.Succeeded ? expandedArtifacts : null,
             DirectResult = state == DataSourceAcquisitionState.Succeeded ? directResult : null,
             Manifest = state == DataSourceAcquisitionState.Succeeded ? manifest : null,
             CompletedAt = Terminal(state) ? clock.GetUtcNow() : null,
@@ -394,14 +410,14 @@ public sealed class DataSourceDatasetAcquisitionService(
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsRead, cancellationToken);
         if (acquisition.WorkspaceId != context.WorkspaceId || acquisition.TenantId != context.TenantId || acquisition.CreatedBy != context.PrincipalId
             || acquisition.LogicalScopeRef != execution.ConsumerScope || acquisition.State != DataSourceAcquisitionState.Succeeded
-            || acquisition.Dataset?.Definition.Storage is not null || acquisition.Dataset?.Definition.Lifecycle?.AllowDirect != true
+            || acquisition.Dataset?.Definition.Retained == true || acquisition.Dataset?.Definition.Lifecycle?.AllowDirect != true
             || acquisition.DirectResult is not { } receipt || receipt.RequestId != requestId || receipt.ExpiresAt <= clock.GetUtcNow())
             throw Invalid("data_source_direct_content_unavailable", "The direct result is unavailable outside its accepted projection handoff.");
         await ValidateExecutionAsync(acquisition, cancellationToken);
         var run = await flows.GetAsync(acquisition.WorkspaceId, acquisition.FlowRunId, acquisition.TenantId, acquisition.CreatedBy, cancellationToken);
         if (run?.Output is not { } output || run.State != DataSourceAcquisitionState.Succeeded)
             throw Invalid("data_source_direct_content_unavailable", "The ephemeral execution payload is no longer available.");
-        var projection = (acquisition.Dataset.Composition is null ? null : JsonRecordProjection.Parse(output))
+        var projection = (acquisition.Dataset.Composition is null ? null : ExpandedOutput(output)?.Records ?? JsonRecordProjection.Parse(output))
             ?? JsonRecordProjection.Normalize(output, acquisition.RecordContract);
         var bytes = StorageRecordSets.Encode(projection.Value.EnumerateArray().ToArray());
         if (bytes.Length != receipt.Length || !SameDigest(Digest(bytes), receipt.Sha256))
@@ -422,18 +438,22 @@ public sealed class DataSourceDatasetAcquisitionService(
             throw Invalid("data_source_content_unavailable", "The dataset content is unavailable.");
         if (acquisition.ContentRetiredAt is not null || acquisition.Content is not { } item || acquisition.State != DataSourceAcquisitionState.Succeeded)
             throw Invalid("data_source_content_unavailable", "The acquisition has no published content.");
-        var target = DataSourceDatasetCompositionService.Target(acquisition, execution.ConsumerScope);
-        if (acquisition.Publication is { } publication)
+        if (recordPublications is null || acquisition.Publication is not { } publication
+            || publication.Records?.DocumentPublication is not null || acquisition.RecordContract is null
+            || publication.Key != item.Key || publication.Version != item.Version
+            || publication.Length != item.Length || publication.Sha256 != item.Sha256)
+            throw ContentVersionUnavailable();
+        if (publication.DataSpace is null)
         {
-            if (documentStorage is null || publication.Records is null || acquisition.RecordContract is null || publication.Target.Storage != target.Storage
-                || publication.Target.DocumentCollectionUid != target.DocumentCollectionUid
-                || publication.Key != item.Key || publication.Version != item.Version
-                || publication.Length != item.Length || publication.Sha256 != item.Sha256)
+            var target = DataSourceDatasetCompositionService.Target(acquisition, execution.ConsumerScope);
+            if (publication.Records is null || publication.Target.Storage != target.Storage || publication.Target.DocumentCollectionUid is not null)
                 throw ContentVersionUnavailable();
-            return await documentStorage.ReadAsync(publication,
-                item, offset, maximumBytes, cancellationToken);
         }
-        throw ContentVersionUnavailable();
+        if (offset < 0 || offset > publication.Length || maximumBytes < 1 || publication.Target.Policy.MaximumReadBytes < 1)
+            throw Invalid("data_source_content_range_invalid", "The acquired content read exceeds its bounds.");
+        var bytes = await recordPublications.ReadAsync(publication, offset,
+            Math.Min(maximumBytes, publication.Target.Policy.MaximumReadBytes), cancellationToken);
+        return new(item, offset, Convert.ToBase64String(bytes.Span), offset + bytes.Length == item.Length);
     }
 
     public async Task<StoredResource<DataSourceAcquisitionResource>> ReconcileArtifactAsync(
@@ -441,29 +461,13 @@ public sealed class DataSourceDatasetAcquisitionService(
     {
         var acquisition = stored.Value;
         if (acquisition.State != DataSourceAcquisitionState.Succeeded || acquisition.Manifest is not null
-            || acquisition.Dataset is null || acquisition.Content is not { Sha256: { } digest } item) return stored;
+            || acquisition.Dataset is null || acquisition.Content is not { Sha256: not null }) return stored;
         if (execution.RequireContext("data_source_context_required").PrincipalId != acquisition.CreatedBy)
             throw Invalid("data_source_access_denied", "Artifact reconciliation requires the original acquisition caller.");
         _ = await ReadAsync(acquisition, 0, 1, cancellationToken);
-        var materialization = new ArtifactStorageMaterialization(new(acquisition.WorkspaceId),
-            acquisition.Publication?.Target ?? DataSourceDatasetCompositionService.Target(acquisition, execution.ConsumerScope),
-            item.Key, item.Version, item.Length, digest, acquisition.Publication)
-        { RecordContract = acquisition.RecordContract };
-        var artifact = await execution.InWorkspaceAsync(() => artifacts.RegisterStoredAsync(new(
-            "dataset:" + acquisition.Uid.ToString("N"), acquisition.FlowRunId,
-            new(acquisition.DataSourceScopeRef, acquisition.DataSourceNamespace, DataSourceResourceKinds.DataSource, acquisition.DataSourceName),
-            acquisition.Name, "application/json", materialization, ProducerUid: acquisition.DataSourceUid,
-            ProducerGeneration: acquisition.DataSourceGeneration, DataContract: JsonRecordProjection.Collection(acquisition.RecordContract!)), cancellationToken));
-        var updated = acquisition with
-        {
-            Generation = checked(acquisition.Generation + 1),
-            Manifest = new()
-            {
-                Artifacts = [new() { ArtifactId = artifact.ArtifactId.ToString(), Kind = DataSourceArtifactKind.Durable,
-                Disposition = DataSourceArtifactDisposition.Publishable, Name = acquisition.Name,
-                MediaType = artifact.Receipt.MediaType, Digest = artifact.Receipt.Sha256 }]
-            }
-        };
+        var manifest = await RegisterPublicationArtifactsAsync(acquisition, acquisition.Publication!, acquisition.RecordContract!,
+            acquisition.Dataset.DurablePublication ? "publication-register" : null, cancellationToken);
+        var updated = acquisition with { Generation = checked(acquisition.Generation + 1), Manifest = manifest };
         return await execution.InWorkspaceAsync(() => store.PutExactAsync(updated.ScopeRef!.Value, updated, stored.ETag, false, cancellationToken));
     }
 

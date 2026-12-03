@@ -1,0 +1,33 @@
+apiVersion: agentstration.io/v1
+kind: Storage
+metadata:
+  name: rss-2-0-postgresql
+  namespace: default
+definition:
+  displayName: RSS 2.0 PostgreSQL JSONB
+  configuration: {}
+  type:
+    extensionContribution:
+      extensionId: agentstration.extensions.postgresql
+      contributionId: postgresql.jsonb
+      version: 1.0.0
+      kind: StorageType
+  connectedService:
+    resourceRef:
+      name: rss-2-0-postgresql
+  bindings:
+    - {requirementId: host, exportName: host}
+    - {requirementId: port, exportName: port}
+    - {requirementId: database, exportName: database}
+    - {requirementId: username, exportName: username}
+    - {requirementId: password, exportName: password}
+  envelope:
+    get: true
+    put: true
+    delete: false
+    query: true
+    publish: true
+    maximumDocumentBytes: 65536
+    maximumResultBytes: 196608
+    maximumPageSize: 50
+    queryProfiles: [odata/4.01]

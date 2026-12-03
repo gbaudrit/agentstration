@@ -9,6 +9,23 @@ namespace Agentstration.Web.Tests;
 public sealed partial class KnowledgeSourceEditorTests
 {
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ContentFlowPickerOffersAuthoredFlowsAndExcludesSystemOrchestration(bool systemManaged)
+    {
+        var input = JsonSerializer.SerializeToElement(new { type = "string" });
+        var client = new FlowClientStub
+        {
+            SystemManagedTransformation = systemManaged,
+            SequenceGraph = new() { ContentTransformation = true, EntryStep = "input", InputSchema = input, OutputSchema = input }
+        };
+        using var context = CreateContext(new KnowledgeClientStub(), flows: client);
+        var rendered = context.Render<FlowSequenceEditor>();
+        rendered.WaitForAssertion(() => Assert.AreEqual("false", rendered.Find("[data-testid=flow-sequence-editor]").GetAttribute("aria-busy")));
+        Assert.AreEqual(systemManaged, rendered.Find("[data-testid=flow-sequence-add]").HasAttribute("disabled"));
+    }
+
+    [TestMethod]
     public async Task AQueuedAddDuringCatalogRefreshCannotReadAPartialCatalogOrMutateTheSequence()
     {
         var input = JsonSerializer.SerializeToElement(new

@@ -1,16 +1,59 @@
 # Governed structured documents
 
-The active [#1150](https://github.com/gbaudrit/agentstration/issues/1150) vertical
-adds JSON documents and queries to ASP without changing the existing content
-profile. PostgreSQL JSONB is an optional autonomous provider. Memory integration
-[#1156](https://github.com/gbaudrit/agentstration/issues/1156) remains on hold.
+## Structured acquisition on the integration branch
+
+For a structured Data Source, choose a DataSpace with an adopted model, preview
+the correspondence from the logical source schema and confirm the mapping. RSS
+can use the pinned XML adaptation at this step. Saving the Data Source retains
+the DataSpace, model revision, entity set and mapping. Acquisitions publish
+through ASC. Query and Tools use the retained publication. Content acquisition
+accepts a content-capable Storage or an explicitly enabled direct acquisition.
+
+The cutover in [#1457](https://github.com/gbaudrit/agentstration/issues/1457)
+has the following consumer inventory.
+
+| Consumer | Status |
+|---|---|
+| Data Source configuration, execution, retained reads and Query selection | Structured acquisitions use DataSpace receipts. The Data Source contract rejects collection fields. |
+| Storage Console, direct document endpoints and collection Tool relays | Removed. Governed DataSpace writes and direct ingestion Tools are tracked in [#1468](https://github.com/gbaudrit/agentstration/issues/1468) and [#1469](https://github.com/gbaudrit/agentstration/issues/1469). |
+| PostgreSQL preview and Nantes fixtures | The Storage definitions contain infrastructure bindings. The Nantes sample Data Sources retain original content until configured with a DataSpace. |
+| Structured Knowledge output and Snapshot queries | Still rely on the previous immutable collection path. Their DataSpace publication and selector cutover belongs to [#1461](https://github.com/gbaudrit/agentstration/issues/1461). Removing the remaining Storage declarations and provider binding follows that cutover. |
+
+## Structured ingestion limits
+
+Set these limits under `Agentstration:StructuredIngestion` in the Web and PostgreSQL extension settings.
+When running through AppHost, set the section in AppHost to forward overrides to both processes.
+For a process environment override, use keys such as `Agentstration__StructuredIngestion__MaximumInputBytes`.
+
+| Setting | Default | Scope |
+|---|---:|---|
+| `MaximumInputBytes` | 10 MiB | Original content before adaptation, including retained objects. |
+| `MaximumLogicalBytes` | 10 MiB | Logical JSON sent to ASC, including properties later excluded by the mapping. |
+| `MaximumJsonDepth` / `MaximumJsonArrayItems` | 16 / 1024 | JSON nesting and array sizes in ingestion and protected binding requests. |
+| `MaximumRecordsPerPublication` | 100 | New structured records per entity set in a publication. |
+| `MaximumDefinitionBytes` | 64 KiB | An effective model, logical source schema, mapping or adaptation definition. |
+| `MaximumRequestBytes` | 100,000 bytes | Protected binding requests and ordinary document operations. |
+| `MaximumIngestionRequestBytes` | 11 MiB | Full MCP request budget for ingestion, including protocol overhead. |
+
+HTTP acquisition and XML adaptation also enforce their own configured
+`DataSourceContent`, `FunctionContent` and `XmlContent` budgets. Retained
+content uses the configured `StorageContent` budgets. The Storage
+envelope declares its limits per materialized record and per ASC result.
+Align the Web and provider settings when increasing the logical payload budget,
+and leave room for JSON encoding and the MCP envelope in the wire budget.
+
+## Previous collection design
+
+The sections below describe the previous collection contract and the remaining
+Knowledge implementation. The original delivery had a separate ASC content
+profile and an autonomous PostgreSQL JSONB provider.
 
 ## Contract and responsibilities
 
 | Boundary | Responsibility |
 |---|---|
-| ASP Abstractions / Server / Client | `asp.documents/1`, canonical MCP schemas, exact logical selection, conditional document operations, query profile pins, protected cursors and optional immutable publication |
-| ASP OData | Optional `odata/4.01@1.0` grammar/model binding through Microsoft.OData.Core; no generic public parser AST |
+| ASC Abstractions / Server / Client | `asc.documents/1`, canonical MCP schemas, exact logical selection, conditional document operations, query profile pins, protected cursors and optional immutable publication |
+| ASC OData | Optional `odata/4.01@1.0` grammar/model binding through Microsoft.OData.Core; no generic public parser AST |
 | AEP | Authenticated contribution discovery, typed capabilities and the existing protected `/aep/storage/bindings` exchange |
 | Connected Service | Typed host, port, database, username and secured password exports; existing Parameter and Secret resolution |
 | Storage | Exact implementation/service/export pins, common operation envelope and logical collection declarations |
@@ -28,14 +71,14 @@ sequenceDiagram
     participant Tool as Governed relay
     participant Product as Document gateway
     participant Service as Connected Service / Secrets
-    participant Extension as AEP / ASP provider
+    participant Extension as AEP / ASC provider
     participant Database as Optional PostgreSQL
     Caller->>Tool: Public operation arguments
     Tool->>Product: Fixed exact Storage, collection, profile
     Product->>Product: Reauthorize current scope, Use, operation and limits
     Product->>Service: Resolve explicit exports and short-lived Secret capability
     Product->>Extension: Protected binding on existing AEP channel
-    Product->>Extension: Canonical ASP MCP operation
+    Product->>Extension: Canonical ASC MCP operation
     Extension->>Extension: Enforce fixed selection, policy and query limits
     Extension->>Database: Partitioned parameterized SQL
     Database-->>Caller: Bounded document/page through governed boundaries
@@ -74,7 +117,7 @@ The initial profile uses standard OData expressions in a JSON options object:
 }
 ```
 
-The outer ASP request supplies `pageSize` and an optional opaque `cursor`. The
+The outer ASC request supplies `pageSize` and an optional opaque `cursor`. The
 profile does not expose `$top`, `$skip`, SQL, joins, `$expand`, arbitrary functions
 nested lambda captures or nested transformation pipelines. Supported features include comparisons,
 `and`/`or`/`not`, bounded `in`, `contains`/`startswith`/`endswith`, `any`/`all`,
@@ -99,7 +142,7 @@ JSON Pointers; remote references, cycles and unsupported unions fail explicitly.
 Schemas are bounded to 64 KiB, eight expansion levels and 2,048 expanded nodes.
 Validation uses JsonSchema.Net without remote resolution. The original schema
 remains stored and hashed; expansion is only an internal validation/query model.
-This ASP profile does not change the separate Schema-family contracts attached
+This ASC profile does not change the separate Schema-family contracts attached
 to acquired Artifacts. Shared Schema discovery/adoption across OpenAPI, Artifacts
 and collections is tracked separately in [#1172](https://github.com/gbaudrit/agentstration/issues/1172).
 Invalid collection definitions return
@@ -119,7 +162,7 @@ Limits are 64 expression nodes, depth 12, four sort keys, 32 in-list values,
 by policy. Aggregate results fit one bounded page or fail explicitly. Request
 payloads, parsing, SQL execution and cancellation remain bounded. Cursor integrity
 binds caller/grant, StoreRef, collection/publication, exact profile/model, query
-and page size. ASP cursors expire after five minutes; Knowledge continuations use
+and page size. ASC cursors expire after five minutes; Knowledge continuations use
 a shorter four-minute bound and an existing retention lease.
 
 Get accepts an optional exact current revision. Put without `expectedRevision`
@@ -131,7 +174,7 @@ unavailable exact version. Errors and traces do not log document bodies or Secre
 
 ## Optional PostgreSQL extension
 
-Publish or run `src/Agentstration.Extensions.PostgreSql` independently, enroll it
+Publish or run `src/extensions/Agentstration.Extensions.PostgreSql` independently, enroll it
 through the existing AEP workflow and explicitly create its Connected Service and
 Storage. The contributed `postgresql.jsonb@1.0.0` requirements are typed `host`,
 `port`, `database`, `username` and secured `password`. No automatic connection or
@@ -148,7 +191,7 @@ loopback host. `ProvisionSchema=true` is an operator-owned setup option. Product
 roles can instead receive the provisioned tables and DML rights separately from
 the provisioning role.
 
-The extension owns the `asp_jsonb` layout. Compound keys independently constrain
+The extension owns the `asc_jsonb` layout. Compound keys independently constrain
 Store, binding, collection, publication and document. A path-ops GIN index supports
 the extra containment predicate used for declared scalar equality. Typed range
 and sort expressions can use bounded scans; SQL timeouts and collection limits
@@ -162,7 +205,9 @@ connection configuration, and SQL commands time out after ten seconds.
 Aspire startup is opt-in with `PostgreSqlDocuments:Enabled=true`. It starts the
 extension and reuses development AEP enrollment; it does not provision a database
 or invent service bindings. The default product still runs without PostgreSQL.
-The container distribution is `deploy/postgresql-documents/Dockerfile`.
+The independently versioned OCI distribution uses catalogue ID `postgresql` and the
+shared `Dockerfile.extension`; see [image packaging](../contributing/image-packaging.md#postgresql-document-storage-extension).
+The existing `deploy/postgresql-documents/Dockerfile` remains a development build recipe.
 
 Relational access to existing databases, governed SQL, JSONPath, full-text search,
 pgvector, embeddings and hybrid Search are future profiles/capabilities. None is
@@ -250,7 +295,7 @@ content from retirement, subject to current authorization on every request.
 ## Deterministic validation
 
 The provider test project runs the same MCP cases with a bounded memory fixture
-and, when `AGENTSTRATION_TEST_ASP_POSTGRES` is set, a dedicated local PostgreSQL.
+and, when `AGENTSTRATION_TEST_ASC_POSTGRES` is set, a dedicated local PostgreSQL.
 Product tests exercise real AEP contributions, late-bound Secrets, MCP, separate
 agent relays, acquired JSON normalization and historical Snapshot queries. They
 require neither an LLM nor internet access at execution time.
@@ -373,10 +418,55 @@ logical Snapshot Artifacts.
 
 `StorageDocumentCapabilities.DocumentSelection` advertises implemented trusted
 read-only document subsets. The gateway requires this capability and an exact
-publication for a non-null `StorageDocumentTarget.DocumentIds`. ASP's corresponding
+publication for a non-null `StorageDocumentTarget.DocumentIds`. ASC's corresponding
 policy set is bounded to 100 unique logical IDs; null means unrestricted within
 the already authorized collection/publication, while an empty set selects no
 records. Intersection never widens a set. Subset policies cannot authorize
 mutation/publication and fail for providers without explicit subset support.
 PostgreSQL applies the parameterized restriction before aggregates and paging.
 No IDs or physical selectors become caller-editable relay arguments.
+
+## DataSpace model adoption and PostgreSQL development storage
+
+A DataSpace is a scoped resource with its own UID and provider-authorized
+model revisions. Create it with an exact Storage reference, then adopt a
+reviewed CSDL JSON 4.01 Schema through the DataSpace Console or the
+`/api/data-spaces/{name}/adopt` operation. Adoption checks the observed
+resource ETag and provider support before saving the model and derived
+entity-set UIDs.
+
+The PostgreSQL reference layout includes an independent DataSpace identity
+in the physical publication and record partitions. An existing disposable
+development database with the previous document layout requires an explicit
+reseed into a new empty database and a matching Storage configuration.
+Operator-controlled provisioning creates the expected layout in that
+database. Ordinary startup preserves existing tables and stored data.
+
+## Diagnosing publication failures
+
+The publication step shows diagnostics explicitly published by the extension in
+the Flow Run and acquisition details. AEP and ASC carry the provider's code,
+bounded display message, and failure category. The category determines retry
+eligibility. Agentstration displays the message in the language supplied by the
+extension.
+
+For PostgreSQL, a missing or incompatible JSONB layout reports
+`data_space_provider_backend_schema_unavailable` when a schema object is absent,
+or `data_space_provider_backend_schema_column_missing` (SQLSTATE `42703`) when a
+layout is missing a required column, such as `asc_jsonb.publications.space_id`.
+Provisioning creates missing objects and leaves existing table layouts as they
+are. Use an empty, explicitly provisioned database for a development reseed.
+Authentication, PostgreSQL permissions, TLS,
+and protected Secret access each have their own diagnostics. The extension trace
+records the PostgreSQL SQLSTATE when available.
+
+Temporary Storage failures can retry within `PublicationWriteTimeout`, which
+defaults to four minutes from the first write and respects the ASC validity window.
+`Agentstration:DataSourceContent:MaximumPublicationAttempts` includes the first
+attempt. `PublicationRetryInitialDelay` and `PublicationRetryMaximumDelay` in the
+same configuration section bound the exponential delay. The defaults are six
+attempts, a two-second initial delay, and a twenty-second delay cap. Configuration
+and authorization failures end the step with their cause. The acquisition retry
+reuses the accepted publication within its original write window. For an expired
+write window, start a new acquisition explicitly once the original outcome has
+been checked.

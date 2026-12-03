@@ -88,11 +88,15 @@ public sealed class SchemaManagementService(
     }
 
     public async Task<StoredResource<SchemaVersionResource>> PublishAsync(ResourceScopeRef scopeRef,
-        ResourceNamespace @namespace, string name, string version, CancellationToken cancellationToken)
+        ResourceNamespace @namespace, string name, string version, CancellationToken cancellationToken,
+        Guid? expectedSchemaUid = null, long? expectedGeneration = null)
     {
         ValidateVersion(version);
         var source = await GetExactAsync(scopeRef, @namespace, name, cancellationToken)
             ?? throw new SchemaNotFoundException(@namespace, name);
+        if (expectedSchemaUid is { } uid && source.Value.Uid != uid
+            || expectedGeneration is { } generation && source.Value.Generation != generation)
+            throw new ResourceConcurrencyException("Refresh the Schema draft before publishing.");
         var hash = DefinitionHash(source.Value);
         if (await GetVersionAsync(scopeRef, @namespace, name, version, cancellationToken) is { } existing)
         {
@@ -133,6 +137,11 @@ public sealed class SchemaManagementService(
         await AuditAsync(SecurityAuditActions.SchemaVersionPublished, scopeRef, cancellationToken);
         return stored;
     }
+
+    public Task ValidateForCreateAsync(SchemaResource resource, CancellationToken cancellationToken) =>
+        ValidateAsync(resource, cancellationToken);
+
+    public static void ValidatePublicationVersion(string version) => ValidateVersion(version);
 
     private async Task ValidateAsync(SchemaResource resource, CancellationToken cancellationToken)
     {

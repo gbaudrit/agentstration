@@ -1,0 +1,163 @@
+@using Agentstration.DataSpaces
+@using Agentstration.Web.Components.Pages
+@implements IDisposable
+@inject IDataMaterializationsClient Client
+@inject ConsoleContextState Context
+@inject IServiceProvider Services
+@inject NavigationManager Navigation
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
+
+<PageTitle>@(snapshot?.Value.DisplayName ?? Name ?? T("Materialization.Create")) · Agentstration</PageTitle>
+@if (Name is null)
+{
+    <PageHeader CollectionHref="/data-materializations" CollectionLabel="@T("Materialization.List")" Title="@T("Materialization.Create")" />
+    @if (CanWrite)
+    {
+        <MaterializationPublicationForm Scope="Scope" OwnerNamespace="Namespace" Published="PublishedAsync" />
+    }
+}
+else
+{
+    <ConsoleResourceDetailsTemplate CollectionHref="/data-materializations" CollectionLabel="@T("Materialization.List")"
+        Resource="@snapshot?.Value" RequestedAddress="@RequestedAddress" ResourceIdentity="@RouteKey"
+        Name="@(snapshot?.Value.DisplayName ?? Name)" ResourceType="@T("Materialization.Definition")" Domain="data" IconName="database"
+        SectionState="sections" SectionPresentations="Presentations" AdditionalSections="VersionSections"
+        LoadState="load" OnRetry="LoadAsync" OnRefresh="LoadAsync" Yaml="@Yaml" YamlReadOnly="true"
+        SectionTestIdPrefix="data-materialization" TestId="data-materialization-details">
+        <OverviewConfiguration>
+            @if (snapshot?.Value.Versions.LastOrDefault() is { } latest)
+            {
+                <p>@T("Materialization.PublicationVersion") <code>@latest.Version</code></p>
+            }
+        </OverviewConfiguration>
+        <DefinitionContent Context="section">
+            @if (snapshot is not null)
+            {
+                <ResourceDefinitionForm Id="materialization-definition" EditContext="definition" FieldLabels="FieldLabels" Sections="Presentations"
+                    SectionState="sections" SectionContent="ReadOnlySection" ReadOnly="true" />
+            }
+        </DefinitionContent>
+        <AdditionalContent Context="section">
+            @if (section == "versions" && snapshot is { Value: var saved })
+            {
+                <FormSection Title="@T("Materialization.Versions")">
+                    <FormField Label="@T("Materialization.PublicationVersion")">
+                        <ClearableSelect TValue="string" AllowClear="false" @bind-Value="selectedVersion">
+                            @foreach (var entry in saved.Versions.Reverse())
+                            {
+                                <option value="@entry.Version">@entry.Version</option>
+                            }
+                        </ClearableSelect>
+                    </FormField>
+                    @if (saved.Versions.FirstOrDefault(entry => entry.Version == selectedVersion) is { } inspected)
+                    {
+                        <MaterializationMapping Source="inspected.Source" Target="inspected.Target" Mapping="inspected.Mapping" />
+                    }
+                </FormSection>
+                @if (CanWrite && !saved.Governance.IsManaged && ResourceOwnershipContext.CanManage(saved.ScopeRef, Services))
+                {
+                    <FormSection Title="@T("Materialization.Publish")" Collapsible="true" InitiallyCollapsed="true">
+                        <MaterializationPublicationForm Scope="Scope" OwnerNamespace="Namespace" Current="snapshot" Published="PublishedAsync" />
+                    </FormSection>
+                }
+            }
+        </AdditionalContent>
+    </ConsoleResourceDetailsTemplate>
+}
+
+@code {
+    [Parameter] public string? Name { get; set; }
+    [Parameter] public string? ScopeQuery { get; set; }
+    [Parameter] public string? NamespaceQuery { get; set; }
+    [Parameter] public string? ContextQuery { get; set; }
+    private readonly CancellationTokenSource cancellation = new();
+    private readonly ResourceSectionState sections = new();
+    private readonly EditContext definition = new(new object());
+    private ResourceSnapshot<DataMaterializationResource>? snapshot;
+    private ResourceLoadState load = new(ResourceLoadStatus.Loading);
+    private string? loaded, selectedVersion;
+    private int loadVersion;
+    private string RouteKey => $"{Name}|{ScopeQuery}|{NamespaceQuery}|{ContextQuery}";
+    private bool CanWrite => Context.HasPermission(AuthorizationPermissions.ResourcesWrite);
+    private ResourceAddress? RequestedAddress => Name is null ? null : ResourceAddress.Create(Namespace, DataMaterializationKinds.DataMaterialization, Name);
+    private ResourceScopeRef Scope => ResourceScopeRef.Parse(ScopeQuery ?? Context.Current?.SelectedScopeRef ?? "/instance");
+    private ResourceNamespace Namespace => ResourceNamespace.Parse(NamespaceQuery);
+    private string? Yaml => snapshot is { Value: var saved }
+        && saved.Versions.SingleOrDefault(version => version.Version == selectedVersion) is { } inspected
+        ? ResourceManifestSerializer.ToYaml(new
+        {
+            saved.ApiVersion, saved.Kind, Metadata = new { saved.Name, saved.Namespace },
+            Definition = new { saved.DisplayName, inspected.Version, Effective = DataMaterializationService.PortableDefinition(inspected) }
+        }) : null;
+    private IReadOnlyList<ResourceNavigationItem> VersionSections => [new("versions", T("Materialization.Versions"), "code")];
+    private static IReadOnlyDictionary<string, string> FieldLabels { get; } = new Dictionary<string, string>();
+    private static IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations { get; } = new Dictionary<string, ResourceSectionPresentation>
+    {
+        ["definition/identity"] = new() { ReadOnly = true }, ["definition/configuration"] = new() { ReadOnly = true }, ["yaml"] = new() { ReadOnly = true }
+    };
+    private RenderFragment<string> ReadOnlySection => path => @<FormSection Title="@T(path == "definition/identity" ? "Materialization.Definition" : "Materialization.Versions")">
+        @if (snapshot is { Value: var saved })
+        {
+            @if (path == "definition/identity")
+            {
+                <ResourceIdentitySummary DisplayName="@saved.DisplayName" TechnicalName="@saved.Name" ResourceUid="@saved.Uid"
+                    Namespace="@saved.Namespace.Value" Labels="saved.Metadata.Tags">
+                    <Scope><ResourceScopeBadge ScopeRef="saved.ScopeRef" /></Scope>
+                </ResourceIdentitySummary>
+            }
+            else { <p>@T("Materialization.PublicationVersion") <code>@saved.Versions.LastOrDefault()?.Version</code></p> }
+        }
+    </FormSection>;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded == RouteKey) return;
+        loaded = RouteKey;
+        snapshot = null;
+        selectedVersion = null;
+        await Context.EnsureLoadedAsync(cancellation.Token);
+        if (Name is not null) await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (Name is null) return;
+        var revision = ++loadVersion;
+        load = new(ResourceLoadStatus.Loading);
+        try
+        {
+            var next = await Client.GetAsync(new(Scope, Namespace, DataMaterializationKinds.DataMaterialization, Name), cancellation.Token);
+            if (revision != loadVersion) return;
+            snapshot = next;
+            selectedVersion ??= next.Value.Versions.LastOrDefault()?.Version;
+            load = new(ResourceLoadStatus.Ready);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or ArgumentException)
+        {
+            if (revision != loadVersion) return;
+            snapshot = null;
+            load = new((exception as AgentstrationApiException)?.StatusCode switch
+            {
+                System.Net.HttpStatusCode.NotFound => ResourceLoadStatus.NotFound,
+                System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized => ResourceLoadStatus.Forbidden,
+                _ => ResourceLoadStatus.Failed
+            });
+        }
+    }
+
+    private async Task PublishedAsync(DataMaterializationReference reference)
+    {
+        if (Name is null)
+        {
+            Navigation.NavigateTo(ResourceOwnershipContext.Resource(Services, "/data-materializations", reference.Address.Name,
+                reference.Address.Namespace, reference.Address.ScopeRef) + "#versions");
+            return;
+        }
+        selectedVersion = reference.Version;
+        await LoadAsync();
+    }
+
+    private string T(string key) => Localizer[key].Value;
+    public void Dispose() { loadVersion++; cancellation.Cancel(); cancellation.Dispose(); }
+}

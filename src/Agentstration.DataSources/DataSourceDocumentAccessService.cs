@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
+using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -9,11 +10,12 @@ using Agentstration.Storage.Contracts;
 namespace Agentstration.DataSources;
 
 /// <summary>Queries exact retained acquisition evidence, including the first acquisition chosen by a dynamic request.</summary>
-public sealed class DataSourceDocumentAccessService(DataSourceAcquisitionService acquisitions,
-    DataSourceManagementService sources, IResourceStore store, IStorageDocumentGateway documents,
+public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitionService acquisitions,
+    DataSourceManagementService sources, IResourceStore store,
     ICurrentRequestContext current, IRequestContextScopeFactory scopes, IAuthorizationService authorization,
     DescendantResourceUseAuthorizer useAuthorizer, IOperationalTopologyProvisioner topology,
-    IDataSourceDocumentCursorProtector protector, TimeProvider clock)
+    IDataSourceDocumentCursorProtector protector, TimeProvider clock,
+    IDataSpacePublicationQuery? structured = null)
 {
     private const int MaximumCursorLength = 32768;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -27,12 +29,12 @@ public sealed class DataSourceDocumentAccessService(DataSourceAcquisitionService
     public async Task<DataSourceDocumentDescription> DescribeAsync(ResourceNamespace ns, string id, CancellationToken ct)
     {
         var acquisition = (await acquisitions.GetAsync(ns, id, ct)).Value;
-        var publication = Publication(acquisition);
-        var selection = Selection(acquisition, Contract(publication));
-        var (source, _) = await AuthorizeAsync(selection, false, ct);
-        var target = ReadTarget(publication.Target, source);
-        var description = await documents.DescribeAsync(target, ct);
-        return new(selection, acquisition.Name, acquisition.Uid, publication.Publication.Id, description);
+        var retained = StructuredPublication(acquisition);
+        var description = await StructuredDescriptionAsync(acquisition, retained, ct);
+        var profile = description.QueryProfiles.FirstOrDefault() ?? throw Error("data_source_document_contract_mismatch");
+        var selection = Selection(acquisition, StructuredContract(description, profile));
+        _ = await AuthorizeAsync(selection, false, ct);
+        return new(selection, acquisition.Name, acquisition.Uid, retained.PublicationId, description);
     }
 
     public async Task<DataSourceDocumentQueryResult> QueryAcquisitionAsync(ResourceNamespace ns, string id,
@@ -41,20 +43,22 @@ public sealed class DataSourceDocumentAccessService(DataSourceAcquisitionService
 
     public async Task<DataSourceDocumentDescription> ResolveAsync(DataSourceDocumentSelection selection, CancellationToken ct)
     {
-        var (source, workspace) = await AuthorizeAsync(selection, false, ct);
+        if (selection.DataSpacePublication is { } standalone)
+            return await DescribeStandaloneAsync(selection, standalone, ct);
+        var (_, workspace) = await AuthorizeAsync(selection, false, ct);
         var acquisition = await ResolveAcquisitionAsync(selection, null, workspace, ct);
-        var publication = Publication(acquisition);
-        EnsureContract(selection, publication);
-        var description = await documents.DescribeAsync(ReadTarget(publication.Target, source), ct);
-        if (!description.Policy.Query || !description.QueryProfiles.Contains(selection.Contract.Profile))
-            throw Error("data_source_document_contract_mismatch");
-        return new(selection, acquisition.Name, acquisition.Uid, publication.Publication.Id, description);
+        var retained = StructuredPublication(acquisition);
+        var capabilities = await StructuredDescriptionAsync(acquisition, retained, ct, selection.ReadModelRevisionUid);
+        EnsureStructuredContract(selection, capabilities);
+        return new(selection, acquisition.Name, acquisition.Uid, retained.PublicationId, capabilities);
     }
 
     public async Task<DataSourceDocumentQueryResult> QueryAsync(DataSourceDocumentSelection selection,
         DataSourceDocumentQueryRequest request, CancellationToken ct)
     {
-        var (source, workspace) = await AuthorizeAsync(selection, true, ct);
+        if (selection.DataSpacePublication is { } standalone)
+            return await QueryStandaloneAsync(selection, standalone, request, ct);
+        var (_, workspace) = await AuthorizeAsync(selection, true, ct);
         var caller = execution.RequireContext("data_source_context_required");
         CursorState session;
         DataSourceAcquisitionResource acquisition;
@@ -82,9 +86,7 @@ public sealed class DataSourceDocumentAccessService(DataSourceAcquisitionService
                 || JsonSerializer.SerializeToUtf8Bytes(query).Length > 8192 || request.PageSize is < 1 or > 100)
                 throw Error("data_source_document_query_invalid");
             acquisition = await ResolveAcquisitionAsync(selection, request.AcquisitionId, workspace, ct);
-            var initialPublication = Publication(acquisition);
-            EnsureContract(selection, initialPublication);
-            var capabilities = await documents.DescribeAsync(ReadTarget(initialPublication.Target, source), ct);
+            var capabilities = await DescribeSelectedAsync(acquisition, selection, ct);
             var size = request.PageSize ?? Math.Min(50, capabilities.Policy.MaximumPageSize);
             if (!capabilities.Policy.Query || !capabilities.QueryProfiles.Contains(selection.Contract.Profile)
                 || size > capabilities.Policy.MaximumPageSize) throw Error("data_source_document_query_invalid");
@@ -96,23 +98,18 @@ public sealed class DataSourceDocumentAccessService(DataSourceAcquisitionService
         }
         try
         {
-            var publication = Publication(acquisition);
-            EnsureContract(selection, publication);
-            var target = ReadTarget(publication.Target, source);
-            await documents.ValidatePublicationAsync(publication with { Target = target }, ct);
-            var page = await documents.QueryAsync(target, session.Query with { RequestId = Guid.NewGuid().ToString("N") }, ct);
-            var lineage = StorageRecordSets.Members(acquisition.Publication!).Select((member, index) =>
-                new DataSourceDocumentRecord(member.Document!.DocumentId, index)).ToDictionary(member => member.DocumentId, StringComparer.Ordinal);
+            var (publicationId, page, lineage) = await QuerySelectedAsync(acquisition, selection,
+                session.Query with { RequestId = Guid.NewGuid().ToString("N") }, ct);
             if (page.Documents.Any(document => !lineage.ContainsKey(document.Id)))
                 throw Error("data_source_document_result_outside");
             var next = page.Cursor is null ? null : protector.Protect(JsonSerializer.Serialize(session with
             { Query = session.Query with { Cursor = page.Cursor } }, Json));
             if (next is { Length: > MaximumCursorLength }) throw Error("data_source_document_cursor_limit");
             if (next is null) await ChangeLeaseAsync(acquisition, session.LeaseId, session.Expires, true, ct);
-            return new(acquisition.Name, acquisition.Uid, publication.Publication.Id, selection.Contract,
+            return new(acquisition.Name, acquisition.Uid, publicationId, selection.Contract,
                 page with { Cursor = null }, next, next is null ? null : session.Expires)
             {
-                ArtifactId = acquisition.Manifest?.Artifacts.SingleOrDefault()?.ArtifactId,
+                ArtifactId = acquisition.Manifest?.Artifacts.Count == 1 ? acquisition.Manifest.Artifacts[0].ArtifactId : null,
                 Records = page.Documents.Select(document => lineage[document.Id]).ToArray()
             };
         }
@@ -174,7 +171,7 @@ public sealed class DataSourceDocumentAccessService(DataSourceAcquisitionService
         if (acquisition is null || !Matches(acquisition, selection, workspace)
             || selection.Mode == DataSourceDocumentSelectionModes.Exact && acquisition.Uid != selection.AcquisitionUid)
             throw Error("data_source_document_acquisition_unavailable");
-        _ = Publication(acquisition);
+        _ = StructuredPublication(acquisition);
         return acquisition;
     }
 
@@ -182,32 +179,68 @@ public sealed class DataSourceDocumentAccessService(DataSourceAcquisitionService
         a.WorkspaceId == workspace.WorkspaceId && a.TenantId == workspace.TenantId && a.LogicalScopeRef == s.AcquisitionScope && a.DataSourceUid == s.SourceUid
         && a.DataSourceScopeRef == s.Source.ScopeRef && a.DataSourceName == s.Source.Name && a.DataSourceNamespace == s.Source.Namespace;
 
-    private static StorageDocumentPublicationReference Publication(DataSourceAcquisitionResource acquisition)
+    private async Task<StorageDocumentDescription> DescribeSelectedAsync(DataSourceAcquisitionResource acquisition,
+        DataSourceDocumentSelection selection, CancellationToken ct)
     {
-        if (acquisition.State != DataSourceAcquisitionState.Succeeded || acquisition.ContentRetiredAt is not null
-            || acquisition.ContentRetiringAt is not null || acquisition.Content is not { } content
-            || acquisition.Publication is not { Records.DocumentPublication: { } publication } receipt
-            || acquisition.Dataset?.Definition.DocumentCollectionUid is not { } collection)
-            throw Error("data_source_document_acquisition_unsupported");
-        var members = StorageRecordSets.Members(receipt);
-        if (receipt.Target.DocumentCollectionUid != collection || publication.Target.CollectionUid != collection
-            || acquisition.Dataset.Definition.Storage != receipt.Target.Storage || publication.Target.Storage != receipt.Target.Storage
-            || publication.Target.Publication != publication.Publication.Id || publication.Publication.Count != members.Count
-            || members.Any(member => member.Document is not { } document || document.Publication != publication
-                || document.DocumentId != member.Key || document.Revision != member.Version)
-            || receipt.Key != content.Key || receipt.Version != content.Version || receipt.Length != content.Length || receipt.Sha256 != content.Sha256
-            || publication.QueryProfile.ModelDigest != publication.Publication.SchemaDigest)
-            throw Error("data_source_document_publication_inconsistent");
-        return publication;
+        var retained = StructuredPublication(acquisition);
+        var capabilities = await StructuredDescriptionAsync(acquisition, retained, ct, selection.ReadModelRevisionUid);
+        EnsureStructuredContract(selection, capabilities);
+        return capabilities;
     }
 
-    private static DataSourceDocumentContractPin Contract(StorageDocumentPublicationReference publication) =>
-        new(publication.QueryProfile, publication.SchemaSnapshot?.Source, publication.SchemaSnapshot?.SchemaUid,
-            publication.SchemaSnapshot?.DefinitionHash, publication.SchemaSnapshot?.ParentDefinitionHash);
-
-    private static void EnsureContract(DataSourceDocumentSelection selection, StorageDocumentPublicationReference publication)
+    private async Task<(string PublicationId, StorageDocumentPage Page, Dictionary<string, DataSourceDocumentRecord> Lineage)> QuerySelectedAsync(
+        DataSourceAcquisitionResource acquisition, DataSourceDocumentSelection selection, StorageDocumentQuery request, CancellationToken ct)
     {
-        if (Contract(publication) != selection.Contract) throw Error("data_source_document_contract_mismatch");
+        var retained = StructuredPublication(acquisition);
+        _ = await DescribeSelectedAsync(acquisition, selection, ct);
+        try
+        {
+            var result = await structured!.QueryAsync(retained, acquisition.Publication!.Target.Consumer with { ConsumerScopeRef = execution.ConsumerScope }, request, ct, selection.ReadModelRevisionUid);
+            return (retained.PublicationId, result, retained.Members.Select((member, index) =>
+                new DataSourceDocumentRecord(member.Id, index)).ToDictionary(record => record.DocumentId, StringComparer.Ordinal));
+        }
+        catch (DataSpaceException ex) { throw Error(ex.Code); }
+    }
+
+    private async Task<StorageDocumentDescription> StructuredDescriptionAsync(DataSourceAcquisitionResource acquisition,
+        DataSpaceMaterializationReference retained, CancellationToken ct, Guid? readModelRevisionUid = null)
+    {
+        if (structured is null) throw Error("data_source_document_acquisition_unsupported");
+        try
+        {
+            return await structured.DescribeAsync(retained,
+                acquisition.Publication!.Target.Consumer with { ConsumerScopeRef = execution.ConsumerScope }, ct, readModelRevisionUid);
+        }
+        catch (DataSpaceException ex) { throw Error(ex.Code); }
+    }
+
+    private static DataSourceDocumentContractPin StructuredContract(StorageDocumentDescription description, StorageQueryProfilePin profile) =>
+        new(profile, description.SchemaSnapshot?.Source, description.SchemaSnapshot?.SchemaUid,
+            description.SchemaSnapshot?.DefinitionHash, description.SchemaSnapshot?.ParentDefinitionHash);
+
+    private static void EnsureStructuredContract(DataSourceDocumentSelection selection, StorageDocumentDescription description)
+    {
+        if (!description.Policy.Query || !description.QueryProfiles.Contains(selection.Contract.Profile)
+            || StructuredContract(description, selection.Contract.Profile) != selection.Contract)
+            throw Error("data_source_document_contract_mismatch");
+    }
+
+    private static DataSpaceMaterializationReference StructuredPublication(DataSourceAcquisitionResource acquisition)
+    {
+        if (acquisition.Publication is not { DataSpace: { } retained } reference)
+            throw Error("data_source_document_acquisition_unsupported");
+        if (acquisition.State != DataSourceAcquisitionState.Succeeded || acquisition.ContentRetiredAt is not null
+            || acquisition.ContentRetiringAt is not null || acquisition.Content is not { } content
+            || acquisition.Dataset?.StructuredIngestion is not { } plan || acquisition.StructuredReceipt is not { } receipt
+            || retained.Address != plan.Destination.Address || retained.DataSpaceUid != plan.Destination.Uid
+            || retained.ModelRevisionUid != plan.Destination.ModelRevisionUid || retained.EntitySetUid != plan.EntitySetUid
+            || retained.PublicationId != receipt.PublicationId || retained.PublicationDigest != receipt.Digest
+            || retained.ModelDigest != receipt.ModelDigest || retained.MappingDigest != receipt.MappingDigest
+            || retained.AdaptationDigest != receipt.AdaptationDigest || retained.Members.Count != receipt.Count
+            || !retained.Members.Select(record => (record.Id, record.Digest)).SequenceEqual(receipt.Members.Select(record => (record.Id, record.ContentDigest)))
+            || reference.Key != content.Key || reference.Version != content.Version || reference.Length != content.Length || reference.Sha256 != content.Sha256)
+            throw Error("data_source_document_publication_inconsistent");
+        return retained;
     }
 
     private static DataSourceDocumentSelection Selection(DataSourceAcquisitionResource acquisition, DataSourceDocumentContractPin contract) => new()
@@ -219,12 +252,6 @@ public sealed class DataSourceDocumentAccessService(DataSourceAcquisitionService
         Mode = DataSourceDocumentSelectionModes.Exact,
         AcquisitionId = acquisition.Name,
         AcquisitionUid = acquisition.Uid
-    };
-
-    private StorageDocumentTarget ReadTarget(StorageDocumentTarget target, DataSourceResource source) => target with
-    {
-        Consumer = new(execution.ConsumerScope, source.Address),
-        Policy = target.Policy with { Put = false, Delete = false, Publish = false }
     };
 
     private async Task ChangeLeaseAsync(DataSourceAcquisitionResource acquisition, string id, DateTimeOffset expiry, bool release, CancellationToken ct)

@@ -1,0 +1,83 @@
+@using Blazor.Diagrams.Core.Models.Base
+@using Blazor.Diagrams.Extensions
+@implements IDisposable
+@inject IJSRuntime JS
+
+@* Pointer routing follows Z.Blazor.Diagrams PortRenderer (MIT). Measurements wait for a rendered element. *@
+@if (Port.Visible)
+{
+    <div @ref="element" class="@CssClass" data-port-id="@Port.Id"
+        @onpointerdown="PointerDown" @onpointerdown:stopPropagation="true"
+        @onpointerup="PointerUp" @onpointerup:stopPropagation="true"></div>
+}
+
+@code {
+    [CascadingParameter] public BlazorDiagram Diagram { get; set; } = default!;
+    [Parameter, EditorRequired] public FlowDiagramPort Port { get; set; } = default!;
+    private ElementReference element;
+    private bool measuring, pending, disposed;
+    private string CssClass => "diagram-port " + Port.Alignment.ToString().ToLowerInvariant() + (Port.Links.Count > 0 ? " has-links" : "");
+
+    protected override void OnInitialized()
+    {
+        Port.Changed += Changed;
+        Port.VisibilityChanged += Changed;
+    }
+
+    private void Changed(Model model)
+    {
+        if (disposed) return;
+        if (measuring) pending = true;
+        // A newly subscribed port can change before its first DOM render. Never measure in this callback.
+        _ = InvokeAsync(() => { if (!disposed) StateHasChanged(); });
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (disposed || measuring || !Port.Visible || Port.Initialized || Diagram.Container is not { } container) return;
+        measuring = true;
+        try
+        {
+            var zoom = Diagram.Zoom;
+            var pan = Diagram.Pan;
+            var bounds = await JS.GetBoundingClientRect(element);
+            if (disposed) return;
+            Port.Size = new Size(bounds.Width / zoom, bounds.Height / zoom);
+            Port.Position = new Point((bounds.Left - container.Left - pan.X) / zoom, (bounds.Top - container.Top - pan.Y) / zoom);
+            Port.Initialized = true;
+            Port.RefreshLinks();
+        }
+        catch (JSDisconnectedException) { }
+        catch (OperationCanceledException) { }
+        catch (JSException) when (disposed) { }
+        finally
+        {
+            measuring = false;
+            if (pending && !disposed)
+            {
+                pending = false;
+                Port.Initialized = false;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+    }
+
+    private void PointerDown(PointerEventArgs args) => Diagram.TriggerPointerDown(Port, args.ToCore());
+    private void PointerUp(PointerEventArgs args)
+    {
+        var target = args.PointerType == "mouse" ? Port : PortAt(args.ClientX, args.ClientY);
+        Diagram.TriggerPointerUp(target, args.ToCore());
+    }
+    private PortModel? PortAt(double x, double y)
+    {
+        var point = Diagram.GetRelativeMousePoint(x, y);
+        return Diagram.Nodes.SelectMany(node => node.Ports).Concat(Diagram.Groups.SelectMany(group => group.Ports))
+            .FirstOrDefault(port => port.Initialized && port.GetBounds().ContainsPoint(point));
+    }
+    public void Dispose()
+    {
+        disposed = true;
+        Port.Changed -= Changed;
+        Port.VisibilityChanged -= Changed;
+    }
+}

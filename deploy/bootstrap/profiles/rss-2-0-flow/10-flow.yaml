@@ -1,0 +1,151 @@
+{
+  "apiVersion": "agentstration.io/v1",
+  "kind": "Flow",
+  "metadata": {
+    "name": "rss-2-0-items",
+    "namespace": "default"
+  },
+  "definition": {
+    "displayName": "RSS 2.0 — one JSON Artifact per item",
+    "description": "Convert acquired RSS XML, select items and retain title, description, publishedAt and link. Artifact publication remains owned by the consuming Data Source.",
+    "version": "1.0.0",
+    "enabled": true,
+    "spec": {
+      "flowKind": "workflow",
+      "entryNodeId": "input",
+      "nodes": [
+        {
+          "id": "input",
+          "kind": "input"
+        }
+      ],
+      "edges": []
+    },
+    "graph": {
+      "contentTransformation": true,
+      "entryStep": "input",
+      "inputSchema": {
+        "type": "string"
+      },
+      "steps": [
+        {
+          "type": "input",
+          "name": "input",
+          "displayName": "Acquired RSS XML",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "type": "transform",
+          "name": "transform-0",
+          "displayName": "Convert RSS XML to JSON",
+          "mode": "Content",
+          "function": {
+            "name": "rss-2-0-xml-to-json",
+            "version": "1.0.0",
+            "namespace": "default",
+            "scopeRef": "/instance"
+          },
+          "functionParameters": {},
+          "mapping": "${transition.output}"
+        },
+        {
+          "type": "transform",
+          "name": "transform-1",
+          "displayName": "Extract RSS items",
+          "mode": "Content",
+          "function": {
+            "name": "json-explode-builtin",
+            "version": "1.0.0",
+            "namespace": "default",
+            "scopeRef": "/instance"
+          },
+          "functionParameters": {
+            "path": "/items"
+          },
+          "mapping": "${transition.output}"
+        },
+        {
+          "type": "transform",
+          "name": "transform-2",
+          "displayName": "Keep article properties",
+          "mode": "Content",
+          "function": {
+            "name": "json-project-builtin",
+            "version": "1.0.0",
+            "namespace": "default",
+            "scopeRef": "/instance"
+          },
+          "functionParameters": {
+            "paths": [
+              "/title",
+              "/description",
+              "/publishedAt",
+              "/link"
+            ]
+          },
+          "mapping": "${transition.output}"
+        },
+        {
+          "type": "transform",
+          "name": "transform-3",
+          "displayName": "Prepare one Artifact per item",
+          "mode": "Content",
+          "function": {
+            "name": "artifact-explode-builtin",
+            "version": "1.0.0",
+            "namespace": "default",
+            "scopeRef": "/instance"
+          },
+          "functionParameters": {
+            "path": "",
+            "mode": "arrayItems"
+          },
+          "mapping": "${transition.output}"
+        },
+        {
+          "type": "output",
+          "name": "completed",
+          "displayName": "Article Artifacts",
+          "outcome": "success",
+          "outputMapping": "${transition.output}"
+        }
+      ],
+      "transitions": [
+        {
+          "id": "input-next",
+          "fromStep": "input",
+          "event": "completed",
+          "toStep": "transform-0"
+        },
+        {
+          "id": "transform-0-next",
+          "fromStep": "transform-0",
+          "event": "completed",
+          "toStep": "transform-1"
+        },
+        {
+          "id": "transform-1-next",
+          "fromStep": "transform-1",
+          "event": "completed",
+          "toStep": "transform-2"
+        },
+        {
+          "id": "transform-2-next",
+          "fromStep": "transform-2",
+          "event": "completed",
+          "toStep": "transform-3"
+        },
+        {
+          "id": "transform-3-next",
+          "fromStep": "transform-3",
+          "event": "completed",
+          "toStep": "completed"
+        }
+      ]
+    },
+    "publish": true,
+    "activate": true
+  }
+}

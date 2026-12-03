@@ -44,6 +44,20 @@ public sealed partial class DataSourceEditorTests
             Task.FromResult<IReadOnlyList<ResourceScopeTargetResponse>>([new(Scope, ResourceScopeKind.Workspace, "Catalog", true)]);
     }
 
+    [TestMethod]
+    [DataRow(DataSourceAcquisitionState.Running)]
+    [DataRow(DataSourceAcquisitionState.Failed)]
+    [DataRow(DataSourceAcquisitionState.Cancelled)]
+    public void RegisteredArtifactEvidenceIsNotAdvertisedAsAnAcquiredResultBeforeGlobalSuccess(DataSourceAcquisitionState state)
+    {
+        using var context = FoundationContext(new SourceClientStub { AcquisitionResult = Acquisition with { State = state } });
+        var rendered = context.Render<DataSourceEditor>(parameters => parameters.Add(component => component.Name, "documentation"));
+        DataSourceScreenTestSupport.Select(rendered, "acquisitions");
+        rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll("[data-testid='data-source-acquisition-row']")));
+        Assert.HasCount(0, rendered.FindAll("[data-testid='data-source-acquisition-preview']"));
+        Assert.HasCount(0, rendered.FindAll("[data-testid='data-source-create-tool']"));
+    }
+
     private static BunitContext FoundationContext(SourceClientStub client)
     {
         var context = new BunitContext().WithCollectionPresentation();
@@ -124,6 +138,47 @@ public sealed partial class DataSourceEditorTests
         Assert.AreEqual(retains, cut.Markup.Contains("Private source draft", StringComparison.Ordinal));
         Assert.AreEqual(retains, cut.FindComponent<UnsavedNavigationGuard>().Instance.HasUnsavedChanges!());
         Assert.AreEqual(0, client.Updates);
+    }
+
+    [TestMethod]
+    public void APreviousLoadCannotMarkAStillPendingReplacementAsReady()
+    {
+        var operations = new TaskCompletionSource<IReadOnlyList<DataSourceDiscoveryResource>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var replacement = new TaskCompletionSource<ResourceSnapshot<DataSourceResource>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new SourceClientStub(targeted: true) { DeferredDiscoveryRead = operations };
+        using var context = FoundationContext(client);
+        var cut = context.Render<DataSourceEditor>(p => p.Add(c => c.Name, "documentation"));
+        cut.WaitForAssertion(() => Assert.IsTrue(client.ReadingDeferredDiscovery));
+        var saved = client.Saved with
+        {
+            Metadata = client.Saved.Metadata with { Name = "replacement" },
+            Definition = client.Saved.Definition with { DisplayName = "Replacement source" }
+        };
+        try
+        {
+            client.PendingRead = replacement.Task;
+            cut.Render(p => p.Add(c => c.Name, "replacement"));
+            var renders = cut.RenderCount;
+            operations.SetResult([]);
+            cut.WaitForAssertion(() => Assert.IsTrue(cut.RenderCount > renders));
+            var pending = cut.FindComponent<ConsoleResourceDetailsTemplate>().Instance;
+            Assert.IsNull(pending.Resource);
+            Assert.AreEqual(ResourceLoadStatus.Loading, pending.LoadState!.Status);
+            Assert.DoesNotContain("Documentation", cut.Markup);
+
+            replacement.SetResult(new(saved, "\"replacement-etag\""));
+            cut.WaitForAssertion(() =>
+            {
+                var loaded = cut.FindComponent<ConsoleResourceDetailsTemplate>().Instance;
+                Assert.AreEqual("replacement", loaded.Resource!.Name);
+                Assert.AreEqual(ResourceLoadStatus.Ready, loaded.LoadState!.Status);
+            });
+        }
+        finally
+        {
+            operations.TrySetResult([]);
+            replacement.TrySetResult(new(saved, "\"replacement-etag\""));
+        }
     }
 
     [TestMethod]

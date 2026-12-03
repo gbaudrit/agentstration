@@ -1,0 +1,5 @@
+@inherits FunctionContentEditorBase
+@inject IStringLocalizer<Agentstration.Web.Components.Pages.FunctionStrings> Strings
+<p class="muted">@Strings["ContentEditor.XmlToJsonHelp"]</p>
+@if (Function.Transformation is null)
+{ <FunctionContentFields Function="Function" Value="Value" ReadOnly="ReadOnly" ValueChanged="ValueChanged" SchemaVersions="SchemaVersions" /> }

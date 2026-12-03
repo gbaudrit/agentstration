@@ -2,9 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.DataSources;
+using Agentstration.DataSpaces;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
-using Agentstration.Infrastructure.Storage;
 using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
@@ -20,18 +20,18 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    public async Task AcquisitionQueriesAndToolsDistinguishLatestExactAndMutableCollectionTargets()
+    public async Task AcquisitionQueriesAndToolsDistinguishLatestAndExactDataSpacePublications()
     {
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" }))
-            .ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IStorageDocumentGateway>(sp =>
-                new PagedAcquisitionGateway(ActivatorUtilities.CreateInstance<StorageDocumentGateway>(sp))))));
+            .ConfigureServices(UsePagedDataSpaceQueries));
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var fixture = await PrepareAsync(factory.Services);
         using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
         using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
-        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, false,
-            StructuredStorageFixture.Json("""{"type":"object","properties":{"dataset":{"type":"string"}}}"""));
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
+        var logical = StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""{"type":"object","properties":{"dataset":{"type":"string"}}}"""));
+        var design = await storage.AdoptAsync(factory.Services, Owner, "queryable-dataset", logical, ["dataset"]);
         var desired = Source("queryable-dataset", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" }));
         desired = desired with
         {
@@ -39,8 +39,8 @@ public sealed partial class DataSourceDatasetTests
             {
                 Dataset = desired.Definition.Dataset! with
                 {
-                    Storage = storage.Reference,
-                    DocumentCollectionUid = storage.Collection,
+                    Storage = null,
+                    Structured = design,
                     Lifecycle = new() { KeepHistory = true, HistoryRetention = TimeSpan.FromDays(1) }
                 }
             }
@@ -51,16 +51,13 @@ public sealed partial class DataSourceDatasetTests
         var prefix = $"/api/datasourceacquisitions/{a.Name}/documents";
         var description = (await client.GetFromJsonAsync<DataSourceDocumentDescription>(prefix + "/capabilities"))!;
         Assert.AreEqual(a.Uid, description.AcquisitionUid);
-        Assert.AreEqual(a.Publication!.Records!.DocumentPublication!.Publication.Id, description.PublicationId);
+        Assert.AreEqual(a.Publication!.DataSpace!.PublicationId, description.PublicationId);
         var profile = description.Selection.Contract.Profile;
         using var queried = await client.PostAsJsonAsync(prefix + "/query", new DataSourceDocumentQueryRequest { Profile = profile, Query = Empty });
         Assert.AreEqual(HttpStatusCode.OK, queried.StatusCode, await queried.Content.ReadAsStringAsync());
         var result = (await queried.Content.ReadFromJsonAsync<DataSourceDocumentQueryResult>())!;
         Assert.AreEqual("alpha", result.Page.Documents.Single().Value.GetProperty("dataset").GetString());
         Assert.AreEqual(a.Name, result.AcquisitionId);
-        var gateway = factory.Services.GetRequiredService<IStorageDocumentGateway>();
-        var current = await gateway.QueryAsync(storage.Target(Owner), new("current", profile, Empty), default);
-        Assert.HasCount(0, current.Documents, "The mutable collection must remain distinct from acquisition publications.");
 
         async Task<ResourceReference> Publish(string mode)
         {
@@ -72,7 +69,7 @@ public sealed partial class DataSourceDatasetTests
         var fixedTool = await Publish(DataSourceDocumentSelectionModes.Exact);
         // The production fixture stores one envelope document. Simulate a paginated peer to exercise
         // acquisition selection independently from the provider's one-document pagination behavior.
-        var paged = (PagedAcquisitionGateway)gateway;
+        var paged = (PagedAcquisitionGateway)factory.Services.GetRequiredService<IDataSpacePublicationQuery>();
         paged.PaginateNext = true;
         var access = factory.Services.GetRequiredService<DataSourceDocumentAccessService>();
         var dynamicSelection = description.Selection with { Mode = DataSourceDocumentSelectionModes.Latest, AcquisitionId = null, AcquisitionUid = null };
@@ -133,7 +130,7 @@ public sealed partial class DataSourceDatasetTests
             new RunToolRequest(JsonSerializer.SerializeToElement(new { request = new { query = Empty, acquisitionId = b.Name } }), ToolRunMode.Execute));
         Assert.AreEqual(HttpStatusCode.UnprocessableEntity, overrideFixed.StatusCode);
         using var physicalOverride = await client.PostAsJsonAsync(prefix + "/query", new
-        { profile, query = Empty, target = storage.Target(Owner) });
+        { profile, query = Empty, target = storage.Reference });
         Assert.AreEqual(HttpStatusCode.BadRequest, physicalOverride.StatusCode);
         using var wrongProfile = await client.PostAsJsonAsync(prefix + "/query", new DataSourceDocumentQueryRequest
         { Profile = profile with { Version = "unavailable" }, Query = Empty });
@@ -152,32 +149,20 @@ public sealed partial class DataSourceDatasetTests
         var fixture = await PrepareAsync(factory.Services);
         using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
         using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
-        var schema = StructuredStorageFixture.Json("""{"type":"object","properties":{"dataset":{"type":"string"}}}""");
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
+        var schema = StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""{"type":"object","properties":{"dataset":{"type":"string"}}}"""));
+        var designRequest = new StructuredModelPreviewRequest(schema, new("", [new("dataset")]), "Record", "Records");
+        var authoring = factory.Services.GetRequiredService<IStructuredModelAuthoring>();
+        var model = await authoring.PreviewAsync(designRequest, default);
+        var parent = await authoring.CreateSchemaAsync(new("query-contract", "Query contract", ResourceNamespace.Default,
+            designRequest, model.Fingerprint, Owner), default);
         var schemas = factory.Services.GetRequiredService<SchemaManagementService>();
-        var parent = await schemas.CreateAsync(new()
-        {
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = SchemaResourceKinds.Schema,
-            ScopeRef = Owner,
-            Metadata = new() { Name = "query-contract" },
-            Definition = new() { DisplayName = "Query contract", Format = SchemaFormatIds.JsonSchema, Content = schema }
-        }, default);
         var versionA = await schemas.PublishAsync(Owner, ResourceNamespace.Default, parent.Value.Name, "A", default);
         var versionB = await schemas.PublishAsync(Owner, ResourceNamespace.Default, parent.Value.Name, "B", default);
         Assert.AreEqual(versionA.Value.DefinitionHash, versionB.Value.DefinitionHash);
         SchemaBinding Binding(string version) => new() { Reference = new() { Name = parent.Value.Name, ScopeRef = Owner, Version = version } };
-        await using var storageA = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, false, schema, Binding("A"));
-        var storageB = (await factory.Services.GetRequiredService<StorageManagementService>().CreateAsync(storageA.Storage with
-        {
-            Metadata = new() { Name = "version-b-documents" },
-            Definition = storageA.Storage.Definition with
-            {
-                Collections = storageA.Storage.Definition.Collections.Select(collection =>
-                collection.Name == "shared" ? collection with { SchemaBinding = Binding("B"), SchemaSnapshot = null } : collection).ToArray()
-            }
-        }, default)).Value;
-        var referenceB = new StorageRevisionReference(new(Owner, storageB.Namespace, storageB.Kind, storageB.Name),
-            storageB.Uid, storageB.Generation, StorageDigests.Binding(storageB.Definition));
+        var designA = await storage.AdoptAsync(factory.Services, Owner, "query-space-a", schema, ["dataset"], sharedModel: Binding("A"));
+        var designB = await storage.AdoptAsync(factory.Services, Owner, "query-space-b", schema, ["dataset"], sharedModel: Binding("B"));
         var management = factory.Services.GetRequiredService<DataSourceManagementService>();
         var desired = Source("versioned-query", fixture, JsonSerializer.SerializeToElement(new { dataset = "original" }));
         desired = desired with
@@ -186,8 +171,8 @@ public sealed partial class DataSourceDatasetTests
             {
                 Dataset = desired.Definition.Dataset! with
                 {
-                    Storage = storageA.Reference,
-                    DocumentCollectionUid = storageA.Collection,
+                    Storage = null,
+                    Structured = designA,
                     Lifecycle = new() { KeepHistory = true, HistoryRetention = TimeSpan.FromDays(1) }
                 }
             }
@@ -199,7 +184,7 @@ public sealed partial class DataSourceDatasetTests
         var latest = exact with { Mode = DataSourceDocumentSelectionModes.Latest, AcquisitionId = null, AcquisitionUid = null };
         Assert.AreEqual("A", exact.Contract.SchemaReference!.Version);
         var changed = await management.PutAsync(source.Value.Namespace, source.Value.Name, Owner, source.Value.Definition with
-        { Dataset = source.Value.Definition.Dataset! with { Storage = referenceB, DocumentCollectionUid = storageB.Definition.Collections.Single(c => c.Name == "shared").Uid } }, source.ETag, default);
+        { Dataset = source.Value.Definition.Dataset! with { Structured = designB } }, source.ETag, default);
         var b = await AcquireAsync(client, source.Value.Name);
         var bDescription = await access.DescribeAsync(ResourceNamespace.Default, b.Name, default);
         Assert.AreEqual("B", bDescription.Selection.Contract.SchemaReference!.Version);
@@ -220,24 +205,27 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual("data_source_document_source_unavailable", disabled.Code);
     }
 
-    private sealed class PagedAcquisitionGateway(IStorageDocumentGateway inner) : IStorageDocumentGateway
+    private static void UsePagedDataSpaceQueries(IServiceCollection services)
+    {
+        var implementation = services.Single(service => service.ServiceType == typeof(IDataSpacePublicationQuery)).ImplementationType!;
+        services.Replace(ServiceDescriptor.Singleton<IDataSpacePublicationQuery>(provider =>
+            new PagedAcquisitionGateway((IDataSpacePublicationQuery)ActivatorUtilities.CreateInstance(provider, implementation))));
+    }
+
+    private sealed class PagedAcquisitionGateway(IDataSpacePublicationQuery inner) : IDataSpacePublicationQuery
     {
         public bool PaginateNext { get; set; }
-        public async Task<StorageDocumentPage> QueryAsync(StorageDocumentTarget target, StorageDocumentQuery request, CancellationToken ct)
+        public Task<StorageDocumentDescription> DescribeAsync(DataSpaceMaterializationReference publication,
+            StorageResolutionContext consumer, CancellationToken ct, Guid? readModelRevisionUid = null) =>
+            inner.DescribeAsync(publication, consumer, ct, readModelRevisionUid);
+
+        public async Task<StorageDocumentPage> QueryAsync(DataSpaceMaterializationReference publication,
+            StorageResolutionContext consumer, StorageDocumentQuery request, CancellationToken ct, Guid? readModelRevisionUid = null)
         {
-            var page = await inner.QueryAsync(target, request with { Cursor = null }, ct);
+            var page = await inner.QueryAsync(publication, consumer, request with { Cursor = null }, ct, readModelRevisionUid);
             if (!PaginateNext) return page;
             PaginateNext = false;
             return page with { Cursor = "fixture-peer-page-2" };
         }
-        public Task<StorageDocumentDescription> DescribeAsync(StorageDocumentTarget target, CancellationToken ct) => inner.DescribeAsync(target, ct);
-        public Task<StorageDocumentValue> GetAsync(StorageDocumentTarget target, string id, string? revision, CancellationToken ct) => inner.GetAsync(target, id, revision, ct);
-        public Task<StorageDocumentValue> PutAsync(StorageDocumentTarget target, StorageDocumentWrite request, CancellationToken ct) => inner.PutAsync(target, request, ct);
-        public Task<StorageDocumentValue> DeleteAsync(StorageDocumentTarget target, StorageDocumentDelete request, CancellationToken ct) => inner.DeleteAsync(target, request, ct);
-        public Task<StorageDocumentPublicationReference> PrepareAsync(StorageDocumentTarget target, string id, IReadOnlyList<StorageDocumentValue> documents, string requestId, DateTimeOffset notAfter, CancellationToken ct) => inner.PrepareAsync(target, id, documents, requestId, notAfter, ct);
-        public Task SealAsync(StorageDocumentPublicationReference reference, CancellationToken ct) => inner.SealAsync(reference, ct);
-        public Task ValidatePublicationAsync(StorageDocumentPublicationReference reference, CancellationToken ct) => inner.ValidatePublicationAsync(reference, ct);
-        public Task RetireAsync(StorageDocumentPublicationReference reference, CancellationToken ct) => inner.RetireAsync(reference, ct);
     }
-
 }

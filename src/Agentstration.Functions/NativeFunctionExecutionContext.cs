@@ -1,4 +1,5 @@
 using Agentstration.Functions.Abstractions;
+using Agentstration.Functions.Contracts;
 using Agentstration.Schemas.Contracts;
 
 namespace Agentstration.Functions;

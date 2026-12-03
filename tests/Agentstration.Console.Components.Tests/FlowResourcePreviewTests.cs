@@ -16,6 +16,20 @@ namespace Agentstration.Web.Tests;
 [TestClass]
 public sealed class FlowResourcePreviewTests
 {
+    [TestMethod]
+    public async Task LosingReadPermissionClearsTheSnapshotWithoutAnotherRead()
+    {
+        using var handler = new Handler((_, _) => Task.FromResult(Response(Resource("flow-a"))));
+        using var context = await ContextAsync(handler);
+        var cut = Render(context, Target("flow-a"));
+        var provider = (ResourceListContextProvider)context.Services.GetRequiredService<IConsoleContextProvider>();
+        provider.Permissions = new HashSet<string>();
+        await cut.InvokeAsync(() => context.Services.GetRequiredService<ConsoleContextState>().LoadAsync(default));
+        Assert.IsEmpty(cut.FindComponents<FlowResourceSummary>());
+        Assert.AreEqual(ResourceLoadStatus.Forbidden, cut.FindComponent<ResourceLoadFeedback>().Instance.State.Status);
+        Assert.AreEqual(1, handler.Reads);
+    }
+
     private static readonly ResourceScopeRef Scope = ResourceScopeRef.Workspace(Guid.Parse("bbbbbbbb-0000-0000-0000-000000000001"));
 
     [TestMethod]

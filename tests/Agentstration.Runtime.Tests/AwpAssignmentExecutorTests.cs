@@ -744,6 +744,20 @@ public sealed partial class AwpAssignmentExecutorTests
         Assert.AreEqual(2, handler.Events.Count(value => value.Kind == AwpExecutionEventKind.TurnStarted));
         Assert.AreEqual(2, handler.Events.Count(value => value.Kind == AwpExecutionEventKind.TurnCompleted));
         Assert.AreEqual(4, handler.Events.Count(value => value.Kind == AwpExecutionEventKind.ResponseDelta));
+        foreach (var participant in result.Output!.Value.GetProperty("participants").EnumerateArray())
+        {
+            Assert.AreEqual(12, participant.GetProperty("usage").GetProperty("inputTokens").GetInt32());
+            Assert.AreEqual(4, participant.GetProperty("usage").GetProperty("outputTokens").GetInt32());
+            Assert.AreEqual(16, participant.GetProperty("usage").GetProperty("totalTokens").GetInt32());
+        }
+        foreach (var completed in handler.Events.Where(value => value.Kind == AwpExecutionEventKind.StepCompleted
+            && value.Location.FlowStep?.StepDefinitionId is "researcher" or "reviewer"))
+        {
+            Assert.AreEqual("default-reasoning", completed.Payload?.GetProperty("modelProfileResourceId").GetString());
+            Assert.AreEqual(12, completed.Payload?.GetProperty("usage").GetProperty("inputTokens").GetInt32());
+            Assert.AreEqual(4, completed.Payload?.GetProperty("usage").GetProperty("outputTokens").GetInt32());
+            Assert.AreEqual(16, completed.Payload?.GetProperty("usage").GetProperty("totalTokens").GetInt32());
+        }
         Assert.IsGreaterThan(0, handler.CheckpointRequests.Count);
     }
 
@@ -1326,6 +1340,7 @@ public sealed partial class AwpAssignmentExecutorTests
         string? correlationId = null,
         AwpExecutionAgentMaterial? agentMaterial = null,
         bool directAgent = false,
+        IReadOnlyList<FlowStepRun>? completedSteps = null,
         CancellationToken cancellationToken = default)
     {
         using var credential = new AwpClientCredential(Guid.NewGuid(), Guid.NewGuid(), "test-instance",
@@ -1348,7 +1363,8 @@ public sealed partial class AwpAssignmentExecutorTests
             runId, "root", "default", "1.0", "sha256:root", input,
             JsonSerializer.SerializeToElement(definition, JsonOptions), [agentMaterial ?? AgentMaterial()], Guid.NewGuid(),
             RootFlowRunId: rootRunId ?? runId, ParentFlowRunId: parentRunId,
-            CorrelationId: correlationId);
+            CorrelationId: correlationId)
+        { CompletedGraphSteps = completedSteps is null ? null : JsonSerializer.SerializeToElement(completedSteps, JsonOptions) };
         if (directAgent)
             material = new AwpDirectAgentExecutionMaterial("material-1", "1.0", "sha256:material", runId,
                 [new("user", "Answer the request.")], null, new(90, "disabled", null, new Dictionary<string, JsonElement>()),

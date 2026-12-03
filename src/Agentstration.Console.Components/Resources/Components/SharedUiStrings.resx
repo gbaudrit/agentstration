@@ -21,4 +21,28 @@
   <data name="ExecutionProgress.WaitingStep" xml:space="preserve"><value>Waiting for the next step</value></data>
   <data name="ExecutionProgress.BeforePublication" xml:space="preserve"><value>Transformation before publication</value></data>
   <data name="ResourceSection.Relations" xml:space="preserve"><value>Relations</value></data>
+  <data name="OperationProgress.Phase.publication-prepare" xml:space="preserve"><value>Prepare Storage publication</value></data>
+  <data name="OperationProgress.Phase.publication-seal" xml:space="preserve"><value>Confirm Storage publication</value></data>
+  <data name="OperationProgress.Phase.publication-register" xml:space="preserve"><value>Register Artifact</value></data>
+  <data name="OperationProgress.Phase.Processing" xml:space="preserve"><value>Acquire and transform</value></data>
+  <data name="OperationProgress.State.Pending" xml:space="preserve"><value>Waiting for pickup</value></data>
+  <data name="OperationProgress.State.Running" xml:space="preserve"><value>Running</value></data>
+  <data name="OperationProgress.State.Active" xml:space="preserve"><value>Active work</value></data>
+  <data name="OperationProgress.State.WaitingForChild" xml:space="preserve"><value>Waiting for child execution</value></data>
+  <data name="OperationProgress.State.WaitingForInput" xml:space="preserve"><value>Waiting for input</value></data>
+  <data name="OperationProgress.State.WaitingForProvider" xml:space="preserve"><value>Waiting for provider; retry scheduled</value></data>
+  <data name="OperationProgress.State.Succeeded" xml:space="preserve"><value>Succeeded</value></data>
+  <data name="OperationProgress.State.Failed" xml:space="preserve"><value>Failed</value></data>
+  <data name="OperationProgress.State.Cancelled" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="OperationProgress.State.TimedOut" xml:space="preserve"><value>Timed out</value></data>
+  <data name="OperationProgress.Attempt" xml:space="preserve"><value>Attempt {0}</value></data>
+  <data name="OperationProgress.Since" xml:space="preserve"><value>Started {0}</value></data>
+  <data name="OperationProgress.State.WaitingForPublication" xml:space="preserve"><value>Waiting for publication state; retry scheduled</value></data>
+  <data name="OperationProgress.Error.data_space_provider_forbidden" xml:space="preserve"><value>The Storage extension refused authorization for this operation.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_failure" xml:space="preserve"><value>The Storage extension failed unexpectedly. Inspect its trace.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_unavailable" xml:space="preserve"><value>The Storage extension is unavailable. Check its runtime status.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_stale" xml:space="preserve"><value>The Storage’s pinned extension reference has changed.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_binding_refused" xml:space="preserve"><value>The Storage extension rejected the protected binding.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_schema_validation" xml:space="preserve"><value>The logical input is invalid for the declared schema.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_timeout" xml:space="preserve"><value>The Storage extension did not respond before the deadline.</value></data>
 </root>

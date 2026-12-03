@@ -31,7 +31,6 @@ public sealed class StorageEditorModel
     public List<StorageExportBinding> Bindings { get; private set; } = [];
     public JsonElement Configuration { get; set; } = JsonSerializer.SerializeToElement(new { });
     public JsonElement Envelope { get; set; } = JsonSerializer.SerializeToElement(new { });
-    public List<StorageDocumentCollection> Collections { get; set; } = [];
     public List<DescendantUseGrant> UseGrants { get; set; } = [];
 
     public bool HasBindingChange(StorageResource? original) => original is null || Type is not null && StorageDigests.Binding(original.Definition) != StorageDigests.Binding(Properties());
@@ -48,7 +47,6 @@ public sealed class StorageEditorModel
         Type = choice?.Reference;
         Configuration = JsonSerializer.SerializeToElement(new { });
         Envelope = JsonSerializer.SerializeToElement(new { });
-        Collections.Clear();
         SelectService(null);
     }
 
@@ -81,7 +79,6 @@ public sealed class StorageEditorModel
         Bindings = Bindings.ToArray(),
         Configuration = Configuration.Clone(),
         Envelope = Envelope.Clone(),
-        Collections = Collections.ToArray(),
         UsePolicy = new() { Grants = UseGrants.ToArray() }
     };
 
@@ -99,7 +96,6 @@ public sealed class StorageEditorModel
         ConnectedServiceType = resource.Definition.ConnectedServiceType,
         Bindings = resource.Definition.Bindings.ToList(),
         Configuration = resource.Definition.Configuration.Clone(),
-        Collections = resource.Definition.Collections.ToList(),
         Envelope = resource.Definition.Envelope.Clone(),
         UseGrants = resource.Definition.UsePolicy.Grants.ToList()
     };
