@@ -1,0 +1,32 @@
+apiVersion: agentstration.io/v1
+kind: DataSource
+metadata:
+  name: rss-2-0-actualites
+definition:
+  displayName: Actualités RSS 2.0
+  materializationBinding:
+    materialization:
+      name: rss-items-mapping
+      version: 1.0.0
+    dataSpace:
+      name: rss-2-0-articles
+    modelVersion: 1.0.0
+    technicalAdaptation:
+      name: rss-2-0-mapping
+      version: 1.0.0
+  dataset:
+    rule: {}
+    acquisition:
+      parameters:
+        q:
+          valueFrom:
+            configuration: Agentstration:Bootstrap:Parameters:RssNewsQuery
+            type: string
+            default: Nantes when:1d
+        hl: fr
+        gl: FR
+        ceid: FR:fr
+      operation:
+        resourceRef:
+          name: rss-2-0-google-news-operations
+          output: rss

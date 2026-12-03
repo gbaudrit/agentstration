@@ -185,7 +185,7 @@ else
                                         {
                                             <FlowInputInspector Step="input" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly"
                                                 RootBinding="Editor.State.Resource.Definition.InputSchemaBinding" RootSchema="Editor.State.Resource.Definition.InputSchema"
-                                                EffectiveInputSchema="EffectiveInputSchema" SchemaVersions="schemaVersions" UpdateInputSchemaAsync="UpdateInputSchemaAsync"
+                                                EffectiveInputSchema="EffectiveInputSchema" SchemaVersions="schemaVersions" UpdateInputSchemaAsync="UpdateInputSchemaAsync" UpdateInputTypeAsync="UpdateInputTypeAsync"
                                                 ValidateSchemaDefinitionAsync="ValidateSchemaDefinitionAsync" ValidateSchemaInstanceAsync="ValidateSchemaInstanceAsync" />
                                         }
                                         else if (SelectedStep is AgentFlowStepDefinition agent)
@@ -199,7 +199,7 @@ else
                                                 Flows="@flows.Where(item => item.Name != ResourceId || item.Namespace != Namespace || item.ScopeRef != OwnerScope)" FlowVersions="flowVersions"
                                                 SelectionValue="@FlowKey(flowCall.Flow)" Namespace="Namespace" ReceivesParentInput="FlowCallReceivesParentInput(flowCall)" ParentInputHasExplicitContract="ParentInputHasExplicitContract"
                                                 UpdateFlowTargetAsync="UpdateFlowTargetAsync" UpdateFlowVersionStrategyAsync="UpdateFlowVersionStrategyAsync" UpdateFlowExactVersionAsync="UpdateFlowExactVersionAsync"
-                                                UpdateFlowTransitionPassthroughAsync="UpdateFlowTransitionPassthroughAsync" UpdateFlowMappingAsync="UpdateFlowMappingAsync"
+                                                UpdateFlowTransitionPassthroughAsync="UpdateFlowTransitionPassthroughAsync" UpdateFlowMappingAsync="UpdateFlowMappingAsync" UpdateFlowRawMappingAsync="UpdateFlowRawMappingAsync"
                                                 UseCalledFlowSharedInputAsync="UseCalledFlowSharedInputAsync" CopyCalledFlowInlineInputAsync="CopyCalledFlowInlineInputAsync" />
                                         }
                                         else if (SelectedStep is ToolFlowStepDefinition toolStep)
@@ -218,7 +218,7 @@ else
                                         }
                                         else if (SelectedStep is TransformFlowStepDefinition transform)
                                         {
-                                            <FlowTransformInspector Functions="functions" Step="transform" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" Changed="UpdateSelectedAsync" EffectiveIncomingSchema="EffectiveIncomingSchema"
+                                            <FlowTransformInspector ContentContract="@ContentContractFor(transform.Name)" ContractsUpdating="contentContractsUpdating" Functions="functions" Step="transform" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" Changed="UpdateSelectedAsync" EffectiveIncomingSchema="EffectiveIncomingSchema"
                                                 IncomingContractUnavailableText="@IncomingContractUnavailableText()" SchemaVersions="schemaVersions"
                                                 UpdateTransformMappingAsync="UpdateTransformMappingAsync" UpdateTransformSchemaBindingAsync="UpdateTransformSchemaBindingAsync"
                                                 ValidateSchemaDefinitionAsync="ValidateSchemaDefinitionAsync" ValidateSchemaInstanceAsync="ValidateSchemaInstanceAsync" />
@@ -241,7 +241,7 @@ else
                                         }
                                         else if (SelectedStep is OutputFlowStepDefinition output)
                                         {
-                                            <FlowOutputInspector Step="output" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" MappingOptions="MappingOptions()" EffectiveIncomingSchema="EffectiveIncomingSchema"
+                                            <FlowOutputInspector ContentTransformation="Editor.State.Resource!.Definition.ContentTransformation" ContentContract="@contentAnalysis?.Outputs.GetValueOrDefault(output.Name)" Step="output" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" MappingOptions="MappingOptions()" EffectiveIncomingSchema="EffectiveIncomingSchema"
                                                 LegacyOutputSchema="ResolveSchema(output.SchemaBinding, output.Schema)" IncomingContractUnavailableText="@IncomingContractUnavailableText()"
                                                 UpdateOutputOutcomeAsync="UpdateOutputOutcomeAsync" UpdateSelectedAsync="UpdateSelectedAsync" />
                                         }
@@ -322,7 +322,7 @@ else
 
     @if (showRun)
     {
-        <div class="dialog-backdrop"><section class="dialog run-dialog" role="dialog" aria-modal="true" aria-labelledby="run-draft-title" data-testid="flow-designer-run-dialog"><h2 id="run-draft-title">@T("RunDraftRevision", Editor.State.Resource.DraftRevision?.ToString(System.Globalization.CultureInfo.CurrentCulture) ?? "—")</h2><div class="flow-run-input"><h3>@T("InputJson")</h3><JsonSchemaInputEditor Schema="EffectiveInputSchema" Value="runInput" ValueChanged="value => runInput = value" ValidationChanged="UpdateRunInputValidation" Disabled="runningDraft" /></div>@if (runError is not null) { <p class="error-panel" role="alert">@runError</p> }<FormActions Class="dialog-actions"><button class="button-secondary" disabled="@runningDraft" @onclick="() => showRun = false">@T("Cancel")</button><button class="button-primary" disabled="@(runningDraft || !runInputValid || !CanRunDraft)" data-testid="flow-designer-run-submit" @onclick="RunDraftAsync">@(runningDraft ? T("RunningDraft") : T("RunDraft"))</button></FormActions></section></div>
+        <div class="dialog-backdrop"><section class="dialog run-dialog" role="dialog" aria-modal="true" aria-labelledby="run-draft-title" data-testid="flow-designer-run-dialog"><h2 id="run-draft-title">@T("RunDraftRevision", Editor.State.Resource.DraftRevision?.ToString(System.Globalization.CultureInfo.CurrentCulture) ?? "—")</h2><div class="flow-run-input"><h3>@T("InputValue")</h3>@if (FlowInputValues.IsString(EffectiveInputSchema)) { <FormField Label="@T("InputText")"><ChildContent><ClearableText Multiline="true" rows="18" class="form-code-editor" data-testid="flow-run-text-input" Value="@runInput.GetString()" Disabled="runningDraft" ValueChanged="UpdateRunTextAsync" /></ChildContent></FormField> } else { <JsonSchemaInputEditor Schema="EffectiveInputSchema" Value="runInput" ValueChanged="value => runInput = value" ValidationChanged="UpdateRunInputValidation" Disabled="runningDraft" /> }</div>@if (runError is not null) { <p class="error-panel" role="alert">@runError</p> }<FormActions Class="dialog-actions"><button class="button-secondary" disabled="@runningDraft" @onclick="() => showRun = false">@T("Cancel")</button><button class="button-primary" disabled="@(runningDraft || !runInputValid || !CanRunDraft)" data-testid="flow-designer-run-submit" @onclick="RunDraftAsync">@(runningDraft ? T("RunningDraft") : T("RunDraft"))</button></FormActions></section></div>
     }
     @if (portInspection is { } inspection)
     {
@@ -331,7 +331,9 @@ else
                 <h2 id="port-contract-title">@T("PortContractTitle", inspection.Step, inspection.Port)</h2>
                 <p>@T("PortContractDesignHelp")</p>
                 <p><strong>@T("DataContractMode")</strong> @inspection.State</p>
-                <pre tabindex="0">@inspection.Details</pre>
+                @if (inspection.Content is { } contract && Agentstration.Functions.Contracts.FunctionContentContractView.Schema(contract) is { } schema)
+                { <SchemaDocumentEditor Value="schema" Format="contract.Format" Dialect="contract.Dialect" ReadOnly="true" /> }
+                else { <pre tabindex="0">@inspection.Details</pre> }
                 <div class="dialog-actions"><button type="button" class="button-secondary" autofocus @onclick="ClosePortInspection">@T("Close")</button></div>
             </section>
         </div>

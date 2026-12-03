@@ -16,7 +16,7 @@
     else
     {
         <Agentstration.Web.FlowDesigner.Components.FlowDesigner @key="contextKey" ResourceId="@FlowId" Namespace="@DesignerNamespace"
-            ScopeRef="@DesignerScope" PublishedVersion="@PublishedVersion" IsReadOnly="@(!ContextState.HasPermission("resources/write"))" ExecutionAllowed="@(ContextState.HasPermission("runs/execute"))" />
+            ScopeRef="@DesignerScope" ConsumerScopeRef="@CurrentConsumerScope" PublishedVersion="@PublishedVersion" IsReadOnly="@(!ContextState.HasPermission("resources/write"))" ExecutionAllowed="@(ContextState.HasPermission("runs/execute"))" />
     }
 </div>
 
@@ -26,6 +26,7 @@
     [SupplyParameterFromQuery(Name = "namespace")] public string? NamespaceValue { get; set; }
     [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeRefValue { get; set; }
     [SupplyParameterFromQuery(Name = "version")] public string? PublishedVersion { get; set; }
+    private ResourceScopeRef? CurrentConsumerScope => ContextState.Current is { } current ? ResourceScopeRef.Parse(current.SelectedScopeRef) : null;
     private ResourceNamespace DesignerNamespace => ResourceNamespace.Parse(FlowNamespace ?? NamespaceValue);
     private ResourceScopeRef? DesignerScope => string.IsNullOrWhiteSpace(ScopeRefValue) ? null : ResourceScopeRef.Parse(ScopeRefValue);
     private readonly CancellationTokenSource cancellation = new();

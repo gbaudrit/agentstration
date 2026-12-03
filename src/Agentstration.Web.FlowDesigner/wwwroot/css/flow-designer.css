@@ -293,3 +293,10 @@
 .open-flow-draft{display:inline-flex;margin-left:10px;font-size:.8rem;padding:5px 10px}.output-mapping-readonly{font-size:.85rem}.output-passthrough-technical code{display:block;border:0;background:transparent;cursor:text;white-space:pre-wrap;overflow-wrap:anywhere}
 
 .flow-designer-page:has(.step-settings-backdrop) .designer-view-controls{visibility:hidden}
+
+.flow-designer-page>.dialog-backdrop:has(.run-dialog){z-index:140}
+.flow-designer-page .run-dialog{display:flex;flex-direction:column;width:min(1100px,calc(100vw - 48px));max-width:1100px;max-height:calc(100dvh - 48px);min-height:min(650px,calc(100dvh - 48px));box-sizing:border-box;overflow:hidden}
+.flow-designer-page .run-dialog .flow-run-input{flex:1;min-height:0;overflow:auto}
+.flow-designer-page .run-dialog textarea{min-height:320px;max-height:60dvh;resize:vertical}
+.flow-designer-page .run-dialog .dialog-actions{flex-shrink:0;flex-wrap:wrap}
+@media(max-width:600px){.flow-designer-page>.dialog-backdrop:has(.run-dialog){padding:10px}.flow-designer-page .run-dialog{width:calc(100vw - 20px);max-height:calc(100dvh - 20px);min-height:0;padding:16px}.flow-designer-page .run-dialog textarea{min-height:240px}.flow-designer-page .run-dialog .dialog-actions button{flex:1}}

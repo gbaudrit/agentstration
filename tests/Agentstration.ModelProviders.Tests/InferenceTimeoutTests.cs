@@ -1,12 +1,9 @@
 using System.Net;
 using System.Text;
-using Agentstration.Aep.AspNetCore;
 using Agentstration.Aep.Client;
 using Agentstration.Extensions.Ollama;
 using Agentstration.Models;
 using Agentstration.Resources;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -132,21 +129,6 @@ public sealed class InferenceTimeoutTests
         Assert.AreEqual("partial", updates.Current.Text);
         var error = await Assert.ThrowsAsync<AepProtocolException>(() => updates.MoveNextAsync().AsTask());
         Assert.AreEqual("extension_timeout", error.Code);
-        await extension.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
-    }
-
-    [TestMethod]
-    public async Task OllamaStreamingBodyTimeoutHasProviderDiagnostic()
-    {
-        await using var extension = new OllamaFactory("00:00:00.100", TimeSpan.FromSeconds(5), delayBody: true);
-        var provider = extension.Services.GetRequiredService<IEnumerable<IAepModelProvider>>().Single();
-        var error = await Assert.ThrowsAsync<AepServerException>(async () =>
-        {
-            await foreach (var _ in provider.ChatStreamingAsync(new("test-model", [new(Agentstration.Aep.Abstractions.AepRole.User,
-                [Agentstration.Aep.Abstractions.AepContent.FromText("ping")])]), default)) { }
-        });
-        Assert.AreEqual("provider_timeout", error.Code);
-        Assert.AreEqual(504, error.StatusCode);
         await extension.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
     }
 

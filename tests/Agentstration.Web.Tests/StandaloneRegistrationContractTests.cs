@@ -2,8 +2,10 @@ using Agentstration.Agents;
 using Agentstration.Extensions.Aep;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
+using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ModelProviders;
 using Agentstration.Models;
 using Agentstration.Packs.Contracts;
@@ -84,6 +86,10 @@ public sealed class StandaloneRegistrationContractTests
                 ValidateOnBuild = true,
                 ValidateScopes = true
             });
+            var hostedServices = provider.GetServices<IHostedService>().ToArray();
+            var deferred = hostedServices.OfType<BootstrapDeferredHostedServices>().Single();
+            Assert.HasCount(1, deferred.Workers.OfType<BootstrapApplicationWorker>());
+            Assert.IsFalse(hostedServices.Any(service => service is BootstrapApplicationWorker));
             Assert.IsInstanceOfType<ModelProfileManagementService>(provider.GetRequiredService<IModelProfileReferenceValidator>());
             Assert.AreEqual(aiProvider == "Managed" ? typeof(ChatClientResolver) : typeof(SingleChatClientResolver),
                 provider.GetRequiredService<IChatClientResolver>().GetType());
@@ -123,13 +129,17 @@ public sealed class StandaloneRegistrationContractTests
         {
             [typeof(Agentstration.Reconciliation.Contracts.IReconciliationPreviewService)] = 1,
             [typeof(ISystemGraphContributor)] = 12,
-            [typeof(Agentstration.Parameters.IParameterUsageProvider)] = 3,
+            [typeof(Agentstration.Parameters.IParameterUsageProvider)] = 4,
+            [typeof(Agentstration.Secrets.ISecretUsageProvider)] = 2,
             [typeof(ISecretVaultProvider)] = 2,
             [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = 4,
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = 2,
-            [typeof(IBootstrapResourceHandler)] = 23,
-            [typeof(Agentstration.Functions.Abstractions.INativeTransformationFunction)] = 6,
-            [typeof(IPackResourceHandler)] = 11,
+            [typeof(IBootstrapContributionResourceResolver)] = 4,
+            [typeof(IBootstrapResourceHandler)] = 34,
+            [typeof(NativeFunctionCatalogEntry)] = 7,
+            [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = 7,
+            [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = 4,
+            [typeof(IPackResourceHandler)] = 12,
             [typeof(IAepEnrollmentResourceProvisioner)] = 5,
             [typeof(IToolExecutionEventSink)] = 2,
             [typeof(IInternalMcpToolDefinitionProvider)] = 56,

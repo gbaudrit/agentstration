@@ -12,17 +12,29 @@
         @foreach (var choice in Functions) { <option value="@FunctionKey(choice.Function.Reference)">@choice.DisplayName</option> }
     </ClearableSelect></FormField>
     @if (SelectedFunction is { } function)
-    { <FunctionDescription Description="@function.Description" ImplementationId="@function.Function.ImplementationId" BuiltIn="function.IsBuiltIn" /> }
-    <FormField Label="@T("TransformMapping")"><ClearableText UpdateOnInput="false" Multiline="true" data-testid="transform-mapping" Disabled="@ReadOnly" Value="@JsonText(Step.Mapping)" ValueChanged="changed => UpdateTransformMappingAsync.InvokeAsync(new ChangeEventArgs { Value = changed })" /></FormField>
-    @if ((SelectedFunction?.Function.InputSchema ?? Step.FunctionInputSchema) is { } functionSchema)
     {
-        @foreach (var parameter in FunctionInvocationSchemas.SchemaParameters(functionSchema))
+        <FunctionContentEditor Function="function.Function" Value="ContentCall" Contract="ContentContract" ReadOnly="ReadOnly"
+            ValueChanged="ConfigureContentAsync" SchemaVersions="SchemaVersions" />
+        <FunctionContentContracts Contract="ContentContract" Updating="ContractsUpdating" />
+    }
+    else if (Step.Mode == "Content" && Step.Function is not null)
+    {
+        <p role="status">@FunctionLocalizer["ContentEditor.Unavailable"]</p>
+        <FunctionContentContracts Contract="ContentContract" Updating="ContractsUpdating" />
+    }
+    else
+    {
+        <FormField Label="@T("TransformMapping")"><ClearableText UpdateOnInput="false" Multiline="true" data-testid="transform-mapping" Disabled="@ReadOnly" Value="@JsonText(Step.Mapping)" ValueChanged="changed => UpdateTransformMappingAsync.InvokeAsync(new ChangeEventArgs { Value = changed })" /></FormField>
+        @if (Step.Mode != "Content" && Step.FunctionInputSchema is { } declared)
         {
-            <SchemaBindingEditor @key="parameter" Title="@FunctionLocalizer["SchemaParameter", parameter]"
-                TestId="@($"transform-function-schema-{parameter}")" Binding="@Step.FunctionSchemas?.GetValueOrDefault(parameter)"
-                SchemaVersions="SchemaVersions" ReadOnly="ReadOnly" HelpText="@FunctionLocalizer["OptionalSchemaParameterHelp"]"
-                DefinitionValidator="ValidateSchemaDefinitionAsync" InstanceValidator="ValidateSchemaInstanceAsync"
-                ValueChanged="value => SetFunctionSchemaAsync(parameter, value)" />
+            @foreach (var parameter in FunctionInvocationSchemas.SchemaParameters(declared))
+            {
+                <SchemaBindingEditor @key="parameter" Title="@FunctionLocalizer["SchemaParameter", parameter]"
+                    TestId="@($"transform-function-schema-{parameter}")" Binding="@Step.FunctionSchemas?.GetValueOrDefault(parameter)"
+                    SchemaVersions="SchemaVersions" ReadOnly="ReadOnly" HelpText="@FunctionLocalizer["OptionalSchemaParameterHelp"]"
+                    DefinitionValidator="ValidateSchemaDefinitionAsync" InstanceValidator="ValidateSchemaInstanceAsync"
+                    ValueChanged="value => SetFunctionSchemaAsync(parameter, value)" />
+            }
         }
     }
 }
@@ -30,7 +42,7 @@
 {
     <section class="step-contract-section">
         <ContractHeading Direction="Input" Source="@T("ContractSource.IncomingTransition")" />
-        @if (EffectiveIncomingSchema is { } incomingSchema)
+        @if ((Agentstration.Functions.Contracts.FunctionContentContractView.Schema(ContentContract?.Input) ?? (Step.Mode == "Content" ? null : EffectiveIncomingSchema)) is { } incomingSchema)
         {
             <SchemaDocumentEditor Value="incomingSchema" ReadOnly="true" />
         }
@@ -44,14 +56,41 @@
 {
     <section class="step-contract-section">
         <ContractHeading Direction="Output" Source="@T("ContractSource.Step")" />
-        <SchemaBindingEditor Title="@T("OutputSchema")" TestId="transform-output-schema"
-            Binding="@Step.SchemaBinding" LegacySchema="@Step.Schema" SchemaVersions="SchemaVersions"
-            ValueChanged="UpdateTransformSchemaBindingAsync" ReadOnly="ReadOnly"
-            DefinitionValidator="ValidateSchemaDefinitionAsync" InstanceValidator="ValidateSchemaInstanceAsync" />
+        @if (Step.Function is not null && Step.Mode == "Content")
+        {
+            @if (Agentstration.Functions.Contracts.FunctionContentContractView.Schema(ContentContract?.Output) is { } content)
+            { <SchemaDocumentEditor Value="content" ReadOnly="true" /> }
+            else { <p class="muted">@FunctionLocalizer["ContentEditor.Undetermined"]</p> }
+        }
+        else
+        {
+            <SchemaBindingEditor Title="@T("OutputSchema")" TestId="transform-output-schema"
+                Binding="@Step.SchemaBinding" LegacySchema="@Step.Schema" SchemaVersions="SchemaVersions"
+                ValueChanged="UpdateTransformSchemaBindingAsync" ReadOnly="ReadOnly"
+                DefinitionValidator="ValidateSchemaDefinitionAsync" InstanceValidator="ValidateSchemaInstanceAsync" />
+        }
     </section>
 }
 
 @code {
+    [Parameter] public SequenceStepContract? ContentContract { get; set; }
+    [Parameter] public bool ContractsUpdating { get; set; }
+    private FlowCompositionCall ContentCall => new()
+    {
+        Function = Step.Function,
+        Parameters = Step.FunctionParameters ?? (Step.Mapping is { ValueKind: JsonValueKind.Object } mapping
+            ? JsonSerializer.SerializeToElement(mapping.EnumerateObject().Where(property => property.Name != "value")
+                .ToDictionary(property => property.Name, property => property.Value.Clone()))
+            : JsonSerializer.SerializeToElement(new { })),
+        DerivedItemSchemaParentHash = Step.DerivedItemSchemaParentHash,
+        DerivedProjectionInputHash = Step.DerivedProjectionInputHash
+    };
+    private Task ConfigureContentAsync(FlowCompositionCall call) => ReadOnly ? Task.CompletedTask : Changed.InvokeAsync(Step with
+    {
+        Mode = "Content", FunctionParameters = call.Parameters, FunctionSchemas = null, FunctionSchemaSnapshots = null,
+        Mapping = JsonSerializer.SerializeToElement("${transition.output}"), Schema = null, SchemaBinding = null,
+        DerivedItemSchemaParentHash = call.DerivedItemSchemaParentHash, DerivedProjectionInputHash = call.DerivedProjectionInputHash
+    });
     [Parameter] public IReadOnlyList<FlowDesignerFunction> Functions { get; set; } = [];
     [Parameter, EditorRequired] public TransformFlowStepDefinition Step { get; set; } = default!;
     [Parameter] public FlowStepSettingsTab ActiveTab { get; set; }
@@ -80,8 +119,10 @@
         if (ReadOnly) return Task.CompletedTask;
         var selected = Functions.FirstOrDefault(choice => FunctionKey(choice.Function.Reference) == args.Value?.ToString());
         return Changed.InvokeAsync(Step with { Function = selected?.Function.Reference, FunctionInputSchema = selected?.Function.InputSchema, Schema = selected?.Function.OutputSchema,
-            FunctionSchemas = null, FunctionSchemaSnapshots = null,
-            Mapping = selected is null ? Step.Mapping : JsonSerializer.SerializeToElement(new { value = "${transition.output}" }) });
+            FunctionSchemas = null, FunctionSchemaSnapshots = null, FunctionParameters = null,
+            DerivedItemSchemaParentHash = null, DerivedProjectionInputHash = null,
+            Mode = selected is null ? "Mapping" : "Content",
+            Mapping = selected is null ? Step.Mapping : JsonSerializer.SerializeToElement("${transition.output}") });
     }
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
 }

@@ -50,7 +50,7 @@
         "data_source_document_contract_mismatch" => T("Documents.ContractMismatch"),
         "data_source_document_acquisition_unavailable" or "data_source_document_acquisition_unsupported" => T("Documents.Unavailable"),
         "data_source_document_cursor_invalid" or "data_source_document_cursor_expired" or "data_source_document_cursor_parameters" => T("Documents.CursorInvalid"),
-        { } code when StorageErrorKey.ForCode(code).StartsWith("Error.Backend", StringComparison.Ordinal) => StorageLocalizer[StorageErrorKey.ForCode(code)].Value,
+        _ when StorageErrorKey.For(api).StartsWith("Error.Backend", StringComparison.Ordinal) => StorageLocalizer[StorageErrorKey.For(api)].Value,
         _ => T("Queries.Failed")
     } : T("Queries.Failed");
     protected override async Task OnParametersSetAsync()

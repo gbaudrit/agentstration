@@ -33,6 +33,7 @@ public partial class ExtensionDetails
     private ResourceSnapshot<ExtensionRegistrationResource>? registration;
     private ExtensionBundle? newerBundle;
     private string? commandError, loadedKey, baseline, observedPermissions;
+    private bool installationDraft;
     private bool refreshing, saving, migrating, invalidInput, confirmDelete, confirmUnenroll, disposed;
     private long loadVersion;
     private IReadOnlyList<ToolResource> extensionTools = [];
@@ -54,6 +55,7 @@ public partial class ExtensionDetails
         && ResourceOwnershipContext.CanManage(registration.Value.ScopeRef, Services);
     private bool CanDeleteRegistration => CanEditRegistration && contextState?.HasPermission(AuthorizationPermissions.ResourcesDelete) == true;
     private string ContextKey => $"{ResourceOwnershipContext.TryGetCurrent(Services)}|{contextState?.Current?.UserId}|{contextState?.Current?.SelectedScopeRef}";
+    private string? ToolPreviewContextKey => contextState?.Current is { } current ? $"{RegistrationName}|{ResourceNamespaceValue}|{ScopeRefValue}|{current.UserId}|{current.SelectedScopeRef}|{current.WorkspaceId}" : null;
     private string RouteKey => $"{RegistrationName}|{EnrollmentInstanceId}|{ResourceNamespaceValue}|{ScopeRefValue}|{ContextKey}";
     private string SavedDisplayName => RegistrationName is not null ? registration?.Value.Definition.DisplayName ?? RegistrationName : enrollment?.Definition.ExtensionName ?? item?.DisplayName ?? T("Extension");
     private string BackUrl => ResourceOwnershipContext.PreserveNavigation("/extensions", Services);
@@ -81,7 +83,7 @@ public partial class ExtensionDetails
     };
     private IReadOnlyList<ResourceNavigationItem> AdditionalSections =>
     [
-        new("enrollment", T("DetailTab.Enrollment"), "key"), new("contributions", T("DetailTab.Contributions"), "puzzle"),
+        new("installation", T("Installation.Title"), "adjustments"), new("enrollment", T("DetailTab.Enrollment"), "key"), new("contributions", T("DetailTab.Contributions"), "puzzle"),
         new("resources", T("DetailTab.Resources"), "stack"), new("options", T("DetailTab.Options"), "adjustments"), new("usages", T("DetailTab.Usages"), "list")
     ];
     private IReadOnlyList<ResourceNavigationItem> OperationalSections => [new("overview", Shared["Overview"], "layout-dashboard"), .. AdditionalSections];
@@ -258,6 +260,7 @@ public partial class ExtensionDetails
     }
     private void ClearPrivate()
     {
+        installationDraft = false;
         item = null; registration = null; enrollment = null; enrollmentLoadState = null; newerBundle = null; migrationPreview = null; extensionTools = []; extensionToolProvider = null;
         form = new(); editContext = null; baseline = null; invalidInput = false; confirmDelete = confirmUnenroll = false; saving = migrating = false;
     }
@@ -461,12 +464,12 @@ public partial class ExtensionDetails
         FlowResourceKinds.Flow => 2,
         _ => 3
     };
-    private static string ToolUrl(ToolResource tool) => ToolReferenceUrl(tool.ScopeRef ?? ResourceScopeRef.Instance, new ResourceReference(tool.Name, tool.ScopeRef, tool.Namespace));
+    private string ToolUrl(ToolResource tool) => ToolReferenceUrl(tool.ScopeRef ?? ResourceScopeRef.Instance, new ResourceReference(tool.Name, tool.ScopeRef, tool.Namespace)) + "#overview";
     private static string ToolProviderUrl(ToolProviderResource provider) => $"/tools/providers/{Uri.EscapeDataString(provider.Name)}?namespace={Uri.EscapeDataString(provider.Namespace.Value)}&scopeRef={Uri.EscapeDataString((provider.ScopeRef ?? ResourceScopeRef.Instance).Value)}&context={Uri.EscapeDataString((provider.ScopeRef ?? ResourceScopeRef.Instance).Value)}";
-    private static string ToolReferenceUrl(ResourceScopeRef scopeRef, ResourceReference reference)
+    private string ToolReferenceUrl(ResourceScopeRef scopeRef, ResourceReference reference)
     {
         var @namespace = reference.Namespace ?? ResourceNamespace.Default;
-        return $"/tools/{Uri.EscapeDataString(reference.Name)}?namespace={Uri.EscapeDataString(@namespace.Value)}&scopeRef={Uri.EscapeDataString((reference.ScopeRef ?? scopeRef).Value)}&context={Uri.EscapeDataString((reference.ScopeRef ?? scopeRef).Value)}";
+        return ConsoleResourceUrls.WithOwnerScope(ResourceOwnershipContext.PreserveNavigation($"/tools/{Uri.EscapeDataString(reference.Name)}?namespace={Uri.EscapeDataString(@namespace.Value)}", Services), reference.ScopeRef ?? scopeRef);
     }
     private static UiStatus InstallationStatus(ExtensionBundleInstallationState state) => state switch
     {
@@ -475,15 +478,19 @@ public partial class ExtensionDetails
         ExtensionBundleInstallationState.Failed => UiStatus.Danger,
         _ => UiStatus.Neutral
     };
-    private static string? ManagedResourceUrl(ExtensionManagedResourceResponse resource) => resource.Kind switch
+    private string? ManagedResourceUrl(ExtensionManagedResourceResponse resource)
     {
-        ToolResourceKinds.ToolSet => $"/tools/sets/{Uri.EscapeDataString(resource.Name.Split('@')[0])}?namespace={Uri.EscapeDataString(resource.Namespace)}&scopeRef={Uri.EscapeDataString(resource.ScopeRef.Value)}&context={Uri.EscapeDataString(resource.ScopeRef.Value)}",
-        FlowResourceKinds.Flow => (resource.Namespace == ResourceNamespace.DefaultValue
-            ? $"/flows/{Uri.EscapeDataString(resource.Name)}"
-            : $"/namespaces/{Uri.EscapeDataString(resource.Namespace)}/flows/{Uri.EscapeDataString(resource.Name)}")
-            + $"?scopeRef={Uri.EscapeDataString(resource.ScopeRef.Value)}&context={Uri.EscapeDataString(resource.ScopeRef.Value)}",
-        DataSourceResourceKinds.DataSourceProfile => $"/data-source-profiles/{Uri.EscapeDataString(resource.Name.Split('@')[0])}?namespace={Uri.EscapeDataString(resource.Namespace)}&scopeRef={Uri.EscapeDataString(resource.ScopeRef.Value)}&context={Uri.EscapeDataString(resource.ScopeRef.Value)}",
-        _ => null
-    };
+        var name = Uri.EscapeDataString(resource.Name.Split('@')[0]);
+        var ns = Uri.EscapeDataString(resource.Namespace);
+        var path = resource.Kind switch
+        {
+            ToolResourceKinds.ToolSet => $"/tools/sets/{name}?namespace={ns}",
+            FlowResourceKinds.Flow => resource.Namespace == ResourceNamespace.DefaultValue
+                ? $"/flows/{name}" : $"/namespaces/{ns}/flows/{name}",
+            DataSourceResourceKinds.DataSourceProfile => $"/data-source-profiles/{name}?namespace={ns}",
+            _ => null
+        };
+        return path is null ? null : ConsoleResourceUrls.WithOwnerScope(ResourceOwnershipContext.PreserveNavigation(path, Services), resource.ScopeRef) + "#overview";
+    }
     public void Dispose() { disposed = true; ++loadVersion; if (contextState is not null) contextState.Changed -= ContextChanged; cancellation.Cancel(); cancellation.Dispose(); GC.SuppressFinalize(this); }
 }

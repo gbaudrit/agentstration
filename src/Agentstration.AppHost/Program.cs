@@ -1,5 +1,6 @@
 using Agentstration.AppHost;
 using Aspire.Hosting.ApplicationModel;
+using Microsoft.Extensions.Configuration;
 
 var builder = DistributedApplication.CreateBuilder(new DistributedApplicationOptions
 {
@@ -91,6 +92,7 @@ var openApiEnabled = bool.TryParse(openApiEnabledSetting, out var configuredOpen
 var openDalEnabledSetting = builder.Configuration["OpenDal:Enabled"] ?? "false";
 if (!bool.TryParse(openDalEnabledSetting, out var openDalEnabled))
     throw new InvalidOperationException("OpenDal:Enabled must be true or false.");
+var structuredIngestionSettings = builder.Configuration.GetSection("Agentstration:StructuredIngestion").GetChildren();
 var postgreSqlDocumentsEnabledSetting = builder.Configuration["PostgreSqlDocuments:Enabled"] ?? "false";
 if (!bool.TryParse(postgreSqlDocumentsEnabledSetting, out var postgreSqlDocumentsEnabled))
     throw new InvalidOperationException("PostgreSqlDocuments:Enabled must be true or false.");
@@ -100,8 +102,6 @@ var openApiAllowedDomains = builder.Configuration.GetSection("OpenApi:AllowedDom
     .Where(value => !string.IsNullOrWhiteSpace(value))
     .Cast<string>()
     .ToArray();
-if (openApiEnabled && openApiAllowedDomains.Length == 0)
-    throw new InvalidOperationException("OpenApi:AllowedDomains must contain at least one domain when OpenAPI is enabled.");
 var openApiAllowedPorts = builder.Configuration.GetSection("OpenApi:AllowedPorts")
     .GetChildren()
     .Select(value => value.Value)
@@ -283,6 +283,9 @@ if (postgreSqlDocumentsEnabled)
         extension.WithEnvironment("Aep__SharedKeyFile__ClientId", clientId)
             .WithEnvironment("PostgreSqlDocuments__AllowedClients__0", clientId);
     }
+    foreach (var setting in structuredIngestionSettings)
+        if (setting.Value is { } value)
+            extension.WithEnvironment($"Agentstration__StructuredIngestion__{setting.Key}", value);
     developmentExtensions.Add(new DevelopmentAepExtension("agentstration.extensions.postgresql", "postgresql-documents-extension", extension));
 }
 if (crawl4AiEnabled)
@@ -378,9 +381,25 @@ var console = builder.AddProject<Projects.Agentstration_Web>("agentstration-cons
     .WithEnvironment("Agentstration__BffWorkloadTrust__Credentials__0__SharedKeyFile", bffWorkloadCredential)
     .WithEnvironment("Agentstration__AwpWorkerTrust__Enabled", "true")
     .WithEnvironment("Agentstration__AwpWorkerTrust__InstanceId", instanceId)
-    .WithEnvironment("Agentstration__AwpWorkerTrust__MaximumBodyBytes", "2097152")
     .WithHttpHealthCheck("/health")
     .WithDynamicHostPorts(dynamicApplicationPorts);
+if (builder.Configuration["Agentstration:AwpWorkerTrust:MaximumBodyBytes"] is { } maximumWorkerBodyBytes)
+    console.WithEnvironment("Agentstration__AwpWorkerTrust__MaximumBodyBytes", maximumWorkerBodyBytes);
+foreach (var setting in structuredIngestionSettings)
+    if (setting.Value is { } value)
+        console.WithEnvironment($"Agentstration__StructuredIngestion__{setting.Key}", value);
+foreach (var setting in BootstrapEnrollmentConfiguration.CreateEnvironment(builder.Configuration))
+    console.WithEnvironment(setting.Key, setting.Value);
+foreach (var setting in BootstrapEnrollmentConfiguration.SecretEnvironment(builder.Configuration))
+{
+    var parameterName = "bootstrap-secret-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes(setting.Key)))[..16].ToLowerInvariant();
+    var parameter = builder.AddParameter(parameterName, () => setting.Value, secret: true);
+    console.WithEnvironment(setting.Key, parameter);
+}
+// AppHost resolves these values relative to its own content root and launch profile.
+console.WithEnvironment("Agentstration__Bootstrap__Path", bootstrapPath)
+    .WithEnvironment("Agentstration__Bootstrap__InitialBootstrapEnabled", initialBootstrapEnabled.ToString());
 console.WithEnvironment("Agentstration__Extensions__DiscoverOnStartup", "false");
 if (aepInferenceTimeout is not null)
     console.WithEnvironment("Agentstration__Aep__Inference__Timeout", aepInferenceTimeout);
@@ -402,12 +421,17 @@ var allowedAepHosts = new[] { "localhost", "127.0.0.1", "::1" }
     .Concat(developmentExtensions.Select(extension => extension.ResourceName))
     .Distinct(StringComparer.OrdinalIgnoreCase)
     .ToArray();
-for (var index = 0; index < allowedAepHosts.Length; index++)
-{
-    console
-        .WithEnvironment($"Agentstration__Aep__Transport__AllowedHttpHosts__{index}", allowedAepHosts[index])
-        .WithEnvironment($"Agentstration__Aep__Transport__AllowedPrivateNetworkHosts__{index}", allowedAepHosts[index]);
-}
+var configuredHttpHosts = allowedAepHosts
+    .Concat(builder.Configuration.GetSection("Agentstration:Aep:Transport:AllowedHttpHosts").Get<string[]>() ?? [])
+    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+var configuredPrivateHosts = allowedAepHosts
+    .Concat(builder.Configuration.GetSection("Agentstration:Aep:Transport:AllowedPrivateNetworkHosts").Get<string[]>() ?? [])
+    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+for (var index = 0; index < configuredHttpHosts.Length; index++)
+    console.WithEnvironment($"Agentstration__Aep__Transport__AllowedHttpHosts__{index}", configuredHttpHosts[index]);
+for (var index = 0; index < configuredPrivateHosts.Length; index++)
+    console.WithEnvironment($"Agentstration__Aep__Transport__AllowedPrivateNetworkHosts__{index}", configuredPrivateHosts[index]);
+
 if (string.Equals(storageProvider, "PostgreSql", StringComparison.OrdinalIgnoreCase))
     console.WithPostgreSqlStorage(builder, slot, instanceId);
 else
@@ -447,7 +471,7 @@ for (var index = 0; index < runtimeWorkerCredentials.Count; index++)
         .WithEnvironment("Agentstration__RuntimeWorker__AllowInsecureHttp", "true")
         .WithHttpHealthCheck("/health")
         .WithDynamicHostPorts(dynamicApplicationPorts)
-        .WaitFor(console);
+        .WaitForStart(console);
 }
 
 var workplace = builder.AddProject<Projects.Agentstration_Workplace_Web>("agentstration-workplace")

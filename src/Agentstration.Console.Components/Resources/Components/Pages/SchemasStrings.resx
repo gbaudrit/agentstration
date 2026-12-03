@@ -27,4 +27,121 @@
 <data name="ApplySourceFirst" xml:space="preserve"><value>Apply the source content before creating the schema.</value></data>
 <data name="DefinitionSource" xml:space="preserve"><value>Schema content</value></data>
 
+  <data name="ExposeAsFunction" xml:space="preserve"><value>Expose as function</value></data>
+  <data name="ExposureHelp" xml:space="preserve"><value>Create a named function pinned to this published declaration, its engine and its input/output contracts. Publishing a declaration alone creates no function.</value></data>
+  <data name="ExposureFailed" xml:space="preserve"><value>The function could not be exposed. Check the name, version, dependencies and permissions.</value></data>
+  <data name="Format.XmlXsd" xml:space="preserve"><value>XML Schema (XSD 1.0)</value></data>
+  <data name="Format.XmlJsonTransformation" xml:space="preserve"><value>XML to JSON transformation</value></data>
+  <data name="Format.CsdlJson" xml:space="preserve"><value>CSDL JSON</value></data>
+  <data name="StructuredModel.Title" xml:space="preserve"><value>Structured data model</value></data>
+  <data name="StructuredModel.TargetMode" xml:space="preserve"><value>Target model</value></data>
+  <data name="StructuredModel.Generate" xml:space="preserve"><value>Generate a new model</value></data>
+  <data name="StructuredModel.Existing" xml:space="preserve"><value>Use a published model</value></data>
+  <data name="StructuredModel.EntityType" xml:space="preserve"><value>Entity type</value></data>
+  <data name="StructuredModel.EntitySet" xml:space="preserve"><value>Entity set</value></data>
+  <data name="StructuredModel.SourcePath" xml:space="preserve"><value>Materialization node</value></data>
+  <data name="StructuredModel.BusinessKey" xml:space="preserve"><value>Business key property</value></data>
+  <data name="StructuredModel.Selection" xml:space="preserve"><value>Fields to keep</value></data>
+  <data name="StructuredModel.Preview" xml:space="preserve"><value>Preview model and mapping</value></data>
+  <data name="StructuredModel.Model" xml:space="preserve"><value>CSDL model</value></data>
+  <data name="StructuredModel.Mapping" xml:space="preserve"><value>Property mapping</value></data>
+  <data name="StructuredModel.CreateDraft" xml:space="preserve"><value>Create Schema draft</value></data>
+  <data name="StructuredModel.PreviewFailed" xml:space="preserve"><value>The preview failed. Verify the source, target and access rights.</value></data>
+  <data name="StructuredModel.SaveFailed" xml:space="preserve"><value>The draft could not be saved. Preview the design again and check the Schema name.</value></data>
+  <data name="StructuredModel.Diagnostic.Error" xml:space="preserve"><value>Error</value></data>
+  <data name="StructuredModel.Diagnostic.Warning" xml:space="preserve"><value>Warning</value></data>
+  <data name="StructuredModel.Destination" xml:space="preserve"><value>Structured destination</value></data>
+  <data name="StructuredModel.ConfigureDestination" xml:space="preserve"><value>Configure a DataSpace</value></data>
+  <data name="StructuredModel.AdoptedRevision" xml:space="preserve"><value>Adopted model version</value></data>
+  <data name="StructuredModel.TechnicalAdaptation" xml:space="preserve"><value>Input format adaptation</value></data>
+  <data name="StructuredModel.LogicalInput" xml:space="preserve"><value>Logical JSON input</value></data>
+  <data name="StructuredModel.LogicalSchema" xml:space="preserve"><value>Logical source schema</value></data>
+  <data name="StructuredModel.Select" xml:space="preserve"><value>Select</value></data>
+  <data name="StructuredModel.Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="StructuredModel.RemoveDestination" xml:space="preserve"><value>Remove DataSpace destination</value></data>
+  <data name="StructuredModel.UseMapping" xml:space="preserve"><value>Use this mapping</value></data>
+  <data name="StructuredModel.Root" xml:space="preserve"><value>Root object</value></data>
+  <data name="StructuredModel.Collection" xml:space="preserve"><value>Collection</value></data>
+  <data name="StructuredModel.Object" xml:space="preserve"><value>Object</value></data>
+  <data name="StructuredModel.SelectFieldsHelp" xml:space="preserve"><value>Select the fields to retain. Open an object or collection to select its fields.</value></data>
+  <data name="StructuredModel.NoFields" xml:space="preserve"><value>This schema has no selectable objects or collections.</value></data>
+  <data name="StructuredModel.TargetProperty" xml:space="preserve"><value>Target property name</value></data>
+  <data name="StructuredModel.SharedSchema" xml:space="preserve"><value>Published shared Schema</value></data>
+  <data name="StructuredModel.ExistingSpace" xml:space="preserve"><value>Use an existing DataSpace</value></data>
+  <data name="StructuredModel.NewSpaceGenerated" xml:space="preserve"><value>Create a DataSpace with a new model</value></data>
+  <data name="StructuredModel.NewSpaceShared" xml:space="preserve"><value>Create a DataSpace with a shared model</value></data>
+  <data name="StructuredModel.DataSpace" xml:space="preserve"><value>DataSpace</value></data>
+  <data name="StructuredModel.SharedSchemaName" xml:space="preserve"><value>Shared Schema technical name</value></data>
+  <data name="StructuredModel.SharedSchemaVersion" xml:space="preserve"><value>Shared Schema version</value></data>
+  <data name="StructuredModel.PhysicalStorage" xml:space="preserve"><value>Physical Storage</value></data>
+  <data name="StructuredModel.CreateAndAdopt" xml:space="preserve"><value>Create DataSpace and adopt model</value></data>
+  <data name="StructuredModel.CreateDestinationHelp" xml:space="preserve"><value>This action creates the DataSpace and adopts the model. The mapping is saved when you save the Data Source.</value></data>
+  <data name="StructuredModel.CreateDestinationFailed" xml:space="preserve"><value>The DataSpace could not be configured. Check the names, permissions and Storage, then retry.</value></data>
+  <data name="StructuredModel.SchemaPublished" xml:space="preserve"><value>Schema {0}, version {1}, was published.</value></data>
+  <data name="StructuredModel.SpaceCreated" xml:space="preserve"><value>DataSpace {0} was created.</value></data>
+  <data name="StructuredModel.PreviewEvolution" xml:space="preserve"><value>Preview a model revision</value></data>
+  <data name="StructuredModel.ProposedModel" xml:space="preserve"><value>Proposed model revision</value></data>
+  <data name="StructuredModel.EvolutionDraftSaved" xml:space="preserve"><value>Schema draft {0} was saved for review.</value></data>
+  <data name="Materialization.Advanced" xml:space="preserve"><value>Advanced options</value></data>
+  <data name="Materialization.Ambiguous" xml:space="preserve"><value>Choose which object or collection to materialize.</value></data>
+  <data name="Materialization.Automatic" xml:space="preserve"><value>Automatic</value></data>
+  <data name="Materialization.ChooseRoot" xml:space="preserve"><value>Choose a node to materialize</value></data>
+  <data name="Materialization.ConfirmRestore" xml:space="preserve"><value>Restore the automatic selection? This replaces your custom selection.</value></data>
+  <data name="Materialization.Create" xml:space="preserve"><value>Create a materialization</value></data>
+  <data name="Materialization.Custom" xml:space="preserve"><value>Custom</value></data>
+  <data name="Materialization.Customize" xml:space="preserve"><value>Customize mapping</value></data>
+  <data name="Materialization.Definition" xml:space="preserve"><value>Materialization definition</value></data>
+  <data name="Materialization.Empty" xml:space="preserve"><value>No published materializations</value></data>
+  <data name="Materialization.Excluded" xml:space="preserve"><value>Excluded</value></data>
+  <data name="Materialization.GeneratedKey" xml:space="preserve"><value>Generated key</value></data>
+  <data name="Materialization.IncludeBranch" xml:space="preserve"><value>Include this property and its selection</value></data>
+  <data name="Materialization.LoadingMapping" xml:space="preserve"><value>Loading the saved mapping…</value></data>
+  <data name="Materialization.MappingLoadFailed" xml:space="preserve"><value>The saved mapping version could not be loaded. Check the reference and access permissions.</value></data>
+  <data name="Materialization.RetryMapping" xml:space="preserve"><value>Reload the mapping</value></data>
+  <data name="Materialization.EditMapping" xml:space="preserve"><value>Edit materialization</value></data>
+  <data name="Materialization.Key" xml:space="preserve"><value>Key</value></data>
+  <data name="Materialization.List" xml:space="preserve"><value>Materializations</value></data>
+  <data name="Materialization.Mapping" xml:space="preserve"><value>Source-to-target mapping</value></data>
+  <data name="Materialization.NameForSource" xml:space="preserve"><value>Mapping for {0}</value></data>
+  <data name="Materialization.NewDefinition" xml:space="preserve"><value>Author a new definition</value></data>
+  <data name="Materialization.OnePerItem" xml:space="preserve"><value>One queryable record per item in the selected collection.</value></data>
+  <data name="Materialization.OneRecord" xml:space="preserve"><value>One queryable record for the selected object.</value></data>
+  <data name="Materialization.OptionalSchema" xml:space="preserve"><value>Share the model as a Schema (optional)</value></data>
+  <data name="Materialization.PublicationVersion" xml:space="preserve"><value>Published version</value></data>
+  <data name="Materialization.Publish" xml:space="preserve"><value>Publish reviewed mapping</value></data>
+  <data name="Materialization.RestoreAutomatic" xml:space="preserve"><value>Restore automatic selection</value></data>
+  <data name="Materialization.Sample" xml:space="preserve"><value>Source sample</value></data>
+  <data name="Materialization.SampleRecords" xml:space="preserve"><value>Example records ({0} observed)</value></data>
+  <data name="Materialization.SampleUnavailable" xml:space="preserve"><value>The captured sample cannot be projected with this mapping.</value></data>
+  <data name="Materialization.Source" xml:space="preserve"><value>Logical source</value></data>
+  <data name="Materialization.Target" xml:space="preserve"><value>Destination model</value></data>
+  <data name="Materialization.TechnicalDefinition" xml:space="preserve"><value>Inspect technical definitions</value></data>
+  <data name="Materialization.UsePublished" xml:space="preserve"><value>Reuse a published definition</value></data>
+  <data name="Materialization.Versions" xml:space="preserve"><value>Published versions</value></data>
+  <data name="Materialization.ProjectSample" xml:space="preserve"><value>Preview records from the sample</value></data>
+  <data name="Materialization.Confirmation" xml:space="preserve"><value>Resources in this confirmation</value></data>
+  <data name="Materialization.DiagnosticError" xml:space="preserve"><value>This shape or correspondence cannot be used with the current model.</value></data>
+  <data name="Materialization.DiagnosticWarning" xml:space="preserve"><value>Check how this property is represented in the effective mapping.</value></data>
+  <data name="Materialization.Diagnostic.invalid_property_name" xml:space="preserve"><value>Choose a valid, unique target property name.</value></data>
+  <data name="Materialization.Diagnostic.unmapped_required_target" xml:space="preserve"><value>Map the required target property before confirming.</value></data>
+  <data name="Materialization.Diagnostic.incompatible_cardinality" xml:space="preserve"><value>The source and target collection cardinalities differ.</value></data>
+  <data name="Materialization.Diagnostic.incompatible_type" xml:space="preserve"><value>Select a target property with a compatible type.</value></data>
+  <data name="Materialization.Diagnostic.invalid_business_key" xml:space="preserve"><value>Select a required source property to supply the target key, or use a generated GUID key.</value></data>
+  <data name="Materialization.ConfirmationConflict" xml:space="preserve"><value>The definition or destination has changed. Check the names and versions, then preview again.</value></data>
+  <data name="Materialization.SourceStructure" xml:space="preserve"><value>Source structure</value></data>
+  <data name="Materialization.Rules" xml:space="preserve"><value>Materialization rules</value></data>
+  <data name="Materialization.ItemMode" xml:space="preserve"><value>One record per item</value></data>
+  <data name="Materialization.ObjectMode" xml:space="preserve"><value>Single record</value></data>
+  <data name="Materialization.TargetStorage" xml:space="preserve"><value>Target storage</value></data>
+  <data name="Materialization.TargetEntity" xml:space="preserve"><value>Target entity</value></data>
+  <data name="Materialization.EmptyTarget" xml:space="preserve"><value>Preview the mapping to inspect the target entity.</value></data>
+  <data name="Materialization.RootCollection" xml:space="preserve"><value>Root collection</value></data>
+  <data name="Materialization.RecordProperties" xml:space="preserve"><value>Record properties</value></data>
+  <data name="Materialization.SourceProperty" xml:space="preserve"><value>Source (JSON)</value></data>
+  <data name="Materialization.TargetProperty" xml:space="preserve"><value>Target property</value></data>
+  <data name="Materialization.ObjectCollection" xml:space="preserve"><value>Object collection</value></data>
+  <data name="Materialization.PrimitiveCollection" xml:space="preserve"><value>Collection of {0}</value></data>
+  <data name="Materialization.TargetNameFor" xml:space="preserve"><value>Target name for {0}</value></data>
+  <data name="Materialization.TargetSample" xml:space="preserve"><value>Sample materialized record</value></data>
+  <data name="Materialization.TargetSampleHelp" xml:space="preserve"><value>Capture a source sample and review the mapping to preview a record.</value></data>
 </root>

@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.ResourceManagement.Contracts;
@@ -56,7 +58,7 @@ public sealed class DataSourceProfileBootstrapResourceHandler(DataSourceProfileS
 
 public sealed class DataSourceBootstrapResourceHandler(
     DataSourceManagementService service,
-    DataSourceProfileService profiles) : IBootstrapResourceHandler
+    DataSourceProfileService profiles, DataSourceMaterializationBootstrapBinding materializationBindings) : IBootstrapResourceHandler
 {
     public string Kind => DataSourceResourceKinds.DataSource;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
@@ -68,14 +70,29 @@ public sealed class DataSourceBootstrapResourceHandler(
         BootstrapPlanningContext planning,
         CancellationToken cancellationToken)
     {
-        var value = WorkspaceBootstrapResource.Parse<DataSourceResource>(resource);
+        var declaration = DataSourceMaterializationBootstrapBinding.Read(resource);
+        var value = Parse(resource, declaration);
         var scope = value.ScopeRef ?? DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
         value = value with { ScopeRef = scope };
-        if (await service.GetAsync(value.Namespace, value.Name, scope, cancellationToken) is not null)
+        var existing = await service.GetAsync(value.Namespace, value.Name, scope, cancellationToken);
+        if (declaration is not null)
+        {
+            var dependenciesArePlanned = DataSourceMaterializationBootstrapBinding.IsPlanned(value, declaration, planning);
+            if (existing is null && dependenciesArePlanned)
+                return WorkspaceBootstrapResource.Created(planning, Kind, value.Name, value.Namespace, resource);
+            value = await materializationBindings.ResolveAsync(value, declaration, cancellationToken);
+        }
+        if (existing is not null)
+        {
+            EnsureSameDependencies(existing.Value, value);
             return new(BootstrapResourceDisposition.Skip);
+        }
         DataSourceManagementService.Validate(value);
         if (value.Definition.Dataset is not null)
+        {
+            await service.ValidateForCreateAsync(value, cancellationToken);
             return WorkspaceBootstrapResource.Created(planning, Kind, value.Name, value.Namespace, resource);
+        }
         var reference = value.Definition.Profile;
         var profileNamespace = reference!.Namespace ?? value.Namespace;
         var planned = WorkspaceBootstrapResource.IsAvailable(planning,
@@ -91,12 +108,36 @@ public sealed class DataSourceBootstrapResourceHandler(
         BootstrapResourceOperationContext operation,
         CancellationToken cancellationToken)
     {
-        var value = WorkspaceBootstrapResource.Parse<DataSourceResource>(resource);
+        var declaration = DataSourceMaterializationBootstrapBinding.Read(resource);
+        var value = Parse(resource, declaration);
         var scope = value.ScopeRef ?? DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
         value = value with { ScopeRef = scope };
-        if (await service.GetAsync(value.Namespace, value.Name, scope, cancellationToken) is not null)
+        if (declaration is not null)
+            value = await materializationBindings.ResolveAsync(value, declaration, cancellationToken);
+        if (await service.GetAsync(value.Namespace, value.Name, scope, cancellationToken) is { } existing)
+        {
+            EnsureSameDependencies(existing.Value, value);
             return BootstrapResourceApplyResult.Skipped;
+        }
         _ = await service.CreateAsync(value, cancellationToken);
         return BootstrapResourceApplyResult.Created;
+    }
+
+    private static DataSourceResource Parse(BootstrapResourceDocument resource, DataSourceMaterializationBootstrapBinding.Declaration? declaration)
+    {
+        if (declaration is null)
+            return WorkspaceBootstrapResource.Parse<DataSourceResource>(resource);
+        var definition = JsonNode.Parse(resource.Definition.GetRawText())!.AsObject();
+        definition.Remove("materializationBinding");
+        return WorkspaceBootstrapResource.Parse<DataSourceResource>(resource with
+        { Definition = JsonSerializer.SerializeToElement(definition, JsonSerializerOptions.Web) });
+    }
+
+    private static void EnsureSameDependencies(DataSourceResource existing, DataSourceResource desired)
+    {
+        if (existing.Definition.Dataset is { } actual && desired.Definition.Dataset is { } requested
+            && (actual.Storage != requested.Storage || actual.Acquisition.Operation != requested.Acquisition.Operation
+                || (requested.Structured?.Materialization is not null && actual.Structured != requested.Structured)))
+            throw new InvalidOperationException("bootstrap_dependency_revision_changed");
     }
 }

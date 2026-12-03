@@ -12,7 +12,7 @@
     @if (previewProblem is not null) { <div class="flow-connection-feedback" role="status">@previewProblem</div> }
     <CascadingValue Value="diagram" IsFixed="true">
         <CascadingValue Value="nodeInteractions" IsFixed="true">
-            <DiagramCanvas />
+            @if (interactive) { <DiagramCanvas /> }
         </CascadingValue>
     </CascadingValue>
 </div>
@@ -33,6 +33,9 @@
     private string? renderedSelectedErrorTransitionId;
     private bool renderedShowAllErrorTransitions;
     private bool rebuilding;
+    private bool interactive;
+    private bool synchronizingSelection, disposed;
+    private long selectionRevision;
     private bool fitAfterRender;
     private ElementReference canvasElement;
     private DotNetObjectReference<FlowCanvas>? dotNetReference;
@@ -112,6 +115,13 @@
 
     private void SynchronizeSelection()
     {
+        synchronizingSelection = true;
+        try { SynchronizeSelectionCore(); }
+        finally { synchronizingSelection = false; }
+    }
+
+    private void SynchronizeSelectionCore()
+    {
         foreach (var selected in diagram.GetSelectedModels().ToArray())
         {
             var keepSelected = selected switch
@@ -141,6 +151,11 @@
     {
         TryFit();
         if (!firstRender) return;
+
+        // The third-party canvas measures and unobserves DOM elements even on disposal.
+        // Do not instantiate it during static prerender, which has no JS runtime.
+        interactive = true;
+        await InvokeAsync(StateHasChanged);
 
         canvasModule = await JSRuntime.InvokeAsync<IJSObjectReference>(
             "import", "./_content/Agentstration.Web.FlowDesigner/js/flow-canvas.js?v=20261005-1");
@@ -255,10 +270,21 @@
 
     private void OnSelectionChanged(Blazor.Diagrams.Core.Models.Base.SelectableModel model)
     {
+        if (disposed || rebuilding || synchronizingSelection) return;
+        var revision = ++selectionRevision;
+        if (!model.Selected) { _ = NotifySelectionClearedAsync(revision); return; }
         if (model is FlowDiagramNode node)
             _ = SelectedStepChanged.InvokeAsync(node.Source.Name);
         else if (model is Blazor.Diagrams.Core.Models.Base.BaseLinkModel link)
             _ = SelectedTransitionChanged.InvokeAsync(link.Id);
+    }
+
+    private async Task NotifySelectionClearedAsync(long revision)
+    {
+        // Selecting another model first deselects the previous one. Wait for that atomic change.
+        await Task.Yield();
+        if (!disposed && revision == selectionRevision && !diagram.GetSelectedModels().Any())
+            await SelectedStepChanged.InvokeAsync(null);
     }
 
     private void OnNodeMoved(Blazor.Diagrams.Core.Models.Base.MovableModel model)
@@ -353,6 +379,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        disposed = true;
         diagram.PointerEnter -= PreviewEnter;
         diagram.PointerLeave -= PreviewLeave;
         diagram.PointerMove -= RefreshPreview;

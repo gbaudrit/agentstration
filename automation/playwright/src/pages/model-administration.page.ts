@@ -1,3 +1,4 @@
+import { waitForModelDiscovery } from './model-discovery.js';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { TestIds } from '../contracts/test-ids.js';
 import { selectResourceSection } from './resource-sections.js';
@@ -59,6 +60,7 @@ export class ModelAdministrationPage {
     if (!response.ok()) {
       throw new Error(`Model discovery refresh returned HTTP ${response.status()}.`);
     }
+    await waitForModelDiscovery(this.page, consoleUrl, providerName, scopeRef ? { 'X-Agentstration-Context': scopeRef } : undefined);
   }
 
   public async overrideFirstModelContextLimit(consoleUrl: string, providerName: string, contextTokens: number): Promise<void> {
@@ -69,6 +71,9 @@ export class ModelAdministrationPage {
     await expect(modelLink).toHaveAttribute('href', /[?&]context=%2Finstance/);
     await modelLink.click();
     await this.page.getByTestId(TestIds.resourceAdministration.modelDetails).waitFor({ state: 'visible' });
+    const configuration = this.page.getByTestId(TestIds.modelAdministration.modelConfigurationSummary).locator('.panel-disclosure').first();
+    if (await configuration.getAttribute('aria-expanded') === 'false') await configuration.click();
+    await expect(configuration).toHaveAttribute('aria-expanded', 'true');
     await this.page.getByTestId(TestIds.modelAdministration.editModelOverride).click();
     await fillAndCommit(this.page.getByTestId(TestIds.modelAdministration.modelOverrideContextTokens), contextTokens.toString());
     await this.page.getByTestId(TestIds.modelAdministration.saveModelOverride).click();

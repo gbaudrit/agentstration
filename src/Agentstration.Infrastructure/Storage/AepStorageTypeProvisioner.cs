@@ -75,12 +75,20 @@ public sealed class AepStorageTypeProvisioner(StorageTypeManagementService types
                 DurableRetention = version.Capabilities.DurableRetention
             },
             Limits = new(version.Limits.MaximumPageSize, version.Limits.MaximumReadBytes, version.Limits.MaximumWriteBytes),
-            Asp = new(version.Asp.Profile, version.Asp.McpServer, version.Asp.ToolPrefix, version.Asp.ProviderId,
-            version.Asp.ProviderVersion, version.Asp.BindingPath),
+            Asc = new(version.Asc.Profile, version.Asc.McpServer, version.Asc.ToolPrefix, version.Asc.ProviderId,
+            version.Asc.ProviderVersion, version.Asc.BindingPath)
+            { Contract = version.Asc.Contract, Revision = version.Asc.Revision, McpProtocolVersion = version.Asc.McpProtocolVersion },
             Contribution = new(provider, providerUid, generation, contributionId, version.Version, AepStorageProtocol.Digest(version)),
             Deprecated = version.Deprecated,
             Documents = version.Documents is { } documents ? new(documents.Get, documents.Put, documents.Delete, documents.Query,
                 documents.ImmutablePublications, documents.QueryProfiles.Select(p => new StorageQueryProfile(p.Id, p.Version, p.Encoding)).ToArray())
-            { DocumentSelection = documents.DocumentSelection } : null
+            {
+                DocumentSelection = documents.DocumentSelection,
+                Structured = documents.Structured?.Select(capability => new StorageStructuredCapability(
+                    capability.ModelFormat, capability.ModelDialect,
+                    new(capability.Ingestion.Id, capability.Ingestion.Version, capability.Ingestion.Encoding),
+                    new(capability.Query.Id, capability.Query.Version, capability.Query.Encoding),
+                    capability.SupportedConstructs.ToArray())).ToArray()
+            } : null
         };
 }
