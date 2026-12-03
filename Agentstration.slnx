@@ -30,6 +30,7 @@
     <Project Path="awp/src/Agentstration.Awp.Abstractions/Agentstration.Awp.Abstractions.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/Agentstration.DependencyGraph/Agentstration.DependencyGraph.csproj" />
     <Project Path="src/Agentstration.Functions.Abstractions/Agentstration.Functions.Abstractions.csproj" />
     <Project Path="src/Agentstration.Functions.Api/Agentstration.Functions.Api.csproj" />
     <Project Path="src/Agentstration.Functions.Builtins/Agentstration.Functions.Builtins.csproj" />
@@ -38,6 +39,8 @@
     <Project Path="src/Agentstration.Reconciliation.Api/Agentstration.Reconciliation.Api.csproj" />
     <Project Path="src/Agentstration.Reconciliation.Contracts/Agentstration.Reconciliation.Contracts.csproj" />
     <Project Path="src/Agentstration.Reconciliation/Agentstration.Reconciliation.csproj" />
+    <Project Path="src/Agentstration.ResourceGraph.Contracts/Agentstration.ResourceGraph.Contracts.csproj" />
+    <Project Path="src/Agentstration.ResourceGraph/Agentstration.ResourceGraph.csproj" />
     <Project Path="src/Agentstration.SystemGraph.Api/Agentstration.SystemGraph.Api.csproj" />
     <Project Path="src/Agentstration.SystemGraph.Contracts/Agentstration.SystemGraph.Contracts.csproj" />
     <Project Path="src/Agentstration.SystemGraph/Agentstration.SystemGraph.csproj" />
@@ -222,7 +225,9 @@
     <Project Path="src/Agentstration.Workplace.Web/Agentstration.Workplace.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Agentstration.DependencyGraph.Tests/Agentstration.DependencyGraph.Tests.csproj" />
     <Project Path="tests/Agentstration.Reconciliation.Tests/Agentstration.Reconciliation.Tests.csproj" />
+    <Project Path="tests/Agentstration.ResourceGraph.Tests/Agentstration.ResourceGraph.Tests.csproj" />
     <Project Path="tests/Agentstration.SystemOperations.Tests/Agentstration.SystemOperations.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/Api/">

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Agentstration.Models;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -10,6 +11,7 @@ namespace Agentstration.Agents;
 
 public sealed partial class AgentSystemGraphContributor(IResourceStore resources, IResourceReferenceResolver references, Agentstration.Tools.ToolSetService toolSets) : ISystemGraphContributor
 {
+    private static readonly JsonSerializerOptions NativeJson = new(JsonSerializerDefaults.Web);
     public string Family => "agents";
     public SystemGraphContributorCoverage Coverage => new(Family, ["model-runtime-generations", "tool-generations", "toolset-publications", "declared-tools-and-toolsets", "schema-publications", "agent-revisions", "recorded-deployment-configurations"], ["opaque-middleware-and-settings", "legacy-deployment-bindings-without-uids"]);
 
@@ -20,14 +22,25 @@ public sealed partial class AgentSystemGraphContributor(IResourceStore resources
         {
             var node = ResourceSystemGraph.Node(stored.Value);
             var declared = new List<SystemGraphRelation>();
-            await AddDeclaredAsync<ModelProfileResource>(stored.Value.Definition.ModelProfile, ModelResourceKinds.ModelProfile, "definition.modelProfile");
-            await AddDeclaredAsync<RuntimeProfileResource>(stored.Value.Definition.RuntimeProfile, RuntimeProfileResourceKinds.RuntimeProfile, "definition.runtimeProfile");
-            for (var index = 0; index < stored.Value.Definition.Tools.Count; index++)
-                await AddDeclaredAsync<Agentstration.Tools.ToolResource>(stored.Value.Definition.Tools[index], Agentstration.Tools.ToolResourceKinds.Tool, $"definition.tools[{index}]");
-            for (var index = 0; index < stored.Value.Definition.ToolSets.Count; index++)
+            var description = new AgentResourceGraphFamily().Describe(JsonSerializer.SerializeToElement(stored.Value.Definition, NativeJson));
+            foreach (var requirement in description.Requirements)
             {
-                var selection = stored.Value.Definition.ToolSets[index];
-                await AddDeclaredAsync<Agentstration.Tools.ToolSetResource>(selection.ToolSet, Agentstration.Tools.ToolResourceKinds.ToolSet, $"definition.toolSets[{index}]", selection.Version);
+                for (var index = 0; index < requirement.References.Count; index++)
+                {
+                    var selection = requirement.References[index];
+                    var field = requirement.Maximum is null ? $"{requirement.SourceField}[{index}]" : requirement.SourceField;
+                    switch (requirement.TargetKind)
+                    {
+                        case ModelResourceKinds.ModelProfile:
+                            await AddDeclaredAsync<ModelProfileResource>(selection.Resource, requirement.TargetKind, field); break;
+                        case RuntimeProfileResourceKinds.RuntimeProfile:
+                            await AddDeclaredAsync<RuntimeProfileResource>(selection.Resource, requirement.TargetKind, field); break;
+                        case Agentstration.Tools.ToolResourceKinds.Tool:
+                            await AddDeclaredAsync<Agentstration.Tools.ToolResource>(selection.Resource, requirement.TargetKind, field); break;
+                        case Agentstration.Tools.ToolResourceKinds.ToolSet:
+                            await AddDeclaredAsync<Agentstration.Tools.ToolSetResource>(selection.Resource, requirement.TargetKind, field, selection.Version); break;
+                    }
+                }
             }
             yield return new([node], declared);
             foreach (var selection in stored.Value.Definition.ToolSets)
