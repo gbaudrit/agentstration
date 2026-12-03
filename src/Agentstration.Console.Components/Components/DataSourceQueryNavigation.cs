@@ -1,22 +1,30 @@
 using Agentstration.DataSources.Contracts;
 using Agentstration.Resources;
-using Agentstration.Web.Console;
 using Microsoft.AspNetCore.WebUtilities;
+
 namespace Agentstration.Web.Components;
 
 internal static class DataSourceQueryNavigation
 {
     public static string Destination(DataSourceQueryResource query, IServiceProvider services, bool edit)
     {
-        var source = query.Definition.Selection.Source;
-        if (source.ScopeRef is not { } owner || query.ScopeRef is not { } queryOwner) return "";
-        var path = ResourceOwnershipContext.Resource(services, "/data-sources", source.Name, source.Namespace ?? query.Namespace, owner);
+        if (query.ScopeRef is not { } owner) return "";
+        var path = ResourceOwnershipContext.Resource(services, "/data-source-queries", query.Name, query.Namespace, owner);
+        return edit ? QueryHelpers.AddQueryString(path, "view", "definition") : path;
+    }
+
+    public static string Create(DataSourceResource source, ResourceScopeRef scope, IServiceProvider services,
+        string? sample = null, string? duplicate = null) =>
+        Create(new ResourceReference(source.Name, source.ScopeRef, source.Namespace), scope, services, sample, duplicate);
+
+    public static string Create(ResourceReference source, ResourceScopeRef scope, IServiceProvider services,
+        string? sample = null, string? duplicate = null)
+    {
+        var path = ResourceOwnershipContext.PreserveNavigation("/data-source-queries/new", services);
         return QueryHelpers.AddQueryString(path, new Dictionary<string, string?>
         {
-            ["query"] = query.Name,
-            ["queryNamespace"] = query.Namespace.Value,
-            ["queryOwner"] = queryOwner.Value,
-            ["queryView"] = edit ? "definition" : "overview"
-        }) + "#queries";
+            ["source"] = source.Name, ["sourceScope"] = source.ScopeRef?.Value, ["sourceNamespace"] = source.Namespace?.Value,
+            ["scopeRef"] = scope.Value, ["acquisition"] = sample, ["duplicate"] = duplicate
+        });
     }
 }

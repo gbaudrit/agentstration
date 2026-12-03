@@ -16,17 +16,29 @@ internal sealed class DataSpacePublicationQuery(DataSpaceService spaces, Structu
             var confirmed = await client.InspectAsync(new("inspect-publication", proof.Id, proof.Digest), token);
             if (confirmed.Count != proof.Count || confirmed.SchemaDigest != proof.SchemaDigest)
                 throw Invalid();
-            var description = client.Description;
-            var policy = description.Policy;
-            var profiles = description.QueryProfiles.Select(profile => new StorageQueryProfilePin(profile.Reference.Id,
-                profile.Reference.Version, profile.Reference.Encoding, profile.Reference.ModelDigest)).ToArray();
-            var capabilities = new StorageDocumentCapabilities(policy.Get, false, false, policy.Query, description.ImmutablePublications,
-                profiles.Select(profile => new StorageQueryProfile(profile.Id, profile.Version, profile.Encoding)).ToArray());
-            return new StorageDocumentDescription(capabilities,
-                new(policy.Get, false, false, policy.Query, false, policy.MaximumPageSize, policy.MaximumDocumentBytes,
-                    policy.MaximumResultBytes, policy.QueryProfiles), profiles, description.DocumentSchema, description.SchemaDigest)
-            { SchemaSnapshot = target.Revision.Model };
+            return Describe(client.Description, target);
         }, ct, original);
+    }
+
+    public async Task<StorageDocumentDescription> DescribeModelAsync(DataSpaceReference reference, Guid entitySetUid,
+        StorageResolutionContext consumer, CancellationToken ct)
+    {
+        var target = await spaces.ResolveAsync(reference, entitySetUid, ct);
+        return await storage.ExecuteAsync(target, consumer, null, null, false,
+            (client, _) => Task.FromResult(Describe(client.Description, target)), ct);
+    }
+
+    private static StorageDocumentDescription Describe(AscDocumentDescription description, DataSpaceModelTarget target)
+    {
+        var policy = description.Policy;
+        var profiles = description.QueryProfiles.Select(profile => new StorageQueryProfilePin(profile.Reference.Id,
+            profile.Reference.Version, profile.Reference.Encoding, profile.Reference.ModelDigest)).ToArray();
+        var capabilities = new StorageDocumentCapabilities(policy.Get, false, false, policy.Query, description.ImmutablePublications,
+            profiles.Select(profile => new StorageQueryProfile(profile.Id, profile.Version, profile.Encoding)).ToArray());
+        return new(capabilities,
+            new(policy.Get, false, false, policy.Query, false, policy.MaximumPageSize, policy.MaximumDocumentBytes,
+                policy.MaximumResultBytes, policy.QueryProfiles), profiles, description.DocumentSchema, description.SchemaDigest)
+        { SchemaSnapshot = target.Revision.Model, EntitySet = target.EntitySet.Name };
     }
 
     public async Task<StorageDocumentPage> QueryAsync(DataSpaceMaterializationReference publication,

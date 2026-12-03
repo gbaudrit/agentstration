@@ -46,6 +46,9 @@ public interface IDataSpaceProviderValidation
 
 public interface IDataSpacePublicationQuery
 {
+    Task<StorageDocumentDescription> DescribeModelAsync(DataSpaceReference reference, Guid entitySetUid,
+        StorageResolutionContext consumer, CancellationToken ct) =>
+        throw new DataSpaceException("data_space_query_profile_unavailable", "The model query profile is unavailable.");
     Task<StorageDocumentDescription> DescribeAsync(DataSpaceMaterializationReference publication,
         StorageResolutionContext consumer, CancellationToken ct, Guid? readModelRevisionUid = null);
     Task<StorageDocumentPage> QueryAsync(DataSpaceMaterializationReference publication,

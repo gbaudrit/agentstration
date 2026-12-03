@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using System.Text.Json;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Resources;
 
@@ -6,6 +7,16 @@ namespace Agentstration.Web.Console;
 
 public interface IDataSourcesClient
 {
+    Task<JsonElement> GetQueryRecordSchemaAsync(DataSourceResource source, ResourceScopeRef scope, CancellationToken ct = default) => throw new NotSupportedException();
+    Task<DataSourceDocumentDescription> GetQueryAuthoringAsync(DataSourceResource source, ResourceScopeRef scope, string? acquisitionId, CancellationToken ct = default) => throw new NotSupportedException();
+    Task<DataSourceQueryPreview> PreviewQueryAsync(DataSourceQueryPreviewRequest request, CancellationToken ct = default) => throw new NotSupportedException();
+    Task EnsureDefaultQueryAsync(DataSourceResource source, ResourceScopeRef scope, CancellationToken ct = default) => Task.CompletedTask;
+    Task<DataSourceQueryExposure> GetQueryExposureAsync(DataSourceQueryResource value, CancellationToken ct = default) => Task.FromResult(new DataSourceQueryExposure(false, null, null));
+    Task<DataSourceQueryExposure> SetQueryExposureAsync(DataSourceQueryResource value, bool enabled, CancellationToken ct = default) => throw new NotSupportedException();
+    Task<DataSourceQueryExposure> SetQueryExposureAsync(DataSourceQueryResource value, bool enabled, bool updateTool, CancellationToken ct = default) =>
+        SetQueryExposureAsync(value, enabled, ct);
+    Task<DataSourceQueryVersionResource> PublishQueryAsync(DataSourceQueryResource value, string version, string etag, bool updateTool, CancellationToken ct = default) =>
+        PublishQueryAsync(value, version, etag, ct);
     Task<IReadOnlyList<DataSourceQueryResource>> GetQueriesAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct = default) => throw new NotSupportedException();
     Task<ResourceSnapshot<DataSourceQueryResource>> GetQueryAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct = default) => throw new NotSupportedException();
     Task<ResourceSnapshot<DataSourceQueryResource>> SaveQueryAsync(DataSourceQueryResource value, string? etag = null, CancellationToken ct = default) => throw new NotSupportedException();
@@ -74,6 +85,46 @@ public interface IDataSourceProfilesClient
 
 public sealed class DataSourcesApiClient(HttpClient httpClient) : IDataSourcesClient
 {
+    public Task<JsonElement> GetQueryRecordSchemaAsync(DataSourceResource source, ResourceScopeRef scope, CancellationToken ct = default) =>
+        ApiResponse.ReadAsync<JsonElement>(httpClient, "api/datasourcequeries/record-schema?" + SourceQuery(source, scope), ct);
+
+    public Task<DataSourceDocumentDescription> GetQueryAuthoringAsync(DataSourceResource source, ResourceScopeRef scope, string? acquisitionId, CancellationToken ct = default) =>
+        ApiResponse.ReadAsync<DataSourceDocumentDescription>(httpClient, "api/datasourcequeries/authoring?" + SourceQuery(source, scope)
+            + (acquisitionId is null ? "" : $"&acquisitionId={Uri.EscapeDataString(acquisitionId)}"), ct);
+
+    private static string SourceQuery(DataSourceResource source, ResourceScopeRef scope) =>
+        $"sourceName={Uri.EscapeDataString(source.Name)}&sourceScope={Uri.EscapeDataString(source.ScopeRef!.Value.Value)}&sourceNamespace={Uri.EscapeDataString(source.Namespace.Value)}&sourceUid={source.Uid}&scopeRef={Uri.EscapeDataString(scope.Value)}";
+
+    public Task<DataSourceQueryPreview> PreviewQueryAsync(DataSourceQueryPreviewRequest request, CancellationToken ct = default) =>
+        DocumentPostAsync<DataSourceQueryPreview>("api/datasourcequeries/preview", request, ct);
+
+    public async Task EnsureDefaultQueryAsync(DataSourceResource source, ResourceScopeRef scope, CancellationToken ct = default)
+    {
+        using var response = await httpClient.PostAsJsonAsync($"api/datasourcequeries/default?scopeRef={Uri.EscapeDataString(scope.Value)}",
+            new EnsureDataSourceDefaultQueryRequest(new(source.Name, source.ScopeRef, source.Namespace), source.Uid), ct);
+        if (response.StatusCode != System.Net.HttpStatusCode.NoContent)
+            await ApiResponse.EnsureSuccessAsync(response, ct);
+    }
+
+    public Task<DataSourceQueryExposure> GetQueryExposureAsync(DataSourceQueryResource value, CancellationToken ct = default) =>
+        ApiResponse.ReadAsync<DataSourceQueryExposure>(httpClient, QueryPath(value.ScopeRef!.Value, value.Namespace, value.Name, "exposure"), ct);
+
+    public Task<DataSourceQueryExposure> SetQueryExposureAsync(DataSourceQueryResource value, bool enabled, CancellationToken ct = default) =>
+        SetQueryExposureAsync(value, enabled, false, ct);
+
+    public async Task<DataSourceQueryExposure> SetQueryExposureAsync(DataSourceQueryResource value, bool enabled, bool updateTool, CancellationToken ct = default)
+    {
+        using var response = await httpClient.PutAsJsonAsync(QueryPath(value.ScopeRef!.Value, value.Namespace, value.Name, "exposure"),
+            new DataSourceQueryExposureRequest(enabled, updateTool), ct);
+        await ApiResponse.EnsureSuccessAsync(response, ct);
+        return (await response.Content.ReadFromJsonAsync<DataSourceQueryExposure>(ct))!;
+    }
+
+    public async Task<DataSourceQueryVersionResource> PublishQueryAsync(DataSourceQueryResource value, string version, string etag,
+        bool updateTool, CancellationToken ct = default) =>
+        (await SendAsync<DataSourceQueryVersionResource>(HttpMethod.Post, QueryPath(value.ScopeRef!.Value, value.Namespace, value.Name, "versions"),
+            new PublishDataSourceQueryRequest(version, updateTool), etag, ct)).Value;
+
     public Task<IReadOnlyList<DataSourceQueryResource>> GetQueriesAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct = default) =>
         ApiResponse.ReadAsync<IReadOnlyList<DataSourceQueryResource>>(httpClient, $"api/datasourcequeries?scopeRef={Uri.EscapeDataString(scope.Value)}&sourceUid={sourceUid}", ct);
     public Task<ResourceSnapshot<DataSourceQueryResource>> GetQueryAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct = default) =>

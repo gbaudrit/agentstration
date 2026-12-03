@@ -6,13 +6,14 @@
 
 <div class="dataset-step-fields" data-testid="dataset-storage-section">
     <FormSection Title="@T("DatasetDestination")">
-        @if (!UsesStructured)
+        <label class="checkbox-field resource-enabled-toggle form-field-wide">
+            <FormCheckbox Value="Model.AllowDirect" ValueChanged="ChangeDirectAsync" disabled="@ReadOnly"
+                role="switch" data-testid="dataset-allow-direct" />
+            <span>@T("DirectQueryStorage")</span><small>@T("DirectQueryStorageHelp")</small>
+        </label>
+        @if (!UsesStructured && !Model.AllowDirect)
         {
             <FormGrid>
-                <label class="checkbox-field resource-enabled-toggle form-field-wide">
-                    <FormCheckbox @bind-Value="Model.AllowDirect" @bind-Value:after="NotifyDraftChangedAsync" role="switch" data-testid="dataset-allow-direct" />
-                    <span>@T("DirectPermission")</span><small>@T("DirectPermissionHelp")</small>
-                </label>
                 <FormField aria-invalid="@(StorageSelectionInvalid ? "true" : null)" Label="@T("DatasetStorage")" Class="form-field-wide" Help="@T("DatasetStorageHelp")" Required="@(!Model.AllowDirect)">
                     <ClearableSelect TValue="string" @bind-Value="Model.StorageKey" @bind-Value:after="NotifyDraftChangedAsync" data-testid="dataset-storage" required="@(!Model.AllowDirect)">
                         <option value="">@T(Model.AllowDirect ? "DirectInput" : "Select")</option>
@@ -31,14 +32,17 @@
                 </FormField>
             </FormGrid>
         }
-        @if (StructuredEditing)
+        @if (!Model.AllowDirect && StructuredEditing)
         {
             <p class="form-field-help" data-testid="dataset-structured-mapping-required">@T("DatasetStructuredMappingRequired")</p>
         }
-        <DataSourceStructuredDestination @key="Scope" Value="Model.Structured" ValueChanged="StructuredChanged"
-            EditingChanged="EditingChanged" OwnerScope="Scope" OwnerNamespace="OwnerNamespace" OwnerName="@Model.Name"
-            NativeContent="NativeContent" NativeEnvelope="NativeEnvelope" Sample="CurrentSample" SampleContent="SourceSampleControls"
-            Storages="StructuredStorages" ReadOnly="ReadOnly" />
+        @if (!Model.AllowDirect)
+        {
+            <DataSourceStructuredDestination @key="Scope" Value="Model.Structured" ValueChanged="StructuredChanged"
+                EditingChanged="EditingChanged" OwnerScope="Scope" OwnerNamespace="OwnerNamespace" OwnerName="@Model.Name"
+                NativeContent="NativeContent" NativeEnvelope="NativeEnvelope" Sample="CurrentSample" SampleContent="SourceSampleControls"
+                Storages="StructuredStorages" ReadOnly="ReadOnly" />
+        }
         @if (!UsesStructured)
         {
             <p class="dataset-note"><UiIcon Name="layers" />@T(Model.AllowDirect && string.IsNullOrEmpty(Model.StorageKey) ? "DirectPermissionHelp" : "DatasetIsolatedContent")</p>
@@ -74,6 +78,19 @@
     [Parameter] public EventCallback DraftChanged { get; set; }
 
     private Task NotifyDraftChangedAsync() => DraftChanged.InvokeAsync();
+
+    private async Task ChangeDirectAsync(bool value)
+    {
+        if (value)
+        {
+            await StructuredChanged.InvokeAsync(null);
+            await EditingChanged.InvokeAsync(false);
+            Model.StorageKey = "";
+            Model.Prefix = "";
+        }
+        Model.AllowDirect = value;
+        await NotifyDraftChangedAsync();
+    }
     private SourceSample? sample;
     private RenderFragment? SourceSampleControls => SampleAcquisition is null ? null : @<details class="mapping-card">
         <summary>@MaterializationStrings["Materialization.Sample"]</summary>

@@ -13,11 +13,16 @@ namespace Agentstration.Infrastructure.DataSources;
 
 public sealed class DataSourceQueryToolResolver(InternalMcpToolProjectionService projection, IResourceStore resources) : IDataSourceQueryToolResolver
 {
-    public async Task<ToolRelayTarget> ResolveAsync(ResourceScopeRef consumer, CancellationToken ct)
+    public Task<ToolRelayTarget> ResolveAsync(ResourceScopeRef consumer, CancellationToken ct) =>
+        ResolveAsync(consumer, DataSourceQueryToolDefinitionProvider.Name, ct);
+    public Task<ToolRelayTarget> ResolveGovernedAsync(ResourceScopeRef consumer, CancellationToken ct) =>
+        ResolveAsync(consumer, GovernedDataSourceQueryToolDefinitionProvider.Name, ct);
+
+    private async Task<ToolRelayTarget> ResolveAsync(ResourceScopeRef consumer, string name, CancellationToken ct)
     {
         var scope = consumer.Kind == ResourceScopeKind.Workspace ? consumer : ResourceScopeRef.Instance;
         await projection.EnsureAsync(scope, ResourceNamespace.Default, ct);
-        var name = AgentstrationToolProvider.ToolResourceName(DataSourceQueryToolDefinitionProvider.Name);
+        name = AgentstrationToolProvider.ToolResourceName(name);
         var tool = (await resources.GetExactAsync<ToolResource>(new(scope, ResourceNamespace.Default, ToolResourceKinds.Tool, name), ct))!.Value;
         return new() { Name = name, ScopeRef = scope, Namespace = ResourceNamespace.Default, Uid = tool.Uid, Generation = tool.Generation };
     }
@@ -41,6 +46,34 @@ public sealed class DataSourceQueryToolDefinitionProvider : IInternalMcpToolDefi
         """), JsonSerializer.SerializeToElement(new { type = "object" }), ExposeThroughMcp: false);
 }
 
+public sealed class GovernedDataSourceQueryToolDefinitionProvider : IInternalMcpToolDefinitionProvider
+{
+    public const string Name = "datasource.queries.execute-governed";
+    public InternalMcpToolDefinition Definition => Value;
+    internal static InternalMcpToolDefinition Value { get; } = Build();
+
+    private static InternalMcpToolDefinition Build()
+    {
+        var input = System.Text.Json.Nodes.JsonNode.Parse(DataSourceQueryToolDefinitionProvider.Value.InputSchema.GetRawText())!;
+        var properties = input["properties"]!;
+        properties["followCompatible"] = JsonSerializer.SerializeToNode(new { type = "boolean" });
+        var request = properties["request"]!["properties"]!;
+        request["pageSize"]!.AsObject().Remove("maximum");
+        foreach (var name in new[] { "filters", "orderby" })
+            request[name] = JsonSerializer.SerializeToNode(new { type = "array", items = new { type = "object" } });
+        return new(Name, "Execute a governed Data Source Query",
+            "Executes a published Query with its declared parameters. A direct Query reads the source at the start of pagination.",
+            JsonSerializer.SerializeToElement(input), DataSourceQueryToolDefinitionProvider.Value.OutputSchema, ExposeThroughMcp: false);
+    }
+}
+
+public sealed class GovernedDataSourceQueryMcpTool(DataSourceQueryMcpTool executor) : IInternalMcpToolHandler
+{
+    public InternalMcpToolDefinition Definition => GovernedDataSourceQueryToolDefinitionProvider.Value;
+    public Task<JsonElement?> ExecuteAsync(InternalMcpToolInvocation invocation, CancellationToken ct) =>
+        executor.ExecuteAsync(invocation, ct);
+}
+
 public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurrentRequestContext current) : IInternalMcpToolHandler
 {
     public InternalMcpToolDefinition Definition => DataSourceQueryToolDefinitionProvider.Value;
@@ -58,7 +91,8 @@ public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurr
             var request = input.TryGetProperty("request", out var body) ? body.Deserialize<DataSourceQueryExecutionRequest>(Json) ?? throw new JsonException() : new();
             var acquisition = input.TryGetProperty("acquisition", out var fixedAcquisition) ? fixedAcquisition.Deserialize<DataSourceQueryAcquisitionPin>(Json) : null;
             var contract = input.TryGetProperty("contract", out var expected) ? expected.GetString() : null;
-            return JsonSerializer.SerializeToElement(await queries.ExecuteAsync(query, request, contract, acquisition, ct), Json);
+            var followCompatible = input.TryGetProperty("followCompatible", out var follow) && follow.GetBoolean();
+            return JsonSerializer.SerializeToElement(await queries.ExecuteAsync(query, request, contract, acquisition, followCompatible, ct), Json);
         }
         catch (DataSourceValidationException e) { throw new ToolDefinitionInvocationException(e.Code, "The published Data Source Query failed."); }
         catch (DataSourceAcquisitionException e) { throw new ToolDefinitionInvocationException(e.Code, "The acquisition is unavailable."); }

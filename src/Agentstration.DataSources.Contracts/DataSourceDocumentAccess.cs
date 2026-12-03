@@ -31,6 +31,8 @@ public sealed record DataSourceDocumentSelection
     public Guid? ReadModelRevisionUid { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DataSpaceMaterializationReference? DataSpacePublication { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Direct { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool PreferCompatibleModel { get; init; }
 }
 
 public sealed record DataSourceDocumentDescription(DataSourceDocumentSelection Selection,

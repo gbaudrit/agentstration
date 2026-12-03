@@ -248,8 +248,10 @@ public sealed partial class DataSourceDatasetAcquisitionService(
                 {
                     try
                     {
-                        recordProjection = JsonRecordProjection.Normalize(output,
-                        DataSourceDatasetCompositionService.Contract(acquisition.Dataset, $"datasource:{acquisition.DataSourceName}/acquisition:{acquisition.Name}/output"));
+                        var contract = DataSourceDatasetCompositionService.Contract(acquisition.Dataset,
+                            $"datasource:{acquisition.DataSourceName}/acquisition:{acquisition.Name}/output");
+                        recordProjection = acquisition.Dataset.Definition.Retained
+                            ? JsonRecordProjection.Normalize(output, contract) : DirectDataSourceRecords.Normalize(output, contract);
                     }
                     catch (ArgumentException) { throw Invalid("data_source_record_projection_invalid", "JSON storage requires objects; use json.explode for an array of records."); }
                 }
@@ -418,7 +420,8 @@ public sealed partial class DataSourceDatasetAcquisitionService(
         if (run?.Output is not { } output || run.State != DataSourceAcquisitionState.Succeeded)
             throw Invalid("data_source_direct_content_unavailable", "The ephemeral execution payload is no longer available.");
         var projection = (acquisition.Dataset.Composition is null ? null : ExpandedOutput(output)?.Records ?? JsonRecordProjection.Parse(output))
-            ?? JsonRecordProjection.Normalize(output, acquisition.RecordContract);
+            ?? DirectDataSourceRecords.Normalize(output,
+                DataSourceDatasetCompositionService.Contract(acquisition.Dataset, acquisition.Name));
         var bytes = StorageRecordSets.Encode(projection.Value.EnumerateArray().ToArray());
         if (bytes.Length != receipt.Length || !SameDigest(Digest(bytes), receipt.Sha256))
             throw Invalid("data_source_direct_content_unavailable", "The direct content no longer matches its accepted receipt.");

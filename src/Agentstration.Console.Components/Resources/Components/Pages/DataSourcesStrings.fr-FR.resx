@@ -435,4 +435,35 @@
   <data name="Acquisition.OpenArtifact" xml:space="preserve"><value>Ouvrir l’Artifact</value></data>
   <data name="DatasetIngestionSchemaMismatch" xml:space="preserve"><value>Les données à ingérer ne respectent pas le schéma source déclaré.</value></data>
   <data name="DatasetStorageSection" xml:space="preserve"><value>Stockage</value></data>
+  <data name="Queries.New" xml:space="preserve"><value>Créer une Query</value></data>
+  <data name="Queries.Type" xml:space="preserve"><value>Query</value></data>
+  <data name="Queries.Expose" xml:space="preserve"><value>Exposer comme Tool</value></data>
+  <data name="Queries.DefaultWaiting" xml:space="preserve"><value>La Query get apparaîtra dès que le contrat de lecture de la source sera disponible.</value></data>
+  <data name="Queries.Source" xml:space="preserve"><value>Source de données</value></data>
+  <data name="Queries.Unpublished" xml:space="preserve"><value>Non publiée</value></data>
+  <data name="Queries.Preview" xml:space="preserve"><value>Prévisualiser les résultats</value></data>
+  <data name="Queries.Fields" xml:space="preserve"><value>Champs et opérations</value></data>
+  <data name="Queries.Field" xml:space="preserve"><value>Champ</value></data>
+  <data name="Queries.Return" xml:space="preserve"><value>Retourner</value></data>
+  <data name="Queries.Filter" xml:space="preserve"><value>Filtrer</value></data>
+  <data name="Queries.Sort" xml:space="preserve"><value>Trier</value></data>
+  <data name="Queries.OData" xml:space="preserve"><value>Requête OData effective</value></data>
+  <data name="Queries.FixedOptions" xml:space="preserve"><value>Options OData fixes</value></data>
+  <data name="Queries.OutputSchema" xml:space="preserve"><value>Schéma de sortie de la Query</value></data>
+  <data name="Queries.RecordSchema" xml:space="preserve"><value>Schéma de l’enregistrement matérialisé</value></data>
+  <data name="Queries.SourceSchema" xml:space="preserve"><value>Schéma logique de la source</value></data>
+  <data name="Queries.ReadSource" xml:space="preserve"><value>Prévisualiser en lisant la source</value></data>
+  <data name="Queries.NoResults" xml:space="preserve"><value>Aucun résultat</value></data>
+  <data name="Queries.NoContract" xml:space="preserve"><value>Une acquisition interrogeable ou un schéma logique déclaré pour la source est nécessaire.</value></data>
+  <data name="Queries.Duplicate" xml:space="preserve"><value>Dupliquer</value></data>
+  <data name="Queries.Discard" xml:space="preserve"><value>Abandonner les modifications</value></data>
+  <data name="Queries.UpdateExposedTool" xml:space="preserve"><value>Publier une nouvelle version du Tool exposé si le contrat change</value></data>
+  <data name="Queries.FilterValue" xml:space="preserve"><value>Valeur du filtre (JSON)</value></data>
+  <data name="Queries.FilterOperator" xml:space="preserve"><value>Opérateur</value></data>
+  <data name="Queries.SortDirection" xml:space="preserve"><value>Sens du tri</value></data>
+  <data name="Queries.Ascending" xml:space="preserve"><value>Croissant</value></data>
+  <data name="Queries.Descending" xml:space="preserve"><value>Décroissant</value></data>
+  <data name="DirectQueryStorage" xml:space="preserve"><value>Interroger directement la source</value></data>
+  <data name="DirectQueryStorageHelp" xml:space="preserve"><value>Les Query lisent la source connectée à chaque appel initial. Enregistrez pour appliquer ce changement de destination aux prochaines lectures.</value></data>
+  <data name="Queries.UpdateTool" xml:space="preserve"><value>Mettre à jour le Tool exposé</value></data>
 </root>

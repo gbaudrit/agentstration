@@ -100,6 +100,28 @@ public sealed class DataSourceQueryViewsTests
         Assert.HasCount(0, page.FindAll("[data-testid=dataset-query-tool-edit]"));
     }
 
+    [TestMethod]
+    public async Task DedicatedQueryCreationRendersStandardIdentityAndSelectsAllFields()
+    {
+        using var context = new BunitContext();
+        SetupCollectionInterop(context);
+        using var handler = new QueryHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.Services.AddSingleton<IDataSourcesClient>(new DataSourcesApiClient(http));
+        var state = new ConsoleContextState(new ContextProvider());
+        await state.EnsureLoadedAsync(default);
+        context.Services.AddSingleton(state);
+        var page = context.Render<DataSourceQueryAuthoring>(parameters => parameters
+            .Add(component => component.SourceName, handler.Source.Name)
+            .Add(component => component.SourceScope, ResourceScopeRef.Instance.Value));
+        var displayName = page.WaitForElement("[data-testid=query-display-name]");
+        await displayName.InputAsync("Titles");
+        Assert.AreEqual("titles", page.Find("[data-testid=query-name]").GetAttribute("value"));
+        await page.Find("[data-testid=creation-wizard-next]").ClickAsync();
+        Assert.HasCount(2, page.FindAll("[data-testid=query-fields] tbody tr td:first-of-type input[checked]"));
+    }
+
     private static void AssertScopeBesideIcon(IRenderedComponent<DataSourceQueries> page)
     {
         Assert.HasCount(1, page.FindAll("[data-testid=dataset-query-row] .collection-identity-indicators .resource-scope-badge"));
@@ -158,7 +180,27 @@ public sealed class DataSourceQueryViewsTests
         {
             var path = request.RequestUri!.AbsolutePath;
             object body;
-            if (path.EndsWith("/tools", StringComparison.Ordinal))
+            if (path == "/api/datasources/" + Source.Name)
+                body = Source;
+            else if (path.EndsWith("/acquisitions", StringComparison.Ordinal))
+                body = Array.Empty<DataSourceAcquisitionResource>();
+            else if (path == "/api/datasourcequeries/authoring")
+            {
+                var selection = Query.Definition.Selection;
+                body = new DataSourceDocumentDescription(selection, "", Guid.Empty, "",
+                    new(new(true, false, false, true, true, []), new(), [selection.Contract.Profile],
+                        JsonSerializer.SerializeToElement(new { type = "object" }), "model"));
+            }
+            else if (path == "/api/datasourcequeries/preview")
+            {
+                var preview = (await request.Content!.ReadFromJsonAsync<DataSourceQueryPreviewRequest>(ct))!;
+                var empty = JsonSerializer.SerializeToElement(new { });
+                var schema = JsonSerializer.SerializeToElement(new { type = "string" });
+                var row = JsonSerializer.SerializeToElement(new { type = "object", properties = new { title = schema, subtitle = schema } });
+                body = new DataSourceQueryPreview(new(preview.Definition.Query, row, null, empty, empty,
+                    [new("title", schema, ["eq"], true), new("subtitle", schema, ["eq"], true)]), null, preview.Definition.Query);
+            }
+            else if (path.EndsWith("/tools", StringComparison.Ordinal))
             {
                 if (request.Method == HttpMethod.Post)
                 {

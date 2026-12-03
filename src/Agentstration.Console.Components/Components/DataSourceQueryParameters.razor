@@ -1,0 +1,72 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
+
+@if (FilterFields.Any() || SortFields.Any())
+{
+    <FormGrid>
+        @if (FilterFields.Any())
+        {
+            <FormField Label="@L("Queries.Filter")">
+                <ClearableSelect TValue="string" @bind-Value="filterField" @bind-Value:after="ResetOperator" Disabled="Disabled">
+                    <option value="">@L("Select")</option>
+                    @foreach (var option in FilterFields) { <option value="@option.Name">@option.Name</option> }
+                </ClearableSelect>
+            </FormField>
+            @if (Filter is { } selected)
+            {
+                <FormField Label="@L("Queries.FilterOperator")">
+                    <ClearableSelect TValue="string" @bind-Value="filterOperator" AllowClear="false" Disabled="Disabled">
+                        @foreach (var item in selected.FilterOperators) { <option value="@item">@item</option> }
+                    </ClearableSelect>
+                </FormField>
+                <FormField Label="@L("Queries.FilterValue")">
+                    <ClearableText @bind-Value="filterValue" UpdateOnInput="false" Disabled="Disabled" />
+                </FormField>
+            }
+        }
+        @if (SortFields.Any())
+        {
+            <FormField Label="@L("Queries.Sort")">
+                <ClearableSelect TValue="string" @bind-Value="sortField" Disabled="Disabled">
+                    <option value="">@L("Select")</option>
+                    @foreach (var option in SortFields) { <option value="@option.Name">@option.Name</option> }
+                </ClearableSelect>
+            </FormField>
+            @if (sortField.Length > 0)
+            {
+                <FormField Label="@L("Queries.SortDirection")">
+                    <ClearableSelect TValue="string" @bind-Value="direction" AllowClear="false" Disabled="Disabled">
+                        <option value="asc">@L("Queries.Ascending")</option><option value="desc">@L("Queries.Descending")</option>
+                    </ClearableSelect>
+                </FormField>
+            }
+        }
+    </FormGrid>
+}
+
+@code {
+    [Parameter] public DataSourceQueryShape? Shape { get; set; }
+    [Parameter] public IReadOnlyList<DataSourceQueryField>? Fields { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    private string filterField = "", filterOperator = "", filterValue = "", sortField = "", direction = "asc";
+    private IEnumerable<DataSourceQueryableField> FilterFields => Shape?.AvailableFields.Where(
+        option => Fields?.Any(selection => selection.Name == option.Name && selection.Filter) == true) ?? [];
+    private IEnumerable<DataSourceQueryableField> SortFields => Shape?.AvailableFields.Where(
+        option => Fields?.Any(selection => selection.Name == option.Name && selection.Sort) == true) ?? [];
+    private DataSourceQueryableField? Filter => FilterFields.FirstOrDefault(option => option.Name == filterField);
+    private string L(string key) => Localizer[key].Value;
+    private void ResetOperator() => filterOperator = Filter?.FilterOperators.FirstOrDefault() ?? "";
+
+    public DataSourceQueryExecutionRequest Apply(DataSourceQueryExecutionRequest request)
+    {
+        if (Filter is not null)
+        {
+            using var value = JsonDocument.Parse(filterValue);
+            request = request with { Filters = [new(filterField, filterOperator, value.RootElement.Clone())] };
+        }
+        if (SortFields.Any(option => option.Name == sortField))
+            request = request with { Orderby = [new(sortField, direction)] };
+        return request;
+    }
+}

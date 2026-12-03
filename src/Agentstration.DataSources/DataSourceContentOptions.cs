@@ -11,6 +11,10 @@ public sealed record DataSourceContentOptions
     public TimeSpan PublicationWriteTimeout { get; init; } = TimeSpan.FromMinutes(4);
     public TimeSpan PublicationRetryInitialDelay { get; init; } = TimeSpan.FromSeconds(2);
     public TimeSpan PublicationRetryMaximumDelay { get; init; } = TimeSpan.FromSeconds(20);
+    public int DirectQueryMaximumRecords { get; init; } = 1000;
+    public int DirectQueryMaximumPageSize { get; init; } = 100;
+    public TimeSpan DirectQueryTimeout { get; init; } = TimeSpan.FromSeconds(30);
+    public TimeSpan DirectQueryPollInterval { get; init; } = TimeSpan.FromMilliseconds(100);
 
     public void Validate()
     {
@@ -20,5 +24,8 @@ public sealed record DataSourceContentOptions
             || PublicationRetryInitialDelay <= TimeSpan.Zero
             || PublicationRetryMaximumDelay < PublicationRetryInitialDelay || PublicationRetryMaximumDelay.TotalMilliseconds >= uint.MaxValue)
             throw new InvalidOperationException($"{SectionName} publication retry bounds are invalid.");
+        if (DirectQueryMaximumRecords < 1 || DirectQueryMaximumPageSize < 1 || DirectQueryMaximumPageSize > DirectQueryMaximumRecords
+            || DirectQueryPollInterval <= TimeSpan.Zero || DirectQueryTimeout < DirectQueryPollInterval)
+            throw new InvalidOperationException($"{SectionName} direct Query timing bounds are invalid.");
     }
 }

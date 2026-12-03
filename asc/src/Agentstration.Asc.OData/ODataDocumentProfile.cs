@@ -19,6 +19,7 @@ public sealed class ODataDocumentProfile
     private readonly IEdmStructuredType root;
     private readonly IEdmNavigationSource? source;
     public JsonElement Schema { get; }
+    public IEdmStructuredType RootType => root;
     public AscQueryProfileDescriptor Descriptor { get; }
 
     public ODataDocumentProfile(JsonElement schema)

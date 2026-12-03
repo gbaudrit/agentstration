@@ -382,3 +382,4 @@ Use **Proposed** when implementation or repository evidence does not establish a
 292. [ADR-0292 — DataSpace writes seal an exact head](0292-dataspace-writes-seal-an-exact-head.md)
 
 293. [ADR-0293 — Materializations freeze reviewed schema mappings](0293-materializations-freeze-reviewed-schema-mappings.md)
+294. [ADR-0294 — Governed Query Tools bind a reviewed result contract](0294-governed-query-tools-bind-a-reviewed-result-contract.md)

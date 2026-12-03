@@ -45,7 +45,7 @@ public sealed class DataSourceFlowOutcomeService(IResourceStore store, IRequestC
                             DataContracts.Validate(DataSourceDatasetCompositionService.Contract(direct, value.Name), valueToValidate, "acquisition-output", runId);
                         }
                         else DataSourceDatasetCompositionService.ValidateOutput(direct.OutputSchema, valueToValidate, (contentOptions ?? new()).MaximumValueBytes);
-                        projection ??= JsonRecordProjection.Normalize(directOutput, DataSourceDatasetCompositionService.Contract(direct, value.Name));
+                        projection ??= DirectDataSourceRecords.Normalize(directOutput, DataSourceDatasetCompositionService.Contract(direct, value.Name));
                         var bytes = StorageRecordSets.Encode(projection.Value.EnumerateArray().ToArray());
                         value = value with { DirectResult = new(bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)), value.DirectResult?.ExpiresAt ?? clock.GetUtcNow().AddMinutes(5), value.IdempotencyKey ?? value.Name), RecordContract = projection.RecordContract, ExpandedArtifacts = expanded?.Artifacts };
                     }

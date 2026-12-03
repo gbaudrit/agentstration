@@ -15,7 +15,9 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
     ICurrentRequestContext current, IRequestContextScopeFactory scopes, IAuthorizationService authorization,
     DescendantResourceUseAuthorizer useAuthorizer, IOperationalTopologyProvisioner topology,
     IDataSourceDocumentCursorProtector protector, TimeProvider clock,
-    IDataSpacePublicationQuery? structured = null)
+    IDataSpacePublicationQuery? structured = null, DataSourceDatasetCompositionService? compositions = null,
+    DataSourceDatasetAcquisitionService? datasets = null, IDataSourceQueryProfile? queryProfile = null,
+    DataSourceContentOptions? contentOptions = null)
 {
     private const int MaximumCursorLength = 32768;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -43,10 +45,20 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
 
     public async Task<DataSourceDocumentDescription> ResolveAsync(DataSourceDocumentSelection selection, CancellationToken ct)
     {
+        if (selection.Direct) return await ResolveDirectAsync(selection, ct);
         if (selection.DataSpacePublication is { } standalone)
             return await DescribeStandaloneAsync(selection, standalone, ct);
-        var (_, workspace) = await AuthorizeAsync(selection, false, ct);
-        var acquisition = await ResolveAcquisitionAsync(selection, null, workspace, ct);
+        var (source, workspace) = await AuthorizeAsync(selection, false, ct);
+        DataSourceAcquisitionResource acquisition;
+        try { acquisition = await ResolveAcquisitionAsync(selection, null, workspace, ct); }
+        catch (DataSourceValidationException exception) when (exception.Code == "data_source_document_acquisition_unavailable"
+            && selection.Mode == DataSourceDocumentSelectionModes.Latest && selection.PreferCompatibleModel
+            && source.Definition.Dataset?.Structured is not null)
+        {
+            var model = await DescribeSourceModelAsync(source, selection, ct);
+            EnsureStructuredContract(selection, model.Documents);
+            return model;
+        }
         var retained = StructuredPublication(acquisition);
         var capabilities = await StructuredDescriptionAsync(acquisition, retained, ct, selection.ReadModelRevisionUid);
         EnsureStructuredContract(selection, capabilities);
@@ -56,6 +68,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
     public async Task<DataSourceDocumentQueryResult> QueryAsync(DataSourceDocumentSelection selection,
         DataSourceDocumentQueryRequest request, CancellationToken ct)
     {
+        if (selection.Direct) return await QueryDirectAsync(selection, request, ct);
         if (selection.DataSpacePublication is { } standalone)
             return await QueryStandaloneAsync(selection, standalone, request, ct);
         var (_, workspace) = await AuthorizeAsync(selection, true, ct);
@@ -121,6 +134,9 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         }
     }
 
+    public async Task EnsureSourceUseAsync(DataSourceDocumentSelection selection, CancellationToken ct) =>
+        _ = await AuthorizeAsync(selection, false, ct);
+
     private async Task<(DataSourceResource Source, Stream Workspace)> AuthorizeAsync(DataSourceDocumentSelection selection, bool execute, CancellationToken ct)
     {
         var context = execution.RequireContext("data_source_context_required");
@@ -164,7 +180,9 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
                     DataSourceResourceKinds.DataSourceAcquisition, 0, 10001, ct);
                 if (records.Count > 10000) throw Error("data_source_document_inventory_limit");
                 acquisition = records.Select(r => r.Value).Where(a => Matches(a, selection, workspace)
-                    && a.State == DataSourceAcquisitionState.Succeeded && a.ContentRetiredAt is null && a.ContentRetiringAt is null && a.Content is not null)
+                    && a.State == DataSourceAcquisitionState.Succeeded && a.ContentRetiredAt is null && a.ContentRetiringAt is null && a.Content is not null
+                    && (!selection.PreferCompatibleModel || selection.ReadModelRevisionUid is not null
+                        || a.Publication?.DataSpace?.ModelDigest == selection.Contract.Profile.ModelDigest))
                     .OrderByDescending(a => a.CompletedAt ?? a.CreatedAt).ThenByDescending(a => a.Name, StringComparer.Ordinal).FirstOrDefault();
             }
         }

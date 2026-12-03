@@ -402,6 +402,11 @@
     </div>;
 
     private RenderFragment ContractsContent => @<div class="dataset-step-fields">
+        @if (source?.ScopeRef is { } owner && SupportsQueries)
+        {
+            <DataSourceRecordContract Source="source" Scope="@(ResourceOwnershipContext.TryGetCurrent(Services) ?? owner)"
+                Direct="@(source.Definition.Dataset?.Retained == false)" />
+        }
 <SourceContractsSummary InputBinding="model.AcquisitionOutputBinding" Input="PreviewContract" Content="@SelectedOperation?.Definition.AdoptedContentContract?.Schema" Calls="@(model.CompositionPoints.GetValueOrDefault("transformations") ?? [])" OwnerNamespace="AuthoringNamespace" />
 <ReusableSchemaBindingEditor Title="@T("AcquisitionOutputSchema")" TestId="dataset-acquisition-schema"
                     Binding="@model.AcquisitionOutputBinding" ReadOnly="@(busy || !CanManage || !interactive)"
@@ -639,8 +644,9 @@
         ["yaml"] = new() { ReadOnly = true }
     };
     private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [new("definition/storage", T("DatasetStorageSection"), "database"), new("definition/contracts", T("WizardContracts"), "code"), new("definition/treatments", T("WizardTreatments"), "code")];
+    private bool SupportsQueries => source?.Definition.Dataset is { Structured: not null } or { Retained: false, Lifecycle.AllowDirect: true };
     private IReadOnlyList<ResourceNavigationItem> BusinessSections => [new("acquisitions", T("Acquisitions"), "download"), new("content", T("DatasetContentTab"), "file"),
-        new("queries", T("Queries"), "search") { Visible = source?.Definition.Dataset?.Structured is not null }, new("tools", T("Tools"), "tool") { Visible = source?.Definition.Dataset?.Structured is not null }];
+        new("queries", T("Queries"), "search") { Visible = SupportsQueries }, new("tools", T("Tools"), "tool") { Visible = SupportsQueries }];
     private RenderFragment<string> DefinitionContent => path => path switch
     { "definition/identity" => IdentityContent, "definition/contracts" => ContractsContent, "definition/treatments" => TreatmentsContent, "definition/storage" => StorageContent, _ => AcquisitionContent };
     private RenderFragment AcquisitionsContent => @<div class="resource-editor-view">            <section class="panel form-section" data-testid="dataset-acquisitions">
@@ -694,7 +700,7 @@
                 @if (SelectedContentAcquisition is { ContentRetiredAt: null } selectedDocuments
                     && (selectedDocuments.Publication?.Document is not null || selectedDocuments.Publication?.DataSpace is not null))
                 {
-                    <DataSourceAcquisitionDocuments @key="selectedDocuments.Uid" Acquisition="selectedDocuments" QuerySaved="() => SelectTab(DatasetTab.Queries)" />
+                    <DataSourceAcquisitionDocuments @key="selectedDocuments.Uid" Acquisition="selectedDocuments" />
                 }
                 @if (preview is not null)
                 {
