@@ -40,7 +40,8 @@
   <data name="OperationProgress.Error.data_space_provider_backend_authentication_failed" xml:space="preserve"><value>PostgreSQL a refusé le compte ou le mot de passe configuré.</value></data>
   <data name="OperationProgress.Error.data_space_provider_backend_database_missing" xml:space="preserve"><value>La base PostgreSQL configurée n’existe pas.</value></data>
   <data name="OperationProgress.Error.data_space_provider_backend_permission_denied" xml:space="preserve"><value>Le rôle PostgreSQL n’a pas les droits requis sur le schéma ASC JSONB ou pour son provisionnement.</value></data>
-  <data name="OperationProgress.Error.data_space_provider_backend_schema_unavailable" xml:space="preserve"><value>Le schéma ASC JSONB est absent ou incompatible dans la base sélectionnée.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_backend_schema_unavailable" xml:space="preserve"><value>Le schéma ASC JSONB ou l’un de ses objets est absent dans la base sélectionnée.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_backend_schema_column_missing" xml:space="preserve"><value>Une colonne requise est absente du schéma PostgreSQL ASC JSONB (SQLSTATE 42703). Reprovisionne le schéma dans la base sélectionnée.</value></data>
   <data name="OperationProgress.Error.data_space_provider_backend_tls_failed" xml:space="preserve"><value>La connexion TLS à PostgreSQL a échoué. Vérifie le certificat et le nom d’hôte configuré.</value></data>
   <data name="OperationProgress.Error.data_space_provider_backend_host_unresolved" xml:space="preserve"><value>Le nom d’hôte PostgreSQL n’a pas pu être résolu.</value></data>
   <data name="OperationProgress.Error.data_space_provider_backend_secret_unavailable" xml:space="preserve"><value>L’extension PostgreSQL n’a pas pu lire le mot de passe protégé de la base.</value></data>

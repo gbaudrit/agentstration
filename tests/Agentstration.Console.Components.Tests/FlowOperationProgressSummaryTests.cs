@@ -39,17 +39,18 @@ public sealed class FlowOperationProgressSummaryTests
     }
 
     [TestMethod]
-    [DataRow("en-US", "The database refused the connection on the configured host and port.")]
-    [DataRow("fr-FR", "La base a refusé la connexion sur l’hôte et le port configurés.")]
-    public void ProviderWaitShowsTheLocalizedCauseAndTechnicalCode(string cultureName, string cause)
+    [DataRow("en-US", "WaitingForProvider", "backend_connection_refused", "The database refused the connection on the configured host and port.")]
+    [DataRow("fr-FR", "WaitingForProvider", "backend_connection_refused", "La base a refusé la connexion sur l’hôte et le port configurés.")]
+    [DataRow("fr-FR", "Failed", "backend_schema_column_missing", "Une colonne requise est absente du schéma PostgreSQL ASC JSONB (SQLSTATE 42703).")]
+    public void PublicationProgressShowsTheLocalizedCauseAndTechnicalCode(string cultureName, string state, string code, string cause)
     {
         using var culture = new TestCultureScope(cultureName);
         using var context = new BunitContext();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         context.Services.AddSingleton(TimeProvider.System);
-        const string error = "data_space_provider_backend_connection_refused";
+        var error = "data_space_provider_" + code;
         var cut = context.Render<FlowOperationProgressSummary>(parameters => parameters
-            .Add(value => value.StepName, "publication-prepare").Add(value => value.State, "WaitingForProvider")
+            .Add(value => value.StepName, "publication-prepare").Add(value => value.State, state)
             .Add(value => value.Attempt, 2).Add(value => value.ErrorCode, error));
 
         Assert.Contains(cause, cut.Find("[role='status']").TextContent);

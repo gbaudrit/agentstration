@@ -446,8 +446,12 @@ database. Ordinary startup preserves existing tables and stored data.
 
 The publication step shows the provider's classified failure in the Flow Run and
 acquisition details. A missing or incompatible JSONB layout reports
-`data_space_provider_backend_schema_unavailable`. Review the selected database and
-its provisioned `asc_jsonb` schema. Authentication, PostgreSQL permissions, TLS,
+`data_space_provider_backend_schema_unavailable` when a schema object is absent,
+or `data_space_provider_backend_schema_column_missing` (SQLSTATE `42703`) when a
+layout is missing a required column, such as `asc_jsonb.publications.space_id`.
+Provisioning creates missing objects and leaves existing table layouts as they
+are. Use an empty, explicitly provisioned database for a development reseed.
+Authentication, PostgreSQL permissions, TLS,
 and protected Secret access each have their own diagnostics. The extension trace
 records the PostgreSQL SQLSTATE when available.
 

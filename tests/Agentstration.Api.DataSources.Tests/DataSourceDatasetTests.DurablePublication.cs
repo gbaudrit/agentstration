@@ -118,7 +118,7 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
-    [DataRow("data_space_provider_backend_schema_unavailable", 422, 1, "ASC JSONB schema")]
+    [DataRow("data_space_provider_backend_schema_column_missing", 422, 1, "SQLSTATE 42703")]
     [DataRow("data_space_provider_backend_connection_refused", 503, 3, "refused the connection")]
     public async Task PublicationReportsSafeCauseAndRetriesOnlyWithinItsConfiguredBudget(string code, int status, int attempts, string diagnostic)
     {

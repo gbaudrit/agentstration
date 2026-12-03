@@ -15,8 +15,9 @@ internal static class PostgreSqlDocumentFailure
             PostgresException { SqlState: PostgresErrorCodes.InvalidPassword or PostgresErrorCodes.InvalidAuthorizationSpecification } => "backend_authentication_failed",
             PostgresException { SqlState: PostgresErrorCodes.InvalidCatalogName } => "backend_database_missing",
             PostgresException { SqlState: PostgresErrorCodes.InsufficientPrivilege } => "backend_permission_denied",
+            PostgresException { SqlState: PostgresErrorCodes.UndefinedColumn } => "backend_schema_column_missing",
             PostgresException { SqlState: PostgresErrorCodes.InvalidSchemaName or PostgresErrorCodes.UndefinedTable
-                or PostgresErrorCodes.UndefinedColumn or PostgresErrorCodes.UndefinedFunction } => "backend_schema_unavailable",
+                or PostgresErrorCodes.UndefinedFunction } => "backend_schema_unavailable",
             _ => TransportCode(error)
         };
         Activity.Current?.SetTag("asc.failure.code", code);
