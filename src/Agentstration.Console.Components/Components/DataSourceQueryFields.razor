@@ -4,35 +4,45 @@
 
 @if (Shape.AvailableFields.Count > 0)
 {
-    <div class="table-wrap">
-        <table class="data-table" data-testid="query-fields">
-            <thead>
+    <div class="query-field-grid" data-testid="query-fields">
+        <DataGrid TItem="DataSourceQueryableField" Items="Shape.AvailableFields">
+            <Header>
                 <tr>
                     <th scope="col">@L("Queries.Field")</th>
                     <th scope="col">@L("Queries.Return")</th>
                     <th scope="col">@L("Queries.Filter")</th>
                     <th scope="col">@L("Queries.Sort")</th>
                 </tr>
-            </thead>
-            <tbody>
-                @foreach (var field in Shape.AvailableFields)
-                {
-                    var setting = Get(field);
-                    <tr @key="field.Name">
-                        <th scope="row"><code>@field.Name</code> <small>@TypeLabel(field.Schema)</small></th>
-                        <td><FormCheckbox Value="setting.Return" ValueExpression="@(() => setting.Return)"
-                            ValueChanged="(bool value) => ChangeAsync(setting with { Return = value })"
-                            disabled="@(ReadOnly || setting.Return && ReturnedCount == 1)" aria-label="@($"{L("Queries.Return")} · {field.Name}")" /></td>
-                        <td><FormCheckbox Value="setting.Filter" ValueExpression="@(() => setting.Filter)"
-                            ValueChanged="(bool value) => ChangeAsync(setting with { Filter = value })"
-                            disabled="@(ReadOnly || field.FilterOperators.Count == 0)" aria-label="@($"{L("Queries.Filter")} · {field.Name}")" /></td>
-                        <td><FormCheckbox Value="setting.Sort" ValueExpression="@(() => setting.Sort)"
-                            ValueChanged="(bool value) => ChangeAsync(setting with { Sort = value })"
-                            disabled="@(ReadOnly || !field.CanSort)" aria-label="@($"{L("Queries.Sort")} · {field.Name}")" /></td>
-                    </tr>
-                }
-            </tbody>
-        </table>
+            </Header>
+            <Row Context="field">
+                @{ var setting = Get(field); }
+                <tr @key="field.Name">
+                    <th scope="row">
+                        <code>@field.Name</code>
+                        <small class="muted">@TypeLabel(field.Schema)</small>
+                    </th>
+                    <td><ResourceActivationToggle Enabled="setting.Return" ShowLabel="false"
+                        Disabled="@(ReadOnly || setting.Return && ReturnedCount == 1)" AccessibleLabel="@FieldLabel("Queries.Return", field)"
+                        EnabledChanged="value => ChangeAsync(setting with { Return = value })" /></td>
+                    <td>
+                        @if (field.FilterOperators.Count > 0)
+                        {
+                            <ResourceActivationToggle Enabled="setting.Filter" ShowLabel="false" Disabled="ReadOnly"
+                                AccessibleLabel="@FieldLabel("Queries.Filter", field)" EnabledChanged="value => ChangeAsync(setting with { Filter = value })" />
+                        }
+                        else { <span class="muted" title="@L("Queries.UnsupportedOperation")">—</span> }
+                    </td>
+                    <td>
+                        @if (field.CanSort)
+                        {
+                            <ResourceActivationToggle Enabled="setting.Sort" ShowLabel="false" Disabled="ReadOnly"
+                                AccessibleLabel="@FieldLabel("Queries.Sort", field)" EnabledChanged="value => ChangeAsync(setting with { Sort = value })" />
+                        }
+                        else { <span class="muted" title="@L("Queries.UnsupportedOperation")">—</span> }
+                    </td>
+                </tr>
+            </Row>
+        </DataGrid>
     </div>
 }
 
@@ -44,6 +54,7 @@
 
     private int ReturnedCount => Shape.AvailableFields.Count(option => Get(option).Return);
     private string L(string key) => Localizer[key].Value;
+    private string FieldLabel(string key, DataSourceQueryableField field) => $"{L(key)} · {field.Name}";
     private DataSourceQueryField Get(DataSourceQueryableField field) =>
         Value?.FirstOrDefault(option => option.Name == field.Name) ?? new(field.Name,
             Shape.RowSchema.TryGetProperty("properties", out var properties) && properties.TryGetProperty(field.Name, out _));

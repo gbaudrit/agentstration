@@ -1,0 +1,41 @@
+.query-field-grid ::deep .data-grid th:first-child {
+    text-align: start;
+}
+
+.query-field-grid ::deep .data-grid thead th:not(:first-child),
+.query-field-grid ::deep .data-grid td {
+    width: 7rem;
+    text-align: center;
+}
+
+.query-field-grid ::deep .data-grid th[scope="row"] {
+    color: var(--text);
+    font-size: .82rem;
+    letter-spacing: normal;
+    text-transform: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border-bottom: 1px solid var(--border);
+}
+
+.query-field-grid small {
+    display: block;
+    margin-top: .2rem;
+    font-weight: normal;
+}
+
+.query-field-grid ::deep .resource-enabled-toggle {
+    min-height: 1.65rem;
+}
+
+@media (max-width: 600px) {
+    .query-field-grid ::deep .data-grid th:first-child {
+        padding-inline: .5rem;
+    }
+
+    .query-field-grid ::deep .data-grid thead th:not(:first-child),
+    .query-field-grid ::deep .data-grid td {
+        width: 1%;
+        padding-inline: .35rem;
+    }
+}

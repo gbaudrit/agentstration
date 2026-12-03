@@ -466,4 +466,12 @@
   <data name="DirectQueryStorage" xml:space="preserve"><value>Interroger directement la source</value></data>
   <data name="DirectQueryStorageHelp" xml:space="preserve"><value>Les Query lisent la source connectée à chaque appel initial. Enregistrez pour appliquer ce changement de destination aux prochaines lectures.</value></data>
   <data name="Queries.UpdateTool" xml:space="preserve"><value>Mettre à jour le Tool exposé</value></data>
+  <data name="Queries.ManifestHelp" xml:space="preserve"><value>Consultez la définition enregistrée de la Query au format YAML.</value></data>
+  <data name="Queries.FieldsHelp" xml:space="preserve"><value>Choisissez les champs à retourner et ceux utilisables pour filtrer ou trier les résultats.</value></data>
+  <data name="Queries.Default" xml:space="preserve"><value>Par défaut</value></data>
+  <data name="Queries.Publication" xml:space="preserve"><value>Publication</value></data>
+  <data name="Queries.Draft" xml:space="preserve"><value>Brouillon actuel</value></data>
+  <data name="Queries.Results" xml:space="preserve"><value>Résultats</value></data>
+  <data name="Queries.NoAcquisitions" xml:space="preserve"><value>Aucune acquisition structurée conservée n’est disponible. Actualisez après une acquisition réussie.</value></data>
+  <data name="Queries.UnsupportedOperation" xml:space="preserve"><value>Indisponible pour ce type de champ</value></data>
 </root>

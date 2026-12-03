@@ -12,6 +12,17 @@
     display: flex;
     align-items: center;
     flex: 0 0 auto;
+    gap: .25rem;
+}
+
+.data-source-queries ::deep .collection-toolbar .resource-toolbar {
+    margin-bottom: 0;
+}
+
+.data-source-queries ::deep .resource-toolbar-actions :is(.button-primary, .button-secondary) {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
 }
 
 .data-source-queries ::deep .data-grid {

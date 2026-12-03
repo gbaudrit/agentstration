@@ -4,24 +4,17 @@
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 @inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
-<section class="data-source-queries" data-testid="dataset-queries">
-    <div class="panel-header"><h2>@T(ShowTools ? "Tools" : "Queries")</h2><button type="button" class="button-secondary" disabled="@busy" @onclick="RefreshAsync">@T("Refresh")</button></div>
-    @if (!ShowTools && CanWrite && UsesQueryAuthoring)
-    {
-        <a class="button-primary" href="@DataSourceQueryNavigation.Create(Source, Owner, Services)" data-testid="dataset-query-new">@T("Queries.New")</a>
-        @if (queries.All(query => query.Name != $"get-{Source.Uid:N}"))
-        {
-            <p class="muted">@T("Queries.DefaultWaiting")</p>
-        }
-    }
-    else if (!UsesQueryAuthoring) { <p>@T(ShowTools ? "Queries.ToolsHelp" : "Queries.Help")</p> }
+<FormSection Title="@T(ShowTools ? "Tools" : "Queries")" TestId="dataset-queries">
+<div class="data-source-queries">
+    @if (!UsesQueryAuthoring) { <p>@T(ShowTools ? "Queries.ToolsHelp" : "Queries.Help")</p> }
     @if (loading) { <p role="status">@T("Loading")</p> }
     else if (ShowTools)
     {
-        @if (tools.Count == 0) { <p>@T("Queries.NoTools")</p> }
+        @if (tools.Count == 0) { @CollectionToolbar <p>@T("Queries.NoTools")</p> }
         else
         {
             <CollectionView TItem="DataSourceQueryToolPublication" Items="tools" Compact RowTestId="dataset-query-tool-row" IdentityLabel="@T("Tools")" InformationLabels="@(new[] { T("Queries.Version"), T("Queries.QueryVersion"), T("DatasetContentAcquisition") })">
+                <Toolbar>@CollectionToolbar</Toolbar>
                 <Identity Context="item"><CollectionIdentity DisplayName="@(item.DisplayName ?? item.Tool.Name)" Namespace="@((item.Tool.Namespace ?? ResourceNamespace.Default).Value)" Name="@item.Tool.Name" Href="@ToolUrl(item.Tool)" IconName="tools">
                     <Indicators><ResourceScopeBadge ScopeRef="item.Tool.ScopeRef" Compact /></Indicators>
                 </CollectionIdentity></Identity>
@@ -55,12 +48,20 @@
     }
     else
     {
-        @if (queries.Count == 0) { <p>@T("Queries.Empty")</p> }
+        @if (queries.Count == 0)
+        {
+            @CollectionToolbar
+            <EmptyState Title="@T("Queries.Empty")" Message="@(UsesQueryAuthoring ? T("Queries.DefaultWaiting") : T("Queries.Help"))" IconName="search" />
+        }
         else
         {
             <CollectionView TItem="DataSourceQueryResource" Items="queries" Compact RowTestId="dataset-query-row" IdentityLabel="@T("Queries")" InformationLabels="@(UsesQueryAuthoring ? new[] { T("Queries.Expose") } : Array.Empty<string>())">
+                <Toolbar>@CollectionToolbar</Toolbar>
                 <Identity Context="item"><CollectionIdentity DisplayName="@item.Definition.DisplayName" Namespace="@item.Namespace.Value" Name="@item.Name" Href="@DataSourceQueryNavigation.Destination(item, Services, false)" IconName="search">
-                    <Indicators><ResourceScopeBadge ScopeRef="item.ScopeRef" Compact /></Indicators>
+                    <Indicators>
+                        <ResourceScopeBadge ScopeRef="item.ScopeRef" Compact />
+                        @if (IsDefault(item)) { <ResourceMetadataBadge Value="@T("Queries.Default")" /> }
+                    </Indicators>
                     <IconBadges><StatusBadge Text="@T(item.Definition.Enabled ? "Enabled" : "Disabled")" Status="@(item.Definition.Enabled ? UiStatus.Success : UiStatus.Neutral)" IconOnly /><ManagedResourceBadge IsManaged="item.Governance.IsManaged" IsReadOnly="@(item.ScopeRef != Owner)" IconOnly /></IconBadges>
                 </CollectionIdentity></Identity>
                 <Information Context="item">
@@ -68,18 +69,15 @@
                     {
                         var exposed = tools.Any(tool => tool.QueryUid == item.Uid && tool.Managed && tool.Exposed);
                         <CollectionValue Label="@T("Queries.Expose")">
-                            <label class="checkbox-field">
-                                <FormCheckbox Value="exposed" ValueChanged="(bool value) => SetExposureAsync(item, value)" role="switch"
-                                    disabled="@(busy || !CanWrite || item.ScopeRef != Owner || !item.Definition.Enabled && !exposed)"
-                                    aria-label="@($"{T("Queries.Expose")} · {item.Definition.DisplayName}")" data-testid="dataset-query-expose" />
-                                @T("Queries.Expose")
-                            </label>
+                            <ResourceActivationToggle Enabled="exposed" EnabledChanged="value => SetExposureAsync(item, value)"
+                                Disabled="@(busy || !CanWrite || item.ScopeRef != Owner || !item.Definition.Enabled && !exposed)"
+                                AccessibleLabel="@($"{T("Queries.Expose")} · {item.Definition.DisplayName}")" ShowLabel="false" TestId="dataset-query-expose" />
                         </CollectionValue>
                     }
                 </Information>
                 <Actions Context="item"><CollectionActions ResourceName="@item.Name">
                     <a href="@DataSourceQueryNavigation.Destination(item, Services, false)"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a>
-                    @if (CanWrite && !item.Governance.IsManaged && item.ScopeRef == Owner)
+                    @if (CanWrite && !IsDefault(item) && !item.Governance.IsManaged && item.ScopeRef == Owner)
                     {
                         @if (UsesQueryAuthoring)
                         {
@@ -130,7 +128,8 @@
     }
     @if (error is not null) { <p class="form-alert form-alert-danger" role="alert" data-testid="dataset-queries-error">@T("Queries.Failed") @if (error is AgentstrationApiException api) { <code>@api.ProblemTitle · @api.ErrorId</code> }</p> }
     @if (notice) { <p role="status">@T("Queries.Done")</p> }
-</section>
+</div>
+</FormSection>
 @code {
     [SupplyParameterFromQuery(Name = "query")] public string? RequestedQuery { get; set; }
     [SupplyParameterFromQuery(Name = "queryNamespace")] public string? RequestedQueryNamespace { get; set; }
@@ -160,8 +159,18 @@
     private ResourceScopeRef Owner => ResourceScopeRef.Parse(Context.Current?.SelectedScopeRef ?? Source.ScopeRef!.Value.Value);
     private bool CanWrite => Context.HasPermission("resources/write");
     private bool UsesQueryAuthoring => Source.Definition.Dataset is { Structured: not null } or { Retained: false, Lifecycle.AllowDirect: true };
+    private RenderFragment CollectionToolbar => @<ResourceToolbar Label="@T(ShowTools ? "Tools" : "Queries")">
+        <Actions>
+            <button type="button" class="button-secondary" disabled="@busy" @onclick="RefreshAsync"><UiIcon Name="refresh" />@T("Refresh")</button>
+            @if (!ShowTools && CanWrite && UsesQueryAuthoring)
+            {
+                <a class="button-primary" href="@DataSourceQueryNavigation.Create(Source, Owner, Services)" data-testid="dataset-query-new"><UiIcon Name="plus" />@T("Queries.New")</a>
+            }
+        </Actions>
+    </ResourceToolbar>;
+    private static bool IsDefault(DataSourceQueryResource query) => query.Name == $"get-{query.Definition.Selection.SourceUid:N}";
     private bool CanEdit => CanWrite && selected?.Value.ScopeRef == Owner && selected?.Value.Governance.IsManaged == false;
-    private IEnumerable<DataSourceAcquisitionResource> Retained => Acquisitions.Where(a => a.State == DataSourceAcquisitionState.Succeeded && a.ContentRetiredAt is null && a.Publication?.Records?.DocumentPublication is not null
+    private IEnumerable<DataSourceAcquisitionResource> Retained => Acquisitions.Where(a => a.State == DataSourceAcquisitionState.Succeeded && a.ContentRetiredAt is null && a.ContentRetiringAt is null && a.Publication?.DataSpace is not null
         && (selected is null || a.LogicalScopeRef == selected.Value.Definition.Selection.AcquisitionScope));
     protected override async Task OnParametersSetAsync()
     {

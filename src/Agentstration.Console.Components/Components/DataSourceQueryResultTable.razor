@@ -9,18 +9,13 @@
     }
     else
     {
-        <div class="table-wrap">
-            <table class="data-table">
-                <thead><tr>@foreach (var column in columns) { <th scope="col">@column</th> }</tr></thead>
-                <tbody>
-                    @foreach (var row in rows)
-                    {
-                        <tr>@foreach (var column in columns) { <td>@Cell(row, column)</td> }</tr>
-                    }
-                </tbody>
-            </table>
-        </div>
-        <details><summary>JSON</summary><pre class="runner-json">@JsonSerializer.Serialize(rows, Pretty)</pre></details>
+        <DataGrid TItem="JsonElement" Items="rows">
+            <Header><tr>@foreach (var column in columns) { <th scope="col">@column</th> }</tr></Header>
+            <Row Context="row"><tr>@foreach (var column in columns) { <td>@Cell(row, column)</td> }</tr></Row>
+        </DataGrid>
+        <FormSection Title="JSON" Collapsible InitiallyCollapsed>
+            <pre class="runner-json">@JsonSerializer.Serialize(rows, Pretty)</pre>
+        </FormSection>
     }
 </div>
 

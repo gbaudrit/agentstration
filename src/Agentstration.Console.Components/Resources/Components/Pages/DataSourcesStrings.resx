@@ -466,4 +466,12 @@
   <data name="DirectQueryStorage" xml:space="preserve"><value>Read the source directly</value></data>
   <data name="DirectQueryStorageHelp" xml:space="preserve"><value>Queries read the connected source when called. Save to apply this destination change to future reads.</value></data>
   <data name="Queries.UpdateTool" xml:space="preserve"><value>Update the exposed Tool</value></data>
+  <data name="Queries.ManifestHelp" xml:space="preserve"><value>View the saved Query definition in YAML.</value></data>
+  <data name="Queries.FieldsHelp" xml:space="preserve"><value>Choose which fields appear in the result and which can be used to filter or sort it.</value></data>
+  <data name="Queries.Default" xml:space="preserve"><value>Default</value></data>
+  <data name="Queries.Publication" xml:space="preserve"><value>Publication</value></data>
+  <data name="Queries.Draft" xml:space="preserve"><value>Current draft</value></data>
+  <data name="Queries.Results" xml:space="preserve"><value>Results</value></data>
+  <data name="Queries.NoAcquisitions" xml:space="preserve"><value>No retained structured acquisition is available. Refresh after an acquisition succeeds.</value></data>
+  <data name="Queries.UnsupportedOperation" xml:space="preserve"><value>Unavailable for this field type</value></data>
 </root>
