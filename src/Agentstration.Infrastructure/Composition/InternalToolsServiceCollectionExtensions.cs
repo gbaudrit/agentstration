@@ -71,7 +71,8 @@ internal static class InternalToolsServiceCollectionExtensions
             services.AddSingleton<IInternalMcpToolHandler>(provider => new DataSourcePublicationTool(phase,
                 provider.GetRequiredService<Agentstration.DataSources.DataSourceDatasetAcquisitionService>(),
                 provider.GetRequiredService<Agentstration.Flows.Storage.Abstractions.IFlowRepository>(),
-                provider.GetRequiredService<Agentstration.Identity.Contracts.ICurrentRequestContext>(), provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<Agentstration.Flows.Application.IFlowRunEventSink>()));
+                provider.GetRequiredService<Agentstration.Identity.Contracts.ICurrentRequestContext>(), provider.GetRequiredService<TimeProvider>(),
+                provider.GetRequiredService<Agentstration.Flows.Application.IFlowRunEventSink>(), provider.GetRequiredService<Agentstration.DataSources.DataSourceContentOptions>()));
             services.AddSingleton<IInternalMcpToolDefinitionProvider>(provider => new DataSourcePublicationDefinition(phase));
         }
         AddInternalTool<DataSourceArtifactImportMcpTool>(services);

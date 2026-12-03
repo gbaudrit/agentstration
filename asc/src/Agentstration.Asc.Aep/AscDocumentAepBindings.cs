@@ -141,13 +141,13 @@ public static class AscDocumentAepEndpoints
             }
             catch (AscException ex)
             {
-                var code = ex.Code is "backend_connection_refused" or "backend_unavailable" or "backend_timeout" or "forbidden"
+                var code = ex.Code == "forbidden" || AscDocumentBackendErrors.IsKnown(ex.Code)
                     ? ex.Code : "binding_refused";
                 var status = code switch
                 {
                     "forbidden" => 403,
                     "backend_timeout" => 504,
-                    "backend_connection_refused" or "backend_unavailable" => 503,
+                    _ when AscDocumentBackendErrors.IsTransient(code) => 503,
                     _ => 422
                 };
                 return Results.Problem(statusCode: status, title: "The protected document binding could not be established.",

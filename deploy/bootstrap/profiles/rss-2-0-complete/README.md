@@ -12,7 +12,10 @@ declarations as the reusable RSS profiles.
 
 Use a provisioned PostgreSQL database and role, an enrolled PostgreSQL
 extension with its PostgreSQL and JSONB contributions available, and a
-connected AWP Worker for operation discovery. Supply
+connected AWP Worker for operation discovery. The database needs the extension's
+`asc_jsonb` layout. For an empty development database, explicitly enable
+`PostgreSqlDocuments:ProvisionSchema` on the extension with a role that may create
+the layout. Supply
 `Agentstration:Bootstrap:Secrets:PostgreSqlDocumentsPassword` through the
 Bootstrap secret input or private configuration. The profile uses the same
 PostgreSQL connection keys as the preview deployment recipe.

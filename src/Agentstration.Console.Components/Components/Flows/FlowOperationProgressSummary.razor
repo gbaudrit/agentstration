@@ -4,7 +4,12 @@
     <Details>
         <span>@Localizer["OperationProgress.Attempt", Attempt]</span>
         @if (StartedAt is { } start) { <span>@Localizer["OperationProgress.Since", start.ToLocalTime().ToString("g")]</span> }
-        @if (ErrorCode is { } errorCode) { <code>@errorCode</code> }
+        @if (ErrorCode is { } errorCode)
+        {
+            var diagnostic = Localizer[$"OperationProgress.Error.{(errorCode == "data_space_provider_provider_unavailable" ? "data_space_provider_unavailable" : errorCode)}"];
+            @if (!diagnostic.ResourceNotFound) { <span>@diagnostic.Value</span> }
+            <code>@errorCode</code>
+        }
     </Details>
 </ExecutionProgress>
 @code {

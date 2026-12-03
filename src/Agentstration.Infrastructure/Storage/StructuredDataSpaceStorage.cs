@@ -127,15 +127,24 @@ internal sealed class StructuredDataSpaceStorage(
             {
                 "forbidden" => 403,
                 "backend_timeout" => 504,
-                "backend_unavailable" or "backend_connection_refused" or "provider_unavailable" => 503,
+                "provider_unavailable" => 503,
+                "provider_stale" => 409,
+                _ when AscDocumentBackendErrors.IsTransient(ex.Code) => 503,
                 _ when ex.Code.Contains("conflict", StringComparison.Ordinal) => 409,
                 _ => 422
             };
-            throw new DataSpaceException("data_space_provider_" + ex.Code, "The provider refused or could not complete the structured operation.", status);
+            var code = (ex.Code.StartsWith("provider_", StringComparison.Ordinal) ? "data_space_" : "data_space_provider_") + ex.Code;
+            throw new DataSpaceException(code, DataSpaceProviderDiagnostics.Message(code) ?? "The provider refused the structured operation.", status);
+        }
+        catch (HttpRequestException error) when (error.StatusCode is null || (int)error.StatusCode >= 500)
+        {
+            const string code = "data_space_provider_unavailable";
+            throw new DataSpaceException(code, DataSpaceProviderDiagnostics.Message(code)!, 503);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new DataSpaceException("data_space_provider_timeout", "The provider did not respond within the governed deadline.", 504);
+            const string code = "data_space_provider_timeout";
+            throw new DataSpaceException(code, DataSpaceProviderDiagnostics.Message(code)!, 504);
         }
     }
 }

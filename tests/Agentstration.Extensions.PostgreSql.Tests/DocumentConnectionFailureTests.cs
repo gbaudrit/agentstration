@@ -10,6 +10,21 @@ namespace Agentstration.Extensions.PostgreSql.Tests;
 public sealed class DocumentConnectionFailureTests
 {
     [TestMethod]
+    public async Task MissingDatabaseIsAConfigurationFailureWithoutLeakingConnectionValues()
+    {
+        var configured = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
+        if (string.IsNullOrEmpty(configured)) Assert.Inconclusive("The disposable PostgreSQL test connection is required.");
+        var connection = new NpgsqlConnectionStringBuilder(configured)
+        { Database = $"private_missing_{Guid.NewGuid():N}", Pooling = false };
+        var provider = new PostgreSqlDocumentProvider(connection.ConnectionString, DocumentConformanceTests.Schema);
+
+        var error = await Assert.ThrowsAsync<AscException>(() => provider.InitializeAsync(default));
+
+        Assert.AreEqual("backend_database_missing", error.Code);
+        Assert.DoesNotContain(connection.Database!, error.ToString());
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public async Task ClosedDatabasePortRetainsConnectionRefusalWithoutConnectionValues(bool initialize)

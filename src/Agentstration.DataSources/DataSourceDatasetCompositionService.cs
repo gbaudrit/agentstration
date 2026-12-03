@@ -21,6 +21,7 @@ public sealed class DataSourceDatasetCompositionService(
 {
     public const string FlowContract = "connected-service-operation-acquisition/v1";
     public int MaximumValueBytes { get; } = (options ?? new()).MaximumValueBytes;
+    internal TimeSpan PublicationWriteTimeout { get; } = (options ?? new()).PublicationWriteTimeout;
 
     public async Task<ResolvedDataSourceDataset> ResolveAsync(DataSourceResource source,
         ResourceScopeRef consumer, CancellationToken cancellationToken, ResolvedDataSourceDataset? accepted = null)

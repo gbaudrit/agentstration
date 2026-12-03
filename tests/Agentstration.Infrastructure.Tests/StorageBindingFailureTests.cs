@@ -12,6 +12,8 @@ public sealed class StorageBindingFailureTests
     [DataRow(503, "{\"code\":\"backend_connection_refused\",\"detail\":\"PRIVATE\"}", "backend_connection_refused")]
     [DataRow(504, "{\"code\":\"backend_timeout\"}", "backend_timeout")]
     [DataRow(503, "{\"code\":\"backend_unavailable\"}", "backend_unavailable")]
+    [DataRow(422, "{\"code\":\"backend_authentication_failed\",\"detail\":\"PRIVATE\"}", "backend_authentication_failed")]
+    [DataRow(422, "{\"code\":\"backend_schema_unavailable\",\"detail\":\"PRIVATE\"}", "backend_schema_unavailable")]
     [DataRow(500, "PRIVATE INVALID JSON", "provider_unavailable")]
     [DataRow(422, "{\"code\":\"PRIVATE ARBITRARY CODE\"}", "binding_refused")]
     [DataRow(403, "{\"code\":\"backend_connection_refused\"}", "forbidden")]

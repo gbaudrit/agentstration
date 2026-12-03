@@ -22,23 +22,23 @@ public sealed partial class StorageAscRemoteAdapter
         var reference = context.Type.Type;
         var type = (await resources.GetExactAsync<StorageTypeResource>(new(reference.ScopeRef!.Value,
             reference.Namespace ?? ResourceNamespace.Default, StorageResourceKinds.StorageType, reference.Name), ct))?.Value
-            ?? throw new AscException("provider_unavailable", "The exact document implementation is unavailable.");
+            ?? throw new AscException("provider_stale", "The exact document implementation is unavailable.");
         var version = type.Definition.Versions.Single(v => v.Version == context.Type.Version);
         if (version.Contribution is not { } proof || version.Asc is not { Profile: AscDocuments.Profile } mapping)
             throw new AscException("unsupported_capability", "This Storage has no document implementation.");
         ExtensionRegistrationResource registration;
         using (requestScopes.PushSystem()) registration = (await resources.GetExactAsync<ExtensionRegistrationResource>(proof.Provider, ct))?.Value
-            ?? throw new AscException("provider_unavailable", "The exact extension registration is unavailable.");
+            ?? throw new AscException("provider_stale", "The exact extension registration is unavailable.");
         AscValidation.Require(registration.Uid == proof.ProviderUid && registration.Generation == proof.ProviderGeneration
             && registration.Definition.Enabled && registration.Definition.ExpectedExtensionId == type.Governance.Origin.Reference,
-            "provider_unavailable", "The document extension registration changed.");
+            "provider_stale", "The document extension registration changed.");
         var extension = new ResolvedAepExtension(registration, AepExtensionCredentials.Create(registration, secrets));
         var manifest = await transport.DiscoverAsync(extension, registration.Definition.ExpectedExtensionId, ct);
         var declared = manifest.Contributions.StorageTypes?.SingleOrDefault(c => c.Id == proof.ContributionId)?.Versions.SingleOrDefault(v => v.Version == proof.Version);
         AscValidation.Require(declared?.Documents is not null && AepStorageProtocol.Digest(declared) == proof.Digest,
             "provider_stale", "The exact document contribution changed.");
         var server = manifest.Mcp?.Servers.SingleOrDefault(s => s.Id == mapping.McpServer)
-            ?? throw new AscException("provider_unavailable", "The declared document MCP server is unavailable.");
+            ?? throw new AscException("provider_stale", "The declared document MCP server is unavailable.");
         var handles = new List<SecretCapabilityHandle>(); McpClient? connection = null;
         try
         {
@@ -106,7 +106,7 @@ public sealed partial class StorageAscRemoteAdapter
                     new JsonDocumentOptions { MaxDepth = 8 }, ct);
                 if (body.RootElement.ValueKind == JsonValueKind.Object
                     && body.RootElement.TryGetProperty("code", out var value) && value.ValueKind == JsonValueKind.String
-                    && value.GetString() is "backend_connection_refused" or "backend_unavailable" or "backend_timeout")
+                    && AscDocumentBackendErrors.IsKnown(value.GetString()))
                     code = value.GetString()!;
             }
             catch (Exception exception) when (exception is JsonException or HttpRequestException or IOException)

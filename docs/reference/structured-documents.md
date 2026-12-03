@@ -441,3 +441,23 @@ development database with the previous document layout requires an explicit
 reseed into a new empty database and a matching Storage configuration.
 Operator-controlled provisioning creates the expected layout in that
 database. Ordinary startup preserves existing tables and stored data.
+
+## Diagnosing publication failures
+
+The publication step shows the provider's classified failure in the Flow Run and
+acquisition details. A missing or incompatible JSONB layout reports
+`data_space_provider_backend_schema_unavailable`. Review the selected database and
+its provisioned `asc_jsonb` schema. Authentication, PostgreSQL permissions, TLS,
+and protected Secret access each have their own diagnostics. The extension trace
+records the PostgreSQL SQLSTATE when available.
+
+Temporary Storage failures can retry within `PublicationWriteTimeout`, which
+defaults to four minutes from the first write and respects the ASC validity window.
+`Agentstration:DataSourceContent:MaximumPublicationAttempts` includes the first
+attempt. `PublicationRetryInitialDelay` and `PublicationRetryMaximumDelay` in the
+same configuration section bound the exponential delay. The defaults are six
+attempts, a two-second initial delay, and a twenty-second delay cap. Configuration
+and authorization failures end the step with their cause. The acquisition retry
+reuses the accepted publication within its original write window. For an expired
+write window, start a new acquisition explicitly once the original outcome has
+been checked.

@@ -1,7 +1,6 @@
 using Microsoft.OData.Edm;
 using System.Data;
 using System.Globalization;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -136,7 +135,8 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
             END;
             $$;
             """, connection) { CommandTimeout = 30 };
-        await command.ExecuteNonQueryAsync(ct);
+        try { await command.ExecuteNonQueryAsync(ct); }
+        catch (NpgsqlException error) { throw PostgreSqlDocumentFailure.Translate(error); }
     }
 
     public async ValueTask<AscDocument> GetAsync(AscDocumentContext context, AscDocumentGet request, CancellationToken ct)
@@ -318,28 +318,36 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
 
     public async ValueTask<AscDocumentPublication> SealAsync(AscDocumentContext context, AscDocumentPublicationRequest request, CancellationToken ct)
     {
-        AscDocumentValidation.Demand(context, "seal"); AscDocumentValidation.Publication(context, request.PublicationId);
-        var target = context with { Selection = context.Selection with { Publication = request.PublicationId } };
-        await using var connection = await OpenAsync(ct);
-        await using var command = Command(connection, null, target,
-            "UPDATE asc_jsonb.publications d SET sealed=true WHERE " + PublicationPartition + " AND digest=@digest RETURNING count,model_digest");
-        command.Parameters.AddWithValue("digest", request.Digest);
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        AscValidation.Require(await reader.ReadAsync(ct), "version_unavailable", "The exact publication is unavailable.");
-        AscValidation.Require(reader.GetString(1) == (publishedModelDigest ?? profile.Descriptor.Reference.ModelDigest), "version_unavailable", "The publication model is unavailable.");
-        return new(request.PublicationId, request.Digest, reader.GetInt32(0), reader.GetString(1));
+        try
+        {
+            AscDocumentValidation.Demand(context, "seal"); AscDocumentValidation.Publication(context, request.PublicationId);
+            var target = context with { Selection = context.Selection with { Publication = request.PublicationId } };
+            await using var connection = await OpenAsync(ct);
+            await using var command = Command(connection, null, target,
+                "UPDATE asc_jsonb.publications d SET sealed=true WHERE " + PublicationPartition + " AND digest=@digest RETURNING count,model_digest");
+            command.Parameters.AddWithValue("digest", request.Digest);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            AscValidation.Require(await reader.ReadAsync(ct), "version_unavailable", "The exact publication is unavailable.");
+            AscValidation.Require(reader.GetString(1) == (publishedModelDigest ?? profile.Descriptor.Reference.ModelDigest), "version_unavailable", "The publication model is unavailable.");
+            return new(request.PublicationId, request.Digest, reader.GetInt32(0), reader.GetString(1));
+        }
+        catch (NpgsqlException error) { throw PostgreSqlDocumentFailure.Translate(error); }
     }
     public async ValueTask<AscDocumentPublication> InspectAsync(AscDocumentContext context, AscDocumentPublicationRequest request, CancellationToken ct)
     {
-        AscDocumentValidation.Demand(context, "inspect"); AscDocumentValidation.Publication(context, request.PublicationId);
-        var target = context with { Selection = context.Selection with { Publication = request.PublicationId } };
-        await using var connection = await OpenAsync(ct);
-        await using var command = Command(connection, null, target,
-            "SELECT count,model_digest FROM asc_jsonb.publications d WHERE " + PublicationPartition + " AND digest=@digest AND sealed");
-        command.Parameters.AddWithValue("digest", request.Digest); await using var reader = await command.ExecuteReaderAsync(ct);
-        AscValidation.Require(await reader.ReadAsync(ct), "version_unavailable", "The sealed publication is unavailable.");
-        AscValidation.Require(reader.GetString(1) == (publishedModelDigest ?? profile.Descriptor.Reference.ModelDigest), "version_unavailable", "The publication model is unavailable.");
-        return new(request.PublicationId, request.Digest, reader.GetInt32(0), reader.GetString(1));
+        try
+        {
+            AscDocumentValidation.Demand(context, "inspect"); AscDocumentValidation.Publication(context, request.PublicationId);
+            var target = context with { Selection = context.Selection with { Publication = request.PublicationId } };
+            await using var connection = await OpenAsync(ct);
+            await using var command = Command(connection, null, target,
+                "SELECT count,model_digest FROM asc_jsonb.publications d WHERE " + PublicationPartition + " AND digest=@digest AND sealed");
+            command.Parameters.AddWithValue("digest", request.Digest); await using var reader = await command.ExecuteReaderAsync(ct);
+            AscValidation.Require(await reader.ReadAsync(ct), "version_unavailable", "The sealed publication is unavailable.");
+            AscValidation.Require(reader.GetString(1) == (publishedModelDigest ?? profile.Descriptor.Reference.ModelDigest), "version_unavailable", "The publication model is unavailable.");
+            return new(request.PublicationId, request.Digest, reader.GetInt32(0), reader.GetString(1));
+        }
+        catch (NpgsqlException error) { throw PostgreSqlDocumentFailure.Translate(error); }
     }
     public async ValueTask RetireAsync(AscDocumentContext context, AscDocumentPublicationRequest request, CancellationToken ct)
     {
@@ -374,6 +382,13 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
     private async ValueTask<T> MutateAsync<T>(AscDocumentContext context, string operation, string requestId, DateTimeOffset notAfter,
         object request, Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> mutate, CancellationToken ct)
     {
+        try { return await MutateCoreAsync(context, operation, requestId, notAfter, request, mutate, ct); }
+        catch (NpgsqlException error) { throw PostgreSqlDocumentFailure.Translate(error); }
+    }
+
+    private async ValueTask<T> MutateCoreAsync<T>(AscDocumentContext context, string operation, string requestId, DateTimeOffset notAfter,
+        object request, Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> mutate, CancellationToken ct)
+    {
         AscDocumentValidation.Demand(context, operation); AscValidation.RequestId(requestId); AscValidation.Deadline(notAfter, clock);
         var authority = AscDocumentValidation.Digest(JsonSerializer.SerializeToElement(context, AscContract.JsonOptions));
         var digest = AscDocumentValidation.Digest(JsonSerializer.SerializeToElement(new { operation, request }, AscContract.JsonOptions));
@@ -404,18 +419,10 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
     {
         var connection = new NpgsqlConnection(connectionString);
         try { await connection.OpenAsync(ct); return connection; }
-        catch (NpgsqlException exception)
+        catch (NpgsqlException error)
         {
             await connection.DisposeAsync();
-            var code = "backend_unavailable";
-            for (Exception? cause = exception; cause is not null; cause = cause.InnerException)
-            {
-                if (cause is SocketException { SocketErrorCode: SocketError.ConnectionRefused })
-                { code = "backend_connection_refused"; break; }
-                if (cause is TimeoutException or SocketException { SocketErrorCode: SocketError.TimedOut })
-                    code = "backend_timeout";
-            }
-            throw new AscException(code, "The database connection could not be established.");
+            throw PostgreSqlDocumentFailure.Translate(error);
         }
         catch { await connection.DisposeAsync(); throw; }
     }

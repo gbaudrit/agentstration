@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agentstration.DataSources;
+using Agentstration.DataSpaces;
 using Agentstration.Flows;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
@@ -10,7 +11,8 @@ using Agentstration.Tools;
 namespace Agentstration.Infrastructure.DataSources;
 
 internal sealed class DataSourcePublicationTool(string phase, DataSourceDatasetAcquisitionService acquisitions,
-    IFlowRepository runs, ICurrentRequestContext current, TimeProvider clock, Agentstration.Flows.Application.IFlowRunEventSink events) : IInternalMcpToolHandler
+    IFlowRepository runs, ICurrentRequestContext current, TimeProvider clock, Agentstration.Flows.Application.IFlowRunEventSink events,
+    DataSourceContentOptions options) : IInternalMcpToolHandler
 {
     public InternalMcpToolDefinition Definition { get; } = CreateDefinition(phase);
 
@@ -32,7 +34,9 @@ internal sealed class DataSourcePublicationTool(string phase, DataSourceDatasetA
         var scope = ResourceScopeRef.Workspace(current.Current.WorkspaceId);
         var id = invocation.Arguments.GetProperty("acquisitionId").GetString()!;
         var prior = await runs.GetRunExactAsync(scope, invocation.RunId, token);
-        var previousAttempts = prior?.Value.Steps.Single(value => value.StepName == invocation.FlowStepId).OperationProgress?.Attempt ?? 0;
+        var progress = prior?.Value.Steps.Single(value => value.StepName == invocation.FlowStepId).OperationProgress;
+        var previousAttempts = progress?.Attempt ?? 0;
+        var lastProviderCode = progress?.ErrorCode;
         for (var attempt = previousAttempts + 1; ; attempt++)
         {
             await SetProgressAsync(scope, invocation.RunId, invocation.FlowStepId, "Active", attempt, null, token);
@@ -41,28 +45,38 @@ internal sealed class DataSourcePublicationTool(string phase, DataSourceDatasetA
                 await acquisitions.ExecutePublicationStepAsync(id, invocation.RunId, phase, token);
                 return JsonSerializer.SerializeToElement(new { acquisitionId = id, phase });
             }
-            catch (StorageException error) when (attempt < 120 && (error.StatusCode is 503 or 504 || error.Code == "storage_publication_unavailable"))
+            catch (StorageException error) when (attempt < options.MaximumPublicationAttempts && error.StatusCode is 503 or 504)
             {
+                lastProviderCode = error.Code;
                 await SetProgressAsync(scope, invocation.RunId, invocation.FlowStepId, "WaitingForProvider", attempt, error.Code, token);
-                await Task.Delay(TimeSpan.FromSeconds(1), clock, token);
             }
-            catch (Agentstration.ResourceManagement.ResourceConcurrencyException) when (attempt < 120)
+            catch (Agentstration.ResourceManagement.ResourceConcurrencyException) when (attempt < options.MaximumPublicationAttempts)
             {
                 // Re-read the committed receipt. A competing recovery can never change publication identity.
+                await SetProgressAsync(scope, invocation.RunId, invocation.FlowStepId, "WaitingForPublication", attempt, lastProviderCode, token);
             }
             catch (StorageException error)
             {
-                throw new ToolDefinitionInvocationException(error.Code, "Storage publication failed.");
+                throw new ToolDefinitionInvocationException(error.Code, DataSpaceProviderDiagnostics.Message(error.Code)
+                    ?? "Storage publication failed.");
             }
             catch (DataSourceAcquisitionException error)
             {
                 var message = error.Code is "structured_ingestion_input_limit" or "structured_ingestion_logical_limit"
-                    or "structured_ingestion_request_limit" or "structured_ingestion_records_limit"
-                    or "structured_ingestion_request_limit" or "structured_ingestion_records_limit"
-                    ? error.Message : "The accepted publication is unavailable or no longer authorized.";
+                    or "structured_ingestion_request_limit" or "structured_ingestion_records_limit" or "data_source_write_outcome_unknown"
+                    ? error.Message : DataSpaceProviderDiagnostics.Message(error.Code) ?? "The accepted publication is unavailable or no longer authorized.";
+                if (error.Code == "data_source_write_outcome_unknown" && DataSpaceProviderDiagnostics.Message(lastProviderCode) is { } cause)
+                    message += " Last provider error: " + cause;
                 throw new ToolDefinitionInvocationException(error.Code, message);
             }
+            await Task.Delay(RetryDelay(attempt), clock, token);
         }
+    }
+
+    private TimeSpan RetryDelay(int attempt)
+    {
+        var ticks = Math.ScaleB(options.PublicationRetryInitialDelay.Ticks, attempt - 1);
+        return ticks < options.PublicationRetryMaximumDelay.Ticks ? TimeSpan.FromTicks((long)ticks) : options.PublicationRetryMaximumDelay;
     }
 
     private async Task SetProgressAsync(ResourceScopeRef scope, string runId, string stepName, string state,

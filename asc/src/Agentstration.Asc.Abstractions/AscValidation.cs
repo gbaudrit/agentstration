@@ -6,6 +6,8 @@ namespace Agentstration.Asc.Abstractions;
 
 public static class AscValidation
 {
+    public static TimeSpan MaximumRequestValidity { get; } = TimeSpan.FromMinutes(5);
+
     public static void Require([DoesNotReturnIf(false)] bool condition, string code, string message)
     {
         if (!condition) throw new AscException(code, message);
@@ -115,7 +117,7 @@ public static class AscValidation
     public static void Deadline(DateTimeOffset deadline, TimeProvider clock)
     {
         var now = clock.GetUtcNow();
-        Require(deadline > now && deadline <= now.AddMinutes(5), "request_expired", "Validity must be within the next five minutes.");
+        Require(deadline > now && deadline <= now.Add(MaximumRequestValidity), "request_expired", "Validity must be within the next five minutes.");
     }
 
     public static string Digest(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));

@@ -50,7 +50,8 @@ public sealed partial class DataSourceDatasetAcquisitionService
         "structured_ingestion_logical_limit" => "The logical input exceeds the configured ingestion size limit.",
         "structured_ingestion_request_limit" => "The request exceeds the configured ingestion request size limit.",
         "structured_ingestion_records_limit" => "The projected collection exceeds the configured publication record limit.",
-        _ => null
+        "data_source_write_outcome_unknown" => "The publication deadline expired before Storage confirmed the write outcome.",
+        _ => DataSpaceProviderDiagnostics.Message(code)
     };
 
     /// <summary>Called exclusively by the accepted root's governed publication Tool steps.</summary>
@@ -98,7 +99,7 @@ public sealed partial class DataSourceDatasetAcquisitionService
                 }
                 if (acquisition.WriteNotAfter is null)
                 {
-                    acquisition = acquisition with { Generation = checked(acquisition.Generation + 1), WriteNotAfter = clock.GetUtcNow().AddMinutes(4), State = DataSourceAcquisitionState.Running };
+                    acquisition = acquisition with { Generation = checked(acquisition.Generation + 1), WriteNotAfter = clock.GetUtcNow().Add(compositions.PublicationWriteTimeout), State = DataSourceAcquisitionState.Running };
                     stored = await execution.InWorkspaceAsync(() => store.PutExactAsync(address.ScopeRef, acquisition, stored.ETag, false, token));
                 }
                 if (acquisition.WriteNotAfter <= clock.GetUtcNow())
@@ -143,7 +144,7 @@ public sealed partial class DataSourceDatasetAcquisitionService
                     var deadline = acquisition.WriteNotAfter;
                     if (deadline is null)
                     {
-                        deadline = clock.GetUtcNow().AddMinutes(4);
+                        deadline = clock.GetUtcNow().Add(compositions.PublicationWriteTimeout);
                         acquisition = acquisition with { Generation = checked(acquisition.Generation + 1), WriteNotAfter = deadline, State = DataSourceAcquisitionState.Running };
                         stored = await execution.InWorkspaceAsync(() => store.PutExactAsync(address.ScopeRef, acquisition, stored.ETag, false, ct));
                     }

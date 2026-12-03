@@ -67,9 +67,21 @@ public sealed class PostgreSqlBindingFactory(IOptionsMonitor<PostgreSqlOptions> 
         var values = new AepValueResolver(request.Connection, http);
         async Task<string> Text(string name)
         {
-            using var value = await values.ResolveAsync(name, ct); var text = value.ReadString();
-            AscValidation.Require(text is { Length: > 0 and <= 4096 } && !text.Any(char.IsControl), "invalid_request", "Invalid connection value.");
-            return text;
+            try
+            {
+                using var value = await values.ResolveAsync(name, ct);
+                var text = value.ReadString();
+                AscValidation.Require(text is { Length: > 0 and <= 4096 } && !text.Any(char.IsControl), "invalid_request", "Invalid connection value.");
+                return text;
+            }
+            catch (AepProtocolException) when (name == "password")
+            {
+                throw new AscException("backend_secret_unavailable", "The protected PostgreSQL password could not be resolved.");
+            }
+            catch (HttpRequestException) when (name == "password")
+            {
+                throw new AscException("backend_secret_unavailable", "The protected PostgreSQL password endpoint could not be reached.");
+            }
         }
         var host = await Text("host"); var database = await Text("database"); var username = await Text("username"); var password = await Text("password");
         var portBinding = request.Connection.Single(v => v.RequirementId == "port");

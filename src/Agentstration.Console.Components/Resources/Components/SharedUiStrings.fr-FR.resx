@@ -36,4 +36,23 @@
   <data name="OperationProgress.State.TimedOut" xml:space="preserve"><value>Délai dépassé</value></data>
   <data name="OperationProgress.Attempt" xml:space="preserve"><value>Tentative {0}</value></data>
   <data name="OperationProgress.Since" xml:space="preserve"><value>Démarrée le {0}</value></data>
+  <data name="OperationProgress.State.WaitingForPublication" xml:space="preserve"><value>En attente de l’état de publication, reprise prévue</value></data>
+  <data name="OperationProgress.Error.data_space_provider_backend_authentication_failed" xml:space="preserve"><value>PostgreSQL a refusé le compte ou le mot de passe configuré.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_backend_database_missing" xml:space="preserve"><value>La base PostgreSQL configurée n’existe pas.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_backend_permission_denied" xml:space="preserve"><value>Le rôle PostgreSQL n’a pas les droits requis sur le schéma ASC JSONB ou pour son provisionnement.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_backend_schema_unavailable" xml:space="preserve"><value>Le schéma ASC JSONB est absent ou incompatible dans la base sélectionnée.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_backend_tls_failed" xml:space="preserve"><value>La connexion TLS à PostgreSQL a échoué. Vérifie le certificat et le nom d’hôte configuré.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_backend_host_unresolved" xml:space="preserve"><value>Le nom d’hôte PostgreSQL n’a pas pu être résolu.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_backend_secret_unavailable" xml:space="preserve"><value>L’extension PostgreSQL n’a pas pu lire le mot de passe protégé de la base.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_backend_connection_refused" xml:space="preserve"><value>La base a refusé la connexion sur l’hôte et le port configurés.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_backend_unavailable" xml:space="preserve"><value>La connexion à la base ou l’opération était temporairement indisponible.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_backend_timeout" xml:space="preserve"><value>Le délai de réponse de la base a expiré.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_backend_failure" xml:space="preserve"><value>La base a rejeté l’opération. La trace de l’extension contient le code d’erreur de la base.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_forbidden" xml:space="preserve"><value>L’extension du Storage a refusé l’autorisation pour cette opération.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_failure" xml:space="preserve"><value>L’extension du Storage a rencontré une erreur inattendue. Consulte sa trace.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_unavailable" xml:space="preserve"><value>L’extension du Storage est indisponible. Vérifie son état d’exécution.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_stale" xml:space="preserve"><value>La référence de l’extension épinglée par le Storage a changé.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_binding_refused" xml:space="preserve"><value>L’extension du Storage a rejeté la liaison protégée.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_schema_validation" xml:space="preserve"><value>Les données logiques sont invalides pour le schéma déclaré.</value></data>
+  <data name="OperationProgress.Error.data_space_provider_timeout" xml:space="preserve"><value>L’extension du Storage n’a pas répondu dans le délai imparti.</value></data>
 </root>

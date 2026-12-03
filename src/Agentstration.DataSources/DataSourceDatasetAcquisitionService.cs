@@ -270,7 +270,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
                     var digest = Digest(bytes);
                     if (acquisition.WriteNotAfter is null)
                     {
-                        var writing = acquisition with { Generation = checked(acquisition.Generation + 1), WriteNotAfter = clock.GetUtcNow().AddMinutes(4) };
+                        var writing = acquisition with { Generation = checked(acquisition.Generation + 1), WriteNotAfter = clock.GetUtcNow().Add(compositions.PublicationWriteTimeout) };
                         try
                         {
                             stored = await execution.InWorkspaceAsync(() => store.PutExactAsync(writing.ScopeRef!.Value, writing, stored.ETag, false, cancellationToken));

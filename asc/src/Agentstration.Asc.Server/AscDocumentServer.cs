@@ -92,11 +92,16 @@ public sealed partial class AscDocumentServer(
             return Reply(id, error: new(ex.Code, ex.Message, violation));
         }
         catch (OverflowException) { return Reply(id, error: new("numeric_overflow", "The numeric result exceeds the supported decimal domain.")); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        { return Reply(id, error: new("backend_timeout", "The provider did not complete the operation within its execution window.")); }
         catch (OperationCanceledException) { return Reply(id, error: new("cancelled", "The operation was cancelled; mutations require exact original replay.")); }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
         { return Reply(id, error: new("invalid_request", "The document request or result is invalid.")); }
-        catch (Exception)
-        { return Reply(id, error: new("provider_unavailable", "The document provider could not complete the operation.")); }
+        catch (Exception error)
+        {
+            System.Diagnostics.Activity.Current?.SetTag("error.type", error.GetType().FullName);
+            return Reply(id, error: new("provider_failure", "The document provider failed unexpectedly. Inspect the provider trace."));
+        }
     }
 
     private async ValueTask<object> ExecuteAsync(IAscDocumentProvider provider, AscDocumentContext context, string operation, JsonElement args, CancellationToken ct)
