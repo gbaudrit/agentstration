@@ -103,6 +103,57 @@ public sealed class ResourceGraphTests
     }
 
     [TestMethod]
+    public void AlgorithmsAndResourceContractsHaveNoBackDependencyOnConsumers()
+    {
+        Assert.IsFalse(typeof(Agentstration.DependencyGraph.DependencyGraph<string>).Assembly.GetReferencedAssemblies()
+            .Any(name => name.Name!.StartsWith("Agentstration.", StringComparison.Ordinal)));
+        CollectionAssert.AreEquivalent(new[] { "Agentstration.Resources" }, typeof(IResourceGraphFamily).Assembly.GetReferencedAssemblies()
+            .Where(name => name.Name!.StartsWith("Agentstration.", StringComparison.Ordinal)).Select(name => name.Name).ToArray());
+        CollectionAssert.AreEquivalent(new[] { "Agentstration.Resources", "Agentstration.ResourceGraph.Contracts", "Agentstration.DependencyGraph" }, typeof(ResourceGraph).Assembly.GetReferencedAssemblies()
+            .Where(name => name.Name!.StartsWith("Agentstration.", StringComparison.Ordinal)).Select(name => name.Name).ToArray());
+    }
+
+    [TestMethod]
+    public async Task PersistedDefinitionsCannotBeReboundAndExactNativeAddressesRetainTheirPins()
+    {
+        var graph = Graph();
+        var agent = graph.Add(Address("Agent", "saved"), Json("{}"), new(Guid.NewGuid(), 2));
+        var model = graph.Add(Address("ModelProfile", "m"), Json("{}"));
+        agent.Uses("model", model);
+        Assert.IsTrue((await graph.ValidateAsync()).Issues.Any(error => error.Code == "persisted-definition-read-only"));
+        var uid = Guid.NewGuid();
+        var native = JsonSerializer.SerializeToElement(new { address = new { name = "operation", scopeRef = "/instance", @namespace = "default" }, resourceUid = uid, generation = 7 });
+        var reference = ResourceGraphNativeReference.Read(native)!;
+        Assert.AreEqual(uid, reference.Uid);
+        Assert.AreEqual(7, reference.Generation);
+        Assert.AreEqual(ResourceScopeRef.Instance, reference.Resource.ScopeRef);
+    }
+
+    [TestMethod]
+    public async Task NativeExtensionSelectorIsUnverifiedRatherThanAnAbsentBinding()
+    {
+        var graph = Graph();
+        graph.Add(Address("ModelProvider", "p"), Json("{\"extension\":{\"id\":\"Agentstration.Extensions.Ollama\"}}"));
+        var validation = await graph.ValidateAsync();
+        Assert.AreEqual("external-reference-unverified", validation.Issues.Single().Code);
+        Assert.AreEqual("extension", validation.Issues.Single().Requirement);
+        Assert.AreEqual(ResourceGraphBindingState.UnverifiedExternal, validation.Bindings.Single().State);
+        Assert.IsFalse(validation.IsValid);
+    }
+
+    [TestMethod]
+    public async Task UnknownPhysicalIdentityIsNotMistakenForAKnownMismatchingPin()
+    {
+        var graph = Graph();
+        graph.Add(Address("ModelProvider", "p"), Json("{}"));
+        graph.Add(Address("ModelProfile", "m"), JsonSerializer.SerializeToElement(new { provider = new { name = "p", resourceUid = Guid.NewGuid(), generation = 1 } }));
+        var plan = await graph.GetApplicationPlanAsync();
+        Assert.IsFalse(plan.IsComplete);
+        Assert.IsTrue(plan.Validation.Issues.Any(error => error.Code == "physical-reference-unverified"));
+        Assert.IsFalse(plan.Validation.Issues.Any(error => error.Code == "reference-pin-mismatch"));
+    }
+
+    [TestMethod]
     public async Task NewFamilyAndDeferredOutputNeedNoAlgorithmChangeAndFunctionalCyclesDoNotBlock()
     {
         var graph = new ResourceGraph([new InstructionFamily(), new ConsumerFamily()]);

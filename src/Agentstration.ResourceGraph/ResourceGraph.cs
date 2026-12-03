@@ -14,6 +14,7 @@ public sealed record ResourceApplicationPlan(IReadOnlyList<ResourceGraphNode> Or
 /// <summary>Mutable authoring graph over native definitions; calculations do not execute family commands.</summary>
 public sealed class ResourceGraph
 {
+    private static readonly JsonSerializerOptions NativeJson = new(JsonSerializerDefaults.Web);
     private readonly Dictionary<string, IResourceGraphFamily> families;
     private readonly SortedDictionary<string, ResourceGraphNode> nodes = new(StringComparer.Ordinal);
     private readonly List<ResourceGraphIssue> issues = [];
@@ -31,6 +32,9 @@ public sealed class ResourceGraph
     }
 
     public IReadOnlyList<ResourceGraphNode> Nodes => Array.AsReadOnly(nodes.Values.ToArray());
+
+    public ResourceGraphNode Add<TDefinition>(ScopedResourceAddress address, TDefinition nativeDefinition, ResourceGraphEvidence? evidence = null) =>
+        Add(address, JsonSerializer.SerializeToElement(nativeDefinition, NativeJson), evidence);
 
     public ResourceGraphNode Add(ScopedResourceAddress address, JsonElement nativeDefinition, ResourceGraphEvidence? evidence = null)
     {
@@ -57,10 +61,17 @@ public sealed class ResourceGraph
             }
             foreach (var requirement in node.Description.Requirements)
             {
+                if (requirement.References.Count == 0 && requirement.ExternalSelector is not null)
+                {
+                    result.Add(new(node.Address, requirement.Name, "", ResourceGraphBindingState.UnverifiedExternal, requirement.OrdersApplication));
+                    AddIssue("external-reference-unverified");
+                    continue;
+                }
                 if (requirement.References.Count < requirement.Minimum)
                     AddIssue("required-binding-missing");
                 if (requirement.Maximum is { } maximum && requirement.References.Count > maximum)
                     AddIssue("requirement-cardinality");
+                if (requirement.References.Distinct().Count() != requirement.References.Count) AddIssue("duplicate-binding");
                 foreach (var reference in requirement.References)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -69,13 +80,19 @@ public sealed class ResourceGraph
                     var ns = reference.Resource.Namespace ?? node.Address.Namespace;
                     var explicitScope = reference.Resource.ScopeRef;
                     if (explicitScope is { } owner && !scopes.Contains(owner)) { AddIssue("reference-outside-scope"); continue; }
-                    var matches = nodes.Values.Where(target => target.Address.Kind == targetKind && target.Address.Namespace == ns
-                        && target.Address.Name == reference.Resource.Name && scopes.Contains(target.Address.ScopeRef)
-                        && (explicitScope is null || target.Address.ScopeRef == explicitScope)).ToArray();
+                    var matches = scopes.Where(scope => explicitScope is null || scope == explicitScope).Distinct()
+                        .Select(scope => nodes.GetValueOrDefault(Id(new(scope, ns, targetKind, reference.Resource.Name))))
+                        .OfType<ResourceGraphNode>().ToArray();
                     if (matches.Length > 1) { AddIssue("reference-ambiguous"); continue; }
                     if (matches.Length == 1)
                     {
                         var target = matches[0];
+                        if (target.Evidence is null && (reference.Uid is not null || reference.Generation is not null))
+                        {
+                            result.Add(new(node.Address, requirement.Name, target.Id, ResourceGraphBindingState.UnverifiedExternal, requirement.OrdersApplication));
+                            AddIssue("physical-reference-unverified");
+                            continue;
+                        }
                         if (!MatchesEvidence(reference, target.Evidence)) { AddIssue("reference-pin-mismatch"); continue; }
                         if (reference.Output is { } output)
                         {
@@ -129,6 +146,15 @@ public sealed class ResourceGraph
         foreach (var binding in validation.Bindings.Where(binding => binding.OrdersApplication))
             if (ids.Contains(binding.TargetId, StringComparer.Ordinal)) edges.Add(new(Id(binding.Source), binding.TargetId));
         var dependencies = new DependencyGraph<string>(ids, edges, StringComparer.Ordinal, cancellationToken).GetApplicationPlan(cancellationToken);
+        var cycleIssues = new List<ResourceGraphIssue>();
+        foreach (var cycle in dependencies.Cycles)
+            foreach (var binding in validation.Bindings.Where(binding => binding.OrdersApplication
+                && cycle.Contains(Id(binding.Source), StringComparer.Ordinal) && cycle.Contains(binding.TargetId, StringComparer.Ordinal)))
+            {
+                var requirement = nodes[Id(binding.Source)].Description.Requirements.Single(item => item.Name == binding.Requirement);
+                cycleIssues.Add(new(binding.Source, requirement.Name, requirement.Description, requirement.TargetKind, requirement.SourceField, "dependency-cycle"));
+            }
+        if (cycleIssues.Count != 0) validation = validation with { Issues = validation.Issues.Concat(cycleIssues).ToList().AsReadOnly() };
         return new(dependencies.Order.Where(nodes.ContainsKey).Select(id => nodes[id]).ToList().AsReadOnly(), validation, dependencies);
     }
 
@@ -161,27 +187,32 @@ public sealed class ResourceGraphNode
     internal IResourceGraphFamily? Family { get; }
     internal IEnumerable<ResourceGraphIssue> Issues => issues.Values;
 
-    public ResourceGraphNode Uses(string requirementName, ResourceGraphNode target)
+    public ResourceGraphNode Uses(string requirementName, ResourceGraphNode target, string? version = null)
     {
         ArgumentNullException.ThrowIfNull(requirementName);
         ArgumentNullException.ThrowIfNull(target);
         var requirement = Description.Requirements.SingleOrDefault(item => item.Name == requirementName);
         string? code = requirement is null ? "unknown-requirement" : target.Address.Kind != requirement.TargetKind ? "target-kind-mismatch"
             : !graph.Owns(this) || !graph.Owns(target) ? "target-outside-graph" : Evidence is not null ? "persisted-definition-read-only" : null;
-        var reference = new ResourceGraphReference(new(target.Address.Name, target.Address.ScopeRef, target.Address.Namespace));
+        var reference = new ResourceGraphReference(new(target.Address.Name, target.Address.ScopeRef, target.Address.Namespace), version);
         if (code is null && requirement!.References.Count > 0 && requirement.Maximum == 1
             && requirement.References.Any(existing => existing.Resource.Name != reference.Resource.Name
-                || existing.Resource.Namespace is { } ns && ns != target.Address.Namespace
-                || existing.Resource.ScopeRef is { } scope && scope != target.Address.ScopeRef || existing.Uid is not null || existing.Version is not null))
+                || (existing.Resource.Namespace ?? Address.Namespace) != target.Address.Namespace
+                || existing.Resource.ScopeRef is { } scope && scope != target.Address.ScopeRef || existing.Uid is not null || existing.Version != version))
             code = "conflicting-native-reference";
         if (code is not null)
             issues[requirementName] = new(Address, requirementName, requirement?.Description ?? "", requirement?.TargetKind ?? "",
                 requirement?.SourceField ?? "", code);
         else
         {
-            NativeDefinition = Family!.Bind(NativeDefinition, requirementName, reference).Clone();
-            issues.Remove(requirementName);
-            Description = Describe();
+            try
+            {
+                NativeDefinition = Family!.Bind(NativeDefinition, requirementName, reference).Clone();
+                issues.Remove(requirementName);
+                Description = Describe();
+            }
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException or FormatException)
+            { issues[requirementName] = new(Address, requirementName, requirement!.Description, requirement.TargetKind, requirement.SourceField, "native-binding-invalid"); }
         }
         return this;
     }
@@ -189,7 +220,7 @@ public sealed class ResourceGraphNode
     private ResourceGraphDescription Describe()
     {
         try { return Family?.Describe(NativeDefinition) ?? new([]); }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException or FormatException)
         {
             issues[""] = new(Address, "", "", Address.Kind, "", "invalid-native-definition");
             return new([]);

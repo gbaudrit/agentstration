@@ -22,8 +22,9 @@ public static class ResourceGraphNativeReference
     {
         if (value.ValueKind != JsonValueKind.Object) return null;
         if (value.TryGetProperty("resourceRef", out var wrapped)) value = wrapped;
-        if (!value.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String) return null;
-        var reference = value.Deserialize<ResourceReference>(Json) ?? throw new JsonException();
+        var address = value.TryGetProperty("address", out var exact) ? exact : value;
+        if (!address.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String) return null;
+        var reference = address.Deserialize<ResourceReference>(Json) ?? throw new JsonException();
         var version = Text(value, "version");
         var output = Text(value, "output");
         Guid? uid = Text(value, "resourceUid") is { } resourceUid ? Guid.Parse(resourceUid)
@@ -40,6 +41,16 @@ public static class ResourceGraphNativeReference
             OrdersApplication = ordersApplication,
             References = Read(value, producerKind) is { } reference ? [reference] : []
         };
+
+    public static ResourceGraphRequirement Many(string name, string description, string kind, string field,
+        JsonElement values, string? member = null)
+    {
+        var references = new List<ResourceGraphReference>();
+        if (values.ValueKind == JsonValueKind.Array)
+            foreach (var value in values.EnumerateArray())
+                if (Read(member is null ? value : Field(value, member)) is { } reference) references.Add(reference);
+        return new(name, description, kind, field) { Minimum = 0, Maximum = null, References = references.AsReadOnly() };
+    }
 
     public static JsonElement Write(JsonElement definition, ResourceGraphReference target, params string[] path)
     {
@@ -59,6 +70,25 @@ public static class ResourceGraphNativeReference
         if (target.Uid is { } uid) value["resourceUid"] = uid;
         if (target.Generation is { } generation) value["generation"] = generation;
         parent[path[^1]] = value;
+        return JsonSerializer.SerializeToElement(root, Json);
+    }
+
+    public static JsonElement WriteMany(JsonElement definition, ResourceGraphReference target, string field,
+        string? member = null, bool versioned = false, bool named = false)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (versioned && string.IsNullOrWhiteSpace(target.Version)) throw new ArgumentException("publication_version_required", nameof(target));
+        var root = JsonNode.Parse(definition.GetRawText())!.AsObject();
+        if (root[field] is null) root[field] = new JsonArray();
+        var values = root[field]!.AsArray();
+        JsonNode value = JsonSerializer.SerializeToNode(target.Resource, Json)!;
+        if (member is not null)
+        {
+            value = new JsonObject { [member] = value };
+            if (versioned) value["version"] = target.Version;
+            if (named) value["name"] = target.Resource.Name;
+        }
+        if (!values.Any(existing => JsonNode.DeepEquals(existing, value))) values.Add(value);
         return JsonSerializer.SerializeToElement(root, Json);
     }
 

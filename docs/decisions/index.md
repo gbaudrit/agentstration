@@ -282,14 +282,6 @@ Use **Proposed** when implementation or repository evidence does not establish a
 237. [ADR-0237 — Knowledge ToolSets describe and restrict published contributions](0237-knowledge-toolsets-describe-and-restrict-contributions.md)
 
 238. [ADR-0238 — Resource-local sections use URL fragments](0238-fragment-selection-for-resource-navigation.md)
-239. [ADR-0239 — SystemGraph is an authorized rebuildable semantic projection](0239-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
-240. [ADR-0240 — SystemGraph impact uses authorized family evidence](0240-system-graph-impact-uses-authorized-family-evidence.md)
-241. [ADR-0241 — Authored systems and replaceable Explorer rendering](0241-authored-systems-and-replaceable-explorer-rendering.md)
-242. [ADR-0242 — Reconciliation preview reviews selected authorized evidence](0242-reconciliation-preview-reviews-selected-authorized-evidence.md)
-243. [ADR-0243 — System operations is a separate authorized volatile overlay](0243-system-operations-is-a-separate-authorized-volatile-overlay.md)
-244. [ADR-0244 — System Explorer streams provisional authorized observations](0244-system-explorer-streams-provisional-authorized-observations.md)
-245. [ADR-0245 — Agent deployments record exact durable assignments](0245-agent-deployments-record-exact-durable-assignments.md)
-246. [ADR-0246 — Tool access summaries preserve authorized provenance](0246-tool-access-summaries-preserve-authorized-provenance.md)
 239. [ADR-0239 — Discovered operations can inherit Connected Service access](0239-discovered-operations-can-inherit-connected-service-access.md)
 240. [ADR-0240 — Shared Connected Service consumption keeps owner-bound dependencies](0240-shared-connected-service-consumption-keeps-owner-bound-dependencies.md)
 
@@ -388,3 +380,21 @@ Use **Proposed** when implementation or repository evidence does not establish a
 292. [ADR-0292 — DataSpace writes seal an exact head](0292-dataspace-writes-seal-an-exact-head.md)
 
 293. [ADR-0293 — Materializations freeze reviewed schema mappings](0293-materializations-freeze-reviewed-schema-mappings.md)
+
+294. [ADR-0294 — Resource graphs project named requirements onto pure dependency algorithms](0294-resource-graphs-project-named-requirements-onto-pure-dependency-algorithms.md)
+
+295. [ADR-0295 — SystemGraph is an authorized rebuildable semantic projection](0295-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
+
+296. [ADR-0296 — SystemGraph impact uses authorized family evidence](0296-system-graph-impact-uses-authorized-family-evidence.md)
+
+297. [ADR-0297 — Authored systems and replaceable Explorer rendering](0297-authored-systems-and-replaceable-explorer-rendering.md)
+
+298. [ADR-0298 — Reconciliation preview reviews selected authorized evidence](0298-reconciliation-preview-reviews-selected-authorized-evidence.md)
+
+299. [ADR-0299 — System operations is a separate authorized volatile overlay](0299-system-operations-is-a-separate-authorized-volatile-overlay.md)
+
+300. [ADR-0300 — System Explorer streams provisional authorized observations](0300-system-explorer-streams-provisional-authorized-observations.md)
+
+301. [ADR-0301 — Agent deployments record exact durable assignments](0301-agent-deployments-record-exact-durable-assignments.md)
+
+302. [ADR-0302 — Tool access summaries preserve authorized provenance](0302-tool-access-summaries-preserve-authorized-provenance.md)

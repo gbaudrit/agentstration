@@ -86,4 +86,37 @@ public sealed class DependencyGraphTests
     }
 
     private sealed record TaskKey(int Number);
+
+    [TestMethod]
+    public void EveryThreeNodeGraphAgreesWithIndependentReachabilityForCyclesAndBlockedConsumers()
+    {
+        int[] nodes = [0, 1, 2];
+        for (var mask = 0; mask < 512; mask++)
+        {
+            var edges = (from fromNode in nodes from toNode in nodes
+                         where (mask & (1 << (fromNode * 3 + toNode))) != 0
+                         select new DependencyEdge<int>(fromNode, toNode)).ToArray();
+            var reachability = nodes.ToDictionary(root => root, root => Reachable(root));
+            var cyclic = nodes.Where(node => reachability[node].Contains(node)).ToArray();
+            var expectedBlocked = nodes.Where(node => !cyclic.Contains(node) && cyclic.Any(reachability[node].Contains)).ToArray();
+            var plan = new DependencyGraph<int>(nodes, edges, Comparer<int>.Default).GetApplicationPlan();
+            CollectionAssert.AreEquivalent(cyclic, plan.Cycles.SelectMany(component => component).ToArray(), $"graph {mask}");
+            CollectionAssert.AreEquivalent(expectedBlocked, plan.BlockedNodes.ToArray(), $"graph {mask}");
+            Assert.AreEqual(cyclic.Length == 0, plan.IsComplete, $"graph {mask}");
+            foreach (var component in plan.Cycles)
+                foreach (var left in component)
+                    foreach (var right in component) Assert.IsTrue(reachability[left].Contains(right));
+            foreach (var edge in edges.Where(edge => plan.Order.Contains(edge.Dependent)))
+                Assert.IsTrue(plan.Order.ToList().IndexOf(edge.Prerequisite) < plan.Order.ToList().IndexOf(edge.Dependent));
+
+            HashSet<int> Reachable(int root)
+            {
+                var result = new HashSet<int>();
+                var pending = new Queue<int>(edges.Where(edge => edge.Dependent == root).Select(edge => edge.Prerequisite));
+                while (pending.TryDequeue(out var node))
+                    if (result.Add(node)) foreach (var edge in edges.Where(edge => edge.Dependent == node)) pending.Enqueue(edge.Prerequisite);
+                return result;
+            }
+        }
+    }
 }

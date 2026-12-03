@@ -104,4 +104,24 @@
   <data name="LoadingSourceFiles" xml:space="preserve"><value>Loading profile files…</value></data>
   <data name="SourceFile" xml:space="preserve"><value>Profile file</value></data>
   <data name="BindingTargetKind.ConnectedService" xml:space="preserve"><value>Connected Service</value></data>
+  <data name="Diagnostic.bootstrap_resource_graph_invalid" xml:space="preserve"><value>Resource dependencies must be resolved before application.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_Agent_model" xml:space="preserve"><value>Model profile used by the agent for generation.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_Agent_runtime" xml:space="preserve"><value>Runtime profile used to execute the agent.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_Agent_tools" xml:space="preserve"><value>Tools directly selected by the agent.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_Agent_toolSets" xml:space="preserve"><value>Versioned ToolSets selected by the agent.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_ModelProfile_provider" xml:space="preserve"><value>Provider supplying the model selected by this profile.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_ModelProvider_extension" xml:space="preserve"><value>Extension registration providing this model provider.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_Storage_type" xml:space="preserve"><value>Storage type providing the selected storage capability.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_Storage_connection" xml:space="preserve"><value>Connected Service owning the storage connection and protected exports.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_ConnectedService_type" xml:space="preserve"><value>Connected Service type defining the service contract.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_ConnectedService_secrets" xml:space="preserve"><value>Protected values bound to this service.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_DataSource_storage" xml:space="preserve"><value>Storage receiving acquired content.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_DataSource_operation" xml:space="preserve"><value>Operation selected for acquisition, including a named discovery output.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_DataSource_profile" xml:space="preserve"><value>Profile defining this data source.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_KnowledgeSource_dataSources" xml:space="preserve"><value>Data Sources contributing to the Knowledge Source.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_KnowledgeSource_storage" xml:space="preserve"><value>Storage receiving the Knowledge output.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_KnowledgeSource_projectionFlow" xml:space="preserve"><value>Published Flow used to project Knowledge.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_KnowledgeSource_retrievalFlow" xml:space="preserve"><value>Published Flow used to retrieve Knowledge.</value></data>
+  <data name="Diagnostic.resource_graph_requirement_ConnectedServiceOperationDiscovery_service" xml:space="preserve"><value>Connected Service whose selected operations will be discovered.</value></data>
+  <data name="Diagnostic.resource_graph_invalid_resource" xml:space="preserve"><value>The resource definition is invalid or its logical identity is duplicated.</value></data>
 </root>

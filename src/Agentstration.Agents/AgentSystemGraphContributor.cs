@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using Agentstration.Models;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -11,7 +10,6 @@ namespace Agentstration.Agents;
 
 public sealed partial class AgentSystemGraphContributor(IResourceStore resources, IResourceReferenceResolver references, Agentstration.Tools.ToolSetService toolSets) : ISystemGraphContributor
 {
-    private static readonly JsonSerializerOptions NativeJson = new(JsonSerializerDefaults.Web);
     public string Family => "agents";
     public SystemGraphContributorCoverage Coverage => new(Family, ["model-runtime-generations", "tool-generations", "toolset-publications", "declared-tools-and-toolsets", "schema-publications", "agent-revisions", "recorded-deployment-configurations"], ["opaque-middleware-and-settings", "legacy-deployment-bindings-without-uids"]);
 
@@ -22,7 +20,7 @@ public sealed partial class AgentSystemGraphContributor(IResourceStore resources
         {
             var node = ResourceSystemGraph.Node(stored.Value);
             var declared = new List<SystemGraphRelation>();
-            var description = new AgentResourceGraphFamily().Describe(JsonSerializer.SerializeToElement(stored.Value.Definition, NativeJson));
+            var description = new AgentResourceGraphFamily().Describe(stored.Value.Definition);
             foreach (var requirement in description.Requirements)
             {
                 for (var index = 0; index < requirement.References.Count; index++)

@@ -39,6 +39,7 @@ public sealed class RegistrationContractTests
         var services = CreateServices("Deterministic", false);
         var contributions = new Dictionary<Type, (int Count, ServiceLifetime Lifetime)>
         {
+            [typeof(Agentstration.ResourceGraph.Contracts.IResourceGraphFamily)] = (9, ServiceLifetime.Singleton),
             [typeof(Agentstration.SystemOperations.Contracts.ISystemOperationsService)] = (1, ServiceLifetime.Singleton),
             [typeof(Agentstration.SystemOperations.Contracts.ISystemOperationsAccess)] = (1, ServiceLifetime.Singleton),
             [typeof(Agentstration.SystemOperations.Contracts.ISystemOperationsEvidenceReader)] = (1, ServiceLifetime.Singleton),

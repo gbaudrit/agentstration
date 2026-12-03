@@ -1,4 +1,4 @@
-# ADR-0242: Reconciliation preview reviews selected authorized evidence
+# ADR-0298: Reconciliation preview reviews selected authorized evidence
 
 ## Status
 

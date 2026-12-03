@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using Agentstration.Extensions.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -11,7 +10,6 @@ namespace Agentstration.Models;
 public sealed class ModelSystemGraphContributor(IResourceStore resources, IResourceIdentityCatalog identities,
     IResourceReferenceResolver references) : ISystemGraphContributor
 {
-    private static readonly JsonSerializerOptions NativeJson = new(JsonSerializerDefaults.Web);
     public string Family => "models-and-runtime-profiles";
     public SystemGraphContributorCoverage Coverage => new(Family,
         ["model-runtime-profile-definitions", "model-profile-provider-bindings", "model-provider-extension-bindings"], ["provider-execution-availability"]);
@@ -22,7 +20,7 @@ public sealed class ModelSystemGraphContributor(IResourceStore resources, IResou
         {
             var profile = stored.Value;
             var builder = new SystemGraphContributionBuilder(ResourceSystemGraph.Node(profile) with { DisplayName = profile.Definition.DisplayName }, identities);
-            var requirement = new ModelProfileResourceGraphFamily().Describe(JsonSerializer.SerializeToElement(profile.Definition, NativeJson)).Requirements.Single();
+            var requirement = new ModelProfileResourceGraphFamily().Describe(profile.Definition).Requirements.Single();
             var declared = requirement.References.Single().Resource;
             var provider = await ResolveAsync<ModelProviderResource>(declared, profile.Namespace, requirement.TargetKind, scope, cancellationToken);
             if (provider is not null)
@@ -33,7 +31,7 @@ public sealed class ModelSystemGraphContributor(IResourceStore resources, IResou
         {
             var provider = stored.Value;
             var builder = new SystemGraphContributionBuilder(ResourceSystemGraph.Node(provider) with { DisplayName = provider.Definition.DisplayName }, identities);
-            var requirement = new ModelProviderResourceGraphFamily().Describe(JsonSerializer.SerializeToElement(provider.Definition, NativeJson)).Requirements.Single();
+            var requirement = new ModelProviderResourceGraphFamily().Describe(provider.Definition).Requirements.Single();
             var declared = requirement.References.Single().Resource;
             var extension = await ResolveAsync<ExtensionRegistrationResource>(declared, provider.Namespace, requirement.TargetKind, scope, cancellationToken);
             if (extension is not null)

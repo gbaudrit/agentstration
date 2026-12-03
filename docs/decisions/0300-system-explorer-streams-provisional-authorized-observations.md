@@ -1,4 +1,4 @@
-# ADR-0244: System Explorer streams provisional authorized observations
+# ADR-0300: System Explorer streams provisional authorized observations
 
 ## Status
 

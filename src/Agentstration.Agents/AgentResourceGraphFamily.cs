@@ -6,7 +6,12 @@ namespace Agentstration.Agents;
 /// <summary>Agent authoring references; immutable revision pins are intentionally not reconstructed here.</summary>
 public sealed class AgentResourceGraphFamily : IResourceGraphFamily
 {
+    private static readonly JsonSerializerOptions NativeJson = new(JsonSerializerDefaults.Web);
     public string Kind => AgentResourceKinds.Agent;
+
+    // Persisted observation selects only reference fields, never opaque settings or instructions.
+    public ResourceGraphDescription Describe(AgentProperties definition) => Describe(JsonSerializer.SerializeToElement(new
+    { definition.ModelProfile, definition.RuntimeProfile, definition.Tools, definition.ToolSets }, NativeJson));
 
     public ResourceGraphDescription Describe(JsonElement nativeDefinition)
     {
@@ -42,6 +47,8 @@ public sealed class AgentResourceGraphFamily : IResourceGraphFamily
     {
         "model" => ResourceGraphNativeReference.Write(nativeDefinition, target, "modelProfile"),
         "runtime" => ResourceGraphNativeReference.Write(nativeDefinition, target, "runtimeProfile"),
+        "tools" => ResourceGraphNativeReference.WriteMany(nativeDefinition, target, "tools"),
+        "toolSets" => ResourceGraphNativeReference.WriteMany(nativeDefinition, target, "toolSets", "toolSet", versioned: true),
         _ => throw new ArgumentException("agent_binding_requires_native_collection_edit", nameof(requirement))
     };
 }

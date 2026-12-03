@@ -12,6 +12,8 @@ public sealed record ResourceGraphRequirement(string Name, string Description, s
     public int Minimum { get; init; } = 1;
     public int? Maximum { get; init; } = 1;
     public bool OrdersApplication { get; init; } = true;
+    /// <summary>A supplied native selector whose physical target is resolved by the owning family boundary.</summary>
+    public JsonElement? ExternalSelector { get; init; }
     public IReadOnlyList<ResourceGraphReference> References { get; init; } = [];
 }
 
