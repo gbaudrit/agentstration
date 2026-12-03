@@ -7597,6 +7597,35 @@
         ],
         "interpretation": "One native ToolSet collection with independent expandable member rows, shared table/card identity and aligned status/access/rule columns. Combined reusable UX coverage remains blocked in #1437."
       }
+    },
+    {
+      "id": "workplace-projects",
+      "source": "src/Agentstration.Workplace.Web/Components/Pages/Projects.razor",
+      "host": "workplace",
+      "routes": [
+        "/w/{WorkspaceName}/projects"
+      ],
+      "renderer": "CollectionView",
+      "itemType": "WorkProjectResponse",
+      "identityLabel": "Projects.Title",
+      "scope": true,
+      "state": false,
+      "actions": true,
+      "informationKeys": [
+        "Projects.Plans",
+        "Projects.Updated"
+      ],
+      "validation": "source-reviewed-ux-scenario-blocked",
+      "trackingIssue": 930,
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionView / CollectionIdentity / CollectionActions",
+        "domainSpecifications": [],
+        "componentTests": [
+          "tests/Agentstration.Workplace.Web.Tests/ProjectPlanningTests.cs"
+        ],
+        "interpretation": "Bounded owner-scoped Project page, actual loaded count and HasMore. Reusable scenario remains blocked in #930; this entry does not claim reusable browser coverage."
+      }
     }
   ],
   "specialized": [
@@ -18265,6 +18294,27 @@
         ],
         "routeEvidence": [],
         "interpretation": "Existing Tool component and browser regressions remain mapped; FR #1257 Preview evidence is recorded independently."
+      }
+    },
+    {
+      "id": "workplace-project-plans",
+      "source": "src/Agentstration.Workplace.Web/Components/Planning/ProjectPlansPanel.razor",
+      "host": "workplace",
+      "routes": [
+        "/w/{WorkspaceName}/projects/{ProjectId}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Project membership bounds the plan cards; only the selected 25 members are resolved. Draft authoring and explicit associations retain canonical command identities.",
+      "validation": "source-reviewed-ux-scenario-blocked",
+      "trackingIssue": 930,
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "FormSection / shared controls / canonical Work contracts",
+        "domainSpecifications": [],
+        "componentTests": [
+          "tests/Agentstration.Workplace.Web.Tests/ProjectPlanningTests.cs"
+        ],
+        "interpretation": "New reusable journey remains blocked pending maintainer UX validation and implementation merge in #930. Ad hoc implementation smoke checks are documented separately."
       }
     },
     {

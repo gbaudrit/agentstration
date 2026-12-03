@@ -1,0 +1,68 @@
+@implements IDisposable
+@inject IWorkplaceApiClient Api
+@inject Microsoft.Extensions.Localization.IStringLocalizer<WorkplacePageStrings> Localizer
+
+<FormSection Title="@T("Projects.SharedWork")" Description="@T("Projects.SharedWorkHelp")">
+    @if (error is not null) { <p role="alert" class="error-banner">@error</p> }
+    @if (Project.Sharing is null) { <EmptyState Title="@T("Projects.NoSharing")" Message="@T("Projects.NoSharingHelp")" /> }
+    else
+    {
+        <p>@Localizer["Projects.Participant", Project.Sharing.ParticipantId]</p>
+        @if (CanExecute)
+        {
+            <div class="work-actions"><button class="button-secondary" disabled="@(busy || importIntent is not null)" @onclick="PreviewAsync">@T("Projects.ReviewData")</button><button class="button-secondary" disabled="@busy" @onclick="PullAsync">@T("Projects.Pull")</button></div>
+        }
+        @if (preview is not null)
+        {
+            <h3>@T("Projects.DataReview")</h3>
+            <p>@Localizer["Projects.SourceRevision", preview.Revision ?? T("Projects.Unavailable")]</p>
+            @foreach (var selected in preview.Plans) { <article class="work-card"><strong>@selected.Plan.Definition.Intent</strong><span>@Localizer["Projects.TaskCount", selected.Plan.Definition.TaskIds.Count]</span>@if (selected.Plan.Issue is { } issue) { <p>@issue.Repository #@issue.TaskId</p> }</article> }
+            @foreach (var diagnostic in preview.Diagnostics) { <p role="alert">@diagnostic.Path: @WorkplaceWorkPresentation.Diagnostic(diagnostic.Code, Localizer)</p> }
+            @if (preview.CanImport && CanExecute)
+            {
+                <label class="work-check"><input type="checkbox" @bind="reviewed" disabled="@(busy || importIntent is not null)" />@T("Projects.ConfirmImport")</label>
+                <div class="work-actions"><button class="button-primary" disabled="@(busy || !reviewed || receipt?.Status == WorkDataImportStatus.Succeeded)" @onclick="ImportAsync">@(importIntent is null ? T("Projects.Import") : T("Projects.RetryOriginal"))</button>
+                @if (importIntent is not null && receipt?.Status != WorkDataImportStatus.Succeeded) { <button class="button-secondary" disabled="@busy" @onclick="ResumeAsync">@T("Projects.ResumeImport")</button> }</div>
+            }
+        }
+        @if (receipt is not null) { <p role="status">@T("DataStatus." + receipt.Status) · @Localizer["Projects.ImportedCount", receipt.ImportedPlans.Count]</p> }
+        @if (shared is not null) { <p role="status">@Localizer["Projects.SharedRecords", shared.Records.Count]</p> }
+    }
+</FormSection>
+
+@code {
+    [Parameter, EditorRequired] public string WorkspaceName { get; set; } = "";
+    [Parameter, EditorRequired] public WorkProjectResponse Project { get; set; } = default!;
+    [Parameter] public bool CanExecute { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private WorkDataPreview? preview;
+    private WorkDataImportResponse? receipt;
+    private WorkSharingStateResponse? shared;
+    private ImportWorkDataRequest? importIntent;
+    private string? error;
+    private bool busy, reviewed;
+    private long observedVersion;
+    protected override void OnParametersSet() { if (observedVersion != Project.Version) { observedVersion = Project.Version; if (importIntent is null) { preview = null; reviewed = false; } } }
+    private Task PreviewAsync() => CommandAsync(async () => { if (importIntent is not null) return; preview = await Api.PreviewWorkDataAsync(WorkspaceName, Project.Id, new(), lifetime.Token); reviewed = false; });
+    private Task ImportAsync() => CommandAsync(async () =>
+    {
+        if (preview is not { CanImport: true, Digest: { } digest } || !reviewed) return;
+        importIntent ??= new(Guid.NewGuid(), digest, Revision: preview.Revision);
+        receipt = await Api.ImportWorkDataAsync(WorkspaceName, Project.Id, importIntent, lifetime.Token);
+        await OnChanged.InvokeAsync();
+    });
+    private Task ResumeAsync() => CommandAsync(async () => { if (importIntent is null) return; receipt = await Api.ResumeWorkDataAsync(WorkspaceName, Project.Id, importIntent.Id, lifetime.Token); await OnChanged.InvokeAsync(); });
+    private Task PullAsync() => CommandAsync(async () => shared = await Api.PullProjectAsync(WorkspaceName, Project.Id, lifetime.Token));
+    private async Task CommandAsync(Func<Task> action)
+    {
+        if (busy || !CanExecute) return;
+        busy = true; error = null;
+        try { await action(); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) { error = WorkplaceWorkPresentation.Error(exception, Localizer); }
+        finally { busy = false; }
+    }
+    private string T(string key) => Localizer[key];
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); GC.SuppressFinalize(this); }
+}

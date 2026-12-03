@@ -16,6 +16,16 @@
   <data name="AttemptStatus.Completed" xml:space="preserve"><value>Terminée</value></data>
   <data name="AttemptStatus.Failed" xml:space="preserve"><value>Échouée</value></data>
   <data name="AttemptStatus.Submitted" xml:space="preserve"><value>Soumise</value></data>
+  <data name="BindingPurpose.CodePublication" xml:space="preserve"><value>Publication du code</value></data>
+  <data name="BindingPurpose.Context" xml:space="preserve"><value>Contexte</value></data>
+  <data name="BindingPurpose.Forge" xml:space="preserve"><value>Forge</value></data>
+  <data name="BindingPurpose.Repository" xml:space="preserve"><value>Dépôt</value></data>
+  <data name="BindingPurpose.Sharing" xml:space="preserve"><value>Partage</value></data>
+  <data name="BindingPurpose.TaskOperations" xml:space="preserve"><value>Opérations sur les tâches</value></data>
+  <data name="BindingPurpose.Tracking" xml:space="preserve"><value>Suivi</value></data>
+  <data name="DataStatus.Partial" xml:space="preserve"><value>Import partiel</value></data>
+  <data name="DataStatus.Pending" xml:space="preserve"><value>Import en attente</value></data>
+  <data name="DataStatus.Succeeded" xml:space="preserve"><value>Import terminé</value></data>
   <data name="ExecutionStatus.Cancelled" xml:space="preserve"><value>Annulée</value></data>
   <data name="ExecutionStatus.Completed" xml:space="preserve"><value>Terminée</value></data>
   <data name="ExecutionStatus.Failed" xml:space="preserve"><value>Échouée</value></data>
@@ -70,16 +80,81 @@
   <data name="Plans.Tasks" xml:space="preserve"><value>Tâches et dépendances</value></data>
   <data name="Plans.UnmetDependencies" xml:space="preserve"><value>En attente de l’acceptation des tâches :</value></data>
   <data name="Plans.Validate" xml:space="preserve"><value>Valider la révision</value></data>
+  <data name="Projects.Availability" xml:space="preserve"><value>Disponibilité</value></data>
+  <data name="Projects.Available" xml:space="preserve"><value>Disponible</value></data>
+  <data name="Projects.CheckConnections" xml:space="preserve"><value>Vérifier les connexions</value></data>
   <data name="Projects.Close" xml:space="preserve"><value>Fermer</value></data>
+  <data name="Projects.ConfirmImport" xml:space="preserve"><value>J’ai examiné ces plans et je souhaite importer leur révision source exacte.</value></data>
   <data name="Projects.Conflict" xml:space="preserve"><value>L’état examiné a changé. Actualisez et vérifiez-le avant d’envoyer une nouvelle demande.</value></data>
+  <data name="Projects.Connections" xml:space="preserve"><value>Connexions du projet</value></data>
+  <data name="Projects.ConnectionsHelp" xml:space="preserve"><value>Ces connexions proviennent de la configuration du projet. Vérifiez leur compatibilité et leurs accès avant l’exécution. Gérez les services dans la Console.</value></data>
+  <data name="Projects.Contract" xml:space="preserve"><value>Contrat</value></data>
+  <data name="Projects.Create" xml:space="preserve"><value>Créer un projet</value></data>
+  <data name="Projects.CreateHelp" xml:space="preserve"><value>Créez un projet local. Aucune connexion externe n’est requise.</value></data>
+  <data name="Projects.DataReview" xml:space="preserve"><value>Vérification de l’import</value></data>
   <data name="Projects.Denied" xml:space="preserve"><value>Vous n’avez pas les droits nécessaires pour cette action. Actualisez vos accès avant de continuer.</value></data>
+  <data name="Projects.Description" xml:space="preserve"><value>Organisez les plans et suivez leur travail dans ce Workspace.</value></data>
+  <data name="Projects.Discard" xml:space="preserve"><value>Abandonner les modifications</value></data>
+  <data name="Projects.DisplayName" xml:space="preserve"><value>Nom affiché</value></data>
+  <data name="Projects.Empty" xml:space="preserve"><value>Aucun projet</value></data>
+  <data name="Projects.EmptyHelp" xml:space="preserve"><value>Créez un projet local ou appliquez un profil d’amorçage de Workspace.</value></data>
+  <data name="Projects.Import" xml:space="preserve"><value>Importer les plans en brouillon</value></data>
+  <data name="Projects.ImportedCount" xml:space="preserve"><value>{0} plans importés</value></data>
+  <data name="Projects.InputTokens" xml:space="preserve"><value>Jetons en entrée</value></data>
+  <data name="Projects.Loaded" xml:space="preserve"><value>{0} éléments sur cette page</value></data>
+  <data name="Projects.LocalUsage" xml:space="preserve"><value>Consommation locale</value></data>
+  <data name="Projects.Name" xml:space="preserve"><value>Nom</value></data>
+  <data name="Projects.Next" xml:space="preserve"><value>Suivant</value></data>
+  <data name="Projects.NoConnections" xml:space="preserve"><value>Aucune connexion externe</value></data>
+  <data name="Projects.NoConnectionsHelp" xml:space="preserve"><value>Le travail local reste disponible sans service externe.</value></data>
+  <data name="Projects.NoSharing" xml:space="preserve"><value>Projet local</value></data>
+  <data name="Projects.NoSharingHelp" xml:space="preserve"><value>Aucun dépôt de partage n’est configuré pour ce projet.</value></data>
+  <data name="Projects.NotChecked" xml:space="preserve"><value>Non vérifiée</value></data>
   <data name="Projects.NotFound" xml:space="preserve"><value>Cet élément est indisponible pour le Workspace et le compte actuels.</value></data>
+  <data name="Projects.NotReported" xml:space="preserve"><value>Non renseigné</value></data>
+  <data name="Projects.Notes" xml:space="preserve"><value>Description</value></data>
+  <data name="Projects.Open" xml:space="preserve"><value>Ouvrir</value></data>
+  <data name="Projects.OutputTokens" xml:space="preserve"><value>Jetons en sortie</value></data>
+  <data name="Projects.Overview" xml:space="preserve"><value>Présentation du projet</value></data>
+  <data name="Projects.OverviewHelp" xml:space="preserve"><value>Les informations du projet appartiennent à votre Workspace et à votre compte actuels.</value></data>
+  <data name="Projects.Pages" xml:space="preserve"><value>Pages de projets</value></data>
+  <data name="Projects.Participant" xml:space="preserve"><value>Participant : {0}</value></data>
+  <data name="Projects.PlanCount" xml:space="preserve"><value>{0} plans</value></data>
   <data name="Projects.Plans" xml:space="preserve"><value>Plans</value></data>
+  <data name="Projects.PlansHelp" xml:space="preserve"><value>Ouvrez un plan pour examiner ses tâches, ses dépendances et son exécution.</value></data>
+  <data name="Projects.Previous" xml:space="preserve"><value>Précédent</value></data>
+  <data name="Projects.Pull" xml:space="preserve"><value>Actualiser l’état partagé</value></data>
   <data name="Projects.Refresh" xml:space="preserve"><value>Actualiser</value></data>
   <data name="Projects.RequestFailed" xml:space="preserve"><value>La demande n’a pas abouti. Vérifiez le service et réessayez la demande initiale lorsque cette action est proposée.</value></data>
+  <data name="Projects.ResumeImport" xml:space="preserve"><value>Reprendre cet import</value></data>
+  <data name="Projects.RetainedIntent" xml:space="preserve"><value>La demande initiale est conservée. Réessayez-la pour retrouver son résultat.</value></data>
   <data name="Projects.RetryOriginal" xml:space="preserve"><value>Réessayer la même demande</value></data>
+  <data name="Projects.ReviewData" xml:space="preserve"><value>Prévisualiser les plans partagés</value></data>
+  <data name="Projects.Save" xml:space="preserve"><value>Enregistrer les modifications</value></data>
+  <data name="Projects.Saved" xml:space="preserve"><value>Modifications enregistrées.</value></data>
+  <data name="Projects.Sections" xml:space="preserve"><value>Rubriques du projet</value></data>
+  <data name="Projects.Service" xml:space="preserve"><value>Service connecté</value></data>
+  <data name="Projects.SharedRecords" xml:space="preserve"><value>{0} enregistrements partagés observés</value></data>
+  <data name="Projects.SharedUsage" xml:space="preserve"><value>Consommation partagée</value></data>
+  <data name="Projects.SharedWork" xml:space="preserve"><value>Travail partagé</value></data>
+  <data name="Projects.SharedWorkHelp" xml:space="preserve"><value>Examinez le contenu du dépôt avant d’importer des plans locaux à l’état brouillon. L’import ne les active pas et ne les exécute pas.</value></data>
+  <data name="Projects.SourceRevision" xml:space="preserve"><value>Révision source : {0}</value></data>
+  <data name="Projects.Tab.coding" xml:space="preserve"><value>Coding</value></data>
+  <data name="Projects.Tab.connections" xml:space="preserve"><value>Connexions</value></data>
+  <data name="Projects.Tab.overview" xml:space="preserve"><value>Présentation</value></data>
+  <data name="Projects.Tab.plans" xml:space="preserve"><value>Plans</value></data>
+  <data name="Projects.Tab.sharing" xml:space="preserve"><value>Travail partagé</value></data>
+  <data name="Projects.Tab.usage" xml:space="preserve"><value>Consommation</value></data>
+  <data name="Projects.TaskCount" xml:space="preserve"><value>{0} tâches</value></data>
   <data name="Projects.Title" xml:space="preserve"><value>Projets</value></data>
+  <data name="Projects.TotalTokens" xml:space="preserve"><value>Total des jetons</value></data>
+  <data name="Projects.Unassigned" xml:space="preserve"><value>Non affecté</value></data>
   <data name="Projects.Unavailable" xml:space="preserve"><value>Indisponible ou incompatible. Vérifiez la configuration et les accès.</value></data>
+  <data name="Projects.UnknownInvocations" xml:space="preserve"><value>Invocations à consommation inconnue</value></data>
+  <data name="Projects.Updated" xml:space="preserve"><value>Modifié</value></data>
+  <data name="Projects.Usage" xml:space="preserve"><value>Consommation de jetons</value></data>
+  <data name="Projects.UsageHelp" xml:space="preserve"><value>Consultez la comptabilité locale ou partagée. Les mesures absentes restent inconnues.</value></data>
+  <data name="Projects.UsageRecords" xml:space="preserve"><value>Enregistrements d’origine</value></data>
   <data name="Readiness.Accepted" xml:space="preserve"><value>Acceptée</value></data>
   <data name="Readiness.Blocked" xml:space="preserve"><value>Bloquée</value></data>
   <data name="Readiness.Ready" xml:space="preserve"><value>Prête</value></data>
@@ -90,6 +165,7 @@
   <data name="WorkError.work_plan_not_validated" xml:space="preserve"><value>Validez la révision actuelle avant l’activation.</value></data>
   <data name="WorkError.work_plan_task_dependency_pending" xml:space="preserve"><value>Une tâche préalable n’a pas encore été acceptée fonctionnellement.</value></data>
   <data name="WorkError.work_plan_tasks_active" xml:space="preserve"><value>Une tâche du plan est encore en cours d’exécution. Attendez sa fin ou annulez son exécution.</value></data>
+  <data name="WorkError.work_project_connection_unassigned" xml:space="preserve"><value>Affectez un service connecté compatible à ce besoin dans la configuration du projet.</value></data>
   <data name="Plans.AddTarget" xml:space="preserve"><value>Ajouter cette tâche à l’exécution</value></data>
   <data name="Plans.Composite" xml:space="preserve"><value>Créer un composite avec deux enfants requis</value></data>
   <data name="Plans.CompositeTitle" xml:space="preserve"><value>Titre du composite</value></data>

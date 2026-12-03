@@ -1,0 +1,107 @@
+@page "/w/{WorkspaceName}/projects/{ProjectId:guid}"
+@implements IDisposable
+@inject IWorkplaceApiClient Api
+@inject WorkplaceContextState WorkplaceContext
+@inject NavigationManager Navigation
+@inject Microsoft.Extensions.Localization.IStringLocalizer<WorkplacePageStrings> Localizer
+
+<PageTitle>@(project?.DisplayName ?? T("Projects.Title")) · Agentstration</PageTitle>
+<UnsavedNavigationGuard HasUnsavedChanges="@(() => IsDirty)" ViewQueryParameters="@(new[] { "section" })" />
+<PageHeader Title="@(project?.DisplayName ?? T("Projects.Title"))" Description="@project?.Description" CollectionHref="@CollectionUrl" CollectionLabel="@T("Projects.Title")">
+    <Metadata>@if (project is not null) { <span>@Localizer["Projects.PlanCount", project.PlanIds.Count]</span><span>@WorkplaceContext.Current?.WorkspaceDisplayName</span> }</Metadata>
+    <Actions><button class="button-secondary" disabled="@(busy || IsDirty)" @onclick="RefreshAsync">@T("Projects.Refresh")</button></Actions>
+</PageHeader>
+@if (error is not null) { <p class="work-feedback error-banner" role="alert">@error</p> }
+@if (notice is not null) { <p class="work-feedback" role="status">@notice</p> }
+@if (loading) { <LoadingState /> }
+else if (project is not null && capabilities is not null)
+{
+    <ResourcePageTabs Items="@Tabs" Value="@section" ValueChanged="SelectSection" IdPrefix="project-section" PanelId="project-section-panel" Label="@T("Projects.Sections")" />
+    <div id="project-section-panel" role="tabpanel" aria-labelledby="@($"project-section-{section}")" class="work-project-content">
+        <div hidden="@(section != "overview")">
+            <FormSection Title="@T("Projects.Overview")" Description="@T("Projects.OverviewHelp")">
+                <form @onsubmit="SaveAsync" @onsubmit:preventDefault>
+                    <fieldset class="work-form-fields" disabled="@(busy || !capabilities.CanExecute || saveIntent is not null)">
+                        <FormField Label="@T("Projects.DisplayName")" Id="project-title"><ClearableText id="project-title" required maxlength="200" @bind-Value="displayName" /></FormField>
+                        <FormField Label="@T("Projects.Notes")" Id="project-notes"><ClearableText Multiline="true" id="project-notes" maxlength="2000" @bind-Value="description" /></FormField>
+                    </fieldset>
+                    @if (capabilities.CanExecute)
+                    {
+                        <div class="work-actions"><button class="button-primary" type="submit" disabled="@(busy || !IsDirty)">@(saveIntent is null ? T("Projects.Save") : T("Projects.RetryOriginal"))</button><button type="button" class="button-secondary" disabled="@busy" @onclick="ResetDraft">@T("Projects.Discard")</button></div>
+                    }
+                </form>
+            </FormSection>
+        </div>
+        @if (visited.Contains("plans")) { <div hidden="@(section != "plans")"><ProjectPlansPanel @key="identity" WorkspaceName="@WorkspaceName" Project="project" CanCreate="capabilities.CanCreate" CanExecute="capabilities.CanExecute" OnChanged="ReloadProjectAsync" /></div> }
+        @if (visited.Contains("connections")) { <div hidden="@(section != "connections")"><ProjectConnectionsPanel @key="identity" WorkspaceName="@WorkspaceName" Project="project" CanExecute="capabilities.CanExecute" OnChanged="ReloadProjectAsync" /></div> }
+        @if (visited.Contains("sharing")) { <div hidden="@(section != "sharing")"><ProjectSharingPanel @key="identity" WorkspaceName="@WorkspaceName" Project="project" CanExecute="capabilities.CanExecute" OnChanged="ReloadProjectAsync" /></div> }
+        @if (visited.Contains("usage")) { <div hidden="@(section != "usage")"><ProjectUsagePanel @key="identity" WorkspaceName="@WorkspaceName" ProjectId="ProjectId" /></div> }
+    </div>
+}
+
+@code {
+    [Parameter] public string WorkspaceName { get; set; } = "";
+    [Parameter] public Guid ProjectId { get; set; }
+    [SupplyParameterFromQuery(Name = "section")] public string? Section { get; set; }
+    private CancellationTokenSource lifetime = new();
+    private string? identity;
+    private WorkProjectResponse? project;
+    private WorkplaceWorkCapabilities? capabilities;
+    private UpdateWorkProjectRequest? saveIntent;
+    private string displayName = "", description = "", section = "overview";
+    private long draftVersion;
+    private bool loading = true, busy;
+    private string? error, notice;
+    private HashSet<string> visited = ["overview"];
+    private IReadOnlyList<ResourcePageTab> Tabs => new[] { "overview", "plans", "connections", "sharing", "usage" }.Select(value => new ResourcePageTab(value, T("Projects.Tab." + value))).ToArray();
+    private string CollectionUrl => $"/w/{Uri.EscapeDataString(WorkspaceName)}/projects";
+    private bool IsDirty => project is not null && (saveIntent is not null || displayName != project.DisplayName || description != (project.Description ?? ""));
+    protected override async Task OnParametersSetAsync()
+    {
+        ReadSection();
+        var next = WorkspaceName + "/" + ProjectId;
+        if (identity == next) return;
+        identity = next; lifetime.Cancel(); lifetime.Dispose(); lifetime = new();
+        busy = false; project = null; capabilities = null; saveIntent = null; visited = [section];
+        await RefreshAsync();
+    }
+    private void ReadSection()
+    {
+        var value = Section ?? "overview";
+        section = new[] { "overview", "plans", "connections", "sharing", "usage" }.Contains(value) ? value : "overview";
+        visited.Add(section);
+    }
+    private void SelectSection(string value) { section = value; visited.Add(value); Navigation.NavigateTo($"{CollectionUrl}/{ProjectId:D}?section={Uri.EscapeDataString(value)}"); }
+    private async Task RefreshAsync()
+    {
+        if (busy) return;
+        var current = identity; var token = lifetime.Token; busy = true; loading = project is null; error = null;
+        try
+        {
+            var workspace = await Api.GetWorkspaceAsync(WorkspaceName, token);
+            var access = await Api.GetWorkCapabilitiesAsync(WorkspaceName, token);
+            var value = await Api.GetProjectAsync(WorkspaceName, ProjectId, token);
+            if (identity != current || token.IsCancellationRequested) return;
+            WorkplaceContext.SetWorkspace(workspace.Name, workspace.DisplayName, workspace.OrganizationName, workspace.OrganizationDisplayName, workspace.UserDisplayName, workspace.Id);
+            project = value; capabilities = access; ResetDraft();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception exception) { if (identity == current) { error = WorkplaceWorkPresentation.Error(exception, Localizer); project = null; capabilities = null; } }
+        finally { if (identity == current) { loading = false; busy = false; } }
+    }
+    private void ResetDraft() { if (project is not null) { displayName = project.DisplayName; description = project.Description ?? ""; draftVersion = project.Version; saveIntent = null; } }
+    private async Task SaveAsync()
+    {
+        if (busy || project is null || capabilities?.CanExecute != true) return;
+        saveIntent ??= new(Guid.NewGuid(), draftVersion, new(displayName.Trim(), description, project.PlanIds, project.TaskIds)
+        { Bindings = project.Bindings, Sharing = project.Sharing, ConnectionRequirements = project.ConnectionRequirements, ConnectionAssignments = project.ConnectionAssignments });
+        busy = true; error = null; notice = null;
+        try { project = await Api.UpdateProjectAsync(WorkspaceName, ProjectId, saveIntent, lifetime.Token); ResetDraft(); notice = T("Projects.Saved"); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) { error = WorkplaceWorkPresentation.Error(exception, Localizer); if (exception is HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadRequest }) saveIntent = null; }
+        finally { busy = false; }
+    }
+    private async Task ReloadProjectAsync() { var dirty = IsDirty; project = await Api.GetProjectAsync(WorkspaceName, ProjectId, lifetime.Token); if (!dirty) ResetDraft(); StateHasChanged(); }
+    private string T(string key) => Localizer[key];
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); GC.SuppressFinalize(this); }
+}

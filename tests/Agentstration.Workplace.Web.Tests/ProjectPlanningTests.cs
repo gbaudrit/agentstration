@@ -7,6 +7,7 @@ using Agentstration.Work;
 using Agentstration.Work.Contracts;
 using Agentstration.Workplace.Client;
 using Agentstration.Workplace.Web.Components.Pages;
+using Agentstration.Workplace.Web.Components.Planning;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +21,70 @@ public sealed class ProjectPlanningTests
     private static readonly Guid ProjectId = Guid.Parse("01900000-0000-0000-0000-000000000002");
     private static readonly Guid PlanId = Guid.Parse("01900000-0000-0000-0000-000000000003");
     private static readonly DateTimeOffset Now = new(2026, 12, 3, 0, 0, 0, TimeSpan.Zero);
+
+    [TestMethod]
+    public void ReadOnlyProjectListHidesCreationAndClearsDataAfterWorkspaceDenial()
+    {
+        using var handler = new PlanningHandler { Access = new(true, false, false) };
+        using var context = Context(handler);
+        var page = context.Render<Projects>(parameters => parameters.Add(value => value.WorkspaceName, "personal"));
+        page.WaitForAssertion(() => Assert.AreEqual(1, page.FindAll("[data-testid='workplace-project-row']").Count));
+        Assert.IsFalse(page.FindAll("button").Any(button => button.TextContent.Contains("Create a project", StringComparison.Ordinal)));
+        handler.Denied = true;
+        page.Render(parameters => parameters.Add(value => value.WorkspaceName, "foreign"));
+        page.WaitForAssertion(() => Assert.AreEqual(0, page.FindAll("[data-testid='workplace-project-row']").Count));
+        Assert.IsFalse(page.Markup.Contains("Private project", StringComparison.Ordinal));
+        Assert.IsTrue(page.Find("[role='alert']").TextContent.Contains("permission", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void ProjectTabNavigationPreservesUnsavedOverviewAndDoesNotProbeConnectionsAutomatically()
+    {
+        using var handler = new PlanningHandler();
+        using var context = Context(handler);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo($"w/personal/projects/{ProjectId}");
+        var page = context.Render<ProjectDetails>(parameters => parameters.Add(value => value.WorkspaceName, "personal").Add(value => value.ProjectId, ProjectId));
+        page.WaitForElement("#project-title").Change("Edited title");
+        page.Find("#project-section-connections").Click();
+        page.WaitForAssertion(() => Assert.AreEqual("true", page.Find("#project-section-connections").GetAttribute("aria-selected")));
+        page.Find("#project-section-overview").Click();
+        page.WaitForAssertion(() => Assert.AreEqual("Edited title", page.Find("#project-title").GetAttribute("value")));
+        Assert.AreEqual(0, handler.ContextReads);
+        page.Find("#project-section-connections").Click();
+        page.FindAll("button").Single(button => button.TextContent == "Check connections").Click();
+        page.WaitForAssertion(() => Assert.AreEqual("/api/workspaces/personal/projects/" + ProjectId + "/context", handler.LastPath));
+        Assert.AreEqual(0, handler.Mutations.Count);
+    }
+
+    [TestMethod]
+    public void CompositeCreationRetriesOriginalAssociationWithoutCreatingAnotherTreeOrPlan()
+    {
+        using var handler = new PlanningHandler { FailAssociationOnce = true };
+        using var context = Context(handler);
+        var page = context.Render<ProjectPlansPanel>(parameters => parameters.Add(value => value.WorkspaceName, "personal").Add(value => value.Project, Project()).Add(value => value.CanCreate, true).Add(value => value.CanExecute, true));
+        page.WaitForAssertion(() => Assert.IsFalse(page.FindAll("button").Single(button => button.TextContent == "Create a plan").HasAttribute("disabled")));
+        page.FindAll("button").Single(button => button.TextContent == "Create a plan").Click();
+        page.Find("input[type=checkbox]").Change(true);
+        page.Find("#plan-intent").Change("Review two steps");
+        page.Find("#plan-task-title").Change("First");
+        page.Find("#plan-instruction").Change("Do first");
+        page.Find("#plan-composite-title").Change("Whole work");
+        page.Find("#plan-second-title").Change("Second");
+        page.Find("#plan-second-instruction").Change("Do second");
+        page.Find("form").Submit();
+        page.WaitForElement("[role=alert]");
+        page.Find("form").Submit();
+        page.WaitForAssertion(() => Assert.AreEqual(2, handler.Mutations.Count(item => item.Path.EndsWith($"/projects/{ProjectId}", StringComparison.Ordinal))));
+        Assert.AreEqual(1, handler.Mutations.Count(item => item.Path.EndsWith("/tasks/tree", StringComparison.Ordinal)));
+        Assert.AreEqual(1, handler.Mutations.Count(item => item.Path.EndsWith("/work-plans", StringComparison.Ordinal)));
+        var requests = handler.Mutations.Where(item => item.Method == HttpMethod.Put).ToArray();
+        Assert.AreEqual(requests[0].Body, requests[1].Body);
+        var tree = JsonSerializer.Deserialize<CreateWorkTaskTreeRequest>(handler.Mutations[0].Body, Json);
+        Assert.AreEqual(3, tree!.Tasks!.Count);
+        Assert.AreEqual(2, tree.Tasks.Count(task => task!.ParentTaskId == tree.RootTaskId));
+        var plan = JsonSerializer.Deserialize<CreateWorkPlanRequest>(handler.Mutations[1].Body, Json);
+        Assert.AreEqual(1, plan!.Definition!.Dependencies!.Count);
+    }
 
     [TestMethod]
     public void PlanValidationRetainsCommandIdentityAfterAmbiguousFailureAndNeverStartsExecution()

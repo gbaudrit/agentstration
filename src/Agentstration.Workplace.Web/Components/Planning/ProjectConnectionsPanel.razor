@@ -1,0 +1,42 @@
+@implements IDisposable
+@inject IWorkplaceApiClient Api
+@inject Microsoft.Extensions.Localization.IStringLocalizer<WorkplacePageStrings> Localizer
+<FormSection Title="@T("Projects.Connections")" Description="@T("Projects.ConnectionsHelp")">
+    <div class="work-actions"><button class="button-secondary" disabled="@busy" @onclick="LoadAsync">@T("Projects.CheckConnections")</button></div>
+    @if (busy) { <LoadingState /> }
+    @if (error is not null) { <p role="alert" class="error-banner">@error</p> }
+    @if (Project.ConnectionRequirements.Count == 0 && Project.Bindings.Count == 0) { <EmptyState Title="@T("Projects.NoConnections")" Message="@T("Projects.NoConnectionsHelp")" /> }
+    @foreach (var requirement in Project.ConnectionRequirements)
+    {
+        var assignment = Project.ConnectionAssignments.SingleOrDefault(value => value.Name == requirement.Name);
+        var availability = context?.Connections.SingleOrDefault(value => value.Requirement.Name == requirement.Name);
+        <article class="work-card"><h3>@requirement.Name</h3><dl class="work-facts"><dt>@T("Projects.Contract")</dt><dd>@requirement.Contract · @requirement.Version</dd><dt>@T("Projects.Service")</dt><dd>@(assignment?.Service.Address.Name ?? T("Projects.Unassigned"))</dd><dt>@T("Projects.Availability")</dt><dd>@(availability is null ? T("Projects.NotChecked") : availability.Available ? T("Projects.Available") : WorkplaceWorkPresentation.Diagnostic(availability.Code, Localizer))</dd></dl>@if (availability is { Available: false }) { <code>@availability.Code</code> }</article>
+    }
+    @foreach (var binding in Project.Bindings)
+    {
+        var availability = context?.Bindings.SingleOrDefault(value => value.Binding.Name == binding.Name);
+        <article class="work-card"><h3>@binding.Name</h3><p>@T("BindingPurpose." + binding.Purpose) · @binding.Target.Address.Name</p><p>@(availability is null ? T("Projects.NotChecked") : availability.Available ? T("Projects.Available") : WorkplaceWorkPresentation.Diagnostic(availability.Code, Localizer))</p>@if (availability is { Available: false }) { <code>@availability.Code</code> }</article>
+    }
+</FormSection>
+@code {
+    [Parameter, EditorRequired] public string WorkspaceName { get; set; } = "";
+    [Parameter, EditorRequired] public WorkProjectResponse Project { get; set; } = default!;
+    [Parameter] public bool CanExecute { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private WorkProjectContextResponse? context;
+    private bool busy;
+    private long observedVersion;
+    protected override void OnParametersSet() { if (observedVersion != Project.Version) { observedVersion = Project.Version; context = null; } }
+    private string? error;
+    private async Task LoadAsync()
+    {
+        if (busy) return; busy = true; error = null; context = null;
+        try { context = await Api.GetProjectContextAsync(WorkspaceName, Project.Id, lifetime.Token); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) { error = WorkplaceWorkPresentation.Error(exception, Localizer); }
+        finally { busy = false; }
+    }
+    private string T(string key) => Localizer[key];
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); GC.SuppressFinalize(this); }
+}

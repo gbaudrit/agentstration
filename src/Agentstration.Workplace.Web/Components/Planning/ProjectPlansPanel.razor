@@ -1,0 +1,95 @@
+@implements IDisposable
+@inject IWorkplaceApiClient Api
+@inject Microsoft.Extensions.Localization.IStringLocalizer<WorkplacePageStrings> Localizer
+@inject NavigationManager Navigation
+<FormSection Title="@T("Projects.Plans")" Description="@T("Projects.PlansHelp")">
+    <div class="work-actions"><button class="button-secondary" disabled="@busy" @onclick="LoadAsync">@T("Projects.Refresh")</button>@if (CanCreate && CanExecute) { <button class="button-primary" disabled="@busy" @onclick="() => creating = !creating">@T("Plans.Create")</button> }</div>
+    @if (error is not null) { <p role="alert" class="error-banner">@error</p> }
+    @if (creating)
+    {
+        <UnsavedNavigationGuard HasUnsavedChanges="@(() => creating && (intent.Length > 0 || creation is not null))" ViewQueryParameters="@(new[] { "section" })" />
+        <form @onsubmit="CreateAsync" @onsubmit:preventDefault>
+            <fieldset class="work-form-fields" disabled="@(busy || creation is not null)">
+                <FormField Label="@T("Plans.Intent")" Id="plan-intent"><ClearableText Multiline="true" id="plan-intent" required maxlength="8000" @bind-Value="intent" /></FormField>
+                <label class="work-check"><input type="checkbox" @bind="composite" />@T("Plans.Composite")</label>
+                <FormField Label="@T("Plans.TaskTitle")" Id="plan-task-title"><ClearableText id="plan-task-title" required maxlength="200" @bind-Value="taskTitle" /></FormField>
+                <FormField Label="@T("Plans.Instruction")" Id="plan-instruction"><ClearableText Multiline="true" id="plan-instruction" required maxlength="8000" @bind-Value="instruction" /></FormField>
+                @if (composite)
+                {
+                    <FormField Label="@T("Plans.CompositeTitle")" Id="plan-composite-title"><ClearableText id="plan-composite-title" required maxlength="200" @bind-Value="compositeTitle" /></FormField>
+                    <FormField Label="@T("Plans.SecondTitle")" Id="plan-second-title"><ClearableText id="plan-second-title" required maxlength="200" @bind-Value="secondTitle" /></FormField>
+                    <FormField Label="@T("Plans.SecondInstruction")" Id="plan-second-instruction"><ClearableText Multiline="true" id="plan-second-instruction" required maxlength="8000" @bind-Value="secondInstruction" /></FormField>
+                    <label class="work-check"><input type="checkbox" @bind="dependent" />@T("Plans.Dependent")</label>
+                }
+            </fieldset>
+            <p>@T("Plans.CreateHelp")</p>
+            <div class="work-actions"><button class="button-primary" type="submit" disabled="@busy">@(creation is null ? T("Plans.Create") : T("Projects.RetryOriginal"))</button>@if (creation is null) { <button class="button-secondary" type="button" @onclick="() => creating = false">@T("Projects.Close")</button> }</div>
+            @if (creation is not null) { <p role="status">@T("Plans.CreationProgress") @creation.Id</p> }
+        </form>
+    }
+    @if (loading) { <LoadingState /> }
+    else if (plans.Count == 0) { <EmptyState Title="@T("Plans.Empty")" Message="@T("Plans.EmptyHelp")" /> }
+    else
+    {
+        @foreach (var plan in plans) { <article class="work-card" data-testid="workplace-plan-row"><h3><a href="@PlanUrl(plan.Id)">@plan.Revision.Intent</a></h3><p>@T("PlanStatus." + plan.Status) · @Localizer["Projects.TaskCount", plan.Tasks.Count]</p><p>@Localizer["Plans.ReadyCount", plan.Tasks.Count(task => task.Readiness == WorkPlanTaskReadiness.Ready)]</p></article> }
+    }
+    <div class="work-pagination"><button class="button-secondary" disabled="@(busy || skip == 0)" @onclick="PreviousAsync">@T("Projects.Previous")</button><span>@Localizer["Projects.Loaded", plans.Count]</span><button class="button-secondary" disabled="@(busy || skip + 25 >= Project.PlanIds.Count)" @onclick="NextAsync">@T("Projects.Next")</button></div>
+</FormSection>
+@code {
+    [Parameter, EditorRequired] public string WorkspaceName { get; set; } = "";
+    [Parameter, EditorRequired] public WorkProjectResponse Project { get; set; } = default!;
+    [Parameter] public bool CanCreate { get; set; }
+    [Parameter] public bool CanExecute { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private IReadOnlyList<WorkPlanResponse> plans = [];
+    private CreateWorkPlanRequest? creation;
+    private CreateWorkTaskTreeRequest? tree;
+    private UpdateWorkProjectRequest? association;
+    private bool treeCreated, planCreated, busy, loading = true, creating;
+    private string intent = "", taskTitle = "", instruction = "", compositeTitle = "", secondTitle = "", secondInstruction = "";
+    private bool composite, dependent = true;
+    private string? error;
+    private int skip;
+    private long observedVersion;
+    protected override async Task OnParametersSetAsync() { if (observedVersion != Project.Version) { observedVersion = Project.Version; await LoadAsync(); } }
+    private async Task LoadAsync()
+    {
+        busy = true; loading = true; error = null; plans = [];
+        try { var values = new List<WorkPlanResponse>(); foreach (var id in Project.PlanIds.Skip(skip).Take(25)) values.Add(await Api.GetPlanAsync(WorkspaceName, id, lifetime.Token)); plans = values; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) { error = WorkplaceWorkPresentation.Error(exception, Localizer); }
+        finally { busy = false; loading = false; }
+    }
+    private Task PreviousAsync() { skip = Math.Max(0, skip - 25); return LoadAsync(); }
+    private Task NextAsync() { skip += 25; return LoadAsync(); }
+    private async Task CreateAsync()
+    {
+        if (busy || !CanCreate || !CanExecute) return;
+        if (creation is null)
+        {
+            var first = Guid.NewGuid(); var root = composite ? Guid.NewGuid() : first; var second = Guid.NewGuid();
+            tree = composite
+                ? new(root, [new(root, WorkTaskKind.Composite, compositeTitle.Trim(), intent.Trim()), new(first, WorkTaskKind.Atomic, taskTitle.Trim(), instruction.Trim(), root), new(second, WorkTaskKind.Atomic, secondTitle.Trim(), secondInstruction.Trim(), root)])
+                : new(root, [new(first, WorkTaskKind.Atomic, taskTitle.Trim(), instruction.Trim())]);
+            creation = new(Guid.NewGuid(), Guid.NewGuid(), new(intent.Trim(), composite ? [root, first, second] : [first], composite && dependent ? [new(second, first)] : []));
+        }
+        busy = true; error = null;
+        try
+        {
+            if (!treeCreated) { await Api.CreateTaskTreeAsync(WorkspaceName, tree!, lifetime.Token); treeCreated = true; }
+            if (!planCreated) { await Api.CreatePlanAsync(WorkspaceName, creation, lifetime.Token); planCreated = true; }
+            association ??= new(Guid.NewGuid(), Project.Version, new(Project.DisplayName, Project.Description, Project.PlanIds.Append(creation.Id).ToArray(), Project.TaskIds)
+            { Bindings = Project.Bindings, Sharing = Project.Sharing, ConnectionRequirements = Project.ConnectionRequirements, ConnectionAssignments = Project.ConnectionAssignments });
+            await Api.UpdateProjectAsync(WorkspaceName, Project.Id, association, lifetime.Token);
+            creating = false; intent = ""; var id = creation.Id; creation = null; tree = null; association = null; treeCreated = false; planCreated = false;
+            await OnChanged.InvokeAsync(); Navigation.NavigateTo(PlanUrl(id));
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) { error = WorkplaceWorkPresentation.Error(exception, Localizer); }
+        finally { busy = false; }
+    }
+    private string PlanUrl(Guid id) => $"/w/{Uri.EscapeDataString(WorkspaceName)}/projects/{Project.Id:D}/plans/{id:D}";
+    private string T(string key) => Localizer[key];
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); GC.SuppressFinalize(this); }
+}
