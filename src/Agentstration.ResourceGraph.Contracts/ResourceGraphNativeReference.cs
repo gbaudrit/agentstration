@@ -22,15 +22,17 @@ public static class ResourceGraphNativeReference
     {
         if (value.ValueKind != JsonValueKind.Object) return null;
         if (value.TryGetProperty("resourceRef", out var wrapped)) value = wrapped;
-        var address = value.TryGetProperty("address", out var exact) ? exact : value;
+        var address = value.TryGetProperty("address", out var exact) ? exact
+            : value.TryGetProperty("type", out var type) ? type : value;
         if (!address.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String) return null;
         var reference = address.Deserialize<ResourceReference>(Json) ?? throw new JsonException();
         var version = Text(value, "version");
         var output = Text(value, "output");
         Guid? uid = Text(value, "resourceUid") is { } resourceUid ? Guid.Parse(resourceUid)
-            : Text(value, "uid") is { } nativeUid ? Guid.Parse(nativeUid) : null;
+            : Text(value, "uid") is { } nativeUid ? Guid.Parse(nativeUid)
+            : Text(value, "typeUid") is { } typeUid ? Guid.Parse(typeUid) : null;
         long? generation = value.TryGetProperty("generation", out var number) ? number.GetInt64() : null;
-        return new(reference, version, output, output is null ? null : producerKind, uid, generation);
+        return new(reference, version, output, output is null ? null : Text(value, "kind") ?? producerKind, uid, generation);
     }
 
     public static ResourceGraphRequirement Requirement(string name, string description, string kind, string field,
@@ -52,7 +54,13 @@ public static class ResourceGraphNativeReference
         return new(name, description, kind, field) { Minimum = 0, Maximum = null, References = references.AsReadOnly() };
     }
 
-    public static JsonElement Write(JsonElement definition, ResourceGraphReference target, params string[] path)
+    public static JsonElement Write(JsonElement definition, ResourceGraphReference target, params string[] path) =>
+        WriteCore(definition, target, false, path);
+
+    public static JsonElement WriteSelector(JsonElement definition, ResourceGraphReference target, params string[] path) =>
+        WriteCore(definition, target, true, path);
+
+    private static JsonElement WriteCore(JsonElement definition, ResourceGraphReference target, bool selector, string[] path)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(path);
@@ -67,9 +75,10 @@ public static class ResourceGraphNativeReference
         var value = JsonSerializer.SerializeToNode(target.Resource, Json)!.AsObject();
         if (target.Version is { } version) value["version"] = version;
         if (target.Output is { } output) value["output"] = output;
+        if (target.Output is not null && target.ProducerKind is { } producer) value["kind"] = producer;
         if (target.Uid is { } uid) value["resourceUid"] = uid;
         if (target.Generation is { } generation) value["generation"] = generation;
-        parent[path[^1]] = value;
+        parent[path[^1]] = selector ? new JsonObject { ["resourceRef"] = value } : value;
         return JsonSerializer.SerializeToElement(root, Json);
     }
 

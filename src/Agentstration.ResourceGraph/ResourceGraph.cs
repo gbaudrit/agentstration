@@ -168,6 +168,8 @@ public sealed class ResourceGraph
     internal bool Owns(ResourceGraphNode node) => nodes.TryGetValue(node.Id, out var registered) && ReferenceEquals(node, registered);
 }
 
+public sealed record ResourceGraphOutputHandle(ResourceGraphNode Producer, string Name);
+
 public sealed class ResourceGraphNode
 {
     private readonly ResourceGraph graph;
@@ -191,14 +193,43 @@ public sealed class ResourceGraphNode
     {
         ArgumentNullException.ThrowIfNull(requirementName);
         ArgumentNullException.ThrowIfNull(target);
+        return Bind(requirementName, target, target.Address.Kind,
+            new(new(target.Address.Name, target.Address.ScopeRef, target.Address.Namespace), version));
+    }
+
+    public ResourceGraphOutputHandle Output(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        return new(this, name);
+    }
+
+    public ResourceGraphNode Uses(string requirementName, ResourceGraphOutputHandle target)
+    {
+        ArgumentNullException.ThrowIfNull(requirementName);
+        ArgumentNullException.ThrowIfNull(target);
+        var produced = target.Producer.Description.Outputs.SingleOrDefault(output => output.Name == target.Name);
+        if (produced is null)
+        {
+            var requirement = Description.Requirements.SingleOrDefault(item => item.Name == requirementName);
+            issues[requirementName] = new(Address, requirementName, requirement?.Description ?? "", requirement?.TargetKind ?? "",
+                requirement?.SourceField ?? "", "output-not-declared");
+            return this;
+        }
+        return Bind(requirementName, target.Producer, produced.Kind,
+            new(new(target.Producer.Address.Name, target.Producer.Address.ScopeRef, target.Producer.Address.Namespace),
+                Output: target.Name, ProducerKind: target.Producer.Address.Kind));
+    }
+
+    private ResourceGraphNode Bind(string requirementName, ResourceGraphNode target, string targetKind, ResourceGraphReference reference)
+    {
         var requirement = Description.Requirements.SingleOrDefault(item => item.Name == requirementName);
-        string? code = requirement is null ? "unknown-requirement" : target.Address.Kind != requirement.TargetKind ? "target-kind-mismatch"
+        string? code = requirement is null ? "unknown-requirement" : targetKind != requirement.TargetKind ? "target-kind-mismatch"
             : !graph.Owns(this) || !graph.Owns(target) ? "target-outside-graph" : Evidence is not null ? "persisted-definition-read-only" : null;
-        var reference = new ResourceGraphReference(new(target.Address.Name, target.Address.ScopeRef, target.Address.Namespace), version);
         if (code is null && requirement!.References.Count > 0 && requirement.Maximum == 1
             && requirement.References.Any(existing => existing.Resource.Name != reference.Resource.Name
                 || (existing.Resource.Namespace ?? Address.Namespace) != target.Address.Namespace
-                || existing.Resource.ScopeRef is { } scope && scope != target.Address.ScopeRef || existing.Uid is not null || existing.Version != version))
+                || existing.Resource.ScopeRef is { } scope && scope != target.Address.ScopeRef || existing.Uid is not null
+                || existing.Version != reference.Version || existing.Output != reference.Output || existing.ProducerKind != reference.ProducerKind))
             code = "conflicting-native-reference";
         if (code is not null)
             issues[requirementName] = new(Address, requirementName, requirement?.Description ?? "", requirement?.TargetKind ?? "",

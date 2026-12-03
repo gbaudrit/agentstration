@@ -111,6 +111,26 @@ public sealed partial class DeclarativeBootstrapTests
         Assert.HasCount(2, applied); // The existing handler's idempotence contract is preserved.
     }
 
+    [TestMethod]
+    public async Task NativeDataSourceCanBindANamedDiscoveryOutputThroughTheFluentApi()
+    {
+        var graph = new Agentstration.ResourceGraph.ResourceGraph(GraphFamilies());
+        var discovery = graph.Add(new ScopedResourceAddress(ResourceScopeRef.Instance, ResourceNamespace.Default, "ConnectedServiceOperationDiscovery", "discover"),
+            new { connectedService = new { resourceRef = new { name = "service" } }, operations = new[] { new { name = "records" } } });
+        var source = graph.Add(new ScopedResourceAddress(ResourceScopeRef.Instance, ResourceNamespace.Default, "DataSource", "source"),
+            new { dataset = new { acquisition = new { } } });
+        var missing = await graph.ValidateAsync();
+        Assert.IsTrue(missing.Issues.Any(issue => issue.Resource.Kind == "DataSource" && issue.Requirement == "operation" && issue.Code == "required-binding-missing"));
+        source.Uses("operation", discovery.Output("records"));
+        var native = source.NativeDefinition.GetProperty("dataset").GetProperty("acquisition").GetProperty("operation").GetProperty("resourceRef");
+        Assert.AreEqual("discover", native.GetProperty("name").GetString());
+        Assert.AreEqual("records", native.GetProperty("output").GetString());
+        Assert.IsFalse(native.TryGetProperty("resourceUid", out _));
+        var plan = await graph.GetApplicationPlanAsync();
+        Assert.IsTrue(plan.Validation.Bindings.Any(binding => binding.Source.Kind == "DataSource" && binding.State == ResourceGraphBindingState.DeferredOutput));
+        CollectionAssert.AreEqual(new[] { "discover", "source" }, plan.Order.Select(node => node.Address.Name).ToArray());
+    }
+
     private static IResourceGraphFamily[] GraphFamilies() => [new AgentResourceGraphFamily(), new ModelProfileResourceGraphFamily(),
         new ModelProviderResourceGraphFamily(), new StorageResourceGraphFamily(), new ConnectedServiceResourceGraphFamily(),
         new DataSourceResourceGraphFamily(), new KnowledgeSourceResourceGraphFamily(), new SchemaResourceGraphFamily(), new DiscoveryResourceGraphFamily()];

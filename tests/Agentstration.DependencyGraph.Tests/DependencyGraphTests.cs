@@ -93,7 +93,8 @@ public sealed class DependencyGraphTests
         int[] nodes = [0, 1, 2];
         for (var mask = 0; mask < 512; mask++)
         {
-            var edges = (from fromNode in nodes from toNode in nodes
+            var edges = (from fromNode in nodes
+                         from toNode in nodes
                          where (mask & (1 << (fromNode * 3 + toNode))) != 0
                          select new DependencyEdge<int>(fromNode, toNode)).ToArray();
             var reachability = nodes.ToDictionary(root => root, root => Reachable(root));

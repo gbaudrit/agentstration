@@ -106,6 +106,12 @@ direction: dependent-to-prerequisite. The separate Schema and JSONB infrastructu
 declarations do not acquire dependencies invented from the profile's old shape.
 Calculation performs neither discovery nor acquisition.
 
+Code authors can bind the same native promise with
+`source.Uses("operation", discovery.Output("records"))`. The family writes the
+existing `resourceRef`/`output` selector; no physical operation UID is invented.
+Native extension-ID and contribution selectors likewise remain named, unverified
+external requirements until their existing resolution boundary verifies them.
+
 Graph-level external checks remain unverified in this adapter. Native family
 preview/preparation/application performs them before use; `BootstrapGraphPlan`
 does not claim a complete executable graph from unchecked metadata.

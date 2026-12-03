@@ -24,7 +24,7 @@ public sealed class KnowledgeSourceResourceGraphFamily : IResourceGraphFamily
     }
     public JsonElement Bind(JsonElement definition, string requirement, ResourceGraphReference target) => requirement switch
     {
-        "storage" => ResourceGraphNativeReference.Write(definition, target, "output", "storage"),
+        "storage" => ResourceGraphNativeReference.WriteSelector(definition, target, "output", "storage"),
         "projectionFlow" or "retrievalFlow" => ResourceGraphNativeReference.Write(definition, target, requirement),
         "dataSources" => ResourceGraphNativeReference.WriteMany(definition, target, "dataSources", "dataSource", named: true),
         _ => throw new ArgumentException("knowledge_binding_requires_native_collection_edit", nameof(requirement))

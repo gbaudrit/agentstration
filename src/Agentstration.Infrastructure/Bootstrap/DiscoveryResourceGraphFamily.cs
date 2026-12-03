@@ -17,5 +17,5 @@ public sealed class DiscoveryResourceGraphFamily : IResourceGraphFamily
         };
     }
     public JsonElement Bind(JsonElement definition, string requirement, ResourceGraphReference target) => requirement == "service"
-        ? ResourceGraphNativeReference.Write(definition, target, "connectedService") : throw new ArgumentException("unknown_discovery_requirement", nameof(requirement));
+        ? ResourceGraphNativeReference.WriteSelector(definition, target, "connectedService") : throw new ArgumentException("unknown_discovery_requirement", nameof(requirement));
 }

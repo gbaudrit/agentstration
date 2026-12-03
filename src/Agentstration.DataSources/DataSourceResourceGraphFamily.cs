@@ -16,7 +16,7 @@ public sealed class DataSourceResourceGraphFamily : IResourceGraphFamily
             if (storage.ValueKind != JsonValueKind.Undefined)
                 requirements.Add(ResourceGraphNativeReference.Requirement("storage", "Storage receiving acquired content.", "Storage", "definition.dataset.storage", storage));
             var operation = ResourceGraphNativeReference.Field(dataset, "acquisition", "operation");
-            if (operation.ValueKind != JsonValueKind.Undefined)
+            if (ResourceGraphNativeReference.Field(dataset, "acquisition") is { ValueKind: JsonValueKind.Object })
                 requirements.Add(ResourceGraphNativeReference.Requirement("operation", "Operation selected for acquisition, including a named discovery output.", "ConnectedServiceOperation", "definition.dataset.acquisition.operation", operation,
                     producerKind: "ConnectedServiceOperationDiscovery"));
         }
@@ -27,8 +27,8 @@ public sealed class DataSourceResourceGraphFamily : IResourceGraphFamily
     }
     public JsonElement Bind(JsonElement definition, string requirement, ResourceGraphReference target) => requirement switch
     {
-        "storage" => ResourceGraphNativeReference.Write(definition, target, "dataset", "storage"),
-        "operation" => ResourceGraphNativeReference.Write(definition, target, "dataset", "acquisition", "operation"),
+        "storage" => ResourceGraphNativeReference.WriteSelector(definition, target, "dataset", "storage"),
+        "operation" when target.Output is not null => ResourceGraphNativeReference.WriteSelector(definition, target, "dataset", "acquisition", "operation"),
         "profile" => ResourceGraphNativeReference.Write(definition, target, "profile"),
         _ => throw new ArgumentException("unknown_data_source_requirement", nameof(requirement))
     };

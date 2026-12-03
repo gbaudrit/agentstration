@@ -127,6 +127,10 @@ public sealed class ResourceGraphTests
         Assert.AreEqual(uid, reference.Uid);
         Assert.AreEqual(7, reference.Generation);
         Assert.AreEqual(ResourceScopeRef.Instance, reference.Resource.ScopeRef);
+        var typePin = ResourceGraphNativeReference.Read(JsonSerializer.SerializeToElement(new { type = new { name = "http" }, typeUid = uid, version = "1.0.0" }))!;
+        Assert.AreEqual(uid, typePin.Uid);
+        Assert.AreEqual("http", typePin.Resource.Name);
+        Assert.AreEqual("1.0.0", typePin.Version);
     }
 
     [TestMethod]
@@ -151,6 +155,24 @@ public sealed class ResourceGraphTests
         Assert.IsFalse(plan.IsComplete);
         Assert.IsTrue(plan.Validation.Issues.Any(error => error.Code == "physical-reference-unverified"));
         Assert.IsFalse(plan.Validation.Issues.Any(error => error.Code == "reference-pin-mismatch"));
+    }
+
+    [TestMethod]
+    public async Task FluentOutputBindingWritesTheNativePromiseWithoutInventingAnOperationUid()
+    {
+        var graph = new ResourceGraph([new InstructionFamily(), new ConsumerFamily()]);
+        var consumer = graph.Add(Address("Consumer", "c"), Json("{}"));
+        var instruction = graph.Add(Address("Instruction", "discovery"), Json("{}"));
+        consumer.Uses("source", instruction.Output("records"));
+        var reference = consumer.NativeDefinition.GetProperty("source").GetProperty("resourceRef");
+        Assert.AreEqual("discovery", reference.GetProperty("name").GetString());
+        Assert.AreEqual("records", reference.GetProperty("output").GetString());
+        Assert.IsFalse(reference.TryGetProperty("resourceUid", out _));
+        var plan = await graph.GetApplicationPlanAsync();
+        Assert.IsTrue(plan.IsComplete);
+        CollectionAssert.AreEqual(new[] { "discovery", "c" }, plan.Order.Select(node => node.Address.Name).ToArray());
+        consumer.Uses("source", instruction.Output("missing"));
+        Assert.IsTrue((await graph.ValidateAsync()).Issues.Any(error => error.Code == "output-not-declared"));
     }
 
     [TestMethod]
@@ -197,8 +219,9 @@ public sealed class ResourceGraphTests
     {
         public string Kind => "Consumer";
         public ResourceGraphDescription Describe(JsonElement nativeDefinition) => new([ResourceGraphNativeReference.Requirement("source", "Operation produced by discovery.", "Operation", "source",
-            nativeDefinition.GetProperty("source"), producerKind: "Instruction")]);
-        public JsonElement Bind(JsonElement nativeDefinition, string requirement, ResourceGraphReference target) => throw new NotSupportedException();
+            ResourceGraphNativeReference.Field(nativeDefinition, "source"), producerKind: "Instruction")]);
+        public JsonElement Bind(JsonElement nativeDefinition, string requirement, ResourceGraphReference target) =>
+            ResourceGraphNativeReference.WriteSelector(nativeDefinition, target, "source");
     }
     private sealed class FunctionalFamily(bool orders) : IResourceGraphFamily
     {
