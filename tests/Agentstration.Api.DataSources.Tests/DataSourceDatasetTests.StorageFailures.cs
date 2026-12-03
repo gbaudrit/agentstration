@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Agentstration.Asc.Abstractions;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
@@ -12,10 +13,10 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    [DataRow("backend_connection_refused")]
-    [DataRow("backend_unavailable")]
-    [DataRow("backend_timeout")]
-    public async Task StructuredAcquisitionRetriesTransientBackendFailureWithItsAcceptedIdentity(string reason)
+    [DataRow("sample.busy", AscProviderFailureKind.Unavailable)]
+    [DataRow("sample.deadline", AscProviderFailureKind.Timeout)]
+    [DataRow("sample.layout", AscProviderFailureKind.Rejected)]
+    public async Task StructuredAcquisitionUsesProviderDiagnosticsAcrossProtectedBinding(string reason, AscProviderFailureKind kind)
     {
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
@@ -36,20 +37,35 @@ public sealed partial class DataSourceDatasetTests
             }
         };
         var saved = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(source, default);
-        storage.Bindings.FailureCode = reason;
+        const string diagnostic = "The sample provider could not open the publication.";
+        storage.Bindings.Failure = new(reason, diagnostic) { ProviderFailure = kind };
         using var started = await client.PostAsJsonAsync($"/api/datasources/{saved.Value.Name}/acquisitions?scopeRef=/instance", new StartDataSourceAcquisitionRequest());
         Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode);
         var acquisition = (await started.Content.ReadFromJsonAsync<DataSourceAcquisitionResource>())!;
-        for (var attempt = 0; attempt < 300 && acquisition.WriteNotAfter is null; attempt++)
+        if (kind == AscProviderFailureKind.Rejected)
+        {
+            var failed = await WaitAsync(client, acquisition.Name, DataSourceAcquisitionState.Failed);
+            Assert.AreEqual("data_space_provider_" + reason, failed.ErrorCode);
+            Assert.AreEqual(diagnostic, failed.ErrorMessage);
+            Assert.AreEqual(1, failed.Progress?.Attempt);
+            Assert.IsNull(failed.StructuredReceipt);
+            Assert.IsNull(failed.Publication);
+            Assert.IsNull(failed.Manifest);
+            return;
+        }
+        for (var attempt = 0; attempt < 300 && acquisition.Progress?.State != "WaitingForProvider"; attempt++)
         {
             await Task.Delay(50);
             acquisition = (await client.GetFromJsonAsync<DataSourceAcquisitionResource>($"/api/datasourceacquisitions/{acquisition.Name}"))!;
         }
         Assert.IsNotNull(acquisition.WriteNotAfter);
         Assert.IsTrue(acquisition.State is DataSourceAcquisitionState.Pending or DataSourceAcquisitionState.Running);
+        Assert.AreEqual("WaitingForProvider", acquisition.Progress?.State);
+        Assert.AreEqual("data_space_provider_" + reason, acquisition.Progress?.ErrorCode);
+        Assert.AreEqual(diagnostic, acquisition.Progress?.ErrorMessage);
         Assert.IsNull(acquisition.Manifest);
         Assert.IsNull(acquisition.StructuredReceipt);
-        storage.Bindings.FailureCode = null;
+        storage.Bindings.Failure = null;
         var recovered = await WaitAsync(client, acquisition.Name);
         Assert.AreEqual(acquisition.Uid, recovered.Uid);
         Assert.HasCount(1, recovered.Manifest!.Artifacts);

@@ -118,9 +118,10 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
-    [DataRow("data_space_provider_backend_schema_column_missing", 422, 1, "SQLSTATE 42703")]
-    [DataRow("data_space_provider_backend_connection_refused", 503, 3, "refused the connection")]
-    public async Task PublicationReportsSafeCauseAndRetriesOnlyWithinItsConfiguredBudget(string code, int status, int attempts, string diagnostic)
+    [DataRow("data_space_provider_sample.layout", 422, 1, true, "The sample provider requires a new layout.")]
+    [DataRow("data_space_provider_sample.busy", 503, 3, true, "The sample provider is busy.")]
+    [DataRow("data_space_provider_sample.internal", 422, 1, false, "Storage publication failed.")]
+    public async Task PublicationReportsSafeCauseAndRetriesOnlyWithinItsConfiguredBudget(string code, int status, int attempts, bool isPublic, string diagnostic)
     {
         PublicationBarrier? publication = null;
         await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
@@ -135,7 +136,8 @@ public sealed partial class DataSourceDatasetTests
             services.AddSingleton<StoragePublicationGateway>();
             services.RemoveAll<IStoragePublicationGateway>();
             services.AddSingleton<IStoragePublicationGateway>(provider => publication = new(
-                provider.GetRequiredService<StoragePublicationGateway>(), prepareError: new StorageException(code, "PRIVATE", status)));
+                provider.GetRequiredService<StoragePublicationGateway>(), prepareError: new StorageException(code, isPublic ? diagnostic : "PRIVATE", status)
+                { IsPublicDiagnostic = isPublic }));
         }));
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var fixture = await PrepareAsync(factory.Services);
@@ -151,6 +153,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(DataSourceAcquisitionState.Failed, failed.State);
         Assert.AreEqual(code, failed.ErrorCode);
         Assert.Contains(diagnostic, failed.ErrorMessage ?? string.Empty);
+        Assert.AreEqual(diagnostic, failed.Progress?.ErrorMessage);
         Assert.DoesNotContain("PRIVATE", failed.ErrorMessage ?? string.Empty);
         Assert.AreEqual(attempts, publication?.Prepares);
         Assert.AreEqual(attempts, failed.Progress?.Attempt);

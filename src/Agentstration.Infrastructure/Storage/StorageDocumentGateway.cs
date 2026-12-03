@@ -100,13 +100,19 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
         }
         catch (AscException ex)
         {
-            throw new StorageException("storage_documents_" + ex.Code, "The governed document operation was refused or could not complete.", ex.Code switch
+            var isPublic = AscValidation.IsProviderDiagnostic(ex.ProviderFailure, ex.Code, ex.Message);
+            var status = ex.Code switch
             {
                 "forbidden" => 403,
-                "backend_timeout" => 504,
-                "backend_connection_refused" or "backend_unavailable" or "provider_unavailable" => 503,
+                "provider_timeout" => 504,
+                "provider_unavailable" => 503,
+                _ when isPublic && ex.ProviderFailure == AscProviderFailureKind.Timeout => 504,
+                _ when isPublic && ex.ProviderFailure == AscProviderFailureKind.Unavailable => 503,
+                _ when isPublic => 422,
                 _ => ex.Code.Contains("conflict", StringComparison.Ordinal) ? 409 : 422
-            });
+            };
+            var message = isPublic ? ex.Message : "The governed document operation was refused or could not complete.";
+            throw new StorageException("storage_documents_" + ex.Code, message, status) { IsPublicDiagnostic = isPublic };
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new StorageException("storage_documents_timeout", "The document operation timed out.", 504); }
         catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException)

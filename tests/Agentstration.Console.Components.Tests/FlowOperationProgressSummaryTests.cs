@@ -39,10 +39,9 @@ public sealed class FlowOperationProgressSummaryTests
     }
 
     [TestMethod]
-    [DataRow("en-US", "WaitingForProvider", "backend_connection_refused", "The database refused the connection on the configured host and port.")]
-    [DataRow("fr-FR", "WaitingForProvider", "backend_connection_refused", "La base a refusé la connexion sur l’hôte et le port configurés.")]
-    [DataRow("fr-FR", "Failed", "backend_schema_column_missing", "Une colonne requise est absente du schéma PostgreSQL ASC JSONB (SQLSTATE 42703).")]
-    public void PublicationProgressShowsTheLocalizedCauseAndTechnicalCode(string cultureName, string state, string code, string cause)
+    [DataRow("en-US", "WaitingForProvider", "sample.busy", "The sample provider is busy.")]
+    [DataRow("fr-FR", "Failed", "sample.layout", "The sample provider requires a new layout.")]
+    public void PublicationProgressShowsTheProviderMessageAndTechnicalCode(string cultureName, string state, string code, string cause)
     {
         using var culture = new TestCultureScope(cultureName);
         using var context = new BunitContext();
@@ -51,7 +50,7 @@ public sealed class FlowOperationProgressSummaryTests
         var error = "data_space_provider_" + code;
         var cut = context.Render<FlowOperationProgressSummary>(parameters => parameters
             .Add(value => value.StepName, "publication-prepare").Add(value => value.State, state)
-            .Add(value => value.Attempt, 2).Add(value => value.ErrorCode, error));
+            .Add(value => value.Attempt, 2).Add(value => value.ErrorCode, error).Add(value => value.ErrorMessage, cause));
 
         Assert.Contains(cause, cut.Find("[role='status']").TextContent);
         Assert.AreEqual(error, cut.Find("code").TextContent);

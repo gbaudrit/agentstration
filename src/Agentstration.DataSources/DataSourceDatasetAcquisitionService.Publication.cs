@@ -187,9 +187,10 @@ public sealed partial class DataSourceDatasetAcquisitionService
             }
             _ = await execution.InWorkspaceAsync(() => store.PutExactAsync(address.ScopeRef, acquisition, stored.ETag, false, ct));
         }
-        catch (DataSpaceException exception) when (exception.Status is 503 or 504)
+        catch (DataSpaceException exception) when (exception.IsPublicDiagnostic || exception.Status is 503 or 504)
         {
-            throw new Agentstration.Storage.StorageException(exception.Code, exception.Message, exception.Status);
+            throw new Agentstration.Storage.StorageException(exception.Code, exception.Message, exception.Status)
+            { IsPublicDiagnostic = exception.IsPublicDiagnostic };
         }
         catch (DataSpaceException exception)
         {

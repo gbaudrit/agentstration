@@ -178,7 +178,9 @@ public sealed class AscDocumentClient
             AscValidation.Require(error.Code is { Length: > 0 and <= 128 } && error.Message is { Length: > 0 and <= 1024 }, "invalid_result", "Invalid error.");
             var violation = error.Code == "schema_validation" && error.SchemaViolation?.IsValid() == true
                 ? error.SchemaViolation : null;
-            throw new AscException(error.Code, error.Message) { SchemaViolation = violation };
+            AscValidation.Require(error.ProviderFailure is null || AscValidation.IsProviderDiagnostic(error.ProviderFailure, error.Code, error.Message),
+                "invalid_result", "Invalid public provider diagnostic.");
+            throw new AscException(error.Code, error.Message) { SchemaViolation = violation, ProviderFailure = error.ProviderFailure };
         }
         return reply.Data!;
     }

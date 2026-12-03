@@ -415,7 +415,10 @@ public sealed record DataSourceAcquisitionInput
 }
 
 public sealed record DataSourceAcquisitionProgress(string StepName, string State, int Attempt,
-    DateTimeOffset? StartedAt, DateTimeOffset UpdatedAt, DateTimeOffset? CompletedAt = null, string? ErrorCode = null);
+    DateTimeOffset? StartedAt, DateTimeOffset UpdatedAt, DateTimeOffset? CompletedAt = null, string? ErrorCode = null)
+{
+    public string? ErrorMessage { get; init; }
+}
 
 /// <summary>Accepted inline output metadata; bytes live exclusively in the sealed record publication.</summary>
 public sealed record DataSourceExpandedArtifact(string Identity, string? Name,

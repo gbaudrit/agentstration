@@ -194,7 +194,7 @@
     private bool NoConfiguration => InputSchema is { ValueKind: JsonValueKind.Object } schema && schema.TryGetProperty("additionalProperties", out var additional) && additional.ValueKind == JsonValueKind.False
         && (!schema.TryGetProperty("properties", out var properties) || properties.EnumerateObject().Any() == false)
         && (!schema.TryGetProperty("required", out var required) || required.GetArrayLength() == 0);
-    private string FailureMessage(string code)
+    private string FailureMessage(string code, string? message)
     {
         if (code is "data_space_provider_schema_validation")
             return T("DatasetIngestionSchemaMismatch");
@@ -203,8 +203,8 @@
         if (code is "structured_ingestion_input_limit" or "structured_ingestion_logical_limit" or "structured_ingestion_request_limit")
             return T("DatasetStructuredInputTooLarge");
         var key = StorageErrorKey.ForCode(code);
-        return key is "Error.BackendConnectionRefused" or "Error.BackendTimeout" or "Error.BackendUnavailable"
-            ? StorageLocalizer[key].Value : T("DatasetExecutionFailed");
+        return key is "Error.BackendTimeout" or "Error.BackendUnavailable"
+            ? StorageLocalizer[key].Value : message ?? T("DatasetExecutionFailed");
     }
     private string T(string key) => Localizer[key];
     private static string StorageKey(StorageResource item) => $"{item.Uid}:{item.Generation}:{item.ObservedState?.BindingDigest}";
@@ -669,7 +669,7 @@
                                     @if (artifacts.Count == 1)
                                     { <a class="text-button" data-testid="dataset-artifact-link" href="@($"/artifacts/durable/{Uri.EscapeDataString(artifacts[0].ArtifactId)}")">@T("Acquisition.OpenArtifact")</a> }
                                 }
-                                @if (item.ErrorCode is not null) { <span role="status">@FailureMessage(item.ErrorCode) <code>@item.ErrorCode</code>
+                                @if (item.ErrorCode is not null) { <span role="status">@FailureMessage(item.ErrorCode, item.Progress?.ErrorMessage) <code>@item.ErrorCode</code>
                                     @if (item.ContractFailure is { } failure) { <code>@failure.Boundary · @failure.Path · @failure.Rule</code> }
                                 </span> }
                             </CollectionValue>

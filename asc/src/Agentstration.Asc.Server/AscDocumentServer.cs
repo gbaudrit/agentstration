@@ -89,11 +89,13 @@ public sealed partial class AscDocumentServer(
         {
             var violation = ex.Code == "schema_validation" && ex.SchemaViolation?.IsValid() == true
                 ? ex.SchemaViolation : null;
-            return Reply(id, error: new(ex.Code, ex.Message, violation));
+            if (ex.ProviderFailure is not null && !AscValidation.IsProviderDiagnostic(ex.ProviderFailure, ex.Code, ex.Message))
+                return Reply(id, error: new("provider_failure", "The provider returned an invalid diagnostic."));
+            return Reply(id, error: new(ex.Code, ex.Message, violation) { ProviderFailure = ex.ProviderFailure });
         }
         catch (OverflowException) { return Reply(id, error: new("numeric_overflow", "The numeric result exceeds the supported decimal domain.")); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        { return Reply(id, error: new("backend_timeout", "The provider did not complete the operation within its execution window.")); }
+        { return Reply(id, error: new("provider_timeout", "The provider did not complete the operation within its execution window.")); }
         catch (OperationCanceledException) { return Reply(id, error: new("cancelled", "The operation was cancelled; mutations require exact original replay.")); }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
         { return Reply(id, error: new("invalid_request", "The document request or result is invalid.")); }

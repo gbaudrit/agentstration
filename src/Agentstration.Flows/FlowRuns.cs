@@ -119,7 +119,10 @@ public sealed record FlowToolRouteResolution(
     long ToolGeneration,
     string ProviderName,
     ResourceNamespace ProviderNamespace);
-public sealed record FlowOperationProgress(string State, int Attempt, DateTimeOffset UpdatedAt, string? ErrorCode = null);
+public sealed record FlowOperationProgress(string State, int Attempt, DateTimeOffset UpdatedAt, string? ErrorCode = null)
+{
+    public string? ErrorMessage { get; init; }
+}
 
 public sealed record FlowStepRun
 {

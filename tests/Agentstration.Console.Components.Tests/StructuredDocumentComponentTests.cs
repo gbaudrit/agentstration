@@ -12,20 +12,18 @@ namespace Agentstration.Web.Tests;
 public sealed class StructuredDocumentComponentTests
 {
     [TestMethod]
-    [DataRow("en-US", "Enter a display name for the Storage and each collection", "storage_metadata_invalid")]
-    [DataRow("en-US", "The storage server refused the connection", "storage_documents_backend_connection_refused")]
-    [DataRow("en-US", "The storage connection timed out", "storage_documents_backend_timeout")]
-    [DataRow("en-US", "The storage backend is unavailable", "storage_documents_backend_unavailable")]
-    [DataRow("fr-FR", "Renseignez le nom d’affichage du stockage et de chaque collection", "storage_metadata_invalid")]
-    [DataRow("fr-FR", "Le serveur de stockage a refusé la connexion", "storage_documents_backend_connection_refused")]
-    [DataRow("fr-FR", "La connexion au stockage a expiré", "storage_documents_backend_timeout")]
-    [DataRow("fr-FR", "Le stockage est indisponible", "storage_documents_backend_unavailable")]
-    public void StorageFailureHasAnActionableLocalizedError(string culture, string message, string code)
+    [DataRow("en-US", "Enter a display name for the Storage and each collection", "storage_metadata_invalid", 422)]
+    [DataRow("en-US", "The storage connection timed out", "storage_documents_sample.deadline", 504)]
+    [DataRow("en-US", "The storage backend is unavailable", "storage_documents_sample.busy", 503)]
+    [DataRow("fr-FR", "Renseignez le nom d’affichage du stockage et de chaque collection", "storage_metadata_invalid", 422)]
+    [DataRow("fr-FR", "La connexion au stockage a expiré", "storage_documents_sample.deadline", 504)]
+    [DataRow("fr-FR", "Le stockage est indisponible", "storage_documents_sample.busy", 503)]
+    public void StorageFailureHasAnActionableLocalizedError(string culture, string message, string code, int status)
     {
         using var currentCulture = new TestCultureScope(culture);
         using var context = new BunitContext();
         context.Services.AddLocalization(o => o.ResourcesPath = "Resources");
-        var error = new AgentstrationApiException("PRIVATE", "fixture-error", System.Net.HttpStatusCode.UnprocessableEntity,
+        var error = new AgentstrationApiException("PRIVATE", "fixture-error", (System.Net.HttpStatusCode)status,
             code);
         var page = context.Render<StorageError>(p => p.Add(c => c.Error, error));
         Assert.Contains(message, page.Markup);

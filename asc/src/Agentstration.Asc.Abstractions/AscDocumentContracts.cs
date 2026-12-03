@@ -26,7 +26,10 @@ public sealed record AscDocumentSelection(string Collection, string? Publication
 public sealed record AscDocumentCollectionDeclaration(string Id, JsonElement Schema, AscDocumentPolicy Policy);
 public sealed record AscDocumentInvocation<T>(AscStoreRef Store, AscDocumentSelection Selection, T Arguments);
 public sealed record AscDocumentReply<T>(string AscVersion, string RequestId, T? Data = default, AscDocumentError? Error = null);
-public sealed record AscDocumentError(string Code, string Message, AscSchemaViolation? SchemaViolation = null);
+public sealed record AscDocumentError(string Code, string Message, AscSchemaViolation? SchemaViolation = null)
+{
+    public AscProviderFailureKind? ProviderFailure { get; init; }
+}
 
 /// <summary>First failed document schema rule and its JSON Pointer. Contains no instance values.</summary>
 public sealed record AscSchemaViolation(string Path, string Keyword)

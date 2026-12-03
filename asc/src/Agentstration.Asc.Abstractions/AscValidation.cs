@@ -8,6 +8,11 @@ public static class AscValidation
 {
     public static TimeSpan MaximumRequestValidity { get; } = TimeSpan.FromMinutes(5);
 
+    public static bool IsProviderDiagnostic(AscProviderFailureKind? kind, string? code, string? message) =>
+        kind is AscProviderFailureKind.Rejected or AscProviderFailureKind.Unavailable or AscProviderFailureKind.Timeout
+        && code is { Length: > 0 and <= 128 } && code.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.')
+        && message is { Length: > 0 and <= 1024 } && !string.IsNullOrWhiteSpace(message) && !message.Any(char.IsControl);
+
     public static void Require([DoesNotReturnIf(false)] bool condition, string code, string message)
     {
         if (!condition) throw new AscException(code, message);

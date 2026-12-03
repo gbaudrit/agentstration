@@ -9,21 +9,35 @@ namespace Agentstration.Infrastructure.Tests;
 public sealed class StorageBindingFailureTests
 {
     [TestMethod]
-    [DataRow(503, "{\"code\":\"backend_connection_refused\",\"detail\":\"PRIVATE\"}", "backend_connection_refused")]
-    [DataRow(504, "{\"code\":\"backend_timeout\"}", "backend_timeout")]
-    [DataRow(503, "{\"code\":\"backend_unavailable\"}", "backend_unavailable")]
-    [DataRow(422, "{\"code\":\"backend_authentication_failed\",\"detail\":\"PRIVATE\"}", "backend_authentication_failed")]
-    [DataRow(422, "{\"code\":\"backend_schema_unavailable\",\"detail\":\"PRIVATE\"}", "backend_schema_unavailable")]
-    [DataRow(422, "{\"code\":\"backend_schema_column_missing\",\"detail\":\"PRIVATE\"}", "backend_schema_column_missing")]
+    [DataRow(503, AscProviderFailureKind.Unavailable)]
+    [DataRow(504, AscProviderFailureKind.Timeout)]
+    [DataRow(422, AscProviderFailureKind.Rejected)]
+    public async Task ProtectedBindingPreservesAnExplicitPublicDiagnostic(int status, AscProviderFailureKind kind)
+    {
+        using var response = new HttpResponseMessage((HttpStatusCode)status)
+        {
+            Content = new StringContent($$"""{"code":"sample.layout","title":"Public diagnostic.","providerFailure":"{{kind}}","detail":"PRIVATE"}""",
+                Encoding.UTF8, "application/problem+json")
+        };
+        var error = await Assert.ThrowsAsync<AscException>(() => StorageAscRemoteAdapter.EnsureDocumentBindingSuccessAsync(response, default));
+        Assert.AreEqual("sample.layout", error.Code);
+        Assert.AreEqual(kind, error.ProviderFailure);
+        Assert.AreEqual("Public diagnostic.", error.Message);
+    }
+
+    [TestMethod]
     [DataRow(500, "PRIVATE INVALID JSON", "provider_unavailable")]
-    [DataRow(422, "{\"code\":\"PRIVATE ARBITRARY CODE\"}", "binding_refused")]
-    [DataRow(403, "{\"code\":\"backend_connection_refused\"}", "forbidden")]
-    public async Task ProtectedBindingPreservesOnlyBoundedKnownFailureCodes(int status, string body, string expected)
+    [DataRow(422, "{\"code\":\"sample.layout\",\"title\":\"PRIVATE\"}", "binding_refused")]
+    [DataRow(422, "{\"code\":\"invalid code\",\"title\":\"PRIVATE\",\"providerFailure\":\"Rejected\"}", "binding_refused")]
+    [DataRow(422, "{\"code\":\"sample.layout\",\"title\":\"PRIVATE\",\"providerFailure\":\"Unavailable\"}", "binding_refused")]
+    [DataRow(403, "{\"code\":\"sample.layout\",\"title\":\"PRIVATE\",\"providerFailure\":\"Rejected\"}", "forbidden")]
+    public async Task ProtectedBindingRejectsUnmarkedOrInconsistentDiagnostics(int status, string body, string expected)
     {
         using var response = new HttpResponseMessage((HttpStatusCode)status)
         { Content = new StringContent(body, Encoding.UTF8, "application/problem+json") };
         var error = await Assert.ThrowsAsync<AscException>(() => StorageAscRemoteAdapter.EnsureDocumentBindingSuccessAsync(response, default));
         Assert.AreEqual(expected, error.Code);
+        Assert.IsNull(error.ProviderFailure);
         Assert.DoesNotContain("PRIVATE", error.ToString());
     }
 

@@ -141,17 +141,20 @@ public static class AscDocumentAepEndpoints
             }
             catch (AscException ex)
             {
-                var code = ex.Code == "forbidden" || AscDocumentBackendErrors.IsKnown(ex.Code)
-                    ? ex.Code : "binding_refused";
-                var status = code switch
+                if (ex.Code == "forbidden")
+                    return Results.Problem(statusCode: 403, title: "The protected document binding could not be established.",
+                        extensions: new Dictionary<string, object?> { ["code"] = "forbidden" });
+                if (!AscValidation.IsProviderDiagnostic(ex.ProviderFailure, ex.Code, ex.Message))
+                    return Results.Problem(statusCode: 422, title: "The protected document binding could not be established.",
+                        extensions: new Dictionary<string, object?> { ["code"] = "binding_refused" });
+                var status = ex.ProviderFailure switch
                 {
-                    "forbidden" => 403,
-                    "backend_timeout" => 504,
-                    _ when AscDocumentBackendErrors.IsTransient(code) => 503,
+                    AscProviderFailureKind.Timeout => 504,
+                    AscProviderFailureKind.Unavailable => 503,
                     _ => 422
                 };
-                return Results.Problem(statusCode: status, title: "The protected document binding could not be established.",
-                    extensions: new Dictionary<string, object?> { ["code"] = code });
+                return Results.Problem(statusCode: status, title: ex.Message,
+                    extensions: new Dictionary<string, object?> { ["code"] = ex.Code, ["providerFailure"] = ex.ProviderFailure });
             }
         }).RequireAuthorization(AepAuthenticationDefaults.Policy);
 }

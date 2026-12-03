@@ -67,16 +67,17 @@ public sealed class DataSourceFlowOutcomeService(IResourceStore store, IRequestC
                     finalState = DataSourceAcquisitionState.Failed;
                     errorCode = "data_source_publication_unconfirmed";
                 }
+                var errorMessage = errorCode is not null && progress.ErrorCode == errorCode ? progress.ErrorMessage : null;
                 try
                 {
                     var completed = await store.PutExactAsync(owner, value with
                     {
                         Generation = checked(value.Generation + 1),
                         State = finalState,
-                        Progress = progress with { State = finalState.ToString(), ErrorCode = errorCode, CompletedAt = progress.CompletedAt ?? completedAt },
+                        Progress = progress with { State = finalState.ToString(), ErrorCode = errorCode, ErrorMessage = errorMessage, CompletedAt = progress.CompletedAt ?? completedAt },
                         CompletedAt = completionTime,
                         ErrorCode = errorCode,
-                        ErrorMessage = value.ErrorMessage ?? DataSourceDatasetAcquisitionService.StructuredIngestionErrorMessage(errorCode),
+                        ErrorMessage = errorMessage ?? value.ErrorMessage ?? DataSourceDatasetAcquisitionService.StructuredIngestionErrorMessage(errorCode),
                         ContractFailure = contractFailure,
                         Status = new() { ProvisioningState = finalState == DataSourceAcquisitionState.Succeeded ? ProvisioningState.Succeeded : ProvisioningState.Failed }
                     }, stored.ETag, false, token);

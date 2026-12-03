@@ -76,11 +76,11 @@ public sealed class PostgreSqlBindingFactory(IOptionsMonitor<PostgreSqlOptions> 
             }
             catch (AepProtocolException) when (name == "password")
             {
-                throw new AscException("backend_secret_unavailable", "The protected PostgreSQL password could not be resolved.");
+                throw PostgreSqlDocumentFailure.Diagnostic("backend_secret_unavailable", "The protected PostgreSQL password could not be resolved.");
             }
             catch (HttpRequestException) when (name == "password")
             {
-                throw new AscException("backend_secret_unavailable", "The protected PostgreSQL password endpoint could not be reached.");
+                throw PostgreSqlDocumentFailure.Diagnostic("backend_secret_unavailable", "The protected PostgreSQL password endpoint could not be reached.");
             }
         }
         var host = await Text("host"); var database = await Text("database"); var username = await Text("username"); var password = await Text("password");

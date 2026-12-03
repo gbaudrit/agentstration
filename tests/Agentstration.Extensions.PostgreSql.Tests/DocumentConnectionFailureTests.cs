@@ -21,6 +21,7 @@ public sealed class DocumentConnectionFailureTests
         var error = await Assert.ThrowsAsync<AscException>(() => provider.InitializeAsync(default));
 
         Assert.AreEqual("backend_database_missing", error.Code);
+        Assert.AreEqual(AscProviderFailureKind.Rejected, error.ProviderFailure);
         Assert.DoesNotContain(connection.Database!, error.ToString());
     }
 
@@ -43,14 +44,18 @@ public sealed class DocumentConnectionFailureTests
             Pooling = false
         };
         var provider = new PostgreSqlDocumentProvider(connection.ConnectionString, DocumentConformanceTests.Schema);
-        var context = new AscDocumentContext(new("store", "binding", new string('a', 64)), new("collection"),
-            "caller", "grant", new("collection", QueryProfiles: []));
         var error = await Assert.ThrowsAsync<AscException>(async () =>
         {
             if (initialize) await provider.InitializeAsync(default);
-            else _ = await provider.GetAsync(context, new("get", "document"), default);
+            else
+            {
+                await using var host = await DocumentConformanceTests.Host.StartAsync(postgres: false, fixture: provider);
+                _ = await host.Client.GetAsync(new("get", "document"));
+            }
         });
         Assert.AreEqual("backend_connection_refused", error.Code);
+        Assert.AreEqual(AscProviderFailureKind.Unavailable, error.ProviderFailure);
+        Assert.Contains("PostgreSQL refused the connection", error.Message);
         Assert.DoesNotContain("PRIVATE", error.ToString());
         Assert.DoesNotContain("127.0.0.1", error.ToString());
     }

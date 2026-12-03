@@ -444,8 +444,13 @@ database. Ordinary startup preserves existing tables and stored data.
 
 ## Diagnosing publication failures
 
-The publication step shows the provider's classified failure in the Flow Run and
-acquisition details. A missing or incompatible JSONB layout reports
+The publication step shows diagnostics explicitly published by the extension in
+the Flow Run and acquisition details. AEP and ASC carry the provider's code,
+bounded display message, and failure category. The category determines retry
+eligibility. Agentstration displays the message in the language supplied by the
+extension.
+
+For PostgreSQL, a missing or incompatible JSONB layout reports
 `data_space_provider_backend_schema_unavailable` when a schema object is absent,
 or `data_space_provider_backend_schema_column_missing` (SQLSTATE `42703`) when a
 layout is missing a required column, such as `asc_jsonb.publications.space_id`.

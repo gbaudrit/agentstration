@@ -415,7 +415,8 @@ public sealed class DataSourceAcquisitionFlowGateway(FlowRunService runs, IReque
             : step?.OperationProgress?.State ?? run.Status.ToString();
         return new(step?.StepName ?? "input", state, step?.OperationProgress?.Attempt ?? step?.Attempt ?? 0,
             step?.StartedAt, run.CompletedAt ?? step?.OperationProgress?.UpdatedAt ?? step?.StartedAt ?? run.CreatedAt,
-            step?.CompletedAt, run.Error?.Code ?? step?.Error?.Code ?? step?.OperationProgress?.ErrorCode);
+            step?.CompletedAt, run.Error?.Code ?? step?.Error?.Code ?? step?.OperationProgress?.ErrorCode)
+        { ErrorMessage = step?.OperationProgress is { } operation ? run.Error?.Message ?? step.Error?.Message ?? operation.ErrorMessage : null };
     }
 
 }

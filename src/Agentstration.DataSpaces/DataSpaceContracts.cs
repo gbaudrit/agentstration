@@ -54,6 +54,7 @@ public interface IDataSpacePublicationQuery
 
 public sealed class DataSpaceException(string code, string message, int status = 422) : Exception(message)
 {
+    public bool IsPublicDiagnostic { get; init; }
     public string Code { get; } = code;
     public int Status { get; } = status;
 }

@@ -37,18 +37,6 @@
   <data name="OperationProgress.Attempt" xml:space="preserve"><value>Attempt {0}</value></data>
   <data name="OperationProgress.Since" xml:space="preserve"><value>Started {0}</value></data>
   <data name="OperationProgress.State.WaitingForPublication" xml:space="preserve"><value>Waiting for publication state; retry scheduled</value></data>
-  <data name="OperationProgress.Error.data_space_provider_backend_authentication_failed" xml:space="preserve"><value>The database rejected the configured user or password.</value></data>
-  <data name="OperationProgress.Error.data_space_provider_backend_database_missing" xml:space="preserve"><value>The configured PostgreSQL database does not exist.</value></data>
-  <data name="OperationProgress.Error.data_space_provider_backend_permission_denied" xml:space="preserve"><value>The PostgreSQL role lacks privileges on the ASC JSONB schema or for its provisioning.</value></data>
-  <data name="OperationProgress.Error.data_space_provider_backend_schema_unavailable" xml:space="preserve"><value>The ASC JSONB schema or one of its objects is missing in the selected database.</value></data>
-  <data name="OperationProgress.Error.data_space_provider_backend_schema_column_missing" xml:space="preserve"><value>A required column is missing from the PostgreSQL ASC JSONB schema (SQLSTATE 42703). Reprovision the schema in the selected database.</value></data>
-  <data name="OperationProgress.Error.data_space_provider_backend_tls_failed" xml:space="preserve"><value>PostgreSQL TLS negotiation failed. Check certificate trust and the configured host name.</value></data>
-  <data name="OperationProgress.Error.data_space_provider_backend_host_unresolved" xml:space="preserve"><value>The PostgreSQL host name could not be resolved.</value></data>
-  <data name="OperationProgress.Error.data_space_provider_backend_secret_unavailable" xml:space="preserve"><value>The PostgreSQL extension could not read the protected database password.</value></data>
-  <data name="OperationProgress.Error.data_space_provider_backend_connection_refused" xml:space="preserve"><value>The database refused the connection on the configured host and port.</value></data>
-  <data name="OperationProgress.Error.data_space_provider_backend_unavailable" xml:space="preserve"><value>The database connection or operation was temporarily unavailable.</value></data>
-  <data name="OperationProgress.Error.data_space_provider_backend_timeout" xml:space="preserve"><value>The database operation timed out.</value></data>
-  <data name="OperationProgress.Error.data_space_provider_backend_failure" xml:space="preserve"><value>The database rejected the operation. The extension trace contains the database error code.</value></data>
   <data name="OperationProgress.Error.data_space_provider_forbidden" xml:space="preserve"><value>The Storage extension refused authorization for this operation.</value></data>
   <data name="OperationProgress.Error.data_space_provider_failure" xml:space="preserve"><value>The Storage extension failed unexpectedly. Inspect its trace.</value></data>
   <data name="OperationProgress.Error.data_space_provider_unavailable" xml:space="preserve"><value>The Storage extension is unavailable. Check its runtime status.</value></data>

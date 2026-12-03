@@ -93,7 +93,7 @@ public sealed partial class StorageAscRemoteAdapter
         var code = response.StatusCode switch
         {
             HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "forbidden",
-            HttpStatusCode.RequestTimeout or HttpStatusCode.GatewayTimeout => "backend_timeout",
+            HttpStatusCode.RequestTimeout or HttpStatusCode.GatewayTimeout => "provider_timeout",
             _ when (int)response.StatusCode >= 500 => "provider_unavailable",
             _ => "binding_refused"
         };
@@ -106,8 +106,14 @@ public sealed partial class StorageAscRemoteAdapter
                     new JsonDocumentOptions { MaxDepth = 8 }, ct);
                 if (body.RootElement.ValueKind == JsonValueKind.Object
                     && body.RootElement.TryGetProperty("code", out var value) && value.ValueKind == JsonValueKind.String
-                    && AscDocumentBackendErrors.IsKnown(value.GetString()))
-                    code = value.GetString()!;
+                    && body.RootElement.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.String
+                    && body.RootElement.TryGetProperty("providerFailure", out var category)
+                    && category.Deserialize<AscProviderFailureKind?>(AscContract.JsonOptions) is { } failure
+                    && AscValidation.IsProviderDiagnostic(failure, value.GetString(), title.GetString())
+                    && (failure, response.StatusCode) is (AscProviderFailureKind.Rejected, HttpStatusCode.UnprocessableEntity)
+                        or (AscProviderFailureKind.Unavailable, HttpStatusCode.ServiceUnavailable)
+                        or (AscProviderFailureKind.Timeout, HttpStatusCode.GatewayTimeout))
+                    throw new AscException(value.GetString()!, title.GetString()!) { ProviderFailure = failure };
             }
             catch (Exception exception) when (exception is JsonException or HttpRequestException or IOException)
             { /* A malformed or oversized error body never replaces the bounded status classification. */ }

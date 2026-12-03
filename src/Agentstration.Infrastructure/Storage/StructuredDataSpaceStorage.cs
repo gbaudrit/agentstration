@@ -123,18 +123,22 @@ internal sealed class StructuredDataSpaceStorage(
         }
         catch (AscException ex)
         {
+            var isPublic = AscValidation.IsProviderDiagnostic(ex.ProviderFailure, ex.Code, ex.Message);
             var status = ex.Code switch
             {
                 "forbidden" => 403,
-                "backend_timeout" => 504,
+                "provider_timeout" => 504,
                 "provider_unavailable" => 503,
                 "provider_stale" => 409,
-                _ when AscDocumentBackendErrors.IsTransient(ex.Code) => 503,
+                _ when isPublic && ex.ProviderFailure == AscProviderFailureKind.Timeout => 504,
+                _ when isPublic && ex.ProviderFailure == AscProviderFailureKind.Unavailable => 503,
+                _ when isPublic => 422,
                 _ when ex.Code.Contains("conflict", StringComparison.Ordinal) => 409,
                 _ => 422
             };
             var code = (ex.Code.StartsWith("provider_", StringComparison.Ordinal) ? "data_space_" : "data_space_provider_") + ex.Code;
-            throw new DataSpaceException(code, DataSpaceProviderDiagnostics.Message(code) ?? "The provider refused the structured operation.", status);
+            var message = isPublic ? ex.Message : DataSpaceProviderDiagnostics.Message(code) ?? "The provider refused the structured operation.";
+            throw new DataSpaceException(code, message, status) { IsPublicDiagnostic = isPublic };
         }
         catch (HttpRequestException error) when (error.StatusCode is null || (int)error.StatusCode >= 500)
         {

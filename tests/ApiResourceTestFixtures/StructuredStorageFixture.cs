@@ -218,13 +218,14 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
         private readonly ConcurrentDictionary<string, MemoryDocumentProvider> providers = new(StringComparer.Ordinal);
         public int Configurations { get; private set; }
         public bool UseWrongDocumentSchema { get; set; }
-        public string? FailureCode { get; set; }
+        public AscDocumentError? Failure { get; set; }
         public AepStorageBindingRequest? Last { get; private set; }
         public IReadOnlyList<AepStorageTypeContribution> Contributions => PostgreSqlStorageTypes.Contributions;
         public async ValueTask<AscDocumentBinding> CreateAsync(AepStorageBindingRequest request, ClaimsPrincipal caller, CancellationToken ct)
         {
             Configurations++; Last = request;
-            if (FailureCode is { } failure) throw new AscException(failure, "PRIVATE PROVIDER DETAILS");
+            if (Failure is { } failure)
+                throw new AscException(failure.Code, failure.Message) { ProviderFailure = failure.ProviderFailure };
             var production = new PostgreSqlBindingFactory(new Options(), new Clients(secrets), limits: limits);
             var binding = await production.CreateAsync(request, caller, ct);
             if (postgres) return binding;

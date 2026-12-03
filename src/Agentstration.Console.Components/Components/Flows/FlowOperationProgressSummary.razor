@@ -8,6 +8,7 @@
         {
             var diagnostic = Localizer[$"OperationProgress.Error.{(errorCode == "data_space_provider_provider_unavailable" ? "data_space_provider_unavailable" : errorCode)}"];
             @if (!diagnostic.ResourceNotFound) { <span>@diagnostic.Value</span> }
+            else if (!string.IsNullOrWhiteSpace(ErrorMessage)) { <span>@ErrorMessage</span> }
             <code>@errorCode</code>
         }
     </Details>
@@ -20,6 +21,7 @@
     [Parameter] public DateTimeOffset? UpdatedAt { get; set; }
     [Parameter] public DateTimeOffset? CompletedAt { get; set; }
     [Parameter] public string? ErrorCode { get; set; }
+    [Parameter] public string? ErrorMessage { get; set; }
     [Parameter] public string? RunUrl { get; set; }
     private bool IsActive => State is not ("Succeeded" or "Failed" or "Cancelled" or "TimedOut");
     private TimeSpan? Elapsed => StartedAt is { } start && (CompletedAt ?? (IsActive ? Clock.GetUtcNow() : UpdatedAt)) is { } end ? end - start : null;
