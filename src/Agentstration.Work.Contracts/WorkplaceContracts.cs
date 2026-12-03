@@ -67,3 +67,5 @@ public sealed record TaskArtifactAddedEvent(string EventId, Guid WorkspaceId, lo
 public sealed record NotificationCreatedEvent(string EventId, Guid WorkspaceId, long Sequence, DateTimeOffset Timestamp, WorkNotification Notification) : WorkplaceEventContract(EventId, WorkspaceId, Sequence, Timestamp);
 public sealed record NotificationUpdatedEvent(string EventId, Guid WorkspaceId, long Sequence, DateTimeOffset Timestamp, WorkNotification Notification) : WorkplaceEventContract(EventId, WorkspaceId, Sequence, Timestamp);
 public sealed record UnreadNotificationCountChangedEvent(string EventId, Guid WorkspaceId, long Sequence, DateTimeOffset Timestamp, int Count) : WorkplaceEventContract(EventId, WorkspaceId, Sequence, Timestamp);
+
+public sealed record WorkplaceWorkCapabilities(bool CanRead, bool CanCreate, bool CanExecute);

@@ -18266,6 +18266,27 @@
         "routeEvidence": [],
         "interpretation": "Existing Tool component and browser regressions remain mapped; FR #1257 Preview evidence is recorded independently."
       }
+    },
+    {
+      "id": "workplace-plan-tasks",
+      "source": "src/Agentstration.Workplace.Web/Components/Pages/WorkPlanDetails.razor",
+      "host": "workplace",
+      "routes": [
+        "/w/{WorkspaceName}/projects/{ProjectId}/plans/{PlanId}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "At most 100 plan members retain hierarchy, live readiness, reviewed acceptance and separate technical attempts. Exact Flow targets and outputs reuse canonical services and TaskResultView.",
+      "validation": "source-reviewed-ux-scenario-blocked",
+      "trackingIssue": 928,
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "FormSection / shared controls / canonical Work contracts",
+        "domainSpecifications": [],
+        "componentTests": [
+          "tests/Agentstration.Workplace.Web.Tests/ProjectPlanningTests.cs"
+        ],
+        "interpretation": "New reusable journey remains blocked pending maintainer UX validation and implementation merge in #928. Ad hoc implementation smoke checks are documented separately."
+      }
     }
   ],
   "sourceAudit": [

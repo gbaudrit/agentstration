@@ -11,4 +11,104 @@
   <data name="StartEntry" xml:space="preserve"><value>Start a request</value></data>
   <data name="BackToDashboard" xml:space="preserve"><value>Back to dashboard</value></data>
   <data name="EntryLoadError" xml:space="preserve"><value>This way to start could not be loaded from the local Work API.</value></data>
+  <data name="AttemptStatus.Admitted" xml:space="preserve"><value>Admitted</value></data>
+  <data name="AttemptStatus.Cancelled" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="AttemptStatus.Completed" xml:space="preserve"><value>Completed</value></data>
+  <data name="AttemptStatus.Failed" xml:space="preserve"><value>Failed</value></data>
+  <data name="AttemptStatus.Submitted" xml:space="preserve"><value>Submitted</value></data>
+  <data name="ExecutionStatus.Cancelled" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="ExecutionStatus.Completed" xml:space="preserve"><value>Completed</value></data>
+  <data name="ExecutionStatus.Failed" xml:space="preserve"><value>Failed</value></data>
+  <data name="ExecutionStatus.Paused" xml:space="preserve"><value>Paused</value></data>
+  <data name="ExecutionStatus.Pending" xml:space="preserve"><value>Pending</value></data>
+  <data name="ExecutionStatus.Queued" xml:space="preserve"><value>Queued</value></data>
+  <data name="ExecutionStatus.Running" xml:space="preserve"><value>Running</value></data>
+  <data name="ExecutionStatus.WaitingForApproval" xml:space="preserve"><value>WaitingForApproval</value></data>
+  <data name="ExecutionStatus.WaitingForInput" xml:space="preserve"><value>WaitingForInput</value></data>
+  <data name="Outcome.Accepted" xml:space="preserve"><value>Accepted</value></data>
+  <data name="Outcome.Cancelled" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="Outcome.Failed" xml:space="preserve"><value>Failed</value></data>
+  <data name="Outcome.Pending" xml:space="preserve"><value>Awaiting review</value></data>
+  <data name="PlanStatus.Active" xml:space="preserve"><value>Active</value></data>
+  <data name="PlanStatus.Draft" xml:space="preserve"><value>Draft</value></data>
+  <data name="PlanStatus.Inactive" xml:space="preserve"><value>Inactive</value></data>
+  <data name="PlanStatus.Validated" xml:space="preserve"><value>Validated</value></data>
+  <data name="Plans.AcceptanceHelp" xml:space="preserve"><value>Technical completion does not imply functional acceptance. Review the evidence before recording a final outcome.</value></data>
+  <data name="Plans.Activate" xml:space="preserve"><value>Activate plan</value></data>
+  <data name="Plans.Advance" xml:space="preserve"><value>Advance execution</value></data>
+  <data name="Plans.CancelExecution" xml:space="preserve"><value>Cancel execution</value></data>
+  <data name="Plans.ChooseFlow" xml:space="preserve"><value>Choose a published Flow</value></data>
+  <data name="Plans.ChooseTask" xml:space="preserve"><value>Choose a task</value></data>
+  <data name="Plans.ConfirmExecution" xml:space="preserve"><value>I confirm execution with the selected Flow, inputs and connections.</value></data>
+  <data name="Plans.Create" xml:space="preserve"><value>Create a plan</value></data>
+  <data name="Plans.CreateHelp" xml:space="preserve"><value>Create a Draft plan with one atomic task or a composite with two required children. Validation and activation remain explicit.</value></data>
+  <data name="Plans.CreationProgress" xml:space="preserve"><value>Creation in progress. Retained plan identity:</value></data>
+  <data name="Plans.Deactivate" xml:space="preserve"><value>Deactivate plan</value></data>
+  <data name="Plans.Empty" xml:space="preserve"><value>No plans in this project</value></data>
+  <data name="Plans.EmptyHelp" xml:space="preserve"><value>Create a local plan or import plans from Shared work.</value></data>
+  <data name="Plans.Evidence" xml:space="preserve"><value>Review evidence</value></data>
+  <data name="Plans.Execution" xml:space="preserve"><value>Execution</value></data>
+  <data name="Plans.ExecutionConnections" xml:space="preserve"><value>Explicitly select the named connections required for this execution.</value></data>
+  <data name="Plans.ExecutionHelp" xml:space="preserve"><value>Select an exact published Flow and input for every atomic task, add each target, then confirm execution. Execution may call configured runtimes and external connections.</value></data>
+  <data name="Plans.ExecutionTask" xml:space="preserve"><value>Task to execute</value></data>
+  <data name="Plans.Flow" xml:space="preserve"><value>Published Flow</value></data>
+  <data name="Plans.Instruction" xml:space="preserve"><value>Task instructions</value></data>
+  <data name="Plans.Intent" xml:space="preserve"><value>Plan intent</value></data>
+  <data name="Plans.Lifecycle" xml:space="preserve"><value>Plan lifecycle</value></data>
+  <data name="Plans.LifecycleHelp" xml:space="preserve"><value>Validation reviews an exact revision. Activation enables readiness; execution requires another explicit action.</value></data>
+  <data name="Plans.Outcome" xml:space="preserve"><value>Reviewed outcome</value></data>
+  <data name="Plans.PendingCommand" xml:space="preserve"><value>The original command is retained until its result is known. Retry it or refresh the persisted state before preparing another command.</value></data>
+  <data name="Plans.PublishedFlows" xml:space="preserve"><value>Published Flows on this page</value></data>
+  <data name="Plans.ReadyCount" xml:space="preserve"><value>{0} tasks ready</value></data>
+  <data name="Plans.Reconcile" xml:space="preserve"><value>Refresh persisted state</value></data>
+  <data name="Plans.RecordOutcome" xml:space="preserve"><value>Record final outcome</value></data>
+  <data name="Plans.RetryTask" xml:space="preserve"><value>Retry this task explicitly</value></data>
+  <data name="Plans.ReviewOutcome" xml:space="preserve"><value>Review task outcome</value></data>
+  <data name="Plans.Revision" xml:space="preserve"><value>Revision {0}</value></data>
+  <data name="Plans.Start" xml:space="preserve"><value>Start execution</value></data>
+  <data name="Plans.TaskTitle" xml:space="preserve"><value>First task title</value></data>
+  <data name="Plans.Tasks" xml:space="preserve"><value>Tasks and dependencies</value></data>
+  <data name="Plans.UnmetDependencies" xml:space="preserve"><value>Waiting for accepted tasks:</value></data>
+  <data name="Plans.Validate" xml:space="preserve"><value>Validate revision</value></data>
+  <data name="Projects.Close" xml:space="preserve"><value>Close</value></data>
+  <data name="Projects.Conflict" xml:space="preserve"><value>The reviewed state has changed. Refresh and review it before sending a new request.</value></data>
+  <data name="Projects.Denied" xml:space="preserve"><value>You no longer have permission for this action. Refresh your access before continuing.</value></data>
+  <data name="Projects.NotFound" xml:space="preserve"><value>This item is unavailable in the current Workspace and account.</value></data>
+  <data name="Projects.Plans" xml:space="preserve"><value>Plans</value></data>
+  <data name="Projects.Refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="Projects.RequestFailed" xml:space="preserve"><value>The request could not be completed. Check the service and retry the original request when offered.</value></data>
+  <data name="Projects.RetryOriginal" xml:space="preserve"><value>Retry the same request</value></data>
+  <data name="Projects.Title" xml:space="preserve"><value>Projects</value></data>
+  <data name="Projects.Unavailable" xml:space="preserve"><value>Unavailable or incompatible. Check configuration and access.</value></data>
+  <data name="Readiness.Accepted" xml:space="preserve"><value>Accepted</value></data>
+  <data name="Readiness.Blocked" xml:space="preserve"><value>Blocked</value></data>
+  <data name="Readiness.Ready" xml:space="preserve"><value>Ready</value></data>
+  <data name="WorkError.dependency_not_accepted" xml:space="preserve"><value>A prerequisite has not been accepted.</value></data>
+  <data name="WorkError.plan_inactive" xml:space="preserve"><value>The plan is inactive.</value></data>
+  <data name="WorkError.task_not_pending" xml:space="preserve"><value>This task is no longer pending execution.</value></data>
+  <data name="WorkError.work_plan_not_active" xml:space="preserve"><value>This plan is not active.</value></data>
+  <data name="WorkError.work_plan_not_validated" xml:space="preserve"><value>Validate the current revision before activation.</value></data>
+  <data name="WorkError.work_plan_task_dependency_pending" xml:space="preserve"><value>A prerequisite task has not been functionally accepted.</value></data>
+  <data name="WorkError.work_plan_tasks_active" xml:space="preserve"><value>A member task is still executing. Wait for it or cancel its execution.</value></data>
+  <data name="Plans.AddTarget" xml:space="preserve"><value>Add this task to execution</value></data>
+  <data name="Plans.Composite" xml:space="preserve"><value>Create a composite with two required children</value></data>
+  <data name="Plans.CompositeTitle" xml:space="preserve"><value>Composite title</value></data>
+  <data name="Plans.Dependent" xml:space="preserve"><value>The second task requires acceptance of the first.</value></data>
+  <data name="Plans.OpenExecution" xml:space="preserve"><value>Open execution results</value></data>
+  <data name="Plans.Parent" xml:space="preserve"><value>Parent task:</value></data>
+  <data name="Plans.RemoveTarget" xml:space="preserve"><value>Remove execution target</value></data>
+  <data name="Plans.SecondInstruction" xml:space="preserve"><value>Second task instructions</value></data>
+  <data name="Plans.SecondTitle" xml:space="preserve"><value>Second task title</value></data>
+  <data name="WorkError.composite_outcome_derived" xml:space="preserve"><value>The composite outcome is derived from its required children.</value></data>
+  <data name="WorkError.dependencies_not_accepted" xml:space="preserve"><value>Prerequisite tasks have not been accepted.</value></data>
+  <data name="WorkError.plan_not_active" xml:space="preserve"><value>The plan is not active.</value></data>
+  <data name="WorkError.task_active" xml:space="preserve"><value>This task is currently executing.</value></data>
+  <data name="WorkError.task_intent_changed" xml:space="preserve"><value>The task intent has changed since plan validation.</value></data>
+  <data name="WorkError.task_outcome_terminal" xml:space="preserve"><value>This task already has a final functional outcome.</value></data>
+  <data name="WorkError.task_review_required" xml:space="preserve"><value>Review the execution result before recording a functional outcome.</value></data>
+  <data name="WorkError.task_unavailable" xml:space="preserve"><value>This task is unavailable.</value></data>
+  <data name="Plans.ExecutionOutput" xml:space="preserve"><value>Execution output</value></data>
+  <data name="Plans.InspectOutput" xml:space="preserve"><value>Inspect execution output</value></data>
+  <data name="Plans.NoOutput" xml:space="preserve"><value>No output has been retained for this execution.</value></data>
+  <data name="Projects.RequestFailedWithCode" xml:space="preserve"><value>The request could not be completed ({0}). Check configuration and retry the original request when offered.</value></data>
 </root>

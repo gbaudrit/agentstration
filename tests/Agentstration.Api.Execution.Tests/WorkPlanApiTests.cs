@@ -111,6 +111,20 @@ public sealed class WorkPlanApiTests
         Assert.AreEqual(HttpStatusCode.Forbidden, foreignRead.StatusCode);
     }
 
+    [TestMethod]
+    public async Task WorkplaceCapabilitiesReflectExistingPoliciesAndRejectForeignWorkspace()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        var capabilities = await client.GetFromJsonAsync<WorkplaceWorkCapabilities>("/api/workspaces/default/work-capabilities");
+        Assert.IsNotNull(capabilities);
+        Assert.IsTrue(capabilities.CanRead);
+        Assert.IsTrue(capabilities.CanCreate);
+        Assert.IsTrue(capabilities.CanExecute);
+        using var foreign = await client.GetAsync($"/api/workspaces/{Guid.NewGuid()}/work-capabilities");
+        Assert.AreEqual(HttpStatusCode.Forbidden, foreign.StatusCode);
+    }
+
     private static TransitionWorkPlanRequest Transition(WorkPlanResponse plan) => new(Guid.NewGuid(), plan.Version, plan.CurrentRevision, plan.Revision.Digest);
     private static WebApplicationFactory<global::Program> Factory() => new WebApplicationFactory<global::Program>()
         .WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));

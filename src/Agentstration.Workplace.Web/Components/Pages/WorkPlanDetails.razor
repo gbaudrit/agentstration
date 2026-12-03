@@ -1,0 +1,238 @@
+@page "/w/{WorkspaceName}/projects/{ProjectId:guid}/plans/{PlanId:guid}"
+@implements IDisposable
+@inject IWorkplaceApiClient Api
+@inject WorkplaceContextState WorkplaceContext
+@inject Microsoft.Extensions.Localization.IStringLocalizer<WorkplacePageStrings> Localizer
+<UnsavedNavigationGuard HasUnsavedChanges="@(() => command is not null || executionEdited || evidence.Length > 0)" />
+<PageTitle>@(plan?.Revision.Intent ?? T("Projects.Plans")) · Agentstration</PageTitle>
+<PageHeader Title="@(plan?.Revision.Intent ?? T("Projects.Plans"))" CollectionHref="@ProjectUrl" CollectionLabel="@(project?.DisplayName ?? T("Projects.Title"))">
+    <Metadata>@if (plan is not null) { <span>@T("PlanStatus." + plan.Status)</span><span>@Localizer["Plans.Revision", plan.CurrentRevision]</span> }</Metadata>
+    <Actions><button class="button-secondary" disabled="@(busy || command is not null)" @onclick="LoadAsync">@T("Projects.Refresh")</button></Actions>
+</PageHeader>
+@if (error is not null) { <p role="alert" class="error-banner">@error</p> }
+@if (loading) { <LoadingState /> }
+else if (plan is not null && project is not null && capabilities is not null)
+{
+    @if (command is not null)
+    {
+        <p role="status">@T("Plans.PendingCommand")</p><div class="work-actions"><button class="button-primary" disabled="@busy" @onclick="RetryAsync">@T("Projects.RetryOriginal")</button><button class="button-secondary" disabled="@busy" @onclick="DiscardCommandAsync">@T("Plans.Reconcile")</button></div>
+    }
+    <FormSection Title="@T("Plans.Lifecycle")" Description="@T("Plans.LifecycleHelp")">
+        @if (capabilities.CanExecute && command is null)
+        {
+            <div class="work-actions">
+                @if (plan.Status is WorkPlanStatus.Draft or WorkPlanStatus.Inactive) { <button class="button-secondary" disabled="@busy" @onclick='() => TransitionAsync("validate")'>@T("Plans.Validate")</button> }
+                @if (plan.Status == WorkPlanStatus.Validated) { <button class="button-primary" disabled="@busy" @onclick='() => TransitionAsync("activate")'>@T("Plans.Activate")</button> }
+                @if (plan.Status == WorkPlanStatus.Active) { <button class="button-secondary" disabled="@busy" @onclick='() => TransitionAsync("deactivate")'>@T("Plans.Deactivate")</button> }
+            </div>
+        }
+        <p>@Localizer["Plans.Revision", plan.CurrentRevision] · <code class="work-digest">@plan.Revision.Digest</code></p>
+    </FormSection>
+    <FormSection Title="@T("Plans.Tasks")" Description="@T("Plans.AcceptanceHelp")">
+        @foreach (var state in OrderedTasks)
+        {
+            var task = tasks.GetValueOrDefault(state.TaskId);
+            <article class="work-card" data-testid="workplace-plan-task">
+                <h3 id="@($"task-{state.TaskId:D}")">@(task?.Title ?? state.TaskId.ToString())</h3>
+                @if (task?.ParentTaskId is { } parent) { <p>@T("Plans.Parent") <a href="@($"#task-{parent:D}")">@(tasks.GetValueOrDefault(parent)?.Title ?? parent.ToString())</a></p> }<p>@task?.Instruction</p>
+                <p>@T("Readiness." + state.Readiness) · @T("Outcome." + state.Outcome) · @T("ExecutionStatus." + task?.Status)</p>
+                @foreach (var reason in state.Reasons) { <p>@WorkplaceWorkPresentation.Diagnostic(reason, Localizer)</p> }
+                @if (state.UnmetDependencies.Count > 0) { <p>@T("Plans.UnmetDependencies") @string.Join(", ", state.UnmetDependencies.Select(id => tasks.GetValueOrDefault(id)?.Title ?? id.ToString()))</p> }
+                @if (capabilities.CanExecute && state.Outcome == WorkTaskOutcome.Pending && task?.Kind == WorkTaskKind.Atomic && command is null)
+                {
+                    @if (reviewTask == state.TaskId)
+                    {
+                        <form @onsubmit="RecordOutcomeAsync" @onsubmit:preventDefault>
+                            <fieldset class="work-form-fields" disabled="@busy"><FormField Label="@T("Plans.Outcome")" Id="task-outcome"><ClearableSelect TValue="WorkTaskOutcome" id="task-outcome" @bind-Value="outcome">@foreach (var value in new[] { WorkTaskOutcome.Accepted, WorkTaskOutcome.Failed, WorkTaskOutcome.Cancelled }) { <option value="@value">@T("Outcome." + value)</option> }</ClearableSelect></FormField><FormField Label="@T("Plans.Evidence")" Id="task-evidence"><ClearableText Multiline="true" id="task-evidence" required maxlength="8000" @bind-Value="evidence" /></FormField></fieldset>
+                            <div class="work-actions"><button class="button-primary" disabled="@busy" type="submit">@T("Plans.RecordOutcome")</button><button class="button-secondary" type="button" @onclick="CloseReview">@T("Projects.Close")</button></div>
+                        </form>
+                    }
+                    else { <button class="button-secondary" disabled="@busy" @onclick="() => OpenReview(state.TaskId)">@T("Plans.ReviewOutcome")</button> }
+                }
+                @if (task?.Acceptance?.Evidence is { } acceptance) { <p>@acceptance.Evidence</p> }
+            </article>
+        }
+    </FormSection>
+    <FormSection Title="@T("Plans.Execution")" Description="@T("Plans.ExecutionHelp")">
+        @if (plan.Execution is not null && capabilities.CanExecute && command is null)
+        {
+            <div class="work-actions"><button class="button-secondary" disabled="@busy" @onclick='() => ControlAsync("advance")'>@T("Plans.Advance")</button><button class="button-secondary" disabled="@busy" @onclick='() => ControlAsync("cancel")'>@T("Plans.CancelExecution")</button></div>
+        }
+        @foreach (var attempt in plan.Attempts.OrderByDescending(value => value.AdmittedAt))
+        {
+            <article class="work-card"><h3>@(tasks.GetValueOrDefault(attempt.TaskId)?.Title ?? attempt.TaskId.ToString())</h3><p>@T("AttemptStatus." + attempt.Status) · @attempt.Flow.FlowId.Value · @attempt.Flow.Version</p><p>@attempt.UpdatedAt.LocalDateTime.ToString("g") · <a href="@($"/w/{Uri.EscapeDataString(WorkspaceName)}/tasks/{attempt.TaskId:D}")">@T("Plans.OpenExecution")</a></p>
+                <div class="work-actions"><button class="button-secondary" disabled="@busy" @onclick="() => ReadOutputAsync(attempt)">@T("Plans.InspectOutput")</button></div>
+                @if (outputs.TryGetValue(attempt.Id, out var output)) { <TaskResultView Result="output" /> }
+                @if (attempt.Diagnostic is not null) { <p>@WorkplaceWorkPresentation.Diagnostic(attempt.Diagnostic, Localizer)</p> }
+                @if (capabilities.CanExecute && command is null && attempt.Status is WorkPlanAttemptStatus.Failed or WorkPlanAttemptStatus.Cancelled) { <button class="button-secondary" disabled="@busy" @onclick='() => ControlAsync("retry", attempt.TaskId)'>@T("Plans.RetryTask")</button> }
+            </article>
+        }
+        @if (plan.Status == WorkPlanStatus.Active && capabilities.CanExecute && command is null && plan.Execution is null)
+        {
+            @foreach (var target in executionTargets)
+            {
+                <article class="work-card"><strong>@tasks[target.TaskId].Title</strong><p>@target.Flow.FlowId.Value · @target.Flow.Version</p><p>@string.Join(", ", target.Connections)</p><button class="button-secondary" type="button" @onclick="() => RemoveTarget(target.TaskId)">@T("Plans.RemoveTarget")</button></article>
+            }
+            <form @onsubmit="AddTarget" @onsubmit:preventDefault>
+                <fieldset class="work-form-fields" disabled="@busy">
+                    <FormField Label="@T("Plans.ExecutionTask")" Id="execution-task"><ClearableSelect TValue="Guid?" id="execution-task" @bind-Value="selectedTask"><option value="">@T("Plans.ChooseTask")</option>@foreach (var task in tasks.Values.Where(value => plan.Revision.TaskIds.Contains(value.Id) && value.Kind == WorkTaskKind.Atomic && executionTargets.All(target => target.TaskId != value.Id))) { <option value="@task.Id">@task.Title</option> }</ClearableSelect></FormField>
+                    <FormField Label="@T("Plans.Flow")" Id="execution-flow"><ClearableSelect TValue="string" id="execution-flow" Value="@selectedFlow" ValueChanged="SelectFlowAsync"><option value="">@T("Plans.ChooseFlow")</option>@for (var index = 0; index < flows.Count; index++) { var flow = flows[index]; <option value="@index">@(flow.DisplayName ?? flow.Name) · @flow.Namespace.Value · @flow.PublishedVersion</option> }</ClearableSelect></FormField>
+                    <div class="work-pagination"><button type="button" class="button-secondary" disabled="@(flowSkip == 0)" @onclick="PreviousFlowsAsync">@T("Projects.Previous")</button><span>@T("Plans.PublishedFlows")</span><button type="button" class="button-secondary" disabled="@(!moreFlows)" @onclick="NextFlowsAsync">@T("Projects.Next")</button></div>
+                    @if (flowVersion is not null) { <JsonSchemaInputEditor @key="flowVersion" Schema="@flowVersion.Graph?.ResolveInputSchema()" Value="input" ValueChanged="InputChanged" ValidationChanged="state => inputValid = state.IsValid" Disabled="@busy" /> }
+                    @if (project.ConnectionRequirements.Count > 0)
+                    {
+                        <p>@T("Plans.ExecutionConnections")</p>@foreach (var connection in project.ConnectionRequirements) { <label class="work-check"><input type="checkbox" checked="@selectedConnections.Contains(connection.Name)" @onchange="args => ToggleConnection(connection.Name, args.Value is true)" />@connection.Name · @connection.Contract</label> }
+                    }
+
+                </fieldset>
+                <button class="button-secondary" disabled="@(busy || !inputValid || flowVersion is null || selectedTask is null)" type="submit">@T("Plans.AddTarget")</button>
+            </form>
+            <label class="work-check"><input type="checkbox" @bind="confirmExecution" disabled="@busy" />@T("Plans.ConfirmExecution")</label>
+            <button class="button-primary" disabled="@(busy || !confirmExecution || !AllTargetsConfigured)" @onclick="StartAsync">@T("Plans.Start")</button>
+        }
+    </FormSection>
+}
+@code {
+    [Parameter] public string WorkspaceName { get; set; } = "";
+    [Parameter] public Guid ProjectId { get; set; }
+    [Parameter] public Guid PlanId { get; set; }
+    private CancellationTokenSource lifetime = new();
+    private string? identity;
+    private WorkProjectResponse? project;
+    private WorkPlanResponse? plan;
+    private WorkplaceWorkCapabilities? capabilities;
+    private Dictionary<Guid, WorkTaskTreeNodeResponse> tasks = [];
+    private Dictionary<Guid, WorkTaskResult> outputs = [];
+    private IEnumerable<WorkPlanTaskStateResponse> OrderedTasks => plan is null ? [] : plan.Tasks.OrderBy(state => HierarchyPath(state.TaskId), StringComparer.Ordinal);
+    private string HierarchyPath(Guid id)
+    {
+        var parts = new Stack<string>(); var seen = new HashSet<Guid>();
+        while (tasks.TryGetValue(id, out var task) && seen.Add(id) && seen.Count <= 8) { parts.Push(task.Title + "/" + id); if (task.ParentTaskId is not { } parent) break; id = parent; }
+        return string.Join("/", parts);
+    }
+    private IReadOnlyList<FlowSummaryResponse> flows = [];
+    private FlowVersionResponse? flowVersion;
+    private string selectedFlow = "", evidence = "";
+    private Guid? selectedTask, reviewTask;
+    private WorkTaskOutcome outcome = WorkTaskOutcome.Accepted;
+    private JsonElement input = JsonSerializer.SerializeToElement(new { });
+    private bool inputValid, confirmExecution, executionEdited, moreFlows;
+    private HashSet<string> selectedConnections = [];
+    private List<WorkPlanExecutionTargetRequest> executionTargets = [];
+    private bool AllTargetsConfigured => plan is not null && executionTargets.Count > 0 && plan.Revision.TaskIds.Where(id => tasks[id].Kind == WorkTaskKind.Atomic).Order().SequenceEqual(executionTargets.Select(target => target.TaskId).Order());
+    private int flowSkip;
+    private bool loading = true, busy;
+    private string? error;
+    private Func<CancellationToken, Task>? command;
+    private string ProjectUrl => $"/w/{Uri.EscapeDataString(WorkspaceName)}/projects/{ProjectId:D}?section=plans";
+    protected override async Task OnParametersSetAsync()
+    {
+        var next = WorkspaceName + "/" + ProjectId + "/" + PlanId;
+        if (next == identity) return;
+        identity = next; lifetime.Cancel(); lifetime.Dispose(); lifetime = new(); busy = false; command = null; executionEdited = false;
+        executionTargets = []; outputs = []; flowSkip = 0; project = null; plan = null; tasks = []; flows = []; flowVersion = null; selectedTask = null; selectedFlow = ""; selectedConnections = []; reviewTask = null; evidence = ""; confirmExecution = false;
+        await LoadAsync();
+    }
+    private async Task LoadAsync()
+    {
+        var current = identity; var token = lifetime.Token; busy = true; loading = plan is null; error = null;
+        try
+        {
+            var workspace = await Api.GetWorkspaceAsync(WorkspaceName, token);
+            var access = await Api.GetWorkCapabilitiesAsync(WorkspaceName, token);
+            var value = await Api.GetProjectAsync(WorkspaceName, ProjectId, token);
+            if (!value.PlanIds.Contains(PlanId)) throw new WorkplaceApiException(System.Net.HttpStatusCode.NotFound, "work_plan_not_found");
+            var detail = await Api.GetPlanAsync(WorkspaceName, PlanId, token);
+            var nodes = new Dictionary<Guid, WorkTaskTreeNodeResponse>();
+            foreach (var task in detail.Revision.TaskIds) { if (nodes.ContainsKey(task)) continue; var tree = await Api.GetTaskTreeAsync(WorkspaceName, task, token); foreach (var node in tree.Tasks) nodes[node.Id] = node; }
+            if (identity != current || token.IsCancellationRequested) return;
+            WorkplaceContext.SetWorkspace(workspace.Name, workspace.DisplayName, workspace.OrganizationName, workspace.OrganizationDisplayName, workspace.UserDisplayName, workspace.Id);
+            project = value; plan = detail; tasks = nodes; capabilities = access;
+            if (detail.Status == WorkPlanStatus.Active && detail.Execution is null && access.CanExecute)
+            {
+                try { await LoadFlowsAsync(); }
+                catch (HttpRequestException exception) { flows = []; error = WorkplaceWorkPresentation.Error(exception, Localizer); }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception exception) { if (identity == current) { error = WorkplaceWorkPresentation.Error(exception, Localizer); project = null; plan = null; tasks = []; capabilities = null; } }
+        finally { if (identity == current) { loading = false; busy = false; } }
+    }
+    private async Task ReadOutputAsync(WorkPlanAttemptResponse attempt)
+    {
+        if (busy || plan is null) return; busy = true; error = null;
+        try
+        {
+            var run = await Api.GetWorkFlowRunAsync(attempt.FlowRunId, lifetime.Token);
+            if (run.Output is { } output) outputs[attempt.Id] = new(new(attempt.Id), new(plan.WorkspaceId), new(attempt.TaskId), attempt.FlowRunId, WorkTaskResultKind.Json, T("Plans.ExecutionOutput"), output, attempt.UpdatedAt);
+            else error = T("Plans.NoOutput");
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) { outputs.Remove(attempt.Id); error = WorkplaceWorkPresentation.Error(exception, Localizer); }
+        finally { busy = false; }
+    }
+    private async Task LoadFlowsAsync() { var page = await Api.ListWorkFlowsAsync(flowSkip, lifetime.Token); flows = page.Value.Where(value => value.Enabled && value.PublishedVersion is not null).ToArray(); moreFlows = page.NextLink is not null; }
+    private Task PreviousFlowsAsync() => ChangeFlowsAsync(Math.Max(0, flowSkip - 25));
+    private Task NextFlowsAsync() => ChangeFlowsAsync(flowSkip + 25);
+    private async Task ChangeFlowsAsync(int skip) { busy = true; error = null; try { flowSkip = skip; selectedFlow = ""; flowVersion = null; await LoadFlowsAsync(); } catch (Exception exception) { error = WorkplaceWorkPresentation.Error(exception, Localizer); } finally { busy = false; } }
+    private async Task SelectFlowAsync(string value)
+    {
+        selectedFlow = value ?? ""; flowVersion = null; executionEdited = true; confirmExecution = false;
+        if (!int.TryParse(selectedFlow, out var index) || index < 0 || index >= flows.Count) return;
+        busy = true; error = null;
+        try { var flow = flows[index]; flowVersion = await Api.GetWorkFlowAsync(flow.Id, flow.Namespace, flow.PublishedVersion!, flow.ScopeRef, lifetime.Token); input = JsonSerializer.SerializeToElement(new { }); inputValid = true; }
+        catch (Exception exception) { error = WorkplaceWorkPresentation.Error(exception, Localizer); }
+        finally { busy = false; }
+    }
+    private void InputChanged(JsonElement value) { input = value; executionEdited = true; }
+    private void ToggleConnection(string name, bool enabled) { if (enabled) selectedConnections.Add(name); else selectedConnections.Remove(name); executionEdited = true; }
+    private Task TransitionAsync(string action)
+    {
+        if (plan is null || busy || command is not null) return Task.CompletedTask;
+        var request = new TransitionWorkPlanRequest(Guid.NewGuid(), plan.Version, plan.CurrentRevision, plan.Revision.Digest);
+        command = async token => { plan = await Api.TransitionPlanAsync(WorkspaceName, PlanId, action, request, token); };
+        return RetryAsync();
+    }
+    private Task ControlAsync(string action, Guid? task = null)
+    {
+        if (plan is null || busy || command is not null) return Task.CompletedTask;
+        var request = new ControlWorkPlanExecutionRequest(Guid.NewGuid(), plan.Version, task);
+        command = async token => { plan = await Api.ControlPlanAsync(WorkspaceName, PlanId, action, request, token); };
+        return RetryAsync();
+    }
+    private void AddTarget()
+    {
+        if (flowVersion is null || selectedTask is null || !inputValid || busy || !tasks.TryGetValue(selectedTask.Value, out var selected) || selected.Kind != WorkTaskKind.Atomic || plan?.Revision.TaskIds.Contains(selectedTask.Value) != true || executionTargets.Any(target => target.TaskId == selectedTask)) return;
+        executionTargets.Add(new(selectedTask.Value, new(new(flowVersion.FlowId, flowVersion.Namespace), flowVersion.Version, false, flowVersion.Namespace, flowVersion.ScopeRef), input.Clone()) { Connections = selectedConnections.Order().ToArray() });
+        selectedTask = null; executionEdited = true; confirmExecution = false;
+    }
+    private void RemoveTarget(Guid task) { executionTargets.RemoveAll(target => target.TaskId == task); confirmExecution = false; }
+    private Task StartAsync()
+    {
+        if (plan is null || !AllTargetsConfigured || !confirmExecution || busy || command is not null) return Task.CompletedTask;
+        var request = new StartWorkPlanExecutionRequest(Guid.NewGuid(), plan.Version, plan.CurrentRevision, plan.Revision.Digest, executionTargets.ToArray()) { ProjectId = ProjectId };
+        command = async token => { plan = await Api.StartPlanAsync(WorkspaceName, PlanId, request, token); };
+        return RetryAsync();
+    }
+    private void OpenReview(Guid id) { reviewTask = id; evidence = ""; outcome = WorkTaskOutcome.Accepted; }
+    private void CloseReview() { reviewTask = null; evidence = ""; }
+    private Task RecordOutcomeAsync()
+    {
+        if (reviewTask is not { } id || !tasks.TryGetValue(id, out var task) || string.IsNullOrWhiteSpace(evidence) || busy || command is not null) return Task.CompletedTask;
+        var request = new RecordWorkTaskOutcomeRequest(Guid.NewGuid(), task.Version, outcome, evidence.Trim());
+        command = async token => { await Api.RecordTaskOutcomeAsync(WorkspaceName, id, request, token); };
+        return RetryAsync();
+    }
+    private async Task RetryAsync()
+    {
+        if (busy || command is null || capabilities?.CanExecute != true) return;
+        busy = true; error = null;
+        try { await command(lifetime.Token); command = null; executionEdited = false; CloseReview(); await LoadAsync(); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) { error = WorkplaceWorkPresentation.Error(exception, Localizer); }
+        finally { busy = false; }
+    }
+    private async Task DiscardCommandAsync() { command = null; await LoadAsync(); }
+    private string T(string key) => Localizer[key];
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); GC.SuppressFinalize(this); }
+}

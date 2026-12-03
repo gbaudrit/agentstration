@@ -65,6 +65,13 @@ public sealed class WorkPlanExecutionApiTests
                 Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode, await started.Content.ReadAsStringAsync());
                 plan = await WaitAsync(client, prefix, plan => plan.Attempts.Count == 1
                     && plan.Attempts[0].Status == (fail ? WorkPlanAttemptStatus.Failed : WorkPlanAttemptStatus.Completed));
+                var taskView = (await client.GetFromJsonAsync<WorkTaskResponse>($"/api/workspaces/default/tasks/{first}"))!;
+                Assert.AreEqual(first, taskView.Id);
+                Assert.AreEqual(plan.WorkspaceId, taskView.WorkspaceId);
+                Assert.AreEqual("Collect", taskView.Title);
+                Assert.AreEqual(fail ? WorkTaskStatus.Failed : WorkTaskStatus.Completed, taskView.Status);
+                using var foreignTask = await client.GetAsync($"/api/workspaces/{Guid.NewGuid()}/tasks/{first}");
+                Assert.AreEqual(HttpStatusCode.Forbidden, foreignTask.StatusCode);
                 Assert.AreEqual(WorkTaskOutcome.Pending, plan.Tasks.Single(task => task.TaskId == first).Outcome);
                 Assert.AreEqual(WorkPlanTaskReadiness.Blocked, plan.Tasks.Single(task => task.TaskId == second).Readiness);
                 Assert.AreEqual(projectId, plan.Attempts[0].ProjectContext!.ProjectId);

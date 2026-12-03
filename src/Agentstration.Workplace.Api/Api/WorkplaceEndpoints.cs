@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Agentstration.Application.Work;
 using Agentstration.Extensions;
 using Agentstration.Extensions.Aep;
@@ -70,6 +71,14 @@ public static partial class WorkplaceEndpoints
         MapWorkData(workspaces);
         MapWorkOrganization(workspaces);
         MapWorkUsage(workspaces);
+        workspaces.MapGet("/work-capabilities", async (HttpContext http, Microsoft.AspNetCore.Authorization.IAuthorizationService authorization) =>
+            Results.Ok(new WorkplaceWorkCapabilities(
+                (await authorization.AuthorizeAsync(http.User, null, AgentstrationPolicies.CanReadRuns)).Succeeded,
+                (await authorization.AuthorizeAsync(http.User, null, AgentstrationPolicies.CanRunFlows)).Succeeded,
+                (await authorization.AuthorizeAsync(http.User, null, AgentstrationPolicies.CanExecuteRuns)).Succeeded)))
+            .RequireAuthorization(AgentstrationPolicies.WorkspaceReader)
+            .WithSummary("Read current Workspace work permissions for Workplace presentation")
+            .Produces<WorkplaceWorkCapabilities>();
         workspaces.MapGet("/projects", ListWorkProjectsAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         workspaces.MapGet("/projects/{projectId:guid}", GetWorkProjectAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         workspaces.MapGet("/projects/{projectId:guid}/task-provider", DiscoverTaskProviderAsync).RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
