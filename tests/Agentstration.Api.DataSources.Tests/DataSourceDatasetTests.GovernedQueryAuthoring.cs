@@ -78,6 +78,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual("data_source_query_invalid", unauthorized.Code);
 
         var tools = factory.Services.GetRequiredService<DataSourceQueryToolService>();
+        var toolSets = factory.Services.GetRequiredService<ToolSetService>();
         var exposure = await tools.SetExposureAsync(draft.Value, true, null, default);
         Assert.IsNotNull(exposure.Tool);
         var tool = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<ToolResource>(
@@ -121,6 +122,27 @@ public sealed partial class DataSourceDatasetTests
         var updatedTool = (await adoption.Content.ReadFromJsonAsync<DataSourceQueryExposure>())!;
         Assert.AreEqual(revised.ContractDigest, updatedTool.ContractDigest);
         Assert.AreNotEqual(exposure.Tool, updatedTool.Tool);
+
+        var defaultTool = await tools.SetExposureAsync(defaultQuery, true, null, default);
+        var setPath = $"/api/datasourcequeries/tools/set?scopeRef=/instance&sourceUid={source.Uid}";
+        var set = (await client.GetFromJsonAsync<ResourceReference>(setPath))!;
+        var shared = (await toolSets.GetExactAsync(Owner, source.Namespace, set.Name, default))!.Value;
+        var sharedVersion = (await toolSets.GetVersionExactAsync(Owner, source.Namespace, set.Name, shared.Definition.Version, default))!.Value;
+        CollectionAssert.AreEquivalent(new[] { updatedTool.Tool!.Name, defaultTool.Tool!.Name },
+            sharedVersion.Members.Select(member => member.ToolName).ToArray());
+        using var sync = await client.PutAsync(setPath, null);
+        Assert.AreEqual(HttpStatusCode.OK, sync.StatusCode, await sync.Content.ReadAsStringAsync());
+        Assert.AreEqual(shared.Generation, (await toolSets.GetExactAsync(Owner, source.Namespace, set.Name, default))!.Value.Generation);
+
+        await tools.SetExposureAsync(draft.Value, false, null, default);
+        var current = (await toolSets.GetExactAsync(Owner, source.Namespace, set.Name, default))!.Value;
+        Assert.AreEqual(defaultTool.Tool, current.Definition.Members.Single().Tool);
+        Assert.AreNotEqual(shared.Definition.Version, current.Definition.Version);
+        await tools.SetExposureAsync(defaultQuery, false, null, default);
+        var inactive = (await toolSets.GetExactAsync(Owner, source.Namespace, set.Name, default))!.Value;
+        Assert.IsFalse(inactive.Definition.Enabled);
+        Assert.IsEmpty(inactive.Definition.Members);
+        Assert.HasCount(2, (await toolSets.GetVersionExactAsync(Owner, source.Namespace, set.Name, shared.Definition.Version, default))!.Value.Members);
     }
 
     [TestMethod]

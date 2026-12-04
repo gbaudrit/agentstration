@@ -502,4 +502,8 @@
   <data name="Queries.DateHelp" xml:space="preserve"><value>Date in YYYY-MM-DD format.</value></data>
   <data name="Queries.DateTimeHelp" xml:space="preserve"><value>ISO 8601 date and time with a time zone.</value></data>
   <data name="Queries.ErrorTitle" xml:space="preserve"><value>Query error</value></data>
+  <data name="Queries.OpenTool" xml:space="preserve"><value>Open Tool</value></data>
+  <data name="Queries.LinkedTool" xml:space="preserve"><value>Linked Tool</value></data>
+  <data name="Queries.OpenToolSet" xml:space="preserve"><value>Open the source ToolSet</value></data>
+  <data name="Queries.PreviewCriteriaChanged" xml:space="preserve"><value>These are the previous results. Run the Query again to apply the current criteria.</value></data>
 </root>

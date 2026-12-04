@@ -36,6 +36,10 @@ else
             @if (IsDefault) { <ResourceMetadataBadge Value="@L("Queries.Default")" /> }
         </Metadata>
         <Actions>
+            @if (ExposedToolUrl is { } toolUrl)
+            {
+                <a class="button-secondary" href="@toolUrl"><UiIcon Name="arrow-up-right" />@L("Queries.OpenTool")</a>
+            }
             @if (CanManage && saved is not null)
             {
                 <ResourceActivationToggle Enabled="exposed" EnabledChanged="ChangeExposureAsync"
@@ -52,15 +56,16 @@ else
                 <a class="button-secondary" href="@DataSourceQueryNavigation.Create(source, Scope, Services, duplicate: saved.Value.Name)">@L("Queries.Duplicate")</a>
             }
         </Actions>
-        <OverviewConfiguration>
-            @if (saved is not null)
+        <OverviewContent>
+            @if (ExposedToolUrl is { } toolUrl)
             {
-                <dl class="resource-facts">
-                    <div><dt>@L("Queries.Source")</dt><dd><a href="@CollectionUrl">@source?.Definition.DisplayName</a></dd></div>
-                    <div><dt>@L("Queries.Version")</dt><dd>@(versions.FirstOrDefault()?.Version ?? L("Queries.Unpublished"))</dd></div>
-                    <div><dt>@L("Queries.OutputSchema")</dt><dd>@(versions.FirstOrDefault()?.Shape?.RowSchema.TryGetProperty("properties", out var fields) == true ? string.Join(", ", fields.EnumerateObject().Select(field => field.Name)) : "—")</dd></div>
-                </dl>
+                <ResourceQuickActions Title="@L("Queries.LinkedTool")" TestId="query-linked-tool">
+                    <a class="button-primary" href="@toolUrl"><UiIcon Name="arrow-up-right" />@L("Queries.OpenTool")</a>
+                </ResourceQuickActions>
             }
+        </OverviewContent>
+        <OverviewConfiguration>
+            <DataSourceQueryConfigurationSummary SourceName="@source?.Definition.DisplayName" SourceUrl="@CollectionUrl" LatestVersion="@versions.FirstOrDefault()" />
         </OverviewConfiguration>
         <DefinitionContent Context="section">
             @if (draft is not null)
@@ -139,10 +144,13 @@ else
     private Draft? draft;
     private ResourceLoadState load = new(ResourceLoadStatus.Loading);
     private bool busy, dirty, updateTool, exposed;
+    private bool criteriaChanged;
+    private ResourceReference? exposedTool;
     private string selectedAcquisition = "", publishVersion = "1.0.0";
     private string? error, errorId, errorCode, errorDetails, notice, nextCursor, exposureContract;
     private string runVersion = "";
     private DataSourceQueryParameters? previewParameters;
+    private string? ExposedToolUrl => exposed && exposedTool is { } tool ? DataSourceQueryNavigation.Tool(tool, Services) : null;
     private string ResourceYaml => saved is null ? "" : ResourceManifestSerializer.ToYaml(new { saved.Value.ApiVersion, saved.Value.Kind, saved.Value.Metadata, saved.Value.ScopeRef, saved.Value.Definition });
     private string L(string key) => Localizer[key].Value;
 
@@ -271,7 +279,7 @@ else
                     }
                 </FormGrid>
                 <DataSourceQueryParameters @key="runVersion" @ref="previewParameters" Shape="@(PreviewVersion is { } version ? version.Shape : shape)"
-                    Fields="@(PreviewVersion is { } published ? published.Definition.Fields : draft.Fields)" Disabled="busy" Changed="ClearPreview" />
+                    Fields="@(PreviewVersion is { } published ? published.Definition.Fields : draft.Fields)" Disabled="busy" Changed="OnCriteriaChanged" />
                 <FormActions Busy="busy">
                     @if (NeedsAcquisition)
                     {
@@ -290,9 +298,10 @@ else
         @if (result is not null)
         {
             <FormSection Title="@L("Queries.Results")">
+                @if (criteriaChanged) { <p class="muted" role="status">@L("Queries.PreviewCriteriaChanged")</p> }
                 @if (NeedsAcquisition) { <p class="muted"><CopyableValue Value="@result.AcquisitionId" /></p> }
                 <DataSourceQueryResultTable Result="result" />
-                @if (nextCursor is not null)
+                @if (!criteriaChanged && nextCursor is not null)
                 {
                     <FormActions Busy="busy">
                         <button type="button" class="button-secondary" disabled="@busy" @onclick="NextAsync">@L("Queries.Next")</button>
@@ -408,12 +417,18 @@ else
         result = null;
         nextCursor = null;
         effective = null;
+        criteriaChanged = false;
+        ClearError();
+    }
+
+    private void OnCriteriaChanged()
+    {
+        criteriaChanged = result is not null;
         ClearError();
     }
 
     private Task PreviewAsync() => PerformAsync(async () =>
     {
-        ClearPreview();
         var request = new DataSourceQueryExecutionRequest { AcquisitionId = NeedsAcquisition ? EmptyAsNull(selectedAcquisition) : null };
         if (previewParameters is not null && !previewParameters.TryApply(request, out request, out error, out errorDetails)) return;
         if (PreviewVersion is not null)
@@ -426,6 +441,7 @@ else
         effective = preview.EffectiveQuery;
         result = preview.Result;
         nextCursor = null;
+        criteriaChanged = false;
     });
     private Task ChangeExposureAsync(bool value) => PerformAsync(async () =>
     {
@@ -440,6 +456,7 @@ else
     private void SetExposure(DataSourceQueryExposure value)
     {
         exposed = value.Enabled;
+        exposedTool = value.Tool;
         exposureContract = value.ContractDigest;
     }
     private Task NextAsync() => PerformAsync(() => RunPublishedCoreAsync(new() { Cursor = nextCursor }));
@@ -449,6 +466,7 @@ else
         result = execution.Result;
         effective = execution.EffectiveQuery;
         nextCursor = execution.NextCursor;
+        criteriaChanged = false;
     }
     private async Task SaveCoreAsync()
     {

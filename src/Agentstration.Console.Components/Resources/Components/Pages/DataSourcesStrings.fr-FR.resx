@@ -502,4 +502,8 @@
   <data name="Queries.DateHelp" xml:space="preserve"><value>Date au format AAAA-MM-JJ.</value></data>
   <data name="Queries.DateTimeHelp" xml:space="preserve"><value>Date et heure ISO 8601 avec fuseau horaire.</value></data>
   <data name="Queries.ErrorTitle" xml:space="preserve"><value>Erreur de Query</value></data>
+  <data name="Queries.OpenTool" xml:space="preserve"><value>Ouvrir le Tool</value></data>
+  <data name="Queries.LinkedTool" xml:space="preserve"><value>Tool associé</value></data>
+  <data name="Queries.OpenToolSet" xml:space="preserve"><value>Ouvrir le ToolSet de la source</value></data>
+  <data name="Queries.PreviewCriteriaChanged" xml:space="preserve"><value>Les résultats précédents restent affichés. Relancez la Query pour appliquer les critères actuels.</value></data>
 </root>

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
@@ -25,6 +26,8 @@ public interface IDataSourcesClient
     Task<DataSourceQueryExecutionResult> ExecuteQueryAsync(DataSourceQueryResource value, string? version, DataSourceQueryExecutionRequest request, CancellationToken ct = default) => throw new NotSupportedException();
     Task<ResourceReference> PublishQueryToolAsync(DataSourceQueryResource value, PublishDataSourceQueryToolRequest request, CancellationToken ct = default) => throw new NotSupportedException();
     Task<IReadOnlyList<DataSourceQueryToolPublication>> GetQueryToolsAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct = default) => throw new NotSupportedException();
+    Task<ResourceReference?> GetQueryToolSetAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct = default) => throw new NotSupportedException();
+    Task<ResourceReference?> SynchronizeQueryToolSetAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct = default) => throw new NotSupportedException();
     Task<DataSourceDocumentDescription> DescribeAcquisitionDocumentsAsync(ResourceNamespace ns, string id, CancellationToken ct = default) => throw new NotSupportedException();
     Task<DataSourceDocumentQueryResult> QueryAcquisitionDocumentsAsync(ResourceNamespace ns, string id, DataSourceDocumentQueryRequest request, CancellationToken ct = default) => throw new NotSupportedException();
     Task<ResourceReference> PublishAcquisitionDocumentToolAsync(ResourceNamespace ns, string id, PublishDataSourceDocumentToolRequest request, CancellationToken ct = default) => throw new NotSupportedException();
@@ -142,6 +145,17 @@ public sealed class DataSourcesApiClient(HttpClient httpClient) : IDataSourcesCl
         DocumentPostAsync<ResourceReference>(QueryPath(value.ScopeRef!.Value, value.Namespace, value.Name, "tools"), request, ct);
     public Task<IReadOnlyList<DataSourceQueryToolPublication>> GetQueryToolsAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct = default) =>
         ApiResponse.ReadAsync<IReadOnlyList<DataSourceQueryToolPublication>>(httpClient, $"api/datasourcequeries/tools?scopeRef={Uri.EscapeDataString(scope.Value)}&sourceUid={sourceUid}", ct);
+    public Task<ResourceReference?> GetQueryToolSetAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct = default) =>
+        QueryToolSetAsync(HttpMethod.Get, scope, sourceUid, ct);
+    public Task<ResourceReference?> SynchronizeQueryToolSetAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct = default) =>
+        QueryToolSetAsync(HttpMethod.Put, scope, sourceUid, ct);
+    private async Task<ResourceReference?> QueryToolSetAsync(HttpMethod method, ResourceScopeRef scope, Guid sourceUid, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(method, $"api/datasourcequeries/tools/set?scopeRef={Uri.EscapeDataString(scope.Value)}&sourceUid={sourceUid}");
+        using var response = await httpClient.SendAsync(request, ct);
+        await ApiResponse.EnsureSuccessAsync(response, ct);
+        return response.StatusCode == HttpStatusCode.NoContent ? null : await response.Content.ReadFromJsonAsync<ResourceReference>(ct);
+    }
     private static string QueryPath(ResourceScopeRef scope, ResourceNamespace ns, string name, string? action = null) =>
         $"api/datasourcequeries/{Uri.EscapeDataString(name)}{(action is null ? "" : "/" + action)}?scopeRef={Uri.EscapeDataString(scope.Value)}&namespace={Uri.EscapeDataString(ns.Value)}";
     public Task<DataSourceDocumentDescription> DescribeAcquisitionDocumentsAsync(ResourceNamespace ns, string id, CancellationToken ct = default) =>

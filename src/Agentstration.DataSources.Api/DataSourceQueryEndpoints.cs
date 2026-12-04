@@ -23,6 +23,16 @@ internal static class DataSourceQueryEndpoints
         group.MapGet("/tools", (Guid sourceUid, string scopeRef, DataSourceQueryToolService service, CancellationToken ct) => Run(async () =>
             Results.Ok(await service.ListAsync(ResourceScopeRef.Parse(scopeRef), sourceUid, ct))))
             .Produces<IReadOnlyList<DataSourceQueryToolPublication>>().RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapGet("/tools/set", (Guid sourceUid, string scopeRef, DataSourceQueryToolService service, CancellationToken ct) => Run(async () =>
+        {
+            var toolSet = await service.GetToolSetAsync(ResourceScopeRef.Parse(scopeRef), sourceUid, ct);
+            return toolSet is null ? Results.NoContent() : Results.Ok(toolSet);
+        })).Produces<ResourceReference>().Produces(204).RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapPut("/tools/set", (Guid sourceUid, string scopeRef, DataSourceQueryToolService service, CancellationToken ct) => Run(async () =>
+        {
+            var toolSet = await service.SynchronizeToolSetAsync(ResourceScopeRef.Parse(scopeRef), sourceUid, ct);
+            return toolSet is null ? Results.NoContent() : Results.Ok(toolSet);
+        })).Produces<ResourceReference>().Produces(204).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapGet("/authoring", (string sourceName, string sourceScope, string sourceNamespace, Guid sourceUid,
             string scopeRef, string? acquisitionId, DataSourceQueryService service, CancellationToken ct) => Run(async () =>
             Results.Ok(await service.AuthoringSourceAsync(new(sourceName, ResourceScopeRef.Parse(sourceScope), ResourceNamespace.Parse(sourceNamespace)),
@@ -115,6 +125,7 @@ internal static class DataSourceQueryEndpoints
         }
         catch (DataSourceAcquisitionException e) { return Problem(e.Code, 422); }
         catch (Agentstration.Tools.ToolDefinitionValidationException e) { return Problem(e.Code, 422); }
+        catch (Agentstration.Tools.ToolSetValidationException e) { return Problem(e.Code, 422); }
         catch (StorageException e) { return Problem(e.Code, e.StatusCode); }
         catch (ResourceConcurrencyException) { return Problem("resource_version_conflict", 409); }
         catch (ResourceScopeAccessDeniedException) { return Problem("data_source_query_access_denied", 403); }

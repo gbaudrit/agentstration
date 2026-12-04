@@ -2,6 +2,22 @@
 
 A `ToolDefinition` publishes a product-owned Tool. `definition.toolKind` selects `flow`, `relay` or `acquisition`. A relay fixes selected inputs of an existing governed Tool and exposes the remaining contract. It is independent of ASC and storage providers.
 
+## Data Source Query ToolSets
+
+Publishing a named Query relay or changing a Query’s Tool exposure updates the
+managed ToolSet for that Data Source in the Tool’s owning scope. The ToolSet uses
+the Data Source namespace. Its members reference the current managed exposure
+and available named Query relays in that scope. A membership change publishes
+a new immutable ToolSet version. When the last member is removed, the group is
+disabled and its published versions are retained.
+
+The Data Source’s Tools section links to this ToolSet and initializes it for
+previously published relays when an operator with resource write access opens
+the section. The REST operations are `GET` and `PUT /api/datasourcequeries/tools/set`,
+with `scopeRef` and `sourceUid` query parameters. `PUT` reconciles the group.
+ToolSet publication uses the existing Tool permissions, and Agents and Flows
+continue to reference exact published ToolSet versions.
+
 ## Independent publications and consumers
 
 Create/update drafts through `/api/tooldefinitions`. Select an explicit `major.minor.patch` version, then publish with `POST /api/tooldefinitions/{name}/versions` and `{ "version": "1.0.0" }`. Service/declarative callers may set `publish: true` to save and publish. Saving alone does not publish.

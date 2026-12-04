@@ -63,6 +63,10 @@ public sealed partial class DataSourceDatasetTests
         var tools = factory.Services.GetRequiredService<DataSourceQueryToolService>();
         var dynamicTool = await tools.PublishAsync(reference, new("alpha-dynamic", "Alpha dynamic", "1.0.0"), default);
         var exactTool = await tools.PublishAsync(reference, new("alpha-exact", "Alpha exact", "1.0.0", "9.0.0"), default);
+        var sourceToolSet = (await tools.GetToolSetAsync(Owner, source.Value.Uid, default))!;
+        var toolSets = factory.Services.GetRequiredService<ToolSetService>();
+        var projectedToolSet = (await toolSets.GetExactAsync(Owner, source.Value.Namespace, sourceToolSet.Name, default))!.Value;
+        CollectionAssert.AreEquivalent(new[] { dynamicTool, exactTool }, projectedToolSet.Definition.Members.Select(member => member.Tool).ToArray());
         var definitions = factory.Services.GetRequiredService<ToolDefinitionService>();
         var publishedBefore = (await definitions.GetInvocationAsync("alpha-dynamic.v1.0.0", default, default, Owner))!;
         var publishedTool = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<ToolResource>(

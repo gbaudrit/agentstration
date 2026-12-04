@@ -16,7 +16,7 @@
             <CollectionView TItem="DataSourceQueryToolPublication" Items="tools" Compact RowTestId="dataset-query-tool-row" IdentityLabel="@T("Tools")" InformationLabels="@(new[] { T("Queries.Version"), T("Queries.QueryVersion"), T("DatasetContentAcquisition") })">
                 <Toolbar>@CollectionToolbar</Toolbar>
                 <Identity Context="item"><CollectionIdentity DisplayName="@(item.DisplayName ?? item.Tool.Name)" Namespace="@((item.Tool.Namespace ?? ResourceNamespace.Default).Value)" Name="@item.Tool.Name" Href="@ToolUrl(item.Tool)" IconName="tools">
-                    <Indicators><ResourceScopeBadge ScopeRef="item.Tool.ScopeRef" Compact /></Indicators>
+                    <IconBadges><ResourceScopeBadge ScopeRef="item.Tool.ScopeRef" IconOnly /></IconBadges>
                 </CollectionIdentity></Identity>
                 <Information Context="item">
                     <CollectionValue Label="@T("Queries.Version")"><CollectionVersion Label="@T("Queries.Version")" Value="@item.ToolVersion" Compact /></CollectionValue>
@@ -58,11 +58,10 @@
             <CollectionView TItem="DataSourceQueryResource" Items="queries" Compact RowTestId="dataset-query-row" IdentityLabel="@T("Queries")" InformationLabels="@(UsesQueryAuthoring ? new[] { T("Queries.Expose") } : Array.Empty<string>())">
                 <Toolbar>@CollectionToolbar</Toolbar>
                 <Identity Context="item"><CollectionIdentity DisplayName="@item.Definition.DisplayName" Namespace="@item.Namespace.Value" Name="@item.Name" Href="@DataSourceQueryNavigation.Destination(item, Services, false)" IconName="search">
-                    <Indicators>
-                        <ResourceScopeBadge ScopeRef="item.ScopeRef" Compact />
+                    <NameSuffix>
                         @if (IsDefault(item)) { <ResourceMetadataBadge Value="@T("Queries.Default")" /> }
-                    </Indicators>
-                    <IconBadges><StatusBadge Text="@T(item.Definition.Enabled ? "Enabled" : "Disabled")" Status="@(item.Definition.Enabled ? UiStatus.Success : UiStatus.Neutral)" IconOnly /><ManagedResourceBadge IsManaged="item.Governance.IsManaged" IsReadOnly="@(item.ScopeRef != Owner)" IconOnly /></IconBadges>
+                    </NameSuffix>
+                    <IconBadges><ResourceScopeBadge ScopeRef="item.ScopeRef" IconOnly /><StatusBadge Text="@T(item.Definition.Enabled ? "Enabled" : "Disabled")" Status="@(item.Definition.Enabled ? UiStatus.Success : UiStatus.Neutral)" IconOnly /><ManagedResourceBadge IsManaged="item.Governance.IsManaged" IsReadOnly="@(item.ScopeRef != Owner)" IconOnly /></IconBadges>
                 </CollectionIdentity></Identity>
                 <Information Context="item">
                     @if (UsesQueryAuthoring)
@@ -77,6 +76,10 @@
                 </Information>
                 <Actions Context="item"><CollectionActions ResourceName="@item.Name">
                     <a href="@DataSourceQueryNavigation.Destination(item, Services, false)"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a>
+                    @if (tools.FirstOrDefault(tool => tool.QueryUid == item.Uid && tool.Managed && tool.Exposed) is { } exposure)
+                    {
+                        <a href="@ToolUrl(exposure.Tool)"><UiIcon Name="wrench" />@T("Queries.OpenTool")</a>
+                    }
                     @if (CanWrite && !IsDefault(item) && !item.Governance.IsManaged && item.ScopeRef == Owner)
                     {
                         @if (UsesQueryAuthoring)
@@ -148,6 +151,7 @@
     private readonly CancellationTokenSource cancellation = new();
     private IReadOnlyList<DataSourceQueryResource> queries = [];
     private IReadOnlyList<DataSourceQueryToolPublication> tools = [];
+    private ResourceReference? toolSet;
     private IReadOnlyList<DataSourceQueryVersionResource> versions = [];
     private ResourceSnapshot<DataSourceQueryResource>? selected;
     private DataSourceQueryExecutionResult? result;
@@ -161,6 +165,10 @@
     private bool UsesQueryAuthoring => Source.Definition.Dataset is { Structured: not null } or { Retained: false, Lifecycle.AllowDirect: true };
     private RenderFragment CollectionToolbar => @<ResourceToolbar Label="@T(ShowTools ? "Tools" : "Queries")">
         <Actions>
+            @if (ShowTools && toolSet is { } set)
+            {
+                <a class="button-secondary" href="@ResourceOwnershipContext.Resource(Services, "/tools/sets", set.Name, set.Namespace ?? ResourceNamespace.Default, set.ScopeRef)"><UiIcon Name="layers" />@T("Queries.OpenToolSet")</a>
+            }
             <button type="button" class="button-secondary" disabled="@busy" @onclick="RefreshAsync"><UiIcon Name="refresh" />@T("Refresh")</button>
             @if (!ShowTools && CanWrite && UsesQueryAuthoring)
             {
@@ -180,7 +188,7 @@
         if (loaded != Source.Uid || loadedScope != Owner.Value)
         {
             loaded = Source.Uid; loadedScope = Owner.Value; loading = true;
-            selected = null; versions = []; queries = []; tools = []; result = null; selectedUid = "";
+            selected = null; versions = []; queries = []; tools = []; toolSet = null; result = null; selectedUid = "";
             try { await LoadAsync(); } catch (Exception e) { error = e; } finally { loading = false; }
         }
         if (!ShowTools && !string.IsNullOrWhiteSpace(RequestedQuery) && ResourceScopeRef.TryParse(RequestedQueryOwner, out var requestedOwner))
@@ -204,6 +212,11 @@
         }
         queries = await Client.GetQueriesAsync(Owner, Source.Uid, cancellation.Token);
         tools = (await Client.GetQueryToolsAsync(Owner, Source.Uid, cancellation.Token)).Where(item => !item.Generic).ToArray();
+        if (ShowTools && tools.Any(item => item.QueryUid != Guid.Empty && item.Tool.ScopeRef == Owner))
+        {
+            toolSet = await (CanWrite ? Client.SynchronizeQueryToolSetAsync(Owner, Source.Uid, cancellation.Token)
+                : Client.GetQueryToolSetAsync(Owner, Source.Uid, cancellation.Token));
+        }
     }
     private Task RefreshAsync() => PerformAsync(LoadAsync);
     private Task SetExposureAsync(DataSourceQueryResource query, bool enabled) => PerformAsync(async () =>
@@ -271,7 +284,7 @@
         catch (Exception e) { error = e; }
         finally { busy = false; }
     }
-    private static string ToolUrl(ResourceReference value) => $"/tools/{Uri.EscapeDataString(value.Name)}?namespace={Uri.EscapeDataString((value.Namespace ?? ResourceNamespace.Default).Value)}&scopeRef={Uri.EscapeDataString(value.ScopeRef!.Value.Value)}";
+    private string ToolUrl(ResourceReference value) => DataSourceQueryNavigation.Tool(value, Services);
     private static string DefinitionUrl(ResourceReference value) => $"/tools/definitions/{Uri.EscapeDataString(value.Name)}?namespace={Uri.EscapeDataString((value.Namespace ?? ResourceNamespace.Default).Value)}&scopeRef={Uri.EscapeDataString(value.ScopeRef!.Value.Value)}";
     private string T(string key) => Localizer[key];
     public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }

@@ -6,6 +6,9 @@ namespace Agentstration.Web.Components;
 
 internal static class DataSourceQueryNavigation
 {
+    public static string Tool(ResourceReference tool, IServiceProvider services) =>
+        ResourceOwnershipContext.Resource(services, "/tools", tool.Name, tool.Namespace ?? ResourceNamespace.Default, tool.ScopeRef);
+
     public static string Destination(DataSourceQueryResource query, IServiceProvider services, bool edit)
     {
         if (query.ScopeRef is not { } owner) return "";

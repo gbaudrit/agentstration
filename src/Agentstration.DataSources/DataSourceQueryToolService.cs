@@ -14,9 +14,9 @@ public interface IDataSourceQueryToolResolver
     Task<ToolRelayTarget> ResolveGovernedAsync(ResourceScopeRef consumer, CancellationToken ct);
 }
 
-public sealed class DataSourceQueryToolService(DataSourceQueryService queries, ToolDefinitionService definitions,
+public sealed partial class DataSourceQueryToolService(DataSourceQueryService queries, ToolDefinitionService definitions,
     IDataSourceQueryToolResolver native, DataSourceDocumentAccessService documents, IResourceStore resources, ICurrentRequestContext current,
-    IRequestContextScopeFactory scopes, IAuthorizationService authorization)
+    IRequestContextScopeFactory scopes, IAuthorizationService authorization, ToolSetService toolSets, IResourceGovernanceContext governance)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly DataSourceExecutionContext execution = new(current, scopes);
@@ -81,6 +81,14 @@ public sealed class DataSourceQueryToolService(DataSourceQueryService queries, T
     public async Task<DataSourceQueryExposure> SetExposureAsync(DataSourceQueryResource query, bool enabled, string? updateToVersion, CancellationToken ct)
     {
         await authorization.EnsurePermissionAsync(execution.RequireContext("data_source_context_required"), AuthorizationPermissions.ResourcesWrite, ct);
+        var exposure = await SetExposureCoreAsync(query, enabled, updateToVersion, ct);
+        var selection = query.Definition.Selection;
+        await SynchronizeToolSetAsync(query.ScopeRef!.Value, selection.SourceUid, selection.Source, ct);
+        return exposure;
+    }
+
+    private async Task<DataSourceQueryExposure> SetExposureCoreAsync(DataSourceQueryResource query, bool enabled, string? updateToVersion, CancellationToken ct)
+    {
         var scope = query.ScopeRef!.Value;
         var name = ManagedName(query.Uid);
         var existing = await definitions.GetExactAsync(name, query.Namespace, scope, ct);
@@ -111,7 +119,7 @@ public sealed class DataSourceQueryToolService(DataSourceQueryService queries, T
         var relay = existing?.Value.Definition as RelayToolDefinitionProperties;
         var current = relay?.Bindings.OfType<LiteralToolArgumentBinding>().FirstOrDefault(binding => binding.Path == "/contract")?.Value.GetString();
         if (current == selected.ContractDigest)
-            return await SetExposureAsync(query, true, null, ct);
+            return await SetExposureCoreAsync(query, true, null, ct);
 
         var versions = existing is null ? 0 : (await definitions.ListVersionsAsync(name, query.Namespace, scope, ct)).Count;
         await PublishAsync(reference, new(name, $"{query.Definition.DisplayName} · {selected.Definition.Selection.Source.Name}",
@@ -228,6 +236,8 @@ public sealed class DataSourceQueryToolService(DataSourceQueryService queries, T
             }, existing?.ETag, existing is null, ct);
         }
         catch (ToolDefinitionValidationException e) { throw new DataSourceValidationException(e.Code, "The Query Tool publication is invalid."); }
+        if (!managed)
+            await SynchronizeToolSetAsync(scope, selection.SourceUid, selection.Source, ct);
         return new(AgentstrationToolProvider.ToolResourceName(ToolDefinitionService.VersionName(request.Name, request.Version)), scope, ns);
     }
 
@@ -237,6 +247,7 @@ public sealed class DataSourceQueryToolService(DataSourceQueryService queries, T
         var ownedQueries = queryValues.ToDictionary(q => q.Value.Uid, q => q.Value);
         var versions = await resources.ListVisibleAsync<ToolDefinitionVersionResource>(scope, ToolResourceKinds.ToolDefinitionVersion, 0, 10001, ct);
         if (versions.Count > 10000) throw DataSourceQueryService.Error("data_source_query_inventory_limit");
+        Dictionary<Guid, DataSourceQueryExposure> exposures = [];
         List<DataSourceQueryToolPublication> result = [];
         foreach (var version in versions.Select(v => v.Value))
         {
@@ -253,7 +264,9 @@ public sealed class DataSourceQueryToolService(DataSourceQueryService queries, T
                 var acquisition = relay.Bindings.OfType<LiteralToolArgumentBinding>().FirstOrDefault(b => b.Path == "/acquisition")?.Value
                     .Deserialize<DataSourceQueryAcquisitionPin>(Json);
                 var managed = version.Metadata.Annotations.GetValueOrDefault("agentstration.io/query-managed") == owner.Uid.ToString("D");
-                var exposure = managed ? await ExposureAsync(owner, ct) : null;
+                DataSourceQueryExposure? exposure = null;
+                if (managed && !exposures.TryGetValue(owner.Uid, out exposure))
+                    exposures.Add(owner.Uid, exposure = await ExposureAsync(owner, ct));
                 if (managed && exposure?.Version != relay.Version) continue;
                 result.Add(new(new(AgentstrationToolProvider.ToolResourceName(version.Name), version.ScopeRef, version.Namespace),
                     query.QueryUid, query.Query.Name, relay.Version, query.Version, acquisition, DisplayName: relay.DisplayName,

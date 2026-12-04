@@ -72,6 +72,7 @@ public sealed class DataSourceQueryViewsTests
         Assert.HasCount(1, reloaded.FindAll("[data-testid=dataset-query-tool-row]"));
         Assert.Contains("2.0.0", reloaded.Markup);
         Assert.IsNotNull(reloaded.Find("[data-testid=dataset-query-tool-row] a[href*='/tools/']"));
+        Assert.IsNotNull(reloaded.Find("a[href^='/tools/sets/fixture-query-tools']"));
         var edit = reloaded.Find("[data-testid=dataset-query-tool-edit]");
         Assert.AreEqual("/tools/definitions/beta-query-tool?namespace=default&scopeRef=%2Finstance", edit.GetAttribute("href"));
         Assert.AreEqual(culture == "fr-FR" ? "Modifier" : "Edit", edit.TextContent);
@@ -163,11 +164,17 @@ public sealed class DataSourceQueryViewsTests
     [TestMethod]
     public async Task ManagedQueryCanInspectPanelsAndPreviewMultipleTypedParametersOnTheCurrentDefinition()
     {
-        using var handler = new QueryHandler(managed: true);
+        using var handler = new QueryHandler(managed: true)
+        {
+            Exposure = new(true, new("agentstration.fixture-query.v1.0.0", ResourceScopeRef.Instance, ResourceNamespace.Default), "1.0.0")
+        };
         var first = handler.StructuredAcquisition();
         handler.Acquisitions = [first, first with { Metadata = new() { Name = "second" } }];
         using var context = await AuthoringContextAsync(handler);
         var page = RenderQuery(context, handler);
+        var toolLink = page.Find("[data-testid=query-linked-tool] a[href^='/tools/agentstration.fixture-query.v1.0.0']");
+        Assert.Contains("scopeRef=%2Finstance", toolLink.GetAttribute("href")!);
+        Assert.AreEqual(toolLink.GetAttribute("href"), page.Find(".resource-header a[href^='/tools/agentstration.fixture-query.v1.0.0']").GetAttribute("href"));
         DataSourceScreenTestSupport.Select(page, "definition/configuration");
         Assert.IsEmpty(page.FindAll("[data-testid=query-fields] [role=switch]"));
         var odata = page.Find(".resource-details-section:not([hidden]) .panel-disclosure");
@@ -217,6 +224,11 @@ public sealed class DataSourceQueryViewsTests
         Assert.IsEmpty(page.FindAll("[data-testid=query-preview-result]"));
         await page.Find("[data-testid=query-preview-run]").ClickAsync();
         Assert.Contains("version=1.0.1", handler.ExecutionQuery!);
+        await page.Find("[data-testid=query-add-filter]").ClickAsync();
+        await page.Find("[data-testid=query-add-sort]").ClickAsync();
+        Assert.IsNotNull(page.Find("[data-testid=query-preview-result]"));
+        Assert.Contains("These are the previous results.", page.Markup);
+        Assert.Contains("version=1.0.1", handler.ExecutionQuery!);
     }
 
     [TestMethod]
@@ -226,6 +238,7 @@ public sealed class DataSourceQueryViewsTests
         handler.Acquisitions = [handler.StructuredAcquisition()];
         using var context = await AuthoringContextAsync(handler);
         var page = RenderQuery(context, handler);
+        Assert.IsEmpty(page.FindAll("[data-testid=query-linked-tool]"));
         DataSourceScreenTestSupport.Select(page, "preview");
         await page.Find("[data-testid=query-preview-run]").ClickAsync();
         var failure = page.FindComponent<ContractFailurePanel>();
@@ -275,8 +288,8 @@ public sealed class DataSourceQueryViewsTests
 
     private static void AssertScopeBesideIcon(IRenderedComponent<DataSourceQueries> page)
     {
-        Assert.HasCount(1, page.FindAll("[data-testid=dataset-query-row] .collection-identity-indicators .resource-scope-badge"));
-        Assert.HasCount(0, page.FindAll("[data-testid=dataset-query-row] .collection-icon-badges .resource-scope-badge"));
+        Assert.HasCount(0, page.FindAll("[data-testid=dataset-query-row] .collection-identity-indicators"));
+        Assert.HasCount(1, page.FindAll("[data-testid=dataset-query-row] .collection-icon-badges .resource-owner-icon"));
     }
 
     private static void SetupCollectionInterop(BunitContext context)
@@ -308,6 +321,7 @@ public sealed class DataSourceQueryViewsTests
         public string? PreviewedAcquisition { get; private set; }
         public DataSourceQueryExecutionRequest? Execution { get; private set; }
         public bool RejectPreview { get; init; }
+        public DataSourceQueryExposure Exposure { get; init; } = new(false, null, null);
         public string? ExecutionQuery { get; private set; }
 
         public DataSourceAcquisitionResource StructuredAcquisition()
@@ -401,7 +415,7 @@ public sealed class DataSourceQueryViewsTests
                 }) : preview.Definition.Query;
                 body = new DataSourceQueryPreview(Shape(preview.Definition.Query), result, effective);
             }
-            else if (path.EndsWith("/exposure", StringComparison.Ordinal)) body = new DataSourceQueryExposure(false, null, null);
+            else if (path.EndsWith("/exposure", StringComparison.Ordinal)) body = Exposure;
             else if (path.EndsWith("/execute", StringComparison.Ordinal))
             {
                 ExecutionQuery = request.RequestUri.Query;
@@ -411,6 +425,8 @@ public sealed class DataSourceQueryViewsTests
                     Guid.NewGuid(), "definition", "contract", new(acquisition.Name, acquisition.Uid, "publication", Query.Definition.Selection.Contract,
                         new([new("record", "revision", JsonSerializer.SerializeToElement(new { title = "Fixture result" }))], [])), null);
             }
+            else if (path.EndsWith("/tools/set", StringComparison.Ordinal))
+                body = new ResourceReference("fixture-query-tools", ResourceScopeRef.Instance, ResourceNamespace.Default);
             else if (path.EndsWith("/tools", StringComparison.Ordinal))
             {
                 if (request.Method == HttpMethod.Post)
