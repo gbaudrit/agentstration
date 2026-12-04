@@ -62,7 +62,11 @@ public sealed record BootstrapResourceOperationContext(string ProfileName, strin
 }
 public sealed record BootstrapInputSelection(string Profile, string Configuration, string Kind,
     JsonElement? Literal = null, ScopedResourceAddress? Resource = null);
-public sealed record BootstrapResourcePlanDetail(string Kind, string Name, BootstrapResourceDisposition Disposition, string? Description = null);
+public sealed record BootstrapResourcePlanDetail(string Kind, string Name, BootstrapResourceDisposition Disposition, string? Description = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? RequirementDescription { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ValidationCode { get; init; }
+}
 public sealed record BootstrapResourcePlanResult(BootstrapResourceDisposition Disposition, IReadOnlyList<BootstrapResourcePlanDetail>? Details = null);
 
 public sealed class BootstrapPlanningContext
