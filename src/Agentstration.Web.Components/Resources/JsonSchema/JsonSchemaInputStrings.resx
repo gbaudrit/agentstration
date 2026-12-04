@@ -85,4 +85,5 @@
   <data name="EmptyCollection"><value>No items yet. Add one when needed.</value></data>
   <data name="ItemNumber"><value>Item {0}</value></data>
   <data name="RemoveItemNumber"><value>Remove item {0}</value></data>
+  <data name="RemoveItemShort"><value>Remove</value></data>
 </root>

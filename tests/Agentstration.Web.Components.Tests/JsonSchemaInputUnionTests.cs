@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Agentstration.Web.Components;
 using Agentstration.Web.Components.JsonSchema;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
@@ -44,7 +45,12 @@ public sealed class JsonSchemaInputUnionTests
         Assert.IsTrue(state.IsValid);
         Assert.AreEqual(JsonValueKind.Null, Filter(state).GetProperty("value").ValueKind);
 
+        var deferredOptions = editor.FindComponents<ClearableSelect<string>>().Last().Instance.ChildContent;
+        Assert.IsNotNull(deferredOptions);
         editor.Find("[data-schema-path='$.request.filters[0]'].schema-field-union > .form-field select").Change("4");
+        // Blazor can flush a queued InputSelect render after its parent's schema kind changed.
+        var deferredRender = context.Render(deferredOptions);
+        Assert.HasCount(3, deferredRender.FindAll("option"));
         Assert.AreEqual("Id", Filter(state).GetProperty("field").GetString());
         Assert.IsFalse(state.IsValid);
         Assert.IsTrue(state.Issues.Any(issue => issue.Path == "$.request.filters[0].value" && issue.Code == "FormatUuid"));

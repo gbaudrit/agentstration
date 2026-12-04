@@ -1,12 +1,35 @@
 using System.Text.Json;
 using Agentstration.Schemas;
+using Agentstration.Web.Components;
+using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Components.Schemas;
+using Agentstration.Web.Console;
 using Bunit;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Web.Tests;
 
 public sealed partial class SchemaConsoleTests
 {
+    [TestMethod]
+    public void EditingAPreviewDoesNotModifyTheResourceDefinitionOrItsEditContext()
+    {
+        using var context = Context(new SchemaClientStub([Schema(SchemaFormatIds.JsonSchema,
+            """{"type":"object","properties":{"id":{"type":"string","format":"uuid"}}}""")]));
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo(
+            $"/schemas/contact?namespace=shared.contracts&scopeRef={Uri.EscapeDataString(Scope.Value)}");
+        var rendered = context.Render<SchemaEditor>(parameters => parameters.Add(value => value.Name, "contact"));
+        DataSourceScreenTestSupport.Select(rendered, "definition/configuration");
+        var form = rendered.FindComponent<ResourceDefinitionForm>().Instance.EditContext;
+        var original = rendered.FindComponent<SchemaDocumentEditor>().Instance.Value.GetRawText();
+        rendered.Find("[data-testid='schema-preview-mode']").Click();
+        rendered.Find("[data-testid='schema-instance-preview'] input").Input("123e4567-e89b-12d3-a456-426614174000");
+
+        Assert.IsFalse(form.IsModified());
+        Assert.IsFalse(rendered.FindComponent<ConsoleResourceDetailsTemplate>().Instance.HasDraft);
+        Assert.AreEqual(original, rendered.FindComponent<SchemaDocumentEditor>().Instance.Value.GetRawText());
+    }
+
     [TestMethod]
     [DataRow("en-US", "Validate instance", "sample instance is valid", "declared format")]
     [DataRow("fr-FR", "Valider l’instance", "L’exemple est valide", "format déclaré")]

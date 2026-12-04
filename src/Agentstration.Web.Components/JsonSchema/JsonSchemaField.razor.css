@@ -193,12 +193,12 @@
 .schema-field > h4 { margin: .25rem 0 .4rem; }
 .schema-discriminated {
     display: grid;
-    grid-template-columns: minmax(8rem, 1fr) minmax(8rem, 1fr) minmax(12rem, 2fr);
+    grid-template-columns: minmax(8rem, 1fr) minmax(6rem, .7fr) minmax(20rem, 2.4fr);
     gap: .8rem;
     align-items: start;
 }
 .schema-scalar-union {
-    grid-template-columns: minmax(6rem, .45fr) minmax(0, 1fr);
+    grid-template-columns: minmax(6.75rem, .35fr) minmax(0, 1fr);
     gap: .6rem;
     align-items: start;
 }
@@ -215,8 +215,8 @@
     font-size: .78rem;
     font-weight: 650;
 }
-.schema-item-remove { width: auto; min-height: 2rem; padding: .25rem .5rem; font-size: .78rem; }
-.schema-item-add { justify-self: start; width: auto; }
+.schema-item-remove { display: inline-flex; align-items: center; gap: .3rem; width: auto; min-height: 2rem; padding: .25rem .5rem; font-size: .78rem; }
+.schema-item-add { display: inline-flex; align-items: center; gap: .3rem; justify-self: start; width: auto; }
 .schema-array-empty { margin: .15rem 0; color: var(--muted); font-size: .85rem; }
 .schema-item-count {
     display: inline-block;
@@ -231,4 +231,14 @@
 @container (max-width: 700px) {
     .schema-object-fields, .schema-discriminated { grid-template-columns: minmax(0, 1fr); }
     .schema-array-item { padding: .7rem; }
+}
+
+.schema-array-item-heading > span { white-space: nowrap; }
+.schema-field ::deep select { font-size: .875rem; }
+.schema-field ::deep .clearable-field:not(:has(> .field-clear)) > select { padding-inline-end: 2rem; }
+.schema-field ::deep textarea.schema-long-text { min-height: 6rem; }
+.schema-discriminated ::deep input { font-size: .875rem; }
+@container (max-width: 700px) {
+    .schema-scalar-union { grid-template-columns: minmax(0, 1fr); }
+    .schema-field ::deep select, .schema-discriminated ::deep input { font-size: 1rem; }
 }

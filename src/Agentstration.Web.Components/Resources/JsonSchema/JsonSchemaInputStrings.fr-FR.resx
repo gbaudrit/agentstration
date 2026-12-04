@@ -85,4 +85,5 @@
   <data name="EmptyCollection"><value>Aucun élément. Ajoutez-en un si nécessaire.</value></data>
   <data name="ItemNumber"><value>Élément {0}</value></data>
   <data name="RemoveItemNumber"><value>Supprimer l’élément {0}</value></data>
+  <data name="RemoveItemShort"><value>Supprimer</value></data>
 </root>

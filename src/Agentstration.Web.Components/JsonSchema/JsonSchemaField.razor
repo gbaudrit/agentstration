@@ -15,10 +15,11 @@
     }
     else if (Schema.Kind == JsonSchemaInputKind.Union)
     {
+        var variants = Schema.Variants!;
         <FormField Label="@(Discriminator is { } discriminator ? discriminator.Title ?? discriminator.Name : IsScalarUnion ? Localizer["UnionType"].Value : Label)" Required="@Schema.Required" Validation="@FieldValidation">
             <ClearableSelect TValue="string" AllowClear="false" Value="@SelectedVariantIndex.ToString(CultureInfo.InvariantCulture)" disabled="@FieldDisabled" ValueChanged="changed => ChangeVariantAsync(new ChangeEventArgs { Value = changed })">
                 <option value="-1" disabled="@(PreservePresence && !ValueRemoved.HasDelegate)">@Localizer["NotSet"]</option>
-                @foreach (var variant in Schema.Variants!.Select((value, index) => (value, index)))
+                @foreach (var variant in variants.Select((value, index) => (value, index)))
                 {
                     <option value="@variant.index">@VariantLabel(variant.value)</option>
                 }
@@ -30,12 +31,12 @@
             {
                 @foreach (var property in Schema.Variants![selected].Properties.Where(property => property.Name != key.Name))
                 {
-                    <JsonSchemaField Schema="property" Value="@ObjectValue(property.Name)" ValueChanged="value => ChangePropertyAsync(property, value)" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="Issues" PreservePresence="true" IsPresent="@(Value is JsonObject current && current.ContainsKey(property.Name))" ValueRemoved="() => RemovePropertyAsync(property.Name)" />
+                    <JsonSchemaField @key="(property.Path, property.Kind)" Schema="property" Value="@ObjectValue(property.Name)" ValueChanged="value => ChangePropertyAsync(property, value)" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="Issues" PreservePresence="true" IsPresent="@(Value is JsonObject current && current.ContainsKey(property.Name))" ValueRemoved="() => RemovePropertyAsync(property.Name)" />
                 }
             }
             else
             {
-                <JsonSchemaField Schema="@(Schema.Variants![selected] with { Required = Schema.Required, Title = Schema.Variants[selected].Title ?? Schema.Title })" Value="Value" ValueChanged="ValueChanged" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="@Issues.Where(issue => issue.Path != Schema.Path).ToArray()" PreservePresence="true" IsPresent="IsPresent" Compact="Compact" Embedded="true" />
+                <JsonSchemaField @key="(Schema.Path, selected)" Schema="@(variants[selected] with { Required = Schema.Required, Title = variants[selected].Title ?? Schema.Title })" Value="Value" ValueChanged="ValueChanged" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="@Issues.Where(issue => issue.Path != Schema.Path).ToArray()" PreservePresence="true" IsPresent="IsPresent" Compact="Compact" Embedded="true" />
             }
         }
     }
@@ -45,7 +46,7 @@
         <div class="schema-object-fields">
             @foreach (var property in Schema.Properties)
             {
-                <JsonSchemaField Schema="property" Value="@ObjectValue(property.Name)" ValueChanged="value => ChangePropertyAsync(property, value)" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="Issues" PreservePresence="PreservePresence" IsPresent="@(Value is JsonObject current && current.ContainsKey(property.Name))" ValueRemoved="() => RemovePropertyAsync(property.Name)" />
+                <JsonSchemaField @key="(property.Path, property.Kind)" Schema="property" Value="@ObjectValue(property.Name)" ValueChanged="value => ChangePropertyAsync(property, value)" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="Issues" PreservePresence="PreservePresence" IsPresent="@(Value is JsonObject current && current.ContainsKey(property.Name))" ValueRemoved="() => RemovePropertyAsync(property.Name)" />
             }
         </div>
     }
@@ -56,7 +57,7 @@
             @foreach (var item in ArrayItems.Select((value, index) => (value, index)))
             {
                 <div class="schema-array-item">
-                    <div class="schema-array-item-heading"><span>@Localizer["ItemNumber", item.index + 1]</span><button type="button" class="button-secondary schema-item-remove" disabled="@FieldDisabled" aria-label="@Localizer["RemoveItemNumber", item.index + 1]" @onclick="() => RemoveArrayItemAsync(item.index)"><UiIcon Name="trash" />@Localizer["RemoveItem"]</button></div>
+                    <div class="schema-array-item-heading"><span>@Localizer["ItemNumber", item.index + 1]</span><button type="button" class="button-secondary schema-item-remove" disabled="@FieldDisabled" aria-label="@Localizer["RemoveItemNumber", item.index + 1]" @onclick="() => RemoveArrayItemAsync(item.index)"><UiIcon Name="trash" />@Localizer["RemoveItemShort"]</button></div>
                     <JsonSchemaField Schema="@(JsonSchemaInputModel.AtPath(Schema.Items!, $"{Schema.Path}[{item.index}]") with { Name = $"{Schema.Name} {item.index + 1}" })" Value="item.value" ValueChanged="value => ChangeArrayItemAsync(item.index, value)" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="Issues" PreservePresence="PreservePresence" Embedded="true" />
                 </div>
             }
@@ -88,7 +89,7 @@
         <FormField Label="@Label" Required="@Schema.Required" Tooltip="@RulesText" Help="@HelpText" Validation="@FieldValidation">
             @if (UsesMultilineText)
             {
-                <ClearableText Multiline="true" class="@($"schema-long-text {(Compact ? "schema-compact-text" : null)}")" rows="@(Compact ? 3 : 6)" Value="@StringValue" Disabled="@FieldDisabled" minlength="@Schema.MinimumLength" maxlength="@Schema.MaximumLength" ValueChanged="changed => ChangeStringAsync(new ChangeEventArgs { Value = changed })"></ClearableText>
+                <ClearableText Multiline="true" class="@($"schema-long-text {(Compact ? "schema-compact-text" : null)}")" rows="@(Compact || !Schema.Required ? 3 : 6)" Value="@StringValue" Disabled="@FieldDisabled" minlength="@Schema.MinimumLength" maxlength="@Schema.MaximumLength" ValueChanged="changed => ChangeStringAsync(new ChangeEventArgs { Value = changed })"></ClearableText>
             }
             else
             {

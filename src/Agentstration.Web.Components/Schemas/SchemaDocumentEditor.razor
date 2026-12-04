@@ -2,6 +2,7 @@
 @using System.Text.Json.Nodes
 @using Agentstration.Schemas
 @using Agentstration.Schemas.Contracts
+@using Microsoft.AspNetCore.Components.Forms
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SchemaDocumentEditorStrings> Localizer
 
 <section class="schema-document-editor" data-testid="schema-document-editor">
@@ -74,10 +75,12 @@
     }
     @if (CanPreview)
     {
-        <div class="schema-instance-preview" role="tabpanel" data-testid="schema-instance-preview" hidden="@(mode != EditorMode.Preview)">
+        <div class="schema-instance-preview" role="tabpanel" data-testid="schema-instance-preview" hidden="@(mode != EditorMode.Preview)" @oninput:stopPropagation="true" @onchange:stopPropagation="true">
             <h3>@Localizer["InstancePreview"]</h3>
             <p class="muted">@Localizer["InstancePreviewHelp"]</p>
-            <JsonSchemaInputEditor Schema="Value" Value="previewValue" ValueChanged="PreviewValueChanged" ValidationChanged="PreviewValidationChanged" Disabled="Disabled" />
+            <CascadingValue Value="previewContext" IsFixed="true">
+                <JsonSchemaInputEditor Schema="Value" Value="previewValue" ValueChanged="PreviewValueChanged" ValidationChanged="PreviewValidationChanged" Disabled="Disabled" />
+            </CascadingValue>
             <FormActions><button type="button" class="button-primary" disabled="@(Disabled || !previewCanValidate || definitionValidation is { IsValid: false })" @onclick="ValidateInstanceAsync">@Localizer["ValidateInstance"]</button></FormActions>
             @if (instanceValidation is not null)
             {
@@ -121,6 +124,7 @@
     private string? sourceError;
     private SchemaFormatValidationResult? definitionValidation, instanceValidation;
     private JsonElement previewValue = JsonSerializer.SerializeToElement(new { });
+    private readonly EditContext previewContext = new(new object());
     private bool previewCanValidate = true;
     private EditorMode mode = EditorMode.Visual;
     private bool visualSupported, sourceActivated;
