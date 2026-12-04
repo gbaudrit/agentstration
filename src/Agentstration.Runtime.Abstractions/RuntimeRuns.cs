@@ -127,6 +127,7 @@ public sealed record RuntimeRunStatus
     public string? ModelProvider { get; init; }
     public int? InputTokens { get; init; }
     public int? OutputTokens { get; init; }
+    public int? TotalTokens { get; init; }
     public float? EffectiveTemperature { get; init; }
     public int? EffectiveMaxOutputTokens { get; init; }
     public IReadOnlyList<RuntimeToolCall> ToolCalls { get; init; } = [];

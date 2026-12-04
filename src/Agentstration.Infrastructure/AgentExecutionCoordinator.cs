@@ -103,7 +103,7 @@ public sealed class AgentExecutionCoordinator(
                 status.ModelProvider,
                 status.ResolvedModel,
                 new ModelExecutionOptions(status.EffectiveTemperature, status.EffectiveMaxOutputTokens),
-                new AgentExecutionUsage(status.InputTokens, status.OutputTokens)),
+                new AgentExecutionUsage(status.InputTokens, status.OutputTokens, status.TotalTokens)),
             completed.Value.Id);
     }
 }

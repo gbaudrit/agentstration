@@ -753,6 +753,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         var run = JsonSerializer.Deserialize<RuntimeRun>(document.Payload, JsonOptions)
             ?? throw new InvalidOperationException($"Stored runtime run '{document.RunId}' is invalid.");
         if (run.Status.State.IsTerminal() && run.Status.State != RuntimeRunState.Cancelled) return;
+        var usage = state.IsTerminal() ? assignment.GetRuntimeRunUsage() : null;
         var status = run.Status with
         {
             State = state,
@@ -760,7 +761,10 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             CompletedAt = state.IsTerminal() ? now : null,
             Response = response ?? run.Status.Response,
             Error = error,
-            ErrorCode = errorCode
+            ErrorCode = errorCode,
+            InputTokens = usage?.InputTokens ?? run.Status.InputTokens,
+            OutputTokens = usage?.OutputTokens ?? run.Status.OutputTokens,
+            TotalTokens = usage?.TotalTokens ?? run.Status.TotalTokens
         };
         var etag = NewETag();
         document.State = state.ToString();

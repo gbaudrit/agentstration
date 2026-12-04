@@ -6,6 +6,7 @@ using Agentstration.Agents.Contracts;
 using Agentstration.Api.Contracts;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.ModelProviders;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.ResourceManagement.Storage.Sqlite;
@@ -19,6 +20,7 @@ using Agentstration.Work.Contracts;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -427,6 +429,8 @@ public sealed class RuntimeRunTests
             builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
             builder.UseSetting("Agentstration:Authentication:DevelopmentGrantPlatformAdministrator", "true");
             AwpTestWorker.Configure(builder);
+            builder.ConfigureServices(services =>
+                services.Replace(ServiceDescriptor.Singleton<IChatClientResolver, UsageReportingModel>()));
         });
         using var client = factory.CreateClient();
         var template = await client.GetFromJsonAsync<AgentResource>("/api/agents/sql-expert");
@@ -475,6 +479,32 @@ public sealed class RuntimeRunTests
             $"/api/runtime/runs/{run.Id}?scopeRef={Uri.EscapeDataString(ResourceScopeRef.Instance.Value)}");
         Assert.IsNotNull(completed);
         Assert.AreEqual(RuntimeRunState.Succeeded, completed.Status.State, completed.Status.Error);
+        Assert.AreEqual(12, completed.Status.InputTokens);
+        Assert.AreEqual(4, completed.Status.OutputTokens);
+        Assert.AreEqual(16, completed.Status.TotalTokens);
+    }
+
+    private sealed class UsageReportingModel : IChatClientResolver, IChatClient
+    {
+        public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult<IChatClient>(this);
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Fixture response"))
+            {
+                FinishReason = ChatFinishReason.Stop,
+                Usage = new UsageDetails { InputTokenCount = 12, OutputTokenCount = 4, TotalTokenCount = 16 }
+            });
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) =>
+            serviceType.IsInstanceOfType(this) ? this : null;
+
+        public void Dispose() { }
     }
 
     [TestMethod]

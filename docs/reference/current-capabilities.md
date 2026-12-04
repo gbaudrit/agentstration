@@ -357,6 +357,8 @@ Run history and ordered events are stored independently in `.agentstration/runti
 
 Agent management and Agent Runner always call the canonical Management and Runtime APIs, even when the remaining console dashboard uses simulated projections. Saving an agent activates its current generation; **Reconcile runtime** retries that idempotent activation manually. A successful replacement is made ready before superseded instances are deprovisioned. A Run resolves the current persisted Model Profile, invokes the deployment model through Microsoft Agent Framework and the selected provider, and records the provider, model, temperature, and maximum output tokens actually used. Advanced overrides accept only `temperature` and `maxOutputTokens`; provider, endpoint, and model overrides are rejected.
 
+The Agent Runner execution details and Runtime Run API show the final input, output, and total tokens reported by the model provider. Each counter includes all reported model rounds, including calls that request a Tool and calls that receive the Tool result. Counters are absent when the provider supplies no value for them.
+
 ### Work plane
 
 Submit work through the canonical Work Plane API:

@@ -169,11 +169,7 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
                     }
                     state = states[actor.Id];
                     responseId = ResponseKey(response.Response.ResponseId, null, state.Active?.ResponseId);
-                    if (state.IsCompleted(responseId))
-                    {
-                        state.MergeUsage(response.Response.Usage);
-                        break;
-                    }
+                    if (state.IsCompleted(responseId)) break;
                     if (state.Active is null)
                     {
                         if (request.Definition.Pattern is HandoffOrchestrationPattern
@@ -195,7 +191,6 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
                         if (!string.IsNullOrEmpty(delta))
                             yield return new FlowParticipantDelta(actor.Id, delta);
                     }
-                    state.MergeUsage(response.Response.Usage);
                     var responseTurn = state.CompleteActive();
                     if (!string.IsNullOrEmpty(responseTurn.Delta))
                         yield return new FlowParticipantDelta(actor.Id, responseTurn.Delta);

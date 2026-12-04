@@ -10,6 +10,8 @@ A Flow is reusable configuration; a FlowRun is execution history. A Runtime Run 
 
 Every Flow Run starts with token usage in the `Collecting` state. When the Run becomes terminal, Agentstration deterministically consolidates provider-neutral usage from its final persisted Agent steps and stores it atomically with the terminal status. `tokenUsage.direct` covers invocations owned by the Run; `tokenUsage.inclusive` adds the final inclusive consolidation of each direct child Flow Run exactly once. The Workspace-scoped detail API returns this stored outcome without traversing the descendant graph.
 
+An Agent step accumulates usage from the model rounds that request Tools and those that receive Tool results, along with the rest of the model calls made by that step.
+
 Each total independently exposes provider-reported input, output, and total tokens together with invocation counts and `Complete`, `Partial`, or `Unavailable` coverage. Missing provider usage remains unknown rather than becoming a measured zero. A partial total includes only reported values and is operational telemetry, not billing data. The Console shows a collecting message for active Runs and both final totals on the Summary tab once execution ends, while Activity retains per-step usage. Live totals are intentionally outside this lifecycle.
 
 ## Durable execution scope
