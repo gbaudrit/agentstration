@@ -20,7 +20,7 @@
   <data name="NoResponse" xml:space="preserve"><value>No response was retained.</value></data>
   <data name="Arguments" xml:space="preserve"><value>Arguments</value></data>
   <data name="Response" xml:space="preserve"><value>Raw tool response</value></data>
-  <data name="ResponseSize" xml:space="preserve"><value>Preview: {0} of {1} characters</value></data>
+  <data name="ResponseSize" xml:space="preserve"><value>{0} of {1} characters retained</value></data>
   <data name="ResponsePreview" xml:space="preserve"><value>Tool response preview</value></data>
   <data name="ResponseUnavailable" xml:space="preserve"><value>The captured response could not be loaded or downloaded.</value></data>
   <data name="CaptureTruncated" xml:space="preserve"><value>The capture was truncated at the host limit.</value></data>
@@ -69,4 +69,10 @@
   <data name="Provider" xml:space="preserve"><value>Provider</value></data>
   <data name="ShowToolInput" xml:space="preserve"><value>View tool results sent to the model</value></data>
   <data name="ModelToolInput" xml:space="preserve"><value>Tool results sent to the model</value></data>
+  <data name="TechnicalDetails" xml:space="preserve"><value>Technical details</value></data>
+  <data name="CloseCapture" xml:space="preserve"><value>Close response</value></data>
+  <data name="RetryCapture" xml:space="preserve"><value>Retry</value></data>
+  <data name="RawCapture" xml:space="preserve"><value>Raw text</value></data>
+  <data name="CopyCapture" xml:space="preserve"><value>Copy raw text</value></data>
+  <data name="DownloadFailed" xml:space="preserve"><value>The capture could not be downloaded.</value></data>
 </root>

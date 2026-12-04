@@ -368,4 +368,6 @@
   <data name="ContractXml.LineOnly" xml:space="preserve"><value>Line {0}</value></data>
   <data name="EventType.ModelCallCompleted" xml:space="preserve"><value>Model call completed</value></data>
   <data name="Event.ModelCallCompleted" xml:space="preserve"><value>{0} · Model call completed</value></data>
+  <data name="CausalRunCount.One"><value>{0} Flow run</value></data>
+  <data name="CausalRunCount.Many"><value>{0} Flow runs</value></data>
 </root>

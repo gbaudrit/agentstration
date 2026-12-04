@@ -1,3 +1,10 @@
+import { copyText } from "../Agentstration.Web.Components/resource-ui.js";
+
+export async function copyCapture(streamReference) {
+    const bytes = await streamReference.arrayBuffer();
+    await copyText(new TextDecoder().decode(bytes));
+}
+
 export async function downloadCapture(streamReference) {
     const bytes = await streamReference.arrayBuffer();
     const url = URL.createObjectURL(new Blob([bytes], { type: 'text/plain;charset=utf-8' }));

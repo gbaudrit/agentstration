@@ -230,9 +230,18 @@
     private static string RunSection(string tab) => tab == "Raw" ? "raw" : tab == "Execution" ? "execution/details" : "execution/" + tab.ToLowerInvariant();
     private void SelectSection(string? value) { section = value ?? "overview"; workerVisited |= section == "execution/worker"; }
     private IReadOnlyList<ResourceNavigationItem> Sections => [
-        new("overview", Shared["Overview"], "home"), new("run", T("UserInput"), "player-play"),
-        new("execution", I("Tab.Execution"), "activity") { Navigable = false, Visible = state.Run is not null },
-        .. Tabs.Where(tab => tab != "Raw").Select(tab => new ResourceNavigationItem(RunSection(tab), TabLabel(tab), tab == "Tools" ? "tools" : "list") { Visible = state.Run is not null }),
+        new("overview", Shared["Overview"], "home"), new("run", T("UserInput"), "edit"),
+        new("execution", I("Tab.Execution"), "player-play") { Navigable = false, Visible = state.Run is not null },
+        .. Tabs.Where(tab => tab != "Raw").Select(tab => new ResourceNavigationItem(RunSection(tab), TabLabel(tab), tab switch
+        {
+            "Response" => "file-text",
+            "Execution" => "list-details",
+            "Messages" => "messages",
+            "Tools" => "tools",
+            "Tokens" => "hash",
+            "Trace" => "route",
+            _ => "list"
+        }) { Visible = state.Run is not null }),
         new("execution/worker", T("Worker"), "server") { Visible = state.Run is not null },
         new("history", I("History"), "history"), new("raw", I("Tab.Raw"), "code") { Visible = state.Run is not null }
     ];

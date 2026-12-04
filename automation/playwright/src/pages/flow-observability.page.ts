@@ -80,7 +80,9 @@ export class FlowObservabilityPage {
     await selectResourceSection(this.page, 'causality');
     const tree = this.page.locator('.causality-tree');
     await expect(tree.locator('.causality-node').first()).toBeVisible();
-    const link = tree.locator('.causality-meta a[href^="/flow-runs/"]').first();
+    const card = tree.locator('.causality-node').first();
+    await expect(card.locator(':scope > .panel-header .status-badge')).toBeVisible();
+    const link = card.locator('.causality-meta a[href^="/flow-runs/"]').first();
     await expect(link).toHaveAttribute('href', /scopeRef=/);
     const toggle = tree.getByTestId(TestIds.flowObservability.causalOutputToggle).first();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -124,7 +126,10 @@ export class FlowObservabilityPage {
   }
 
   public async inspectTokenBreakdown(owner: 'flow' | 'agent'): Promise<void> {
-    await selectResourceSection(this.page, owner === 'flow' ? 'tokens' : 'execution/tokens');
+    const section = owner === 'flow' ? 'tokens' : 'execution/tokens';
+    await selectResourceSection(this.page, section);
+    const icon = this.page.locator(`.resource-navigation-rail a[data-resource-section="${section}"] use`);
+    await expect(icon).toHaveAttribute('href', /#tabler-hash$/);
     const breakdown = this.page.getByRole('region', { name: ExecutionInspectionTextByLocale['en-US'].tokens, exact: true });
     await expect(breakdown.getByRole('table')).toBeVisible();
     await expect.poll(() => breakdown.getByRole('row').count()).toBeGreaterThan(3);

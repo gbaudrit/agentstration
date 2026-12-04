@@ -13,6 +13,8 @@ public sealed class ExecutionInspectionTests
     public void RuntimeTimelineShowsBothModelCallsAndKeepsToolEstimatesOutOfTheCumulativeTotal()
     {
         using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/dialog.js");
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         var now = DateTimeOffset.UnixEpoch;
         var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
@@ -57,13 +59,18 @@ public sealed class ExecutionInspectionTests
         StringAssert.Contains(button.TextContent, "sent to the model");
         button.Click();
         Assert.AreEqual((scope, run.Id, second.Id), audit.ModelRequest);
-        Assert.AreEqual(body, rendered.Find("pre").TextContent);
+        Assert.Contains("fixture:corpus", rendered.Find("dialog pre").TextContent);
+        Assert.AreNotEqual(body, rendered.Find("dialog pre").TextContent);
+        rendered.Find("dialog button[aria-pressed]").Click();
+        Assert.AreEqual(body, rendered.Find("dialog pre").TextContent);
     }
 
     [TestMethod]
-    public void ToolResponsesLoadOnDemandAndOnlyABoundedPreviewIsRendered()
+    public void ToolResponsesLoadOnDemandAndTheModalShowsTheFullRetainedCapture()
     {
         using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/dialog.js");
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         var contents = new string('a', 8192) + "outside-preview";
         var audit = new CaptureClient(new(contents, contents.Length + 100));
@@ -79,12 +86,17 @@ public sealed class ExecutionInspectionTests
 
         rendered.Find("tbody button").Click();
         Assert.AreEqual(0, audit.Reads);
+        Assert.HasCount(0, rendered.FindAll("dialog"));
         rendered.Find(".tool-response-viewer button").Click();
         Assert.AreEqual(1, audit.Reads);
         Assert.AreEqual((scope, "flow-1", "call-1", "attempt-1"), audit.Request);
-        Assert.AreEqual(8192, rendered.Find("pre").TextContent.Length);
-        Assert.DoesNotContain("outside-preview", rendered.Markup);
-        StringAssert.Contains(rendered.Markup, "truncated at the host limit");
+        Assert.AreEqual(contents, rendered.Find("dialog pre").TextContent);
+        StringAssert.Contains(rendered.Find("dialog").TextContent, "truncated at the host limit");
+        rendered.Find("dialog header button").Click();
+        Assert.HasCount(0, rendered.FindAll("dialog"));
+        rendered.Find(".tool-response-viewer button").Click();
+        Assert.AreEqual(1, audit.Reads);
+        Assert.AreEqual(contents, rendered.Find("dialog pre").TextContent);
     }
 
     private sealed class CaptureClient(ToolResponseCapture capture) : IToolGovernanceAuditClient

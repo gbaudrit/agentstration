@@ -1,9 +1,16 @@
 @using System.Globalization
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Localizer
 
-<section class="panel execution-tool-calls" aria-label="@T("ToolCalls")">
+<section class="execution-tool-calls @(Embedded ? "execution-tool-calls-embedded" : "panel")" aria-label="@T("ToolCalls")">
     <div class="tool-call-header">
-        <h2>@T("ToolCalls")</h2>
+        @if (Embedded)
+        {
+            <h3><TablerIcon Name="tools" />@T("ToolCalls")</h3>
+        }
+        else
+        {
+            <h2>@T("ToolCalls")</h2>
+        }
         @if (Agents.Length > 1)
         {
             <FormField Label="@T("Agent")">
@@ -61,6 +68,8 @@
     [Parameter, EditorRequired] public ToolExecutionOwnerKind Owner { get; set; }
     [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
     [Parameter, EditorRequired] public string RunId { get; set; } = string.Empty;
+
+    [Parameter] public bool Embedded { get; set; }
 
     private readonly HashSet<(string, string)> expanded = [];
     private string selectedAgent = string.Empty;

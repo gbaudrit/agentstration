@@ -162,35 +162,76 @@
             {
                 <section class="causality-view" aria-label="@T("CausalityAriaLabel")">
                     <article class="panel causality-origin">
-                        <div class="panel-header"><h2>@T("InvocationOrigin")</h2><span>@causality.TotalCount @T("FlowRuns")</span></div>
-                        <dl class="details-list"><dt>@T("Origin")</dt><dd>@(causality.Origin.InvocationOrigin is { } origin ? OriginLabel(origin) : "—")</dd><dt>@T("Trigger")</dt><dd>@TriggerLabel(causality.Origin.Trigger)</dd><dt>@T("Caller")</dt><dd>@(causality.Origin.CallerId ?? "—")</dd><dt>@T("CausationId")</dt><dd><code>@(causality.Origin.CausationId ?? "—")</code></dd><dt>@T("CorrelationId")</dt><dd><code>@(causality.Origin.CorrelationId ?? "—")</code></dd></dl>
+                        <div class="panel-header">
+                            <h2><TablerIcon Name="git-branch" />@T("InvocationOrigin")</h2>
+                            <span class="causality-run-count">@T(causality.TotalCount == 1 ? "CausalRunCount.One" : "CausalRunCount.Many", causality.TotalCount)</span>
+                        </div>
+                        <dl class="causality-origin-details">
+                            <div><dt>@T("Origin")</dt><dd>@(causality.Origin.InvocationOrigin is { } origin ? OriginLabel(origin) : "—")</dd></div>
+                            <div><dt>@T("Trigger")</dt><dd>@TriggerLabel(causality.Origin.Trigger)</dd></div>
+                            @if (causality.Origin.CallerId is { } caller) { <div><dt>@T("Caller")</dt><dd>@caller</dd></div> }
+                            @if (causality.Origin.CausationId is { } cause) { <div><dt>@T("CausationId")</dt><dd><CopyableValue Value="@cause" /></dd></div> }
+                            @if (causality.Origin.CorrelationId is { } correlation) { <div><dt>@T("CorrelationId")</dt><dd><CopyableValue Value="@correlation" /></dd></div> }
+                        </dl>
                     </article>
                     <ol class="causality-tree">
                         @foreach (var node in causality.Value)
                         {
-                            <li @key="node.FlowRunId" style="--causality-depth:@node.NestingDepth">
+                            <li @key="node.FlowRunId" class="@(node.NestingDepth > 0 ? "causality-child" : null)" style="--causality-depth:@node.NestingDepth">
                                 <article class="panel causality-node">
-                                    <div class="panel-header"><CollectionIdentity DisplayName="@(node.ProcessOrigin is { } processNode ? ProcessLabel(processNode) : $"{node.FlowId.Value} · {node.FlowVersion}")" Name="@node.FlowRunId" Href="@CausalRunUrl(node.FlowRunId)" HeadingLevel="2" IconName="workflow"><IconBadges><StatusBadge Text="@StatusLabel(node.Status)" Status="@PlatformDashboardService.ToStatus(node.Status.ToString())" IconOnly /></IconBadges></CollectionIdentity></div>
-                                    <div class="causality-meta"><a href="@CausalRunUrl(node.FlowRunId)">@T("OpenExecution") ↗</a><span>@(node.ResolvedFromActiveReference ? T("ResolvedFromActive") : T("ExactReference"))</span>@if (node.ParentStepName is { } parentStep) { <a href="@CausalRunUrl(node.ParentFlowRunId ?? run.Id, parentStep)">@T("CalledByStep", parentStep)</a> }</div>
+                                    <div class="panel-header">
+                                        <CollectionIdentity DisplayName="@(node.ProcessOrigin is { } processNode ? ProcessLabel(processNode) : $"{node.FlowId.Value} · {node.FlowVersion}")"
+                                            Name="@node.FlowRunId" HeadingLevel="2" IconName="workflow" />
+                                        <StatusBadge Text="@StatusLabel(node.Status)" Status="@PlatformDashboardService.ToStatus(node.Status.ToString())" />
+                                    </div>
+                                    <div class="causality-meta">
+                                        <a class="button-secondary" href="@CausalRunUrl(node.FlowRunId)"><TablerIcon Name="arrow-up-right" />@T("OpenExecution")</a>
+                                        @if (node.ParentStepName is { } parentStep)
+                                        {
+                                            <a class="resource-name-link" href="@CausalRunUrl(node.ParentFlowRunId ?? run.Id, parentStep)"><TablerIcon Name="git-branch" />@T("CalledByStep", parentStep)</a>
+                                        }
+                                        <span>@(node.ResolvedFromActiveReference ? T("ResolvedFromActive") : T("ExactReference"))</span>
+                                    </div>
                                     @if (node.ProcessOrigin is { } processOrigin)
                                     { <p class="muted">@T("SourceFlow"): @processOrigin.Definition.SourceFlowId.Value · @processOrigin.Definition.SourceVersion · @T("ProcessAttempt", processOrigin.OwnerAttempt)</p> }
                                     @if (node.ErrorOrigin is { } originFailure && originFailure.RunId != node.FlowRunId)
-                                    { <p><a href="@CausalRunUrl(originFailure.RunId, originFailure.StepName)">@T("FailureOrigin"): @originFailure.StepName</a></p> }
+                                    {
+                                        <div class="causality-failure">
+                                            <TablerIcon Name="alert-circle" />
+                                            <a class="resource-name-link" href="@CausalRunUrl(originFailure.RunId, originFailure.StepName)">@T("FailureOrigin") · @originFailure.StepName</a>
+                                        </div>
+                                    }
                                     @foreach (var owned in node.Processes)
                                     { <FlowProcessSummary Admission="owned.Value" OwnerRunId="@node.FlowRunId" StepName="@owned.Key" Scope="run.ExecutionScopeRef" LogicalScope="run.Scope.LogicalScopeRef" Nodes="causality.Value" /> }
                                     <FlowRunCausalityOutput RunId="@node.FlowRunId" Scope="run.ExecutionScopeRef" LogicalScope="run.Scope.LogicalScopeRef" Status="node.Status" Root="run" />
                                     @if (node.AgentExecutions.Count > 0)
                                     {
-                                        <h3>@T("AgentExecutions")</h3>
-                                        <ul class="causality-details">@foreach (var agent in node.AgentExecutions)
-                                        {
-                                            <li><CollectionIdentity DisplayName="@agent.StepName" Name="@agent.AgentResourceId" IconName="robot"><IconBadges><StatusBadge Text="@StepStatusLabel(agent.Status)" Status="@PlatformDashboardService.ToStatus(agent.Status.ToString())" IconOnly /></IconBadges><Badges>@if (agent.AgentVersion is { } version) { <span>@T("AgentVersion") · @version</span> }<span>@T("Provider"): @(agent.Provider ?? "—")</span></Badges></CollectionIdentity></li>
-                                        }</ul>
+                                        <section class="causality-agents" aria-label="@T("AgentExecutions")">
+                                            <h3><UiIcon Name="agent" />@T("AgentExecutions")</h3>
+                                            <ul class="causality-details">
+                                                @foreach (var agent in node.AgentExecutions)
+                                                {
+                                                    <li>
+                                                        <div class="causality-agent-heading">
+                                                            <CollectionIdentity DisplayName="@(agent.AgentResourceId ?? agent.StepName)" Name="@agent.StepName" IconName="robot" />
+                                                            <StatusBadge Text="@StepStatusLabel(agent.Status)" Status="@PlatformDashboardService.ToStatus(agent.Status.ToString())" />
+                                                        </div>
+                                                        @if (agent.AgentVersion is not null || agent.Provider is not null)
+                                                        {
+                                                            <dl class="causality-agent-meta">
+                                                                @if (agent.AgentVersion is { } version) { <div><dt>@T("AgentVersion")</dt><dd>@version</dd></div> }
+                                                                @if (agent.Provider is { } provider) { <div><dt>@T("Provider")</dt><dd>@provider</dd></div> }
+                                                            </dl>
+                                                        }
+                                                    </li>
+                                                }
+                                            </ul>
+                                        </section>
                                     }
                                     @if (node.ToolCalls.Count > 0)
                                     {
                                         <ExecutionToolCalls @key="node.FlowRunId" Calls="@ExecutionInspectionProjection.CausalTools(node)"
-                                            Owner="ToolExecutionOwnerKind.FlowRun" Scope="run.ExecutionScopeRef" RunId="@node.FlowRunId" />
+                                            Owner="ToolExecutionOwnerKind.FlowRun" Scope="run.ExecutionScopeRef" RunId="@node.FlowRunId" Embedded="true" />
                                     }
                                 </article>
                             </li>
@@ -344,7 +385,18 @@
     private long loadVersion;
     private string? appliedFocusStep;
     private static string SectionPath(RunTab tab) => tab == RunTab.Summary ? "overview" : tab == RunTab.InputOutput ? "input-output" : tab == RunTab.RawEvents ? "raw-events" : tab.ToString().ToLowerInvariant();
-    private IReadOnlyList<ResourceNavigationItem> Sections => AvailableTabs.Select(tab => new ResourceNavigationItem(SectionPath(tab), tab == RunTab.Summary ? Shared["Overview"] : TabLabel(tab), tab switch { RunTab.Summary => "home", RunTab.Worker => "server", RunTab.Causality => "sitemap", RunTab.Activity => "activity", RunTab.InputOutput => "code", _ => "list" })).ToArray();
+    private IReadOnlyList<ResourceNavigationItem> Sections => AvailableTabs.Select(tab => new ResourceNavigationItem(SectionPath(tab), tab == RunTab.Summary ? Shared["Overview"] : TabLabel(tab), tab switch
+    {
+        RunTab.Summary => "home",
+        RunTab.Worker => "server",
+        RunTab.Causality => "git-branch",
+        RunTab.Activity => "activity",
+        RunTab.Tokens => "hash",
+        RunTab.Handoffs => "arrows-exchange",
+        RunTab.InputOutput => "switch-horizontal",
+        RunTab.RawEvents => "terminal-2",
+        _ => "list"
+    })).ToArray();
     private sealed record SavedSetting(string Label, string Value, string? TestId = null);
     private static IReadOnlyDictionary<string, object> SettingAttributes(SavedSetting value) => value.TestId is { } id ? new Dictionary<string, object> { ["data-testid"] = id } : new Dictionary<string, object>();
     private IReadOnlyList<SavedSetting> SavedConfiguration => run is null ? [] : [

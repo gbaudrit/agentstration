@@ -20,7 +20,7 @@
   <data name="NoResponse" xml:space="preserve"><value>Aucune réponse conservée.</value></data>
   <data name="Arguments" xml:space="preserve"><value>Arguments</value></data>
   <data name="Response" xml:space="preserve"><value>Réponse brute de l’outil</value></data>
-  <data name="ResponseSize" xml:space="preserve"><value>Aperçu de {0} caractères sur {1}</value></data>
+  <data name="ResponseSize" xml:space="preserve"><value>{0} caractères conservés sur {1}</value></data>
   <data name="ResponsePreview" xml:space="preserve"><value>Aperçu de la réponse de l’outil</value></data>
   <data name="ResponseUnavailable" xml:space="preserve"><value>Impossible de charger ou de télécharger la réponse conservée.</value></data>
   <data name="CaptureTruncated" xml:space="preserve"><value>La capture a été tronquée à la limite définie par l’hôte.</value></data>
@@ -69,4 +69,10 @@
   <data name="Provider" xml:space="preserve"><value>Fournisseur</value></data>
   <data name="ShowToolInput" xml:space="preserve"><value>Voir les résultats transmis au modèle</value></data>
   <data name="ModelToolInput" xml:space="preserve"><value>Résultats d’outils transmis au modèle</value></data>
+  <data name="TechnicalDetails" xml:space="preserve"><value>Détails techniques</value></data>
+  <data name="CloseCapture" xml:space="preserve"><value>Fermer la réponse</value></data>
+  <data name="RetryCapture" xml:space="preserve"><value>Réessayer</value></data>
+  <data name="RawCapture" xml:space="preserve"><value>Texte brut</value></data>
+  <data name="CopyCapture" xml:space="preserve"><value>Copier le texte brut</value></data>
+  <data name="DownloadFailed" xml:space="preserve"><value>Le téléchargement de la capture a échoué.</value></data>
 </root>
