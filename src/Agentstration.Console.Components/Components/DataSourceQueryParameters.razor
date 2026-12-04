@@ -8,7 +8,7 @@
         @if (FilterFields.Any())
         {
             <FormField Label="@L("Queries.Filter")">
-                <ClearableSelect TValue="string" @bind-Value="filterField" @bind-Value:after="ResetOperator" Disabled="Disabled">
+                <ClearableSelect TValue="string" @bind-Value="filterField" @bind-Value:after="ResetOperator" disabled="@Disabled">
                     <option value="">@L("Select")</option>
                     @foreach (var option in FilterFields) { <option value="@option.Name">@option.Name</option> }
                 </ClearableSelect>
@@ -16,7 +16,7 @@
             @if (Filter is { } selected)
             {
                 <FormField Label="@L("Queries.FilterOperator")">
-                    <ClearableSelect TValue="string" @bind-Value="filterOperator" AllowClear="false" Disabled="Disabled">
+                    <ClearableSelect TValue="string" @bind-Value="filterOperator" AllowClear="false" disabled="@Disabled">
                         @foreach (var item in selected.FilterOperators) { <option value="@item">@item</option> }
                     </ClearableSelect>
                 </FormField>
@@ -28,7 +28,7 @@
         @if (SortFields.Any())
         {
             <FormField Label="@L("Queries.Sort")">
-                <ClearableSelect TValue="string" @bind-Value="sortField" Disabled="Disabled">
+                <ClearableSelect TValue="string" @bind-Value="sortField" disabled="@Disabled">
                     <option value="">@L("Select")</option>
                     @foreach (var option in SortFields) { <option value="@option.Name">@option.Name</option> }
                 </ClearableSelect>
@@ -36,7 +36,7 @@
             @if (sortField.Length > 0)
             {
                 <FormField Label="@L("Queries.SortDirection")">
-                    <ClearableSelect TValue="string" @bind-Value="direction" AllowClear="false" Disabled="Disabled">
+                    <ClearableSelect TValue="string" @bind-Value="direction" AllowClear="false" disabled="@Disabled">
                         <option value="asc">@L("Queries.Ascending")</option><option value="desc">@L("Queries.Descending")</option>
                     </ClearableSelect>
                 </FormField>

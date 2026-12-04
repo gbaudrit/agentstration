@@ -2,16 +2,27 @@
 @using Agentstration.Web.Components.Pages
 @inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
 
-<div data-testid="query-preview-result">
+<div class="query-result" data-testid="query-preview-result">
     @if (rows.Count == 0)
     {
         <p role="status">@Localizer["Queries.NoResults"]</p>
     }
     else
     {
-        <DataGrid TItem="JsonElement" Items="rows">
-            <Header><tr>@foreach (var column in columns) { <th scope="col">@column</th> }</tr></Header>
-            <Row Context="row"><tr>@foreach (var column in columns) { <td>@Cell(row, column)</td> }</tr></Row>
+        <DataGrid TItem="JsonElement" Items="rows" ScrollLabel="@Localizer["Queries.Results"]">
+            <Header><tr>@foreach (var column in columns) { <th scope="col"><span class="query-result-value">@column</span></th> }</tr></Header>
+            <Row Context="row">
+                <tr>
+                    @foreach (var column in columns)
+                    {
+                        var value = Cell(row, column);
+                        <td>
+                            @if (value is { Length: > 80 }) { <ValueDisclosure Value="@value" /> }
+                            else { <span class="query-result-value">@value</span> }
+                        </td>
+                    }
+                </tr>
+            </Row>
         </DataGrid>
         <FormSection Title="JSON" Collapsible InitiallyCollapsed>
             <pre class="runner-json">@JsonSerializer.Serialize(rows, Pretty)</pre>

@@ -153,11 +153,80 @@ public sealed class DataSourceQueryViewsTests
         Assert.HasCount(2, page.FindAll("[data-testid=query-fields] tbody tr td:first-of-type input[role=switch][checked]"));
         await page.Find("[data-testid=creation-wizard-next]").ClickAsync();
         var selector = page.Find("[data-testid=query-acquisition]");
+        Assert.IsFalse(selector.HasAttribute("disabled"));
         Assert.AreEqual(accepted.Name, selector.QuerySelectorAll("option").Single().GetAttribute("value"));
         await page.Find("[data-testid=query-preview-run]").ClickAsync();
         Assert.AreEqual(accepted.Name, handler.PreviewedAcquisition);
         Assert.Contains("Fixture result", page.Find("[data-testid=query-preview-result]").TextContent);
     }
+
+    [TestMethod]
+    public async Task ManagedQueryCanInspectPanelsAndChoosePublishedPreviewParameters()
+    {
+        using var handler = new QueryHandler(managed: true);
+        var first = handler.StructuredAcquisition();
+        handler.Acquisitions = [first, first with { Metadata = new() { Name = "second" } }];
+        using var context = await AuthoringContextAsync(handler);
+        var page = RenderQuery(context, handler);
+        DataSourceScreenTestSupport.Select(page, "definition/configuration");
+        Assert.IsEmpty(page.FindAll("[data-testid=query-fields] [role=switch]"));
+        var odata = page.Find(".resource-details-section:not([hidden]) .panel-disclosure");
+        Assert.IsNull(odata.Closest("fieldset[disabled]"));
+        await odata.ClickAsync();
+        Assert.AreEqual("true", odata.GetAttribute("aria-expanded"));
+
+        DataSourceScreenTestSupport.Select(page, "preview");
+        var preview = ".resource-details-section:not([hidden])";
+        Assert.IsEmpty(page.FindAll($"{preview} select[disabled]"));
+        await page.Find("[data-testid=query-acquisition]").ChangeAsync(first.Name);
+        await page.Find("[data-testid=query-preview-version]").ChangeAsync("1.0.1");
+        await page.FindAll($"{preview} select")[2].ChangeAsync("title");
+        await page.Find($"{preview} input[type=text]").ChangeAsync("\"Fixture result\"");
+        await page.FindAll($"{preview} select")[4].ChangeAsync("title");
+        await page.FindAll($"{preview} select")[5].ChangeAsync("desc");
+        await page.Find("[data-testid=query-preview-run]").ClickAsync();
+        var execution = handler.Execution;
+        Assert.IsNotNull(execution);
+        Assert.AreEqual(first.Name, execution.AcquisitionId);
+        Assert.Contains("version=1.0.1", handler.ExecutionQuery!);
+        Assert.AreEqual("Fixture result", execution.Filters!.Single().Value.GetString());
+        Assert.AreEqual(new DataSourceQueryOrder("title", "desc"), execution.Orderby!.Single());
+        Assert.AreEqual("0", page.Find("[data-testid=query-preview-result] [role=region]").GetAttribute("tabindex"));
+    }
+
+    [TestMethod]
+    public async Task EditedQueryPublishesNextPatchFromTheDraftBarAndShowsAStandardToast()
+    {
+        using var handler = new QueryHandler();
+        using var context = await AuthoringContextAsync(handler);
+        var page = RenderQuery(context, handler);
+        DataSourceScreenTestSupport.Select(page, "definition/configuration");
+        Assert.AreEqual("1.0.2", page.Find("[data-testid=query-publish-version]").GetAttribute("value"));
+        await page.Find("[data-testid=query-fields] tbody tr:first-child td:first-of-type input").ChangeAsync(false);
+        await page.Find(".unsaved-changes-bar [data-testid=query-publish]").ClickAsync();
+        Assert.AreEqual("1.0.2", handler.PublishedVersion);
+        Assert.IsFalse(handler.Query.Definition.Fields!.First().Return);
+        Assert.AreEqual("1.0.3", page.Find("[data-testid=query-publish-version]").GetAttribute("value"));
+        Assert.Contains("1.0.2", page.Find("[data-testid=page-notification]").TextContent);
+        Assert.IsEmpty(page.FindAll(".unsaved-changes-bar"));
+    }
+
+    private static async Task<BunitContext> AuthoringContextAsync(QueryHandler handler)
+    {
+        var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.Services.AddSingleton<IDataSourcesClient>(_ => new DataSourcesApiClient(new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") }));
+        var state = new ConsoleContextState(new ContextProvider());
+        await state.EnsureLoadedAsync(default);
+        context.Services.AddSingleton(state);
+        DataSourceScreenTestSupport.Configure(context);
+        return context;
+    }
+
+    private static IRenderedComponent<DataSourceQueryAuthoring> RenderQuery(BunitContext context, QueryHandler handler) =>
+        context.Render<DataSourceQueryAuthoring>(parameters => parameters
+            .Add(component => component.QueryName, handler.Query.Name)
+            .Add(component => component.QueryScope, ResourceScopeRef.Instance.Value));
 
     private static void AssertScopeBesideIcon(IRenderedComponent<DataSourceQueries> page)
     {
@@ -192,6 +261,8 @@ public sealed class DataSourceQueryViewsTests
         public PublishDataSourceQueryToolRequest? Publication { get; set; }
         public IReadOnlyList<DataSourceAcquisitionResource> Acquisitions { get; set; } = [];
         public string? PreviewedAcquisition { get; private set; }
+        public DataSourceQueryExecutionRequest? Execution { get; private set; }
+        public string? ExecutionQuery { get; private set; }
 
         public DataSourceAcquisitionResource StructuredAcquisition()
         {
@@ -218,18 +289,20 @@ public sealed class DataSourceQueryViewsTests
             };
         }
 
-        public QueryHandler()
+        public QueryHandler(bool managed = false)
         {
             Query = new()
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = DataSourceResourceKinds.DataSourceQuery,
                 Uid = Guid.NewGuid(),
-                Metadata = new() { Name = "only-alpha" },
+                Metadata = new() { Name = managed ? $"get-{Source.Uid:N}" : "only-alpha" },
+                Governance = managed ? ResourceGovernance.Core("fixture") : ResourceGovernance.User,
                 ScopeRef = ResourceScopeRef.Instance,
                 Definition = new()
                 {
                     DisplayName = "Only alpha",
+                    Fields = [new("title", Filter: true, Sort: true), new("subtitle")],
                     Query = JsonSerializer.SerializeToElement(new { }),
                     Selection = new()
                     {
@@ -259,9 +332,6 @@ public sealed class DataSourceQueryViewsTests
             else if (path == "/api/datasourcequeries/preview")
             {
                 var preview = (await request.Content!.ReadFromJsonAsync<DataSourceQueryPreviewRequest>(ct))!;
-                var empty = JsonSerializer.SerializeToElement(new { });
-                var schema = JsonSerializer.SerializeToElement(new { type = "string" });
-                var row = JsonSerializer.SerializeToElement(new { type = "object", properties = new { title = schema, subtitle = schema } });
                 DataSourceDocumentQueryResult? result = null;
                 if (preview.Execution?.AcquisitionId is { } id)
                 {
@@ -270,8 +340,17 @@ public sealed class DataSourceQueryViewsTests
                     result = new(id, acquisition.Uid, "publication", preview.Definition.Selection.Contract,
                         new([new("record", "revision", JsonSerializer.SerializeToElement(new { title = "Fixture result" }))], []));
                 }
-                body = new DataSourceQueryPreview(new(preview.Definition.Query, row, null, empty, empty,
-                    [new("title", schema, ["eq"], true), new("subtitle", schema, ["eq"], true)]), result, preview.Definition.Query);
+                body = new DataSourceQueryPreview(Shape(preview.Definition.Query), result, preview.Definition.Query);
+            }
+            else if (path.EndsWith("/exposure", StringComparison.Ordinal)) body = new DataSourceQueryExposure(false, null, null);
+            else if (path.EndsWith("/execute", StringComparison.Ordinal))
+            {
+                ExecutionQuery = request.RequestUri.Query;
+                Execution = (await request.Content!.ReadFromJsonAsync<DataSourceQueryExecutionRequest>(ct))!;
+                var acquisition = Acquisitions.Single(item => item.Name == Execution.AcquisitionId);
+                body = new DataSourceQueryExecutionResult(new() { Query = new(Query.Name, Query.ScopeRef, Query.Namespace), QueryUid = Query.Uid },
+                    Guid.NewGuid(), "definition", "contract", new(acquisition.Name, acquisition.Uid, "publication", Query.Definition.Selection.Contract,
+                        new([new("record", "revision", JsonSerializer.SerializeToElement(new { title = "Fixture result" }))], [])), null);
             }
             else if (path.EndsWith("/tools", StringComparison.Ordinal))
             {
@@ -309,9 +388,10 @@ public sealed class DataSourceQueryViewsTests
                     Definition = Query.Definition,
                     DefinitionDigest = "definition",
                     ContractDigest = "contract",
-                    PublishedAt = DateTimeOffset.UnixEpoch
+                    PublishedAt = DateTimeOffset.UnixEpoch,
+                    Shape = Shape(Query.Definition.Query)
                 };
-                body = request.Method == HttpMethod.Post ? version : new[] { version with { Version = "A" }, version };
+                body = request.Method == HttpMethod.Post ? version : new[] { version, version with { Version = "A" }, version with { Version = "1.0.1" } };
             }
             else if (path == "/api/datasourcequeries") body = new[] { Query };
             else
@@ -321,6 +401,15 @@ public sealed class DataSourceQueryViewsTests
             }
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(body, body.GetType()) };
             response.Headers.ETag = new("\"query\""); return response;
+        }
+
+        private static DataSourceQueryShape Shape(JsonElement query)
+        {
+            var empty = JsonSerializer.SerializeToElement(new { });
+            var schema = JsonSerializer.SerializeToElement(new { type = "string" });
+            var row = JsonSerializer.SerializeToElement(new { type = "object", properties = new { title = schema, subtitle = schema } });
+            return new(query, row, null, empty, empty, [new("title", schema, ["eq"], true), new("subtitle", schema, ["eq"], true)])
+            { MaterializedSchema = row };
         }
     }
 }

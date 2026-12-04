@@ -212,7 +212,7 @@
   <data name="Documents.QueryFailed" xml:space="preserve"><value>La requête ou la publication du Tool a échoué. Vérifiez l’acquisition sélectionnée, le profil de requête et les permissions.</value></data>
   <data name="Queries" xml:space="preserve"><value>Queries</value></data>
   <data name="Tools" xml:space="preserve"><value>Tools</value></data>
-  <data name="Queries.SaveDraft" xml:space="preserve"><value>Enregistrer le brouillon de Query</value></data>
+  <data name="Queries.SaveDraft" xml:space="preserve"><value>Enregistrer le brouillon</value></data>
   <data name="Queries.SaveHelp" xml:space="preserve"><value>Enregistrez cette requête JSON sous sa propre identité, puis publiez-la et exposez-la depuis Queries et Tools.</value></data>
   <data name="Queries.Saved" xml:space="preserve"><value>Brouillon de Query enregistré. Ouvrez Queries pour le publier.</value></data>
   <data name="Queries.Help" xml:space="preserve"><value>Les Queries possèdent leurs brouillons et versions publiées immuables. Enregistrez une requête depuis le Contenu acquis pour en créer une.</value></data>
@@ -231,7 +231,7 @@
   <data name="Queries.State" xml:space="preserve"><value>État</value></data>
   <data name="Queries.Edit" xml:space="preserve"><value>Ouvrir le brouillon</value></data>
   <data name="Queries.Json" xml:space="preserve"><value>Requête JSON</value></data>
-  <data name="Queries.Publish" xml:space="preserve"><value>Enregistrer et publier la Query</value></data>
+  <data name="Queries.Publish" xml:space="preserve"><value>Enregistrer et publier</value></data>
   <data name="Queries.Published" xml:space="preserve"><value>Exécuter une version publiée</value></data>
   <data name="Queries.Run" xml:space="preserve"><value>Exécuter la Query</value></data>
   <data name="Queries.Next" xml:space="preserve"><value>Page suivante</value></data>
@@ -456,7 +456,7 @@
   <data name="Queries.NoResults" xml:space="preserve"><value>Aucun résultat</value></data>
   <data name="Queries.NoContract" xml:space="preserve"><value>Une acquisition interrogeable ou un schéma logique déclaré pour la source est nécessaire.</value></data>
   <data name="Queries.Duplicate" xml:space="preserve"><value>Dupliquer</value></data>
-  <data name="Queries.Discard" xml:space="preserve"><value>Abandonner les modifications</value></data>
+  <data name="Queries.Discard" xml:space="preserve"><value>Abandonner</value></data>
   <data name="Queries.UpdateExposedTool" xml:space="preserve"><value>Publier une nouvelle version du Tool exposé si le contrat change</value></data>
   <data name="Queries.FilterValue" xml:space="preserve"><value>Valeur du filtre (JSON)</value></data>
   <data name="Queries.FilterOperator" xml:space="preserve"><value>Opérateur</value></data>
@@ -467,6 +467,11 @@
   <data name="DirectQueryStorageHelp" xml:space="preserve"><value>Les Query lisent la source connectée à chaque appel initial. Enregistrez pour appliquer ce changement de destination aux prochaines lectures.</value></data>
   <data name="Queries.UpdateTool" xml:space="preserve"><value>Mettre à jour le Tool exposé</value></data>
   <data name="Queries.ManifestHelp" xml:space="preserve"><value>Consultez la définition enregistrée de la Query au format YAML.</value></data>
+  <data name="Queries.DefaultFieldsHelp" xml:space="preserve"><value>La Query par défaut suit le modèle de la source. Dupliquez-la pour personnaliser les champs et les opérations.</value></data>
+  <data name="Queries.NextVersion" xml:space="preserve"><value>Version à publier</value></data>
+  <data name="Queries.PublishSaved" xml:space="preserve"><value>Publier la Query</value></data>
+  <data name="Queries.VersionExists" xml:space="preserve"><value>Cette version est déjà publiée. La prochaine version disponible a été renseignée.</value></data>
+  <data name="Queries.VersionPublished" xml:space="preserve"><value>Version {0} de la Query publiée.</value></data>
   <data name="Queries.FieldsHelp" xml:space="preserve"><value>Choisissez les champs à retourner et ceux utilisables pour filtrer ou trier les résultats.</value></data>
   <data name="Queries.Default" xml:space="preserve"><value>Par défaut</value></data>
   <data name="Queries.Publication" xml:space="preserve"><value>Publication</value></data>

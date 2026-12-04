@@ -127,7 +127,7 @@
         }
     }
     @if (error is not null) { <p class="form-alert form-alert-danger" role="alert" data-testid="dataset-queries-error">@T("Queries.Failed") @if (error is AgentstrationApiException api) { <code>@api.ProblemTitle · @api.ErrorId</code> }</p> }
-    @if (notice) { <p role="status">@T("Queries.Done")</p> }
+    <PageNotification Message="@(notice ? T("Queries.Done") : null)" OnDismiss="() => notice = false" />
 </div>
 </FormSection>
 @code {

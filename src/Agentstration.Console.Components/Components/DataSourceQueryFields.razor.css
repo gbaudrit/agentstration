@@ -24,6 +24,9 @@
     font-weight: normal;
 }
 
+.query-field-state { display: inline-flex; color: var(--primary); }
+.query-field-state.muted { color: var(--muted); }
+
 .query-field-grid ::deep .resource-enabled-toggle {
     min-height: 1.65rem;
 }

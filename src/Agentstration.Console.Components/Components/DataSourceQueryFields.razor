@@ -21,22 +21,18 @@
                         <code>@field.Name</code>
                         <small class="muted">@TypeLabel(field.Schema)</small>
                     </th>
-                    <td><ResourceActivationToggle Enabled="setting.Return" ShowLabel="false"
-                        Disabled="@(ReadOnly || setting.Return && ReturnedCount == 1)" AccessibleLabel="@FieldLabel("Queries.Return", field)"
-                        EnabledChanged="value => ChangeAsync(setting with { Return = value })" /></td>
+                    <td>@Operation(setting.Return, "Queries.Return", field, value => ChangeAsync(setting with { Return = value }), setting.Return && ReturnedCount == 1)</td>
                     <td>
                         @if (field.FilterOperators.Count > 0)
                         {
-                            <ResourceActivationToggle Enabled="setting.Filter" ShowLabel="false" Disabled="ReadOnly"
-                                AccessibleLabel="@FieldLabel("Queries.Filter", field)" EnabledChanged="value => ChangeAsync(setting with { Filter = value })" />
+                            @Operation(setting.Filter, "Queries.Filter", field, value => ChangeAsync(setting with { Filter = value }))
                         }
                         else { <span class="muted" title="@L("Queries.UnsupportedOperation")">—</span> }
                     </td>
                     <td>
                         @if (field.CanSort)
                         {
-                            <ResourceActivationToggle Enabled="setting.Sort" ShowLabel="false" Disabled="ReadOnly"
-                                AccessibleLabel="@FieldLabel("Queries.Sort", field)" EnabledChanged="value => ChangeAsync(setting with { Sort = value })" />
+                            @Operation(setting.Sort, "Queries.Sort", field, value => ChangeAsync(setting with { Sort = value }))
                         }
                         else { <span class="muted" title="@L("Queries.UnsupportedOperation")">—</span> }
                     </td>
@@ -52,9 +48,24 @@
     [Parameter] public EventCallback<IReadOnlyList<DataSourceQueryField>> ValueChanged { get; set; }
     [Parameter] public bool ReadOnly { get; set; }
 
+    private RenderFragment Operation(bool enabled, string label, DataSourceQueryableField field, Func<bool, Task> changed, bool disabled = false) => @<text>
+        @if (ReadOnly)
+        {
+            var status = L(enabled ? "Enabled" : "Disabled");
+            <span class="query-field-state @(enabled ? null : "muted")" title="@status">
+                <UiIcon Name="@(enabled ? "check" : "minus")" />
+                <span class="sr-only">@status</span>
+            </span>
+        }
+        else
+        {
+            <ResourceActivationToggle Enabled="enabled" ShowLabel="false" Disabled="disabled"
+                AccessibleLabel="@($"{L(label)} · {field.Name}")" EnabledChanged="changed" />
+        }
+    </text>;
+
     private int ReturnedCount => Shape.AvailableFields.Count(option => Get(option).Return);
     private string L(string key) => Localizer[key].Value;
-    private string FieldLabel(string key, DataSourceQueryableField field) => $"{L(key)} · {field.Name}";
     private DataSourceQueryField Get(DataSourceQueryableField field) =>
         Value?.FirstOrDefault(option => option.Name == field.Name) ?? new(field.Name,
             Shape.RowSchema.TryGetProperty("properties", out var properties) && properties.TryGetProperty(field.Name, out _));

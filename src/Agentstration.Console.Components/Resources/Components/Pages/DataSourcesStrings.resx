@@ -212,7 +212,7 @@
   <data name="Documents.QueryFailed" xml:space="preserve"><value>The acquisition query or Tool publication failed. Check the selected acquisition, query profile and permissions.</value></data>
   <data name="Queries" xml:space="preserve"><value>Queries</value></data>
   <data name="Tools" xml:space="preserve"><value>Tools</value></data>
-  <data name="Queries.SaveDraft" xml:space="preserve"><value>Save Query draft</value></data>
+  <data name="Queries.SaveDraft" xml:space="preserve"><value>Save draft</value></data>
   <data name="Queries.SaveHelp" xml:space="preserve"><value>Save this JSON query under its own identity, then publish and expose it from Queries and Tools.</value></data>
   <data name="Queries.Saved" xml:space="preserve"><value>Query draft saved. Open Queries to publish it.</value></data>
   <data name="Queries.Help" xml:space="preserve"><value>Queries have independent drafts and immutable published versions. Save a query from acquired Content to create one.</value></data>
@@ -231,7 +231,7 @@
   <data name="Queries.State" xml:space="preserve"><value>State</value></data>
   <data name="Queries.Edit" xml:space="preserve"><value>Open draft</value></data>
   <data name="Queries.Json" xml:space="preserve"><value>Query JSON</value></data>
-  <data name="Queries.Publish" xml:space="preserve"><value>Save and publish Query</value></data>
+  <data name="Queries.Publish" xml:space="preserve"><value>Save and publish</value></data>
   <data name="Queries.Published" xml:space="preserve"><value>Execute a published version</value></data>
   <data name="Queries.Run" xml:space="preserve"><value>Execute Query</value></data>
   <data name="Queries.Next" xml:space="preserve"><value>Next page</value></data>
@@ -467,6 +467,11 @@
   <data name="DirectQueryStorageHelp" xml:space="preserve"><value>Queries read the connected source when called. Save to apply this destination change to future reads.</value></data>
   <data name="Queries.UpdateTool" xml:space="preserve"><value>Update the exposed Tool</value></data>
   <data name="Queries.ManifestHelp" xml:space="preserve"><value>View the saved Query definition in YAML.</value></data>
+  <data name="Queries.DefaultFieldsHelp" xml:space="preserve"><value>The default Query follows the source model. Duplicate it to customize fields and operations.</value></data>
+  <data name="Queries.NextVersion" xml:space="preserve"><value>Version to publish</value></data>
+  <data name="Queries.PublishSaved" xml:space="preserve"><value>Publish the Query</value></data>
+  <data name="Queries.VersionExists" xml:space="preserve"><value>This version is already published. The next available version has been filled in.</value></data>
+  <data name="Queries.VersionPublished" xml:space="preserve"><value>Query version {0} published.</value></data>
   <data name="Queries.FieldsHelp" xml:space="preserve"><value>Choose which fields appear in the result and which can be used to filter or sort it.</value></data>
   <data name="Queries.Default" xml:space="preserve"><value>Default</value></data>
   <data name="Queries.Publication" xml:space="preserve"><value>Publication</value></data>

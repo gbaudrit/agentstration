@@ -65,9 +65,12 @@ else
         <DefinitionContent Context="section">
             @if (draft is not null)
             {
-                <ResourceDefinitionForm Id="data-source-query-definition" EditContext="@(editContext!)" FieldLabels="Labels"
-                    SectionState="sections" Sections="presentations" ReadOnly="@(!CanEdit)" Busy="busy"
-                    SectionContent="DefinitionFields" />
+                @if (CanEdit)
+                {
+                    <ResourceDefinitionForm Id="data-source-query-definition" EditContext="@(editContext!)" FieldLabels="Labels"
+                        SectionState="sections" Sections="presentations" Busy="busy" SectionContent="DefinitionFields" />
+                }
+                else { @DefinitionFields(section) }
             }
         </DefinitionContent>
         <AdditionalContent Context="section">
@@ -75,7 +78,8 @@ else
         </AdditionalContent>
         <DraftActions>
             <button type="button" class="button-secondary" disabled="@busy" @onclick="LoadAsync">@L("Queries.Discard")</button>
-            <button type="button" class="button-primary" disabled="@(!ReadyToSave || busy)" @onclick="SaveAsync">@L("Queries.SaveDraft")</button>
+            <button type="button" class="button-secondary" disabled="@(!ReadyToSave || busy)" @onclick="SaveAsync">@L("Queries.SaveDraft")</button>
+            @PublishAction
         </DraftActions>
     </ConsoleResourceDetailsTemplate>
 }
@@ -101,7 +105,7 @@ else
         {
             HasRequiredFields = CanEdit,
             ReadOnly = !CanEdit,
-            Actions = CanEdit ? PublishAction : null
+            Actions = CanEdit && !dirty ? PublishAction : null
         },
         ["yaml"] = new() { ReadOnly = true }
     };
@@ -144,7 +148,7 @@ else
 
     private RenderFragment Feedback => @<div>
         @if (error is not null) { <p class="form-alert form-alert-danger" role="alert">@error</p> }
-        @if (notice is not null) { <p role="status">@notice</p> }
+        <PageNotification Message="@notice" OnDismiss="() => notice = null" />
     </div>;
 
     private RenderFragment IdentityFields => @<text>
@@ -166,7 +170,7 @@ else
     private RenderFragment DefinitionFields(string path) => path == "definition/identity" ? IdentityFields : Configuration;
 
     private RenderFragment Configuration => @<div class="resource-editor-view">
-        <FormSection Title="@L("Queries.Fields")" Description="@(QueryName is null || CanEdit ? L("Queries.FieldsHelp") : null)">
+        <FormSection Title="@L("Queries.Fields")" Description="@FieldsDescription">
             @if (shape is not null && draft is not null)
             {
                 <DataSourceQueryFields Shape="shape" Value="draft.Fields" ValueChanged="ChangeFieldsAsync"
@@ -199,11 +203,13 @@ else
         @if (CanEdit && saved is not null && draft is not null)
         {
             <FormSection Title="@L("Queries.Publication")">
-                <FormGrid>
-                    <FormField Label="@L("Queries.Version")" Required="true">
-                        <ClearableText @bind-Value="publishVersion" UpdateOnInput="false" maxlength="32" />
-                    </FormField>
-                </FormGrid>
+                <CascadingValue TValue="EditContext" Value="null" IsFixed="true">
+                    <FormGrid>
+                        <FormField Label="@L("Queries.NextVersion")" Required="true">
+                            <ClearableText @bind-Value="publishVersion" maxlength="32" data-testid="query-publish-version" />
+                        </FormField>
+                    </FormGrid>
+                </CascadingValue>
                 @if (exposed)
                 {
                     <ResourceActivationToggle Enabled="updateTool" EnabledChanged="value => updateTool = value"
@@ -213,9 +219,12 @@ else
         }
     </div>;
 
+    private string? FieldsDescription => IsDefault ? L("Queries.DefaultFieldsHelp")
+        : QueryName is null || CanEdit ? L("Queries.FieldsHelp") : null;
+
     private RenderFragment PublishAction => @<button type="button" class="button-primary"
         disabled="@(!ReadyToSave || draft?.Enabled != true || busy || string.IsNullOrWhiteSpace(publishVersion))"
-        @onclick="PublishAsync" data-testid="query-publish">@L("Queries.Publish")</button>;
+        @onclick="PublishAsync" data-testid="query-publish">@L(dirty ? "Queries.Publish" : "Queries.PublishSaved")</button>;
 
     private DataSourceQueryVersionResource? PreviewVersion => versions.FirstOrDefault(version => version.Version == runVersion);
     private DataSourceDocumentSelection? PreviewSelection => PreviewVersion?.Definition.Selection ?? draft?.Selection;
@@ -234,7 +243,7 @@ else
                     {
                         <FormField Label="@L("DatasetContentAcquisition")" Required="true">
                             <ClearableSelect TValue="string" AllowClear="false" @bind-Value="selectedAcquisition" @bind-Value:after="ClearPreview"
-                                Disabled="busy" data-testid="query-acquisition">
+                                disabled="@busy" data-testid="query-acquisition">
                                 @foreach (var value in acquisitions)
                                 {
                                     <option value="@value.Name">@value.CreatedAt.ToLocalTime().ToString("g") · @value.Name</option>
@@ -246,7 +255,7 @@ else
                     {
                         <FormField Label="@L("Queries.QueryVersion")">
                             <ClearableSelect TValue="string" AllowClear="false" @bind-Value="runVersion" @bind-Value:after="ClearPreview"
-                                Disabled="busy" data-testid="query-preview-version">
+                                disabled="@busy" data-testid="query-preview-version">
                                 @if (CanEdit) { <option value="">@L("Queries.Draft")</option> }
                                 @foreach (var version in versions) { <option value="@version.Version">@version.Version</option> }
                             </ClearableSelect>
@@ -299,7 +308,7 @@ else
             if (QueryName is not null)
             {
                 saved = await Client.GetQueryAsync(Scope, ResourceNamespace.Parse(QueryNamespace), QueryName, cancellation.Token);
-                versions = await Client.GetQueryVersionsAsync(Scope, saved.Value.Namespace, saved.Value.Name, cancellation.Token);
+                await LoadVersionsAsync();
                 SetExposure(await Client.GetQueryExposureAsync(saved.Value, cancellation.Token));
                 runVersion = CanEdit ? "" : versions.FirstOrDefault()?.Version ?? "";
             }
@@ -442,17 +451,46 @@ else
     private Task SaveAsync() => PerformAsync(async () => { await SaveCoreAsync(); notice = L("Queries.Done"); });
     private Task PublishAsync() => PerformAsync(async () =>
     {
+        var version = publishVersion.Trim();
+        var automatic = version == NextVersion();
+        await LoadVersionsAsync();
+        if (automatic) version = publishVersion;
+        else if (versions.Any(item => item.Version == version))
+        {
+            error = L("Queries.VersionExists");
+            return;
+        }
+        else publishVersion = version;
         if (dirty) await SaveCoreAsync();
-        var published = await Client.PublishQueryAsync(saved!.Value, publishVersion, saved.ETag, updateTool, cancellation.Token);
-        versions = await Client.GetQueryVersionsAsync(Scope, saved.Value.Namespace, saved.Value.Name, cancellation.Token);
+        var published = await Client.PublishQueryAsync(saved!.Value, version, saved.ETag, updateTool, cancellation.Token);
+        await LoadVersionsAsync();
         runVersion = published.Version;
         ClearPreview();
         SetExposure(await Client.GetQueryExposureAsync(saved.Value, cancellation.Token));
         updateTool = false;
-        notice = L("Queries.Done");
+        notice = Localizer["Queries.VersionPublished", published.Version];
     });
+    private async Task LoadVersionsAsync()
+    {
+        versions = await Client.GetQueryVersionsAsync(Scope, saved!.Value.Namespace, saved.Value.Name, cancellation.Token);
+        publishVersion = NextVersion();
+    }
+    private string NextVersion()
+    {
+        var highest = versions.Select(item => Version.TryParse(item.Version.Split('-', 2)[0], out var version) ? version : null)
+            .Where(version => version is { Build: >= 0, Revision: < 0 }).Max();
+        return highest switch
+        {
+            { Build: < int.MaxValue } => $"{highest.Major}.{highest.Minor}.{highest.Build + 1}",
+            { Minor: < int.MaxValue } => $"{highest.Major}.{highest.Minor + 1}.0",
+            { Major: < int.MaxValue } => $"{highest.Major + 1}.0.0",
+            null => "1.0.0",
+            _ => ""
+        };
+    }
     private async Task PerformAsync(Func<Task> action)
     {
+        if (busy) return;
         busy = true;
         error = notice = null;
         try { await action(); }
