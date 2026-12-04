@@ -73,8 +73,8 @@ internal static class JsonSchemaInputModel
         {
             if (allowAnyRoot && schema.Value.ValueKind == JsonValueKind.Object && !schema.Value.EnumerateObject().Any())
                 return new(null, "FreeFormSchema");
-            var root = Parse(schema.Value, "$", "root", required, 0, ref fields, allowAnyRoot);
-            if (!allowAnyRoot && root.Kind != JsonSchemaInputKind.Map) return new(null, "ObjectSchemaRequired");
+            var root = Parse(schema.Value, "$", "root", required, 0, ref fields);
+            if (!allowAnyRoot && !IsObjectRoot(root)) return new(null, "ObjectSchemaRequired");
             if (root.Kind == JsonSchemaInputKind.Map && root.Properties.Count == 0 && root.AdditionalProperties)
                 return new(allowAnyRoot ? root : null, "FreeFormSchema");
             if (RequiresRaw(root)) return new(root, "FreeFormSchema");
@@ -84,6 +84,9 @@ internal static class JsonSchemaInputModel
         catch (InvalidOperationException) { return new(null, "InvalidSchema"); }
         catch (JsonException) { return new(null, "InvalidSchema"); }
     }
+
+    private static bool IsObjectRoot(JsonSchemaInputNode node) => node.Kind == JsonSchemaInputKind.Map
+        || node.Kind == JsonSchemaInputKind.Union && node.Variants!.All(IsObjectRoot);
 
     private static bool RequiresRaw(JsonSchemaInputNode node) =>
         node.Kind == JsonSchemaInputKind.Map && node.Properties.Count == 0 && node.AdditionalProperties
@@ -124,11 +127,11 @@ internal static class JsonSchemaInputModel
         Variants = schema.Variants?.Select(variant => AtPath(variant, path)).ToArray()
     };
 
-    private static JsonSchemaInputNode Parse(JsonElement schema, string path, string name, bool required, int depth, ref int fields, bool allowUnions)
+    private static JsonSchemaInputNode Parse(JsonElement schema, string path, string name, bool required, int depth, ref int fields)
     {
         if (depth > MaximumDepth) throw new NotSupportedException("SchemaTooDeep");
         if (schema.ValueKind != JsonValueKind.Object) throw new NotSupportedException("InvalidSchema");
-        if (allowUnions && schema.TryGetProperty("type", out var unionType) && unionType.ValueKind == JsonValueKind.Array)
+        if (schema.TryGetProperty("type", out var unionType) && unionType.ValueKind == JsonValueKind.Array)
         {
             var variants = new List<JsonSchemaInputNode>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -139,11 +142,11 @@ internal static class JsonSchemaInputModel
                 var branch = JsonNode.Parse(schema.GetRawText())!.AsObject();
                 branch["type"] = unionMember.GetString();
                 if (++fields > MaximumFields) throw new NotSupportedException("TooManyFields");
-                variants.Add(Parse(JsonSerializer.SerializeToElement(branch), path, name, required, depth + 1, ref fields, true));
+                variants.Add(Parse(JsonSerializer.SerializeToElement(branch), path, name, required, depth + 1, ref fields));
             }
             return Union(schema, variants, false);
         }
-        if (allowUnions && (schema.TryGetProperty("anyOf", out _) || schema.TryGetProperty("oneOf", out _)))
+        if (schema.TryGetProperty("anyOf", out _) || schema.TryGetProperty("oneOf", out _))
         {
             var exclusive = schema.TryGetProperty("oneOf", out var branches);
             if (exclusive && schema.TryGetProperty("anyOf", out _)) throw new NotSupportedException("UnsupportedSchema");
@@ -157,7 +160,7 @@ internal static class JsonSchemaInputModel
             foreach (var branch in branches.EnumerateArray())
             {
                 if (++fields > MaximumFields) throw new NotSupportedException("TooManyFields");
-                variants.Add(Parse(branch, path, name, required, depth + 1, ref fields, true));
+                variants.Add(Parse(branch, path, name, required, depth + 1, ref fields));
             }
             return Union(schema, variants, exclusive);
         }
@@ -169,7 +172,9 @@ internal static class JsonSchemaInputModel
         var type = Text(schema, "type") ?? InferType(schema);
         var kind = ParseKind(type);
         var format = Text(schema, "format");
-        if (format is not null && !string.Equals(format, "uri", StringComparison.OrdinalIgnoreCase)) throw new NotSupportedException("UnsupportedSchema");
+        if (format is not null && !string.Equals(format, "uri", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(format, "date-time", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(format, "uuid", StringComparison.OrdinalIgnoreCase)) throw new NotSupportedException("UnsupportedSchema");
         var requiredNames = schema.TryGetProperty("required", out var requiredValue) && requiredValue.ValueKind == JsonValueKind.Array
             ? requiredValue.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!).ToHashSet(StringComparer.Ordinal)
             : [];
@@ -180,20 +185,18 @@ internal static class JsonSchemaInputModel
             foreach (var property in propertySchemas.EnumerateObject())
             {
                 if (++fields > MaximumFields) throw new NotSupportedException("TooManyFields");
-                properties.Add(Parse(property.Value, $"{path}.{property.Name}", property.Name, requiredNames.Contains(property.Name), depth + 1, ref fields, allowUnions));
+                properties.Add(Parse(property.Value, $"{path}.{property.Name}", property.Name, requiredNames.Contains(property.Name), depth + 1, ref fields));
             }
         }
         JsonSchemaInputNode? items = null;
         if (kind == JsonSchemaInputKind.List)
         {
-            if (!schema.TryGetProperty("items", out var itemSchema) || itemSchema.ValueKind == JsonValueKind.True)
+            if (schema.TryGetProperty("items", out var itemSchema) && itemSchema.ValueKind != JsonValueKind.True)
             {
-                if (!allowUnions) throw new NotSupportedException("UnsupportedSchema");
+                if (itemSchema.ValueKind != JsonValueKind.Object)
+                    throw new NotSupportedException("UnsupportedSchema");
+                items = Parse(itemSchema, $"{path}[]", "item", true, depth + 1, ref fields);
             }
-            else if (itemSchema.ValueKind != JsonValueKind.Object)
-                throw new NotSupportedException("UnsupportedSchema");
-            else
-                items = Parse(itemSchema, $"{path}[]", "item", true, depth + 1, ref fields, allowUnions);
         }
         return new(path, name, kind, required, Text(schema, "title"), Text(schema, "description"), Clone(schema, "default"),
             Array(schema, "examples"), Array(schema, "enum"), properties, items,
@@ -215,7 +218,7 @@ internal static class JsonSchemaInputModel
             Description = Text(schema, "description"),
             Default = Clone(schema, "default"),
             Examples = Array(schema, "examples"),
-            AllowedValues = []
+            AllowedValues = Array(schema, "enum")
         };
     }
 
@@ -233,6 +236,7 @@ internal static class JsonSchemaInputModel
     public static JsonNode? TemplateValue(JsonSchemaInputNode schema)
     {
         if (schema.Default is { } defaultValue) return JsonNode.Parse(defaultValue.GetRawText());
+        if (schema.AllowedValues.Count > 0) return JsonNode.Parse(schema.AllowedValues[0].GetRawText());
         return schema.Kind switch
         {
             JsonSchemaInputKind.Union => TemplateValue(schema.Variants![0]),
@@ -313,6 +317,8 @@ internal static class JsonSchemaInputModel
                 catch (RegexMatchTimeoutException) { issues.Add(new(schema.Path, "Pattern")); }
             }
             if (string.Equals(schema.Format, "uri", StringComparison.OrdinalIgnoreCase) && !Uri.TryCreate(text, UriKind.Absolute, out _)) issues.Add(new(schema.Path, "FormatUri"));
+            if (string.Equals(schema.Format, "date-time", StringComparison.OrdinalIgnoreCase) && !Json.Schema.Formats.DateTime.Validate(value, out _)) issues.Add(new(schema.Path, "FormatDateTime"));
+            if (string.Equals(schema.Format, "uuid", StringComparison.OrdinalIgnoreCase) && !Json.Schema.Formats.Uuid.Validate(value, out _)) issues.Add(new(schema.Path, "FormatUuid"));
         }
         if (value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number))
         {

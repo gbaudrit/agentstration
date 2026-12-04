@@ -9,20 +9,24 @@
         <button type="button" class="button-secondary" disabled="@FieldDisabled" aria-label="@Localizer["SetValueFor", Label]" @onclick="InitializeValueAsync">@Localizer["SetValue"]</button>
         <span>@Localizer["NotSet"]</span>
     }
-    @if (Schema.Kind == JsonSchemaInputKind.Union)
+    @if (Schema.AllowedValues.Count > 0)
+    {
+        <FormField Label="@Label" Required="@Schema.Required" Tooltip="@RulesText" Help="@HelpText" Validation="@FieldValidation"><ClearableSelect TValue="string" AllowClear="@(!PreservePresence || ValueRemoved.HasDelegate)" Value="@Convert.ToString(SerializedValue, System.Globalization.CultureInfo.InvariantCulture)" disabled="@FieldDisabled" ValueChanged="changed => ChangeEnumAsync(new ChangeEventArgs { Value = changed })"><option value="" disabled="@(PreservePresence && !ValueRemoved.HasDelegate)">@Localizer["NotSet"]</option>@foreach (var option in Schema.AllowedValues) { <option value="@option.GetRawText()">@Display(option)</option> }</ClearableSelect></FormField>
+    }
+    else if (Schema.Kind == JsonSchemaInputKind.Union)
     {
         <FormField Label="@($"{Label} {Localizer["UnionType"]}")" Required="@Schema.Required" Validation="@FieldValidation">
             <ClearableSelect TValue="string" AllowClear="false" Value="@SelectedVariantIndex.ToString(CultureInfo.InvariantCulture)" disabled="@FieldDisabled" ValueChanged="changed => ChangeVariantAsync(new ChangeEventArgs { Value = changed })">
                 <option value="-1" disabled="@(PreservePresence && !ValueRemoved.HasDelegate)">@Localizer["NotSet"]</option>
                 @foreach (var variant in Schema.Variants!.Select((value, index) => (value, index)))
                 {
-                    <option value="@variant.index">@(variant.value.Title ?? Localizer[$"Kind.{variant.value.Kind}"])</option>
+                    <option value="@variant.index">@VariantLabel(variant.value)</option>
                 }
             </ClearableSelect>
         </FormField>
         @if (SelectedVariantIndex is >= 0 and var selected)
         {
-            <JsonSchemaField Schema="@(Schema.Variants![selected] with { Required = Schema.Required, Title = Schema.Variants[selected].Title ?? Schema.Title })" Value="Value" ValueChanged="ValueChanged" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="@Issues.Where(issue => issue.Path != Schema.Path).ToArray()" PreservePresence="PreservePresence" IsPresent="IsPresent" Compact="Compact" />
+            <JsonSchemaField Schema="@(Schema.Variants![selected] with { Required = Schema.Required, Title = Schema.Variants[selected].Title ?? Schema.Title })" Value="Value" ValueChanged="ValueChanged" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="@Issues.Where(issue => issue.Path != Schema.Path).ToArray()" PreservePresence="true" IsPresent="IsPresent" Compact="Compact" />
         }
     }
     else if (Schema.Kind == JsonSchemaInputKind.Map)
@@ -64,10 +68,6 @@
             </span>
         </label>
         }
-    }
-    else if (Schema.AllowedValues.Count > 0)
-    {
-        <FormField Label="@Label" Required="@Schema.Required" Tooltip="@RulesText" Help="@HelpText" Validation="@FieldValidation"><ClearableSelect TValue="string" AllowClear="@(!PreservePresence || ValueRemoved.HasDelegate)" Value="@Convert.ToString(SerializedValue, System.Globalization.CultureInfo.InvariantCulture)" disabled="@FieldDisabled" ValueChanged="changed => ChangeEnumAsync(new ChangeEventArgs { Value = changed })"><option value="" disabled="@(PreservePresence && !ValueRemoved.HasDelegate)">@Localizer["NotSet"]</option>@foreach (var option in Schema.AllowedValues) { <option value="@option.GetRawText()">@Display(option)</option> }</ClearableSelect></FormField>
     }
     else if (Schema.Kind == JsonSchemaInputKind.Text)
     {
@@ -122,28 +122,43 @@
     private bool CanSetEmptyString => (Schema.Required || Compact && PreservePresence) && !IsPresent
         && Schema.AllowedValues.Count == 0 && AllowsEmptyString;
     private int chosenVariant = -1;
-    private IReadOnlyList<JsonSchemaInputNode>? previousVariants;
-    protected override void OnParametersSet()
-    {
-        if (!ReferenceEquals(previousVariants, Schema.Variants)) chosenVariant = -1;
-        previousVariants = Schema.Variants;
-    }
     private int SelectedVariantIndex
     {
         get
         {
             if (!IsPresent || Schema.Variants is null) return -1;
             var value = JsonSerializer.SerializeToElement(Value);
-            if (chosenVariant >= 0 && chosenVariant < Schema.Variants.Count && JsonSchemaInputModel.Matches(value, Schema.Variants[chosenVariant]))
-                return chosenVariant;
+            if (chosenVariant >= 0 && chosenVariant < Schema.Variants.Count
+                && JsonSchemaInputModel.Matches(value, Schema.Variants[chosenVariant])
+                && Schema.Variants[chosenVariant].Properties.Where(property => property.Required && property.AllowedValues.Count == 1)
+                    .All(property => value.ValueKind == JsonValueKind.Object && value.TryGetProperty(property.Name, out var current)
+                        && JsonElement.DeepEquals(current, property.AllowedValues[0]))) return chosenVariant;
             for (var index = 0; index < Schema.Variants.Count; index++)
                 if (JsonSchemaInputModel.Validate(value, Schema.Variants[index]).Count == 0) return index;
+            // Incomplete object alternatives still retain their discriminator during validation errors.
+            for (var index = 0; index < Schema.Variants.Count; index++)
+            {
+                var discriminators = Schema.Variants[index].Properties.Where(property => property.Required && property.AllowedValues.Count == 1).ToArray();
+                if (value.ValueKind == JsonValueKind.Object && discriminators.Length > 0
+                    && discriminators.All(property => value.TryGetProperty(property.Name, out var current)
+                        && JsonElement.DeepEquals(current, property.AllowedValues[0]))) return index;
+            }
             for (var index = 0; index < Schema.Variants.Count; index++)
                 if (JsonSchemaInputModel.Matches(value, Schema.Variants[index])) return index;
             return -1;
         }
     }
     private string Label => Schema.Title ?? Schema.Name;
+    private string VariantLabel(JsonSchemaInputNode variant)
+    {
+        if (variant.Title is not null) return variant.Title;
+        // A shared singleton enum identifies object alternatives without product-specific field names.
+        var discriminator = variant.Properties.FirstOrDefault(property => property.Required && property.AllowedValues.Count == 1
+            && Schema.Variants!.All(candidate => candidate.Properties.Any(other => other.Name == property.Name && other.Required
+                && other.AllowedValues.Count == 1 && (ReferenceEquals(candidate, variant)
+                    || !JsonElement.DeepEquals(other.AllowedValues[0], property.AllowedValues[0])))));
+        return discriminator is null ? Localizer[$"Kind.{variant.Kind}"] : $"{discriminator.Title ?? discriminator.Name}: {Display(discriminator.AllowedValues[0])}";
+    }
     private string? HelpText => string.Join(" ", new[]
     {
         Schema.Required && AllowsEmptyString ? Localizer["RequiredEmptyStringMarker"].Value : null,
@@ -169,7 +184,7 @@
     private string NumberValue => Value?.ToJsonString() ?? string.Empty;
     private bool UsesMultilineText => Schema.MaximumLength is >= 1000;
     private bool BooleanValue => Value is JsonValue value && value.TryGetValue<bool>(out var result) && result;
-    private string SerializedValue => Value?.ToJsonString() ?? (PreservePresence && IsPresent ? "null" : string.Empty);
+    private string SerializedValue => Value?.ToJsonString() ?? (IsPresent ? "null" : string.Empty);
     private IReadOnlyList<JsonNode?> ArrayItems => Value is JsonArray array ? array.Take(JsonSchemaInputModel.MaximumRenderedItems).ToArray() : [];
     private int EffectiveMaximumItems => Math.Min(Schema.MaximumItems ?? JsonSchemaInputModel.MaximumRenderedItems, JsonSchemaInputModel.MaximumRenderedItems);
     private RenderFragment Help => builder => { if (!string.IsNullOrWhiteSpace(Schema.Description)) builder.AddMarkupContent(0, $"<small>{System.Net.WebUtility.HtmlEncode(Schema.Description)}</small>"); else if (Schema.Examples.Count > 0) builder.AddContent(1, Localizer["Example", Display(Schema.Examples[0])]); };
@@ -197,6 +212,8 @@
                     rules.Add(Localizer["Rule.MaximumLength", maximumOnly.ToString("N0", CultureInfo.CurrentCulture)]);
                 if (Schema.Pattern is not null) rules.Add(Localizer["Rule.Pattern", Schema.Pattern]);
                 if (string.Equals(Schema.Format, "uri", StringComparison.OrdinalIgnoreCase)) rules.Add(Localizer["Rule.Uri"]);
+                if (string.Equals(Schema.Format, "date-time", StringComparison.OrdinalIgnoreCase)) rules.Add(Localizer["Rule.DateTime"]);
+                if (string.Equals(Schema.Format, "uuid", StringComparison.OrdinalIgnoreCase)) rules.Add(Localizer["Rule.Uuid"]);
             }
             if (Schema.Kind is JsonSchemaInputKind.WholeNumber or JsonSchemaInputKind.DecimalNumber)
             {
@@ -218,7 +235,7 @@
         ? Localizer["Validation.MinimumLength.One"]
         : Localizer[$"Validation.{issue.Code}", issue.Constraint ?? string.Empty];
     private JsonNode? ObjectValue(string name) => Value is JsonObject value && value.TryGetPropertyValue(name, out var child) ? child : null;
-    private async Task ChangePropertyAsync(JsonSchemaInputNode property, JsonNode? value) { if (FieldDisabled) return; var root = Value is JsonObject current ? (JsonObject)current.DeepClone() : []; if (value is null && !property.Required && !PreservePresence) root.Remove(property.Name); else root[property.Name] = value?.DeepClone(); await ValueChanged.InvokeAsync(root); }
+    private async Task ChangePropertyAsync(JsonSchemaInputNode property, JsonNode? value) { if (FieldDisabled) return; var root = Value is JsonObject current ? (JsonObject)current.DeepClone() : []; if (value is null && !property.Required && !PreservePresence && property.Kind != JsonSchemaInputKind.Union) root.Remove(property.Name); else root[property.Name] = value?.DeepClone(); await ValueChanged.InvokeAsync(root); }
     private async Task RemovePropertyAsync(string name) { if (FieldDisabled) return; var root = Value is JsonObject current ? (JsonObject)current.DeepClone() : []; root.Remove(name); await ValueChanged.InvokeAsync(root); }
     private Task InitializeValueAsync() => FieldDisabled ? Task.CompletedTask : ValueChanged.InvokeAsync(JsonSchemaInputModel.TemplateValue(Schema));
     private Task SetEmptyStringAsync() => FieldDisabled ? Task.CompletedTask : ValueChanged.InvokeAsync(JsonValue.Create(string.Empty));
@@ -239,11 +256,13 @@
         return FieldDisabled ? Task.CompletedTask : ValueChanged.InvokeAsync(text.Length == 0 && !Schema.Required && !PreservePresence ? null : JsonValue.Create(text));
     }
     private Task ChangeBooleanAsync(ChangeEventArgs args) => FieldDisabled ? Task.CompletedTask : ValueChanged.InvokeAsync(JsonValue.Create(args.Value is bool value && value));
-    private Task ChangeEnumAsync(ChangeEventArgs args) => FieldDisabled ? Task.CompletedTask : string.IsNullOrEmpty(args.Value?.ToString()) && PreservePresence ? ValueRemoved.InvokeAsync() : ValueChanged.InvokeAsync(string.IsNullOrEmpty(args.Value?.ToString()) ? null : JsonNode.Parse(args.Value!.ToString()!));
+    private Task ChangeEnumAsync(ChangeEventArgs args) => FieldDisabled ? Task.CompletedTask
+        : string.IsNullOrEmpty(args.Value?.ToString()) && ValueRemoved.HasDelegate ? ValueRemoved.InvokeAsync()
+        : ValueChanged.InvokeAsync(string.IsNullOrEmpty(args.Value?.ToString()) ? null : JsonNode.Parse(args.Value!.ToString()!));
     private Task ChangeNumberAsync(ChangeEventArgs args) { if (FieldDisabled) return Task.CompletedTask; var text = args.Value?.ToString(); if (string.IsNullOrWhiteSpace(text)) return PreservePresence && ValueRemoved.HasDelegate ? ValueRemoved.InvokeAsync() : ValueChanged.InvokeAsync(null); JsonNode? node = Schema.Kind == JsonSchemaInputKind.WholeNumber && long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer) ? JsonValue.Create(integer) : decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? JsonValue.Create(number) : JsonValue.Create(text); return ValueChanged.InvokeAsync(node); }
     private async Task ChangeArrayItemAsync(int index, JsonNode? value) { if (FieldDisabled) return; var array = Value is JsonArray current ? (JsonArray)current.DeepClone() : []; array[index] = value?.DeepClone(); await ValueChanged.InvokeAsync(array); }
     private async Task AddArrayItemAsync() { if (FieldDisabled) return; var array = Value is JsonArray current ? (JsonArray)current.DeepClone() : []; array.Add(PreservePresence ? JsonSchemaInputModel.TemplateValue(Schema.Items!) : NewValue(Schema.Items!)); await ValueChanged.InvokeAsync(array); }
     private async Task RemoveArrayItemAsync(int index) { if (FieldDisabled) return; var array = Value is JsonArray current ? (JsonArray)current.DeepClone() : []; array.RemoveAt(index); await ValueChanged.InvokeAsync(array); }
-    private static JsonNode? NewValue(JsonSchemaInputNode schema) => schema.Default is { } value ? JsonNode.Parse(value.GetRawText()) : schema.Kind switch { JsonSchemaInputKind.Map => new JsonObject(), JsonSchemaInputKind.List => new JsonArray(), JsonSchemaInputKind.Text => JsonValue.Create(string.Empty), JsonSchemaInputKind.WholeNumber => JsonValue.Create(0), JsonSchemaInputKind.DecimalNumber => JsonValue.Create(0m), JsonSchemaInputKind.Toggle => JsonValue.Create(false), _ => null };
+    private static JsonNode? NewValue(JsonSchemaInputNode schema) => schema.Default is { } value ? JsonNode.Parse(value.GetRawText()) : schema.Kind switch { JsonSchemaInputKind.Union => JsonSchemaInputModel.TemplateValue(schema), JsonSchemaInputKind.Map => new JsonObject(), JsonSchemaInputKind.List => new JsonArray(), JsonSchemaInputKind.Text => JsonValue.Create(string.Empty), JsonSchemaInputKind.WholeNumber => JsonValue.Create(0), JsonSchemaInputKind.DecimalNumber => JsonValue.Create(0m), JsonSchemaInputKind.Toggle => JsonValue.Create(false), _ => null };
     private static string Display(JsonElement value) => value.ValueKind == JsonValueKind.String && value.GetString()!.Length > 0 ? value.GetString()! : value.GetRawText();
 }

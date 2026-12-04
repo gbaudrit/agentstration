@@ -26,6 +26,8 @@ The Console Schema library is available under **Design > Schemas**. The **Defini
 
 Definitions containing composition or reference constructs such as `$ref`, `$defs`, `oneOf`, `anyOf`, `allOf`, conditional schemas or tuple arrays stay in source mode. The Console never converts those documents through the visual model, so opening and saving source does not silently discard content.
 
+The instance input form used by Tool execution, Flow execution and Schema Preview has its own bounded support. It renders nested `oneOf`/`anyOf` alternatives and nullable type arrays, including inside arrays of objects. Alternatives use their titles or a shared required singleton enum property to identify choices (for example `field: title` and `field: publishedAt`). Enum values use dropdown selections and retain their JSON types. Selecting JSON null keeps an explicit null; clearing the property removes it. String formats `uri`, `date-time` (RFC 3339 with a time zone) and `uuid` are validated in both form and raw modes. Date-time inputs retain their original text and time-zone offset. Unsupported combinations still use raw JSON without dropping constraints; supporting an instance form does not extend the Schema definition designer or a consumer's server-side validation profile.
+
 ## Built-in JSON Schema support
 
 The standalone product registers a native `json-schema` provider and does not require AEP. The supported dialect is `https://json-schema.org/draft/2020-12/schema`.
