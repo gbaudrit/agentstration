@@ -38,7 +38,9 @@ public static class ToolGovernanceAuditEndpoints
         {
             var capture = await read(new ToolGovernanceAuditQuery
             {
-                OwnerKind = ParseOwnerKind(ownerKind), RunId = runId, ScopeRef = RequestedScope(requestContext, scopeRef)
+                OwnerKind = ParseOwnerKind(ownerKind),
+                RunId = runId,
+                ScopeRef = RequestedScope(requestContext, scopeRef)
             });
             return capture is null ? Results.NotFound() : Results.Ok(capture);
         }

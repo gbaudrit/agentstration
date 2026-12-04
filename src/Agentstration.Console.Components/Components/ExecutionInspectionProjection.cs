@@ -176,12 +176,12 @@ public static class ExecutionInspectionProjection
 
     private static InspectionTokenRow ModelRow(Guid id, DateTimeOffset completedAt, string agent, bool requested, bool received,
         bool succeeded, InspectionTokens counts, string? model, bool hasToolInput) => new($"model-{id}", (requested, received) switch
-    {
-        (true, true) => "ModelAfterAndRequestsTool",
-        (true, false) => "ModelRequestsTool",
-        (false, true) => "ModelAfterTool",
-        _ => "ModelCall"
-    }, completedAt, counts, agent, succeeded ? "Succeeded" : "Failed", LocalizeLabel: true, ExpectsUsage: true, Model: model, ModelToolInput: hasToolInput ? id : null);
+        {
+            (true, true) => "ModelAfterAndRequestsTool",
+            (true, false) => "ModelRequestsTool",
+            (false, true) => "ModelAfterTool",
+            _ => "ModelCall"
+        }, completedAt, counts, agent, succeeded ? "Succeeded" : "Failed", LocalizeLabel: true, ExpectsUsage: true, Model: model, ModelToolInput: hasToolInput ? id : null);
 
     private static JsonElement? Property(JsonElement? element, string name) =>
         element is { ValueKind: JsonValueKind.Object } payload && payload.TryGetProperty(name, out var value) ? value : null;

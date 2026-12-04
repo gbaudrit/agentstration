@@ -190,10 +190,10 @@ public sealed class RuntimeRunStateManager
                 completed.Duration,
                 RuntimeRunState.Succeeded,
                 null) with
-                {
-                    EstimatedResultTokens = completed.EstimatedResultTokens,
-                    HasResponse = completed.Response is not null
-                },
+            {
+                EstimatedResultTokens = completed.EstimatedResultTokens,
+                HasResponse = completed.Response is not null
+            },
             ToolExecutionFailed failed => Terminal(
                 current,
                 failed.Context,

@@ -238,8 +238,13 @@ public sealed class ToolGovernanceAuditReaderTests
             var captures = new ToolResponseCaptures(states, flowRuns);
             var tool = new ToolExecutionContext
             {
-                OwnerKind = owner, RunId = runId, ScopeRef = scope, ToolId = "lookup", ToolName = "lookup",
-                ToolCallId = "logical-call", InvocationId = "attempt-1"
+                OwnerKind = owner,
+                RunId = runId,
+                ScopeRef = scope,
+                ToolId = "lookup",
+                ToolName = "lookup",
+                ToolCallId = "logical-call",
+                InvocationId = "attempt-1"
             };
             await captures.PublishAsync(new ToolExecutionCompleted(tool, DateTimeOffset.UnixEpoch, TimeSpan.Zero)
             { Response = capture }, default);
@@ -277,8 +282,11 @@ public sealed class ToolGovernanceAuditReaderTests
             var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, requestContext, captures);
             var query = new ToolGovernanceAuditQuery
             {
-                OwnerKind = owner, ScopeRef = scope, RunId = runId,
-                ToolCallId = tool.ToolCallId, InvocationId = tool.InvocationId
+                OwnerKind = owner,
+                ScopeRef = scope,
+                RunId = runId,
+                ToolCallId = tool.ToolCallId,
+                InvocationId = tool.InvocationId
             };
 
             using (requestContext.Push(new RequestContext(Guid.NewGuid(), Tenant, Workspace.Value)))

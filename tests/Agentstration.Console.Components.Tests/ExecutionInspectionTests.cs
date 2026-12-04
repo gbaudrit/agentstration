@@ -20,7 +20,9 @@ public sealed class ExecutionInspectionTests
         var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
         var run = new RuntimeRun
         {
-            Id = "run-1", Name = "run-1", WorkspaceId = new(scope.TargetId!.Value),
+            Id = "run-1",
+            Name = "run-1",
+            WorkspaceId = new(scope.TargetId!.Value),
             Scope = RuntimeRunScope.Workspace(Guid.NewGuid(), new(scope.TargetId.Value), Guid.NewGuid()),
             Properties = new() { Agent = new("collector", 1), Input = new() { Messages = [] }, Execution = new() },
             Status = new() { State = RuntimeRunState.Succeeded, CreatedAt = now, CompletedAt = now.AddSeconds(3) }
@@ -32,13 +34,25 @@ public sealed class ExecutionInspectionTests
         context.Services.AddSingleton<IToolGovernanceAuditClient>(audit);
         RuntimeRunEvent Entry(RuntimeModelCall call, int offset) => new()
         {
-            ScopeRef = scope, EventId = call.Id, RunId = run.Id, Kind = RuntimeRunEventKind.ModelCallCompleted,
-            Timestamp = now.AddSeconds(offset), ModelCall = call
+            ScopeRef = scope,
+            EventId = call.Id,
+            RunId = run.Id,
+            Kind = RuntimeRunEventKind.ModelCallCompleted,
+            Timestamp = now.AddSeconds(offset),
+            ModelCall = call
         };
         var tool = new InspectionToolCall("call-1", "attempt-1", "web_crawl", "collector", null,
             "failed", now.AddSeconds(2), 200, null, false, "{}", "Timed out");
-        var retry = tool with { InvocationId = "attempt-2", Attempt = 2, Status = "succeeded",
-            StartedAt = tool.StartedAt.AddMilliseconds(200), DurationMilliseconds = 500, EstimatedResultTokens = 822, Error = null };
+        var retry = tool with
+        {
+            InvocationId = "attempt-2",
+            Attempt = 2,
+            Status = "succeeded",
+            StartedAt = tool.StartedAt.AddMilliseconds(200),
+            DurationMilliseconds = 500,
+            EstimatedResultTokens = 822,
+            Error = null
+        };
         var rows = ExecutionInspectionProjection.RuntimeRows(run, [Entry(first, 1), Entry(second, 3)], [retry, tool]);
         var rendered = context.Render<ExecutionTokenDetails>(parameters => parameters
             .Add(value => value.Rows, rows)

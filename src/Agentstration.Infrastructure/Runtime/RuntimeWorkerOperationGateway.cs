@@ -99,7 +99,9 @@ public sealed class RuntimeWorkerOperationGateway(
             ToInt32(response.Usage?.TotalTokenCount));
         await RecordModelCallAsync(request, call with
         {
-            Succeeded = true, Model = result.ModelId, RequestedTools = contents.Any(value => value is RuntimeGovernedModelToolCall),
+            Succeeded = true,
+            Model = result.ModelId,
+            RequestedTools = contents.Any(value => value is RuntimeGovernedModelToolCall),
             Usage = new(result.InputTokens, result.OutputTokens, result.TotalTokens)
         }, messages, cancellationToken);
         return result;
@@ -126,7 +128,8 @@ public sealed class RuntimeWorkerOperationGateway(
                 var contents = update.Contents.Select(ToContent).OfType<RuntimeGovernedModelContent>().ToArray();
                 call = call with
                 {
-                    Usage = AddUsage(call.Usage, usage), Model = update.ModelId ?? call.Model,
+                    Usage = AddUsage(call.Usage, usage),
+                    Model = update.ModelId ?? call.Model,
                     RequestedTools = call.RequestedTools || contents.Any(value => value is RuntimeGovernedModelToolCall)
                 };
                 yield return new RuntimeGovernedModelUpdate(contents, update.ModelId, update.FinishReason?.ToString(),
@@ -166,8 +169,12 @@ public sealed class RuntimeWorkerOperationGateway(
         {
             await runtimeRuns.AppendEventAsync(new RuntimeRunEvent
             {
-                ScopeRef = request.ExecutionScopeRef, RunId = runId, EventId = call.Id,
-                Kind = RuntimeRunEventKind.ModelCallCompleted, Timestamp = completedAt, ModelCall = call
+                ScopeRef = request.ExecutionScopeRef,
+                RunId = runId,
+                EventId = call.Id,
+                Kind = RuntimeRunEventKind.ModelCallCompleted,
+                Timestamp = completedAt,
+                ModelCall = call
             }, cancellationToken);
         }
     }

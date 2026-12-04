@@ -125,7 +125,9 @@ public sealed class RuntimeWorkerExecutionService(
         return await operations.InvokeModelAsync(new RuntimeGovernedModelRequest(
             agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
         {
-            ExecutionScopeRef = material.ScopeRef, RunId = material.RunId, TurnId = turn.Id,
+            ExecutionScopeRef = material.ScopeRef,
+            RunId = material.RunId,
+            TurnId = turn.Id,
             StepName = StepName(authorization.Assignment, turn.StepExecutionId),
             AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
         }, lease.Token);
@@ -156,7 +158,9 @@ public sealed class RuntimeWorkerExecutionService(
             var stream = operations.StreamModelAsync(new RuntimeGovernedModelRequest(
                 agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
             {
-                ExecutionScopeRef = material.ScopeRef, RunId = material.RunId, TurnId = turn.Id,
+                ExecutionScopeRef = material.ScopeRef,
+                RunId = material.RunId,
+                TurnId = turn.Id,
                 StepName = StepName(authorization.Assignment, turn.StepExecutionId),
                 AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
             }, lease.Token);
