@@ -11,9 +11,7 @@ described resource requirements and explicit bindings before physical creation.
 Its native child [#1474](https://github.com/gbaudrit/agentstration/issues/1474)
 separates reusable graph algorithms so task planning need not import resource or
 Bootstrap semantics. The implementation branch starts from SystemGraph PR #1205
-at `cc846685` and uses the structured ingestion `42fb7f33` prerequisite baseline.
-Bootstrap integration and its Nantes proof are deferred to the
-`codex/resource-graph-bootstrap` child branch.
+at `cc846685` and includes structured ingestion `42fb7f33` for the Nantes proof.
 
 Resource Planning already has DFS ordering over proposals. Reconciliation has
 selected-consumer ordering over impact paths. Their models, missing-target rules,
@@ -26,7 +24,7 @@ Use three projects with one-way dependencies:
 ```text
 Resource families -> ResourceGraph.Contracts -> Resources
 ResourceGraph -> ResourceGraph.Contracts + DependencyGraph
-Future Bootstrap adaptation -> ResourceGraph + owning family contributions
+Bootstrap adaptation -> ResourceGraph + owning family contributions
 Task dependency consumer -> DependencyGraph
 ```
 
@@ -68,22 +66,28 @@ must never be reconstructed from current authoring descriptions. The persisted
 adapter selects reference fields and does not serialize opaque provider options,
 Agent settings or instructions to discover dependencies.
 
+Bootstrap adapts its native documents after profile-binding substitution and
+before physical preparation. All supported declarations are indexed before
+ordering. Discovery outputs have producer/output identities, with an application
+edge to their producer, not invented operation UIDs. Preview, execution
+preparation and application consume the same canonical order; original source
+digests/provenance and physical fingerprints remain intact.
+
 The initial explicit family descriptions cover Agent, ModelProfile,
-ModelProvider, Schema, Storage, ConnectedService, DataSource and KnowledgeSource.
-This is not a completeness assertion for every native family or opaque setting.
-Additional family coverage belongs with the owning family contribution.
+ModelProvider and the complete Nantes declaration cohort (Schema, Storage,
+ConnectedService, ConnectedServiceOperationDiscovery, DataSource,
+KnowledgeSource). This is not a completeness assertion for every native family
+or opaque setting. A composition containing unmodeled kinds retains its entire
+original sequence and native validation, and reports those kinds through
+`BootstrapGraphPlan.UnmodeledKinds`. It must not move known nodes across an opaque
+producer. Additional family coverage belongs with the owning family contribution.
 
-Bootstrap remains a future consumer. Its adapter, discovery-instruction
-contribution, production registration, diagnostics and Nantes acceptance tests
-are isolated in the `codex/resource-graph-bootstrap` child branch. This increment
-does not change Bootstrap documents, preparation, preview or application.
-
-A future Bootstrap adapter must substitute profile bindings, index declarations
-and retain symbolic producer/output identities before calculation. The native
-family services must retain external checks, discovery, authorization,
-idempotency and stale-preview protection. An incomplete graph must not be
-presented as a complete executable composition. These are integration constraints,
-not delivered Bootstrap behavior in this increment.
+Bootstrap graph calculation does not certify external availability. Existing
+family preview/preparation/application services continue those checks, extension
+readiness, discovery, authorization, idempotency and stale-preview protection.
+Graph structural blockers become named preview details; known descriptions are
+localized by the existing Bootstrap presentation catalog. Native requirement
+description and diagnostic code remain available as structured API metadata.
 
 ## Consequences
 
@@ -94,10 +98,10 @@ not delivered Bootstrap behavior in this increment.
 - Functional links can be excluded from application ordering. Only the projected
   prerequisite constraints must be acyclic.
 - Dependency layers describe structural independence, not runtime readiness or
-  authority to run in parallel. Consumers retain execution policy.
+  authority to run in parallel. Bootstrap stays sequential.
 - Exact scope ownership is known when entering the graph. Existing staged
-  Bootstrap handling of not-yet-created topology targets stays with its future
-  adapter; no placeholder physical scope IDs are introduced.
+  Bootstrap handling of not-yet-created topology targets stays outside this
+  initial graph adaptation; no placeholder physical scope IDs are introduced.
 - No renderer, graph store, scheduler, publication/adoption policy or new Console
   journey is introduced. Broader family/lifecycle coverage remains explicit work.
 
@@ -106,6 +110,6 @@ not delivered Bootstrap behavior in this increment.
 Deterministic tests cover shuffled graphs, task-owned keys, long chains, cyclic
 components, blocked consumers, traversal, missing endpoints and subgraphs; named
 resource requirements, native binding conflicts, scopes, physical pins and
-deferred outputs. Nantes manifest and Bootstrap preview/digest/execution tests
-are retained with the deferred integration branch. Architecture checks keep the pure
+deferred outputs; shuffled Nantes manifests and the existing Bootstrap
+preview/digest/execution/idempotence boundary. Architecture checks keep the pure
 algorithm assembly independent of every product-domain assembly.
