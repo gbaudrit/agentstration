@@ -69,6 +69,8 @@
   <data name="Provider" xml:space="preserve"><value>Provider</value></data>
   <data name="ShowToolInput" xml:space="preserve"><value>View tool results sent to the model</value></data>
   <data name="ModelToolInput" xml:space="preserve"><value>Tool results sent to the model</value></data>
+  <data name="NoModelToolInput" xml:space="preserve"><value>No tool results were retained for this call.</value></data>
+  <data name="ShowCaptureData" xml:space="preserve"><value>View data</value></data>
   <data name="TechnicalDetails" xml:space="preserve"><value>Technical details</value></data>
   <data name="CloseCapture" xml:space="preserve"><value>Close response</value></data>
   <data name="RetryCapture" xml:space="preserve"><value>Retry</value></data>

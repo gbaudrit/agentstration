@@ -36,7 +36,7 @@ public sealed class ExecutionInspectionTests
             Timestamp = now.AddSeconds(offset), ModelCall = call
         };
         var tool = new InspectionToolCall("call-1", "attempt-1", "web_crawl", "collector", null,
-            "failed", now.AddSeconds(2), 200, null, false, null, "Timed out");
+            "failed", now.AddSeconds(2), 200, null, false, "{}", "Timed out");
         var retry = tool with { InvocationId = "attempt-2", Attempt = 2, Status = "succeeded",
             StartedAt = tool.StartedAt.AddMilliseconds(200), DurationMilliseconds = 500, EstimatedResultTokens = 822, Error = null };
         var rows = ExecutionInspectionProjection.RuntimeRows(run, [Entry(first, 1), Entry(second, 3)], [retry, tool]);
@@ -55,18 +55,30 @@ public sealed class ExecutionInspectionTests
         Assert.AreEqual("46", details[3].LastElementChild!.TextContent);
         StringAssert.Contains(rendered.Find("tfoot").TextContent, "46");
 
-        var toolSummary = rendered.Find(".token-tool-row .tool-call-name");
+        var callButtons = rendered.FindAll(".token-call-row .execution-call-disclosure");
+        Assert.HasCount(3, callButtons);
+        var toolSummary = callButtons[1];
         StringAssert.Contains(toolSummary.TextContent, "web_crawl");
         StringAssert.Contains(toolSummary.TextContent, "2 attempts");
         toolSummary.Click();
-        var attemptHeads = rendered.FindAll(".token-tool-attempts .tool-attempt-title strong");
+        var attemptHeads = rendered.FindAll(".token-call-detail-row .tool-attempt-title strong");
         CollectionAssert.AreEqual(new[] { "Attempt 1", "Attempt 2" }, attemptHeads.Select(heading => heading.TextContent).ToArray());
-        Assert.AreEqual("true", rendered.Find(".token-tool-row .tool-call-name").GetAttribute("aria-expanded"));
+        var arguments = rendered.FindAll(".tool-attempt-disclosure summary").First(summary => summary.TextContent.Trim() == "Arguments");
+        Assert.HasCount(1, arguments.QuerySelectorAll("svg"));
 
-        rendered.Find("button.token-disclosure").Click();
+        rendered.FindAll(".execution-call-disclosure")[2].Click();
+        rendered.FindAll(".execution-call-disclosure")[0].Click();
+        Assert.HasCount(3, rendered.FindAll(".execution-call-disclosure[aria-expanded=true]"));
+        Assert.HasCount(3, rendered.FindAll(".execution-call-disclosure > svg.execution-call-chevron"));
+        Assert.HasCount(3, rendered.FindAll(".execution-call-disclosure > svg"));
+        Assert.HasCount(3, rendered.FindAll(".token-call-detail-row"));
+        StringAssert.Contains(rendered.Find(".token-model-detail").TextContent, "No tool results were retained");
+        rendered.FindAll(".execution-call-disclosure")[0].Click();
+        Assert.HasCount(2, rendered.FindAll(".execution-call-disclosure[aria-expanded=true]"));
+        Assert.HasCount(2, rendered.FindAll(".token-call-detail-row"));
         Assert.AreEqual(0, audit.Reads);
         var button = rendered.Find(".tool-response-viewer button");
-        StringAssert.Contains(button.TextContent, "sent to the model");
+        Assert.AreEqual("View data", button.TextContent.Trim());
         button.Click();
         Assert.AreEqual((scope, run.Id, second.Id), audit.ModelRequest);
         Assert.Contains("fixture:corpus", rendered.Find("dialog pre").TextContent);

@@ -9,7 +9,14 @@
 
 <div class="tool-response-viewer">
     <button type="button" class="button-secondary response-trigger" aria-haspopup="dialog" @onclick="OpenAsync">
-        <UiIcon Name="document" />@T(ModelCallId is null ? "ShowResponse" : "ShowToolInput")
+        @if (CompactTrigger)
+        {
+            @T("ShowCaptureData")
+        }
+        else
+        {
+            <UiIcon Name="document" />@T(ModelCallId is null ? "ShowResponse" : "ShowToolInput")
+        }
     </button>
     <ModalFrame IsOpen="isOpen" TitleId="@titleId" OnClose="Close" Class="tool-response-dialog">
         <div class="response-window">
@@ -61,6 +68,7 @@
 @code {
     [Parameter] public InspectionToolCall? Call { get; set; }
     [Parameter] public Guid? ModelCallId { get; set; }
+    [Parameter] public bool CompactTrigger { get; set; }
     [Parameter, EditorRequired] public ToolExecutionOwnerKind Owner { get; set; }
     [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
     [Parameter, EditorRequired] public string RunId { get; set; } = string.Empty;

@@ -25,29 +25,48 @@
 .tool-attempt-title, .tool-attempt-context, .tool-attempt-actions { flex-wrap: wrap; }
 .tool-attempt-caption { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
 .tool-attempt-context { color: var(--muted); font-size: .82rem; column-gap: var(--space-3); }
-.tool-attempt-context > span, .tool-response-missing, .tool-attempt-error {
+.tool-attempt-context > span {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
     overflow-wrap: anywhere;
 }
 .tool-attempt-actions .button-secondary { gap: var(--space-2); }
-.tool-attempt-body { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); }
-.tool-response-missing, .tool-attempt-error { margin: 0; font-size: .85rem; }
-.tool-attempt-error { padding: var(--space-3) var(--space-4) 0; color: var(--color-danger); }
+.tool-attempt-body {
+    --attempt-icon-size: 1rem;
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-4);
+}
+.tool-attempt-line {
+    display: grid;
+    grid-template-columns: var(--attempt-icon-size) minmax(0, 1fr);
+    align-items: start;
+    column-gap: var(--space-2);
+    margin: 0;
+    padding-block: var(--space-1);
+    font-size: .875rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+.tool-attempt-line ::deep svg {
+    width: var(--attempt-icon-size);
+    height: var(--attempt-icon-size);
+    margin-block-start: calc((1lh - var(--attempt-icon-size)) / 2);
+}
+.tool-attempt-error { color: var(--color-danger); }
 .tool-attempt-disclosure summary {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
     width: fit-content;
-    padding: var(--space-1) 0;
     color: var(--text);
     font-weight: 600;
     cursor: pointer;
     list-style: none;
 }
 .tool-attempt-disclosure[open] ::deep .tool-attempt-chevron { transform: rotate(90deg); }
-.tool-detail-identifiers { margin-top: var(--space-2); }
+.tool-detail-identifiers, .tool-attempt-disclosure pre {
+    margin: var(--space-1) 0 0;
+    margin-inline-start: calc(var(--attempt-icon-size) + var(--space-2));
+}
 .tool-detail-identifiers ::deep .data-grid { table-layout: fixed; min-width: 0; }
 .tool-detail-identifiers ::deep th:first-child { width: 35%; }
 .tool-detail-identifiers ::deep td { overflow-wrap: anywhere; }

@@ -29,14 +29,17 @@
             <a class="button-secondary" href="@GovernanceUrl"><TablerIcon Name="shield" />@T("Governance")</a>
         </div>
     </header>
-    @if (Call.Error is not null)
-    {
-        <p class="tool-attempt-error"><TablerIcon Name="alert-circle" />@Call.Error</p>
-    }
     <div class="tool-attempt-body">
-        @if (!Call.HasResponse) { <p class="muted tool-response-missing"><UiIcon Name="document" />@T("NoResponse")</p> }
+        @if (Call.Error is not null)
+        {
+            <p class="tool-attempt-line tool-attempt-error"><TablerIcon Name="alert-circle" /><span>@Call.Error</span></p>
+        }
+        @if (!Call.HasResponse)
+        {
+            <p class="tool-attempt-line muted"><UiIcon Name="document" /><span>@T("NoResponse")</span></p>
+        }
         <details class="tool-attempt-disclosure">
-            <summary><TablerIcon Name="chevron-right" Class="tool-attempt-chevron" />@T("TechnicalDetails")</summary>
+            <summary class="tool-attempt-line"><TablerIcon Name="chevron-right" Class="tool-attempt-chevron" /><span>@T("TechnicalDetails")</span></summary>
             <div class="resource-collection tool-detail-identifiers">
                 <DataGrid TItem="TechnicalField" Items="TechnicalFields">
                     <Header><tr><th scope="col">@Shared["Configuration"]</th><th scope="col">@Shared["Saved"]</th></tr></Header>
@@ -56,7 +59,7 @@
         @if (Call.Arguments is not null)
         {
             <details class="tool-attempt-disclosure">
-                <summary><TablerIcon Name="chevron-right" Class="tool-attempt-chevron" /><TablerIcon Name="braces" />@T("Arguments")</summary>
+                <summary class="tool-attempt-line"><TablerIcon Name="chevron-right" Class="tool-attempt-chevron" /><span>@T("Arguments")</span></summary>
                 <pre tabindex="0">@Preview(Call.Arguments)</pre>
             </details>
         }

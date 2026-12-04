@@ -62,13 +62,17 @@
     [Parameter] public bool ChildDetailsUnavailable { get; set; }
 
     private readonly HashSet<string> collapsed = new(StringComparer.Ordinal);
-    private string? openedDetail;
+    private readonly HashSet<string> expandedCalls = new(StringComparer.Ordinal);
     private bool HasModelDetail => Rows.Any(row => row.ExpectsUsage || row.Children?.Any(child => child.ExpectsUsage) == true);
     private string SummaryKey => Collecting ? "Collecting" : !Totals.HasCounts ? "UsageUnavailable" :
         Partial ? "PartialUsage" : !HasModelDetail ? "SavedTotalsOnly" : "ReportedUsage";
 
     private RenderFragment RenderRow(InspectionTokenRow row, bool indented) => @<text>
-        <tr @key="row.Key" class="@(indented ? "token-child" : row.Children is { Count: > 0 } ? "token-group" : null) @(row.ToolAttempts is not null ? "token-tool-row" : null)">
+        @{
+            var isCall = row.ToolAttempts is not null || row.ExpectsUsage;
+            var expanded = expandedCalls.Contains(row.Key);
+        }
+        <tr @key="row.Key" class="@(indented ? "token-child" : row.Children is { Count: > 0 } ? "token-group" : null) @(isCall ? "token-call-row" : null) @(expanded ? "token-call-open" : null)">
             <th scope="row">
                 @if (row.Children is { Count: > 0 })
                 {
@@ -80,23 +84,25 @@
                 }
                 else if (row.ToolAttempts is { } attempts)
                 {
-                    <ExecutionToolCallSummary Attempts="attempts" ShowContext="true" Expanded="@(openedDetail == row.Key)" OnToggle="() => ToggleDetail(row.Key)" />
+                    <ExecutionToolCallSummary Attempts="attempts" ShowContext="true" Expanded="expanded" OnToggle="() => ToggleDetail(row.Key)" />
                 }
-                else if (row.ModelToolInput is not null)
+                else if (row.ExpectsUsage)
                 {
-                    <button class="text-button token-disclosure" type="button" aria-expanded="@(openedDetail == row.Key)" @onclick="() => ToggleDetail(row.Key)">
-                        <UiIcon Name="@(openedDetail == row.Key ? "chevron-down" : "chevron-right")" />@Label(row)
-                    </button>
+                    <ExecutionCallDisclosure Expanded="expanded" OnToggle="() => ToggleDetail(row.Key)" Metadata="RowMetadata(row)">
+                        <ChildContent>
+                            <strong>@Label(row)</strong>
+                            @if (row.Status is { } status && !string.Equals(status, "Succeeded", StringComparison.OrdinalIgnoreCase))
+                            {
+                                <StatusBadge Text="@T(ExecutionInspectionPresentation.StatusKey(status))" Status="@PlatformDashboardService.ToStatus(status)" />
+                            }
+                        </ChildContent>
+                    </ExecutionCallDisclosure>
                 }
                 else if (row.Link is not null) { <a class="resource-name-link" href="@row.Link">@Label(row)</a> }
                 else { @Label(row) }
-                @if (row.ToolAttempts is null)
+                @if (!isCall)
                 {
-                    <small class="muted token-row-meta">
-                        @if (row.At != DateTimeOffset.MaxValue) { <time datetime="@row.At.ToString("O", CultureInfo.InvariantCulture)">@row.At.LocalDateTime.ToString("T", CultureInfo.CurrentCulture)</time> }
-                        @if (row.Agent is { } agent) { <span>@agent</span> }
-                        @if (row.Model is { } model) { <span>@model</span> }
-                    </small>
+                    <small class="muted token-row-meta">@RowMetadata(row)</small>
                     @if (row.Status is { } status && !string.Equals(status, "Succeeded", StringComparison.OrdinalIgnoreCase))
                     {
                         <small class="muted">@T(ExecutionInspectionPresentation.StatusKey(status))</small>
@@ -105,28 +111,47 @@
             </th>
             <td>@Count(row.Tokens.Input)</td><td>@Count(row.Tokens.Output)</td><td>@Count(row.Tokens.Total)</td><td>@Count(row.Cumulative)</td>
         </tr>
-        @if (row.ToolAttempts is { } opened && openedDetail == row.Key)
+        @if (isCall && expanded)
         {
-            <tr class="tool-call-detail-row">
+            <tr class="token-call-detail-row @(indented ? "token-call-detail-child" : null)">
                 <td colspan="5">
-                    <div class="token-tool-attempts">
+                    @if (row.ToolAttempts is { } opened)
+                    {
                         @foreach (var attempt in opened)
                         {
                             <ExecutionToolDetail @key="attempt.InvocationId" Call="attempt" ShowEstimate="@(opened.Count > 1)" Owner="Owner" Scope="Scope" RunId="@RunId" />
                         }
-                    </div>
+                    }
+                    else
+                    {
+                        <div class="token-model-detail">
+                            <div>
+                                <h4>@T("ModelToolInput")</h4>
+                                @if (row.ModelToolInput is null)
+                                {
+                                    <p class="muted">@T("NoModelToolInput")</p>
+                                }
+                            </div>
+                            @if (row.ModelToolInput is { } modelCallId)
+                            {
+                                <ToolResponseViewer @key="modelCallId" ModelCallId="modelCallId" CompactTrigger="true" Owner="Owner" Scope="Scope" RunId="@RunId" />
+                            }
+                        </div>
+                    }
                 </td>
             </tr>
         }
-        @if (row.ModelToolInput is { } modelCallId && openedDetail == row.Key)
-        {
-            <tr class="tool-call-detail-row"><td colspan="5"><ToolResponseViewer @key="modelCallId" ModelCallId="modelCallId" Owner="Owner" Scope="Scope" RunId="@RunId" /></td></tr>
-        }
+    </text>;
+
+    private static RenderFragment RowMetadata(InspectionTokenRow row) => @<text>
+        @if (row.At != DateTimeOffset.MaxValue) { <time datetime="@row.At.ToString("O", CultureInfo.InvariantCulture)">@row.At.ToLocalTime().ToString("T", CultureInfo.CurrentCulture)</time> }
+        @if (row.Agent is { } agent) { <span>@agent</span> }
+        @if (row.Model is { } model) { <span>@model</span> }
     </text>;
 
     private string Label(InspectionTokenRow row) => row.LocalizeLabel ? T(row.Label) : row.Label;
     private void ToggleGroup(string key) { if (!collapsed.Add(key)) collapsed.Remove(key); }
-    private void ToggleDetail(string key) => openedDetail = openedDetail == key ? null : key;
+    private void ToggleDetail(string key) { if (!expandedCalls.Add(key)) expandedCalls.Remove(key); }
     private static string Count(long? value) => value?.ToString("N0", CultureInfo.CurrentCulture) ?? "—";
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
 }
