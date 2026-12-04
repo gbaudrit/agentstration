@@ -119,7 +119,7 @@ public sealed class DataSourceQueryViewsTests
         await displayName.InputAsync("Titles");
         Assert.AreEqual("titles", page.Find("[data-testid=query-name]").GetAttribute("value"));
         await page.Find("[data-testid=creation-wizard-next]").ClickAsync();
-        Assert.HasCount(2, page.FindAll("[data-testid=query-fields] tbody tr td:first-of-type input[checked]"));
+        Assert.HasCount(3, page.FindAll("[data-testid=query-fields] tbody tr td:first-of-type input[checked]"));
     }
 
     [TestMethod]
@@ -150,7 +150,7 @@ public sealed class DataSourceQueryViewsTests
             .Add(component => component.SourceScope, ResourceScopeRef.Instance.Value));
         await page.WaitForElement("[data-testid=query-display-name]").InputAsync("Titles");
         await page.Find("[data-testid=creation-wizard-next]").ClickAsync();
-        Assert.HasCount(2, page.FindAll("[data-testid=query-fields] tbody tr td:first-of-type input[role=switch][checked]"));
+        Assert.HasCount(3, page.FindAll("[data-testid=query-fields] tbody tr td:first-of-type input[role=switch][checked]"));
         await page.Find("[data-testid=creation-wizard-next]").ClickAsync();
         var selector = page.Find("[data-testid=query-acquisition]");
         Assert.IsFalse(selector.HasAttribute("disabled"));
@@ -161,7 +161,7 @@ public sealed class DataSourceQueryViewsTests
     }
 
     [TestMethod]
-    public async Task ManagedQueryCanInspectPanelsAndChoosePublishedPreviewParameters()
+    public async Task ManagedQueryCanInspectPanelsAndPreviewMultipleTypedParametersOnTheCurrentDefinition()
     {
         using var handler = new QueryHandler(managed: true);
         var first = handler.StructuredAcquisition();
@@ -178,20 +178,42 @@ public sealed class DataSourceQueryViewsTests
         DataSourceScreenTestSupport.Select(page, "preview");
         var preview = ".resource-details-section:not([hidden])";
         Assert.IsEmpty(page.FindAll($"{preview} select[disabled]"));
+        Assert.AreEqual("", page.Find("[data-testid=query-preview-version]").GetAttribute("value"));
         await page.Find("[data-testid=query-acquisition]").ChangeAsync(first.Name);
-        await page.Find("[data-testid=query-preview-version]").ChangeAsync("1.0.1");
-        await page.FindAll($"{preview} select")[2].ChangeAsync("title");
-        await page.Find($"{preview} input[type=text]").ChangeAsync("\"Fixture result\"");
-        await page.FindAll($"{preview} select")[4].ChangeAsync("title");
-        await page.FindAll($"{preview} select")[5].ChangeAsync("desc");
+        await page.Find("[data-testid=query-add-filter]").ClickAsync();
+        await page.Find("[data-testid=query-filter-value]").InputAsync("A & B");
+        await page.Find("[data-testid=query-add-filter]").ClickAsync();
+        await page.FindAll("[data-testid=query-filter-field]")[1].ChangeAsync("Id");
+        await page.FindAll("[data-testid=query-filter-value]")[1].InputAsync("invalid-uuid");
+        await page.Find("[data-testid=query-preview-run]").ClickAsync();
+        Assert.IsNotNull(page.FindComponent<ErrorState>());
+        Assert.Contains("Id", page.FindComponent<ErrorState>().Instance.Message);
+        Assert.IsNull(handler.Execution);
+
+        var id = Guid.NewGuid().ToString();
+        await page.FindAll("[data-testid=query-filter-value]")[1].InputAsync(id);
+        await page.Find("[data-testid=query-add-sort]").ClickAsync();
+        await page.Find("[data-testid=query-sort-direction]").ChangeAsync("desc");
+        await page.Find("[data-testid=query-add-sort]").ClickAsync();
+        await page.FindAll("[data-testid=query-sort-up]")[1].ClickAsync();
         await page.Find("[data-testid=query-preview-run]").ClickAsync();
         var execution = handler.Execution;
         Assert.IsNotNull(execution);
         Assert.AreEqual(first.Name, execution.AcquisitionId);
-        Assert.Contains("version=1.0.1", handler.ExecutionQuery!);
-        Assert.AreEqual("Fixture result", execution.Filters!.Single().Value.GetString());
-        Assert.AreEqual(new DataSourceQueryOrder("title", "desc"), execution.Orderby!.Single());
+        Assert.IsNull(handler.ExecutionQuery, "The current definition uses draft preview.");
+        CollectionAssert.AreEqual(new[] { "A & B", id }, execution.Filters!.Select(filter => filter.Value.GetString()).ToArray());
+        CollectionAssert.AreEqual(new[] { new DataSourceQueryOrder("subtitle"), new DataSourceQueryOrder("title", "desc") }, execution.Orderby!.ToArray());
+        Assert.IsEmpty(page.FindComponents<ErrorState>());
         Assert.AreEqual("0", page.Find("[data-testid=query-preview-result] [role=region]").GetAttribute("tabindex"));
+        var query = page.Find("[data-testid=query-preview-effective]").TextContent;
+        StringAssert.StartsWith(query, "?$select=title&$filter=");
+        Assert.Contains("A%20%26%20B", query);
+        Assert.Contains("&$orderby=subtitle%20asc,title%20desc", query);
+
+        await page.Find("[data-testid=query-preview-version]").ChangeAsync("1.0.1");
+        Assert.IsEmpty(page.FindAll("[data-testid=query-preview-result]"));
+        await page.Find("[data-testid=query-preview-run]").ClickAsync();
+        Assert.Contains("version=1.0.1", handler.ExecutionQuery!);
     }
 
     [TestMethod]
@@ -302,7 +324,7 @@ public sealed class DataSourceQueryViewsTests
                 Definition = new()
                 {
                     DisplayName = "Only alpha",
-                    Fields = [new("title", Filter: true, Sort: true), new("subtitle")],
+                    Fields = [new("title", Filter: true, Sort: true), new("subtitle", Sort: true), new("Id", Filter: true)],
                     Query = JsonSerializer.SerializeToElement(new { }),
                     Selection = new()
                     {
@@ -335,12 +357,18 @@ public sealed class DataSourceQueryViewsTests
                 DataSourceDocumentQueryResult? result = null;
                 if (preview.Execution?.AcquisitionId is { } id)
                 {
+                    Execution = preview.Execution;
                     PreviewedAcquisition = id;
                     var acquisition = Acquisitions.Single(item => item.Name == id);
                     result = new(id, acquisition.Uid, "publication", preview.Definition.Selection.Contract,
                         new([new("record", "revision", JsonSerializer.SerializeToElement(new { title = "Fixture result" }))], []));
                 }
-                body = new DataSourceQueryPreview(Shape(preview.Definition.Query), result, preview.Definition.Query);
+                var effective = preview.Execution?.Filters?.Count == 2 ? JsonSerializer.SerializeToElement(new Dictionary<string, string>
+                {
+                    ["$select"] = "title", ["$filter"] = $"(title eq 'A & B') and (Id eq {preview.Execution.Filters[1].Value.GetString()})",
+                    ["$orderby"] = "subtitle asc,title desc"
+                }) : preview.Definition.Query;
+                body = new DataSourceQueryPreview(Shape(preview.Definition.Query), result, effective);
             }
             else if (path.EndsWith("/exposure", StringComparison.Ordinal)) body = new DataSourceQueryExposure(false, null, null);
             else if (path.EndsWith("/execute", StringComparison.Ordinal))
@@ -407,8 +435,9 @@ public sealed class DataSourceQueryViewsTests
         {
             var empty = JsonSerializer.SerializeToElement(new { });
             var schema = JsonSerializer.SerializeToElement(new { type = "string" });
-            var row = JsonSerializer.SerializeToElement(new { type = "object", properties = new { title = schema, subtitle = schema } });
-            return new(query, row, null, empty, empty, [new("title", schema, ["eq"], true), new("subtitle", schema, ["eq"], true)])
+            var uuid = JsonSerializer.SerializeToElement(new { type = "string", format = "uuid" });
+            var row = JsonSerializer.SerializeToElement(new { type = "object", properties = new { title = schema, subtitle = schema, Id = uuid } });
+            return new(query, row, null, empty, empty, [new("title", schema, ["eq"], true), new("subtitle", schema, ["eq"], true), new("Id", uuid, ["eq"], false)])
             { MaterializedSchema = row };
         }
     }

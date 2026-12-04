@@ -448,7 +448,7 @@
   <data name="Queries.Filter" xml:space="preserve"><value>Filtrer</value></data>
   <data name="Queries.Sort" xml:space="preserve"><value>Trier</value></data>
   <data name="Queries.OData" xml:space="preserve"><value>Requête OData effective</value></data>
-  <data name="Queries.FixedOptions" xml:space="preserve"><value>Options OData fixes</value></data>
+  <data name="Queries.FixedOptions" xml:space="preserve"><value>Options OData avancées</value></data>
   <data name="Queries.OutputSchema" xml:space="preserve"><value>Schéma de sortie de la Query</value></data>
   <data name="Queries.RecordSchema" xml:space="preserve"><value>Schéma de l’enregistrement matérialisé</value></data>
   <data name="Queries.SourceSchema" xml:space="preserve"><value>Schéma logique de la source</value></data>
@@ -458,7 +458,7 @@
   <data name="Queries.Duplicate" xml:space="preserve"><value>Dupliquer</value></data>
   <data name="Queries.Discard" xml:space="preserve"><value>Abandonner</value></data>
   <data name="Queries.UpdateExposedTool" xml:space="preserve"><value>Publier une nouvelle version du Tool exposé si le contrat change</value></data>
-  <data name="Queries.FilterValue" xml:space="preserve"><value>Valeur du filtre (JSON)</value></data>
+  <data name="Queries.FilterValue" xml:space="preserve"><value>Valeur du filtre</value></data>
   <data name="Queries.FilterOperator" xml:space="preserve"><value>Opérateur</value></data>
   <data name="Queries.SortDirection" xml:space="preserve"><value>Sens du tri</value></data>
   <data name="Queries.Ascending" xml:space="preserve"><value>Croissant</value></data>
@@ -479,4 +479,27 @@
   <data name="Queries.Results" xml:space="preserve"><value>Résultats</value></data>
   <data name="Queries.NoAcquisitions" xml:space="preserve"><value>Aucune acquisition structurée conservée n’est disponible. Actualisez après une acquisition réussie.</value></data>
   <data name="Queries.UnsupportedOperation" xml:space="preserve"><value>Indisponible pour ce type de champ</value></data>
+  <data name="Queries.CurrentDefinition" xml:space="preserve"><value>Définition actuelle</value></data>
+  <data name="Queries.NoODataOptions" xml:space="preserve"><value>Aucune option OData</value></data>
+  <data name="Queries.FixedOptionsJson" xml:space="preserve"><value>Options fixes (JSON)</value></data>
+  <data name="Queries.ODataProjectionHelp" xml:space="preserve"><value>Sélectionnez les champs à retourner dans Champs et opérations.</value></data>
+  <data name="Queries.Filters" xml:space="preserve"><value>Filtres</value></data>
+  <data name="Queries.Sorts" xml:space="preserve"><value>Tris</value></data>
+  <data name="Queries.AddFilter" xml:space="preserve"><value>Ajouter un filtre</value></data>
+  <data name="Queries.AddSort" xml:space="preserve"><value>Ajouter un tri</value></data>
+  <data name="Queries.RemoveFilter" xml:space="preserve"><value>Retirer le filtre</value></data>
+  <data name="Queries.RemoveSort" xml:space="preserve"><value>Retirer le tri</value></data>
+  <data name="Queries.MoveSortUp" xml:space="preserve"><value>Remonter le tri</value></data>
+  <data name="Queries.MoveSortDown" xml:space="preserve"><value>Descendre le tri</value></data>
+  <data name="Queries.FilterConjunction" xml:space="preserve"><value>Tous les filtres doivent être satisfaits.</value></data>
+  <data name="Queries.SortPriority" xml:space="preserve"><value>Le premier tri est prioritaire. Les suivants départagent les valeurs égales.</value></data>
+  <data name="Queries.IsNull" xml:space="preserve"><value>Est nul</value></data>
+  <data name="Queries.IsNotNull" xml:space="preserve"><value>N’est pas nul</value></data>
+  <data name="Queries.True" xml:space="preserve"><value>Vrai</value></data>
+  <data name="Queries.False" xml:space="preserve"><value>Faux</value></data>
+  <data name="Queries.FilterInvalidValue" xml:space="preserve"><value>Saisissez une valeur du type attendu pour le champ {0}.</value></data>
+  <data name="Queries.GuidHelp" xml:space="preserve"><value>UUID au format 00000000-0000-0000-0000-000000000000.</value></data>
+  <data name="Queries.DateHelp" xml:space="preserve"><value>Date au format AAAA-MM-JJ.</value></data>
+  <data name="Queries.DateTimeHelp" xml:space="preserve"><value>Date et heure ISO 8601 avec fuseau horaire.</value></data>
+  <data name="Queries.ErrorTitle" xml:space="preserve"><value>Erreur de Query</value></data>
 </root>

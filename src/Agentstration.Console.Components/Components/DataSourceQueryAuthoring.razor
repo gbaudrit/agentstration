@@ -140,14 +140,17 @@ else
     private ResourceLoadState load = new(ResourceLoadStatus.Loading);
     private bool busy, dirty, updateTool, exposed;
     private string selectedAcquisition = "", publishVersion = "1.0.0";
-    private string? error, notice, nextCursor, exposureContract;
+    private string? error, errorId, notice, nextCursor, exposureContract;
     private string runVersion = "";
     private DataSourceQueryParameters? previewParameters;
     private string ResourceYaml => saved is null ? "" : ResourceManifestSerializer.ToYaml(new { saved.Value.ApiVersion, saved.Value.Kind, saved.Value.Metadata, saved.Value.ScopeRef, saved.Value.Definition });
     private string L(string key) => Localizer[key].Value;
 
     private RenderFragment Feedback => @<div>
-        @if (error is not null) { <p class="form-alert form-alert-danger" role="alert">@error</p> }
+        @if (error is not null && (QueryName is null || !load.BlocksContent))
+        {
+            <ErrorState Title="@L("Queries.ErrorTitle")" Message="@error" ErrorId="@errorId" />
+        }
         <PageNotification Message="@notice" OnDismiss="() => notice = null" />
     </div>;
 
@@ -181,15 +184,17 @@ else
         @if (shape is not null && draft is not null)
         {
             <FormSection Title="@L("Queries.OData")" Collapsible InitiallyCollapsed>
-                @if (QueryName is null || CanEdit)
-                {
-                    <FormField Label="@L("Queries.FixedOptions")">
+                <DataSourceEffectiveQuery Query="shape.Query" TestId="query-effective" />
+            </FormSection>
+            @if (QueryName is null || CanEdit)
+            {
+                <FormSection Title="@L("Queries.FixedOptions")" Collapsible InitiallyCollapsed>
+                    <FormField Label="@L("Queries.FixedOptionsJson")" Help="@(draft.Fields is null ? null : L("Queries.ODataProjectionHelp"))">
                         <ClearableText Multiline="true" rows="3" UpdateOnInput="false" @bind-Value="draft.Options"
                             @bind-Value:after="UpdateShapeAsync" />
                     </FormField>
-                }
-                <pre class="runner-json" data-testid="query-effective">@JsonText(shape.Query)</pre>
-            </FormSection>
+                </FormSection>
+            }
             <FormSection Title="@L("Queries.OutputSchema")" Collapsible InitiallyCollapsed>
                 <pre class="runner-json" data-testid="query-output-schema">@JsonText(shape.GroupSchema ?? shape.RowSchema)</pre>
             </FormSection>
@@ -256,14 +261,14 @@ else
                         <FormField Label="@L("Queries.QueryVersion")">
                             <ClearableSelect TValue="string" AllowClear="false" @bind-Value="runVersion" @bind-Value:after="ClearPreview"
                                 disabled="@busy" data-testid="query-preview-version">
-                                @if (CanEdit) { <option value="">@L("Queries.Draft")</option> }
+                                <option value="">@L(CanEdit ? "Queries.Draft" : "Queries.CurrentDefinition")</option>
                                 @foreach (var version in versions) { <option value="@version.Version">@version.Version</option> }
                             </ClearableSelect>
                         </FormField>
                     }
                 </FormGrid>
                 <DataSourceQueryParameters @key="runVersion" @ref="previewParameters" Shape="@(PreviewVersion is { } version ? version.Shape : shape)"
-                    Fields="@(PreviewVersion is { } published ? published.Definition.Fields : draft.Fields)" Disabled="busy" />
+                    Fields="@(PreviewVersion is { } published ? published.Definition.Fields : draft.Fields)" Disabled="busy" Changed="ClearPreview" />
                 <FormActions Busy="busy">
                     @if (NeedsAcquisition)
                     {
@@ -291,9 +296,12 @@ else
                     </FormActions>
                 }
             </FormSection>
-            <FormSection Title="@L("Queries.OData")" Collapsible InitiallyCollapsed>
-                <pre class="runner-json">@JsonText(effective)</pre>
-            </FormSection>
+            @if (effective is { } executedQuery)
+            {
+                <FormSection Title="@L("Queries.OData")" Collapsible InitiallyCollapsed>
+                    <DataSourceEffectiveQuery Query="executedQuery" TestId="query-preview-effective" />
+                </FormSection>
+            }
         }
     </div>;
 
@@ -302,7 +310,7 @@ else
     private async Task LoadAsync()
     {
         load = new(ResourceLoadStatus.Loading);
-        error = null;
+        error = errorId = null;
         try
         {
             if (QueryName is not null)
@@ -310,7 +318,7 @@ else
                 saved = await Client.GetQueryAsync(Scope, ResourceNamespace.Parse(QueryNamespace), QueryName, cancellation.Token);
                 await LoadVersionsAsync();
                 SetExposure(await Client.GetQueryExposureAsync(saved.Value, cancellation.Token));
-                runVersion = CanEdit ? "" : versions.FirstOrDefault()?.Version ?? "";
+                runVersion = "";
             }
             var reference = saved?.Value.Definition.Selection.Source ?? new ResourceReference(
                 SourceName ?? throw new InvalidOperationException(L("Queries.NoContract")),
@@ -349,8 +357,8 @@ else
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception)
         {
-            error = Message(exception);
-            load = saved is null ? new(ResourceLoadStatus.Failed) : new(ResourceLoadStatus.Ready);
+            ReportError(exception);
+            load = saved is null ? new(ResourceLoadStatus.Failed) { Message = error, ErrorId = errorId } : new(ResourceLoadStatus.Ready);
         }
     }
 
@@ -369,11 +377,9 @@ else
     private Task UpdateShapeAsync() => PerformAsync(UpdateShapeCoreAsync);
     private async Task UpdateShapeCoreAsync()
     {
+        ClearPreview();
         var preview = await Client.PreviewQueryAsync(new(Definition() with { DisplayName = "Query" }), cancellation.Token);
         shape = preview.Shape;
-        effective = preview.EffectiveQuery;
-        result = null;
-        nextCursor = null;
     }
     private async Task LoadAcquisitionsAsync(ResourceScopeRef scope, string? preferred)
     {
@@ -396,12 +402,15 @@ else
     {
         result = null;
         nextCursor = null;
+        effective = null;
+        error = errorId = null;
     }
 
     private Task PreviewAsync() => PerformAsync(async () =>
     {
+        ClearPreview();
         var request = new DataSourceQueryExecutionRequest { AcquisitionId = NeedsAcquisition ? EmptyAsNull(selectedAcquisition) : null };
-        request = previewParameters?.Apply(request) ?? request;
+        if (previewParameters is not null && !previewParameters.TryApply(request, out request, out error)) return;
         if (PreviewVersion is not null)
         {
             await RunPublishedCoreAsync(request);
@@ -464,7 +473,7 @@ else
         if (dirty) await SaveCoreAsync();
         var published = await Client.PublishQueryAsync(saved!.Value, version, saved.ETag, updateTool, cancellation.Token);
         await LoadVersionsAsync();
-        runVersion = published.Version;
+        runVersion = "";
         ClearPreview();
         SetExposure(await Client.GetQueryExposureAsync(saved.Value, cancellation.Token));
         updateTool = false;
@@ -492,14 +501,18 @@ else
     {
         if (busy) return;
         busy = true;
-        error = notice = null;
+        error = errorId = notice = null;
         try { await action(); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception exception) { error = Message(exception); }
+        catch (Exception exception) { ReportError(exception); }
         finally { busy = false; }
     }
-    private string Message(Exception exception) => exception is AgentstrationApiException api
-        ? $"{L("Queries.Failed")} {api.ProblemTitle} · {api.ErrorId}" : L("Queries.Failed");
+    private void ReportError(Exception exception)
+    {
+        var api = exception as AgentstrationApiException;
+        error = api?.ProblemTitle is { } problem ? $"{L("Queries.Failed")} ({problem})" : L("Queries.Failed");
+        errorId = api?.ErrorId;
+    }
     private static string JsonText(JsonElement? value) => value is { } element ? JsonSerializer.Serialize(element, Pretty) : "";
     private static string? EmptyAsNull(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
     public void Dispose()

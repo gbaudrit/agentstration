@@ -448,7 +448,7 @@
   <data name="Queries.Filter" xml:space="preserve"><value>Filter</value></data>
   <data name="Queries.Sort" xml:space="preserve"><value>Sort</value></data>
   <data name="Queries.OData" xml:space="preserve"><value>Effective OData query</value></data>
-  <data name="Queries.FixedOptions" xml:space="preserve"><value>Fixed OData options</value></data>
+  <data name="Queries.FixedOptions" xml:space="preserve"><value>Advanced OData options</value></data>
   <data name="Queries.OutputSchema" xml:space="preserve"><value>Query output schema</value></data>
   <data name="Queries.RecordSchema" xml:space="preserve"><value>Materialized record schema</value></data>
   <data name="Queries.SourceSchema" xml:space="preserve"><value>Logical source schema</value></data>
@@ -458,7 +458,7 @@
   <data name="Queries.Duplicate" xml:space="preserve"><value>Duplicate</value></data>
   <data name="Queries.Discard" xml:space="preserve"><value>Discard changes</value></data>
   <data name="Queries.UpdateExposedTool" xml:space="preserve"><value>Publish a new version of the exposed Tool if the contract changes</value></data>
-  <data name="Queries.FilterValue" xml:space="preserve"><value>Filter value (JSON)</value></data>
+  <data name="Queries.FilterValue" xml:space="preserve"><value>Filter value</value></data>
   <data name="Queries.FilterOperator" xml:space="preserve"><value>Operator</value></data>
   <data name="Queries.SortDirection" xml:space="preserve"><value>Direction</value></data>
   <data name="Queries.Ascending" xml:space="preserve"><value>Ascending</value></data>
@@ -479,4 +479,27 @@
   <data name="Queries.Results" xml:space="preserve"><value>Results</value></data>
   <data name="Queries.NoAcquisitions" xml:space="preserve"><value>No retained structured acquisition is available. Refresh after an acquisition succeeds.</value></data>
   <data name="Queries.UnsupportedOperation" xml:space="preserve"><value>Unavailable for this field type</value></data>
+  <data name="Queries.CurrentDefinition" xml:space="preserve"><value>Current definition</value></data>
+  <data name="Queries.NoODataOptions" xml:space="preserve"><value>No OData options</value></data>
+  <data name="Queries.FixedOptionsJson" xml:space="preserve"><value>Fixed options (JSON)</value></data>
+  <data name="Queries.ODataProjectionHelp" xml:space="preserve"><value>Set the output projection in Fields and operations.</value></data>
+  <data name="Queries.Filters" xml:space="preserve"><value>Filters</value></data>
+  <data name="Queries.Sorts" xml:space="preserve"><value>Sort order</value></data>
+  <data name="Queries.AddFilter" xml:space="preserve"><value>Add a filter</value></data>
+  <data name="Queries.AddSort" xml:space="preserve"><value>Add a sort key</value></data>
+  <data name="Queries.RemoveFilter" xml:space="preserve"><value>Remove filter</value></data>
+  <data name="Queries.RemoveSort" xml:space="preserve"><value>Remove sort key</value></data>
+  <data name="Queries.MoveSortUp" xml:space="preserve"><value>Move sort key up</value></data>
+  <data name="Queries.MoveSortDown" xml:space="preserve"><value>Move sort key down</value></data>
+  <data name="Queries.FilterConjunction" xml:space="preserve"><value>All filters must match.</value></data>
+  <data name="Queries.SortPriority" xml:space="preserve"><value>The first key has priority. The following keys break ties.</value></data>
+  <data name="Queries.IsNull" xml:space="preserve"><value>Is null</value></data>
+  <data name="Queries.IsNotNull" xml:space="preserve"><value>Is not null</value></data>
+  <data name="Queries.True" xml:space="preserve"><value>True</value></data>
+  <data name="Queries.False" xml:space="preserve"><value>False</value></data>
+  <data name="Queries.FilterInvalidValue" xml:space="preserve"><value>Enter a value that matches the type of the field {0}.</value></data>
+  <data name="Queries.GuidHelp" xml:space="preserve"><value>UUID in the form 00000000-0000-0000-0000-000000000000.</value></data>
+  <data name="Queries.DateHelp" xml:space="preserve"><value>Date in YYYY-MM-DD format.</value></data>
+  <data name="Queries.DateTimeHelp" xml:space="preserve"><value>ISO 8601 date and time with a time zone.</value></data>
+  <data name="Queries.ErrorTitle" xml:space="preserve"><value>Query error</value></data>
 </root>

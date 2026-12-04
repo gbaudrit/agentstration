@@ -1,72 +1,249 @@
 @namespace Agentstration.Web.Components
+@using System.Globalization
 @using Agentstration.Web.Components.Pages
 @inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
 
-@if (FilterFields.Any() || SortFields.Any())
+@if (filterFields.Length > 0 || sortFields.Length > 0)
 {
-    <FormGrid>
-        @if (FilterFields.Any())
+    <fieldset class="query-parameters" disabled="@Disabled">
+        @if (filterFields.Length > 0)
         {
-            <FormField Label="@L("Queries.Filter")">
-                <ClearableSelect TValue="string" @bind-Value="filterField" @bind-Value:after="ResetOperator" disabled="@Disabled">
-                    <option value="">@L("Select")</option>
-                    @foreach (var option in FilterFields) { <option value="@option.Name">@option.Name</option> }
-                </ClearableSelect>
-            </FormField>
-            @if (Filter is { } selected)
-            {
-                <FormField Label="@L("Queries.FilterOperator")">
-                    <ClearableSelect TValue="string" @bind-Value="filterOperator" AllowClear="false" disabled="@Disabled">
-                        @foreach (var item in selected.FilterOperators) { <option value="@item">@item</option> }
-                    </ClearableSelect>
-                </FormField>
-                <FormField Label="@L("Queries.FilterValue")">
-                    <ClearableText @bind-Value="filterValue" UpdateOnInput="false" Disabled="Disabled" />
-                </FormField>
-            }
+            <div class="query-parameter-group" data-testid="query-filters">
+                <div class="query-parameter-heading">
+                    <h3>@L("Queries.Filters")</h3>
+                    <button class="button-secondary query-parameter-add" type="button" @onclick="AddFilter" disabled="@(filters.Count >= FilterLimit)" data-testid="query-add-filter">
+                        <UiIcon Name="plus" />@L("Queries.AddFilter")
+                    </button>
+                </div>
+                @if (filters.Count > 1) { <p class="muted">@L("Queries.FilterConjunction")</p> }
+                @foreach (var filter in filters)
+                {
+                    var field = filterFields.First(item => item.Name == filter.Field);
+                    <FormGrid @key="filter" Class="query-filter-row" data-testid="query-filter-row">
+                        <FormField Label="@L("Queries.Field")">
+                            <ClearableSelect TValue="string" AllowClear="false" Value="@filter.Field" ValueChanged="value => SetFilterFieldAsync(filter, value)" data-testid="query-filter-field">
+                                @foreach (var option in filterFields) { <option value="@option.Name">@option.Name</option> }
+                            </ClearableSelect>
+                        </FormField>
+                        <FormField Label="@L("Queries.FilterOperator")">
+                            <ClearableSelect TValue="string" AllowClear="false" @bind-Value="filter.Operator" @bind-Value:after="NotifyChangedAsync" data-testid="query-filter-operator">
+                                @foreach (var option in field.FilterOperators) { <option value="@option">@option</option> }
+                                @if (HasType(field.Schema, "null"))
+                                {
+                                    @if (field.FilterOperators.Contains("eq")) { <option value="@IsNull">@L("Queries.IsNull")</option> }
+                                    @if (field.FilterOperators.Contains("ne")) { <option value="@IsNotNull">@L("Queries.IsNotNull")</option> }
+                                }
+                            </ClearableSelect>
+                        </FormField>
+                        <div class="query-filter-value">
+                            @if (filter.Operator is not (IsNull or IsNotNull))
+                            {
+                                <FormField Label="@L("Queries.FilterValue")" Help="@ValueHelp(field.Schema)">
+                                    @if (HasType(field.Schema, "boolean"))
+                                    {
+                                        <ClearableSelect TValue="string" AllowClear="false" @bind-Value="filter.Value" @bind-Value:after="NotifyChangedAsync" data-testid="query-filter-value">
+                                            <option value="">@L("Select")</option>
+                                            <option value="true">@L("Queries.True")</option>
+                                            <option value="false">@L("Queries.False")</option>
+                                        </ClearableSelect>
+                                    }
+                                    else
+                                    {
+                                        <ClearableText @bind-Value="filter.Value" @bind-Value:after="NotifyChangedAsync" data-testid="query-filter-value" />
+                                    }
+                                </FormField>
+                            }
+                        </div>
+                        <div class="query-parameter-actions">
+                            <button class="icon-button" type="button" @onclick="() => RemoveFilterAsync(filter)" aria-label="@L("Queries.RemoveFilter")" title="@L("Queries.RemoveFilter")">
+                                <UiIcon Name="trash" />
+                            </button>
+                        </div>
+                    </FormGrid>
+                }
+            </div>
         }
-        @if (SortFields.Any())
+        @if (sortFields.Length > 0)
         {
-            <FormField Label="@L("Queries.Sort")">
-                <ClearableSelect TValue="string" @bind-Value="sortField" disabled="@Disabled">
-                    <option value="">@L("Select")</option>
-                    @foreach (var option in SortFields) { <option value="@option.Name">@option.Name</option> }
-                </ClearableSelect>
-            </FormField>
-            @if (sortField.Length > 0)
-            {
-                <FormField Label="@L("Queries.SortDirection")">
-                    <ClearableSelect TValue="string" @bind-Value="direction" AllowClear="false" disabled="@Disabled">
-                        <option value="asc">@L("Queries.Ascending")</option><option value="desc">@L("Queries.Descending")</option>
-                    </ClearableSelect>
-                </FormField>
-            }
+            <div class="query-parameter-group" data-testid="query-sorts">
+                <div class="query-parameter-heading">
+                    <h3>@L("Queries.Sorts")</h3>
+                    <button class="button-secondary query-parameter-add" type="button" @onclick="AddSort" disabled="@(sorts.Count >= SortLimit)" data-testid="query-add-sort">
+                        <UiIcon Name="plus" />@L("Queries.AddSort")
+                    </button>
+                </div>
+                @if (sorts.Count > 1) { <p class="muted">@L("Queries.SortPriority")</p> }
+                @for (var index = 0; index < sorts.Count; index++)
+                {
+                    var sort = sorts[index];
+                    var position = index;
+                    <FormGrid @key="sort" Class="query-sort-row" data-testid="query-sort-row">
+                        <FormField Label="@L("Queries.Field")">
+                            <ClearableSelect TValue="string" AllowClear="false" @bind-Value="sort.Field" @bind-Value:after="NotifyChangedAsync" data-testid="query-sort-field">
+                                @foreach (var option in sortFields.Where(option => option.Name == sort.Field || sorts.All(other => other.Field != option.Name)))
+                                {
+                                    <option value="@option.Name">@option.Name</option>
+                                }
+                            </ClearableSelect>
+                        </FormField>
+                        <FormField Label="@L("Queries.SortDirection")">
+                            <ClearableSelect TValue="string" AllowClear="false" @bind-Value="sort.Direction" @bind-Value:after="NotifyChangedAsync" data-testid="query-sort-direction">
+                                <option value="asc">@L("Queries.Ascending")</option>
+                                <option value="desc">@L("Queries.Descending")</option>
+                            </ClearableSelect>
+                        </FormField>
+                        <div class="query-parameter-actions">
+                            <button class="icon-button" type="button" @onclick="() => MoveSortAsync(position, -1)" disabled="@(position == 0)"
+                                aria-label="@L("Queries.MoveSortUp")" title="@L("Queries.MoveSortUp")" data-testid="query-sort-up"><UiIcon Name="arrow-up" /></button>
+                            <button class="icon-button" type="button" @onclick="() => MoveSortAsync(position, 1)" disabled="@(position == sorts.Count - 1)"
+                                aria-label="@L("Queries.MoveSortDown")" title="@L("Queries.MoveSortDown")"><UiIcon Name="arrow-down" /></button>
+                            <button class="icon-button" type="button" @onclick="() => RemoveSortAsync(sort)" aria-label="@L("Queries.RemoveSort")" title="@L("Queries.RemoveSort")"><UiIcon Name="trash" /></button>
+                        </div>
+                    </FormGrid>
+                }
+            </div>
         }
-    </FormGrid>
+    </fieldset>
 }
 
 @code {
+    private const string IsNull = "is-null";
+    private const string IsNotNull = "is-not-null";
     [Parameter] public DataSourceQueryShape? Shape { get; set; }
     [Parameter] public IReadOnlyList<DataSourceQueryField>? Fields { get; set; }
     [Parameter] public bool Disabled { get; set; }
-    private string filterField = "", filterOperator = "", filterValue = "", sortField = "", direction = "asc";
-    private IEnumerable<DataSourceQueryableField> FilterFields => Shape?.AvailableFields.Where(
-        option => Fields?.Any(selection => selection.Name == option.Name && selection.Filter) == true) ?? [];
-    private IEnumerable<DataSourceQueryableField> SortFields => Shape?.AvailableFields.Where(
-        option => Fields?.Any(selection => selection.Name == option.Name && selection.Sort) == true) ?? [];
-    private DataSourceQueryableField? Filter => FilterFields.FirstOrDefault(option => option.Name == filterField);
-    private string L(string key) => Localizer[key].Value;
-    private void ResetOperator() => filterOperator = Filter?.FilterOperators.FirstOrDefault() ?? "";
+    [Parameter] public EventCallback Changed { get; set; }
+    private readonly List<FilterRow> filters = [];
+    private readonly List<SortRow> sorts = [];
+    private DataSourceQueryableField[] filterFields = [];
+    private DataSourceQueryableField[] sortFields = [];
+    private int FilterLimit => ParameterLimit("filters");
+    private int SortLimit => Math.Min(sortFields.Length, ParameterLimit("orderby"));
 
-    public DataSourceQueryExecutionRequest Apply(DataSourceQueryExecutionRequest request)
+    protected override void OnParametersSet()
     {
-        if (Filter is not null)
+        var fields = Shape?.AvailableFields ?? [];
+        filterFields = fields.Where(field => field.FilterOperators.Count > 0 && Fields?.Any(selection => selection.Name == field.Name && selection.Filter) == true).ToArray();
+        sortFields = fields.Where(field => field.CanSort && Fields?.Any(selection => selection.Name == field.Name && selection.Sort) == true).ToArray();
+        filters.RemoveAll(row => !filterFields.Any(field => field.Name == row.Field));
+        sorts.RemoveAll(row => !sortFields.Any(field => field.Name == row.Field));
+    }
+
+    public bool TryApply(DataSourceQueryExecutionRequest request, out DataSourceQueryExecutionRequest execution, out string? error)
+    {
+        var conditions = new List<DataSourceQueryFilter>();
+        foreach (var filter in filters)
         {
-            using var value = JsonDocument.Parse(filterValue);
-            request = request with { Filters = [new(filterField, filterOperator, value.RootElement.Clone())] };
+            var field = filterFields.First(item => item.Name == filter.Field);
+            if (!TryValue(filter, field.Schema, out var value))
+            {
+                execution = request;
+                error = Localizer["Queries.FilterInvalidValue", field.Name];
+                return false;
+            }
+            var operation = filter.Operator switch { IsNull => "eq", IsNotNull => "ne", _ => filter.Operator };
+            conditions.Add(new(filter.Field, operation, value));
         }
-        if (SortFields.Any(option => option.Name == sortField))
-            request = request with { Orderby = [new(sortField, direction)] };
-        return request;
+        execution = request with
+        {
+            Filters = conditions.Count == 0 ? null : conditions,
+            Orderby = sorts.Count == 0 ? null : sorts.Select(sort => new DataSourceQueryOrder(sort.Field, sort.Direction)).ToArray()
+        };
+        error = null;
+        return true;
+    }
+
+    private static bool TryValue(FilterRow row, JsonElement schema, out JsonElement value)
+    {
+        value = default;
+        if (row.Operator is IsNull or IsNotNull)
+        {
+            value = JsonSerializer.SerializeToElement<object?>(null);
+            return HasType(schema, "null");
+        }
+        var text = row.Value ?? "";
+        var trimmed = text.Trim();
+        if (HasType(schema, "boolean") && bool.TryParse(trimmed, out var flag)) value = JsonSerializer.SerializeToElement(flag);
+        else if (HasType(schema, "integer") && long.TryParse(trimmed, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var integer))
+            value = JsonSerializer.SerializeToElement(integer);
+        else if (HasType(schema, "number") && (decimal.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+            || decimal.TryParse(trimmed, NumberStyles.Float, CultureInfo.CurrentCulture, out number))) value = JsonSerializer.SerializeToElement(number);
+        else if (HasType(schema, "string"))
+        {
+            var format = Format(schema);
+            value = JsonSerializer.SerializeToElement(format is "uuid" or "date" or "date-time" ? trimmed : text);
+            return format switch
+            {
+                "uuid" => Guid.TryParseExact(trimmed, "D", out _),
+                "date" => DateOnly.TryParseExact(trimmed, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _),
+                "date-time" => value.TryGetDateTimeOffset(out _),
+                _ => true
+            };
+        }
+        return value.ValueKind != JsonValueKind.Undefined;
+    }
+
+    private static bool HasType(JsonElement schema, string name) => schema.TryGetProperty("type", out var type)
+        && (type.ValueKind == JsonValueKind.String && type.GetString() == name
+            || type.ValueKind == JsonValueKind.Array && type.EnumerateArray().Any(item => item.GetString() == name));
+    private static string? Format(JsonElement schema) => schema.TryGetProperty("format", out var format) ? format.GetString() : null;
+    private string? ValueHelp(JsonElement schema) => Format(schema) switch
+    {
+        "uuid" => L("Queries.GuidHelp"),
+        "date" => L("Queries.DateHelp"),
+        "date-time" => L("Queries.DateTimeHelp"),
+        _ => null
+    };
+    private int ParameterLimit(string name) => Shape?.RequestSchema is { ValueKind: JsonValueKind.Object } schema
+        && schema.TryGetProperty("properties", out var properties) && properties.TryGetProperty(name, out var parameter)
+        && parameter.TryGetProperty("maxItems", out var maximum) && maximum.TryGetInt32(out var value) ? value : int.MaxValue;
+    private string L(string key) => Localizer[key].Value;
+    private Task NotifyChangedAsync() => Changed.InvokeAsync();
+
+    private Task AddFilter()
+    {
+        var field = filterFields[0];
+        filters.Add(new(field.Name, field.FilterOperators[0]));
+        return NotifyChangedAsync();
+    }
+    private Task SetFilterFieldAsync(FilterRow row, string name)
+    {
+        row.Field = name;
+        row.Operator = filterFields.First(field => field.Name == name).FilterOperators[0];
+        row.Value = null;
+        return NotifyChangedAsync();
+    }
+    private Task RemoveFilterAsync(FilterRow row)
+    {
+        filters.Remove(row);
+        return NotifyChangedAsync();
+    }
+    private Task AddSort()
+    {
+        sorts.Add(new(sortFields.First(field => sorts.All(row => row.Field != field.Name)).Name));
+        return NotifyChangedAsync();
+    }
+    private Task RemoveSortAsync(SortRow row)
+    {
+        sorts.Remove(row);
+        return NotifyChangedAsync();
+    }
+    private Task MoveSortAsync(int index, int delta)
+    {
+        var destination = index + delta;
+        (sorts[index], sorts[destination]) = (sorts[destination], sorts[index]);
+        return NotifyChangedAsync();
+    }
+
+    private sealed class FilterRow(string field, string operation)
+    {
+        public string Field { get; set; } = field;
+        public string Operator { get; set; } = operation;
+        public string? Value { get; set; }
+    }
+    private sealed class SortRow(string field)
+    {
+        public string Field { get; set; } = field;
+        public string Direction { get; set; } = "asc";
     }
 }
