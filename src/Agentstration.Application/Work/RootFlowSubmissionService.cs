@@ -42,6 +42,7 @@ public sealed record RootFlowRunRequest(
     string? TriggerMessageId,
     FlowRunScope Scope)
 {
+    public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
 }
@@ -81,6 +82,7 @@ public sealed record SubmitRootFlowCommand(
     WorkItemId? WorkItemId = null)
 {
     public ResourceScopeRef? ExecutionScopeRef { get; init; }
+    public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
 }
@@ -102,8 +104,12 @@ public sealed class RootFlowSubmissionService(
     public const string CausationMetadata = "flowInvocation.causationId";
     public const string IdempotencyMetadata = "flowInvocation.idempotencyKey";
     public const string InputHashMetadata = "flowInvocation.inputHash";
+    private const string PersistToolArgumentsMetadata = "flowInvocation.persistToolArguments";
     private const string PersistToolResponsesMetadata = "flowInvocation.persistToolResponses";
     public const string ActiveReferenceMetadata = "flowInvocation.resolvedFromActiveReference";
+
+    public static bool? ReadToolArgumentRetention(IReadOnlyDictionary<string, string> metadata) =>
+        bool.TryParse(metadata.GetValueOrDefault(PersistToolArgumentsMetadata), out var retain) ? retain : null;
 
     public static bool? ReadToolResponseRetention(IReadOnlyDictionary<string, string> metadata) =>
         bool.TryParse(metadata.GetValueOrDefault(PersistToolResponsesMetadata), out var retain) ? retain : null;
@@ -173,6 +179,9 @@ public sealed class RootFlowSubmissionService(
         metadata.Remove("flowInvocation.secretInputs"); // Request metadata never grants Secret resolution authority.
         if (command.SecretInputs.Count > 0)
             metadata["flowInvocation.secretInputs"] = JsonSerializer.Serialize(command.SecretInputs);
+        metadata.Remove(PersistToolArgumentsMetadata);
+        if (command.PersistToolArguments is { } retainArguments)
+            metadata[PersistToolArgumentsMetadata] = retainArguments.ToString();
         metadata.Remove(PersistToolResponsesMetadata);
         if (command.PersistToolResponses is { } retainResponses)
             metadata[PersistToolResponsesMetadata] = retainResponses.ToString();
@@ -249,6 +258,7 @@ public sealed class RootFlowSubmissionService(
             scope)
         {
             SecretInputs = command.SecretInputs,
+            PersistToolArguments = ReadToolArgumentRetention(item.Metadata),
             PersistToolResponses = ReadToolResponseRetention(item.Metadata)
         }, cancellationToken);
     }
@@ -268,6 +278,7 @@ public sealed class RootFlowSubmissionService(
             || !string.Equals(caller, command.CallerId, StringComparison.Ordinal)
             || !item.Metadata.TryGetValue(InputHashMetadata, out var storedInputHash)
             || !string.Equals(storedInputHash, inputHash, StringComparison.Ordinal)
+            || !Matches(item.Metadata, PersistToolArgumentsMetadata, command.PersistToolArguments?.ToString())
             || !Matches(item.Metadata, PersistToolResponsesMetadata, command.PersistToolResponses?.ToString())
             || !Matches(item.Metadata, CausationMetadata, command.CausationId)
             || !Matches(item.Metadata, IdempotencyMetadata, command.IdempotencyKey))

@@ -417,7 +417,7 @@ public sealed partial class FlowTests
         {
             var message = new HttpRequestMessage(HttpMethod.Post, "/api/flows/idempotent-api-flow/runs")
             {
-                Content = JsonContent.Create(new CreateFlowRunRequest(JsonSerializer.SerializeToElement(new { value })) { PersistToolResponses = retainToolResponses }, options: JsonOptions)
+                Content = JsonContent.Create(new CreateFlowRunRequest(JsonSerializer.SerializeToElement(new { value })) { PersistToolArguments = retainToolResponses, PersistToolResponses = retainToolResponses }, options: JsonOptions)
             };
             message.Headers.Add("Idempotency-Key", "api-request-42");
             message.Headers.Add("X-Causation-Id", "external-request-42");
@@ -435,6 +435,7 @@ public sealed partial class FlowTests
         Assert.AreEqual(first?.Id, second?.Id);
         Assert.AreEqual("api-request-42", first?.IdempotencyKey);
         Assert.AreEqual("external-request-42", first?.CausationId);
+        Assert.AreEqual(true, first?.PersistToolArguments);
         Assert.AreEqual(true, first?.PersistToolResponses);
         Assert.AreEqual(true, second?.PersistToolResponses);
 
@@ -730,11 +731,12 @@ public sealed partial class FlowTests
         Assert.AreEqual("flow-input", contractFailure.RootElement.GetProperty("contractFailure").GetProperty("boundary").GetString());
 
         using var input = JsonDocument.Parse("""{"prompt":"Review this SQL query"}""");
-        using var acceptedRun = await client.PostAsJsonAsync("/api/flows/designer-api-flow/draft/runs", new CreateFlowRunRequest(input.RootElement.Clone()) { PersistToolResponses = true }, JsonOptions);
+        using var acceptedRun = await client.PostAsJsonAsync("/api/flows/designer-api-flow/draft/runs", new CreateFlowRunRequest(input.RootElement.Clone()) { PersistToolArguments = true, PersistToolResponses = true }, JsonOptions);
         Assert.AreEqual(HttpStatusCode.Accepted, acceptedRun.StatusCode);
         var run = await acceptedRun.Content.ReadFromJsonAsync<FlowRun>(JsonOptions);
         Assert.AreEqual(FlowDefinitionState.Draft, run!.DefinitionState);
         Assert.AreEqual(2L, run.DraftRevision);
+        Assert.AreEqual(true, run.PersistToolArguments);
         Assert.AreEqual(true, run.PersistToolResponses);
         Assert.IsFalse(string.IsNullOrWhiteSpace(run.DefinitionHash));
         Assert.IsFalse(string.IsNullOrWhiteSpace(run.DefinitionSnapshotId));

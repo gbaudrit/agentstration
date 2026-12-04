@@ -683,12 +683,12 @@ public sealed partial class FlowDetailsDesignerTests
             Assert.Contains(run.Id, causalOwner);
             Assert.Contains("step=notify", causalOwner);
             Assert.DoesNotContain("node.FlowRunId", causalOwner);
-            var link = rendered.Find(".tool-detail-actions a[href*='invocationId=']");
+            var link = rendered.Find(".tool-detail-heading a[href*='invocationId=']");
             StringAssert.Contains(link.GetAttribute("href"), "toolCallId=flow%3Aflowrun-news%3Astep%3Anotify");
             StringAssert.Contains(link.GetAttribute("href"), "invocationId=flow%3Aflowrun-news%3Astep%3Anotify%3Aattempt%3A1");
             Assert.AreEqual(run.Id, rendered.Find(".causality-node > .panel-header .collection-qualified-name code").TextContent);
             Assert.AreEqual("agentstration/notification.send", rendered.Find(".execution-tool-detail .tool-resource").TextContent);
-            Assert.IsTrue(rendered.FindAll(".tool-detail-actions .copyable-value code").Any(value => value.TextContent == invocationId));
+            Assert.IsTrue(rendered.FindAll(".tool-detail-identifiers .copyable-value code").Any(value => value.TextContent == invocationId));
             Assert.Contains(strings["Status.Succeeded"].Value, rendered.Find(".execution-tool-calls .status-badge").TextContent);
             Assert.HasCount(0, rendered.FindAll(".causality-node a button"));
         });

@@ -121,12 +121,13 @@ public sealed class RuntimeWorkerExecutionService(
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
         var options = material is RuntimeDirectAgentExecutionMaterial direct
             ? direct.Execution
-            : new RuntimeExecutionOptions();
+            : new RuntimeExecutionOptions { PersistToolResponses = (material as RuntimeRootFlowExecutionMaterial)?.PersistToolResponses };
         return await operations.InvokeModelAsync(new RuntimeGovernedModelRequest(
             agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
         {
             ExecutionScopeRef = material.ScopeRef, RunId = material.RunId, TurnId = turn.Id,
-            StepName = StepName(authorization.Assignment, turn.StepExecutionId)
+            StepName = StepName(authorization.Assignment, turn.StepExecutionId),
+            AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
         }, lease.Token);
     }
 
@@ -151,12 +152,13 @@ public sealed class RuntimeWorkerExecutionService(
         {
             var options = material is RuntimeDirectAgentExecutionMaterial direct
                 ? direct.Execution
-                : new RuntimeExecutionOptions();
+                : new RuntimeExecutionOptions { PersistToolResponses = (material as RuntimeRootFlowExecutionMaterial)?.PersistToolResponses };
             var stream = operations.StreamModelAsync(new RuntimeGovernedModelRequest(
                 agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
             {
                 ExecutionScopeRef = material.ScopeRef, RunId = material.RunId, TurnId = turn.Id,
-                StepName = StepName(authorization.Assignment, turn.StepExecutionId)
+                StepName = StepName(authorization.Assignment, turn.StepExecutionId),
+                AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
             }, lease.Token);
             return GuardStream(stream, lease, cancellationToken);
         }
@@ -189,7 +191,12 @@ public sealed class RuntimeWorkerExecutionService(
         return await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
             agent, tool, toolCallId, turnId, turnAttemptId, turn.StepExecutionId,
             material.TenantId, material.WorkspaceId, material.PrincipalId, material.RunId,
-            arguments, authorization.Assignment.TransientPayloads ? false : material is RuntimeDirectAgentExecutionMaterial direct ? direct.Execution.PersistToolArguments : null)
+            arguments, authorization.Assignment.TransientPayloads ? false : material switch
+            {
+                RuntimeDirectAgentExecutionMaterial direct => direct.Execution.PersistToolArguments,
+                RuntimeRootFlowExecutionMaterial flow => flow.HasSecretInputs ? false : flow.PersistToolArguments,
+                _ => null
+            })
         {
             TransientPayloads = authorization.Assignment.TransientPayloads,
             PersistResponse = material switch
@@ -204,6 +211,9 @@ public sealed class RuntimeWorkerExecutionService(
             LogicalScopeRef = material.LogicalScopeRef
         }, lease.Token);
     }
+
+    private static bool AllowToolInputCapture(RuntimeExecutionMaterial material, RuntimeWorkerAssignment assignment) =>
+        !assignment.TransientPayloads && material is not RuntimeRootFlowExecutionMaterial { HasSecretInputs: true };
 
     private static string? StepName(RuntimeWorkerAssignment assignment, Guid? stepId) =>
         stepId is { } id ? assignment.StepExecutions.Single(step => step.Id == id).StepDefinitionId : null;

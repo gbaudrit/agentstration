@@ -136,6 +136,7 @@ public sealed class LocalWorkExecutionWorker(
                 execution.Request.Metadata.GetValueOrDefault("workplace.triggerMessageId"),
                 scope)
             {
+                PersistToolArguments = RootFlowSubmissionService.ReadToolArgumentRetention(execution.Request.Metadata),
                 PersistToolResponses = RootFlowSubmissionService.ReadToolResponseRetention(execution.Request.Metadata)
             }, cancellationToken);
             created = ensured.Run;

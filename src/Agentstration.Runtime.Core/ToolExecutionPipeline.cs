@@ -202,9 +202,7 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
             completedEvent = completedEvent with { EstimatedResultTokens = estimate };
             if (context.PersistResponse ?? captureOptions.PersistResponses)
             {
-                var length = Math.Min(content.Length, captureOptions.MaximumResponseLength);
-                if (length > 0 && char.IsHighSurrogate(content[length - 1])) length--;
-                completedEvent = completedEvent with { Response = new(content[..length], content.Length) };
+                completedEvent = completedEvent with { Response = ToolResponseCapture.Bounded(content, captureOptions.MaximumResponseLength) };
             }
         }
         await PublishAsync(completedEvent, cancellationToken);

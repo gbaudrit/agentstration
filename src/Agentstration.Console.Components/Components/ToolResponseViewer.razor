@@ -8,23 +8,24 @@
 <div class="tool-response-viewer">
     @if (capture is null)
     {
-        <button type="button" class="button-secondary" disabled="@loading" @onclick="LoadAsync">@T(loading ? "Loading" : "ShowResponse")</button>
+        <button type="button" class="button-secondary" disabled="@loading" @onclick="LoadAsync">@T(loading ? "Loading" : ModelCallId is null ? "ShowResponse" : "ShowToolInput")</button>
     }
     else
     {
         <div class="response-header">
-            <strong>@T("Response")</strong>
+            <strong>@T(ModelCallId is null ? "Response" : "ModelToolInput")</strong>
             <span>@T("ResponseSize", preview.Length.ToString("N0", CultureInfo.CurrentCulture), capture.OriginalLength.ToString("N0", CultureInfo.CurrentCulture))</span>
             <button type="button" class="button-secondary" @onclick="DownloadAsync">@T("Download")</button>
         </div>
         @if (capture.IsTruncated) { <p class="muted">@T("CaptureTruncated")</p> }
-        <pre tabindex="0" aria-label="@T("ResponsePreview")">@preview</pre>
+        <pre tabindex="0" aria-label="@T(ModelCallId is null ? "ResponsePreview" : "ModelToolInput")">@preview</pre>
     }
     @if (error) { <p class="muted" role="status">@T("ResponseUnavailable")</p> }
 </div>
 
 @code {
-    [Parameter, EditorRequired] public InspectionToolCall Call { get; set; } = default!;
+    [Parameter] public InspectionToolCall? Call { get; set; }
+    [Parameter] public Guid? ModelCallId { get; set; }
     [Parameter, EditorRequired] public ToolExecutionOwnerKind Owner { get; set; }
     [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
     [Parameter, EditorRequired] public string RunId { get; set; } = string.Empty;
@@ -43,7 +44,9 @@
         error = false;
         try
         {
-            capture = await AuditClient.GetResponseAsync(Owner, RunId, Scope, Call.CallId, Call.InvocationId, lifetime.Token);
+            capture = ModelCallId is { } modelCallId
+                ? await AuditClient.GetModelInputAsync(Owner, RunId, Scope, modelCallId, lifetime.Token)
+                : await AuditClient.GetResponseAsync(Owner, RunId, Scope, Call!.CallId, Call.InvocationId, lifetime.Token);
             var length = Math.Min(PreviewLimit, capture.Content.Length);
             if (length > 0 && char.IsHighSurrogate(capture.Content[length - 1])) length--;
             preview = capture.Content[..length];

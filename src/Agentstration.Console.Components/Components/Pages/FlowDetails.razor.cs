@@ -39,6 +39,7 @@ public partial class FlowDetails
     private ResourceLoadState loadState = new(ResourceLoadStatus.Loading);
     private JsonElement runInput = JsonSerializer.SerializeToElement(new { });
     private string runInputBaseline = "{}";
+    private bool retainToolArguments;
     private bool retainToolResponses;
 
     public FlowDetails() => lifetimeToken = cancellation.Token;
@@ -63,7 +64,7 @@ public partial class FlowDetails
     private string DefinitionFingerprint => JsonSerializer.Serialize(new { DisplayName = definitionModel.DisplayName.Trim(), Description = NormalizeDescription(definitionModel.Description), definitionModel.Tags });
     private bool HasDefinitionDraft => DefinitionDirty || definitionInvalid || definitionContext?.GetValidationMessages().Any() == true || orchestrationDirty || orchestrationEditor?.HasUnsavedChanges == true;
     private bool HasNewerSnapshot => newerSnapshot is not null || newerDefinitionDraft is not null;
-    private bool HasRunDraft => showRun && (runInput.GetRawText() != runInputBaseline || !runInputValid || retainToolResponses);
+    private bool HasRunDraft => showRun && (runInput.GetRawText() != runInputBaseline || !runInputValid || retainToolArguments || retainToolResponses);
     private bool CanEditDefinition => IsEditable && definitionDraft is not null;
     private ResourceReadOnlyReason? ReadOnlyReason => flow is null ? null : !IsOwnerContext ? ResourceReadOnlyReason.Inherited
         : flow.Governance.IsManaged ? ResourceReadOnlyReason.Managed : !ContextState.HasPermission("resources/write") ? ResourceReadOnlyReason.InsufficientPermissions
@@ -340,7 +341,7 @@ public partial class FlowDetails
             catch (Exception exception) when (exception is not OperationCanceledException) { if (Current(revision, key)) error = exception.Message; }
         }
     }
-    private void OpenRun() { if (!CanExecute || versions.Count == 0 || flow is null) return; showRun = true; error = null; runInputValid = true; retainToolResponses = false; runInput = ParseInput(flow.Metadata.GetValueOrDefault("agentstration.io/sample-input") ?? "{}"); runInputBaseline = runInput.GetRawText(); }
+    private void OpenRun() { if (!CanExecute || versions.Count == 0 || flow is null) return; showRun = true; error = null; runInputValid = true; retainToolArguments = false; retainToolResponses = false; runInput = ParseInput(flow.Metadata.GetValueOrDefault("agentstration.io/sample-input") ?? "{}"); runInputBaseline = runInput.GetRawText(); }
     private void ChangeRunVersion(string? value) { runVersion = value ?? string.Empty; error = null; }
     private Task UpdateRunInputValidation(JsonSchema.JsonSchemaInputValidationState value) { runInputValid = value.IsValid; return Task.CompletedTask; }
     private async Task SubmitRunAsync()
@@ -349,7 +350,7 @@ public partial class FlowDetails
         var revision = loadVersion; var key = loadedKey; var current = flow; submitting = true; error = null;
         try
         {
-            var run = await Client.CreateFlowRunAsync(current.Namespace, current.Id, new(runInput.Clone(), runVersion, "local", FlowRunTrigger.Manual) { DefinitionScopeRef = current.ScopeRef, PersistToolResponses = retainToolResponses }, lifetimeToken);
+            var run = await Client.CreateFlowRunAsync(current.Namespace, current.Id, new(runInput.Clone(), runVersion, "local", FlowRunTrigger.Manual) { DefinitionScopeRef = current.ScopeRef, PersistToolArguments = retainToolArguments, PersistToolResponses = retainToolResponses }, lifetimeToken);
             if (Current(revision, key))
             {
                 showRun = false;

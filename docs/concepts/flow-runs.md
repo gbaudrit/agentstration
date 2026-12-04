@@ -16,9 +16,9 @@ Each total exposes provider-reported input, output, and total tokens with covera
 
 ### Tool call details
 
-Activity and Causality show the Agent, owning step, status and duration of Tool attempts. The optional **Retain for this execution** setting is available in manual published and draft runs and inherited by child runs. API callers set `persistToolResponses` on a Flow submission. The host can set `Agentstration:ToolExecution:PersistResponses` for submissions that leave the option unspecified. Captured text is capped by `Agentstration:ToolExecution:MaximumResponseLength`, which defaults to 65,536 characters.
+Activity and Causality show the Agent, owning step, status and duration of Tool attempts. The **Retain tool arguments** and **Retain tool responses** switches are available for manual published and draft runs. Child runs inherit these settings. API callers set `persistToolArguments` and `persistToolResponses` on a Flow submission. The host can set `Agentstration:ToolExecution:PersistResponses` for submissions that leave the option unspecified. Captured text is capped by `Agentstration:ToolExecution:MaximumResponseLength`, which defaults to 65,536 characters.
 
-Open a Tool attempt and select **Show response** to load the retained text. The scrollable preview shows up to 8,192 characters and indicates when the host limit truncated the capture. The download contains the retained text. The Tool result token estimate is based on serialized UTF-8 size and is excluded from the model usage totals.
+Open a Tool attempt and select **View raw tool response** to load the retained text. In **Activity** or **Tokens**, a model call can show the Tool results passed to the model client, with their call IDs. For Crawl4AI, `web_crawl` returns the page and corpus references, and a separate `content_read` can return a Base64 chunk of their contents. OllamaSharp serializes the tool result into a `tool` message whose content contains `CallId` and `Result`. The scrollable preview shows up to 8,192 characters and indicates when the host limit truncated the capture. The download contains the retained text. The Tool result token estimate is based on serialized UTF-8 size and is excluded from the model usage totals.
 
 ## Durable execution scope
 

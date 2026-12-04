@@ -2,9 +2,9 @@ export const SupportedTestLocales = ['en-US', 'fr-FR'] as const;
 export type SupportedTestLocale = typeof SupportedTestLocales[number];
 
 export const ExecutionInspectionTextByLocale = {
-  'en-US': { tokens: 'Tokens', retainToolResponse: 'Tool responses Retain for this execution' },
-  'fr-FR': { tokens: 'Tokens', retainToolResponse: 'Réponses des outils Conserver pour cette exécution' },
-} satisfies Record<SupportedTestLocale, { tokens: string; retainToolResponse: string }>;
+  'en-US': { tokens: 'Tokens', runDraft: 'Run draft', retainToolArguments: 'Retain tool arguments', retainToolResponse: 'Retain tool responses' },
+  'fr-FR': { tokens: 'Tokens', runDraft: 'Exécuter le brouillon', retainToolArguments: 'Conserver les arguments des outils', retainToolResponse: 'Conserver les réponses des outils' },
+} satisfies Record<SupportedTestLocale, { tokens: string; runDraft: string; retainToolArguments: string; retainToolResponse: string }>;
 
 export const AgentOverviewMetricsByLocale = {
   'en-US': ['Desired generation', 'Active generation', 'Deployment'],

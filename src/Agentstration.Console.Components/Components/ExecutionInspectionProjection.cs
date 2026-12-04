@@ -27,7 +27,7 @@ public sealed record InspectionTokenRow(
     string Key, string Label, DateTimeOffset At, InspectionTokens Tokens = default,
     string? Agent = null, string? Status = null, string? Link = null,
     InspectionToolCall? Tool = null, IReadOnlyList<InspectionTokenRow>? Children = null,
-    bool LocalizeLabel = false, bool ExpectsUsage = false, string? Model = null)
+    bool LocalizeLabel = false, bool ExpectsUsage = false, string? Model = null, Guid? ModelToolInput = null)
 {
     public long? Cumulative { get; init; }
 }
@@ -86,7 +86,7 @@ public static class ExecutionInspectionProjection
             {
                 var call = entry.ModelCall!;
                 return ModelRow(call.Id, entry.Timestamp, call.AgentName, call.RequestedTools, call.ReceivedToolResults,
-                    call.Succeeded, new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model);
+                    call.Succeeded, new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput);
             }).Concat(tools.Select(ToolRow)).ToList();
         rows.Add(new("start", "RunStarted", run.Status.StartedAt ?? run.Status.CreatedAt, LocalizeLabel: true));
         if (run.Status.CompletedAt is { } completed)
@@ -105,7 +105,7 @@ public static class ExecutionInspectionProjection
                 var call = item.Call!;
                 return (Step: item.Entry.StepId ?? string.Empty, Row: ModelRow(call.Id, item.Entry.Timestamp, call.AgentName,
                     call.RequestedTools, call.ReceivedToolResults, call.Succeeded,
-                    new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model));
+                    new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput));
             });
         var details = calls.Concat(tools.Select(tool => (tool.Step ?? string.Empty, ToolRow(tool))))
             .Concat(children.Where(child => child.ParentFlowRunId == run.Id).DistinctBy(child => child.FlowRunId).Select(child =>
@@ -167,13 +167,13 @@ public static class ExecutionInspectionProjection
         new($"tool-{call.CallId}:{call.InvocationId}", call.Name, call.StartedAt, Agent: call.Agent, Status: call.Status, Tool: call);
 
     private static InspectionTokenRow ModelRow(Guid id, DateTimeOffset completedAt, string agent, bool requested, bool received,
-        bool succeeded, InspectionTokens counts, string? model) => new($"model-{id}", (requested, received) switch
+        bool succeeded, InspectionTokens counts, string? model, bool hasToolInput) => new($"model-{id}", (requested, received) switch
     {
         (true, true) => "ModelAfterAndRequestsTool",
         (true, false) => "ModelRequestsTool",
         (false, true) => "ModelAfterTool",
         _ => "ModelCall"
-    }, completedAt, counts, agent, succeeded ? "Succeeded" : "Failed", LocalizeLabel: true, ExpectsUsage: true, Model: model);
+    }, completedAt, counts, agent, succeeded ? "Succeeded" : "Failed", LocalizeLabel: true, ExpectsUsage: true, Model: model, ModelToolInput: hasToolInput ? id : null);
 
     private static JsonElement? Property(JsonElement? element, string name) =>
         element is { ValueKind: JsonValueKind.Object } payload && payload.TryGetProperty(name, out var value) ? value : null;

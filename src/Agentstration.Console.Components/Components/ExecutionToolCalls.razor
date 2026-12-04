@@ -35,7 +35,7 @@
                         var open = expanded.Contains(key);
                         <tr @key="key">
                             <th scope="row"><button type="button" class="text-button tool-call-name" aria-expanded="@open" @onclick="() => Toggle(key)">
-                                <span aria-hidden="true">@(open ? "▾" : "▸")</span> <code>@call.Name</code>
+                                <UiIcon Name="@(open ? "chevron-down" : "chevron-right")" /> <code>@call.Name</code>
                             </button></th>
                             <td>@(call.Agent ?? "—")</td>
                             @if (Owner == ToolExecutionOwnerKind.FlowRun) { <td>@(call.Step ?? "—")</td> }

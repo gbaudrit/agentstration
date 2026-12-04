@@ -19,12 +19,12 @@
   <data name="Governance" xml:space="preserve"><value>Examiner la gouvernance</value></data>
   <data name="NoResponse" xml:space="preserve"><value>Aucune réponse conservée.</value></data>
   <data name="Arguments" xml:space="preserve"><value>Arguments</value></data>
-  <data name="Response" xml:space="preserve"><value>Réponse</value></data>
+  <data name="Response" xml:space="preserve"><value>Réponse brute de l’outil</value></data>
   <data name="ResponseSize" xml:space="preserve"><value>Aperçu de {0} caractères sur {1}</value></data>
   <data name="ResponsePreview" xml:space="preserve"><value>Aperçu de la réponse de l’outil</value></data>
   <data name="ResponseUnavailable" xml:space="preserve"><value>Impossible de charger ou de télécharger la réponse conservée.</value></data>
   <data name="CaptureTruncated" xml:space="preserve"><value>La capture a été tronquée à la limite définie par l’hôte.</value></data>
-  <data name="ShowResponse" xml:space="preserve"><value>Afficher la réponse</value></data>
+  <data name="ShowResponse" xml:space="preserve"><value>Voir la réponse brute de l’outil</value></data>
   <data name="Download" xml:space="preserve"><value>Télécharger la capture</value></data>
   <data name="Loading" xml:space="preserve"><value>Chargement…</value></data>
   <data name="Scope" xml:space="preserve"><value>Périmètre du comptage des tokens</value></data>
@@ -64,9 +64,9 @@
   <data name="Status.TimedOut" xml:space="preserve"><value>Délai dépassé</value></data>
   <data name="Status.Waiting" xml:space="preserve"><value>En attente</value></data>
   <data name="ToolResponses" xml:space="preserve"><value>Réponses des outils</value></data>
-  <data name="ToolResponsesHelp" xml:space="preserve"><value>La limite de capture définie par l’hôte s’applique aux réponses conservées.</value></data>
-  <data name="RetainResponses" xml:space="preserve"><value>Conserver pour cette exécution</value></data>
   <data name="CallId" xml:space="preserve"><value>Identifiant d’appel</value></data>
   <data name="InvocationId" xml:space="preserve"><value>Identifiant de tentative</value></data>
   <data name="Provider" xml:space="preserve"><value>Fournisseur</value></data>
+  <data name="ShowToolInput" xml:space="preserve"><value>Voir les résultats transmis au modèle</value></data>
+  <data name="ModelToolInput" xml:space="preserve"><value>Résultats d’outils transmis au modèle</value></data>
 </root>

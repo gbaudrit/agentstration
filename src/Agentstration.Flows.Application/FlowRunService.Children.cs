@@ -219,6 +219,7 @@ public sealed partial class FlowRunService
             FlowVersion = resolved.Version,
             Composition = composed.Receipt,
             TransientPayloads = parent.TransientPayloads,
+            PersistToolArguments = parent.PersistToolArguments,
             PersistToolResponses = parent.PersistToolResponses,
             ProcessOrigin = processOrigin,
             ArtifactProcessing = processingContext ?? parent.ArtifactProcessing,

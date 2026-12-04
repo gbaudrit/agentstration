@@ -61,7 +61,7 @@
   <data name="UsageCoverage.Complete"><value>Complete</value></data>
   <data name="UsageCoverage.Partial"><value>Partial</value></data>
   <data name="UsageCoverage.Unavailable"><value>Unavailable</value></data>
-  <data name="ReportedInvocations"><value>{0} of {1} invocations reported</value></data>
+  <data name="ReportedInvocations"><value>{0} of {1} agent invocations reported</value></data>
   <data name="UnavailableValue"><value>Unavailable</value></data>
   <data name="FlowTopology"><value>Flow topology</value></data>
   <data name="LiveUpdatesUnavailable"><value>Live updates are unavailable. The persisted event history remains accessible.</value></data>

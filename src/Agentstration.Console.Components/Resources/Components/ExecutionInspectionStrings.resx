@@ -19,12 +19,12 @@
   <data name="Governance" xml:space="preserve"><value>Inspect governance</value></data>
   <data name="NoResponse" xml:space="preserve"><value>No response was retained.</value></data>
   <data name="Arguments" xml:space="preserve"><value>Arguments</value></data>
-  <data name="Response" xml:space="preserve"><value>Response</value></data>
+  <data name="Response" xml:space="preserve"><value>Raw tool response</value></data>
   <data name="ResponseSize" xml:space="preserve"><value>Preview: {0} of {1} characters</value></data>
   <data name="ResponsePreview" xml:space="preserve"><value>Tool response preview</value></data>
   <data name="ResponseUnavailable" xml:space="preserve"><value>The captured response could not be loaded or downloaded.</value></data>
   <data name="CaptureTruncated" xml:space="preserve"><value>The capture was truncated at the host limit.</value></data>
-  <data name="ShowResponse" xml:space="preserve"><value>Show response</value></data>
+  <data name="ShowResponse" xml:space="preserve"><value>View raw tool response</value></data>
   <data name="Download" xml:space="preserve"><value>Download capture</value></data>
   <data name="Loading" xml:space="preserve"><value>Loading…</value></data>
   <data name="Scope" xml:space="preserve"><value>Token usage scope</value></data>
@@ -64,9 +64,9 @@
   <data name="Status.TimedOut" xml:space="preserve"><value>Timed out</value></data>
   <data name="Status.Waiting" xml:space="preserve"><value>Waiting</value></data>
   <data name="ToolResponses" xml:space="preserve"><value>Tool responses</value></data>
-  <data name="ToolResponsesHelp" xml:space="preserve"><value>Retained responses are subject to the host capture limit.</value></data>
-  <data name="RetainResponses" xml:space="preserve"><value>Retain for this execution</value></data>
   <data name="CallId" xml:space="preserve"><value>Call ID</value></data>
   <data name="InvocationId" xml:space="preserve"><value>Invocation ID</value></data>
   <data name="Provider" xml:space="preserve"><value>Provider</value></data>
+  <data name="ShowToolInput" xml:space="preserve"><value>View tool results sent to the model</value></data>
+  <data name="ModelToolInput" xml:space="preserve"><value>Tool results sent to the model</value></data>
 </root>

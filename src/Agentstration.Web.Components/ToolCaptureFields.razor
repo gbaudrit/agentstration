@@ -1,0 +1,27 @@
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Localizer
+
+<fieldset class="tool-capture-fields">
+    <legend>@Localizer["ToolCapture.Title"]</legend>
+    <div class="tool-capture-switches">
+        <label class="resource-enabled-toggle">
+            <FormCheckbox role="switch" @bind-Value:get="Arguments" @bind-Value:set="SetArgumentsAsync" disabled="@Disabled" />
+            <span>@Localizer["ToolCapture.Arguments"]</span>
+        </label>
+        <label class="resource-enabled-toggle">
+            <FormCheckbox role="switch" @bind-Value:get="Responses" @bind-Value:set="SetResponsesAsync" disabled="@Disabled" />
+            <span>@Localizer["ToolCapture.Responses"]</span>
+        </label>
+    </div>
+    <p class="muted">@Localizer["ToolCapture.Help"]</p>
+</fieldset>
+
+@code {
+    [Parameter] public bool Arguments { get; set; }
+    [Parameter] public EventCallback<bool> ArgumentsChanged { get; set; }
+    [Parameter] public bool Responses { get; set; }
+    [Parameter] public EventCallback<bool> ResponsesChanged { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    private Task SetArgumentsAsync(bool value) => ArgumentsChanged.InvokeAsync(value);
+    private Task SetResponsesAsync(bool value) => ResponsesChanged.InvokeAsync(value);
+}

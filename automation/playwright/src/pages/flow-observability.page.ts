@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { TestIds } from '../contracts/test-ids.js';
 import { ExecutionInspectionTextByLocale } from '../locales/expected-text.js';
 import { fillAndCommit } from './controls.js';
@@ -26,6 +26,14 @@ export class FlowObservabilityPage {
     });
     expect(created.status(), await created.text()).toBe(201);
     await this.open(consoleUrl, `/flows/${flowName}/designer`, 'designer');
+    await this.page.getByRole('button', { name: ExecutionInspectionTextByLocale['en-US'].runDraft, exact: true })
+      .or(this.page.getByRole('button', { name: ExecutionInspectionTextByLocale['fr-FR'].runDraft, exact: true })).click();
+    const draftDialog = this.page.getByTestId(TestIds.flowObservability.draftRunDialog);
+    await expect(draftDialog).toBeVisible();
+    await this.exerciseToolCaptureSwitches(draftDialog);
+    if (checkInvalidYaml) expect((await draftDialog.boundingBox())?.width ?? 0).toBeGreaterThan(800);
+    await this.page.keyboard.press('Escape');
+    await expect(draftDialog).toBeHidden();
 
     const shell = this.page.locator('.flow-editor-shell.definition');
     const source = shell.locator('.source-editor');
@@ -94,15 +102,25 @@ export class FlowObservabilityPage {
     const dialog = this.page.getByTestId(TestIds.flowObservability.runDialog);
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('select')).toHaveCount(1);
-    const retention = Object.values(ExecutionInspectionTextByLocale).map(text =>
-      dialog.getByRole('checkbox', { name: text.retainToolResponse, exact: true }));
-    await expect(retention[0]!.or(retention[1]!)).not.toBeChecked();
+    await this.exerciseToolCaptureSwitches(dialog);
     await expect(this.page.getByTestId(TestIds.common.schemaInputEditor)).toBeVisible();
     await expect(this.page.getByTestId(TestIds.common.schemaRawMode)).toBeVisible();
     await expect(this.page.getByTestId(TestIds.flowObservability.runSubmit)).toBeEnabled();
     const dialogWidth = (await dialog.boundingBox())?.width ?? 0;
     if (expectWide) expect(dialogWidth).toBeGreaterThan(800);
     else expect(dialogWidth).toBeLessThanOrEqual(390);
+  }
+
+  public async exerciseToolCaptureSwitches(dialog: Locator): Promise<void> {
+    for (const key of ['retainToolArguments', 'retainToolResponse'] as const) {
+      const field = dialog.getByRole('switch', { name: ExecutionInspectionTextByLocale['en-US'][key], exact: true })
+        .or(dialog.getByRole('switch', { name: ExecutionInspectionTextByLocale['fr-FR'][key], exact: true }));
+      await expect(field).not.toBeChecked();
+      await field.click();
+      await expect(field).toBeChecked();
+      await field.click();
+      await expect(field).not.toBeChecked();
+    }
   }
 
   public async inspectTokenBreakdown(owner: 'flow' | 'agent'): Promise<void> {

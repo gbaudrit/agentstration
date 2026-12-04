@@ -20,6 +20,7 @@ public sealed record FlowToolExecutionRequest(
     ResolvedFlowToolRoute? Route = null)
 {
     public bool TransientPayloads { get; init; }
+    public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
 }

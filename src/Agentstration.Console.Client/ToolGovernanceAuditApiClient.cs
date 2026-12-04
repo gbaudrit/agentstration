@@ -15,6 +15,12 @@ namespace Agentstration.Web.Console;
 
 public sealed class ToolGovernanceAuditApiClient(HttpClient httpClient) : IToolGovernanceAuditClient
 {
+    public Task<ToolResponseCapture> GetModelInputAsync(ToolExecutionOwnerKind ownerKind, string runId,
+        ResourceScopeRef scopeRef, Guid modelCallId, CancellationToken cancellationToken) =>
+        ApiResponse.ReadAsync<ToolResponseCapture>(httpClient,
+            $"api/tool-governance/{OwnerPath(ownerKind)}/{Uri.EscapeDataString(runId)}/model-calls/{modelCallId:D}/tool-input?scopeRef={Uri.EscapeDataString(scopeRef.Value)}",
+            cancellationToken);
+
     public Task<ToolResponseCapture> GetResponseAsync(ToolExecutionOwnerKind ownerKind, string runId,
         ResourceScopeRef scopeRef, string toolCallId, string invocationId, CancellationToken cancellationToken) =>
         ApiResponse.ReadAsync<ToolResponseCapture>(httpClient,

@@ -7,3 +7,5 @@ thead { background: color-mix(in srgb, currentColor 5%, transparent); }
 th, td { padding: .45rem .6rem; text-align: left; border-bottom: 1px solid var(--border, #b8c5d6); }
 th, td { overflow-wrap: anywhere; }
 .tool-call-name { text-align: left; }
+.tool-call-name { display: inline-flex; gap: var(--space-1); align-items: center; }
+.tool-call-name ::deep .ui-icon { width: 1rem; height: 1rem; flex: none; }

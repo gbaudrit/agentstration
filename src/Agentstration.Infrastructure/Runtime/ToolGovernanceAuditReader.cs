@@ -18,6 +18,22 @@ public sealed class ToolGovernanceAuditReader(
         Validate(query);
         if (query.ToolCallId is not { Length: > 0 and <= 1024 } || query.InvocationId is not { Length: > 0 and <= 1024 })
             throw new ToolGovernanceAuditValidationException("tool_call_required", "A Tool call and invocation are required.");
+        query = await AuthorizeCaptureAsync(query, cancellationToken);
+        return captures is null ? null : await captures.ReadAsync(query, cancellationToken);
+    }
+
+    public async Task<ToolResponseCapture?> GetModelInputAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
+        CancellationToken cancellationToken = default)
+    {
+        Validate(query);
+        if (modelCallId == Guid.Empty)
+            throw new ToolGovernanceAuditValidationException("model_call_required", "A model call is required.");
+        query = await AuthorizeCaptureAsync(query, cancellationToken);
+        return captures is null ? null : await captures.ReadModelInputAsync(query, modelCallId, cancellationToken);
+    }
+
+    private async Task<ToolGovernanceAuditQuery> AuthorizeCaptureAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken)
+    {
         var current = requestContext.Current;
         var logicalScope = requestContext.AccessMode switch
         {
@@ -43,7 +59,7 @@ public sealed class ToolGovernanceAuditReader(
             if (stored is null || stored.Value.Scope != scope)
                 throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
         }
-        return captures is null ? null : await captures.ReadAsync(query, cancellationToken);
+        return query;
     }
 
     public async Task<ToolGovernanceAuditPage> ListAsync(

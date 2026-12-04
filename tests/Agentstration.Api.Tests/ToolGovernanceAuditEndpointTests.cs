@@ -45,6 +45,14 @@ public sealed class ToolGovernanceAuditEndpointTests
         var body = await response.Content.ReadAsStringAsync();
         Assert.DoesNotContain("arguments", body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("result", body, StringComparison.OrdinalIgnoreCase);
+
+        var modelCallId = Guid.NewGuid();
+        using var capture = await client.GetAsync($"/api/tool-governance/runtime/run-1/model-calls/{modelCallId:D}/tool-input?scopeRef=%2Finstance");
+        Assert.AreEqual(HttpStatusCode.OK, capture.StatusCode);
+        Assert.IsTrue(capture.Headers.CacheControl?.NoStore == true);
+        Assert.AreEqual(modelCallId, reader.ModelCallId);
+        Assert.AreEqual(ResourceScopeRef.Instance, reader.Query?.ScopeRef);
+        Assert.AreEqual("{\"example\":true}", (await capture.Content.ReadFromJsonAsync<ToolResponseCapture>())?.Content);
     }
 
     [TestMethod]
@@ -71,6 +79,15 @@ public sealed class ToolGovernanceAuditEndpointTests
     private sealed class RecordingReader : IToolGovernanceAuditReader
     {
         public ToolGovernanceAuditQuery? Query { get; private set; }
+
+        public Guid? ModelCallId { get; private set; }
+
+        public Task<ToolResponseCapture?> GetModelInputAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
+            CancellationToken cancellationToken = default)
+        {
+            ModelCallId = modelCallId;
+            return GetResponseAsync(query, cancellationToken);
+        }
 
         public Task<ToolResponseCapture?> GetResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken = default)
         {

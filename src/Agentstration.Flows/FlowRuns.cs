@@ -72,6 +72,8 @@ public sealed record FlowModelCall(
     bool RequestedTools, bool ReceivedToolResults, FlowStepRunUsage Usage,
     string? Provider = null, string? Model = null)
 {
+    public bool HasToolInput { get; init; }
+
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
 
     public static FlowModelCall? Read(FlowRunEvent entry) =>
@@ -169,6 +171,7 @@ public sealed record FlowStepRun
 
 public sealed record FlowRun
 {
+    public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, ResourceScopeRef>? CompositionDefinitionUseScopes { get; init; }

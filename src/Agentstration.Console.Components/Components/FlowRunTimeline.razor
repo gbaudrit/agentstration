@@ -113,6 +113,11 @@
                             }
                             @if (!string.IsNullOrWhiteSpace(item.Detail)) { <p>@item.Detail</p> }
                             <small>#@item.FirstSequence · @EventTypeLabel(item.Type)</small>
+                            @if (item.ModelToolInput is { } modelCallId)
+                            {
+                                <ToolResponseViewer @key="modelCallId" ModelCallId="modelCallId" Owner="ToolExecutionOwnerKind.FlowRun"
+                                    Scope="item.Scope" RunId="@item.RunId" />
+                            }
                         }
                     </div>
                 </li>
@@ -374,7 +379,8 @@
     private sealed class TimelineItem
     {
         private readonly StringBuilder text = new();
-        private TimelineItem(FlowRunEvent runEvent, bool isStream, bool isTurn, string initialText) { Type = runEvent.Type; StepId = runEvent.StepId; Timestamp = runEvent.Timestamp; FirstSequence = runEvent.Sequence; LastSequence = runEvent.Sequence; IsStream = isStream; IsTurn = isTurn; Turn = isTurn ? PayloadInt(runEvent.Payload, "turn") : null; text.Append(initialText); Detail = isStream || isTurn ? string.Empty : initialText; HandoffFrom = PayloadString(runEvent.Payload, "from") ?? (runEvent.Type == FlowRunEventType.ParticipantHandoff ? runEvent.StepId : null); HandoffTo = PayloadString(runEvent.Payload, "to"); DeltaCount = isStream ? 1 : 0; }
+        private TimelineItem(FlowRunEvent runEvent, bool isStream, bool isTurn, string initialText) { Type = runEvent.Type; Scope = runEvent.ScopeRef; RunId = runEvent.RunId;
+            ModelToolInput = FlowModelCall.Read(runEvent) is { HasToolInput: true } call ? call.Id : null; StepId = runEvent.StepId; Timestamp = runEvent.Timestamp; FirstSequence = runEvent.Sequence; LastSequence = runEvent.Sequence; IsStream = isStream; IsTurn = isTurn; Turn = isTurn ? PayloadInt(runEvent.Payload, "turn") : null; text.Append(initialText); Detail = isStream || isTurn ? string.Empty : initialText; HandoffFrom = PayloadString(runEvent.Payload, "from") ?? (runEvent.Type == FlowRunEventType.ParticipantHandoff ? runEvent.StepId : null); HandoffTo = PayloadString(runEvent.Payload, "to"); DeltaCount = isStream ? 1 : 0; }
         public FlowRunEventType Type { get; }
         public string? StepId { get; }
         public DateTimeOffset Timestamp { get; }
@@ -389,6 +395,9 @@
         public string? HandoffFrom { get; }
         public string? HandoffTo { get; }
         public int DeltaCount { get; private set; }
+        public ResourceScopeRef Scope { get; }
+        public string RunId { get; }
+        public Guid? ModelToolInput { get; }
         public static TimelineItem Stream(FlowRunEvent runEvent, string text) => new(runEvent, true, false, text);
         public static TimelineItem ParticipantTurn(FlowRunEvent runEvent) => new(runEvent, false, true, string.Empty);
         public static TimelineItem Event(FlowRunEvent runEvent, string detail) => new(runEvent, false, false, detail);

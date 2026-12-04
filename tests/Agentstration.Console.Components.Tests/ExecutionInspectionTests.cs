@@ -24,7 +24,10 @@ public sealed class ExecutionInspectionTests
             Status = new() { State = RuntimeRunState.Succeeded, CreatedAt = now, CompletedAt = now.AddSeconds(3) }
         };
         var first = new RuntimeModelCall(Guid.NewGuid(), "collector", Guid.NewGuid(), now, true, true, false, new(12, 4, 16));
-        var second = first with { Id = Guid.NewGuid(), RequestedTools = false, ReceivedToolResults = true, Usage = new(24, 6, 30) };
+        var second = first with { Id = Guid.NewGuid(), RequestedTools = false, ReceivedToolResults = true, Usage = new(24, 6, 30), HasToolInput = true };
+        var body = """[{"callId":"call-1","result":{"corpus":{"reference":"fixture:corpus"}}}]""";
+        var audit = new CaptureClient(new(body, body.Length));
+        context.Services.AddSingleton<IToolGovernanceAuditClient>(audit);
         RuntimeRunEvent Entry(RuntimeModelCall call, int offset) => new()
         {
             ScopeRef = scope, EventId = call.Id, RunId = run.Id, Kind = RuntimeRunEventKind.ModelCallCompleted,
@@ -47,6 +50,14 @@ public sealed class ExecutionInspectionTests
         Assert.AreEqual("—", details[2].LastElementChild!.TextContent);
         Assert.AreEqual("46", details[3].LastElementChild!.TextContent);
         StringAssert.Contains(rendered.Find("tfoot").TextContent, "46");
+
+        details[3].QuerySelector("button")!.Click();
+        Assert.AreEqual(0, audit.Reads);
+        var button = rendered.Find(".tool-response-viewer button");
+        StringAssert.Contains(button.TextContent, "sent to the model");
+        button.Click();
+        Assert.AreEqual((scope, run.Id, second.Id), audit.ModelRequest);
+        Assert.AreEqual(body, rendered.Find("pre").TextContent);
     }
 
     [TestMethod]
@@ -80,6 +91,16 @@ public sealed class ExecutionInspectionTests
     {
         public int Reads { get; private set; }
         public (ResourceScopeRef Scope, string Run, string Call, string Invocation) Request { get; private set; }
+
+        public (ResourceScopeRef Scope, string Run, Guid Call) ModelRequest { get; private set; }
+
+        public Task<ToolResponseCapture> GetModelInputAsync(ToolExecutionOwnerKind ownerKind, string runId,
+            ResourceScopeRef scopeRef, Guid modelCallId, CancellationToken cancellationToken)
+        {
+            Reads++;
+            ModelRequest = (scopeRef, runId, modelCallId);
+            return Task.FromResult(capture);
+        }
 
         public Task<ToolResponseCapture> GetResponseAsync(ToolExecutionOwnerKind ownerKind, string runId,
             ResourceScopeRef scopeRef, string toolCallId, string invocationId, CancellationToken cancellationToken)

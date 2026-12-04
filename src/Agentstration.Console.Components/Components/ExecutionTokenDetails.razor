@@ -62,7 +62,7 @@
     [Parameter] public bool ChildDetailsUnavailable { get; set; }
 
     private readonly HashSet<string> collapsed = new(StringComparer.Ordinal);
-    private string? openedTool;
+    private string? openedDetail;
     private bool HasModelDetail => Rows.Any(row => row.ExpectsUsage || row.Children?.Any(child => child.ExpectsUsage) == true);
     private string SummaryKey => Collecting ? "Collecting" : !Totals.HasCounts ? "UsageUnavailable" :
         Partial ? "PartialUsage" : !HasModelDetail ? "SavedTotalsOnly" : "ReportedUsage";
@@ -73,22 +73,28 @@
                 @if (row.Children is { Count: > 0 })
                 {
                     <button class="text-button" type="button" aria-expanded="@(!collapsed.Contains(row.Key))" @onclick="() => ToggleGroup(row.Key)">
-                        <span aria-hidden="true">@(collapsed.Contains(row.Key) ? "▸" : "▾")</span>
+                        <UiIcon Name="@(collapsed.Contains(row.Key) ? "chevron-right" : "chevron-down")" />
                         @Label(row)
                     </button>
-                    @if (row.Link is not null) { <a class="step-link" href="@row.Link" aria-label="@T("OpenStep", Label(row))">↗</a> }
+                    @if (row.Link is not null) { <a class="icon-button step-link" href="@row.Link" aria-label="@T("OpenStep", Label(row))" title="@T("OpenStep", Label(row))"><UiIcon Name="arrow-right" /></a> }
                 }
                 else if (row.Tool is { } tool)
                 {
-                    <button class="text-button" type="button" aria-expanded="@(openedTool == row.Key)" @onclick="() => ToggleTool(row.Key)">
-                        <code>@tool.Name</code>
+                    <button class="text-button token-disclosure" type="button" aria-expanded="@(openedDetail == row.Key)" @onclick="() => ToggleDetail(row.Key)">
+                        <UiIcon Name="@(openedDetail == row.Key ? "chevron-down" : "chevron-right")" /><code>@tool.Name</code>
                     </button>
                     @if (tool.EstimatedResultTokens is { } estimated)
                     {
                         <small class="muted">@T("EstimatedTokens", Count(estimated))</small>
                     }
                 }
-                else if (row.Link is not null) { <a href="@row.Link">@Label(row)</a> }
+                else if (row.ModelToolInput is not null)
+                {
+                    <button class="text-button token-disclosure" type="button" aria-expanded="@(openedDetail == row.Key)" @onclick="() => ToggleDetail(row.Key)">
+                        <UiIcon Name="@(openedDetail == row.Key ? "chevron-down" : "chevron-right")" />@Label(row)
+                    </button>
+                }
+                else if (row.Link is not null) { <a class="resource-name-link" href="@row.Link">@Label(row)</a> }
                 else { @Label(row) }
                 <small class="muted token-row-meta">
                     @if (row.At != DateTimeOffset.MaxValue) { <time datetime="@row.At.ToString("O", CultureInfo.InvariantCulture)">@row.At.LocalDateTime.ToString("T", CultureInfo.CurrentCulture)</time> }
@@ -102,15 +108,19 @@
             </th>
             <td>@Count(row.Tokens.Input)</td><td>@Count(row.Tokens.Output)</td><td>@Count(row.Tokens.Total)</td><td>@Count(row.Cumulative)</td>
         </tr>
-        @if (row.Tool is { } opened && openedTool == row.Key)
+        @if (row.Tool is { } opened && openedDetail == row.Key)
         {
             <tr class="tool-call-detail-row"><td colspan="5"><ExecutionToolDetail Call="opened" Owner="Owner" Scope="Scope" RunId="@RunId" /></td></tr>
+        }
+        @if (row.ModelToolInput is { } modelCallId && openedDetail == row.Key)
+        {
+            <tr class="tool-call-detail-row"><td colspan="5"><ToolResponseViewer @key="modelCallId" ModelCallId="modelCallId" Owner="Owner" Scope="Scope" RunId="@RunId" /></td></tr>
         }
     </text>;
 
     private string Label(InspectionTokenRow row) => row.LocalizeLabel ? T(row.Label) : row.Label;
     private void ToggleGroup(string key) { if (!collapsed.Add(key)) collapsed.Remove(key); }
-    private void ToggleTool(string key) => openedTool = openedTool == key ? null : key;
+    private void ToggleDetail(string key) => openedDetail = openedDetail == key ? null : key;
     private static string Count(long? value) => value?.ToString("N0", CultureInfo.CurrentCulture) ?? "—";
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
 }

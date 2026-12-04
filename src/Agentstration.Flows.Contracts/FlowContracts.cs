@@ -43,6 +43,7 @@ public sealed record CreateFlowRunRequest(JsonElement Input, string? Version = n
 {
     public ResourceScopeRef? DefinitionScopeRef { get; init; }
     public ResourceScopeRef? ExecutionScopeRef { get; init; }
+    public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
 }
 public sealed record FlowRunPageResponse(IReadOnlyList<FlowRun> Value, string? NextLink);

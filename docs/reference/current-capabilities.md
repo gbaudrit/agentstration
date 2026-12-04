@@ -359,7 +359,7 @@ Agent management and Agent Runner always call the canonical Management and Runti
 
 The Agent Runner execution details and Runtime Run API show the final input, output, and total tokens reported by the model provider. Each counter includes all reported model rounds, including calls that request a Tool and calls that receive the Tool result. Counters are absent when the provider supplies no value for them.
 
-The Agent Runner **Tokens** view details each recorded model round, interleaves Tool attempts, and shows the cumulative provider-reported count. The **Appels d’outils** surface (Tool calls in English) displays each attempt and provides on-demand access to a bounded response capture when enabled in the Runner or through `execution.persistToolResponses`. The Flow Runner exposes the same inspection components with per-step totals.
+The Agent Runner **Tokens** view details each recorded model round, interleaves Tool attempts, and shows the cumulative provider-reported count. The **Appels d’outils** surface (Tool calls in English) displays each attempt and provides on-demand access to a bounded response capture when enabled in the Runner or through `execution.persistToolResponses`. The Flow Runner exposes the same inspection components with per-step totals. Tool argument retention has a separate switch. Response retention also enables bounded captures of the Tool results supplied to a model call, accessible from **Tokens**, **Trace**, or Flow **Activity**.
 
 ### Work plane
 

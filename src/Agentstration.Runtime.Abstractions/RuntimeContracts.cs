@@ -398,6 +398,13 @@ public sealed record ToolExecutionCaptureOptions
 public sealed record ToolResponseCapture(string Content, int OriginalLength)
 {
     public bool IsTruncated => Content.Length < OriginalLength;
+
+    public static ToolResponseCapture Bounded(string content, int maximumLength)
+    {
+        var length = Math.Min(content.Length, maximumLength);
+        if (length > 0 && char.IsHighSurrogate(content[length - 1])) length--;
+        return new(content[..length], content.Length);
+    }
 }
 
 public interface IToolExecutionPipeline

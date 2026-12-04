@@ -2,17 +2,22 @@
 @inject IServiceProvider Services
 
 <div class="execution-tool-detail">
-    <div class="tool-detail-actions">
-        <span>@T("Attempt", Call.Attempt)</span>
-        <span>@T("CallId") <CopyableValue Value="@Call.CallId" /></span>
-        <span>@T("InvocationId") <CopyableValue Value="@Call.InvocationId" /></span>
-        @if (Call.ToolResource is { } toolResource) { <code class="tool-resource">@toolResource</code> }
+    <div class="tool-detail-heading">
+        <strong>@T("Attempt", Call.Attempt)</strong>
+        <a class="button-secondary" href="@GovernanceUrl"><UiIcon Name="shield" />@T("Governance")</a>
+    </div>
+    <dl class="tool-detail-identifiers">
+        <div><dt>@T("CallId")</dt><dd><CopyableValue Value="@Call.CallId" /></dd></div>
+        <div><dt>@T("InvocationId")</dt><dd><CopyableValue Value="@Call.InvocationId" /></dd></div>
+        @if (Call.ToolResource is { } toolResource) { <div><dt>@T("Tool")</dt><dd><code class="tool-resource">@toolResource</code></dd></div> }
         @if (Call.Provider is { } provider)
         {
-            <a href="@ResourceOwnershipContext.PreserveNavigation($"/tools/providers/{Uri.EscapeDataString(provider)}", Services)">@T("Provider") · @provider</a>
+            <div>
+                <dt>@T("Provider")</dt>
+                <dd><a class="resource-name-link" href="@ResourceOwnershipContext.PreserveNavigation($"/tools/providers/{Uri.EscapeDataString(provider)}", Services)"><code>@provider</code></a></dd>
+            </div>
         }
-        <a href="@GovernanceUrl">@T("Governance")</a>
-    </div>
+    </dl>
     @if (Call.Error is not null)
     {
         <p class="muted">@Call.Error</p>

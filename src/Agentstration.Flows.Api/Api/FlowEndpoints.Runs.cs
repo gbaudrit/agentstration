@@ -41,6 +41,7 @@ public static partial class FlowEndpoints
             Instruction: $"Execute Flow '{flowId}'.")
         {
             ExecutionScopeRef = scope.ScopeRef,
+            PersistToolArguments = body.PersistToolArguments,
             PersistToolResponses = body.PersistToolResponses
         }, token);
         response.Headers.Location = $"/api/flowRuns/{submission.FlowRun.Run.Id}";
