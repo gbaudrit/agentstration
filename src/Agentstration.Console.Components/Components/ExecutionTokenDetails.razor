@@ -68,7 +68,7 @@
         Partial ? "PartialUsage" : !HasModelDetail ? "SavedTotalsOnly" : "ReportedUsage";
 
     private RenderFragment RenderRow(InspectionTokenRow row, bool indented) => @<text>
-        <tr @key="row.Key" class="@(indented ? "token-child" : row.Children is { Count: > 0 } ? "token-group" : null)">
+        <tr @key="row.Key" class="@(indented ? "token-child" : row.Children is { Count: > 0 } ? "token-group" : null) @(row.ToolAttempts is not null ? "token-tool-row" : null)">
             <th scope="row">
                 @if (row.Children is { Count: > 0 })
                 {
@@ -78,15 +78,9 @@
                     </button>
                     @if (row.Link is not null) { <a class="icon-button step-link" href="@row.Link" aria-label="@T("OpenStep", Label(row))" title="@T("OpenStep", Label(row))"><UiIcon Name="arrow-right" /></a> }
                 }
-                else if (row.Tool is { } tool)
+                else if (row.ToolAttempts is { } attempts)
                 {
-                    <button class="text-button token-disclosure" type="button" aria-expanded="@(openedDetail == row.Key)" @onclick="() => ToggleDetail(row.Key)">
-                        <UiIcon Name="@(openedDetail == row.Key ? "chevron-down" : "chevron-right")" /><code>@tool.Name</code>
-                    </button>
-                    @if (tool.EstimatedResultTokens is { } estimated)
-                    {
-                        <small class="muted">@T("EstimatedTokens", Count(estimated))</small>
-                    }
+                    <ExecutionToolCallSummary Attempts="attempts" ShowContext="true" Expanded="@(openedDetail == row.Key)" OnToggle="() => ToggleDetail(row.Key)" />
                 }
                 else if (row.ModelToolInput is not null)
                 {
@@ -96,21 +90,33 @@
                 }
                 else if (row.Link is not null) { <a class="resource-name-link" href="@row.Link">@Label(row)</a> }
                 else { @Label(row) }
-                <small class="muted token-row-meta">
-                    @if (row.At != DateTimeOffset.MaxValue) { <time datetime="@row.At.ToString("O", CultureInfo.InvariantCulture)">@row.At.LocalDateTime.ToString("T", CultureInfo.CurrentCulture)</time> }
-                    @if (row.Agent is { } agent) { <span>@agent</span> }
-                    @if (row.Model is { } model) { <span>@model</span> }
-                </small>
-                @if (row.Status is { } status && !string.Equals(status, "Succeeded", StringComparison.OrdinalIgnoreCase))
+                @if (row.ToolAttempts is null)
                 {
-                    <small class="muted">@T(ExecutionInspectionPresentation.StatusKey(status))</small>
+                    <small class="muted token-row-meta">
+                        @if (row.At != DateTimeOffset.MaxValue) { <time datetime="@row.At.ToString("O", CultureInfo.InvariantCulture)">@row.At.LocalDateTime.ToString("T", CultureInfo.CurrentCulture)</time> }
+                        @if (row.Agent is { } agent) { <span>@agent</span> }
+                        @if (row.Model is { } model) { <span>@model</span> }
+                    </small>
+                    @if (row.Status is { } status && !string.Equals(status, "Succeeded", StringComparison.OrdinalIgnoreCase))
+                    {
+                        <small class="muted">@T(ExecutionInspectionPresentation.StatusKey(status))</small>
+                    }
                 }
             </th>
             <td>@Count(row.Tokens.Input)</td><td>@Count(row.Tokens.Output)</td><td>@Count(row.Tokens.Total)</td><td>@Count(row.Cumulative)</td>
         </tr>
-        @if (row.Tool is { } opened && openedDetail == row.Key)
+        @if (row.ToolAttempts is { } opened && openedDetail == row.Key)
         {
-            <tr class="tool-call-detail-row"><td colspan="5"><ExecutionToolDetail Call="opened" Owner="Owner" Scope="Scope" RunId="@RunId" /></td></tr>
+            <tr class="tool-call-detail-row">
+                <td colspan="5">
+                    <div class="token-tool-attempts">
+                        @foreach (var attempt in opened)
+                        {
+                            <ExecutionToolDetail @key="attempt.InvocationId" Call="attempt" ShowEstimate="@(opened.Count > 1)" Owner="Owner" Scope="Scope" RunId="@RunId" />
+                        }
+                    </div>
+                </td>
+            </tr>
         }
         @if (row.ModelToolInput is { } modelCallId && openedDetail == row.Key)
         {

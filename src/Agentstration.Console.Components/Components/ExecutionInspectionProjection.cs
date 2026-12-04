@@ -26,7 +26,7 @@ public readonly record struct InspectionTokens(long? Input, long? Output, long? 
 public sealed record InspectionTokenRow(
     string Key, string Label, DateTimeOffset At, InspectionTokens Tokens = default,
     string? Agent = null, string? Status = null, string? Link = null,
-    InspectionToolCall? Tool = null, IReadOnlyList<InspectionTokenRow>? Children = null,
+    IReadOnlyList<InspectionToolCall>? ToolAttempts = null, IReadOnlyList<InspectionTokenRow>? Children = null,
     bool LocalizeLabel = false, bool ExpectsUsage = false, string? Model = null, Guid? ModelToolInput = null)
 {
     public long? Cumulative { get; init; }
@@ -34,6 +34,11 @@ public sealed record InspectionTokenRow(
 
 public static class ExecutionInspectionProjection
 {
+    internal static IEnumerable<InspectionToolCall[]> GroupToolAttempts(IEnumerable<InspectionToolCall> calls) =>
+        calls.OrderBy(call => call.StartedAt).ThenBy(call => call.Attempt)
+            .GroupBy(call => (call.CallId, call.Step, call.Agent))
+            .Select(group => group.ToArray());
+
     public static IReadOnlyList<InspectionToolCall> RuntimeTools(RuntimeRun run, IReadOnlyList<RuntimeRunEvent> events) =>
         run.Status.ToolCalls.Concat(events.Select(value => value.ToolCall).OfType<RuntimeToolCall>())
             .GroupBy(tool => (tool.Id, tool.InvocationId)).Select(group => group.Last())
@@ -87,7 +92,7 @@ public static class ExecutionInspectionProjection
                 var call = entry.ModelCall!;
                 return ModelRow(call.Id, entry.Timestamp, call.AgentName, call.RequestedTools, call.ReceivedToolResults,
                     call.Succeeded, new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput);
-            }).Concat(tools.Select(ToolRow)).ToList();
+            }).Concat(GroupToolAttempts(tools).Select(ToolRow)).ToList();
         rows.Add(new("start", "RunStarted", run.Status.StartedAt ?? run.Status.CreatedAt, LocalizeLabel: true));
         if (run.Status.CompletedAt is { } completed)
             rows.Add(new("end", "RunEnded", completed, Status: run.Status.State.ToString(), LocalizeLabel: true));
@@ -107,7 +112,7 @@ public static class ExecutionInspectionProjection
                     call.RequestedTools, call.ReceivedToolResults, call.Succeeded,
                     new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput));
             });
-        var details = calls.Concat(tools.Select(tool => (tool.Step ?? string.Empty, ToolRow(tool))))
+        var details = calls.Concat(GroupToolAttempts(tools).Select(attempts => (attempts[0].Step ?? string.Empty, ToolRow(attempts))))
             .Concat(children.Where(child => child.ParentFlowRunId == run.Id).DistinctBy(child => child.FlowRunId).Select(child =>
             {
                 var total = child.TokenUsage?.Inclusive;
@@ -163,8 +168,11 @@ public static class ExecutionInspectionProjection
         }).ToArray();
     }
 
-    private static InspectionTokenRow ToolRow(InspectionToolCall call) =>
-        new($"tool-{call.CallId}:{call.InvocationId}", call.Name, call.StartedAt, Agent: call.Agent, Status: call.Status, Tool: call);
+    private static InspectionTokenRow ToolRow(InspectionToolCall[] attempts)
+    {
+        var first = attempts[0];
+        return new($"tool-{first.CallId}:{first.InvocationId}", first.Name, first.StartedAt, ToolAttempts: attempts);
+    }
 
     private static InspectionTokenRow ModelRow(Guid id, DateTimeOffset completedAt, string agent, bool requested, bool received,
         bool succeeded, InspectionTokens counts, string? model, bool hasToolInput) => new($"model-{id}", (requested, received) switch

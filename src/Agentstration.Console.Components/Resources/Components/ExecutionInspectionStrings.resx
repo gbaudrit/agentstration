@@ -75,4 +75,5 @@
   <data name="RawCapture" xml:space="preserve"><value>Raw text</value></data>
   <data name="CopyCapture" xml:space="preserve"><value>Copy raw text</value></data>
   <data name="DownloadFailed" xml:space="preserve"><value>The capture could not be downloaded.</value></data>
+  <data name="AttemptCount" xml:space="preserve"><value>{0} attempts</value></data>
 </root>

@@ -36,8 +36,10 @@ public sealed class ExecutionInspectionTests
             Timestamp = now.AddSeconds(offset), ModelCall = call
         };
         var tool = new InspectionToolCall("call-1", "attempt-1", "web_crawl", "collector", null,
-            "succeeded", now.AddSeconds(2), 500, 822, false, null, null);
-        var rows = ExecutionInspectionProjection.RuntimeRows(run, [Entry(first, 1), Entry(second, 3)], [tool]);
+            "failed", now.AddSeconds(2), 200, null, false, null, "Timed out");
+        var retry = tool with { InvocationId = "attempt-2", Attempt = 2, Status = "succeeded",
+            StartedAt = tool.StartedAt.AddMilliseconds(200), DurationMilliseconds = 500, EstimatedResultTokens = 822, Error = null };
+        var rows = ExecutionInspectionProjection.RuntimeRows(run, [Entry(first, 1), Entry(second, 3)], [retry, tool]);
         var rendered = context.Render<ExecutionTokenDetails>(parameters => parameters
             .Add(value => value.Rows, rows)
             .Add(value => value.Totals, new InspectionTokens(36, 10, 46))
@@ -53,7 +55,15 @@ public sealed class ExecutionInspectionTests
         Assert.AreEqual("46", details[3].LastElementChild!.TextContent);
         StringAssert.Contains(rendered.Find("tfoot").TextContent, "46");
 
-        details[3].QuerySelector("button")!.Click();
+        var toolSummary = rendered.Find(".token-tool-row .tool-call-name");
+        StringAssert.Contains(toolSummary.TextContent, "web_crawl");
+        StringAssert.Contains(toolSummary.TextContent, "2 attempts");
+        toolSummary.Click();
+        var attemptHeads = rendered.FindAll(".token-tool-attempts .tool-attempt-title strong");
+        CollectionAssert.AreEqual(new[] { "Attempt 1", "Attempt 2" }, attemptHeads.Select(heading => heading.TextContent).ToArray());
+        Assert.AreEqual("true", rendered.Find(".token-tool-row .tool-call-name").GetAttribute("aria-expanded"));
+
+        rendered.Find("button.token-disclosure").Click();
         Assert.AreEqual(0, audit.Reads);
         var button = rendered.Find(".tool-response-viewer button");
         StringAssert.Contains(button.TextContent, "sent to the model");
@@ -84,7 +94,10 @@ public sealed class ExecutionInspectionTests
             .Add(value => value.Owner, ToolExecutionOwnerKind.FlowRun)
             .Add(value => value.RunId, "flow-1"));
 
-        rendered.Find("tbody button").Click();
+        rendered.Find(".execution-tool-calls > .data-grid-wrap > .data-grid .tool-call-name").Click();
+        Assert.HasCount(2, rendered.FindAll(".tool-detail-identifiers .data-grid tbody tr"));
+        Assert.HasCount(0, rendered.FindAll(".tool-detail-identifiers .collection-view-switch, .tool-detail-identifiers .collection-cards"));
+        Assert.HasCount(1, rendered.FindAll(".tool-attempt-disclosure:first-of-type summary svg"));
         Assert.AreEqual(0, audit.Reads);
         Assert.HasCount(0, rendered.FindAll("dialog"));
         rendered.Find(".tool-response-viewer button").Click();

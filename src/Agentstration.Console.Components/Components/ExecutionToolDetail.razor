@@ -1,26 +1,25 @@
 @using System.Globalization
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 @inject IServiceProvider Services
 
 <article class="execution-tool-detail">
     <header class="tool-detail-heading">
-        <div class="tool-attempt-identity">
-            <span class="tool-attempt-icon"><TablerIcon Name="tools" /></span>
-            <div class="tool-attempt-caption">
-                <div class="tool-attempt-title">
-                    <strong>@Call.Name</strong>
-                    <StatusBadge Text="@T(ExecutionInspectionPresentation.StatusKey(Call.Status))" Status="@PlatformDashboardService.ToStatus(Call.Status)" />
-                </div>
-                <span class="tool-attempt-context">
-                    <span>@T("Attempt", Call.Attempt)</span>
-                    @if (Call.DurationMilliseconds is { } elapsed)
-                    {
-                        <span><UiIcon Name="clock" />@T("Milliseconds", elapsed.ToString("N0", CultureInfo.CurrentCulture))</span>
-                    }
-                    @if (Call.Agent is { } agent) { <span><UiIcon Name="agent" />@agent</span> }
-                    @if (Call.Step is { } step) { <span><UiIcon Name="workflow" />@step</span> }
-                </span>
+        <div class="tool-attempt-caption">
+            <div class="tool-attempt-title">
+                <strong>@T("Attempt", Call.Attempt)</strong>
+                <StatusBadge Text="@T(ExecutionInspectionPresentation.StatusKey(Call.Status))" Status="@PlatformDashboardService.ToStatus(Call.Status)" />
             </div>
+            <span class="tool-attempt-context">
+                @if (Call.DurationMilliseconds is { } elapsed)
+                {
+                    <span><UiIcon Name="clock" />@T("Milliseconds", elapsed.ToString("N0", CultureInfo.CurrentCulture))</span>
+                }
+                @if (ShowEstimate && Call.EstimatedResultTokens is { } estimate)
+                {
+                    <span>@T("EstimatedTokens", estimate.ToString("N0", CultureInfo.CurrentCulture))</span>
+                }
+            </span>
         </div>
         <div class="tool-attempt-actions">
             @if (Call.HasResponse)
@@ -37,19 +36,22 @@
     <div class="tool-attempt-body">
         @if (!Call.HasResponse) { <p class="muted tool-response-missing"><UiIcon Name="document" />@T("NoResponse")</p> }
         <details class="tool-attempt-disclosure">
-            <summary><TablerIcon Name="chevron-right" Class="tool-attempt-chevron" /><TablerIcon Name="fingerprint" />@T("TechnicalDetails")</summary>
-            <dl class="tool-detail-identifiers">
-                <div><dt>@T("CallId")</dt><dd><CopyableValue Value="@Call.CallId" /></dd></div>
-                <div><dt>@T("InvocationId")</dt><dd><CopyableValue Value="@Call.InvocationId" /></dd></div>
-                @if (Call.ToolResource is { } toolResource) { <div><dt>@T("Tool")</dt><dd><code class="tool-resource">@toolResource</code></dd></div> }
-                @if (Call.Provider is { } provider)
-                {
-                    <div>
-                        <dt>@T("Provider")</dt>
-                        <dd><a class="resource-name-link" href="@ResourceOwnershipContext.PreserveNavigation($"/tools/providers/{Uri.EscapeDataString(provider)}", Services)"><code>@provider</code></a></dd>
-                    </div>
-                }
-            </dl>
+            <summary><TablerIcon Name="chevron-right" Class="tool-attempt-chevron" />@T("TechnicalDetails")</summary>
+            <div class="resource-collection tool-detail-identifiers">
+                <DataGrid TItem="TechnicalField" Items="TechnicalFields">
+                    <Header><tr><th scope="col">@Shared["Configuration"]</th><th scope="col">@Shared["Saved"]</th></tr></Header>
+                    <Row Context="field">
+                        <tr>
+                            <td class="collection-identity-cell"><strong class="configuration-key">@field.Label</strong></td>
+                            <td>
+                                @if (field.Copyable) { <CopyableValue Value="@field.Value" /> }
+                                else if (field.Href is { } href) { <a class="resource-name-link" href="@href"><code>@field.Value</code></a> }
+                                else { <code class="tool-resource">@field.Value</code> }
+                            </td>
+                        </tr>
+                    </Row>
+                </DataGrid>
+            </div>
         </details>
         @if (Call.Arguments is not null)
         {
@@ -66,6 +68,27 @@
     [Parameter, EditorRequired] public ToolExecutionOwnerKind Owner { get; set; }
     [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
     [Parameter, EditorRequired] public string RunId { get; set; } = string.Empty;
+
+    [Parameter] public bool ShowEstimate { get; set; }
+
+    private IReadOnlyList<TechnicalField> TechnicalFields
+    {
+        get
+        {
+            var fields = new List<TechnicalField>
+            {
+                new(T("CallId"), Call.CallId, Copyable: true),
+                new(T("InvocationId"), Call.InvocationId, Copyable: true)
+            };
+            if (Call.ToolResource is { } resource)
+                fields.Add(new(T("Tool"), resource));
+            if (Call.Provider is { } provider)
+                fields.Add(new(T("Provider"), provider, Href: ResourceOwnershipContext.PreserveNavigation($"/tools/providers/{Uri.EscapeDataString(provider)}", Services)));
+            return fields;
+        }
+    }
+
+    private sealed record TechnicalField(string Label, string Value, bool Copyable = false, string? Href = null);
 
     private string GovernanceUrl => ResourceOwnershipContext.PreserveNavigation(
         $"/tool-governance/{(Owner == ToolExecutionOwnerKind.FlowRun ? "flow" : "runtime")}/{Uri.EscapeDataString(RunId)}?scopeRef={Uri.EscapeDataString(Scope.Value)}&toolCallId={Uri.EscapeDataString(Call.CallId)}&invocationId={Uri.EscapeDataString(Call.InvocationId)}", Services);

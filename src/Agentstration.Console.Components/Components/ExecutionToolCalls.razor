@@ -30,36 +30,47 @@
     }
     else
     {
-        <div class="inspect-table-scroll">
-            <table>
-                <thead><tr><th>@T("Tool")</th><th>@T("Agent")</th>
-                    @if (Owner == ToolExecutionOwnerKind.FlowRun) { <th>@T("Step")</th> }
-                    <th>@T("Status")</th><th>@T("Duration")</th><th>@T("ResultTokens")</th></tr></thead>
-                <tbody>
-                    @foreach (var call in VisibleCalls)
-                    {
-                        var key = (call.CallId, call.InvocationId);
-                        var open = expanded.Contains(key);
-                        <tr @key="key">
-                            <th scope="row"><button type="button" class="text-button tool-call-name" aria-expanded="@open" @onclick="() => Toggle(key)">
-                                <UiIcon Name="@(open ? "chevron-down" : "chevron-right")" /> <code>@call.Name</code>
-                            </button></th>
-                            <td>@(call.Agent ?? "—")</td>
-                            @if (Owner == ToolExecutionOwnerKind.FlowRun) { <td>@(call.Step ?? "—")</td> }
-                            <td><StatusBadge Text="@T(ExecutionInspectionPresentation.StatusKey(call.Status))" Status="@PlatformDashboardService.ToStatus(call.Status)" /></td>
-                            <td>@(call.DurationMilliseconds is { } elapsed ? T("Milliseconds", elapsed.ToString("N0", CultureInfo.CurrentCulture)) : "—")</td>
-                            <td>@(call.EstimatedResultTokens is { } estimate ? $"≈ {estimate.ToString("N0", CultureInfo.CurrentCulture)}" : "—")</td>
-                        </tr>
-                        @if (open)
-                        {
-                            <tr class="tool-call-detail-row"><td colspan="@(Owner == ToolExecutionOwnerKind.FlowRun ? 6 : 5)">
-                                <ExecutionToolDetail Call="call" Owner="Owner" Scope="Scope" RunId="@RunId" />
-                            </td></tr>
-                        }
-                    }
-                </tbody>
-            </table>
-        </div>
+        <DataGrid TItem="InspectionToolCall[]" Items="VisibleCalls">
+            <Header>
+                <tr>
+                    <th scope="col">@T("Tool")</th>
+                    <th scope="col">@T("Agent")</th>
+                    @if (Owner == ToolExecutionOwnerKind.FlowRun) { <th scope="col">@T("Step")</th> }
+                    <th scope="col">@T("Status")</th>
+                    <th scope="col">@T("Duration")</th>
+                    <th scope="col">@T("ResultTokens")</th>
+                </tr>
+            </Header>
+            <Row Context="attempts">
+                @{
+                    var first = attempts[0];
+                    var latest = attempts[^1];
+                    var key = (first.CallId, first.InvocationId);
+                    var open = expanded.Contains(key);
+                }
+                <tr @key="key">
+                    <td class="collection-identity-cell">
+                        <ExecutionToolCallSummary Attempts="attempts" Expanded="open" OnToggle="() => Toggle(key)" />
+                    </td>
+                    <td>@(first.Agent ?? "—")</td>
+                    @if (Owner == ToolExecutionOwnerKind.FlowRun) { <td>@(first.Step ?? "—")</td> }
+                    <td><StatusBadge Text="@T(ExecutionInspectionPresentation.StatusKey(latest.Status))" Status="@PlatformDashboardService.ToStatus(latest.Status)" /></td>
+                    <td>@(latest.DurationMilliseconds is { } elapsed ? T("Milliseconds", elapsed.ToString("N0", CultureInfo.CurrentCulture)) : "—")</td>
+                    <td>@(latest.EstimatedResultTokens is { } estimate ? $"≈ {estimate.ToString("N0", CultureInfo.CurrentCulture)}" : "—")</td>
+                </tr>
+                @if (open)
+                {
+                    <tr class="tool-call-detail-row">
+                        <td colspan="@(Owner == ToolExecutionOwnerKind.FlowRun ? 6 : 5)">
+                            @foreach (var attempt in attempts)
+                            {
+                                <ExecutionToolDetail @key="attempt.InvocationId" Call="attempt" ShowEstimate="@(attempts.Length > 1)" Owner="Owner" Scope="Scope" RunId="@RunId" />
+                            }
+                        </td>
+                    </tr>
+                }
+            </Row>
+        </DataGrid>
     }
 </section>
 
@@ -74,7 +85,8 @@
     private readonly HashSet<(string, string)> expanded = [];
     private string selectedAgent = string.Empty;
     private string[] Agents => Calls.Select(call => call.Agent).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-    private IEnumerable<InspectionToolCall> VisibleCalls => Calls.Where(call => selectedAgent.Length == 0 || call.Agent == selectedAgent);
+    private IReadOnlyList<InspectionToolCall[]> VisibleCalls =>
+        ExecutionInspectionProjection.GroupToolAttempts(Calls.Where(call => selectedAgent.Length == 0 || call.Agent == selectedAgent)).ToArray();
     private void Toggle((string, string) key) { if (!expanded.Add(key)) expanded.Remove(key); }
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
 }
