@@ -81,4 +81,8 @@
   <data name="UseEmptyStringFor"><value>Utiliser un texte vide pour {0}</value></data>
   <data name="RequiredEmptyStringMarker" xml:space="preserve"><value>(propriété requise ; vide autorisé)</value></data>
   <data name="Rule.RequiredEmptyString" xml:space="preserve"><value>Cette propriété doit être présente. Une chaîne vide est une valeur valide.</value></data>
+  <data name="ItemCount"><value>{0} / {1} éléments</value></data>
+  <data name="EmptyCollection"><value>Aucun élément. Ajoutez-en un si nécessaire.</value></data>
+  <data name="ItemNumber"><value>Élément {0}</value></data>
+  <data name="RemoveItemNumber"><value>Supprimer l’élément {0}</value></data>
 </root>

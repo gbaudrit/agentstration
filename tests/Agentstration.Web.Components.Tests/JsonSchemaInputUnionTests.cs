@@ -23,7 +23,9 @@ public sealed class JsonSchemaInputUnionTests
         editor.Find("[data-schema-path='$.request.filters'] > fieldset > button").Click();
         var variant = editor.Find("[data-schema-path='$.request.filters[0]'].schema-field-union > .form-field select");
         foreach (var name in new[] { "title", "description", "link", "publishedAt", "Id" })
-            Assert.Contains($"field: {name}", variant.TextContent);
+            Assert.Contains(name, variant.TextContent);
+        Assert.IsEmpty(editor.FindAll("[data-schema-path='$.request.filters[0].field']"));
+        Assert.IsEmpty(editor.FindAll("[data-schema-path='$.request.filters[0].operator'] .schema-presence-action"));
         Assert.AreEqual("title", Filter(state).GetProperty("field").GetString());
         Assert.AreEqual("eq", Filter(state).GetProperty("operator").GetString());
         editor.Find("[data-schema-path='$.request.filters[0].operator'] select").Change("\"contains\"");
@@ -45,6 +47,8 @@ public sealed class JsonSchemaInputUnionTests
         editor.Find("[data-schema-path='$.request.filters[0]'].schema-field-union > .form-field select").Change("4");
         Assert.AreEqual("Id", Filter(state).GetProperty("field").GetString());
         Assert.IsFalse(state.IsValid);
+        Assert.IsTrue(state.Issues.Any(issue => issue.Path == "$.request.filters[0].value" && issue.Code == "FormatUuid"));
+        Assert.HasCount(1, editor.FindAll("[data-schema-path='$.request.filters[0].value'] .field-validation-error"));
         editor.Find("[data-schema-path='$.request.filters[0].value'] input").Input("123e4567-e89b-12d3-a456-426614174000");
         Assert.IsTrue(state.IsValid);
         editor.Find("[data-schema-path='$.request.orderby'] > fieldset > button").Click();

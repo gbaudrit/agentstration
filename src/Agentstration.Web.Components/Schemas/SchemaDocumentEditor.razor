@@ -17,7 +17,7 @@
         }
     </div>
 
-    @if (!visualSupported && IsJsonSchema)
+    @if (!visualSupported && IsJsonSchema && mode == EditorMode.Source)
     {
         <p class="inline-warning" role="status" data-testid="schema-source-only">@Localizer["SourceOnly"]</p>
     }
@@ -77,8 +77,8 @@
         <div class="schema-instance-preview" role="tabpanel" data-testid="schema-instance-preview" hidden="@(mode != EditorMode.Preview)">
             <h3>@Localizer["InstancePreview"]</h3>
             <p class="muted">@Localizer["InstancePreviewHelp"]</p>
-            <JsonSchemaInputEditor Schema="Value" Value="previewValue" ValueChanged="value => previewValue = value" Disabled="Disabled" />
-            <FormActions><button type="button" class="button-secondary" disabled="@Disabled" @onclick="ValidateInstanceAsync">@Localizer["ValidateInstance"]</button></FormActions>
+            <JsonSchemaInputEditor Schema="Value" Value="previewValue" ValueChanged="PreviewValueChanged" ValidationChanged="PreviewValidationChanged" Disabled="Disabled" />
+            <FormActions><button type="button" class="button-primary" disabled="@(Disabled || !previewCanValidate || definitionValidation is { IsValid: false })" @onclick="ValidateInstanceAsync">@Localizer["ValidateInstance"]</button></FormActions>
             @if (instanceValidation is not null)
             {
                 @ValidationResult(instanceValidation, Localizer["InstanceValid"], Localizer["InstanceInvalid"])
@@ -98,7 +98,7 @@
     }
 
     @if (sourceError is not null) { <p class="form-alert form-alert-danger" role="alert">@sourceError</p> }
-    @if (definitionValidation is not null)
+    @if (definitionValidation is not null && (mode != EditorMode.Preview || !definitionValidation.IsValid))
     {
         @ValidationResult(definitionValidation, Localizer["DefinitionValid"], Localizer["DefinitionInvalid"])
     }
@@ -121,6 +121,7 @@
     private string? sourceError;
     private SchemaFormatValidationResult? definitionValidation, instanceValidation;
     private JsonElement previewValue = JsonSerializer.SerializeToElement(new { });
+    private bool previewCanValidate = true;
     private EditorMode mode = EditorMode.Visual;
     private bool visualSupported, sourceActivated;
     private SchemaPropertySelection? selectedProperty;
@@ -137,6 +138,7 @@
         var nextKey = Value.ValueKind == JsonValueKind.Undefined ? "{}" : Value.GetRawText();
         if (nextKey == valueKey) return;
         valueKey = nextKey;
+        instanceValidation = null;
         nativeValue = Value;
         source = IsXml && Value.ValueKind == JsonValueKind.String ? Value.GetString()! : Pretty(nextKey);
         document = JsonNode.Parse(nextKey) as JsonObject ?? [];
@@ -206,6 +208,7 @@
 
     private async Task PublishAsync()
     {
+        instanceValidation = null;
         var next = JsonSerializer.SerializeToElement(document);
         valueKey = next.GetRawText();
         source = Pretty(valueKey);
@@ -235,6 +238,7 @@
 
     private async Task ValidateInstanceAsync()
     {
+        if (Disabled || !previewCanValidate || definitionValidation is { IsValid: false }) return;
         if (InstanceValidator is null)
         {
             instanceValidation = null;
@@ -250,6 +254,9 @@
             instanceValidation = new([new("$", "schema_validation_unavailable", exception.Message)]);
         }
     }
+
+    private void PreviewValueChanged(JsonElement value) { previewValue = value; instanceValidation = null; }
+    private void PreviewValidationChanged(JsonSchemaInputValidationState state) { previewCanValidate = state.Value is not null && state.Issues.All(issue => issue.Code is not ("InvalidJson" or "ValueTooLarge")); instanceValidation = null; }
 
     private JsonObject EnsureProperties()
     {
@@ -291,7 +298,7 @@
     private RenderFragment ValidationResult(SchemaFormatValidationResult Result, string ValidText, string InvalidText) => builder =>
     {
         builder.OpenElement(0, "div");
-        builder.AddAttribute(1, "class", Result.IsValid ? "form-alert form-alert-success" : "form-alert form-alert-danger");
+        builder.AddAttribute(1, "class", Result.IsValid ? "form-alert form-alert-success schema-validation-result" : "form-alert form-alert-danger schema-validation-result");
         builder.AddAttribute(2, "role", Result.IsValid ? "status" : "alert");
         builder.OpenElement(3, "p");
         builder.AddContent(4, Result.IsValid ? ValidText : InvalidText);
@@ -303,8 +310,8 @@
             {
                 builder.OpenElement(6, "li");
                 builder.OpenElement(7, "code"); builder.AddContent(8, issue.Path); builder.CloseElement();
-                builder.AddContent(9, " — " + (issue.Code is "xml_invalid" or "xml_contract_invalid" or "transformation_definition_invalid"
-                    ? Localizer["Issue." + issue.Code].Value : issue.Message));
+                var message = Localizer["Issue." + issue.Code];
+                builder.AddContent(9, " — " + (message.ResourceNotFound ? issue.Message : message.Value));
                 builder.CloseElement();
             }
             builder.CloseElement();

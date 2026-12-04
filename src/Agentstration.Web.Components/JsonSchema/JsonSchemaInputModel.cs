@@ -269,7 +269,10 @@ internal static class JsonSchemaInputModel
             }
             var relevant = results.Select((result, index) => (result, index))
                 .Where(entry => Matches(value, variants[entry.index]))
-                .OrderBy(entry => entry.result.Count).Select(entry => entry.result).FirstOrDefault();
+                .OrderByDescending(entry => value.ValueKind == JsonValueKind.Object
+                    ? variants[entry.index].Properties.Count(property => property.Required && property.AllowedValues.Count == 1
+                        && value.TryGetProperty(property.Name, out var current) && JsonElement.DeepEquals(current, property.AllowedValues[0])) : 0)
+                .ThenBy(entry => entry.result.Count).Select(entry => entry.result).FirstOrDefault();
             if (relevant is not null) foreach (var issue in relevant) issues.Add(issue);
             else issues.Add(new(schema.Path, "Union"));
             return;

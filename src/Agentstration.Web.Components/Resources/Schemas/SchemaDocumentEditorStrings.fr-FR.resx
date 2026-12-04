@@ -17,4 +17,9 @@
   <data name="Issue.transformation_definition_invalid" xml:space="preserve"><value>Indiquez les versions exactes du moteur et des schémas d’entrée et de sortie, les alias d’espaces de noms et des règles de mapping bornées.</value></data>
   <data name="NativeDefinitionSource" xml:space="preserve"><value>Définition native</value></data>
   <data name="LoadingEditor" xml:space="preserve"><value>Chargement de l’éditeur source…</value></data>
+  <data name="Issue.json_schema_instance_format"><value>La valeur ne respecte pas le format déclaré.</value></data>
+  <data name="Issue.json_schema_instance_type"><value>Utilisez une valeur du type déclaré.</value></data>
+  <data name="Issue.json_schema_instance_required"><value>Cette propriété est obligatoire.</value></data>
+  <data name="Issue.json_schema_instance_enum"><value>Sélectionnez une valeur autorisée.</value></data>
+  <data name="Issue.json_schema_instance_oneof"><value>La valeur doit correspondre à une seule variante.</value></data>
 </root>

@@ -3,7 +3,7 @@
 @using System.Text.Json.Nodes
 @inject Microsoft.Extensions.Localization.IStringLocalizer<JsonSchemaInputStrings> Localizer
 
-<div class="schema-field schema-field-@Schema.Kind.ToString().ToLowerInvariant() @(IsLocked ? "schema-field-locked" : null)" data-schema-path="@Schema.Path">
+<div class="schema-field schema-field-@Schema.Kind.ToString().ToLowerInvariant() @(Discriminator is not null ? "schema-discriminated" : IsScalarUnion ? "schema-scalar-union" : null) @(UsesMultilineText ? "schema-field-wide" : null) @(IsLocked ? "schema-field-locked" : null)" data-schema-path="@Schema.Path">
     @if (PreservePresence && !IsPresent && Schema.Kind != JsonSchemaInputKind.Union && !(Compact && IsEditableScalar))
     {
         <button type="button" class="button-secondary" disabled="@FieldDisabled" aria-label="@Localizer["SetValueFor", Label]" @onclick="InitializeValueAsync">@Localizer["SetValue"]</button>
@@ -11,11 +11,11 @@
     }
     @if (Schema.AllowedValues.Count > 0)
     {
-        <FormField Label="@Label" Required="@Schema.Required" Tooltip="@RulesText" Help="@HelpText" Validation="@FieldValidation"><ClearableSelect TValue="string" AllowClear="@(!PreservePresence || ValueRemoved.HasDelegate)" Value="@Convert.ToString(SerializedValue, System.Globalization.CultureInfo.InvariantCulture)" disabled="@FieldDisabled" ValueChanged="changed => ChangeEnumAsync(new ChangeEventArgs { Value = changed })"><option value="" disabled="@(PreservePresence && !ValueRemoved.HasDelegate)">@Localizer["NotSet"]</option>@foreach (var option in Schema.AllowedValues) { <option value="@option.GetRawText()">@Display(option)</option> }</ClearableSelect></FormField>
+        <FormField Label="@Label" Required="@Schema.Required" Tooltip="@RulesText" Help="@HelpText" Validation="@FieldValidation"><ClearableSelect TValue="string" AllowClear="@(!Schema.Required && (!PreservePresence || ValueRemoved.HasDelegate))" Value="@Convert.ToString(SerializedValue, System.Globalization.CultureInfo.InvariantCulture)" disabled="@FieldDisabled" ValueChanged="changed => ChangeEnumAsync(new ChangeEventArgs { Value = changed })"><option value="" disabled="@(Schema.Required || PreservePresence && !ValueRemoved.HasDelegate)">@Localizer["NotSet"]</option>@foreach (var option in Schema.AllowedValues) { <option value="@option.GetRawText()">@Display(option)</option> }</ClearableSelect></FormField>
     }
     else if (Schema.Kind == JsonSchemaInputKind.Union)
     {
-        <FormField Label="@($"{Label} {Localizer["UnionType"]}")" Required="@Schema.Required" Validation="@FieldValidation">
+        <FormField Label="@(Discriminator is { } discriminator ? discriminator.Title ?? discriminator.Name : IsScalarUnion ? Localizer["UnionType"].Value : Label)" Required="@Schema.Required" Validation="@FieldValidation">
             <ClearableSelect TValue="string" AllowClear="false" Value="@SelectedVariantIndex.ToString(CultureInfo.InvariantCulture)" disabled="@FieldDisabled" ValueChanged="changed => ChangeVariantAsync(new ChangeEventArgs { Value = changed })">
                 <option value="-1" disabled="@(PreservePresence && !ValueRemoved.HasDelegate)">@Localizer["NotSet"]</option>
                 @foreach (var variant in Schema.Variants!.Select((value, index) => (value, index)))
@@ -26,12 +26,22 @@
         </FormField>
         @if (SelectedVariantIndex is >= 0 and var selected)
         {
-            <JsonSchemaField Schema="@(Schema.Variants![selected] with { Required = Schema.Required, Title = Schema.Variants[selected].Title ?? Schema.Title })" Value="Value" ValueChanged="ValueChanged" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="@Issues.Where(issue => issue.Path != Schema.Path).ToArray()" PreservePresence="true" IsPresent="IsPresent" Compact="Compact" />
+            @if (Discriminator is { } key)
+            {
+                @foreach (var property in Schema.Variants![selected].Properties.Where(property => property.Name != key.Name))
+                {
+                    <JsonSchemaField Schema="property" Value="@ObjectValue(property.Name)" ValueChanged="value => ChangePropertyAsync(property, value)" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="Issues" PreservePresence="true" IsPresent="@(Value is JsonObject current && current.ContainsKey(property.Name))" ValueRemoved="() => RemovePropertyAsync(property.Name)" />
+                }
+            }
+            else
+            {
+                <JsonSchemaField Schema="@(Schema.Variants![selected] with { Required = Schema.Required, Title = Schema.Variants[selected].Title ?? Schema.Title })" Value="Value" ValueChanged="ValueChanged" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="@Issues.Where(issue => issue.Path != Schema.Path).ToArray()" PreservePresence="true" IsPresent="IsPresent" Compact="Compact" Embedded="true" />
+            }
         }
     }
     else if (Schema.Kind == JsonSchemaInputKind.Map)
     {
-        @if (Schema.Path != "$") { <h4>@Label</h4>@Help }
+        @if (Schema.Path != "$" && !Embedded) { <h4>@Label</h4>@Help }
         <div class="schema-object-fields">
             @foreach (var property in Schema.Properties)
             {
@@ -41,12 +51,16 @@
     }
     else if (Schema.Kind == JsonSchemaInputKind.List)
     {
-        <fieldset disabled="@FieldDisabled"><legend>@Label @RequiredMark @RulesTooltip</legend>@Help
+        <fieldset disabled="@FieldDisabled"><legend>@Label @RequiredMark @RulesTooltip <span class="schema-item-count">@Localizer["ItemCount", ArrayItems.Count, EffectiveMaximumItems]</span></legend>@Help
+            @if (ArrayItems.Count == 0) { <p class="schema-array-empty">@Localizer["EmptyCollection"]</p> }
             @foreach (var item in ArrayItems.Select((value, index) => (value, index)))
             {
-                <div class="schema-array-item"><JsonSchemaField Schema="@(JsonSchemaInputModel.AtPath(Schema.Items!, $"{Schema.Path}[{item.index}]") with { Name = $"{Schema.Name} {item.index + 1}" })" Value="item.value" ValueChanged="value => ChangeArrayItemAsync(item.index, value)" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="Issues" PreservePresence="PreservePresence" /><button type="button" class="button-secondary" disabled="@FieldDisabled" @onclick="() => RemoveArrayItemAsync(item.index)">@Localizer["RemoveItem"]</button></div>
+                <div class="schema-array-item">
+                    <div class="schema-array-item-heading"><span>@Localizer["ItemNumber", item.index + 1]</span><button type="button" class="button-secondary schema-item-remove" disabled="@FieldDisabled" aria-label="@Localizer["RemoveItemNumber", item.index + 1]" @onclick="() => RemoveArrayItemAsync(item.index)"><UiIcon Name="trash" />@Localizer["RemoveItem"]</button></div>
+                    <JsonSchemaField Schema="@(JsonSchemaInputModel.AtPath(Schema.Items!, $"{Schema.Path}[{item.index}]") with { Name = $"{Schema.Name} {item.index + 1}" })" Value="item.value" ValueChanged="value => ChangeArrayItemAsync(item.index, value)" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="Issues" PreservePresence="PreservePresence" Embedded="true" />
+                </div>
             }
-            <button type="button" class="button-secondary" @onclick="AddArrayItemAsync" disabled="@(FieldDisabled || ArrayItems.Count >= EffectiveMaximumItems)">@Localizer["AddItem"]</button>
+            <button type="button" class="button-secondary schema-item-add" @onclick="AddArrayItemAsync" disabled="@(FieldDisabled || ArrayItems.Count >= EffectiveMaximumItems)"><UiIcon Name="plus" />@Localizer["AddItem"]</button>
         </fieldset>
     }
     else if (Schema.Kind == JsonSchemaInputKind.Toggle)
@@ -98,11 +112,11 @@
     {
         <small class="schema-value-hint">@Localizer["EnterValue"]</small>
     }
-    @if (PreservePresence && IsPresent && ValueRemoved.HasDelegate)
+    @if (PreservePresence && IsPresent && ValueRemoved.HasDelegate && (Schema.Path == "$" || !Schema.Required) && Schema.AllowedValues.Count == 0)
     {
         <button type="button" class="button-secondary schema-presence-action" disabled="@FieldDisabled" aria-label="@Localizer["ClearValueFor", Label]" @onclick="RemoveValueAsync">@Localizer["ClearValue"]</button>
     }
-    @if (Schema.Kind is JsonSchemaInputKind.Map or JsonSchemaInputKind.List or JsonSchemaInputKind.Toggle) { @FieldValidation }
+    @if (Schema.AllowedValues.Count == 0 && Schema.Kind is (JsonSchemaInputKind.Map or JsonSchemaInputKind.List or JsonSchemaInputKind.Toggle)) { @FieldValidation }
 </div>
 
 @code {
@@ -116,6 +130,13 @@
     [Parameter] public bool IsPresent { get; set; } = true;
     [Parameter] public EventCallback ValueRemoved { get; set; }
     [Parameter] public bool Compact { get; set; }
+    [Parameter] public bool Embedded { get; set; }
+    private bool IsScalarUnion => Schema.Kind == JsonSchemaInputKind.Union && Schema.Variants!.All(variant => variant.Kind is JsonSchemaInputKind.Text or JsonSchemaInputKind.WholeNumber or JsonSchemaInputKind.DecimalNumber or JsonSchemaInputKind.Toggle or JsonSchemaInputKind.NullValue);
+    private JsonSchemaInputNode? Discriminator => Schema.Kind != JsonSchemaInputKind.Union ? null
+        : Schema.Variants![0].Properties.FirstOrDefault(property => property.Required && property.AllowedValues.Count == 1
+            && Schema.Variants.All(candidate => candidate.Kind == JsonSchemaInputKind.Map && candidate.Properties.Any(other => other.Name == property.Name && other.Required
+                && other.AllowedValues.Count == 1))
+            && Schema.Variants.Select(candidate => candidate.Properties.First(other => other.Name == property.Name).AllowedValues[0].GetRawText()).Distinct(StringComparer.Ordinal).Count() == Schema.Variants.Count);
     private bool IsEditableScalar => Schema.Kind is JsonSchemaInputKind.Text or JsonSchemaInputKind.WholeNumber or JsonSchemaInputKind.DecimalNumber or JsonSchemaInputKind.Toggle;
     private bool AllowsEmptyString => Schema.Kind == JsonSchemaInputKind.Text
         && JsonSchemaInputModel.Validate(JsonSerializer.SerializeToElement(string.Empty), Schema).Count == 0;
@@ -152,16 +173,11 @@
     private string VariantLabel(JsonSchemaInputNode variant)
     {
         if (variant.Title is not null) return variant.Title;
-        // A shared singleton enum identifies object alternatives without product-specific field names.
-        var discriminator = variant.Properties.FirstOrDefault(property => property.Required && property.AllowedValues.Count == 1
-            && Schema.Variants!.All(candidate => candidate.Properties.Any(other => other.Name == property.Name && other.Required
-                && other.AllowedValues.Count == 1 && (ReferenceEquals(candidate, variant)
-                    || !JsonElement.DeepEquals(other.AllowedValues[0], property.AllowedValues[0])))));
-        return discriminator is null ? Localizer[$"Kind.{variant.Kind}"] : $"{discriminator.Title ?? discriminator.Name}: {Display(discriminator.AllowedValues[0])}";
+        return Discriminator is { } key ? Display(variant.Properties.First(property => property.Name == key.Name).AllowedValues[0]) : Localizer[$"Kind.{variant.Kind}"];
     }
     private string? HelpText => string.Join(" ", new[]
     {
-        Schema.Required && AllowsEmptyString ? Localizer["RequiredEmptyStringMarker"].Value : null,
+        Schema.Required && !IsPresent && AllowsEmptyString ? Localizer["RequiredEmptyStringMarker"].Value : null,
         !string.IsNullOrWhiteSpace(Schema.Description) ? Schema.Description
             : Schema.Examples.Count > 0 ? Localizer["Example", Display(Schema.Examples[0])].Value : null
     }.Where(value => !string.IsNullOrWhiteSpace(value)));

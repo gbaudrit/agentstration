@@ -81,4 +81,8 @@
   <data name="UseEmptyStringFor"><value>Use empty text for {0}</value></data>
   <data name="RequiredEmptyStringMarker" xml:space="preserve"><value>(required property; empty allowed)</value></data>
   <data name="Rule.RequiredEmptyString" xml:space="preserve"><value>This property must be present. An empty string is a valid value.</value></data>
+  <data name="ItemCount"><value>{0} / {1} items</value></data>
+  <data name="EmptyCollection"><value>No items yet. Add one when needed.</value></data>
+  <data name="ItemNumber"><value>Item {0}</value></data>
+  <data name="RemoveItemNumber"><value>Remove item {0}</value></data>
 </root>
