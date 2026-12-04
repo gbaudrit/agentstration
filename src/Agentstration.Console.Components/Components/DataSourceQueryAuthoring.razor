@@ -140,7 +140,7 @@ else
     private ResourceLoadState load = new(ResourceLoadStatus.Loading);
     private bool busy, dirty, updateTool, exposed;
     private string selectedAcquisition = "", publishVersion = "1.0.0";
-    private string? error, errorId, notice, nextCursor, exposureContract;
+    private string? error, errorId, errorCode, errorDetails, notice, nextCursor, exposureContract;
     private string runVersion = "";
     private DataSourceQueryParameters? previewParameters;
     private string ResourceYaml => saved is null ? "" : ResourceManifestSerializer.ToYaml(new { saved.Value.ApiVersion, saved.Value.Kind, saved.Value.Metadata, saved.Value.ScopeRef, saved.Value.Definition });
@@ -149,7 +149,10 @@ else
     private RenderFragment Feedback => @<div>
         @if (error is not null && (QueryName is null || !load.BlocksContent))
         {
-            <ErrorState Title="@L("Queries.ErrorTitle")" Message="@error" ErrorId="@errorId" />
+            <article class="panel run-error">
+                <ContractFailurePanel Title="@L("Queries.ErrorTitle")" Message="@error" ErrorId="@errorId"
+                    ErrorCode="@errorCode" Details="@errorDetails" Collapsible="true" />
+            </article>
         }
         <PageNotification Message="@notice" OnDismiss="() => notice = null" />
     </div>;
@@ -310,7 +313,7 @@ else
     private async Task LoadAsync()
     {
         load = new(ResourceLoadStatus.Loading);
-        error = errorId = null;
+        ClearError();
         try
         {
             if (QueryName is not null)
@@ -358,7 +361,9 @@ else
         catch (Exception exception)
         {
             ReportError(exception);
-            load = saved is null ? new(ResourceLoadStatus.Failed) { Message = error, ErrorId = errorId } : new(ResourceLoadStatus.Ready);
+            load = saved is null
+                ? new(ResourceLoadStatus.Failed) { Message = errorCode is null ? error : $"{error} ({errorCode})", ErrorId = errorId }
+                : new(ResourceLoadStatus.Ready);
         }
     }
 
@@ -403,14 +408,14 @@ else
         result = null;
         nextCursor = null;
         effective = null;
-        error = errorId = null;
+        ClearError();
     }
 
     private Task PreviewAsync() => PerformAsync(async () =>
     {
         ClearPreview();
         var request = new DataSourceQueryExecutionRequest { AcquisitionId = NeedsAcquisition ? EmptyAsNull(selectedAcquisition) : null };
-        if (previewParameters is not null && !previewParameters.TryApply(request, out request, out error)) return;
+        if (previewParameters is not null && !previewParameters.TryApply(request, out request, out error, out errorDetails)) return;
         if (PreviewVersion is not null)
         {
             await RunPublishedCoreAsync(request);
@@ -501,16 +506,20 @@ else
     {
         if (busy) return;
         busy = true;
-        error = errorId = notice = null;
+        ClearError();
+        notice = null;
         try { await action(); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) { ReportError(exception); }
         finally { busy = false; }
     }
+    private void ClearError() => error = errorId = errorCode = errorDetails = null;
+
     private void ReportError(Exception exception)
     {
         var api = exception as AgentstrationApiException;
-        error = api?.ProblemTitle is { } problem ? $"{L("Queries.Failed")} ({problem})" : L("Queries.Failed");
+        error = L("Queries.Failed");
+        errorCode = api?.ProblemTitle;
         errorId = api?.ErrorId;
     }
     private static string JsonText(JsonElement? value) => value is { } element ? JsonSerializer.Serialize(element, Pretty) : "";

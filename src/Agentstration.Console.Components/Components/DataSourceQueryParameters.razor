@@ -129,7 +129,7 @@
         sorts.RemoveAll(row => !sortFields.Any(field => field.Name == row.Field));
     }
 
-    public bool TryApply(DataSourceQueryExecutionRequest request, out DataSourceQueryExecutionRequest execution, out string? error)
+    public bool TryApply(DataSourceQueryExecutionRequest request, out DataSourceQueryExecutionRequest execution, out string? error, out string? detail)
     {
         var conditions = new List<DataSourceQueryFilter>();
         foreach (var filter in filters)
@@ -139,6 +139,7 @@
             {
                 execution = request;
                 error = Localizer["Queries.FilterInvalidValue", field.Name];
+                detail = ValueHelp(field.Schema);
                 return false;
             }
             var operation = filter.Operator switch { IsNull => "eq", IsNotNull => "ne", _ => filter.Operator };
@@ -150,6 +151,7 @@
             Orderby = sorts.Count == 0 ? null : sorts.Select(sort => new DataSourceQueryOrder(sort.Field, sort.Direction)).ToArray()
         };
         error = null;
+        detail = null;
         return true;
     }
 

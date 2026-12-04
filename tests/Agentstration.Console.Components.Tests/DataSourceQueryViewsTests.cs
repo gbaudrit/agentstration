@@ -186,8 +186,11 @@ public sealed class DataSourceQueryViewsTests
         await page.FindAll("[data-testid=query-filter-field]")[1].ChangeAsync("Id");
         await page.FindAll("[data-testid=query-filter-value]")[1].InputAsync("invalid-uuid");
         await page.Find("[data-testid=query-preview-run]").ClickAsync();
-        Assert.IsNotNull(page.FindComponent<ErrorState>());
-        Assert.Contains("Id", page.FindComponent<ErrorState>().Instance.Message);
+        var failure = page.FindComponent<ContractFailurePanel>();
+        Assert.Contains("Id", failure.Find(".contract-failure-summary").TextContent);
+        Assert.IsEmpty(failure.FindAll(".contract-failure-body"));
+        await failure.Find(".contract-failure-toggle").ClickAsync();
+        Assert.Contains("00000000-0000-0000-0000-000000000000", failure.Find(".contract-failure-body").TextContent);
         Assert.IsNull(handler.Execution);
 
         var id = Guid.NewGuid().ToString();
@@ -203,7 +206,7 @@ public sealed class DataSourceQueryViewsTests
         Assert.IsNull(handler.ExecutionQuery, "The current definition uses draft preview.");
         CollectionAssert.AreEqual(new[] { "A & B", id }, execution.Filters!.Select(filter => filter.Value.GetString()).ToArray());
         CollectionAssert.AreEqual(new[] { new DataSourceQueryOrder("subtitle"), new DataSourceQueryOrder("title", "desc") }, execution.Orderby!.ToArray());
-        Assert.IsEmpty(page.FindComponents<ErrorState>());
+        Assert.IsEmpty(page.FindComponents<ContractFailurePanel>());
         Assert.AreEqual("0", page.Find("[data-testid=query-preview-result] [role=region]").GetAttribute("tabindex"));
         var query = page.Find("[data-testid=query-preview-effective]").TextContent;
         StringAssert.StartsWith(query, "?$select=title&$filter=");
@@ -214,6 +217,26 @@ public sealed class DataSourceQueryViewsTests
         Assert.IsEmpty(page.FindAll("[data-testid=query-preview-result]"));
         await page.Find("[data-testid=query-preview-run]").ClickAsync();
         Assert.Contains("version=1.0.1", handler.ExecutionQuery!);
+    }
+
+    [TestMethod]
+    public async Task QueryPreviewKeepsApiDiagnosticsInTheExpandableFailurePanel()
+    {
+        using var handler = new QueryHandler(managed: true) { RejectPreview = true };
+        handler.Acquisitions = [handler.StructuredAcquisition()];
+        using var context = await AuthoringContextAsync(handler);
+        var page = RenderQuery(context, handler);
+        DataSourceScreenTestSupport.Select(page, "preview");
+        await page.Find("[data-testid=query-preview-run]").ClickAsync();
+        var failure = page.FindComponent<ContractFailurePanel>();
+        Assert.DoesNotContain("data_source_query_invalid", failure.Markup);
+        Assert.DoesNotContain("fixture-query-request", failure.Markup);
+        await failure.Find(".contract-failure-toggle").ClickAsync();
+        var diagnostics = failure.Find(".contract-failure-technical").TextContent;
+        Assert.Contains("data_source_query_invalid", diagnostics);
+        Assert.Contains("fixture-query-request", diagnostics);
+        await failure.Find(".contract-failure-toggle").ClickAsync();
+        Assert.IsEmpty(failure.FindAll(".contract-failure-technical"));
     }
 
     [TestMethod]
@@ -284,6 +307,7 @@ public sealed class DataSourceQueryViewsTests
         public IReadOnlyList<DataSourceAcquisitionResource> Acquisitions { get; set; } = [];
         public string? PreviewedAcquisition { get; private set; }
         public DataSourceQueryExecutionRequest? Execution { get; private set; }
+        public bool RejectPreview { get; init; }
         public string? ExecutionQuery { get; private set; }
 
         public DataSourceAcquisitionResource StructuredAcquisition()
@@ -357,6 +381,13 @@ public sealed class DataSourceQueryViewsTests
                 DataSourceDocumentQueryResult? result = null;
                 if (preview.Execution?.AcquisitionId is { } id)
                 {
+                    if (RejectPreview)
+                    {
+                        var rejected = new HttpResponseMessage(HttpStatusCode.UnprocessableEntity)
+                        { Content = JsonContent.Create(new { title = "data_source_query_invalid" }) };
+                        rejected.Headers.Add("X-Correlation-ID", "fixture-query-request");
+                        return rejected;
+                    }
                     Execution = preview.Execution;
                     PreviewedAcquisition = id;
                     var acquisition = Acquisitions.Single(item => item.Name == id);

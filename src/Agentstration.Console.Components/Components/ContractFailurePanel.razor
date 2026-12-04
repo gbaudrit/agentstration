@@ -1,12 +1,13 @@
 @using Agentstration.Schemas
 @using Agentstration.Web.Components.Pages
 @inject Microsoft.Extensions.Localization.IStringLocalizer<FlowRunDetailsStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 @if (Failure is not null || IsContractCode(Code) || Message is not null)
 {
     <section class="contract-failure-details @(Compact ? "is-compact" : null)" role="note" data-interactive="@(interactive ? "true" : "false")">
         <header class="contract-failure-heading">
             <span class="contract-failure-icon"><UiIcon Name="alert-triangle" /></span>
-            <div><strong class="contract-failure-title">@Localizer[TitleKey]</strong>
+            <div><strong class="contract-failure-title">@(Title ?? Localizer[TitleKey].Value)</strong>
                 @if (Failure is { } boundaryFailure) { <span class="contract-boundary">@Localizer[BoundaryKey(boundaryFailure.Boundary)]</span> }
             </div>
         </header>
@@ -16,7 +17,7 @@
                 <span>@Localizer["ContractSummary.IngestionRule", ingestion.Path, ingestion.Rule]</span>
             }
         </p>
-        @if (Collapsible && (Failure is not null || !IsContract || IsIngestionSchemaFailure))
+        @if (Collapsible && (Failure is not null || HasBasicDetails))
         {
             <button type="button" class="contract-failure-toggle" disabled="@(!interactive)" aria-expanded="@(expanded ? "true" : "false")" aria-controls="@bodyId" @onclick="() => expanded = !expanded">@Localizer[IsContract ? (expanded ? "ContractHideDetails" : "ContractShowDetails") : (expanded ? "FailureHideDetails" : "FailureShowDetails")] <UiIcon Name="chevron-down" /></button>
         }
@@ -81,6 +82,7 @@
                           @if (measured.Minimum is { } minimum) { <dt>@Localizer["ContractLimit.Minimum"]</dt><dd>@LimitValue(minimum, measured.Unit)</dd> }
                           @if (measured.Maximum is { } maximum) { <dt>@Localizer["ContractLimit.Maximum"]</dt><dd>@LimitValue(maximum, measured.Unit)</dd> } }
                         <dt>@Localizer["ContractOrigin"]</dt><dd><code>@failure.Origin</code></dd>
+                        @ErrorReference
                     </dl>
                     @if (failure.Xml?.Schema is { } nativeSchema)
                     { <pre>@JsonSerializer.Serialize(nativeSchema, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true })</pre> }
@@ -89,10 +91,16 @@
                 </details>
             }
         }
-        else if (!IsContract || IsIngestionSchemaFailure)
+        else if (HasBasicDetails)
         {
             <div class="contract-failure-technical">
-                <dl class="details-list"><dt>@Localizer["ContractCode"]</dt><dd><code>@Code</code></dd></dl>
+                @if (Code is not null || ErrorId is not null)
+                {
+                    <dl class="details-list">
+                        @if (Code is not null) { <dt>@Localizer["ContractCode"]</dt><dd><code>@Code</code></dd> }
+                        @ErrorReference
+                    </dl>
+                }
                 @if (!string.IsNullOrWhiteSpace(Details)) { <pre>@Details</pre> }
             </div>
         }
@@ -101,8 +109,10 @@
     </section>
 }
 @code {
+    [Parameter] public string? Title { get; set; }
     [Parameter] public string? Details { get; set; }
     [Parameter] public string? ErrorCode { get; set; }
+    [Parameter] public string? ErrorId { get; set; }
     [Parameter] public string? Message { get; set; }
     [Parameter] public ResourceScopeRef? ScopeRef { get; set; }
     [Parameter] public FlowRun? Run { get; set; }
@@ -117,6 +127,11 @@
     private readonly string bodyId = "contract-failure-" + Guid.NewGuid().ToString("N");
     private DataContractFailure? Failure => DataContracts.ParseFailure(Details);
     private string? Code => Failure?.Code ?? ErrorCode;
+    private bool HasBasicDetails => IsIngestionSchemaFailure || ErrorId is not null
+        || !IsContract && (Code is not null || !string.IsNullOrWhiteSpace(Details));
+    private RenderFragment ErrorReference => @<text>
+        @if (ErrorId is not null) { <dt>@Shared["ErrorId"]</dt><dd><code>@ErrorId</code></dd> }
+    </text>;
     public static bool IsContractCode(string? code) => code is "transformation_input_invalid" or "data_space_provider_schema_validation" || code?.StartsWith("data_contract_", StringComparison.Ordinal) == true
         || code is "flow_input_invalid" or "flow_input_required" or "flow_input_type_invalid" or "flow_composition_value_invalid"
             or "tool_argument_type_invalid" or "tool_argument_required" or "tool_argument_unknown"
