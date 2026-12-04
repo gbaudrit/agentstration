@@ -20,7 +20,7 @@
 
     @if (!visualSupported && IsJsonSchema && mode == EditorMode.Source)
     {
-        <p class="muted schema-source-note" data-testid="schema-source-only">@Localizer["SourceOnly"] @if (CanPreview) { @Localizer["SourceOnlyPreview"] }</p>
+        <p class="muted schema-source-note" data-testid="schema-source-only">@Localizer[CanPreview ? "SourceOnlyPreview" : "SourceOnly"]</p>
     }
 
     @if (visualSupported)
