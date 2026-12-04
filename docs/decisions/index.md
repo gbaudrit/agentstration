@@ -367,3 +367,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 280. [ADR-0280 — Execution inspection records model calls and bounded Tool responses](0280-execution-inspection-records-model-calls-and-bounded-tool-responses.md)
 
 281. [ADR-0281 — Execution traces can retain Tool results passed to model clients](0281-execution-traces-retain-tool-results-passed-to-model-clients.md)
+
+294. [ADR-0294 — Resource graphs project named requirements onto pure dependency algorithms](0294-resource-graphs-project-named-requirements-onto-pure-dependency-algorithms.md)

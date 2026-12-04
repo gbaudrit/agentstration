@@ -1,6 +1,8 @@
 .schema-input-editor {
     display: grid;
-    gap: .75rem;
+    gap: 1rem;
+    container-type: inline-size;
+    min-width: 0;
 }
 
 .schema-input-toolbar {
