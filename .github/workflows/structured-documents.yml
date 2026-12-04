@@ -2,12 +2,12 @@ name: Structured documents conformance
 on:
   pull_request:
     paths:
-      - 'asp/**'
+      - 'asc/**'
       - 'aep/**'
       - 'src/Agentstration.Storage*/**'
       - 'src/Agentstration.Knowledge*/**'
       - 'src/Agentstration.Infrastructure/**'
-      - 'src/Agentstration.Extensions.PostgreSql/**'
+      - 'src/extensions/Agentstration.Extensions.PostgreSql/**'
       - 'tests/Agentstration.Extensions.PostgreSql.Tests/**'
       - 'tests/Agentstration.Api.Resources.Tests/**'
       - 'tests/Agentstration.Api.DataSources.Tests/**'
@@ -28,16 +28,16 @@ jobs:
       postgres:
         image: postgres:17
         env:
-          POSTGRES_DB: asp_structured_test
+          POSTGRES_DB: asc_structured_test
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 55432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d asp_structured_test"
+          --health-cmd "pg_isready -U postgres -d asc_structured_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       # Disposable loopback-only CI database; no production credentials or data.
-      AGENTSTRATION_TEST_ASP_POSTGRES: Host=127.0.0.1;Port=55432;Database=asp_structured_test;Username=postgres;SslMode=Disable
+      AGENTSTRATION_TEST_ASC_POSTGRES: Host=127.0.0.1;Port=55432;Database=asc_structured_test;Username=postgres;SslMode=Disable
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -48,7 +48,7 @@ jobs:
       - name: V2 and V3 through product AEP, MCP, Tools and Snapshots
         run: dotnet test --project tests/Agentstration.Api.DataSources.Tests --configuration Release --filter 'FullyQualifiedName~TwoAgentRelaysUseLateBoundExports|FullyQualifiedName~AcquiredJsonProjectsToImmutableStructuredKnowledge|FullyQualifiedName~PostgreSqlJsonExplodePublishesIndependentRecords' --minimum-expected-tests 6
       - name: Publish independent provider
-        run: dotnet publish src/Agentstration.Extensions.PostgreSql --configuration Release --output artifacts/postgresql-documents
+        run: dotnet publish src/extensions/Agentstration.Extensions.PostgreSql --configuration Release --output artifacts/postgresql-documents
       - uses: actions/upload-artifact@v7
         with:
           name: postgresql-documents-linux

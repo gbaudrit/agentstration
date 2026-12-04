@@ -2,6 +2,7 @@
 @using System.Text.Json.Nodes
 @using Agentstration.Schemas
 @using Agentstration.Schemas.Contracts
+@using Microsoft.AspNetCore.Components.Forms
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SchemaDocumentEditorStrings> Localizer
 
 <section class="schema-document-editor" data-testid="schema-document-editor">
@@ -17,9 +18,9 @@
         }
     </div>
 
-    @if (!visualSupported && IsJsonSchema)
+    @if (!visualSupported && IsJsonSchema && mode == EditorMode.Source)
     {
-        <p class="inline-warning" role="status" data-testid="schema-source-only">@Localizer["SourceOnly"]</p>
+        <p class="muted schema-source-note" data-testid="schema-source-only">@Localizer[CanPreview ? "SourceOnlyPreview" : "SourceOnly"]</p>
     }
 
     @if (visualSupported)
@@ -74,11 +75,13 @@
     }
     @if (CanPreview)
     {
-        <div class="schema-instance-preview" role="tabpanel" data-testid="schema-instance-preview" hidden="@(mode != EditorMode.Preview)">
+        <div class="schema-instance-preview" role="tabpanel" data-testid="schema-instance-preview" hidden="@(mode != EditorMode.Preview)" @oninput:stopPropagation="true" @onchange:stopPropagation="true">
             <h3>@Localizer["InstancePreview"]</h3>
             <p class="muted">@Localizer["InstancePreviewHelp"]</p>
-            <JsonSchemaInputEditor Schema="Value" Value="previewValue" ValueChanged="value => previewValue = value" Disabled="Disabled" />
-            <FormActions><button type="button" class="button-secondary" disabled="@Disabled" @onclick="ValidateInstanceAsync">@Localizer["ValidateInstance"]</button></FormActions>
+            <CascadingValue Value="previewContext" IsFixed="true">
+                <JsonSchemaInputEditor Schema="Value" Value="previewValue" ValueChanged="PreviewValueChanged" ValidationChanged="PreviewValidationChanged" Disabled="Disabled" />
+            </CascadingValue>
+            <FormActions><button type="button" class="button-primary" disabled="@(Disabled || !previewCanValidate || definitionValidation is { IsValid: false })" @onclick="ValidateInstanceAsync">@Localizer["ValidateInstance"]</button></FormActions>
             @if (instanceValidation is not null)
             {
                 @ValidationResult(instanceValidation, Localizer["InstanceValid"], Localizer["InstanceInvalid"])
@@ -88,8 +91,8 @@
     @if (sourceActivated)
     {
         <div role="tabpanel" class="schema-definition-source" hidden="@(mode != EditorMode.Source)">
-            <label><span>@Localizer["DefinitionSource"]</span></label>
-            <SchemaSourceEditor Value="@source" ValueChanged="SourceChangedAsync" ReadOnly="EditorDisabled" />
+            <label><span>@Localizer[IsJsonSchema ? "DefinitionSource" : "NativeDefinitionSource"]</span></label>
+            <SchemaSourceEditor @key="Format" Value="@source" ValueChanged="SourceChangedAsync" ReadOnly="EditorDisabled" Language="@(IsXml ? "xml" : "json")" />
             @if (!ReadOnly)
             {
                 <FormActions><button type="button" class="button-secondary" disabled="@Disabled" data-testid="schema-apply-source" @onclick="ApplySourceAsync">@Localizer["ApplySource"]</button></FormActions>
@@ -98,7 +101,7 @@
     }
 
     @if (sourceError is not null) { <p class="form-alert form-alert-danger" role="alert">@sourceError</p> }
-    @if (definitionValidation is not null)
+    @if (definitionValidation is not null && (mode != EditorMode.Preview || !definitionValidation.IsValid))
     {
         @ValidationResult(definitionValidation, Localizer["DefinitionValid"], Localizer["DefinitionInvalid"])
     }
@@ -121,10 +124,14 @@
     private string? sourceError;
     private SchemaFormatValidationResult? definitionValidation, instanceValidation;
     private JsonElement previewValue = JsonSerializer.SerializeToElement(new { });
+    private readonly EditContext previewContext = new(new object());
+    private bool previewCanValidate = true;
     private EditorMode mode = EditorMode.Visual;
     private bool visualSupported, sourceActivated;
     private SchemaPropertySelection? selectedProperty;
     private bool IsJsonSchema => string.Equals(Format, SchemaFormatIds.JsonSchema, StringComparison.Ordinal);
+    private bool IsXml => Format == BuiltinXmlSchemaFormatHandler.Format;
+    private JsonElement nativeValue;
     private bool CanPreview => IsJsonSchema && (Descriptor?.Capabilities.HasFlag(SchemaFormatCapabilities.InstancePreview) ?? true);
     private JsonObject Properties => document["properties"] as JsonObject ?? [];
     private bool AdditionalProperties => document["additionalProperties"]?.GetValue<bool>() ?? true;
@@ -135,7 +142,9 @@
         var nextKey = Value.ValueKind == JsonValueKind.Undefined ? "{}" : Value.GetRawText();
         if (nextKey == valueKey) return;
         valueKey = nextKey;
-        source = Pretty(nextKey);
+        instanceValidation = null;
+        nativeValue = Value;
+        source = IsXml && Value.ValueKind == JsonValueKind.String ? Value.GetString()! : Pretty(nextKey);
         document = JsonNode.Parse(nextKey) as JsonObject ?? [];
         visualSupported = IsJsonSchema && SupportsVisual(document);
         selectedProperty = FirstProperty(document);
@@ -155,12 +164,21 @@
         sourceError = null;
     }
 
-    private async Task SourceChangedAsync(string value) { source = value; await DraftChanged.InvokeAsync(source != Pretty(valueKey)); }
+    private async Task SourceChangedAsync(string value) { source = value; await DraftChanged.InvokeAsync(source != (IsXml && nativeValue.ValueKind == JsonValueKind.String ? nativeValue.GetString() : Pretty(valueKey))); }
     private async Task ApplySourceAsync()
     {
         sourceError = null;
         try
         {
+            if (!IsJsonSchema)
+            {
+                nativeValue = IsXml ? JsonSerializer.SerializeToElement(source) : JsonSerializer.Deserialize<JsonElement>(source);
+                valueKey = nativeValue.GetRawText();
+                await ValueChanged.InvokeAsync(nativeValue);
+                await DraftChanged.InvokeAsync(false);
+                await ValidateDefinitionAsync();
+                return;
+            }
             document = JsonNode.Parse(source) as JsonObject
                 ?? throw new JsonException("The root value must be an object.");
             visualSupported = IsJsonSchema && SupportsVisual(document);
@@ -194,6 +212,7 @@
 
     private async Task PublishAsync()
     {
+        instanceValidation = null;
         var next = JsonSerializer.SerializeToElement(document);
         valueKey = next.GetRawText();
         source = Pretty(valueKey);
@@ -213,7 +232,7 @@
         try
         {
             definitionValidation = await DefinitionValidator(
-                new(Format, Dialect, JsonSerializer.SerializeToElement(document)));
+                new(Format, Dialect, IsJsonSchema ? JsonSerializer.SerializeToElement(document) : nativeValue));
         }
         catch (Exception exception)
         {
@@ -223,6 +242,7 @@
 
     private async Task ValidateInstanceAsync()
     {
+        if (Disabled || !previewCanValidate || definitionValidation is { IsValid: false }) return;
         if (InstanceValidator is null)
         {
             instanceValidation = null;
@@ -238,6 +258,9 @@
             instanceValidation = new([new("$", "schema_validation_unavailable", exception.Message)]);
         }
     }
+
+    private void PreviewValueChanged(JsonElement value) { previewValue = value; instanceValidation = null; }
+    private void PreviewValidationChanged(JsonSchemaInputValidationState state) { previewCanValidate = state.Value is not null && state.Issues.All(issue => issue.Code is not ("InvalidJson" or "ValueTooLarge")); instanceValidation = null; }
 
     private JsonObject EnsureProperties()
     {
@@ -279,7 +302,7 @@
     private RenderFragment ValidationResult(SchemaFormatValidationResult Result, string ValidText, string InvalidText) => builder =>
     {
         builder.OpenElement(0, "div");
-        builder.AddAttribute(1, "class", Result.IsValid ? "form-alert form-alert-success" : "form-alert form-alert-danger");
+        builder.AddAttribute(1, "class", Result.IsValid ? "form-alert form-alert-success schema-validation-result" : "form-alert form-alert-danger schema-validation-result");
         builder.AddAttribute(2, "role", Result.IsValid ? "status" : "alert");
         builder.OpenElement(3, "p");
         builder.AddContent(4, Result.IsValid ? ValidText : InvalidText);
@@ -291,7 +314,8 @@
             {
                 builder.OpenElement(6, "li");
                 builder.OpenElement(7, "code"); builder.AddContent(8, issue.Path); builder.CloseElement();
-                builder.AddContent(9, $" — {issue.Message}");
+                var message = Localizer["Issue." + issue.Code];
+                builder.AddContent(9, " — " + (message.ResourceNotFound ? issue.Message : message.Value));
                 builder.CloseElement();
             }
             builder.CloseElement();

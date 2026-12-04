@@ -1,0 +1,8 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata:
+  name: nantes-postgresql
+definition:
+  displayName: Nantes - Local PostgreSQL connection
+  description: Optional local PostgreSQL connection for the Nantes scenario. Requires a separately provisioned database and protected password.
+  targetScope: instance

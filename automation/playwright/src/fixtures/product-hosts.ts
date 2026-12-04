@@ -80,11 +80,13 @@ export async function startProductHosts(
   initialBootstrapEnabled = true,
   formPendingFixture = false,
   bootstrapProvenanceFixture = false,
+  collectionLayoutFixture = false,
 ): Promise<ProductHosts> {
+  if (collectionLayoutFixture && !governedInventoryFixture) throw new Error('Collection layout data requires the inventory fixture.');
   if (formPendingFixture && !organizationStructureFixture) throw new Error('Pending form data requires the organization fixture.');
   if ([acquisitionFailureFixture, governedInventoryFixture, organizationStructureFixture, sourcePolicyFixture].filter(Boolean).length > 1) throw new Error('Browser fixture hosts are mutually exclusive.');
   return await withReservedLoopbackPorts(7, ports => startProductHostsOnPorts(
-    authenticationMode, aiProvider, acquisitionFailureFixture, governedInventoryFixture, organizationStructureFixture, sourcePolicyFixture, initialBootstrapEnabled, formPendingFixture, bootstrapProvenanceFixture, ports,
+    authenticationMode, aiProvider, acquisitionFailureFixture, governedInventoryFixture, organizationStructureFixture, sourcePolicyFixture, initialBootstrapEnabled, formPendingFixture, bootstrapProvenanceFixture, collectionLayoutFixture, ports,
   ));
 }
 
@@ -98,6 +100,7 @@ async function startProductHostsOnPorts(
   initialBootstrapEnabled: boolean,
   formPendingFixture: boolean,
   bootstrapProvenanceFixture: boolean,
+  collectionLayoutFixture: boolean,
   ports: readonly LoopbackPortReservation[],
 ): Promise<ProductHosts> {
   const runId = `${Date.now()}-${process.pid}`;
@@ -130,27 +133,27 @@ async function startProductHostsOnPorts(
 
   const fakeOllama = await startFakeOllama();
   await extensionPort.release();
-  const modelExtension = runDotnet('src/Agentstration.Extensions.Ollama/Agentstration.Extensions.Ollama.csproj', path.join(workDirectory, 'model-extension.log'), {
+  const modelExtension = runDotnet('src/extensions/Agentstration.Extensions.Ollama/Agentstration.Extensions.Ollama.csproj', path.join(workDirectory, 'model-extension.log'), {
     ASPNETCORE_ENVIRONMENT: 'Development',
     ASPNETCORE_URLS: extensionUrl,
     Logging__EventLog__LogLevel__Default: 'None',
     Ollama__Endpoint: fakeOllama.url,
   });
   await gitExtensionPort.release();
-  const gitExtension = runDotnet('src/Agentstration.Extensions.Git/Agentstration.Extensions.Git.csproj', path.join(workDirectory, 'git-extension.log'), {
+  const gitExtension = runDotnet('src/extensions/Agentstration.Extensions.Git/Agentstration.Extensions.Git.csproj', path.join(workDirectory, 'git-extension.log'), {
     ASPNETCORE_ENVIRONMENT: 'Development',
     ASPNETCORE_URLS: gitExtensionUrl,
     Logging__EventLog__LogLevel__Default: 'None',
     GitSourceProvider__AllowLocalRepositories: 'true',
   });
   await foundryExtensionPort.release();
-  const foundryExtension = runDotnet('src/Agentstration.Extensions.Foundry/Agentstration.Extensions.Foundry.csproj', path.join(workDirectory, 'foundry-extension.log'), {
+  const foundryExtension = runDotnet('src/extensions/Agentstration.Extensions.Foundry/Agentstration.Extensions.Foundry.csproj', path.join(workDirectory, 'foundry-extension.log'), {
     ASPNETCORE_ENVIRONMENT: 'Development',
     ASPNETCORE_URLS: foundryExtensionUrl,
     Logging__EventLog__LogLevel__Default: 'None',
   });
   await utilitiesExtensionPort.release();
-  const utilitiesExtension = runDotnet('src/Agentstration.Extensions.Utilities/Agentstration.Extensions.Utilities.csproj', path.join(workDirectory, 'utilities-extension.log'), {
+  const utilitiesExtension = runDotnet('src/extensions/Agentstration.Extensions.Utilities/Agentstration.Extensions.Utilities.csproj', path.join(workDirectory, 'utilities-extension.log'), {
     ASPNETCORE_ENVIRONMENT: 'Development',
     ASPNETCORE_URLS: utilitiesExtensionUrl,
     Logging__EventLog__LogLevel__Default: 'None',
@@ -193,9 +196,12 @@ async function startProductHostsOnPorts(
   const consoleHost = runDotnet(consoleProject, path.join(workDirectory, 'console.log'), {
     ...(organizationStructureFixture ? { ORGANIZATION_STRUCTURE_READY_FILE: fixtureReadyFile } : {}),
     ...(formPendingFixture ? { SHARED_FORM_PENDING_FIXTURE: 'true' } : {}),
+    ...(collectionLayoutFixture ? { COLLECTION_LAYOUT_FIXTURE: 'true' } : {}),
     ...(governedInventoryFixture ? { GOVERNED_INVENTORY_READY_FILE: fixtureReadyFile } : {}),
     ...(sourcePolicyFixture ? { SOURCE_POLICY_FIXTURE_KEY: sourcePolicyKey } : {}),
     ASPNETCORE_ENVIRONMENT: 'Development',
+    // Keep circuit exceptions actionable in the browser health guard on CI.
+    DetailedErrors: 'true',
     ASPNETCORE_URLS: consoleUrl,
     Logging__EventLog__LogLevel__Default: 'None',
     Data__Directory: dataDirectory,

@@ -278,15 +278,106 @@ Use **Proposed** when implementation or repository evidence does not establish a
 234. [ADR-0234 — Knowledge consultation reads only metadata](0234-knowledge-consultation-reads-only-metadata.md)
 
 235. [ADR-0235 — One Artifact owns a collection of JSON records](0235-json-record-projection.md)
+
 236. [ADR-0236 — Storage content has operator ceilings and resource envelopes](0236-storage-content-has-operator-ceilings-and-resource-envelopes.md)
+
 237. [ADR-0237 — Knowledge ToolSets describe and restrict published contributions](0237-knowledge-toolsets-describe-and-restrict-contributions.md)
 
 238. [ADR-0238 — Resource-local sections use URL fragments](0238-fragment-selection-for-resource-navigation.md)
-239. [ADR-0239 — SystemGraph is an authorized rebuildable semantic projection](0239-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
-240. [ADR-0240 — SystemGraph impact uses authorized family evidence](0240-system-graph-impact-uses-authorized-family-evidence.md)
-241. [ADR-0241 — Authored systems and replaceable Explorer rendering](0241-authored-systems-and-replaceable-explorer-rendering.md)
-242. [ADR-0242 — Reconciliation preview reviews selected authorized evidence](0242-reconciliation-preview-reviews-selected-authorized-evidence.md)
-243. [ADR-0243 — System operations is a separate authorized volatile overlay](0243-system-operations-is-a-separate-authorized-volatile-overlay.md)
-244. [ADR-0244 — System Explorer streams provisional authorized observations](0244-system-explorer-streams-provisional-authorized-observations.md)
-245. [ADR-0245 — Agent deployments record exact durable assignments](0245-agent-deployments-record-exact-durable-assignments.md)
-246. [ADR-0246 — Tool access summaries preserve authorized provenance](0246-tool-access-summaries-preserve-authorized-provenance.md)
+239. [ADR-0239 — Discovered operations can inherit Connected Service access](0239-discovered-operations-can-inherit-connected-service-access.md)
+240. [ADR-0240 — Shared Connected Service consumption keeps owner-bound dependencies](0240-shared-connected-service-consumption-keeps-owner-bound-dependencies.md)
+
+241. [ADR-0241 — Bootstrap declares local descendant resource access](0241-bootstrap-declares-local-descendant-access.md)
+
+242. [ADR-0242 — Model Provider discovery runs asynchronously](0242-model-provider-discovery-runs-asynchronously.md)
+
+243. [ADR-0243 — Standalone startup always runs in phases](0243-standalone-startup-always-runs-in-phases.md)
+244. [ADR-0244 — Observe startup through an administrator-only progress screen](0244-authenticated-startup-progress-and-admission.md)
+
+245. [ADR-0245 — Bootstrap policies assign SharedKeyFile extension installations](0245-bootstrap-policies-assign-shared-key-extensions.md)
+
+246. [ADR-0246 — Bootstrap applications run independently of HTTP requests](0246-bootstrap-applications-run-independently-of-http.md)
+
+247. [ADR-0247 — Correct blocked Bootstrap models through versioned plan substitutions](0247-bootstrap-model-substitutions-preserve-plan-and-owner.md)
+
+248. [ADR-0248 — Manual Bootstrap plans preserve per-profile targets](0248-manual-bootstrap-plans-preserve-profile-targets.md)
+
+249. [ADR-0249 — Bootstrap resolves public extension and contribution identities](0249-bootstrap-resolves-public-extension-contribution-identities.md)
+
+250. [ADR-0250 — Initial Bootstrap waits for required extension contributions](0250-initial-bootstrap-waits-for-required-extension-contributions.md)
+
+251. [ADR-0251 — Bootstrap configures resource graphs and discovers operations](0251-bootstrap-configures-resource-graphs-and-discovers-operations.md)
+
+252. [ADR-0252 — Extension images have independent OCI releases](0252-extension-images-have-independent-oci-releases.md)
+
+253. [ADR-0253 — Initial Bootstrap admits its own Worker assignments](0253-initial-bootstrap-admits-its-own-worker-assignments.md)
+
+254. [ADR-0254 — MAF Worker images have independent AWP releases](0254-maf-worker-images-have-independent-awp-releases.md)
+
+255. [ADR-0255 — SQLite previews consume private OCI deliveries](0255-sqlite-previews-consume-private-oci-deliveries.md)
+
+256. [ADR-0256 — Preview lifecycle binds provider-neutral requests to owned resources](0256-preview-lifecycle-binds-provider-neutral-requests-to-owned-resources.md)
+
+257. [ADR-0257 — Azure previews use OIDC and credential-free OCI transfer](0257-azure-previews-use-oidc-and-credential-free-oci-transfer.md)
+
+258. [ADR-0258 — Manual previews resolve published revisions as data](0258-manual-previews-resolve-published-revisions-as-data.md)
+
+259. [ADR-0259 — Preview routes use owned tunnels and an isolated Access proxy](0259-preview-routes-use-owned-tunnels-and-an-isolated-access-proxy.md)
+
+260. [ADR-0260 — Transformation Schemas have explicit function exposure](0260-transformation-schemas-have-explicit-function-exposure.md)
+
+261. [ADR-0261 — Acquisition text content is selected at admission](0261-acquisition-text-content-is-selected-at-admission.md)
+
+262. [ADR-0262 — XML processing uses operator content settings](0262-xml-processing-uses-operator-content-settings.md)
+
+263. [ADR-0263 — Issue preview commands dispatch trusted manual workflows](0263-issue-preview-commands-dispatch-trusted-manual-workflows.md)
+
+264. [ADR-0264 — Storage contract identity is independent of its MCP exposure](0264-storage-contract-identity-and-mcp-exposure.md)
+
+265. [ADR-0265 — Preview labels select independently delivered AEP extensions](0265-preview-labels-select-independently-delivered-aep-extensions.md)
+
+266. [ADR-0266 — PR preview commands use frozen heads and owned feedback](0266-pr-preview-commands-use-frozen-heads-and-owned-feedback.md)
+
+267. [ADR-0267 — Pre-merge AEP previews consume published catalogue data](0267-pre-merge-aep-previews-consume-published-catalogue-data.md)
+
+268. [ADR-0268 — Explicit preview redeployment resets owned state](0268-explicit-preview-redeployment-resets-owned-state.md)
+
+269. [ADR-0269 — Preview reconciliation enforces owned expiry and capacity](0269-preview-reconciliation-enforces-owned-expiry-and-capacity.md)
+
+270. [ADR-0270 — Instance extension options use a separate operational AEP contract](0270-instance-extension-options-use-an-operational-aep-contract.md)
+
+271. [ADR-0271 — Opted-in PRs publish server images through main](0271-opted-in-prs-publish-server-images-through-main.md)
+
+272. [ADR-0272 — Preview publication promotes selective CI archives](0272-preview-publication-promotes-selective-ci-archives.md)
+
+273. [ADR-0273 — Preview extension recipes own optional dependencies](0273-preview-extension-recipes-own-optional-dependencies.md)
+
+274. [ADR-0274 — Additional settings compose independent startup Bootstrap](0274-additional-settings-compose-independent-startup-bootstrap.md)
+
+275. [ADR-0275 — Bootstrap binds Connected Services at the consumer scope](0275-bootstrap-binds-connected-services-at-the-consumer-scope.md)
+
+276. [ADR-0276 — Preview administration access is independent of execution readiness](0276-preview-administration-access-is-independent-of-execution-readiness.md)
+
+277. [ADR-0277 — Preview Bootstrap passwords use host-scoped Key Vault delivery](0277-preview-bootstrap-passwords-use-host-scoped-key-vault-delivery.md)
+
+278. [ADR-0278 — Preview access references can use private SMTP notifications](0278-preview-access-references-can-use-private-smtp-notifications.md)
+
+279. [ADR-0279 — Native acquisition publication is durable Flow execution](0279-native-acquisition-publication-is-durable-flow-execution.md)
+
+294. [ADR-0294 — Resource graphs project named requirements onto pure dependency algorithms](0294-resource-graphs-project-named-requirements-onto-pure-dependency-algorithms.md)
+
+295. [ADR-0295 — SystemGraph is an authorized rebuildable semantic projection](0295-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
+
+296. [ADR-0296 — SystemGraph impact uses authorized family evidence](0296-system-graph-impact-uses-authorized-family-evidence.md)
+
+297. [ADR-0297 — Authored systems and replaceable Explorer rendering](0297-authored-systems-and-replaceable-explorer-rendering.md)
+
+298. [ADR-0298 — Reconciliation preview reviews selected authorized evidence](0298-reconciliation-preview-reviews-selected-authorized-evidence.md)
+
+299. [ADR-0299 — System operations is a separate authorized volatile overlay](0299-system-operations-is-a-separate-authorized-volatile-overlay.md)
+
+300. [ADR-0300 — System Explorer streams provisional authorized observations](0300-system-explorer-streams-provisional-authorized-observations.md)
+
+301. [ADR-0301 — Agent deployments record exact durable assignments](0301-agent-deployments-record-exact-durable-assignments.md)
+
+302. [ADR-0302 — Tool access summaries preserve authorized provenance](0302-tool-access-summaries-preserve-authorized-provenance.md)

@@ -143,7 +143,7 @@ public sealed partial class BuiltinJsonSchemaFormatHandler : ISchemaFormatHandle
         ValidateNumber(schema, "exclusiveMaximum", path, issues);
 
         if (schema.TryGetProperty("format", out var format) && format.ValueKind == JsonValueKind.String
-            && format.GetString() is not ("uri" or "date-time"))
+            && format.GetString() is not ("uri" or "date-time" or "uuid"))
             Add(issues, PropertyPath(path, "format"), "json_schema_format_unsupported",
                 $"Format '{format.GetString()}' is not supported by the built-in handler.");
 
@@ -302,6 +302,9 @@ public sealed partial class BuiltinJsonSchemaFormatHandler : ISchemaFormatHandle
         if (string.Equals(Text(schema, "format"), "date-time", StringComparison.Ordinal)
             && !Json.Schema.Formats.DateTime.Validate(JsonSerializer.SerializeToElement(value), out _))
             Add(issues, path, "json_schema_instance_format", "The value must be an RFC 3339 date-time.");
+        if (string.Equals(Text(schema, "format"), "uuid", StringComparison.Ordinal)
+            && !Json.Schema.Formats.Uuid.Validate(JsonSerializer.SerializeToElement(value), out _))
+            Add(issues, path, "json_schema_instance_format", "The value must be a UUID.");
     }
 
     private static void ValidateNumericValue(JsonElement schema, JsonElement value, string path,
@@ -372,9 +375,9 @@ public sealed partial class BuiltinJsonSchemaFormatHandler : ISchemaFormatHandle
         ICollection<SchemaFormatValidationIssue> issues)
     {
         if (minimum is { } min && value < min)
-            Add(issues, path, code, $"The value must contain at least {min} {unit}.");
+            Add(issues, path, code, $"The value must contain at least {min} {unit}.", new(unit, value, minimum, maximum));
         if (maximum is { } max && value > max)
-            Add(issues, path, code, $"The value must contain at most {max} {unit}.");
+            Add(issues, path, code, $"The value must contain at most {max} {unit}.", new(unit, value, minimum, maximum));
     }
 
     private static bool Matches(JsonElement value, string type) => type switch
@@ -397,8 +400,8 @@ public sealed partial class BuiltinJsonSchemaFormatHandler : ISchemaFormatHandle
         && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     private static string PropertyPath(string path, string property) => $"{path}.{property}";
     private static string Invariant(decimal value) => value.ToString(CultureInfo.InvariantCulture);
-    private static void Add(ICollection<SchemaFormatValidationIssue> issues, string path, string code, string message)
+    private static void Add(ICollection<SchemaFormatValidationIssue> issues, string path, string code, string message, DataContractLimit? limit = null)
     {
-        if (issues.Count < MaximumIssues) issues.Add(new(path, code, message));
+        if (issues.Count < MaximumIssues) issues.Add(new(path, code, message) { Limit = limit });
     }
 }

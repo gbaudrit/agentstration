@@ -1,0 +1,93 @@
+# Nantes - Alertes
+
+Opt-in **Instance** profile, available under **System > Bootstrap profiles**
+(`/settings/bootstrap`). Select **Nantes - Alertes**, choose its PostgreSQL document
+connection, preview, satisfy any missing input, review again, then apply. The default Development profile does not select it.
+No PowerShell resource-creation script is needed.
+The profile supports both manual application and initial Bootstrap. Initial
+Bootstrap opens authenticated Worker communications after topology creation,
+materializes built-in resources and required extension contributions, then runs
+discovery before creating its consumers. A compatible AWP Worker must be able to
+connect while the authority is still initializing; discovery waits are bounded
+by `Agentstration:Bootstrap:DiscoveryTimeout`.
+
+## Prerequisites
+
+- Enrolled, available `Agentstration.Extensions.OpenApi` and
+  `agentstration.extensions.postgresql` contributions, version `1.0.0`.
+- Configure the enrolled OpenAPI installation with `AllowedDomains` containing
+  `data.nantesmetropole.fr`, using `ExtensionConfiguration` before Nantes (PR #1406),
+  or its normal installation-options screen/startup settings. Keep destination
+  policy enforced. Extension launch/enrollment remains external to this profile.
+- An available AWP Worker capable of the discovered acquisition/discovery Flows.
+- An available PostgreSQL Connected Service selected through the required
+  `documents-database` binding. Its protected exports must satisfy the PostgreSQL
+  JSONB Storage contract. The profile does not create a Vault, Secret or database
+  connection and does not read another copy of the database password.
+- For local standalone use, select **Nantes - Local PostgreSQL connection**
+  (`nantes-postgresql`) before Nantes. That optional infrastructure profile retains
+  the existing `NantesPostgreSql*` configuration inputs and provisions no database.
+- In a managed preview, select `preview-postgresql-documents` first and bind its
+  same-named connection. The preview recipe supplies the private credentials;
+  `NantesPostgreSqlPassword` is unnecessary.
+
+Optional `Agentstration:Bootstrap:Parameters:*` inputs and defaults:
+
+| Suffix | Default |
+| --- | --- |
+| `NantesOpenApiUrl` | `https://data.nantesmetropole.fr` |
+| `NantesNewsUrl` | Full Google News Nantes RSS request URL in the manifest |
+| `NantesAlertsLimit` | `20` (integer) |
+
+Nonempty configured values take precedence over authored defaults. Invalid types
+are rejected. `Agentstration:Bootstrap:DiscoveryTimeout` defaults to ten minutes
+and accepts one second through thirty minutes.
+
+## Composition and limits
+
+Ten ordered declarations publish the original Alertes Schema, configure JSONB
+Storage against the selected connection, configure local content Storage, configure Nantes OpenAPI and Google News HTTP services, discover and
+activate the two explicitly selected operations, create their Data Sources, then
+create the aggregating Knowledge Source. No model or transformation Flow is added.
+
+The supplied published Schema retains its `$defs`, `$ref` and nullable `anyOf`.
+The explicit acquisition Schema represents nullable geolocation with the equivalent
+`type: [object, null]` declaration supported by the bounded acquisition validator.
+Content is unchanged: Nantes retains `{total_count, results}`; RSS retains the
+builtin `{mediaType, content}` envelope and original XML.
+
+Nantes responses use JSONB's current 65,536-byte per-document limit. RSS and
+Knowledge output use local Storage with a 10 MiB bound. The HTTP/Data Source
+limits delivered in #1218 are reused. No truncation, splitting or RSS parsing is
+performed. If a real response exceeds an existing limit, the normal acquisition
+reports its failure.
+
+The first preview does not contact upstream services; discovery-dependent checks
+are marked deferred. Apply shows discovery/Worker waits and the Flow Run link.
+Successful prerequisites remain after a failure. Retry preserves existing resources
+and Secret values; operator edits and disabled operations require explicit review.
+
+After successful application, open the two Data Sources and run their normal
+acquisition actions, then publish a Knowledge Snapshot from **Nantes - Alertes**.
+Profile application itself does not fetch content or install refresh schedules.
+
+After a Release build, an opt-in isolated live check is available from the
+repository root:
+
+```powershell
+./scripts/bootstrap/test-nantes-alertes.ps1 -Live -Acquire
+```
+
+It prompts for the PostgreSQL password, starts its own isolated authority,
+extensions and Worker, applies the **catalogue** twice, performs explicit
+acquisitions/projection, and stops only its own processes. It accesses the real
+public endpoints and writes sample records to the configured development database.
+
+## Composition migration
+
+Existing installations can keep their `nantes-alertes-postgresql` connection; it
+is the binding's default target and is never silently recreated or retargeted.
+For a fresh local instance, compose `nantes-postgresql`, then `nantes-alertes`.
+A preview can instead compose `preview-postgresql-documents`, then Nantes with an
+explicit binding. Existing Vaults and Secrets are retained when upgrading; this
+change neither deletes them nor rotates their values.

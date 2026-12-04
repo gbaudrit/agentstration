@@ -24,6 +24,7 @@ public sealed class DataSourceAcquisitionCompositionResolver(
         Agentstration.ConnectedServices.Contracts.ConnectedServiceDiscoveryFlowReference reference,
         CancellationToken cancellationToken)
     {
+        using var ownerRead = requestScopes.PushSystem();
         var scope = reference.Flow.ScopeRef ?? throw Error("operation_flow_scope_required", "The operation Flow must have an exact scope.");
         var ns = reference.Flow.Namespace ?? ResourceNamespace.Default;
         var flow = await flows.GetExactAsync(scope, new FlowId(reference.Flow.Name, ns), cancellationToken);
@@ -41,7 +42,7 @@ public sealed class DataSourceAcquisitionCompositionResolver(
             throw Error("operation_flow_stale", "The exact operation Flow revision or contract is unavailable.");
         return new(reference.Flow.Name, ns, reference.Version, false, resolved.Graph?.InputSchema,
             resolved.Graph?.OutputSchema, reference.Contract, hash)
-        { ScopeRef = scope };
+        { ScopeRef = scope, DefinitionUseScopeRef = consumerScope };
     }
 
     public async Task<ResolvedDataSourceFlowBinding> ResolveFlowAsync(
@@ -298,7 +299,7 @@ public sealed class DataSourceAcquisitionCompositionResolver(
     private static DataSourceAcquisitionException Error(string code, string message) => new(code, message);
 }
 
-public sealed class DataSourceAcquisitionFlowGateway(FlowRunService runs) : IDataSourceAcquisitionFlowGateway
+public sealed class DataSourceAcquisitionFlowGateway(FlowRunService runs, IRequestContextScopeFactory? requestScopes = null) : IDataSourceAcquisitionFlowGateway
 {
     public async Task<DataSourceFlowRunSnapshot> StartAsync(
         DataSourceFlowRunRequest request,
@@ -306,6 +307,7 @@ public sealed class DataSourceAcquisitionFlowGateway(FlowRunService runs) : IDat
     {
         try
         {
+            using var ownerRead = request.Flow.DefinitionUseScopeRef is not null ? requestScopes?.PushSystem() : null;
             var stored = await runs.EnsureRootAsync(new EnsureRootFlowRunCommand(
                 request.RunId,
                 new FlowId(request.Flow.Name, request.Flow.Namespace),
@@ -327,6 +329,8 @@ public sealed class DataSourceAcquisitionFlowGateway(FlowRunService runs) : IDat
                 Scope(request.WorkspaceId, request.TenantId, request.PrincipalId) with { LogicalScopeRef = request.LogicalScopeRef })
             {
                 DefinitionScopeRef = request.Flow.ScopeRef,
+                DefinitionUseScopeRef = request.Flow.DefinitionUseScopeRef,
+                CompositionDefinitionUseScopes = request.CompositionDefinitionUseScopes,
                 Compositions = request.Compositions,
                 AcceptedCompositionSchemas = true,
                 TransientPayloads = request.TransientPayloads
@@ -350,6 +354,12 @@ public sealed class DataSourceAcquisitionFlowGateway(FlowRunService runs) : IDat
         return stored is null ? null : Snapshot(stored.Value);
     }
 
+    public async Task<DataSourceFlowRunSnapshot?> ObserveAsync(Guid workspaceId, string runId, Guid tenantId, Guid principalId, CancellationToken token)
+    {
+        var stored = await runs.GetAsync(runId, Scope(workspaceId, tenantId, principalId), token);
+        return stored is null ? null : Snapshot(stored.Value, includePayloads: false);
+    }
+
     public async Task<DataSourceFlowRunSnapshot> CancelAsync(
         Guid workspaceId,
         string runId,
@@ -358,9 +368,16 @@ public sealed class DataSourceAcquisitionFlowGateway(FlowRunService runs) : IDat
         CancellationToken cancellationToken) => Snapshot((await runs.CancelAsync(
             runId, Scope(workspaceId, tenantId, principalId), cancellationToken)).Value);
 
+    public async Task ResumePublicationAsync(Guid workspaceId, string runId, Guid tenantId, Guid principalId, CancellationToken token)
+    {
+        try { _ = await runs.ResumePublicationAsync(runId, Scope(workspaceId, tenantId, principalId), token); }
+        catch (FlowValidationException exception) { throw new DataSourceAcquisitionException(exception.Code, exception.Message); }
+        catch (FlowRunNotFoundException) { throw new DataSourceAcquisitionException("data_source_acquisition_not_found", "The accepted execution is unavailable."); }
+    }
+
     private static FlowRunScope Scope(Guid workspaceId, Guid tenantId, Guid principalId) =>
         new(tenantId, new WorkspaceId(workspaceId), principalId);
-    private static DataSourceFlowRunSnapshot Snapshot(FlowRun run) => new(
+    private static DataSourceFlowRunSnapshot Snapshot(FlowRun run, bool includePayloads = true) => new(
         run.Id,
         run.Status switch
         {
@@ -373,18 +390,34 @@ public sealed class DataSourceAcquisitionFlowGateway(FlowRunService runs) : IDat
             FlowRunStatus.TimedOut => DataSourceAcquisitionState.TimedOut,
             _ => DataSourceAcquisitionState.Failed
         },
-        run.Output?.Clone(),
+        includePayloads ? run.Output?.Clone() : null,
         run.Error?.Code,
         run.Error?.Message,
         run.CompletedAt)
     {
         TransientPayloadsAvailable = run.TransientPayloadsAvailable,
+        ProcessingOutput = includePayloads ? run.Steps.SingleOrDefault(step => step.StepName == "transformations" && step.Status == FlowStepRunStatus.Succeeded)?.Output?.Clone() : null,
+        Progress = Progress(run),
+        ContractFailure = Agentstration.Schemas.DataContracts.ParseFailure(run.Error?.Details),
         RootFlowRunId = run.RootFlowRunId,
         FlowName = run.FlowId.Value,
         FlowNamespace = run.FlowId.Namespace,
         DefinitionScope = run.DefinitionScopeRef,
         DefinitionHash = run.Composition?.TemplateHash ?? run.DefinitionHash
     };
+    internal static DataSourceAcquisitionProgress Progress(FlowRun run)
+    {
+        var step = run.Steps.FirstOrDefault(value => value.Status == FlowStepRunStatus.Running)
+            ?? run.Steps.FirstOrDefault(value => value.Status == FlowStepRunStatus.Failed && value.StepType != "output")
+            ?? run.Steps.LastOrDefault(value => value.StepType != "output" && value.Status is FlowStepRunStatus.Succeeded or FlowStepRunStatus.Failed)
+            ?? run.Steps.FirstOrDefault();
+        var state = run.Status.IsTerminal() ? run.Status.ToString() : run.Status == FlowRunStatus.Pending ? "Pending"
+            : step?.OperationProgress?.State ?? run.Status.ToString();
+        return new(step?.StepName ?? "input", state, step?.OperationProgress?.Attempt ?? step?.Attempt ?? 0,
+            step?.StartedAt, run.CompletedAt ?? step?.OperationProgress?.UpdatedAt ?? step?.StartedAt ?? run.CreatedAt,
+            step?.CompletedAt, run.Error?.Code ?? step?.Error?.Code ?? step?.OperationProgress?.ErrorCode);
+    }
+
 }
 
 public sealed class DataSourceArtifactReferenceValidator(IResourceStore store)
