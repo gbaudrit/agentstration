@@ -132,7 +132,9 @@ public sealed class JsonSchemaInputUnionTests
         JsonSchemaInputValidationState? state = null;
         var schema = JsonSerializer.SerializeToElement(new
         {
-            type = "object", properties = new { value = new { type = "string", format } }, required = new[] { "value" }
+            type = "object",
+            properties = new { value = new { type = "string", format } },
+            required = new[] { "value" }
         });
         var editor = context.Render<JsonSchemaInputEditor>(parameters => parameters
             .Add(component => component.Schema, schema)
@@ -213,16 +215,22 @@ public sealed class JsonSchemaInputUnionTests
     {
         var filters = new[] { "title", "description", "link", "publishedAt", "Id" }.Select(field => new
         {
-            type = "object", additionalProperties = false, required = new[] { "field", "operator", "value" },
+            type = "object",
+            additionalProperties = false,
+            required = new[] { "field", "operator", "value" },
             properties = new Dictionary<string, object>
             {
                 ["field"] = new { type = "string", @enum = new[] { field } },
-                ["operator"] = new { type = "string", @enum = field switch
+                ["operator"] = new
                 {
-                    "Id" => new[] { "eq", "ne" },
-                    "publishedAt" => ["eq", "ne", "lt", "le", "gt", "ge"],
-                    _ => ["eq", "ne", "contains", "startswith", "endswith"]
-                } },
+                    type = "string",
+                    @enum = field switch
+                    {
+                        "Id" => new[] { "eq", "ne" },
+                        "publishedAt" => ["eq", "ne", "lt", "le", "gt", "ge"],
+                        _ => ["eq", "ne", "contains", "startswith", "endswith"]
+                    }
+                },
                 ["value"] = field switch
                 {
                     "Id" => Json("""{"type":"string","format":"uuid"}"""),
@@ -233,25 +241,40 @@ public sealed class JsonSchemaInputUnionTests
         });
         return JsonSerializer.SerializeToElement(new
         {
-            type = "object", additionalProperties = false, required = Array.Empty<string>(),
-            properties = new { request = new
+            type = "object",
+            additionalProperties = false,
+            required = Array.Empty<string>(),
+            properties = new
             {
-                type = "object", additionalProperties = false, properties = new
+                request = new
                 {
-                    pageSize = new { type = "integer", minimum = 1, maximum = 50 },
-                    acquisitionId = new { type = "string", maxLength = 128 },
-                    cursor = new { type = "string", maxLength = 65536 },
-                    filters = new { type = "array", maxItems = 16, items = new { oneOf = filters } },
-                    orderby = new { type = "array", maxItems = 4, items = new
+                    type = "object",
+                    additionalProperties = false,
+                    properties = new
                     {
-                        type = "object", additionalProperties = false, required = new[] { "field" }, properties = new
+                        pageSize = new { type = "integer", minimum = 1, maximum = 50 },
+                        acquisitionId = new { type = "string", maxLength = 128 },
+                        cursor = new { type = "string", maxLength = 65536 },
+                        filters = new { type = "array", maxItems = 16, items = new { oneOf = filters } },
+                        orderby = new
                         {
-                            field = new { type = "string", @enum = new[] { "title", "description", "link", "publishedAt" } },
-                            direction = new { type = "string", @enum = new[] { "asc", "desc" } }
+                            type = "array",
+                            maxItems = 4,
+                            items = new
+                            {
+                                type = "object",
+                                additionalProperties = false,
+                                required = new[] { "field" },
+                                properties = new
+                                {
+                                    field = new { type = "string", @enum = new[] { "title", "description", "link", "publishedAt" } },
+                                    direction = new { type = "string", @enum = new[] { "asc", "desc" } }
+                                }
+                            }
                         }
-                    } }
+                    }
                 }
-            } }
+            }
         });
     }
 
