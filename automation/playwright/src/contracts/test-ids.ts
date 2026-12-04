@@ -553,6 +553,7 @@ export const TestIds = {
     flowDetails: 'flow-observability-flow-details',
     runOpen: 'flow-run-open',
     runDialog: 'flow-run-dialog',
+    draftRunDialog: 'flow-designer-run-dialog',
     runSubmit: 'flow-run-submit',
     designer: 'flow-observability-designer',
     designerSave: 'flow-designer-save',

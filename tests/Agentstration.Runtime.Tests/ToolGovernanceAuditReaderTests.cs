@@ -5,11 +5,14 @@ using Agentstration.Flows.Storage.Sqlite;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Runtime;
+using Agentstration.ModelProviders;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Storage.Sqlite;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agentstration.Runtime.Tests;
 
@@ -218,9 +221,116 @@ public sealed class ToolGovernanceAuditReaderTests
         });
     }
 
+    [TestMethod]
+    [DataRow(ToolExecutionOwnerKind.RuntimeRun)]
+    [DataRow(ToolExecutionOwnerKind.FlowRun)]
+    public async Task CaptureIsReadByExactRunAndInvocationAndDeletedWithTheRun(ToolExecutionOwnerKind owner)
+    {
+        await WithStoresAsync(async (runtimeRuns, flowRuns, states) =>
+        {
+            var runtime = await runtimeRuns.CreateAsync(RuntimeRun(), default);
+            var flow = await flowRuns.CreateRunAsync(FlowRun(), default);
+            var isFlow = owner == ToolExecutionOwnerKind.FlowRun;
+            var runId = isFlow ? flow.Value.Id : runtime.Value.Id;
+            var requestContext = CurrentContext();
+            var scope = ResourceScopeRef.Workspace(Workspace.Value);
+            var capture = new ToolResponseCapture("{\"message\":\"retained\"}", 50);
+            var captures = new ToolResponseCaptures(states, flowRuns);
+            var tool = new ToolExecutionContext
+            {
+                OwnerKind = owner, RunId = runId, ScopeRef = scope, ToolId = "lookup", ToolName = "lookup",
+                ToolCallId = "logical-call", InvocationId = "attempt-1"
+            };
+            await captures.PublishAsync(new ToolExecutionCompleted(tool, DateTimeOffset.UnixEpoch, TimeSpan.Zero)
+            { Response = capture }, default);
+            var modelResult = JsonSerializer.Deserialize<JsonElement>("""{"corpus":{"reference":"fixture:corpus"}}""");
+            using var model = new ToolInputModel();
+            var gateway = new RuntimeWorkerOperationGateway(model, null!, null!, states, flowRuns, null!, null!, null!, null!,
+                TimeProvider.System, requestContext, NullLogger<RuntimeWorkerOperationGateway>.Instance,
+                runtimeRuns: runtimeRuns, captures: captures, captureOptions: new());
+            var agent = new RuntimeExecutionAgentMaterial("agent-material", "agent", Guid.NewGuid(), "agent", 1, "revision",
+                "hash", "handler", "Agent", "Agent", "Instructions", "default-reasoning", ResourceNamespace.Default, []);
+            var request = new RuntimeGovernedModelRequest(agent,
+                [new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("private-prompt")]),
+                 new(RuntimeMessageRole.Tool, [new RuntimeGovernedModelToolResult(tool.ToolCallId, modelResult)])],
+                [], new RuntimeExecutionOptions { PersistToolResponses = true }, Tenant, Workspace, Principal)
+            { RunId = runId, StepName = isFlow ? "agent" : null, AllowToolInputCapture = true };
+            await gateway.InvokeModelAsync(request, default);
+            await gateway.InvokeModelAsync(request with { AllowToolInputCapture = false }, default);
+            Assert.IsTrue(JsonElement.DeepEquals(modelResult, model.ReceivedToolResult));
+
+            Guid modelCallId;
+            if (isFlow)
+            {
+                var history = await flowRuns.ListRunEventsExactAsync(scope, runId, 0, default);
+                var modelCalls = history.Select(FlowModelCall.Read).OfType<FlowModelCall>().ToArray();
+                Assert.HasCount(2, modelCalls);
+                modelCallId = modelCalls.Single(call => call.HasToolInput).Id;
+            }
+            else
+            {
+                var history = await runtimeRuns.ListEventsExactAsync(scope, runId, 0, default);
+                var modelCalls = history.Select(item => item.ModelCall).OfType<RuntimeModelCall>().ToArray();
+                Assert.HasCount(2, modelCalls);
+                modelCallId = modelCalls.Single(call => call.HasToolInput).Id;
+            }
+            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, requestContext, captures);
+            var query = new ToolGovernanceAuditQuery
+            {
+                OwnerKind = owner, ScopeRef = scope, RunId = runId,
+                ToolCallId = tool.ToolCallId, InvocationId = tool.InvocationId
+            };
+
+            using (requestContext.Push(new RequestContext(Guid.NewGuid(), Tenant, Workspace.Value)))
+            {
+                await Assert.ThrowsExactlyAsync<ToolGovernanceAuditRunNotFoundException>(() => reader.GetResponseAsync(query));
+                await Assert.ThrowsExactlyAsync<ToolGovernanceAuditRunNotFoundException>(() => reader.GetModelInputAsync(query, modelCallId));
+            }
+            using var requestScope = requestContext.Push(new RequestContext(Principal, Tenant, Workspace.Value));
+            Assert.AreEqual(capture, await reader.GetResponseAsync(query));
+            var modelInput = await reader.GetModelInputAsync(query, modelCallId);
+            Assert.IsNotNull(modelInput);
+            Assert.DoesNotContain("private-prompt", modelInput.Content);
+            using var recorded = JsonDocument.Parse(modelInput.Content);
+            Assert.AreEqual(tool.ToolCallId, recorded.RootElement[0].GetProperty("callId").GetString());
+            Assert.IsTrue(JsonElement.DeepEquals(model.ReceivedToolResult, recorded.RootElement[0].GetProperty("result")));
+            Assert.IsNull(await reader.GetModelInputAsync(query, Guid.NewGuid()));
+            Assert.IsNull(await reader.GetResponseAsync(query with { InvocationId = "attempt-2" }));
+
+            if (isFlow) await flowRuns.DeleteRunExactAsync(scope, runId, flow.ETag, default);
+            else await runtimeRuns.DeleteExactAsync(scope, runId, runtime.ETag, default);
+            await Assert.ThrowsExactlyAsync<ToolGovernanceAuditRunNotFoundException>(() => reader.GetResponseAsync(query));
+        });
+    }
+
+    private sealed class ToolInputModel : IChatClientResolver, IChatClient
+    {
+        public JsonElement ReceivedToolResult { get; private set; }
+
+        public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult<IChatClient>(this);
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            var result = messages.Single(message => message.Role == ChatRole.Tool).Contents.OfType<FunctionResultContent>().Single();
+            ReceivedToolResult = JsonSerializer.SerializeToElement(result.Result);
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "done")));
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
     private static CurrentRequestContext CurrentContext() => new();
 
-    private static async Task WithStoresAsync(Func<IRuntimeRunStore, IFlowRepository, Task> test)
+    private static Task WithStoresAsync(Func<IRuntimeRunStore, IFlowRepository, Task> test) =>
+        WithStoresAsync((runtime, flows, _) => test(runtime, flows));
+
+    private static async Task WithStoresAsync(Func<IRuntimeRunStore, IFlowRepository, IRuntimeExecutionStateStore, Task> test)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"agentstration-governance-audit-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -235,7 +345,7 @@ public sealed class ToolGovernanceAuditReaderTests
             var flowRuns = provider.GetRequiredService<IFlowRepository>();
             await runtimeRuns.InitializeAsync(default);
             await flowRuns.InitializeAsync(default);
-            await test(runtimeRuns, flowRuns);
+            await test(runtimeRuns, flowRuns, provider.GetRequiredService<IRuntimeExecutionStateStore>());
         }
         finally
         {

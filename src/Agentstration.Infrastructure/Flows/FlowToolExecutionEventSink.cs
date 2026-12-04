@@ -42,11 +42,11 @@ public sealed class FlowToolExecutionEventSink : IToolExecutionEventSink
             throw new InvalidOperationException("A Flow Run tool execution requires its Workspace and Run identities.");
 
         var runEvent = await runs.AppendRunEventAsync(new FlowRunEvent(
-            workspaceId,
+            context.ScopeRef ?? Agentstration.Resources.ResourceScopeRef.Workspace(workspaceId.Value),
             context.RunId,
             0,
             EventType(executionEvent),
-            context.FlowStepId,
+            context.FlowStepName ?? context.FlowStepId,
             Payload(executionEvent),
             executionEvent.Timestamp), cancellationToken);
         await eventSink.PublishAsync(runEvent, cancellationToken);
@@ -76,6 +76,7 @@ public sealed class FlowToolExecutionEventSink : IToolExecutionEventSink
             context.ExternalToolId,
             context.FlowStepId,
             context.AgentId,
+            context.AgentName,
             context.AgentVersion,
             context.AgentGeneration,
             context.AgentRevisionId,
@@ -103,7 +104,9 @@ public sealed class FlowToolExecutionEventSink : IToolExecutionEventSink
             ErrorType = (executionEvent as ToolExecutionFailed)?.ErrorType,
             ErrorCode = (executionEvent as ToolExecutionFailed)?.ErrorCode,
             FailureKind = (executionEvent as ToolExecutionFailed)?.FailureKind.ToString(),
-            Error = (executionEvent as ToolExecutionFailed)?.ErrorMessage
+            Error = (executionEvent as ToolExecutionFailed)?.ErrorMessage,
+            EstimatedResultTokens = (executionEvent as ToolExecutionCompleted)?.EstimatedResultTokens,
+            HasResponse = (executionEvent as ToolExecutionCompleted)?.Response is not null ? (bool?)true : null
         }, PayloadJsonOptions);
     }
 }

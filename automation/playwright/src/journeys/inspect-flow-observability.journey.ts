@@ -30,10 +30,12 @@ export const inspectFlowObservability: Journey<InspectFlowObservabilityInput> = 
   await observability.openFirstFlowRun();
   await expect(context.pages.page.getByTestId(TestIds.flowObservability.runTokenUsage)).toBeVisible();
   await observability.inspectCausalOutputs();
+  await observability.inspectTokenBreakdown('flow');
   await context.checkpoint({ name: Checkpoints.flowObservability.globalRun, page: context.pages.page, target: context.pages.page.getByTestId(TestIds.flowObservability.runDetails) });
   await observability.createAgentRun(context.consoleUrl, 'dotnet-expert', 'Return a deterministic Agent Run for browser observability.');
   await observability.open(context.consoleUrl, '/agent-runs', 'agentRuns');
   await observability.openFirstAgentRun();
+  await observability.inspectTokenBreakdown('agent');
   await context.checkpoint({ name: Checkpoints.flowObservability.agentRun, page: context.pages.page, target: context.pages.page.getByTestId(TestIds.flowObservability.agentRunner) });
   await observability.open(context.consoleUrl, '/run-events', 'runEvents');
   await context.checkpoint({ name: Checkpoints.flowObservability.events, page: context.pages.page, target: context.pages.page.getByTestId(TestIds.flowObservability.runEvents) });

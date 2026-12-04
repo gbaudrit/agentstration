@@ -482,6 +482,14 @@ public sealed class RuntimeRunTests
         Assert.AreEqual(12, completed.Status.InputTokens);
         Assert.AreEqual(4, completed.Status.OutputTokens);
         Assert.AreEqual(16, completed.Status.TotalTokens);
+        var events = await client.GetFromJsonAsync<RuntimeRunEvent[]>(
+            $"/api/runtime/runs/{run.Id}/eventHistory?scopeRef={Uri.EscapeDataString(ResourceScopeRef.Instance.Value)}");
+        Assert.IsNotNull(events);
+        var call = events.Single(entry => entry.Kind == RuntimeRunEventKind.ModelCallCompleted).ModelCall;
+        Assert.IsNotNull(call);
+        Assert.AreEqual("awp-instance-claim", call.AgentName);
+        Assert.AreEqual(new AgentExecutionUsage(12, 4, 16), call.Usage);
+        Assert.IsTrue(call.Succeeded);
     }
 
     private sealed class UsageReportingModel : IChatClientResolver, IChatClient

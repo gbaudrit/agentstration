@@ -111,6 +111,7 @@ public sealed partial class FlowRunService
         {
             ProcessOrigin = run.ProcessOrigin,
             ErrorOrigin = run.Error?.Origin,
+            TokenUsage = run.TokenUsage,
             ActiveStepName = run.Steps.FirstOrDefault(step => step.Status == FlowStepRunStatus.Running)?.StepName,
             Processes = run.Steps.Where(step => step.Process is not null).ToDictionary(step => step.StepName, step => step.Process!, StringComparer.Ordinal)
         };
@@ -150,7 +151,10 @@ public sealed partial class FlowRunService
                     Property(first.Event.Payload, "ExternalToolId"),
                     Property(last.Event.Payload, "Outcome") ?? ToolStatus(last.Event.Type),
                     Property(first.Event.Payload, "CorrelationId"),
-                    attempts);
+                    attempts)
+                {
+                    AgentName = Property(first.Event.Payload, "AgentName") ?? Property(first.Event.Payload, "AgentId")
+                };
             })
             .OrderBy(value => value.Attempts.FirstOrDefault()?.StartedAt)
             .ThenBy(value => value.LogicalCallId, StringComparer.Ordinal)
@@ -174,7 +178,12 @@ public sealed partial class FlowRunService
             Property(completed?.Event.Payload, "ErrorCode"),
             Property(completed?.Event.Payload, "FailureKind"),
             ordered.Where(value => value.Event.Type == FlowRunEventType.ToolCallGovernanceEvaluated)
-                .Sum(value => ArrayLength(value.Event.Payload, "Governance")));
+                .Sum(value => ArrayLength(value.Event.Payload, "Governance")))
+        {
+            EstimatedResultTokens = PropertyValue(completed?.Event.Payload, "EstimatedResultTokens") is { ValueKind: JsonValueKind.Number } usage
+                && usage.TryGetInt32(out var count) ? count : null,
+            HasResponse = PropertyValue(completed?.Event.Payload, "HasResponse") is { ValueKind: JsonValueKind.True }
+        };
     }
 
     private static string ToolStatus(FlowRunEventType type) => type switch
@@ -201,6 +210,9 @@ public sealed partial class FlowRunService
         && property.ValueKind == JsonValueKind.String
             ? property.GetString()
             : null;
+
+    private static JsonElement? PropertyValue(JsonElement? payload, string name) =>
+        payload is { ValueKind: JsonValueKind.Object } value && value.TryGetProperty(name, out var property) ? property : null;
 
     private static double? Number(JsonElement? payload, string name) =>
         payload is { ValueKind: JsonValueKind.Object } value

@@ -1,0 +1,81 @@
+.execution-tool-detail {
+    min-width: 0;
+    margin: var(--space-1) 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+}
+.tool-detail-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--border);
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    background: var(--surface-2);
+}
+.tool-attempt-title, .tool-attempt-context, .tool-attempt-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+.tool-attempt-title, .tool-attempt-context, .tool-attempt-actions { flex-wrap: wrap; }
+.tool-attempt-caption { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
+.tool-attempt-context { color: var(--muted); font-size: .82rem; column-gap: var(--space-3); }
+.tool-attempt-context > span {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    overflow-wrap: anywhere;
+}
+.tool-attempt-actions .button-secondary { gap: var(--space-2); }
+.tool-attempt-body {
+    --attempt-icon-size: 1rem;
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-4);
+}
+.tool-attempt-line {
+    display: grid;
+    grid-template-columns: var(--attempt-icon-size) minmax(0, 1fr);
+    align-items: start;
+    column-gap: var(--space-2);
+    margin: 0;
+    padding-block: var(--space-1);
+    font-size: .875rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+.tool-attempt-line ::deep svg {
+    width: var(--attempt-icon-size);
+    height: var(--attempt-icon-size);
+    margin-block-start: calc((1lh - var(--attempt-icon-size)) / 2);
+}
+.tool-attempt-error { color: var(--color-danger); }
+.tool-attempt-disclosure summary {
+    width: fit-content;
+    color: var(--text);
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+}
+.tool-attempt-disclosure[open] ::deep .tool-attempt-chevron { transform: rotate(90deg); }
+.tool-detail-identifiers, .tool-attempt-disclosure pre {
+    margin: var(--space-1) 0 0;
+    margin-inline-start: calc(var(--attempt-icon-size) + var(--space-2));
+}
+.tool-detail-identifiers ::deep .data-grid { table-layout: fixed; min-width: 0; }
+.tool-detail-identifiers ::deep th:first-child { width: 35%; }
+.tool-detail-identifiers ::deep td { overflow-wrap: anywhere; }
+.tool-attempt-disclosure pre {
+    max-height: 12rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: var(--space-3);
+    background: var(--surface-2);
+    border-radius: var(--radius-md);
+}

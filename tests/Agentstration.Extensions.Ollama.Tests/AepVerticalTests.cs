@@ -1,4 +1,6 @@
+using System.Net;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Extensions.Ollama;
@@ -30,6 +32,51 @@ public sealed class AepVerticalTests
         Assert.AreEqual("medium", inner.Options?.AdditionalProperties?["think"]);
         Assert.AreEqual(8192, inner.Options?.AdditionalProperties?["num_ctx"]);
         Assert.IsTrue(inner.Options?.AdditionalProperties?.ContainsKey("repeat_penalty") == true);
+    }
+
+    [TestMethod]
+    public async Task CrawlToolResultReachesOllamaAsAToolMessageWithItsReferences()
+    {
+        using var transport = new OllamaTransport();
+        using var http = new HttpClient(transport) { BaseAddress = new Uri("http://localhost:11434") };
+        using var api = new OllamaApiClient(http);
+        var provider = new OllamaAepModelProvider(api, api);
+        var result = JsonSerializer.Deserialize<JsonElement>("""
+            {"content":[{"type":"text","text":"{\"corpus\":{\"reference\":\"crawl4ai-content:fixture\"}}"}],
+             "structuredContent":{"corpus":{"reference":"crawl4ai-content:fixture","mediaType":"text/markdown","length":128}}}
+            """);
+        var request = new AepChatRequest("test-model",
+        [
+            new(AepRole.User, [AepContent.FromText("Collect the requested page.")]),
+            new(AepRole.Assistant, [new AepContent { Kind = AepContentKind.ToolCall, ToolCall = new("crawl-1", "web_crawl", JsonSerializer.SerializeToElement(new { })) }]),
+            new(AepRole.Tool, [new AepContent { Kind = AepContentKind.ToolResult, ToolResult = new("crawl-1", result) }])
+        ]);
+
+        await provider.ChatAsync(request, default);
+
+        var toolMessage = transport.Request.GetProperty("messages").EnumerateArray()
+            .Single(message => message.GetProperty("role").GetString() == "tool");
+        using var content = JsonDocument.Parse(toolMessage.GetProperty("content").GetString()!);
+        Assert.AreEqual("crawl-1", content.RootElement.GetProperty("CallId").GetString());
+        Assert.IsTrue(JsonElement.DeepEquals(result, content.RootElement.GetProperty("Result")));
+    }
+
+    private sealed class OllamaTransport : HttpMessageHandler
+    {
+        public JsonElement Request { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.AreEqual("/api/chat", request.RequestUri?.AbsolutePath);
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            Request = body.RootElement.Clone();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                    {"model":"test-model","message":{"role":"assistant","content":"done"},"done":true,"done_reason":"stop"}
+                    """ + "\n", Encoding.UTF8, "application/x-ndjson")
+            };
+        }
     }
 
     private static AepChatRequest Request() => new("test-model", [new(AepRole.User, [AepContent.FromText("ping")])]);

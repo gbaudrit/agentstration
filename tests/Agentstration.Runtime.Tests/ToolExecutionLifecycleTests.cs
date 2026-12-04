@@ -504,6 +504,33 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task ResponseCaptureIsOptInBoundedAndSuppressedForSensitiveContent(bool retain, bool sensitive)
+    {
+        var sink = new RecordingSink();
+        var output = JsonSerializer.SerializeToElement(new { answer = new string('x', 240) });
+        var pipeline = new ToolExecutionPipeline(new DelegateInvoker((_, _) => ValueTask.FromResult<JsonElement?>(output)),
+            [], EmptyToolExecutionHookResolver.Instance, [sink], TimeProvider.System,
+            new ToolExecutionCaptureOptions { MaximumResponseLength = 64 });
+
+        var returned = await pipeline.ExecuteAsync(Context() with
+        { PersistResponse = retain, HasSensitiveArguments = sensitive }, default);
+
+        Assert.IsTrue(JsonElement.DeepEquals(output, returned!.Value));
+        var completed = sink.Events.OfType<ToolExecutionCompleted>().Single();
+        if (retain && !sensitive)
+        {
+            Assert.IsNotNull(completed.Response);
+            Assert.AreEqual(output.GetRawText()[..64], completed.Response.Content);
+            Assert.IsTrue(completed.Response.IsTruncated);
+        }
+        else Assert.IsNull(completed.Response);
+        Assert.AreEqual(sensitive ? null : (int?)((output.GetRawText().Length + 3) / 4), completed.EstimatedResultTokens);
+    }
+
+    [TestMethod]
     public void ArgumentCaptureIsBoundedWhenEnabled()
     {
         var capture = new ToolExecutionCaptureOptions

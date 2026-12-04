@@ -233,7 +233,10 @@ public sealed class RuntimeExecutionMaterialResolver(
                 ? JsonSerializer.SerializeToElement(run.Steps.Where(step => step.Status == FlowStepRunStatus.Succeeded), JsonOptions) : null,
             FlowScopeRef = (run.DefinitionScopeRef ?? run.DefinitionSnapshot.ScopeRef).Value,
             ProcessOrigin = run.ProcessOrigin is null ? null : JsonSerializer.SerializeToElement(run.ProcessOrigin, JsonOptions),
-            ContractContext = run.ContractContext
+            ContractContext = run.ContractContext,
+            PersistToolArguments = run.PersistToolArguments,
+            PersistToolResponses = run.PersistToolResponses,
+            HasSecretInputs = run.SecretInputs.Count > 0
         };
     }
 
