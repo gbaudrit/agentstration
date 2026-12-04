@@ -31,9 +31,9 @@ public sealed partial class SchemaConsoleTests
     }
 
     [TestMethod]
-    [DataRow("en-US", "Validate instance", "sample instance is valid", "declared format")]
-    [DataRow("fr-FR", "Valider l’instance", "L’exemple est valide", "format déclaré")]
-    public void InstancePreviewUsesTheRealUuidValidatorAndDiscardsStaleResults(string locale, string validate, string success, string failure)
+    [DataRow("en-US", "Validate instance", "sample instance is valid", "declared format", "Edit this definition as JSON.", "Use Preview")]
+    [DataRow("fr-FR", "Valider l’instance", "L’exemple est valide", "format déclaré", "Cette définition se modifie en JSON.", "L’onglet Aperçu")]
+    public void InstancePreviewUsesTheRealUuidValidatorAndDiscardsStaleResults(string locale, string validate, string success, string failure, string sourceHint, string previewHint)
     {
         using var culture = new TestCultureScope(locale);
         using var context = Context(new SchemaClientStub([]));
@@ -50,6 +50,11 @@ public sealed partial class SchemaConsoleTests
             }));
 
         Assert.HasCount(1, editor.FindAll("[data-testid='schema-source-only']"));
+        var sourceNote = editor.Find("[data-testid='schema-source-only']");
+        Assert.Contains(sourceHint, sourceNote.TextContent);
+        Assert.Contains(previewHint, sourceNote.TextContent);
+        Assert.IsFalse(sourceNote.ClassList.Contains("inline-warning"));
+        Assert.IsNull(sourceNote.GetAttribute("role"));
         editor.Find("[data-testid='schema-preview-mode']").Click();
         Assert.IsEmpty(editor.FindAll("[data-testid='schema-source-only']"));
         var preview = editor.Find("[data-testid='schema-instance-preview']");

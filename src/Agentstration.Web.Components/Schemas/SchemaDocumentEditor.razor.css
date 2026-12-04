@@ -127,6 +127,7 @@
 }
 
 .schema-instance-preview { display: grid; gap: 1rem; min-width: 0; }
+.schema-source-note { margin: 0; font-size: .85rem; line-height: 1.5; }
 .schema-instance-preview[hidden] { display: none; }
 .schema-instance-preview > h3 { margin: .25rem 0 0; }
 .schema-instance-preview > p { margin: 0; }
