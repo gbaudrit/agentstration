@@ -26,6 +26,7 @@ public sealed record EnsureRootFlowRunCommand(
     FlowRunScope Scope)
 {
     public bool TransientPayloads { get; init; }
+    public bool? PersistToolResponses { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool AcceptedCompositionSchemas { get; init; }
     public IReadOnlyDictionary<string, IReadOnlyList<FlowCompositionCall>> Compositions { get; init; } = new Dictionary<string, IReadOnlyList<FlowCompositionCall>>();
@@ -68,6 +69,7 @@ public sealed partial class FlowRunService
                 : command.CompositionDefinitionUseScopes.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal),
             Composition = composed.Receipt,
             TransientPayloads = command.TransientPayloads,
+            PersistToolResponses = command.PersistToolResponses,
             WorkspaceId = command.Scope.WorkspaceId,
             Id = command.RunId,
             FlowId = command.FlowId,
@@ -127,6 +129,7 @@ public sealed partial class FlowRunService
         if (run.TransientPayloads && !run.TransientPayloadsAvailable)
             throw new FlowValidationException("direct_content_unavailable", "The ephemeral execution payload is no longer available.");
         if (run.TransientPayloads != command.TransientPayloads || run.Scope != command.Scope
+            || run.PersistToolResponses != command.PersistToolResponses
             || run.FlowId != command.FlowId
             || run.RootFlowRunId is not null
             || run.NestingDepth != 0

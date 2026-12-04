@@ -123,6 +123,7 @@ internal static class OpenApiSuccessResponseCatalog
     private static OpenApiSuccessResponse? ToolGovernance(string method, string path)
     {
         if (method != "GET" || !path.StartsWith("/api/tool-governance/", StringComparison.OrdinalIgnoreCase)) return null;
+        if (path.EndsWith("/response", StringComparison.OrdinalIgnoreCase)) return Json<ToolResponseCapture>(200, "Get a retained Tool response");
         return Json<ToolGovernanceAuditPage>(200, "List tool governance audit records");
     }
 

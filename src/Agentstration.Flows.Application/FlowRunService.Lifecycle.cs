@@ -134,7 +134,7 @@ public sealed partial class FlowRunService
         return stored;
     }
 
-    public async Task<StoredFlowRun> CreateDraftAsync(FlowDraft draft, FlowRunTrigger trigger, string? startedBy, string? correlationId, JsonElement input, FlowRunScope scope, CancellationToken cancellationToken)
+    public async Task<StoredFlowRun> CreateDraftAsync(FlowDraft draft, FlowRunTrigger trigger, string? startedBy, string? correlationId, JsonElement input, FlowRunScope scope, CancellationToken cancellationToken, bool? persistToolResponses = null)
     {
         var draftScopeRef = draft.ScopeRef ?? ResourceScopeRef.Workspace(draft.WorkspaceId.Value);
         if (draft.WorkspaceId != scope.WorkspaceId || draftScopeRef != scope.AccessScopeRef)
@@ -152,6 +152,7 @@ public sealed partial class FlowRunService
             FlowVersion = validationVersion,
             DefinitionState = FlowDefinitionState.Draft,
             DraftRevision = draft.Revision,
+            PersistToolResponses = persistToolResponses,
             DefinitionHash = draft.DefinitionHash,
             DefinitionScopeRef = snapshot.ScopeRef,
             DefinitionSnapshotId = $"snapshot-{Guid.NewGuid():N}",

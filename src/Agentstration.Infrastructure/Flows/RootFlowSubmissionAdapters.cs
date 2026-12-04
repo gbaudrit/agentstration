@@ -48,7 +48,8 @@ public sealed class RootFlowRunGateway(FlowRunService runs) : IRootFlowRunGatewa
             request.Scope)
         {
             DefinitionScopeRef = request.Target.ScopeRef,
-            SecretInputs = request.SecretInputs
+            SecretInputs = request.SecretInputs,
+            PersistToolResponses = request.PersistToolResponses
         }, cancellationToken);
         return new(stored.Value, stored.ETag);
     }

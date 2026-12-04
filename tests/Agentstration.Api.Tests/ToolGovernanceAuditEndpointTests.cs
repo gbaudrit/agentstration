@@ -72,6 +72,12 @@ public sealed class ToolGovernanceAuditEndpointTests
     {
         public ToolGovernanceAuditQuery? Query { get; private set; }
 
+        public Task<ToolResponseCapture?> GetResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken = default)
+        {
+            Query = query;
+            return Task.FromResult<ToolResponseCapture?>(new("{\"example\":true}", 16));
+        }
+
         public Task<ToolGovernanceAuditPage> ListAsync(
             ToolGovernanceAuditQuery query,
             CancellationToken cancellationToken = default)

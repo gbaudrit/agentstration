@@ -1,0 +1,47 @@
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Localizer
+@inject IServiceProvider Services
+
+<div class="execution-tool-detail">
+    <div class="tool-detail-actions">
+        <span>@T("Attempt", Call.Attempt)</span>
+        <span>@T("CallId") <CopyableValue Value="@Call.CallId" /></span>
+        <span>@T("InvocationId") <CopyableValue Value="@Call.InvocationId" /></span>
+        @if (Call.ToolResource is { } toolResource) { <code class="tool-resource">@toolResource</code> }
+        @if (Call.Provider is { } provider)
+        {
+            <a href="@ResourceOwnershipContext.PreserveNavigation($"/tools/providers/{Uri.EscapeDataString(provider)}", Services)">@T("Provider") · @provider</a>
+        }
+        <a href="@GovernanceUrl">@T("Governance")</a>
+    </div>
+    @if (Call.Error is not null)
+    {
+        <p class="muted">@Call.Error</p>
+    }
+    @if (Call.HasResponse)
+    {
+        <ToolResponseViewer @key="Call.InvocationId" Call="Call" Owner="Owner" Scope="Scope" RunId="@RunId" />
+    }
+    else
+    {
+        <p class="muted">@T("NoResponse")</p>
+    }
+    @if (Call.Arguments is not null)
+    {
+        <details>
+            <summary>@T("Arguments")</summary>
+            <pre>@Preview(Call.Arguments)</pre>
+        </details>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public InspectionToolCall Call { get; set; } = default!;
+    [Parameter, EditorRequired] public ToolExecutionOwnerKind Owner { get; set; }
+    [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
+    [Parameter, EditorRequired] public string RunId { get; set; } = string.Empty;
+
+    private string GovernanceUrl => ResourceOwnershipContext.PreserveNavigation(
+        $"/tool-governance/{(Owner == ToolExecutionOwnerKind.FlowRun ? "flow" : "runtime")}/{Uri.EscapeDataString(RunId)}?scopeRef={Uri.EscapeDataString(Scope.Value)}&toolCallId={Uri.EscapeDataString(Call.CallId)}&invocationId={Uri.EscapeDataString(Call.InvocationId)}", Services);
+    private static string Preview(string value) => value.Length > 8192 ? value[..8192] + "…" : value;
+    private string T(string key, params object[] arguments) => Localizer[key, arguments];
+}

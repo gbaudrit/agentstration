@@ -1,0 +1,116 @@
+@using System.Globalization
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Localizer
+
+<section class="panel execution-tokens" aria-label="@T("Tokens")">
+    <div class="token-header">
+        <h2>@T("Tokens")</h2>
+        @if (WithChildrenChanged.HasDelegate)
+        {
+            <div class="token-scope" role="group" aria-label="@T("Scope")">
+                <button type="button" class="button-secondary" aria-pressed="@(!WithChildren)" @onclick="() => WithChildrenChanged.InvokeAsync(false)">@T("ThisFlow")</button>
+                <button type="button" class="button-secondary" aria-pressed="@WithChildren" @onclick="() => WithChildrenChanged.InvokeAsync(true)">@T("IncludeChildren")</button>
+            </div>
+        }
+    </div>
+    <dl class="token-metrics">
+        <div><dt>@T("Input")</dt><dd>@Count(Totals.Input)</dd></div>
+        <div><dt>@T("Output")</dt><dd>@Count(Totals.Output)</dd></div>
+        <div><dt>@T("Total")</dt><dd>@Count(Totals.Total)</dd></div>
+    </dl>
+    <p class="muted">@T(SummaryKey) @Coverage</p>
+    @if (WithChildren && ChildDetailsUnavailable)
+    {
+        <p class="muted" role="status">@T("ChildDetailsUnavailable")</p>
+    }
+    <h3>@T("Timeline")</h3>
+    <div class="inspect-table-scroll">
+        <table>
+            <thead>
+                <tr><th>@T("StepOrCall")</th><th>@T("Input")</th><th>@T("Output")</th><th>@T("Total")</th><th>@T("Cumulative")</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var row in Rows)
+                {
+                    @RenderRow(row, indented: false)
+                    @if (row.Children is { Count: > 0 } children && !collapsed.Contains(row.Key))
+                    {
+                        @foreach (var child in children)
+                        {
+                            @RenderRow(child, indented: true)
+                        }
+                    }
+                }
+            </tbody>
+            <tfoot>
+                <tr><th scope="row">@T("RunTotal")</th><td>@Count(Totals.Input)</td><td>@Count(Totals.Output)</td><td>@Count(Totals.Total)</td><td>—</td></tr>
+            </tfoot>
+        </table>
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<InspectionTokenRow> Rows { get; set; } = [];
+    [Parameter, EditorRequired] public InspectionTokens Totals { get; set; }
+    [Parameter, EditorRequired] public ToolExecutionOwnerKind Owner { get; set; }
+    [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
+    [Parameter, EditorRequired] public string RunId { get; set; } = string.Empty;
+    [Parameter] public bool Collecting { get; set; }
+    [Parameter] public bool Partial { get; set; }
+    [Parameter] public string? Coverage { get; set; }
+    [Parameter] public bool WithChildren { get; set; }
+    [Parameter] public EventCallback<bool> WithChildrenChanged { get; set; }
+    [Parameter] public bool ChildDetailsUnavailable { get; set; }
+
+    private readonly HashSet<string> collapsed = new(StringComparer.Ordinal);
+    private string? openedTool;
+    private bool HasModelDetail => Rows.Any(row => row.ExpectsUsage || row.Children?.Any(child => child.ExpectsUsage) == true);
+    private string SummaryKey => Collecting ? "Collecting" : !Totals.HasCounts ? "UsageUnavailable" :
+        Partial ? "PartialUsage" : !HasModelDetail ? "SavedTotalsOnly" : "ReportedUsage";
+
+    private RenderFragment RenderRow(InspectionTokenRow row, bool indented) => @<text>
+        <tr @key="row.Key" class="@(indented ? "token-child" : row.Children is { Count: > 0 } ? "token-group" : null)">
+            <th scope="row">
+                @if (row.Children is { Count: > 0 })
+                {
+                    <button class="text-button" type="button" aria-expanded="@(!collapsed.Contains(row.Key))" @onclick="() => ToggleGroup(row.Key)">
+                        <span aria-hidden="true">@(collapsed.Contains(row.Key) ? "▸" : "▾")</span>
+                        @Label(row)
+                    </button>
+                    @if (row.Link is not null) { <a class="step-link" href="@row.Link" aria-label="@T("OpenStep", Label(row))">↗</a> }
+                }
+                else if (row.Tool is { } tool)
+                {
+                    <button class="text-button" type="button" aria-expanded="@(openedTool == row.Key)" @onclick="() => ToggleTool(row.Key)">
+                        <code>@tool.Name</code>
+                    </button>
+                    @if (tool.EstimatedResultTokens is { } estimated)
+                    {
+                        <small class="muted">@T("EstimatedTokens", Count(estimated))</small>
+                    }
+                }
+                else if (row.Link is not null) { <a href="@row.Link">@Label(row)</a> }
+                else { @Label(row) }
+                <small class="muted token-row-meta">
+                    @if (row.At != DateTimeOffset.MaxValue) { <time datetime="@row.At.ToString("O", CultureInfo.InvariantCulture)">@row.At.LocalDateTime.ToString("T", CultureInfo.CurrentCulture)</time> }
+                    @if (row.Agent is { } agent) { <span>@agent</span> }
+                    @if (row.Model is { } model) { <span>@model</span> }
+                </small>
+                @if (row.Status is { } status && !string.Equals(status, "Succeeded", StringComparison.OrdinalIgnoreCase))
+                {
+                    <small class="muted">@T(ExecutionInspectionPresentation.StatusKey(status))</small>
+                }
+            </th>
+            <td>@Count(row.Tokens.Input)</td><td>@Count(row.Tokens.Output)</td><td>@Count(row.Tokens.Total)</td><td>@Count(row.Cumulative)</td>
+        </tr>
+        @if (row.Tool is { } opened && openedTool == row.Key)
+        {
+            <tr class="tool-call-detail-row"><td colspan="5"><ExecutionToolDetail Call="opened" Owner="Owner" Scope="Scope" RunId="@RunId" /></td></tr>
+        }
+    </text>;
+
+    private string Label(InspectionTokenRow row) => row.LocalizeLabel ? T(row.Label) : row.Label;
+    private void ToggleGroup(string key) { if (!collapsed.Add(key)) collapsed.Remove(key); }
+    private void ToggleTool(string key) => openedTool = openedTool == key ? null : key;
+    private static string Count(long? value) => value?.ToString("N0", CultureInfo.CurrentCulture) ?? "—";
+    private string T(string key, params object[] arguments) => Localizer[key, arguments];
+}

@@ -11,7 +11,30 @@ public static class ToolGovernanceAuditEndpoints
     {
         endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}", ListAsync)
             .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}/response", GetResponseAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         return endpoints;
+    }
+
+    private static async Task<IResult> GetResponseAsync(string ownerKind, string runId, string toolCallId,
+        string invocationId, string? scopeRef, HttpResponse response, IToolGovernanceAuditReader reader,
+        ICurrentRequestContext requestContext, CancellationToken cancellationToken)
+    {
+        response.Headers.CacheControl = "no-store";
+        try
+        {
+            var capture = await reader.GetResponseAsync(new ToolGovernanceAuditQuery
+            {
+                OwnerKind = ParseOwnerKind(ownerKind), RunId = runId, ScopeRef = RequestedScope(requestContext, scopeRef),
+                ToolCallId = toolCallId, InvocationId = invocationId
+            }, cancellationToken);
+            return capture is null ? Results.NotFound() : Results.Ok(capture);
+        }
+        catch (ToolGovernanceAuditRunNotFoundException) { return Results.NotFound(); }
+        catch (ToolGovernanceAuditValidationException exception)
+        {
+            return Results.Problem(statusCode: 400, title: exception.Code, detail: exception.Message);
+        }
     }
 
     private static async Task<IResult> ListAsync(

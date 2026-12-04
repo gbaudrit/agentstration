@@ -218,9 +218,53 @@ public sealed class ToolGovernanceAuditReaderTests
         });
     }
 
+    [TestMethod]
+    [DataRow(ToolExecutionOwnerKind.RuntimeRun)]
+    [DataRow(ToolExecutionOwnerKind.FlowRun)]
+    public async Task CaptureIsReadByExactRunAndInvocationAndDeletedWithTheRun(ToolExecutionOwnerKind owner)
+    {
+        await WithStoresAsync(async (runtimeRuns, flowRuns, states) =>
+        {
+            var runtime = await runtimeRuns.CreateAsync(RuntimeRun(), default);
+            var flow = await flowRuns.CreateRunAsync(FlowRun(), default);
+            var isFlow = owner == ToolExecutionOwnerKind.FlowRun;
+            var runId = isFlow ? flow.Value.Id : runtime.Value.Id;
+            var requestContext = CurrentContext();
+            var scope = ResourceScopeRef.Workspace(Workspace.Value);
+            var capture = new ToolResponseCapture("{\"message\":\"retained\"}", 50);
+            var captures = new ToolResponseCaptures(states, flowRuns);
+            var tool = new ToolExecutionContext
+            {
+                OwnerKind = owner, RunId = runId, ScopeRef = scope, ToolId = "lookup", ToolName = "lookup",
+                ToolCallId = "logical-call", InvocationId = "attempt-1"
+            };
+            await captures.PublishAsync(new ToolExecutionCompleted(tool, DateTimeOffset.UnixEpoch, TimeSpan.Zero)
+            { Response = capture }, default);
+            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, requestContext, captures);
+            var query = new ToolGovernanceAuditQuery
+            {
+                OwnerKind = owner, ScopeRef = scope, RunId = runId,
+                ToolCallId = tool.ToolCallId, InvocationId = tool.InvocationId
+            };
+
+            using (requestContext.Push(new RequestContext(Guid.NewGuid(), Tenant, Workspace.Value)))
+                await Assert.ThrowsExactlyAsync<ToolGovernanceAuditRunNotFoundException>(() => reader.GetResponseAsync(query));
+            using var requestScope = requestContext.Push(new RequestContext(Principal, Tenant, Workspace.Value));
+            Assert.AreEqual(capture, await reader.GetResponseAsync(query));
+            Assert.IsNull(await reader.GetResponseAsync(query with { InvocationId = "attempt-2" }));
+
+            if (isFlow) await flowRuns.DeleteRunExactAsync(scope, runId, flow.ETag, default);
+            else await runtimeRuns.DeleteExactAsync(scope, runId, runtime.ETag, default);
+            await Assert.ThrowsExactlyAsync<ToolGovernanceAuditRunNotFoundException>(() => reader.GetResponseAsync(query));
+        });
+    }
+
     private static CurrentRequestContext CurrentContext() => new();
 
-    private static async Task WithStoresAsync(Func<IRuntimeRunStore, IFlowRepository, Task> test)
+    private static Task WithStoresAsync(Func<IRuntimeRunStore, IFlowRepository, Task> test) =>
+        WithStoresAsync((runtime, flows, _) => test(runtime, flows));
+
+    private static async Task WithStoresAsync(Func<IRuntimeRunStore, IFlowRepository, IRuntimeExecutionStateStore, Task> test)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"agentstration-governance-audit-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -235,7 +279,7 @@ public sealed class ToolGovernanceAuditReaderTests
             var flowRuns = provider.GetRequiredService<IFlowRepository>();
             await runtimeRuns.InitializeAsync(default);
             await flowRuns.InitializeAsync(default);
-            await test(runtimeRuns, flowRuns);
+            await test(runtimeRuns, flowRuns, provider.GetRequiredService<IRuntimeExecutionStateStore>());
         }
         finally
         {

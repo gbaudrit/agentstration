@@ -46,6 +46,7 @@ public interface IToolGovernanceAuditReader
     Task<ToolGovernanceAuditPage> ListAsync(
         ToolGovernanceAuditQuery query,
         CancellationToken cancellationToken = default);
+    Task<ToolResponseCapture?> GetResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken = default);
 }
 
 public sealed class ToolGovernanceAuditValidationException(string code, string message) : Exception(message)

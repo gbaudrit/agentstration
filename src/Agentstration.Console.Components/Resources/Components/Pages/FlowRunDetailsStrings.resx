@@ -366,4 +366,6 @@
   <data name="ContractXml.Actual.syntax" xml:space="preserve"><value>Unreadable XML or prohibited construct</value></data>
   <data name="ContractXml.Actual.definition" xml:space="preserve"><value>Invalid or unsupported XSD definition</value></data>
   <data name="ContractXml.LineOnly" xml:space="preserve"><value>Line {0}</value></data>
+  <data name="EventType.ModelCallCompleted" xml:space="preserve"><value>Model call completed</value></data>
+  <data name="Event.ModelCallCompleted" xml:space="preserve"><value>{0} · Model call completed</value></data>
 </root>

@@ -255,4 +255,7 @@
   <data name="Publication.publication-prepare" xml:space="preserve"><value>Préparer la publication Storage</value></data>
   <data name="Publication.publication-seal" xml:space="preserve"><value>Confirmer la publication Storage</value></data>
   <data name="Publication.publication-register" xml:space="preserve"><value>Enregistrer l’artefact</value></data>
+  <data name="ToolResponses" xml:space="preserve"><value>Réponses des outils</value></data>
+  <data name="ToolResponsesHelp" xml:space="preserve"><value>La limite de capture définie par l’hôte s’applique aux réponses conservées.</value></data>
+  <data name="RetainResponses" xml:space="preserve"><value>Conserver pour cette exécution</value></data>
 </root>

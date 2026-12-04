@@ -1,0 +1,9 @@
+.execution-tool-calls { min-width: 0; margin-bottom: 1rem; }
+.tool-call-header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; margin-bottom: .65rem; }
+.tool-call-header h2 { margin: 0; }
+.inspect-table-scroll { width: 100%; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+thead { background: color-mix(in srgb, currentColor 5%, transparent); }
+th, td { padding: .45rem .6rem; text-align: left; border-bottom: 1px solid var(--border, #b8c5d6); }
+th, td { overflow-wrap: anywhere; }
+.tool-call-name { text-align: left; }

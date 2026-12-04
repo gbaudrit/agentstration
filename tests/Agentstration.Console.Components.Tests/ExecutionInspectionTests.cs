@@ -1,0 +1,96 @@
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Web.Components;
+using Agentstration.Web.Console;
+using Bunit;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Agentstration.Web.Tests;
+
+[TestClass]
+public sealed class ExecutionInspectionTests
+{
+    [TestMethod]
+    public void RuntimeTimelineShowsBothModelCallsAndKeepsToolEstimatesOutOfTheCumulativeTotal()
+    {
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var now = DateTimeOffset.UnixEpoch;
+        var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
+        var run = new RuntimeRun
+        {
+            Id = "run-1", Name = "run-1", WorkspaceId = new(scope.TargetId!.Value),
+            Scope = RuntimeRunScope.Workspace(Guid.NewGuid(), new(scope.TargetId.Value), Guid.NewGuid()),
+            Properties = new() { Agent = new("collector", 1), Input = new() { Messages = [] }, Execution = new() },
+            Status = new() { State = RuntimeRunState.Succeeded, CreatedAt = now, CompletedAt = now.AddSeconds(3) }
+        };
+        var first = new RuntimeModelCall(Guid.NewGuid(), "collector", Guid.NewGuid(), now, true, true, false, new(12, 4, 16));
+        var second = first with { Id = Guid.NewGuid(), RequestedTools = false, ReceivedToolResults = true, Usage = new(24, 6, 30) };
+        RuntimeRunEvent Entry(RuntimeModelCall call, int offset) => new()
+        {
+            ScopeRef = scope, EventId = call.Id, RunId = run.Id, Kind = RuntimeRunEventKind.ModelCallCompleted,
+            Timestamp = now.AddSeconds(offset), ModelCall = call
+        };
+        var tool = new InspectionToolCall("call-1", "attempt-1", "web_crawl", "collector", null,
+            "succeeded", now.AddSeconds(2), 500, 822, false, null, null);
+        var rows = ExecutionInspectionProjection.RuntimeRows(run, [Entry(first, 1), Entry(second, 3)], [tool]);
+        var rendered = context.Render<ExecutionTokenDetails>(parameters => parameters
+            .Add(value => value.Rows, rows)
+            .Add(value => value.Totals, new InspectionTokens(36, 10, 46))
+            .Add(value => value.Owner, ToolExecutionOwnerKind.RuntimeRun)
+            .Add(value => value.Scope, scope)
+            .Add(value => value.RunId, run.Id));
+
+        var details = rendered.FindAll("tbody > tr");
+        Assert.HasCount(5, details);
+        StringAssert.Contains(details[1].TextContent, "tool request");
+        StringAssert.Contains(details[2].TextContent, "822");
+        Assert.AreEqual("—", details[2].LastElementChild!.TextContent);
+        Assert.AreEqual("46", details[3].LastElementChild!.TextContent);
+        StringAssert.Contains(rendered.Find("tfoot").TextContent, "46");
+    }
+
+    [TestMethod]
+    public void ToolResponsesLoadOnDemandAndOnlyABoundedPreviewIsRendered()
+    {
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var contents = new string('a', 8192) + "outside-preview";
+        var audit = new CaptureClient(new(contents, contents.Length + 100));
+        context.Services.AddSingleton<IToolGovernanceAuditClient>(audit);
+        var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
+        var call = new InspectionToolCall("call-1", "attempt-1", "web_crawl", "collector", "collect",
+            "succeeded", DateTimeOffset.UnixEpoch, 500, 822, true, null, null);
+        var rendered = context.Render<ExecutionToolCalls>(parameters => parameters
+            .Add(value => value.Calls, new[] { call })
+            .Add(value => value.Scope, scope)
+            .Add(value => value.Owner, ToolExecutionOwnerKind.FlowRun)
+            .Add(value => value.RunId, "flow-1"));
+
+        rendered.Find("tbody button").Click();
+        Assert.AreEqual(0, audit.Reads);
+        rendered.Find(".tool-response-viewer button").Click();
+        Assert.AreEqual(1, audit.Reads);
+        Assert.AreEqual((scope, "flow-1", "call-1", "attempt-1"), audit.Request);
+        Assert.AreEqual(8192, rendered.Find("pre").TextContent.Length);
+        Assert.DoesNotContain("outside-preview", rendered.Markup);
+        StringAssert.Contains(rendered.Markup, "truncated at the host limit");
+    }
+
+    private sealed class CaptureClient(ToolResponseCapture capture) : IToolGovernanceAuditClient
+    {
+        public int Reads { get; private set; }
+        public (ResourceScopeRef Scope, string Run, string Call, string Invocation) Request { get; private set; }
+
+        public Task<ToolResponseCapture> GetResponseAsync(ToolExecutionOwnerKind ownerKind, string runId,
+            ResourceScopeRef scopeRef, string toolCallId, string invocationId, CancellationToken cancellationToken)
+        {
+            Reads++;
+            Request = (scopeRef, runId, toolCallId, invocationId);
+            return Task.FromResult(capture);
+        }
+
+        public Task<ToolGovernanceAuditPage> GetAsync(ToolExecutionOwnerKind ownerKind, string runId,
+            ResourceScopeRef? scopeRef, long afterSequence, int limit, ToolGovernanceAuditFilters filters,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+}

@@ -1,0 +1,71 @@
+@using System.Globalization
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Localizer
+
+<section class="panel execution-tool-calls" aria-label="@T("ToolCalls")">
+    <div class="tool-call-header">
+        <h2>@T("ToolCalls")</h2>
+        @if (Agents.Length > 1)
+        {
+            <FormField Label="@T("Agent")">
+                <ClearableSelect @bind-Value="selectedAgent" AllowClear="false">
+                    <option value="">@T("AllAgents")</option>
+                    @foreach (var agent in Agents)
+                    {
+                        <option value="@agent">@agent</option>
+                    }
+                </ClearableSelect>
+            </FormField>
+        }
+    </div>
+    @if (Calls.Count == 0)
+    {
+        <p class="muted">@T("NoToolCalls")</p>
+    }
+    else
+    {
+        <div class="inspect-table-scroll">
+            <table>
+                <thead><tr><th>@T("Tool")</th><th>@T("Agent")</th>
+                    @if (Owner == ToolExecutionOwnerKind.FlowRun) { <th>@T("Step")</th> }
+                    <th>@T("Status")</th><th>@T("Duration")</th><th>@T("ResultTokens")</th></tr></thead>
+                <tbody>
+                    @foreach (var call in VisibleCalls)
+                    {
+                        var key = (call.CallId, call.InvocationId);
+                        var open = expanded.Contains(key);
+                        <tr @key="key">
+                            <th scope="row"><button type="button" class="text-button tool-call-name" aria-expanded="@open" @onclick="() => Toggle(key)">
+                                <span aria-hidden="true">@(open ? "▾" : "▸")</span> <code>@call.Name</code>
+                            </button></th>
+                            <td>@(call.Agent ?? "—")</td>
+                            @if (Owner == ToolExecutionOwnerKind.FlowRun) { <td>@(call.Step ?? "—")</td> }
+                            <td><StatusBadge Text="@T(ExecutionInspectionPresentation.StatusKey(call.Status))" Status="@PlatformDashboardService.ToStatus(call.Status)" /></td>
+                            <td>@(call.DurationMilliseconds is { } elapsed ? T("Milliseconds", elapsed.ToString("N0", CultureInfo.CurrentCulture)) : "—")</td>
+                            <td>@(call.EstimatedResultTokens is { } estimate ? $"≈ {estimate.ToString("N0", CultureInfo.CurrentCulture)}" : "—")</td>
+                        </tr>
+                        @if (open)
+                        {
+                            <tr class="tool-call-detail-row"><td colspan="@(Owner == ToolExecutionOwnerKind.FlowRun ? 6 : 5)">
+                                <ExecutionToolDetail Call="call" Owner="Owner" Scope="Scope" RunId="@RunId" />
+                            </td></tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<InspectionToolCall> Calls { get; set; } = [];
+    [Parameter, EditorRequired] public ToolExecutionOwnerKind Owner { get; set; }
+    [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
+    [Parameter, EditorRequired] public string RunId { get; set; } = string.Empty;
+
+    private readonly HashSet<(string, string)> expanded = [];
+    private string selectedAgent = string.Empty;
+    private string[] Agents => Calls.Select(call => call.Agent).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+    private IEnumerable<InspectionToolCall> VisibleCalls => Calls.Where(call => selectedAgent.Length == 0 || call.Agent == selectedAgent);
+    private void Toggle((string, string) key) { if (!expanded.Add(key)) expanded.Remove(key); }
+    private string T(string key, params object[] arguments) => Localizer[key, arguments];
+}

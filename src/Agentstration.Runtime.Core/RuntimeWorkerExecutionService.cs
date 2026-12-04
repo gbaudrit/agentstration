@@ -115,7 +115,7 @@ public sealed class RuntimeWorkerExecutionService(
     {
         ValidateModelRequest(messages, tools);
         var (authorization, material, agent) = await AuthorizeParticipantSideEffectAsync(proof, participantId, turnId, cancellationToken);
-        _ = authorization.Assignment.Turns.SingleOrDefault(value => value.Id == turnId
+        var turn = authorization.Assignment.Turns.SingleOrDefault(value => value.Id == turnId
             && value.AttemptId == turnAttemptId && string.Equals(value.ParticipantId, participantId, StringComparison.Ordinal))
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The model call does not reference an authorized Turn and TurnAttempt.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
@@ -125,7 +125,8 @@ public sealed class RuntimeWorkerExecutionService(
         return await operations.InvokeModelAsync(new RuntimeGovernedModelRequest(
             agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
         {
-            ExecutionScopeRef = material.ScopeRef
+            ExecutionScopeRef = material.ScopeRef, RunId = material.RunId, TurnId = turn.Id,
+            StepName = StepName(authorization.Assignment, turn.StepExecutionId)
         }, lease.Token);
     }
 
@@ -141,7 +142,7 @@ public sealed class RuntimeWorkerExecutionService(
         ValidateModelRequest(messages, tools);
         var (authorization, material, agent) = await AuthorizeParticipantSideEffectAsync(
             proof, participantId, turnId, cancellationToken);
-        _ = authorization.Assignment.Turns.SingleOrDefault(value => value.Id == turnId
+        var turn = authorization.Assignment.Turns.SingleOrDefault(value => value.Id == turnId
             && value.AttemptId == turnAttemptId && string.Equals(value.ParticipantId, participantId, StringComparison.Ordinal))
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid",
                 "The model stream does not reference an authorized Turn and TurnAttempt.");
@@ -154,7 +155,8 @@ public sealed class RuntimeWorkerExecutionService(
             var stream = operations.StreamModelAsync(new RuntimeGovernedModelRequest(
                 agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
             {
-                ExecutionScopeRef = material.ScopeRef
+                ExecutionScopeRef = material.ScopeRef, RunId = material.RunId, TurnId = turn.Id,
+                StepName = StepName(authorization.Assignment, turn.StepExecutionId)
             }, lease.Token);
             return GuardStream(stream, lease, cancellationToken);
         }
@@ -190,10 +192,21 @@ public sealed class RuntimeWorkerExecutionService(
             arguments, authorization.Assignment.TransientPayloads ? false : material is RuntimeDirectAgentExecutionMaterial direct ? direct.Execution.PersistToolArguments : null)
         {
             TransientPayloads = authorization.Assignment.TransientPayloads,
+            PersistResponse = material switch
+            {
+                RuntimeDirectAgentExecutionMaterial directRun => directRun.Execution.PersistToolResponses,
+                RuntimeRootFlowExecutionMaterial flow => flow.PersistToolResponses,
+                _ => null
+            },
+            HasSecretInputs = material is RuntimeRootFlowExecutionMaterial { HasSecretInputs: true },
+            StepName = StepName(authorization.Assignment, turn.StepExecutionId),
             ExecutionScopeRef = material.ScopeRef,
             LogicalScopeRef = material.LogicalScopeRef
         }, lease.Token);
     }
+
+    private static string? StepName(RuntimeWorkerAssignment assignment, Guid? stepId) =>
+        stepId is { } id ? assignment.StepExecutions.Single(step => step.Id == id).StepDefinitionId : null;
 
     public async Task<RuntimeGovernedArtifact> StoreArtifactAsync(
         RuntimeAssignmentOwnershipProof proof,

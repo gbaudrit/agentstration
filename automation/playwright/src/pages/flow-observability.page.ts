@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { TestIds } from '../contracts/test-ids.js';
+import { ExecutionInspectionTextByLocale } from '../locales/expected-text.js';
 import { fillAndCommit } from './controls.js';
 import { selectResourceSection } from './resource-sections.js';
 
@@ -93,12 +94,23 @@ export class FlowObservabilityPage {
     const dialog = this.page.getByTestId(TestIds.flowObservability.runDialog);
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('select')).toHaveCount(1);
+    const retention = Object.values(ExecutionInspectionTextByLocale).map(text =>
+      dialog.getByRole('checkbox', { name: text.retainToolResponse, exact: true }));
+    await expect(retention[0]!.or(retention[1]!)).not.toBeChecked();
     await expect(this.page.getByTestId(TestIds.common.schemaInputEditor)).toBeVisible();
     await expect(this.page.getByTestId(TestIds.common.schemaRawMode)).toBeVisible();
     await expect(this.page.getByTestId(TestIds.flowObservability.runSubmit)).toBeEnabled();
     const dialogWidth = (await dialog.boundingBox())?.width ?? 0;
     if (expectWide) expect(dialogWidth).toBeGreaterThan(800);
     else expect(dialogWidth).toBeLessThanOrEqual(390);
+  }
+
+  public async inspectTokenBreakdown(owner: 'flow' | 'agent'): Promise<void> {
+    await selectResourceSection(this.page, owner === 'flow' ? 'tokens' : 'execution/tokens');
+    const breakdown = this.page.getByRole('region', { name: ExecutionInspectionTextByLocale['en-US'].tokens, exact: true });
+    await expect(breakdown.getByRole('table')).toBeVisible();
+    await expect.poll(() => breakdown.getByRole('row').count()).toBeGreaterThan(3);
+    await selectResourceSection(this.page, 'overview');
   }
 
   public async openTask(consoleUrl: string, taskId: string): Promise<void> {

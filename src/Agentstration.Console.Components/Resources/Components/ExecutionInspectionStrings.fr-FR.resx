@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="Tokens" xml:space="preserve"><value>Tokens</value></data>
+  <data name="ToolCalls" xml:space="preserve"><value>Appels d’outils</value></data>
+  <data name="Agent" xml:space="preserve"><value>Agent</value></data>
+  <data name="AllAgents" xml:space="preserve"><value>Tous les agents</value></data>
+  <data name="Step" xml:space="preserve"><value>Étape</value></data>
+  <data name="Tool" xml:space="preserve"><value>Outil</value></data>
+  <data name="Status" xml:space="preserve"><value>État</value></data>
+  <data name="Duration" xml:space="preserve"><value>Durée</value></data>
+  <data name="ResultTokens" xml:space="preserve"><value>Tokens estimés du résultat</value></data>
+  <data name="NoToolCalls" xml:space="preserve"><value>Aucun appel d’outil enregistré.</value></data>
+  <data name="Milliseconds" xml:space="preserve"><value>{0} ms</value></data>
+  <data name="Attempt" xml:space="preserve"><value>Tentative {0}</value></data>
+  <data name="Governance" xml:space="preserve"><value>Examiner la gouvernance</value></data>
+  <data name="NoResponse" xml:space="preserve"><value>Aucune réponse conservée.</value></data>
+  <data name="Arguments" xml:space="preserve"><value>Arguments</value></data>
+  <data name="Response" xml:space="preserve"><value>Réponse</value></data>
+  <data name="ResponseSize" xml:space="preserve"><value>Aperçu de {0} caractères sur {1}</value></data>
+  <data name="ResponsePreview" xml:space="preserve"><value>Aperçu de la réponse de l’outil</value></data>
+  <data name="ResponseUnavailable" xml:space="preserve"><value>Impossible de charger ou de télécharger la réponse conservée.</value></data>
+  <data name="CaptureTruncated" xml:space="preserve"><value>La capture a été tronquée à la limite définie par l’hôte.</value></data>
+  <data name="ShowResponse" xml:space="preserve"><value>Afficher la réponse</value></data>
+  <data name="Download" xml:space="preserve"><value>Télécharger la capture</value></data>
+  <data name="Loading" xml:space="preserve"><value>Chargement…</value></data>
+  <data name="Scope" xml:space="preserve"><value>Périmètre du comptage des tokens</value></data>
+  <data name="ThisFlow" xml:space="preserve"><value>Ce Flow</value></data>
+  <data name="IncludeChildren" xml:space="preserve"><value>Avec les sous-Flows</value></data>
+  <data name="ChildDetailsUnavailable" xml:space="preserve"><value>Le détail des sous-Flows est indisponible.</value></data>
+  <data name="Input" xml:space="preserve"><value>Entrée</value></data>
+  <data name="Output" xml:space="preserve"><value>Sortie</value></data>
+  <data name="Total" xml:space="preserve"><value>Total</value></data>
+  <data name="Timeline" xml:space="preserve"><value>Détail chronologique</value></data>
+  <data name="StepOrCall" xml:space="preserve"><value>Étape ou appel</value></data>
+  <data name="Cumulative" xml:space="preserve"><value>Cumul</value></data>
+  <data name="RunTotal" xml:space="preserve"><value>Total de l’exécution</value></data>
+  <data name="OpenStep" xml:space="preserve"><value>Ouvrir l’étape {0} dans le graphe</value></data>
+  <data name="EstimatedTokens" xml:space="preserve"><value>Résultat estimé à ≈ {0} tokens</value></data>
+  <data name="Collecting" xml:space="preserve"><value>Collecte des compteurs en cours.</value></data>
+  <data name="UsageUnavailable" xml:space="preserve"><value>La consommation de tokens est indisponible.</value></data>
+  <data name="PartialUsage" xml:space="preserve"><value>Couverture partielle. Les totaux cumulent les compteurs disponibles.</value></data>
+  <data name="SavedTotalsOnly" xml:space="preserve"><value>Seuls les totaux ont été enregistrés pour cette exécution.</value></data>
+  <data name="ReportedUsage" xml:space="preserve"><value>Consommation déclarée par le fournisseur du modèle.</value></data>
+  <data name="RunStarted" xml:space="preserve"><value>Recevoir la demande</value></data>
+  <data name="RunEnded" xml:space="preserve"><value>Terminer l’exécution</value></data>
+  <data name="ModelAfterAndRequestsTool" xml:space="preserve"><value>Appel au modèle après un résultat avec demande d’outil</value></data>
+  <data name="ModelRequestsTool" xml:space="preserve"><value>Appel au modèle · demande d’outil</value></data>
+  <data name="ModelAfterTool" xml:space="preserve"><value>Appel au modèle · après le résultat de l’outil</value></data>
+  <data name="ModelCall" xml:space="preserve"><value>Appel au modèle</value></data>
+  <data name="SavedStepUsage" xml:space="preserve"><value>Consommation enregistrée pour l’étape</value></data>
+  <data name="Unassigned" xml:space="preserve"><value>Appels sans étape identifiée</value></data>
+  <data name="Unavailable" xml:space="preserve"><value>Indisponible</value></data>
+  <data name="Status.Succeeded" xml:space="preserve"><value>Réussi</value></data>
+  <data name="Status.Failed" xml:space="preserve"><value>Échec</value></data>
+  <data name="Status.Cancelled" xml:space="preserve"><value>Annulé</value></data>
+  <data name="Status.Denied" xml:space="preserve"><value>Refusé</value></data>
+  <data name="Status.Running" xml:space="preserve"><value>En cours</value></data>
+  <data name="Status.Skipped" xml:space="preserve"><value>Ignoré</value></data>
+  <data name="Status.NotStarted" xml:space="preserve"><value>Pas commencé</value></data>
+  <data name="Status.TimedOut" xml:space="preserve"><value>Délai dépassé</value></data>
+  <data name="Status.Waiting" xml:space="preserve"><value>En attente</value></data>
+  <data name="ToolResponses" xml:space="preserve"><value>Réponses des outils</value></data>
+  <data name="ToolResponsesHelp" xml:space="preserve"><value>La limite de capture définie par l’hôte s’applique aux réponses conservées.</value></data>
+  <data name="RetainResponses" xml:space="preserve"><value>Conserver pour cette exécution</value></data>
+  <data name="CallId" xml:space="preserve"><value>Identifiant d’appel</value></data>
+  <data name="InvocationId" xml:space="preserve"><value>Identifiant de tentative</value></data>
+  <data name="Provider" xml:space="preserve"><value>Fournisseur</value></data>
+</root>

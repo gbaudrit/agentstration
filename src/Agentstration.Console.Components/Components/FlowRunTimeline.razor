@@ -293,7 +293,7 @@
                 }
                 activeTurns.Clear();
             }
-            activity.Add(TimelineItem.Event(runEvent, runEvent.Type == FlowRunEventType.ParticipantHandoff ? string.Empty : Payload(runEvent.Payload)));
+            activity.Add(TimelineItem.Event(runEvent, ActivityDetail(runEvent)));
         }
         return activity;
     }
@@ -352,6 +352,15 @@
         && property.ValueKind == JsonValueKind.String
             ? property.GetString()
             : null;
+
+    private static string ActivityDetail(FlowRunEvent entry) => entry.Type switch
+    {
+        FlowRunEventType.ParticipantHandoff or FlowRunEventType.ModelCallCompleted => string.Empty,
+        FlowRunEventType.ToolCallStarted or FlowRunEventType.ToolCallCompleted or FlowRunEventType.ToolCallFailed
+            or FlowRunEventType.ToolCallGovernanceEvaluated => string.Join(" · ",
+                new[] { PayloadString(entry.Payload, "ToolName"), PayloadString(entry.Payload, "AgentName") }.OfType<string>()),
+        _ => Payload(entry.Payload)
+    };
 
     private static int? PayloadInt(JsonElement? payload, string propertyName) =>
         payload is { ValueKind: JsonValueKind.Object } value

@@ -260,4 +260,7 @@
   <data name="Publication.publication-prepare" xml:space="preserve"><value>Prepare Storage publication</value></data>
   <data name="Publication.publication-seal" xml:space="preserve"><value>Confirm Storage publication</value></data>
   <data name="Publication.publication-register" xml:space="preserve"><value>Register Artifact</value></data>
+  <data name="ToolResponses" xml:space="preserve"><value>Tool responses</value></data>
+  <data name="ToolResponsesHelp" xml:space="preserve"><value>Retained responses are subject to the host capture limit.</value></data>
+  <data name="RetainResponses" xml:space="preserve"><value>Retain for this execution</value></data>
 </root>

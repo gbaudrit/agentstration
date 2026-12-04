@@ -330,6 +330,7 @@ public sealed record ToolExecutionScope
 
 public sealed record ToolExecutionContext
 {
+    public ResourceScopeRef? ScopeRef { get; init; }
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }
     public bool TransientPayloads { get; init; }
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
@@ -354,12 +355,15 @@ public sealed record ToolExecutionContext
     public Guid? PrincipalId { get; init; }
     public string? RunId { get; init; }
     public string? FlowStepId { get; init; }
+    public string? FlowStepName { get; init; }
     public string? AgentId { get; init; }
+    public string? AgentName { get; init; }
     public long? AgentVersion { get; init; }
     public long? AgentGeneration { get; init; }
     public string? AgentRevisionId { get; init; }
     public string? CorrelationId { get; init; }
     public bool? PersistArguments { get; init; }
+    public bool? PersistResponse { get; init; }
     public JsonElement? Arguments { get; init; }
 }
 
@@ -369,6 +373,8 @@ public sealed record ToolExecutionCaptureOptions
 
     public bool PersistArguments { get; init; }
     public int MaximumArgumentsLength { get; init; } = DefaultMaximumArgumentsLength;
+    public bool PersistResponses { get; init; }
+    public int MaximumResponseLength { get; init; } = 65_536;
 
     public string? CaptureArguments(JsonElement? arguments, bool? persistArgumentsOverride = null)
     {
@@ -384,7 +390,14 @@ public sealed record ToolExecutionCaptureOptions
     {
         if (MaximumArgumentsLength is < 64 or > 1_048_576)
             throw new InvalidOperationException("ToolExecution MaximumArgumentsLength must be between 64 and 1048576 characters.");
+        if (MaximumResponseLength is < 64 or > 1_048_576)
+            throw new InvalidOperationException("ToolExecution MaximumResponseLength must be between 64 and 1048576 characters.");
     }
+}
+
+public sealed record ToolResponseCapture(string Content, int OriginalLength)
+{
+    public bool IsTruncated => Content.Length < OriginalLength;
 }
 
 public interface IToolExecutionPipeline
@@ -429,7 +442,11 @@ public sealed record ToolExecutionGovernanceEvaluated(
 public sealed record ToolExecutionCompleted(
     ToolExecutionContext Context,
     DateTimeOffset Timestamp,
-    TimeSpan Duration) : ToolExecutionLifecycleEvent(Context, Timestamp);
+    TimeSpan Duration) : ToolExecutionLifecycleEvent(Context, Timestamp)
+{
+    public int? EstimatedResultTokens { get; init; }
+    public ToolResponseCapture? Response { get; init; }
+}
 
 public sealed record ToolExecutionFailed(
     ToolExecutionContext Context,

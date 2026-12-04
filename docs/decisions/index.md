@@ -363,3 +363,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 278. [ADR-0278 — Preview access references can use private SMTP notifications](0278-preview-access-references-can-use-private-smtp-notifications.md)
 
 279. [ADR-0279 — Native acquisition publication is durable Flow execution](0279-native-acquisition-publication-is-durable-flow-execution.md)
+
+280. [ADR-0280 — Execution inspection records model calls and bounded Tool responses](0280-execution-inspection-records-model-calls-and-bounded-tool-responses.md)

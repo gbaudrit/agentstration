@@ -1,0 +1,80 @@
+@using System.Globalization
+@using System.Text
+@implements IAsyncDisposable
+@inject IToolGovernanceAuditClient AuditClient
+@inject IJSRuntime JS
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Localizer
+
+<div class="tool-response-viewer">
+    @if (capture is null)
+    {
+        <button type="button" class="button-secondary" disabled="@loading" @onclick="LoadAsync">@T(loading ? "Loading" : "ShowResponse")</button>
+    }
+    else
+    {
+        <div class="response-header">
+            <strong>@T("Response")</strong>
+            <span>@T("ResponseSize", preview.Length.ToString("N0", CultureInfo.CurrentCulture), capture.OriginalLength.ToString("N0", CultureInfo.CurrentCulture))</span>
+            <button type="button" class="button-secondary" @onclick="DownloadAsync">@T("Download")</button>
+        </div>
+        @if (capture.IsTruncated) { <p class="muted">@T("CaptureTruncated")</p> }
+        <pre tabindex="0" aria-label="@T("ResponsePreview")">@preview</pre>
+    }
+    @if (error) { <p class="muted" role="status">@T("ResponseUnavailable")</p> }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public InspectionToolCall Call { get; set; } = default!;
+    [Parameter, EditorRequired] public ToolExecutionOwnerKind Owner { get; set; }
+    [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
+    [Parameter, EditorRequired] public string RunId { get; set; } = string.Empty;
+
+    private const int PreviewLimit = 8192;
+    private readonly CancellationTokenSource lifetime = new();
+    private ToolResponseCapture? capture;
+    private string preview = string.Empty;
+    private bool loading;
+    private bool error;
+    private IJSObjectReference? module;
+
+    private async Task LoadAsync()
+    {
+        loading = true;
+        error = false;
+        try
+        {
+            capture = await AuditClient.GetResponseAsync(Owner, RunId, Scope, Call.CallId, Call.InvocationId, lifetime.Token);
+            var length = Math.Min(PreviewLimit, capture.Content.Length);
+            if (length > 0 && char.IsHighSurrogate(capture.Content[length - 1])) length--;
+            preview = capture.Content[..length];
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException) { error = true; }
+        finally { loading = false; }
+    }
+
+    private async Task DownloadAsync()
+    {
+        if (capture is null) return;
+        try
+        {
+            module ??= await JS.InvokeAsync<IJSObjectReference>("import", lifetime.Token,
+                "./_content/Agentstration.Console.Components/execution-inspection.js");
+            using var streamReference = new DotNetStreamReference(new MemoryStream(Encoding.UTF8.GetBytes(capture.Content)));
+            await module.InvokeVoidAsync("downloadCapture", lifetime.Token, streamReference);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (JSException) { error = true; }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await lifetime.CancelAsync();
+        lifetime.Dispose();
+        if (module is null) return;
+        try { await module.DisposeAsync(); }
+        catch (JSDisconnectedException) { }
+    }
+
+    private string T(string key, params object[] arguments) => Localizer[key, arguments];
+}
