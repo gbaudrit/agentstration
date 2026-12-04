@@ -25,8 +25,7 @@ public sealed partial class DeclarativeBootstrapService(
     IBootstrapExtensionReferenceResolver? extensionReferences = null,
     BootstrapStartupState? startup = null,
     BootstrapResourcePreparation? resourcePreparation = null,
-    TimeProvider? timeProvider = null,
-    BootstrapResourceGraphPlanner? graphPlanner = null)
+    TimeProvider? timeProvider = null)
 {
     private readonly BootstrapExtensionReferencePreparation extensionPreparation = new(extensionReferences);
     private const string ConfigurationSection = "Agentstration:Bootstrap";
@@ -78,65 +77,56 @@ public sealed partial class DeclarativeBootstrapService(
         var planning = new BootstrapPlanningContext();
         var inputs = new List<BootstrapConfigurationInput>();
         var resources = new List<BootstrapResourcePreview>();
-        foreach (var entry in await OrderGraphResourcesAsync(profiles, bindings, selection.Target, cancellationToken))
+        foreach (var profile in profiles)
         {
-            var profile = entry.Profile;
-            var source = entry.Source;
             var operation = new BootstrapResourceOperationContext(profile.Summary.Name, profile.DirectoryPath, profile.Summary.Scope, selection.Target)
             { Inputs = selection.Inputs ?? [] };
-            if (entry.Issues.Count != 0)
+            foreach (var source in profile.Resources)
             {
-                resources.Add(new(profile.Summary.Name, source.Location, source.Resource.Kind, source.Resource.Metadata.Name,
-                    BootstrapResourceDisposition.Invalid, "bootstrap_resource_graph_invalid", Details: entry.Issues.Select(issue =>
-                        new BootstrapResourcePlanDetail(issue.ExpectedKind, issue.Requirement, BootstrapResourceDisposition.Invalid,
-                            issue.Requirement.Length == 0 ? $"resource_graph_invalid_resource:{issue.Code}"
-                                : $"resource_graph_requirement_{issue.Resource.Kind}_{issue.Requirement}:{issue.Code}")
-                        { RequirementDescription = issue.Description, ValidationCode = issue.Code }).ToArray()));
-                continue;
-            }
-            BootstrapResourceDocument resource;
-            try
-            {
-                resource = ResolveResource(source, profile, bindings);
-                resource = await extensionPreparation.ResolveDocumentAsync(resource,
-                    handlers.TryGetValue(resource.Kind, out var owner) ? owner.ExtensionReferencePaths : [],
-                    BootstrapExtensionReferencePreparation.ConsumerScope(operation), fingerprints, cancellationToken);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                resources.Add(new(profile.Summary.Name, source.Location, source.Resource.Kind, source.Resource.Metadata.Name,
-                    BootstrapResourceDisposition.Invalid, exception.Message));
-                continue;
-            }
-            if (!handlers.TryGetValue(resource.Kind, out var handler))
-            {
-                resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
-                    BootstrapResourceDisposition.Invalid, $"Unknown bootstrap resource kind '{resource.Kind}'."));
-                continue;
-            }
-            if (!handler.SupportsProfileScope(profile.Summary.Scope))
-            {
-                resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
-                    BootstrapResourceDisposition.Invalid, $"Resource scope '{handler.Scope}' does not match profile scope '{profile.Summary.Scope}'."));
-                continue;
-            }
-            try
-            {
-                var original = resource;
-                var deferred = false;
-                if (resourcePreparation is not null)
-                    (resource, deferred) = await resourcePreparation.PrepareAsync(resource, operation, planning, false, inputs, fingerprints, cancellationToken);
-                var plan = deferred ? new BootstrapResourcePlanResult(BootstrapResourceDisposition.Create, BootstrapResourcePreparation.PendingDependencies(resource))
-                    : await handler.PlanAsync(resource, operation, planning, cancellationToken);
-                planning.Register(original.Kind, original.Metadata.Name, original.Metadata.Namespace.Value, original);
-                resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
-                    plan.Disposition, deferred ? "bootstrap_validation_after_dependencies" : null, Details: plan.Details)
-                { ValidationDeferred = deferred || resource.Kind == "ConnectedServiceOperationDiscovery" && plan.Disposition == BootstrapResourceDisposition.Create });
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
-                    BootstrapResourceDisposition.Invalid, exception.Message));
+                BootstrapResourceDocument resource;
+                try
+                {
+                    resource = ResolveResource(source, profile, bindings);
+                    resource = await extensionPreparation.ResolveDocumentAsync(resource,
+                        handlers.TryGetValue(resource.Kind, out var owner) ? owner.ExtensionReferencePaths : [],
+                        BootstrapExtensionReferencePreparation.ConsumerScope(operation), fingerprints, cancellationToken);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    resources.Add(new(profile.Summary.Name, source.Location, source.Resource.Kind, source.Resource.Metadata.Name,
+                        BootstrapResourceDisposition.Invalid, exception.Message));
+                    continue;
+                }
+                if (!handlers.TryGetValue(resource.Kind, out var handler))
+                {
+                    resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
+                        BootstrapResourceDisposition.Invalid, $"Unknown bootstrap resource kind '{resource.Kind}'."));
+                    continue;
+                }
+                if (!handler.SupportsProfileScope(profile.Summary.Scope))
+                {
+                    resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
+                        BootstrapResourceDisposition.Invalid, $"Resource scope '{handler.Scope}' does not match profile scope '{profile.Summary.Scope}'."));
+                    continue;
+                }
+                try
+                {
+                    var original = resource;
+                    var deferred = false;
+                    if (resourcePreparation is not null)
+                        (resource, deferred) = await resourcePreparation.PrepareAsync(resource, operation, planning, false, inputs, fingerprints, cancellationToken);
+                    var plan = deferred ? new BootstrapResourcePlanResult(BootstrapResourceDisposition.Create, BootstrapResourcePreparation.PendingDependencies(resource))
+                        : await handler.PlanAsync(resource, operation, planning, cancellationToken);
+                    planning.Register(original.Kind, original.Metadata.Name, original.Metadata.Namespace.Value, original);
+                    resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
+                        plan.Disposition, deferred ? "bootstrap_validation_after_dependencies" : null, Details: plan.Details)
+                    { ValidationDeferred = deferred || resource.Kind == "ConnectedServiceOperationDiscovery" && plan.Disposition == BootstrapResourceDisposition.Create });
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
+                        BootstrapResourceDisposition.Invalid, exception.Message));
+                }
             }
         }
 
@@ -207,113 +197,115 @@ public sealed partial class DeclarativeBootstrapService(
         var bindings = await ResolveBindingsAsync(loaded, selection, fingerprints, cancellationToken, phase != BootstrapStartupPhase.All);
         var prepared = new Dictionary<string, BootstrapResourceDocument>(StringComparer.Ordinal);
         var preparationPlanning = new BootstrapPlanningContext();
-        foreach (var entry in await OrderGraphResourcesAsync(loaded, bindings, selection.Target, cancellationToken))
+        foreach (var profile in loaded)
         {
-            var profile = entry.Profile;
-            var source = entry.Source;
             var operation = new BootstrapResourceOperationContext(profile.Summary.Name, profile.DirectoryPath, profile.Summary.Scope, selection.Target)
             { Inputs = selection.Inputs ?? [] };
-            var resource = ResolveResource(source, profile, bindings);
-            var resolved = await extensionPreparation.ResolveDocumentAsync(resource,
-                handlers[resource.Kind].ExtensionReferencePaths,
-                BootstrapExtensionReferencePreparation.ConsumerScope(operation), fingerprints, cancellationToken);
-            prepared.Add(source.Location, resolved);
-            if (resourcePreparation is not null)
-                _ = await resourcePreparation.PrepareAsync(resolved, operation, preparationPlanning, false, [], fingerprints, cancellationToken);
-            preparationPlanning.Register(resolved.Kind, resolved.Metadata.Name, resolved.Metadata.Namespace.Value, resolved);
+            foreach (var source in profile.Resources)
+            {
+                var resource = ResolveResource(source, profile, bindings);
+                var resolved = await extensionPreparation.ResolveDocumentAsync(resource,
+                    handlers[resource.Kind].ExtensionReferencePaths,
+                    BootstrapExtensionReferencePreparation.ConsumerScope(operation), fingerprints, cancellationToken);
+                prepared.Add(source.Location, resolved);
+                if (resourcePreparation is not null)
+                    _ = await resourcePreparation.PrepareAsync(resolved, operation, preparationPlanning, false, [], fingerprints, cancellationToken);
+                preparationPlanning.Register(resolved.Kind, resolved.Metadata.Name, resolved.Metadata.Namespace.Value, resolved);
+            }
         }
         var executionDigest = ComputeDigest(loaded, preview.Scope, selection.Target, bindings, loadedSelection.SourceProvenance, fingerprints);
         if (!string.Equals(executionDigest, preview.Digest, StringComparison.Ordinal))
             return new(preview, [], "The bootstrap catalog changed while the application was being prepared. Preview the application again.");
         var resources = new List<BootstrapAppliedResource>();
         var executionPlanning = new BootstrapPlanningContext();
-        foreach (var entry in await OrderGraphResourcesAsync(loaded, bindings, selection.Target, cancellationToken))
+        foreach (var profile in loaded)
         {
-            var profile = entry.Profile;
-            var source = entry.Source;
             var operation = new BootstrapResourceOperationContext(profile.Summary.Name, profile.DirectoryPath, profile.Summary.Scope, selection.Target, WaitForDependencies: phase == BootstrapStartupPhase.Resources || waitForDependencies)
             { Inputs = selection.Inputs ?? [], ActorPrincipalId = actorPrincipalId };
-            cancellationToken.ThrowIfCancellationRequested();
-            var resource = source.Resource;
-            if (reportProgress is not null)
-                await reportProgress(new(preview, resources.ToArray(),
-                    new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name, BootstrapResourceDisposition.Create)), cancellationToken);
-            string? error = null;
-            string? observationId = null;
-            try
+            foreach (var source in profile.Resources)
             {
-                resource = prepared[source.Location];
-                if (startupTargetLevel is not null)
-                    observationId = startup?.StartResource(startupTargetLevel, profile.Summary.Name, source.Location,
-                        resource.Kind, resource.Metadata.Name, resource.Metadata.Namespace.Value);
-                var resourceOperation = observationId is { } id
-                    ? operation with { ObserveOperation = (code, state) => startup!.ObserveOperation(id, code, state), StartupResourceId = id, StartupProfileDigest = profile.Summary.Digest }
-                    : operation;
-                var stageStartedAt = (timeProvider ?? TimeProvider.System).GetUtcNow();
-                string? currentStage = null;
-                string? currentRun = null;
-                resourceOperation = resourceOperation with
+                cancellationToken.ThrowIfCancellationRequested();
+                var resource = source.Resource;
+                if (reportProgress is not null)
+                    await reportProgress(new(preview, resources.ToArray(),
+                        new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name, BootstrapResourceDisposition.Create)), cancellationToken);
+                string? error = null;
+                string? observationId = null;
+                try
                 {
-                    ReportStage = async (stage, run, token) =>
+                    resource = prepared[source.Location];
+                    if (startupTargetLevel is not null)
+                        observationId = startup?.StartResource(startupTargetLevel, profile.Summary.Name, source.Location,
+                            resource.Kind, resource.Metadata.Name, resource.Metadata.Namespace.Value);
+                    var resourceOperation = observationId is { } id
+                        ? operation with { ObserveOperation = (code, state) => startup!.ObserveOperation(id, code, state), StartupResourceId = id, StartupProfileDigest = profile.Summary.Digest }
+                        : operation;
+                    var stageStartedAt = (timeProvider ?? TimeProvider.System).GetUtcNow();
+                    string? currentStage = null;
+                    string? currentRun = null;
+                    resourceOperation = resourceOperation with
                     {
-                        if (stage != currentStage) stageStartedAt = (timeProvider ?? TimeProvider.System).GetUtcNow();
-                        currentStage = stage;
-                        currentRun = run ?? currentRun;
-                        resourceOperation.ObserveOperation?.Invoke(stage, "running");
-                        if (observationId is { } startupId && resource.Kind == "ConnectedServiceOperationDiscovery")
-                            startup?.ObserveDiscovery(startupId, stage, currentRun, stageStartedAt,
-                                DataSourceProfileBootstrapResourceHandler.TargetScope(resourceOperation).Value);
-                        if (reportProgress is not null)
-                            await reportProgress(new(preview, resources.ToArray(), new(profile.Summary.Name, source.Location,
-                                resource.Kind, resource.Metadata.Name, BootstrapResourceDisposition.Create))
-                            { Operation = new(stage, stageStartedAt, currentRun) }, token);
-                    }
-                };
-                var declared = resource;
-                if (resourcePreparation is not null)
-                    (resource, _) = await resourcePreparation.PrepareAsync(resource, resourceOperation, executionPlanning, true, [], [], cancellationToken);
-                if (phase == BootstrapStartupPhase.Resources) startup?.ObserveResource(resource.Kind, resource.Metadata.Name);
-                var result = await handlers[resource.Kind].ApplyAsync(resource, resourceOperation, cancellationToken);
-                executionPlanning.Register(declared.Kind, declared.Metadata.Name, declared.Metadata.Namespace.Value, declared);
-                if (observationId is not null) startup?.FinishResource(observationId, result switch
-                {
-                    BootstrapResourceApplyResult.Created => "created",
-                    BootstrapResourceApplyResult.Skipped => "skipped",
-                    _ => "conflict"
-                });
-                if (phase == BootstrapStartupPhase.Resources)
-                    startup?.ObserveResource(resource.Kind, resource.Metadata.Name, result switch
+                        ReportStage = async (stage, run, token) =>
+                        {
+                            if (stage != currentStage) stageStartedAt = (timeProvider ?? TimeProvider.System).GetUtcNow();
+                            currentStage = stage;
+                            currentRun = run ?? currentRun;
+                            resourceOperation.ObserveOperation?.Invoke(stage, "running");
+                            if (observationId is { } startupId && resource.Kind == "ConnectedServiceOperationDiscovery")
+                                startup?.ObserveDiscovery(startupId, stage, currentRun, stageStartedAt,
+                                    DataSourceProfileBootstrapResourceHandler.TargetScope(resourceOperation).Value);
+                            if (reportProgress is not null)
+                                await reportProgress(new(preview, resources.ToArray(), new(profile.Summary.Name, source.Location,
+                                    resource.Kind, resource.Metadata.Name, BootstrapResourceDisposition.Create))
+                                { Operation = new(stage, stageStartedAt, currentRun) }, token);
+                        }
+                    };
+                    var declared = resource;
+                    if (resourcePreparation is not null)
+                        (resource, _) = await resourcePreparation.PrepareAsync(resource, resourceOperation, executionPlanning, true, [], [], cancellationToken);
+                    if (phase == BootstrapStartupPhase.Resources) startup?.ObserveResource(resource.Kind, resource.Metadata.Name);
+                    var result = await handlers[resource.Kind].ApplyAsync(resource, resourceOperation, cancellationToken);
+                    executionPlanning.Register(declared.Kind, declared.Metadata.Name, declared.Metadata.Namespace.Value, declared);
+                    if (observationId is not null) startup?.FinishResource(observationId, result switch
                     {
                         BootstrapResourceApplyResult.Created => "created",
                         BootstrapResourceApplyResult.Skipped => "skipped",
                         _ => "conflict"
                     });
-                var disposition = result switch
+                    if (phase == BootstrapStartupPhase.Resources)
+                        startup?.ObserveResource(resource.Kind, resource.Metadata.Name, result switch
+                        {
+                            BootstrapResourceApplyResult.Created => "created",
+                            BootstrapResourceApplyResult.Skipped => "skipped",
+                            _ => "conflict"
+                        });
+                    var disposition = result switch
+                    {
+                        BootstrapResourceApplyResult.Created => BootstrapResourceDisposition.Create,
+                        BootstrapResourceApplyResult.Skipped => BootstrapResourceDisposition.Skip,
+                        BootstrapResourceApplyResult.Conflict => BootstrapResourceDisposition.Conflict,
+                        _ => throw new InvalidOperationException($"Unsupported bootstrap result '{result}'.")
+                    };
+                    resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name, disposition));
+                    LogResult(result, resource, source.Location);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
                 {
-                    BootstrapResourceApplyResult.Created => BootstrapResourceDisposition.Create,
-                    BootstrapResourceApplyResult.Skipped => BootstrapResourceDisposition.Skip,
-                    BootstrapResourceApplyResult.Conflict => BootstrapResourceDisposition.Conflict,
-                    _ => throw new InvalidOperationException($"Unsupported bootstrap result '{result}'.")
-                };
-                resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name, disposition));
-                LogResult(result, resource, source.Location);
+                    var diagnostic = Agentstration.Infrastructure.Bootstrap.BootstrapFailureDiagnostics.Describe(exception);
+                    if (observationId is not null) startup?.FinishResource(observationId, "failed", diagnostic);
+                    if (phase == BootstrapStartupPhase.Resources) startup?.ObserveResource(resource.Kind, resource.Metadata.Name, "failed");
+                    logger.LogWarning("Bootstrap resource {ResourceKind}/{ResourceName} at {Location} failed ({ExceptionType}, {ReasonCode}, diagnostic {DiagnosticId}).",
+                        resource.Kind, resource.Metadata.Name, source.Location, exception.GetType().Name, diagnostic.Code, diagnostic.DiagnosticId);
+                    var message = "bootstrap_resource_failed";
+                    resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
+                        BootstrapResourceDisposition.Failed, message)
+                    { Failure = diagnostic });
+                    error = message;
+                }
+                if (reportProgress is not null)
+                    await reportProgress(new(preview, resources.ToArray(), null), CancellationToken.None);
+                if (error is not null) return new(preview, resources, error);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                var diagnostic = Agentstration.Infrastructure.Bootstrap.BootstrapFailureDiagnostics.Describe(exception);
-                if (observationId is not null) startup?.FinishResource(observationId, "failed", diagnostic);
-                if (phase == BootstrapStartupPhase.Resources) startup?.ObserveResource(resource.Kind, resource.Metadata.Name, "failed");
-                logger.LogWarning("Bootstrap resource {ResourceKind}/{ResourceName} at {Location} failed ({ExceptionType}, {ReasonCode}, diagnostic {DiagnosticId}).",
-                    resource.Kind, resource.Metadata.Name, source.Location, exception.GetType().Name, diagnostic.Code, diagnostic.DiagnosticId);
-                var message = "bootstrap_resource_failed";
-                resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
-                    BootstrapResourceDisposition.Failed, message)
-                { Failure = diagnostic });
-                error = message;
-            }
-            if (reportProgress is not null)
-                await reportProgress(new(preview, resources.ToArray(), null), CancellationToken.None);
-            if (error is not null) return new(preview, resources, error);
         }
         return new(preview, resources);
     }

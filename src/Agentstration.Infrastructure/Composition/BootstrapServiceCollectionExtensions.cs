@@ -11,16 +11,6 @@ internal static class BootstrapServiceCollectionExtensions
 {
     internal static IServiceCollection AddAgentstrationBootstrapHandlers(this IServiceCollection services)
     {
-        services.AddSingleton<Agentstration.ResourceGraph.Contracts.IResourceGraphFamily, Agentstration.Agents.AgentResourceGraphFamily>();
-        services.AddSingleton<Agentstration.ResourceGraph.Contracts.IResourceGraphFamily, Agentstration.Models.ModelProfileResourceGraphFamily>();
-        services.AddSingleton<Agentstration.ResourceGraph.Contracts.IResourceGraphFamily, Agentstration.Models.ModelProviderResourceGraphFamily>();
-        services.AddSingleton<Agentstration.ResourceGraph.Contracts.IResourceGraphFamily, Agentstration.ConnectedServices.ConnectedServiceResourceGraphFamily>();
-        services.AddSingleton<Agentstration.ResourceGraph.Contracts.IResourceGraphFamily, Agentstration.Storage.StorageResourceGraphFamily>();
-        services.AddSingleton<Agentstration.ResourceGraph.Contracts.IResourceGraphFamily, Agentstration.DataSources.DataSourceResourceGraphFamily>();
-        services.AddSingleton<Agentstration.ResourceGraph.Contracts.IResourceGraphFamily, Agentstration.Knowledge.KnowledgeSourceResourceGraphFamily>();
-        services.AddSingleton<Agentstration.ResourceGraph.Contracts.IResourceGraphFamily, Agentstration.Schemas.SchemaResourceGraphFamily>();
-        services.AddSingleton<Agentstration.ResourceGraph.Contracts.IResourceGraphFamily, DiscoveryResourceGraphFamily>();
-        services.AddScoped<BootstrapResourceGraphPlanner>();
         services.AddScoped<Agentstration.Bootstrap.Contracts.IBootstrapStartupModelCorrections, BootstrapStartupModelCorrectionService>();
         services.TryAddSingleton<AepEnrollmentPolicyOptions>();
         services.AddSingleton<ExtensionEnrollmentPolicyService>();

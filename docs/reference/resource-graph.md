@@ -2,8 +2,9 @@
 
 Resource graphs describe a system before or after its resources exist. They
 reuse native definitions and keep logical references separate from physical
-identity. Bootstrap and SystemGraph consume this capability; the calculation
-engine has no dependency on either consumer or a renderer.
+identity. SystemGraph reuses the family descriptions. Bootstrap can consume this
+capability through a separate adapter; it is not connected in this increment.
+The calculation engine has no dependency on either consumer or a renderer.
 
 ## Projects
 
@@ -84,47 +85,31 @@ references. Neither a name match nor an external resolver callback grants
 permission. Do not expose native definitions or diagnostics across an HTTP/UI
 boundary without the consumer's normal authorization.
 
-## Bootstrap integration
+## Family coverage and consumer integration
 
-Production Bootstrap composition registers `BootstrapResourceGraphPlanner` and
-the available family contributions. Profile bindings are substituted first.
-The planner indexes the supported documents and projects their requirements into
-the generic algorithm. Preview, physical preparation and application use the
-same ordering; family handlers remain responsible for actual validation and
-execution, including stale previews and retry semantics.
-
-Nantes demonstrates the full supported cohort:
-
-```text
-ConnectedService -> discovery -> promised operation -> DataSource
-Local Storage ---------------------------------------> DataSource
-DataSources + local output Storage ------------------> KnowledgeSource
-```
-
-Here arrows mean prerequisite-before-consumer. The stored graph uses the reverse
-direction: dependent-to-prerequisite. The separate Schema and JSONB infrastructure
-declarations do not acquire dependencies invented from the profile's old shape.
-Calculation performs neither discovery nor acquisition.
-
-Code authors can bind the same native promise with
-`source.Uses("operation", discovery.Output("records"))`. The family writes the
-existing `resourceRef`/`output` selector; no physical operation UID is invented.
-Native extension-ID and contribution selectors likewise remain named, unverified
-external requirements until their existing resolution boundary verifies them.
-
-Graph-level external checks remain unverified in this adapter. Native family
-preview/preparation/application performs them before use; `BootstrapGraphPlan`
-does not claim a complete executable graph from unchecked metadata.
-
-`UnmodeledKinds` reports missing family coverage. If any kind is unmodeled, the
-whole composition retains its original sequence and native validation rather
-than moving supported nodes across opaque producers. Current initial coverage
-is Agent, ModelProfile, ModelProvider, Schema, Storage, ConnectedService,
-ConnectedServiceOperationDiscovery, DataSource and KnowledgeSource. This does not
+The initial family descriptions cover Agent, ModelProfile, ModelProvider,
+Schema, Storage, ConnectedService, DataSource and KnowledgeSource. This does not
 claim every possible reference inside those definitions or opaque options is
 modeled. Add coverage with the family, not a kind catalogue in the algorithm layer.
-Staged creation of future Tenant/Workspace targets retains its existing Bootstrap
-handling; the graph is entered once the actual owner scope is known.
+
+SystemGraph Agents and Models reuse these descriptions for current declared
+references; immutable historical publication-pin extraction is unchanged.
+Consumers instantiate the family contributions they need. This increment does
+not register them in Bootstrap or change Bootstrap preview, preparation,
+application ordering, diagnostics or transport contracts.
+
+The library supports named output promises through
+`consumer.Uses("source", producer.Output("records"))`. A producer's family declares
+its outputs and a consumer's family writes the corresponding native selector.
+No physical UID is invented and calculation performs no discovery or acquisition.
+Native extension-ID and contribution selectors remain unverified external
+requirements until an authorized consumer boundary verifies them.
+
+The Bootstrap adapter, discovery-instruction description and Nantes integration
+tests are deferred to the `codex/resource-graph-bootstrap` child branch. Bootstrap
+must still supply its actual scope hierarchy, profile-binding substitution and
+native validation/execution boundaries when that integration is resumed. Existing
+Bootstrap behavior is retained in this increment.
 
 ## Reuse for task dependencies
 
