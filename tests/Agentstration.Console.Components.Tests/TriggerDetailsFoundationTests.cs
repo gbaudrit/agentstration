@@ -23,9 +23,13 @@ public sealed class TriggerDetailsFoundationTests
     public void LegacyFlowScopeLinksAreCanonicalizedToTheSavedTriggerOwner(string legacyOwner)
     {
         using var api = new TriggerHandler();
-        api.Resource = api.Resource with { Definition = api.Resource.Definition with {
-            Target = api.Resource.Definition.Target with { Flow = api.Resource.Definition.Target.Flow! with { ScopeRef = ResourceScopeRef.Parse(legacyOwner) } }
-        } };
+        api.Resource = api.Resource with
+        {
+            Definition = api.Resource.Definition with
+            {
+                Target = api.Resource.Definition.Target with { Flow = api.Resource.Definition.Target.Flow! with { ScopeRef = ResourceScopeRef.Parse(legacyOwner) } }
+            }
+        };
         using var context = Context(api);
         var navigation = context.Services.GetRequiredService<NavigationManager>();
         navigation.NavigateTo(navigation.Uri + "&scopeRef=" + Uri.EscapeDataString(legacyOwner) + "#yaml");
