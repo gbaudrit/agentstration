@@ -9,6 +9,9 @@ using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
+using Agentstration.Web.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -83,6 +86,65 @@ public sealed partial class SecurityApiTests
         Assert.AreEqual(HttpStatusCode.NoContent, revoke.StatusCode);
         var error = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => execution.ValidateAsync(stored.Value.Scope, default).AsTask());
         Assert.AreEqual("flow_run_authorization_denied", error.Code);
+    }
+
+    [TestMethod]
+    public async Task RoutedWorkItemKeepsItsPatUntilRuntimeTakesTheAssignment()
+    {
+        await using var factory = Factory("Local").WithWebHostBuilder(builder =>
+            builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true"));
+        using var owner = UnredirectedClient(factory);
+        await BootstrapAsync(owner, "work-runtime-pat-owner");
+        var context = await owner.GetFromJsonAsync<ConsoleContextView>("/api/identity/context");
+        Assert.IsNotNull(context);
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(context.Context))
+            await ManagementDemoData.SeedAsync(factory.Services, default);
+        using var issued = await owner.PostAsJsonAsync("/api/identity/pat", new
+        {
+            name = "Work execution",
+            workspaceId = context.Context.WorkspaceId,
+            permissions = new[] { AuthorizationPermissions.RunsExecute },
+            expiresAt = DateTimeOffset.UtcNow.AddDays(1)
+        });
+        Assert.AreEqual(HttpStatusCode.Created, issued.StatusCode);
+        var credential = await issued.Content.ReadFromJsonAsync<JsonElement>();
+        var tokenId = credential.GetProperty("metadata").GetProperty("id").GetGuid();
+        using var delegated = UnredirectedClient(factory);
+        delegated.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credential.GetProperty("token").GetString());
+        using var submitted = await delegated.PostAsJsonAsync("/api/work/workitems", new
+        {
+            type = "text",
+            instruction = "Return a test acknowledgement.",
+            requestedAgentId = "sql-expert"
+        });
+        Assert.AreEqual(HttpStatusCode.Created, submitted.StatusCode, await submitted.Content.ReadAsStringAsync());
+
+        // The real Work worker creates an AWP assignment. No AWP worker consumes it until the test requests the material.
+        var runs = factory.Services.GetRequiredService<IRuntimeRunStore>();
+        var assignments = factory.Services.GetRequiredService<RuntimeWorkerAssignmentService>();
+        var scope = ResourceScopeRef.Workspace(context.Context.WorkspaceId);
+        using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        StoredRuntimeRun? run = null;
+        StoredRuntimeWorkerAssignment? assignment = null;
+        while (assignment is null)
+        {
+            run = (await runs.ListExactAsync(scope, "sql-expert", 0, 1, wait.Token)).SingleOrDefault();
+            if (run is not null)
+                assignment = await assignments.GetByTargetExactAsync(scope, RuntimeAssignmentTargetKind.RuntimeRun, run.Value.Id, wait.Token);
+            if (assignment is null) await Task.Delay(TimeSpan.FromMilliseconds(50), wait.Token);
+        }
+        Assert.IsNotNull(run);
+        Assert.AreEqual(tokenId, run.Value.Scope.DelegatingCredentialId);
+        var materials = factory.Services.GetRequiredService<IRuntimeExecutionMaterialResolver>();
+        Assert.IsInstanceOfType<RuntimeDirectAgentExecutionMaterial>(await materials.ResolveAsync(assignment.Value, wait.Token));
+
+        using var revoked = await owner.DeleteAsync($"/api/identity/pat/{tokenId:D}");
+        Assert.AreEqual(HttpStatusCode.NoContent, revoked.StatusCode);
+        var denied = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(
+            () => materials.ResolveAsync(assignment.Value, wait.Token));
+        Assert.AreEqual("runtime_run_authorization_denied", denied.Code);
+        await factory.Services.GetRequiredService<IRuntimeRunExecutionScope>().ValidateAsync(
+            run.Value.Scope with { DelegatingCredentialId = null }, wait.Token);
     }
 
     private sealed class PausedFlowQueue : IFlowRunQueue

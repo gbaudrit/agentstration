@@ -113,10 +113,13 @@
                         <details class="collection-actions-menu">
                             <summary class="button-secondary" aria-label="@Shared["ActionsFor", token.Name]">@Shared["CollectionActions"]</summary>
                             <div class="collection-actions-panel" popover="manual">
-                        <form method="post" asp-page-handler="Rotate">
-                            <input type="hidden" name="tokenId" value="@token.Id" />
-                            <button type="submit" class="button-secondary" data-testid="pat-rotate">@Auth["RotateToken"]</button>
-                        </form>
+                        @if (!token.BootstrapManaged)
+                        {
+                            <form method="post" asp-page-handler="Rotate">
+                                <input type="hidden" name="tokenId" value="@token.Id" />
+                                <button type="submit" class="button-secondary" data-testid="pat-rotate">@Auth["RotateToken"]</button>
+                            </form>
+                        }
                         <form method="post" asp-page-handler="Revoke">
                             <input type="hidden" name="tokenId" value="@token.Id" />
                             <button type="submit" class="danger-action" data-testid="pat-revoke">@Auth["Revoke"]</button>

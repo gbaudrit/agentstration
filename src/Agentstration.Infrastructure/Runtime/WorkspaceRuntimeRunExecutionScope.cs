@@ -1,3 +1,4 @@
+using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
@@ -8,7 +9,10 @@ public sealed class WorkspaceRuntimeRunExecutionScope(
     IIdentityStore identities,
     Agentstration.Identity.Contracts.IAuthorizationService authorization,
     IPlatformAuthorizationService platformAuthorization,
-    IRequestContextScopeFactory scopeFactory) : IRuntimeRunExecutionScope
+    IRequestContextScopeFactory scopeFactory,
+    IPersonalAccessTokenStore tokens,
+    IScopedAuthorizationService scopedAuthorization,
+    TimeProvider timeProvider) : IRuntimeRunExecutionScope
 {
     public async ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken)
         => await ValidateAsync(scope, AuthorizationPermissions.RunsExecute, cancellationToken);
@@ -23,6 +27,16 @@ public sealed class WorkspaceRuntimeRunExecutionScope(
     {
         var principal = await identities.GetPrincipalAsync(scope.PrincipalId, cancellationToken);
         if (principal?.Status != PrincipalStatus.Active) throw Denied();
+        if (scope.DelegatingCredentialId is { } credentialId)
+        {
+            var token = (await tokens.GetCredentialAsync(credentialId, cancellationToken))?.Token;
+            if (token is null || token.PrincipalId != scope.PrincipalId || token.WorkspaceId != scope.WorkspaceId.Value
+                || token.Scope != scope.AccessScopeRef || scope.AccessScopeRef.Kind != ResourceScopeKind.Workspace
+                || !token.Permissions.Contains(permission, StringComparer.Ordinal)
+                || !await PersonalAccessTokenService.IsActiveAsync(tokens, scopedAuthorization, token,
+                    timeProvider.GetUtcNow(), cancellationToken))
+                throw Denied();
+        }
         if (scope.AccessScopeRef.Kind == ResourceScopeKind.Instance)
         {
             if (!await platformAuthorization.IsPlatformAdministratorAsync(scope.PrincipalId, cancellationToken)) throw Denied();

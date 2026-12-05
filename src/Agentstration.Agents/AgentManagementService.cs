@@ -52,8 +52,7 @@ public sealed class AgentManagementService(
     IAgentRevisionRunRetention revisionRunRetention,
     ISecurityAuditWriter audit,
     AgentRevisionRetentionOptions revisionRetentionOptions,
-    ISchemaBindingResolver? schemaBindingResolver = null,
-    IScopedAuthorizationService? scopedAuthorization = null)
+    ISchemaBindingResolver? schemaBindingResolver = null)
 {
     private const string JsonSchemaFormat = "json-schema";
     public static ScopedPermissionDefinition CreatePermission { get; } = new("agents/create",
@@ -76,23 +75,21 @@ public sealed class AgentManagementService(
         await ValidateReferencesAsync(resource, scopeRef, cancellationToken);
     }
 
-    public async Task<StoredResource<AgentResource>> PutAgentAsync(AgentResource resource, string? ifMatch, bool ifNoneMatch, CancellationToken cancellationToken)
+    public Task<StoredResource<AgentResource>> PutAgentAsync(AgentResource resource, string? ifMatch, bool ifNoneMatch, CancellationToken cancellationToken)
     {
         ValidateResource(resource, AgentResourceKinds.Agent);
         ValidateDefinition(resource.Definition);
         var scopeRef = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(AgentResourceKinds.Agent);
-        if (scopedAuthorization is not null && requestContext.AccessMode != ControlPlaneAccessMode.System)
-        {
-            var permissions = await scopedAuthorization.ListEffectiveAsync(scopeRef, cancellationToken);
-            if (!permissions.Contains(CreatePermission.Name, StringComparer.Ordinal)
-                && !permissions.Contains(UpdatePermission.Name, StringComparer.Ordinal))
-                throw new AuthorizationDeniedException("agents/write");
-        }
-        var address = ScopedResourceAddress.Create(scopeRef, resource.Namespace, AgentResourceKinds.Agent, resource.Name);
-        var existing = await store.GetExactAsync<AgentResource>(address, cancellationToken);
-        var permission = existing is null ? CreatePermission : UpdatePermission;
-        return await scopeOperations.WriteAsync(resource, scopeRef, permission.Name,
-            token => SaveAgentAsync(resource, scopeRef, existing, ifMatch, ifNoneMatch, token), cancellationToken);
+        return scopeOperations.WriteWithPermissionsAsync(resource, scopeRef, [CreatePermission.Name, UpdatePermission.Name],
+            async (permissions, token) =>
+            {
+                var address = ScopedResourceAddress.Create(scopeRef, resource.Namespace, AgentResourceKinds.Agent, resource.Name);
+                var existing = await store.GetExactAsync<AgentResource>(address, token);
+                var permission = existing is null ? CreatePermission.Name : UpdatePermission.Name;
+                if (!permissions.Contains(permission, StringComparer.Ordinal))
+                    throw new AuthorizationDeniedException(permission);
+                return await SaveAgentAsync(resource, scopeRef, existing, ifMatch, ifNoneMatch, token);
+            }, cancellationToken);
     }
 
     private async Task<StoredResource<AgentResource>> SaveAgentAsync(AgentResource resource, ResourceScopeRef scopeRef,

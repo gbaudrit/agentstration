@@ -64,7 +64,8 @@ internal static class SecurityServiceCollectionExtensions
         services.AddSingleton<ExternalIdentityAdministrationService>();
         services.AddSingleton<PermissionAuthorizationService>();
         services.AddSingleton<IAuthorizationService>(provider => provider.GetRequiredService<PermissionAuthorizationService>());
-        services.AddSingleton<IScopedAuthorizationService, ScopedAuthorizationService>();
+        services.AddSingleton<ScopedAuthorizationService>();
+        services.AddSingleton<IScopedAuthorizationService>(provider => provider.GetRequiredService<ScopedAuthorizationService>());
         services.AddSingleton<ScopedRoleService>();
         foreach (var permission in ScopedRoleService.Permissions)
             services.AddSingleton(permission);

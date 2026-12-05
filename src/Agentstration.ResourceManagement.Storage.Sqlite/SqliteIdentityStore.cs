@@ -154,7 +154,12 @@ public sealed class SqliteIdentityStore(IDbContextFactory<ResourceManagementDbCo
     public Task AppendAsync(SecurityAuditEvent x, CancellationToken token) => AddAsync(db => db.SecurityAuditEvents.Add(new() { Id = x.Id, Action = x.Action, Outcome = x.Outcome, ActorPrincipalId = x.ActorPrincipalId, TargetPrincipalId = x.TargetPrincipalId, TargetAccountId = x.TargetAccountId, TenantId = x.TenantId, WorkspaceId = x.WorkspaceId, ReasonCode = x.ReasonCode, CorrelationId = x.CorrelationId, OccurredAtUtcTicks = x.OccurredAt.UtcTicks }), token);
     public async Task<IReadOnlyList<SecurityAuditEvent>> ListLatestAsync(int limit, CancellationToken token) { await using var db = await CreateAsync(token); return (await db.SecurityAuditEvents.AsNoTracking().OrderByDescending(x => x.OccurredAtUtcTicks).ThenByDescending(x => x.Id).Take(Math.Clamp(limit, 1, 200)).ToArrayAsync(token)).Select(Map).ToArray(); }
     public async Task<PersonalAccessTokenCredential?> GetCredentialAsync(Guid tokenId, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.PersonalAccessTokens.AsNoTracking().SingleOrDefaultAsync(x => x.Id == tokenId, token); return row is null ? null : new PersonalAccessTokenCredential(Map(row), row.SecretHash.ToArray()); }
-    public async Task<IReadOnlyList<PersonalAccessToken>> ListAsync(Guid principalId, CancellationToken token) { await using var db = await CreateAsync(token); return (await db.PersonalAccessTokens.AsNoTracking().Where(x => x.PrincipalId == principalId).ToArrayAsync(token)).OrderByDescending(x => x.CreatedAt).Select(Map).ToArray(); }
+    public async Task<IReadOnlyList<PersonalAccessToken>> ListAsync(Guid principalId, CancellationToken token, Guid? workspaceId = null)
+    {
+        await using var db = await CreateAsync(token);
+        return (await db.PersonalAccessTokens.AsNoTracking()
+            .Where(x => x.PrincipalId == principalId && (workspaceId == null || x.WorkspaceId == workspaceId)).ToArrayAsync(token)).OrderByDescending(x => x.CreatedAt).Select(Map).ToArray();
+    }
     public Task AddAsync(PersonalAccessTokenCredential credential, CancellationToken token) =>
         AddAsync(db => db.PersonalAccessTokens.Add(ToRow(credential)), token);
 
@@ -185,7 +190,7 @@ public sealed class SqliteIdentityStore(IDbContextFactory<ResourceManagementDbCo
             Name = value.Name,
             TokenPrefix = value.TokenPrefix,
             SecretHash = credential.SecretHash.ToArray(),
-            PermissionsJson = JsonSerializer.Serialize(new PersonalAccessTokenGrants(value.LogicalScope, value.Permissions, value.ParentTokenId), JsonOptions),
+            PermissionsJson = JsonSerializer.Serialize(new PersonalAccessTokenGrants(value.LogicalScope, value.Permissions, value.ParentTokenId, value.BootstrapManaged), JsonOptions),
             CreatedAt = value.CreatedAt,
             ExpiresAt = value.ExpiresAt,
             LastUsedAt = value.LastUsedAt,
@@ -193,7 +198,14 @@ public sealed class SqliteIdentityStore(IDbContextFactory<ResourceManagementDbCo
         };
     }
     public async Task<bool> RevokeAsync(Guid tokenId, Guid principalId, DateTimeOffset revokedAt, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.PersonalAccessTokens.SingleOrDefaultAsync(x => x.Id == tokenId && x.PrincipalId == principalId, token); if (row is null) return false; if (row.RevokedAt is null) { row.RevokedAt = revokedAt; await db.SaveChangesAsync(token); } return true; }
-    public async Task<int> RevokeAllAsync(Guid principalId, DateTimeOffset revokedAt, CancellationToken token) { await using var db = await CreateAsync(token); var rows = await db.PersonalAccessTokens.Where(x => x.PrincipalId == principalId && x.RevokedAt == null).ToArrayAsync(token); foreach (var row in rows) row.RevokedAt = revokedAt; if (rows.Length > 0) await db.SaveChangesAsync(token); return rows.Length; }
+    public async Task<int> RevokeAllAsync(Guid principalId, DateTimeOffset revokedAt, CancellationToken token, Guid? workspaceId = null)
+    {
+        await using var db = await CreateAsync(token);
+        return await db.PersonalAccessTokens
+            .Where(row => row.PrincipalId == principalId && row.RevokedAt == null
+                && (workspaceId == null || row.WorkspaceId == workspaceId))
+            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.RevokedAt, revokedAt), token);
+    }
     public async Task RecordUseAsync(Guid tokenId, DateTimeOffset usedAt, TimeSpan minimumInterval, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.PersonalAccessTokens.SingleOrDefaultAsync(x => x.Id == tokenId, token); if (row is null || row.LastUsedAt is { } previous && usedAt - previous < minimumInterval) return; row.LastUsedAt = usedAt; await db.SaveChangesAsync(token); }
     private async Task<ResourceManagementDbContext> CreateAsync(CancellationToken token) => await contextFactory.CreateDbContextAsync(token);
     private async Task AddAsync(Action<ResourceManagementDbContext> add, CancellationToken token) { await using var db = await CreateAsync(token); add(db); try { await db.SaveChangesAsync(token); } catch (DbUpdateException ex) { throw new ResourceConcurrencyException(ex.InnerException?.Message ?? ex.Message); } }
@@ -224,7 +236,8 @@ public sealed class SqliteIdentityStore(IDbContextFactory<ResourceManagementDbCo
             grants.Permissions, value.CreatedAt, value.ExpiresAt, value.LastUsedAt, value.RevokedAt)
         {
             LogicalScope = grants.LogicalScope,
-            ParentTokenId = grants.ParentTokenId
+            ParentTokenId = grants.ParentTokenId,
+            BootstrapManaged = grants.BootstrapManaged
         };
     }
     private sealed record PersistedPrincipalPreferences(

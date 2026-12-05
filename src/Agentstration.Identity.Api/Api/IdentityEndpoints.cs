@@ -32,7 +32,8 @@ public static class IdentityEndpoints
         group.MapPost("/pat/{tokenId:guid}/rotate", RotatePersonalAccessTokenAsync)
             .RequireAuthorization(AgentstrationPolicies.InteractiveUser)
             .Produces<CreatedPersonalAccessTokenResponse>(StatusCodes.Status201Created)
-            .WithSummary("Replace a personal access token without increasing its grants");
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .WithSummary("Replace an account-managed personal access token without increasing its grants");
         group.MapDelete("/pat", RevokeAllPersonalAccessTokensAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapDelete("/pat/{tokenId:guid}", RevokePersonalAccessTokenAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapGet("/organization/structure", async (IdentityAdministrationService service, CancellationToken token) =>
@@ -43,7 +44,7 @@ public static class IdentityEndpoints
         group.MapGet("/organization", async (IdentityAdministrationService service, CancellationToken token) =>
             Results.Ok(ToResponse(await service.GetCurrentAsync(token)))).RequireAuthorization(AgentstrationPolicies.AuthorizationReader);
         group.MapGet("/workspaces", async (IdentityAdministrationService service, CancellationToken token) =>
-            Results.Ok((await service.GetCurrentAsync(token)).Workspaces)).RequireAuthorization(AgentstrationPolicies.AuthorizationReader);
+            Results.Ok(await service.ListWorkspacesAsync(token))).RequireAuthorization(AgentstrationPolicies.AuthorizationReader);
         group.MapGet("/workspaces/{workspaceId:guid}", GetWorkspaceAsync)
             .RequireAuthorization(AgentstrationPolicies.WorkspaceReader);
         group.MapPost("/workspaces", CreateWorkspaceAsync).RequireAuthorization(AgentstrationPolicies.WorkspaceAdmin);
@@ -297,7 +298,7 @@ public static class IdentityEndpoints
             token.LastUsedAt,
             token.RevokedAt,
             token.RevokedAt is not null ? "Revoked" : token.ExpiresAt <= now ? "Expired" : "Active")
-        { ScopeRef = token.Scope, ParentTokenId = token.ParentTokenId };
+        { ScopeRef = token.Scope, ParentTokenId = token.ParentTokenId, BootstrapManaged = token.BootstrapManaged };
 
     private static async Task<IResult> GetPreferencesAsync(
         HttpContext context,
@@ -613,5 +614,6 @@ public sealed record PersonalAccessTokenResponse(
 {
     public ResourceScopeRef? ScopeRef { get; init; }
     public Guid? ParentTokenId { get; init; }
+    public bool BootstrapManaged { get; init; }
 }
 public sealed record CreatedPersonalAccessTokenResponse(PersonalAccessTokenResponse Metadata, string Token);

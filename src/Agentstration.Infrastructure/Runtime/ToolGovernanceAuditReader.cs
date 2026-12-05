@@ -57,7 +57,7 @@ public sealed class ToolGovernanceAuditReader(
         {
             var scope = RuntimeScope(query.ScopeRef) with { LogicalScopeRef = logicalOverride };
             var stored = await runtimeRuns.GetExactAsync(query.ScopeRef, query.RunId, cancellationToken);
-            if (stored is null || stored.Value.Scope != scope)
+            if (stored is null || (stored.Value.Scope with { DelegatingCredentialId = null }) != scope)
                 throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
         }
         return query;
@@ -115,7 +115,7 @@ public sealed class ToolGovernanceAuditReader(
     {
         var expectedScope = RuntimeScope(query.ScopeRef) with { LogicalScopeRef = logicalScope == query.ScopeRef ? null : logicalScope };
         var stored = await runtimeRuns.GetExactAsync(query.ScopeRef, query.RunId, cancellationToken);
-        if (stored is null || stored.Value.Scope != expectedScope)
+        if (stored is null || (stored.Value.Scope with { DelegatingCredentialId = null }) != expectedScope)
             throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
         var events = await runtimeRuns.ListEventsExactAsync(
             query.ScopeRef,

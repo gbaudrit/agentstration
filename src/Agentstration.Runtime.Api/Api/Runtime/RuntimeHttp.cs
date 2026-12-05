@@ -26,7 +26,8 @@ internal static class RuntimeHttp
         if (current.WorkspaceId != Guid.Empty)
             return RuntimeRunScope.Workspace(current.TenantId, new WorkspaceId(current.WorkspaceId), current.PrincipalId) with
             {
-                LogicalScopeRef = logicalCurrent == physicalCurrent ? null : logicalCurrent
+                LogicalScopeRef = logicalCurrent == physicalCurrent ? null : logicalCurrent,
+                DelegatingCredentialId = current.Restriction?.PersonalAccessTokenId
             };
         return requested.Kind switch
         {

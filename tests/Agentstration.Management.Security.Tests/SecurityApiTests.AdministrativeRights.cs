@@ -197,6 +197,9 @@ public sealed partial class SecurityApiTests
 
         using var reader = UnredirectedClient(factory);
         await LoginAsync(reader, "workspace-role-reader", LocalPassword);
+        var workspaces = await reader.GetFromJsonAsync<Workspace[]>("/api/identity/workspaces");
+        Assert.IsNotNull(workspaces);
+        CollectionAssert.AreEquivalent(new[] { console.Context.WorkspaceId, sibling.Id }, workspaces.Select(value => value.Id).ToArray());
         var members = await reader.GetFromJsonAsync<OrganizationMemberResponse[]>("/api/identity/members");
         Assert.IsNotNull(members);
         Assert.IsTrue(members.Single(member => member.Principal.Id == local.PrincipalId).Roles.Any());

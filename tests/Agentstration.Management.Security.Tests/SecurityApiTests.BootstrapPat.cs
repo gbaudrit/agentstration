@@ -19,7 +19,7 @@ public sealed partial class SecurityApiTests
     [TestMethod]
     public async Task WorkspaceBootstrapStoresOneAgentCatalogTokenInTheVault()
     {
-        await using var factory = Factory("Local").WithWebHostBuilder(builder =>
+        await using var factory = Factory("Local", fullHost: true).WithWebHostBuilder(builder =>
             builder.UseSetting(SecretBootstrapResourceHandler.TrustedPatOriginKey, "http://localhost"));
         using var owner = UnredirectedClient(factory);
         await BootstrapAsync(owner, "bootstrap-pat-owner");
@@ -60,7 +60,17 @@ public sealed partial class SecurityApiTests
         Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await handler.ApplyAsync(plan, operation, default));
         var credentials = await tokens.ListAsync(console.Context.PrincipalId, default);
         Assert.HasCount(1, credentials);
-        CollectionAssert.AreEqual(new[] { "agents/list" }, credentials.Single().Permissions.ToArray());
+        var provisioned = credentials.Single();
+        Assert.IsTrue(provisioned.BootstrapManaged);
+        CollectionAssert.AreEqual(new[] { "agents/list" }, provisioned.Permissions.ToArray());
+        var accountPage = await owner.GetStringAsync("/account/pat");
+        Assert.Contains("pat-revoke", accountPage, StringComparison.Ordinal);
+        Assert.DoesNotContain("pat-rotate", accountPage, StringComparison.Ordinal);
+
+        using var rotate = await owner.PostAsync($"/api/identity/pat/{provisioned.Id:D}/rotate", null);
+        Assert.AreEqual(HttpStatusCode.Conflict, rotate.StatusCode);
+        Assert.Contains("bootstrap_pat_rotation_requires_bootstrap", await rotate.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await handler.ApplyAsync(plan, operation, default));
 
         var reference = new SecretReference(new(ResourceNamespace.Default, SecretResourceKinds.Secret, "bootstrap-agents-pat"), scope);
         var consumer = new SecretResolutionContext(scope, new(ResourceNamespace.Default, "ConnectedService", "agent-catalog"));
@@ -85,6 +95,17 @@ public sealed partial class SecurityApiTests
         Assert.AreEqual(HttpStatusCode.OK, allowed.StatusCode);
         using var denied = await serviceClient.GetAsync("/api/modelproviders");
         Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+
+    [TestMethod]
+    [DataRow("http://api.example.test:8080/a", null)]
+    [DataRow("https://api.example.test:8443/a", "https://api.example.test:8443")]
+    [DataRow("http://localhost:8080/a", "http://localhost:8080")]
+    [DataRow("http://127.0.0.1:8080/a", "http://127.0.0.1:8080")]
+    [DataRow("https://name@api.example.test/a", null)]
+    public void BootstrapSecretOriginRequiresTlsAwayFromLoopback(string destination, string? expected)
+    {
+        Assert.AreEqual(expected, OriginBoundSecret.Origin(destination));
     }
 
     [TestMethod]

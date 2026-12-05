@@ -55,7 +55,7 @@ public sealed class IdentityAdministrationService(
     TimeProvider timeProvider,
     IWorkspaceProvisioner workspaceProvisioner,
     IOperationalTopologyProvisioner operationalTopology,
-    IScopedAuthorizationService scopedAuthorization)
+    ScopedAuthorizationService scopedAuthorization)
 {
     public static ScopedPermissionDefinition CreateTenantPermission { get; } = new("tenants/create", [ResourceScopeKind.Instance]);
 
@@ -122,15 +122,9 @@ public sealed class IdentityAdministrationService(
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.AuthorizationRead, cancellationToken);
         var tenant = await store.GetTenantAsync(context.TenantId, cancellationToken)
             ?? throw new InvalidOperationException("The current tenant no longer exists.");
-        var workspaces = (await store.ListWorkspacesAsync(context.TenantId, cancellationToken))
-            .Where(value => !OperationalTopologyIdentities.IsOperationalWorkspace(value))
-            .ToArray();
-        var visibleRoleScopes = new List<string>();
-        var candidates = workspaces.Select(workspace => ResourceScopeRef.Workspace(workspace.Id))
-            .Prepend(ResourceScopeRef.Tenant(context.TenantId));
-        foreach (var scope in candidates)
-            if ((await scopedAuthorization.ListEffectiveAsync(scope, cancellationToken)).Contains(ScopedRoleService.List, StringComparer.Ordinal))
-                visibleRoleScopes.Add(scope.Value);
+        var workspaces = await ListBusinessWorkspacesAsync(context.TenantId, cancellationToken);
+        var visibleRoleScopes = await scopedAuthorization.ListTenantScopesWithPermissionAsync(
+            ScopedRoleService.List, tenant, workspaces, cancellationToken);
         var memberships = await store.ListMembershipsAsync(context.TenantId, cancellationToken);
         var members = new List<MemberAdministrationView>();
         foreach (var membership in memberships)
@@ -144,6 +138,17 @@ public sealed class IdentityAdministrationService(
         }
         return new TenantAdministrationView(tenant, workspaces, members);
     }
+
+    public async Task<IReadOnlyList<Workspace>> ListWorkspacesAsync(CancellationToken cancellationToken)
+    {
+        var context = requestContext.Current;
+        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.AuthorizationRead, cancellationToken);
+        return await ListBusinessWorkspacesAsync(context.TenantId, cancellationToken);
+    }
+
+    private async Task<Workspace[]> ListBusinessWorkspacesAsync(Guid tenantId, CancellationToken cancellationToken) =>
+        (await store.ListWorkspacesAsync(tenantId, cancellationToken))
+            .Where(value => !OperationalTopologyIdentities.IsOperationalWorkspace(value)).ToArray();
 
     public Task<Workspace> CreateWorkspaceAsync(string name, string displayName, CancellationToken cancellationToken) =>
         CreateWorkspaceAsync(requestContext.Current.TenantId, name, displayName, cancellationToken);

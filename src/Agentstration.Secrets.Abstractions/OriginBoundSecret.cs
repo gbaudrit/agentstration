@@ -11,13 +11,14 @@ public static class OriginBoundSecret
 
     public static string? Origin(string? value) =>
         Uri.TryCreate(value, UriKind.Absolute, out var uri)
-            && uri.Scheme is "http" or "https" && uri.Host.Length > 0 && uri.UserInfo.Length == 0
+            && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)
+            && uri.Host.Length > 0 && uri.UserInfo.Length == 0
             ? uri.GetLeftPart(UriPartial.Authority)
             : null;
 
     public static SecretValue Wrap(string origin, SecretValue value)
     {
-        if (Origin(origin) != origin) throw new ArgumentException("A normalized HTTP origin is required.", nameof(origin));
+        if (Origin(origin) != origin) throw new ArgumentException("An HTTPS or loopback HTTP origin is required.", nameof(origin));
         var originBytes = Encoding.UTF8.GetBytes(origin);
         var bytes = new byte[Marker.Length + originBytes.Length + 1 + value.AccessValue().Length];
         Marker.CopyTo(bytes);
@@ -32,7 +33,7 @@ public static class OriginBoundSecret
 
     public static SecretValue? Unwrap(SecretValue value, string? destinationOrigin)
     {
-        if (!IsWrapped(value) || destinationOrigin is null) return null;
+        if (!IsWrapped(value) || destinationOrigin is null || Origin(destinationOrigin) != destinationOrigin) return null;
         var body = value.AccessValue().Span[Marker.Length..];
         var separator = body.IndexOf((byte)'\n');
         if (separator <= 0 || !body[..separator].SequenceEqual(Encoding.UTF8.GetBytes(destinationOrigin)))

@@ -25,6 +25,56 @@ public sealed class ScopedAuthorizationService(
         return await ListPrincipalEffectiveAsync(principalId, scope, restriction, cancellationToken);
     }
 
+    internal async Task<IReadOnlyList<string>> ListTenantScopesWithPermissionAsync(
+        string permission, Tenant tenant, IReadOnlyList<Workspace> workspaces, CancellationToken cancellationToken)
+    {
+        if (tenant.Status != TenantStatus.Active || requestContext.ActorPrincipalId is not { } principalId
+            || !permissions.TryGetValue(permission, out var definition))
+            return [];
+
+        var tenantScope = ResourceScopeRef.Tenant(tenant.Id);
+        var candidates = workspaces
+            .Where(workspace => workspace.TenantId == tenant.Id && workspace is { Kind: WorkspaceKind.Business, Status: WorkspaceStatus.Active })
+            .Select(workspace => ResourceScopeRef.Workspace(workspace.Id))
+            .Prepend(tenantScope)
+            .Where(scope => definition.Scopes.Contains(scope.Kind))
+            .ToArray();
+        if ((requestContext.CredentialRestriction?.Scope ?? requestContext.SignedDelegationScope) is { } exactScope)
+            return candidates.Contains(exactScope)
+                && (await ListEffectiveAsync(exactScope, cancellationToken)).Contains(permission, StringComparer.Ordinal)
+                ? [exactScope.Value] : [];
+
+        if ((await identities.GetPrincipalAsync(principalId, cancellationToken))?.Status != PrincipalStatus.Active)
+            return [];
+        if (await platformAuthorization.IsPlatformAdministratorAsync(principalId, cancellationToken))
+            return definition.BuiltInGrant is { } builtIn && AuthorizationPermissions.All.Contains(builtIn)
+                ? candidates.Select(scope => scope.Value).ToArray() : [];
+
+        var tenantMembership = await identities.FindMembershipAsync(tenant.Id, principalId, cancellationToken);
+        var workspaceMemberships = (await identities.ListWorkspaceMembershipsAsync(principalId, cancellationToken))
+            .Where(value => value.Status == MembershipStatus.Active)
+            .Select(value => value.WorkspaceId)
+            .ToHashSet();
+        var eligible = candidates.Where(scope => scope.Kind == ResourceScopeKind.Tenant
+            ? tenantMembership?.Status == MembershipStatus.Active
+            : workspaceMemberships.Contains(scope.TargetId!.Value)).ToArray();
+        if (eligible.Length == 0) return [];
+
+        // Tenant grants contribute legacy permissions in eligible Workspaces. Named grants apply at their exact scope.
+        var grants = await identities.ListAssignedRolesAsync(principalId, tenant.Id,
+            eligible.Select(scope => scope.Value).Append(tenantScope.Value).Distinct(StringComparer.Ordinal).ToArray(),
+            cancellationToken);
+        var grantsByScope = grants.ToLookup(grant => grant.Assignment.Scope, StringComparer.Ordinal);
+        var inherited = grantsByScope[tenantScope.Value].SelectMany(grant => grant.Role.Permissions).ToHashSet(StringComparer.Ordinal);
+        return eligible.Where(scope =>
+        {
+            var direct = scope == tenantScope ? inherited : grantsByScope[scope.Value]
+                .SelectMany(grant => grant.Role.Permissions).ToHashSet(StringComparer.Ordinal);
+            return direct.Contains(permission) || definition.BuiltInGrant is { } legacy
+                && (direct.Contains(legacy) || inherited.Contains(legacy));
+        }).Select(scope => scope.Value).ToArray();
+    }
+
     public async Task<bool> HasPrincipalPermissionAsync(Guid principalId, string permission, ResourceScopeRef scope,
         CancellationToken cancellationToken) =>
         (await ListPrincipalEffectiveAsync(principalId, scope, null, cancellationToken)).Contains(permission, StringComparer.Ordinal);

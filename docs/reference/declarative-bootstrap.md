@@ -1013,10 +1013,14 @@ definition:
 list agents in the target Workspace and configure the Secret. Bootstrap stores the
 value before making the credential usable. Reapplying a successfully provisioned
 Secret reuses the binding. The credential remains in the Vault and is absent from the
-profile, application results and history.
+profile, application results and history. The account page and its PAT rotation
+endpoint reserve replacement of this credential for Bootstrap. To replace it,
+provision a new Bootstrap Secret with a separate Vault key, update the Connected
+Service binding, and revoke the previous token.
 
 Set `Agentstration:Bootstrap:TrustedApiOrigin` in server configuration to the trusted
-Agentstration API origin, including its scheme and port. Use the Secret as the
+Agentstration API origin, including its scheme and port. Use HTTPS for remote
+origins. HTTP is accepted on loopback for local development. Use the Secret as the
 `bearerToken` binding of a Workspace OpenAPI Connected Service whose resolved
 `baseUrl` matches that origin. The Vault value carries the same restriction so
 other Secret references to the key cannot release it to another origin. The Connected Service and its discovery still need their usual extension and
