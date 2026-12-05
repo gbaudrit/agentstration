@@ -26,6 +26,8 @@ internal static class AgentsServiceCollectionExtensions
         services.AddSingleton<IAgentRouter, AgentFrameworkAgentRouter>();
         services.AddSingleton(new AgentRevisionRetentionOptions());
         services.AddSingleton<AgentManagementService>();
+        services.AddSingleton(AgentCatalogService.ListPermission);
+        services.AddSingleton<AgentCatalogService>();
         services.AddSingleton<AgentExecutionCoordinator>();
         services.AddSingleton<IAgentExecutionCoordinator>(provider => provider.GetRequiredService<AgentExecutionCoordinator>());
         services.AddSingleton<IAgentRuntimePreparationService, AgentRuntimePreparationService>();

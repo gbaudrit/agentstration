@@ -140,7 +140,8 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(IInternalMcpToolHandler)] = 59,
             [typeof(IFlowVersionActivationGuard)] = 4,
             [typeof(IFlowDeletionGuard)] = 3,
-            [typeof(IWorkExecutionScopeAccessor)] = 2
+            [typeof(IWorkExecutionScopeAccessor)] = 2,
+            [typeof(ScopedPermissionDefinition)] = 6
         };
         foreach (var (contract, count) in contributions)
         {

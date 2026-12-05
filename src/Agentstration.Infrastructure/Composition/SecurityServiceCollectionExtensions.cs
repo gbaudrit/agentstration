@@ -63,6 +63,10 @@ internal static class SecurityServiceCollectionExtensions
         services.AddSingleton<ExternalIdentityLifecycleLock>();
         services.AddSingleton<ExternalIdentityAdministrationService>();
         services.AddSingleton<IAuthorizationService, PermissionAuthorizationService>();
+        services.AddSingleton<IScopedAuthorizationService, ScopedAuthorizationService>();
+        services.AddSingleton<ScopedRoleService>();
+        foreach (var permission in ScopedRoleService.Permissions)
+            services.AddSingleton(permission);
         services.AddSingleton<SecurityAuditService>();
         services.AddSingleton<ISecurityAuditWriter>(provider => provider.GetRequiredService<SecurityAuditService>());
         services.AddSingleton<ILocalEnvironmentBootstrapper, LocalEnvironmentBootstrapper>();

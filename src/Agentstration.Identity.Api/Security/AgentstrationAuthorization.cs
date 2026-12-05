@@ -7,6 +7,22 @@ public sealed record WorkspacePermissionRequirement(string Permission) : IAuthor
 
 public sealed record PlatformAdministratorRequirement : IAuthorizationRequirement;
 public sealed record InteractiveUserRequirement : IAuthorizationRequirement;
+public sealed record ScopedOperationRequirement : IAuthorizationRequirement;
+
+/// <summary>Requires a trusted caller context before a family service checks its specific action and target.</summary>
+public sealed class ScopedOperationHandler(ICurrentRequestContext requestContext, IHttpContextAccessor httpContextAccessor)
+    : AuthorizationHandler<ScopedOperationRequirement>
+{
+    protected override Task HandleRequirementAsync(AuthorizationHandlerContext context, ScopedOperationRequirement requirement)
+    {
+        var feature = httpContextAccessor.HttpContext?.Features.Get<ResolvedPrincipalFeature>();
+        if (feature is not null && requestContext.ActorPrincipalId == feature.PrincipalId
+            && requestContext.AccessMode is ControlPlaneAccessMode.Workspace or ControlPlaneAccessMode.Tenant
+                or ControlPlaneAccessMode.TenantAdministration or ControlPlaneAccessMode.Instance)
+            context.Succeed(requirement);
+        return Task.CompletedTask;
+    }
+}
 
 public sealed class InteractiveUserHandler : AuthorizationHandler<InteractiveUserRequirement>
 {

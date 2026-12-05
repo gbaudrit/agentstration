@@ -6,6 +6,7 @@ public static class AgentstrationPolicies
     public const string BffWorkload = "agentstration:bff-workload";
     public const string AwpWorker = "agentstration:awp-worker";
     public const string Authenticated = "agentstration:authenticated";
+    public const string ScopedOperation = "agentstration:scoped-operation";
     public const string PlatformAdmin = "agentstration:platform-admin";
     public const string WorkspaceReader = "agentstration:workspace-reader";
     public const string WorkspaceAdmin = "agentstration:workspace-admin";

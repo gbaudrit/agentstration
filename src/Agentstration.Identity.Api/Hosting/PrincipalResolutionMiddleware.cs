@@ -83,7 +83,9 @@ public sealed class PrincipalResolutionMiddleware(RequestDelegate next)
             if (personalAccessTokenWorkspaceId is not { } restrictedWorkspaceId
                 || requestedWorkspaceId is not null && requestedWorkspaceId != restrictedWorkspaceId)
             {
-                await next(httpContext);
+                await Results.Problem(statusCode: StatusCodes.Status403Forbidden,
+                    title: "personal_access_token_scope_denied",
+                    detail: "The requested Workspace is unavailable to this credential.").ExecuteAsync(httpContext);
                 return;
             }
             workspace = isPlatformAdministrator

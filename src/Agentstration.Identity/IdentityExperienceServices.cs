@@ -233,7 +233,8 @@ public sealed class IdentityExperienceService(
                         permissions.Order(StringComparer.Ordinal).ToArray()));
             }
         }
-        var contexts = BuildAvailableContexts(activeTenants, available, tenantPermissions, isPlatformAdministrator);
+        var contexts = BuildAvailableContexts(activeTenants, available, tenantPermissions,
+            isPlatformAdministrator && context.Restriction is null);
         ConsoleContextOptionView? selected;
         if (selectedScopeRef is { } requested)
         {
@@ -303,7 +304,8 @@ public sealed class IdentityExperienceService(
         CancellationToken cancellationToken)
     {
         var current = requestContext.Current;
-        if (current.PrincipalId != principalId)
+        if (current.PrincipalId != principalId
+            || current.Restriction is { } restriction && scopeRef != ResourceScopeRef.Workspace(restriction.WorkspaceId))
             throw new AuthorizationDeniedException(AuthorizationPermissions.WorkspacesRead);
         return scopeRef.Kind switch
         {
@@ -325,11 +327,15 @@ public sealed class IdentityExperienceService(
         Guid workspaceId,
         CancellationToken cancellationToken)
     {
+        var current = requestContext.IsInitialized ? requestContext.Current : null;
+        if (current?.Restriction is { } restriction
+            && (current.PrincipalId != principalId || workspaceId != restriction.WorkspaceId))
+            throw new AuthorizationDeniedException(AuthorizationPermissions.WorkspacesRead);
         var workspace = await store.GetWorkspaceAsync(workspaceId, cancellationToken)
             ?? throw new AuthorizationDeniedException(AuthorizationPermissions.WorkspacesRead);
         if (OperationalTopologyIdentities.IsOperationalWorkspace(workspace))
             throw new AuthorizationDeniedException(AuthorizationPermissions.WorkspacesRead);
-        var context = new RequestContext(principalId, workspace.TenantId, workspaceId);
+        var context = new RequestContext(principalId, workspace.TenantId, workspaceId, current?.Restriction);
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.WorkspacesRead, cancellationToken);
         return context;
     }

@@ -15,6 +15,10 @@ public static class IdentityEndpoints
     public static IEndpointRouteBuilder MapAgentstrationIdentityApi(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/identity").RequireAuthorization(AgentstrationPolicies.Authenticated);
+        group.MapGet("/permissions", ListEffectivePermissionsAsync)
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation).Produces<string[]>()
+            .WithSummary("List effective action permissions for the requested scope");
+        ScopedRoleEndpoints.Map(group);
         group.MapGet("/context", GetConsoleContextAsync)
             .RequireAuthorization(AgentstrationPolicies.WorkspaceReader);
         group.MapGet("/administration-capabilities", GetAdministrationCapabilitiesAsync)
@@ -76,6 +80,16 @@ public static class IdentityEndpoints
         endpoints.MapPost("/bff/identity/context/selection", SelectConsoleContextAsync)
             .RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         return endpoints;
+    }
+
+    private static async Task<IResult> ListEffectivePermissionsAsync(
+        string scopeRef,
+        IScopedAuthorizationService authorization,
+        CancellationToken cancellationToken)
+    {
+        if (!ResourceScopeRef.TryParse(scopeRef, out var scope))
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "invalid_resource_scope");
+        return Results.Ok(await authorization.ListEffectiveAsync(scope, cancellationToken));
     }
 
     private static async Task<IResult> GetConsoleContextAsync(

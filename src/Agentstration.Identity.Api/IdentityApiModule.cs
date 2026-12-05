@@ -231,9 +231,12 @@ public static class IdentityApiModule
         services.AddSingleton<IAuthorizationHandler, WorkspaceResourcePermissionHandler>();
         services.AddSingleton<IAuthorizationHandler, PlatformAdministratorHandler>();
         services.AddSingleton<IAuthorizationHandler, InteractiveUserHandler>();
+        services.AddSingleton<IAuthorizationHandler, ScopedOperationHandler>();
         services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
             .AddPolicy(AgentstrationPolicies.Authenticated, policy => policy.RequireAuthenticatedUser())
+            .AddPolicy(AgentstrationPolicies.ScopedOperation, policy => policy.RequireAuthenticatedUser()
+                .AddRequirements(new ScopedOperationRequirement()))
             .AddPolicy(AgentstrationPolicies.BffWorkload, policy =>
             {
                 policy.AuthenticationSchemes.Add(AgentstrationAuthenticationDefaults.BffWorkloadScheme);
