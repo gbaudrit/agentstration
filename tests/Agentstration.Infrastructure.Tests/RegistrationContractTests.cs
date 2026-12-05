@@ -55,7 +55,7 @@ public sealed class RegistrationContractTests
             [typeof(IFlowVersionActivationGuard)] = (4, ServiceLifetime.Singleton),
             [typeof(IFlowDeletionGuard)] = (3, ServiceLifetime.Singleton),
             [typeof(IWorkExecutionScopeAccessor)] = (2, ServiceLifetime.Singleton),
-            [typeof(ScopedPermissionDefinition)] = (8, ServiceLifetime.Singleton)
+            [typeof(ScopedPermissionDefinition)] = (10, ServiceLifetime.Singleton)
         };
 
         foreach (var (contract, expected) in contributions)
