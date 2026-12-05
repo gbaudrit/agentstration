@@ -1,8 +1,13 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Agentstration.Agents;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.Identity;
+using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Secrets;
 using Agentstration.Secrets.Abstractions;
@@ -64,8 +69,18 @@ public sealed class VaultBootstrapResourceHandler(SecretManagementService servic
     }
 }
 
-public sealed class SecretBootstrapResourceHandler(SecretManagementService services, IConfiguration configuration) : IBootstrapResourceHandler
+public sealed class SecretBootstrapResourceHandler(
+    SecretManagementService services,
+    IConfiguration configuration,
+    PersonalAccessTokenService personalAccessTokens,
+    IPersonalAccessTokenStore tokens,
+    IIdentityStore identities,
+    ICurrentRequestContext requestContext,
+    IRequestContextScopeFactory scopes,
+    IMasterKeyProvider masterKeys,
+    TimeProvider timeProvider) : IBootstrapResourceHandler
 {
+    private const string GeneratedPatOwner = "agentstration.io/bootstrap-pat-owner";
     public string Kind => SecretResourceKinds.Secret;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
     public bool SupportsProfileScope(BootstrapProfileScope profileScope) => true;
@@ -76,10 +91,14 @@ public sealed class SecretBootstrapResourceHandler(SecretManagementService servi
         ArgumentException.ThrowIfNullOrWhiteSpace(value.Definition.DisplayName);
         ArgumentException.ThrowIfNullOrWhiteSpace(value.Definition.Key);
         var scope = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
+        var days = GeneratedPatDuration(resource, scope);
         var existing = await services.GetSecretExactAsync(scope, value.Name, cancellationToken);
         if (existing is not null && (await services.GetSecretViewExactAsync(scope, value.Name, cancellationToken)).ValueStatus == SecretValueStatus.Configured)
-            return new(BootstrapResourceDisposition.Skip);
-        if (!resource.Definition.TryGetProperty("valueFrom", out var initializer) || !initializer.TryGetProperty("configuration", out _))
+        {
+            if (days is null || await tokens.GetCredentialAsync(existing.Value.Uid, cancellationToken) is not null)
+                return new(BootstrapResourceDisposition.Skip);
+        }
+        if (days is null && (!resource.Definition.TryGetProperty("valueFrom", out var initializer) || !initializer.TryGetProperty("configuration", out _)))
             throw new InvalidOperationException("bootstrap_secret_initializer_required");
         if (!WorkspaceBootstrapResource.IsAvailable(planning, SecretResourceKinds.Vault, value.Definition.Vault.Name,
                 value.Definition.Vault.Namespace ?? value.Namespace)
@@ -92,6 +111,8 @@ public sealed class SecretBootstrapResourceHandler(SecretManagementService servi
     {
         var scope = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
         var value = WorkspaceBootstrapResource.Parse<SecretResource>(resource) with { ScopeRef = scope };
+        if (GeneratedPatDuration(resource, scope) is { } days)
+            return await ConfigurePersonalAccessTokenAsync(value, scope, operation, days, cancellationToken);
         if (await services.GetSecretExactAsync(scope, value.Name, cancellationToken) is not null)
         {
             var status = (await services.GetSecretViewExactAsync(scope, value.Name, cancellationToken)).ValueStatus;
@@ -121,6 +142,76 @@ public sealed class SecretBootstrapResourceHandler(SecretManagementService servi
         using var secret = new SecretValue(Encoding.UTF8.GetBytes(text));
         await services.SetValueExactAsync(scope, value.Name, secret, cancellationToken);
         return BootstrapResourceApplyResult.Created;
+    }
+
+    private async Task<BootstrapResourceApplyResult> ConfigurePersonalAccessTokenAsync(
+        SecretResource value, ResourceScopeRef scope, BootstrapResourceOperationContext operation, int days, CancellationToken token)
+    {
+        var actor = operation.ActorPrincipalId ?? requestContext.ActorPrincipalId;
+        if (actor is null || requestContext.ActorPrincipalId is { } currentActor && currentActor != actor
+            || requestContext.IsInitialized && requestContext.Current.Restriction is not null)
+            throw new InvalidOperationException("bootstrap_pat_actor_required");
+        var workspace = await identities.GetWorkspaceAsync(scope.TargetId!.Value, token);
+        if (workspace is not { Kind: WorkspaceKind.Business, Status: WorkspaceStatus.Active })
+            throw new InvalidOperationException("bootstrap_pat_workspace_required");
+        var owner = actor.Value.ToString("D");
+        using var target = scopes.Push(new RequestContext(actor.Value, workspace.TenantId, workspace.Id));
+        var stored = await services.GetSecretExactAsync(scope, value.Name, token);
+        if (stored is null)
+        {
+            var annotations = new Dictionary<string, string>(value.Metadata.Annotations, StringComparer.Ordinal)
+            {
+                [GeneratedPatOwner] = owner
+            };
+            stored = await services.CreateSecretAsync(value with { Metadata = value.Metadata with { Annotations = annotations } }, token);
+        }
+        else if (stored.Value.Metadata.Annotations.GetValueOrDefault(GeneratedPatOwner) != owner
+            || stored.Value.Definition.Vault != value.Definition.Vault || stored.Value.Definition.Key != value.Definition.Key)
+        {
+            return BootstrapResourceApplyResult.Conflict;
+        }
+
+        var existing = await tokens.GetCredentialAsync(stored.Value.Uid, token);
+        if (existing is not null && (await services.GetSecretViewExactAsync(scope, value.Name, token)).ValueStatus == SecretValueStatus.Configured)
+        {
+            if (existing.Token.PrincipalId != actor || existing.Token.WorkspaceId != workspace.Id
+                || existing.Token.RevokedAt is not null || existing.Token.ExpiresAt <= timeProvider.GetUtcNow())
+                throw new InvalidOperationException("bootstrap_pat_conflict");
+            return BootstrapResourceApplyResult.Skipped;
+        }
+
+        var vaultScope = value.Definition.Vault.ScopeRef ?? scope;
+        try { _ = await services.InitializeVaultExactAsync(vaultScope, value.Definition.Vault.Name, token); }
+        catch (VaultAlreadyInitializedException) { }
+
+        // The persisted Secret UID gives retries the same credential material without retaining plaintext outside the vault.
+        var masterKey = await masterKeys.GetKeyAsync(token);
+        var credentialMaterial = HMACSHA256.HashData(masterKey, Encoding.UTF8.GetBytes(
+            $"agentstration/bootstrap-pat/v1/{workspace.Id:D}/{owner}/{stored.Value.Uid:D}"));
+        CryptographicOperations.ZeroMemory(masterKey);
+        try
+        {
+            await personalAccessTokens.EnsureProvisionedForSecretAsync(
+                new(value.Name, workspace.Id, [AgentCatalogService.ListPermission.Name], timeProvider.GetUtcNow().AddDays(days)),
+                stored.Value.Uid, credentialMaterial, async (text, cancellationToken) =>
+                {
+                    using var secret = new SecretValue(Encoding.UTF8.GetBytes(text));
+                    await services.SetValueExactAsync(scope, value.Name, secret, cancellationToken);
+                }, token);
+        }
+        finally { CryptographicOperations.ZeroMemory(credentialMaterial); }
+        return BootstrapResourceApplyResult.Created;
+    }
+
+    private static int? GeneratedPatDuration(BootstrapResourceDocument resource, ResourceScopeRef scope)
+    {
+        if (!resource.Definition.TryGetProperty("valueFrom", out var initializer) || initializer.ValueKind != JsonValueKind.Object
+            || !initializer.TryGetProperty("personalAccessToken", out var settings)) return null;
+        if (scope.Kind != ResourceScopeKind.Workspace || initializer.EnumerateObject().Count() != 1
+            || settings.ValueKind != JsonValueKind.Object || !settings.TryGetProperty("expiresInDays", out var duration)
+            || !duration.TryGetInt32(out var days) || days is < 1 or > 90)
+            throw new InvalidOperationException("bootstrap_pat_initializer_invalid");
+        return days;
     }
 }
 

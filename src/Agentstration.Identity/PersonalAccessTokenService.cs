@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Agentstration.Identity.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 
@@ -92,10 +93,54 @@ public sealed class PersonalAccessTokenService(
         return new CreatedPersonalAccessToken(credential.Token, token);
     }
 
+    public async Task EnsureProvisionedForSecretAsync(
+        CreatePersonalAccessToken request,
+        Guid secretId,
+        ReadOnlyMemory<byte> credentialMaterial,
+        Func<string, CancellationToken, Task> setSecretValue,
+        CancellationToken cancellationToken)
+    {
+        if (secretId == Guid.Empty || credentialMaterial.Length != 32)
+            throw new ArgumentException("A stored Secret and 32 bytes of credential material are required.", nameof(secretId));
+        var current = RequireInteractiveContext();
+        var (credential, token) = await PrepareCredentialAsync(current, request, cancellationToken,
+            secretId, Base64Url(credentialMaterial.Span));
+        var existing = await tokens.GetCredentialAsync(secretId, cancellationToken);
+        if (existing is not null)
+        {
+            EnsureSameProvisionedCredential(credential, existing);
+            await setSecretValue(token, cancellationToken);
+            return;
+        }
+
+        // A failed or interrupted vault write must leave no active credential.
+        await setSecretValue(token, cancellationToken);
+        try { await tokens.AddAsync(credential, cancellationToken); }
+        catch (ResourceConcurrencyException)
+        {
+            existing = await tokens.GetCredentialAsync(secretId, cancellationToken);
+            if (existing is null) throw;
+            EnsureSameProvisionedCredential(credential, existing);
+            return;
+        }
+        await AuditCreationAsync(current, credential.Token.WorkspaceId, cancellationToken);
+    }
+
+    private void EnsureSameProvisionedCredential(PersonalAccessTokenCredential expected, PersonalAccessTokenCredential actual)
+    {
+        if (actual.Token.PrincipalId != expected.Token.PrincipalId || actual.Token.WorkspaceId != expected.Token.WorkspaceId
+            || actual.Token.ExpiresAt <= timeProvider.GetUtcNow() || actual.Token.RevokedAt is not null
+            || !expected.Token.Permissions.SequenceEqual(actual.Token.Permissions, StringComparer.Ordinal)
+            || !CryptographicOperations.FixedTimeEquals(expected.SecretHash, actual.SecretHash))
+            throw new InvalidOperationException("bootstrap_pat_conflict");
+    }
+
     private async Task<(PersonalAccessTokenCredential Credential, string Token)> PrepareCredentialAsync(
         RequestContext current,
         CreatePersonalAccessToken request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? credentialId = null,
+        string? credentialSecret = null)
     {
         var principal = await identities.GetPrincipalAsync(current.PrincipalId, cancellationToken)
             ?? throw new InvalidOperationException("The current Principal does not exist.");
@@ -126,9 +171,9 @@ public sealed class PersonalAccessTokenService(
         if (request.ExpiresAt <= now || request.ExpiresAt > now.Add(MaximumLifetime))
             throw new ArgumentException("PAT expiration must be in the future and no more than 365 days away.", nameof(request));
 
-        var id = Guid.NewGuid();
+        var id = credentialId ?? Guid.NewGuid();
         var publicPrefix = $"{TokenPrefix}{id:N}";
-        var secret = Base64Url(RandomNumberGenerator.GetBytes(32));
+        var secret = credentialSecret ?? Base64Url(RandomNumberGenerator.GetBytes(32));
         var metadata = new PersonalAccessToken(
             id,
             current.PrincipalId,
@@ -211,6 +256,6 @@ public sealed class PersonalAccessTokenService(
         audit.WriteAsync(new(SecurityAuditActions.PersonalAccessTokenRevoked,
             TargetPrincipalId: principalId, TenantId: tenantId, WorkspaceId: workspaceId), cancellationToken);
 
-    private static string Base64Url(byte[] value) =>
+    private static string Base64Url(ReadOnlySpan<byte> value) =>
         Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 }

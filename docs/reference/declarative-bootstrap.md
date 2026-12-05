@@ -987,6 +987,39 @@ cannot hide the current resource. Terminal failures retain their diagnostic view
 
 ## Configured resource graphs and operation discovery
 
+### Generate a Workspace Agent catalog credential
+
+A Workspace profile applied with an authenticated human actor can initialize a Secret
+with an Agentstration PAT limited to `agents/list` in the selected Workspace. Define or
+select the Vault before this document. The installation master key must remain
+available for retrying the same Secret initialization.
+
+```yaml
+apiVersion: agentstration.io/v1
+kind: Secret
+metadata:
+  name: provisioned-agent-catalog-token
+definition:
+  displayName: Agent catalog token
+  vault:
+    name: local-workspace-vault
+  key: agent-catalog-token
+  valueFrom:
+    personalAccessToken:
+      expiresInDays: 30
+```
+
+`expiresInDays` accepts 1 through 90. The actor owns the credential and must be able to
+list agents in the target Workspace and configure the Secret. Bootstrap stores the
+value before making the credential usable. Reapplying a successfully provisioned
+Secret reuses the binding. The credential remains in the Vault and is absent from the
+profile, application results and history.
+
+Use the Secret as the `bearerToken` binding of a Workspace OpenAPI Connected Service
+whose OpenAPI document and operation endpoints are on the trusted Agentstration API
+origin. The Connected Service and its discovery still need their usual extension and
+origin configuration. See [OpenAPI discovery](openapi-extension.md#connected-service-operation-discovery).
+
 The opt-in [Nantes - Alertes profile](https://github.com/gbaudrit/agentstration/blob/main/deploy/bootstrap/profiles/nantes-alertes/README.md)
 is a complete Instance example applicable from `/settings/bootstrap`. ConnectedService,
 Vault, Secret and Schema handlers compose with Storage, DataSource and KnowledgeSource.
