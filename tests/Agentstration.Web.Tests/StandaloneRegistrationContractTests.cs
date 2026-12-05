@@ -141,7 +141,7 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(IFlowVersionActivationGuard)] = 4,
             [typeof(IFlowDeletionGuard)] = 3,
             [typeof(IWorkExecutionScopeAccessor)] = 2,
-            [typeof(ScopedPermissionDefinition)] = 12
+            [typeof(ScopedPermissionDefinition)] = 14
         };
         foreach (var (contract, count) in contributions)
         {

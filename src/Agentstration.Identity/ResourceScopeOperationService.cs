@@ -10,8 +10,11 @@ public sealed class ResourceScopeOperationService(
     IAuthorizationService authorization,
     IPlatformAuthorizationService platformAuthorization,
     IIdentityStore identities,
-    IResourceScopeResolver scopes) : IResourceScopeOperations
+    IResourceScopeResolver scopes,
+    IScopedAuthorizationService? scopedAuthorization = null,
+    IEnumerable<ScopedPermissionDefinition>? definitions = null) : IResourceScopeOperations
 {
+    private readonly HashSet<string> scopedPermissions = (definitions ?? []).Select(value => value.Name).ToHashSet(StringComparer.Ordinal);
     public ResourceScopeRef DefaultScopeRef(string kind)
     {
         var allowed = ResourceScopePolicy.AllowedScopes(kind);
@@ -128,6 +131,19 @@ public sealed class ResourceScopeOperationService(
     {
         if (requestContext.AccessMode == ControlPlaneAccessMode.System)
             return await operation(cancellationToken);
+        if (scopedAuthorization is not null && scopedPermissions.Contains(permission))
+        {
+            var currentScope = requestContext.AccessMode switch
+            {
+                ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
+                ControlPlaneAccessMode.Tenant or ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(requestContext.Current.TenantId),
+                ControlPlaneAccessMode.Workspace => ResourceScopeRef.Workspace(requestContext.Current.WorkspaceId),
+                _ => default
+            };
+            if (currentScope != scopeRef) throw new ResourceScopeAccessDeniedException(scopeRef);
+            await scopedAuthorization.EnsureAsync(permission, scopeRef, cancellationToken);
+            return await operation(cancellationToken);
+        }
         if (requestContext.AccessMode == ControlPlaneAccessMode.Instance
             && scopeRef == ResourceScopeRef.Instance)
             return await operation(cancellationToken);
