@@ -54,10 +54,10 @@ internal static class RuntimeHttp
         catch (InvalidOperationException exception) { return Results.Problem(statusCode: 409, title: "operation_conflict", detail: exception.Message); }
     }
 
-    public static IResult RunResult(StoredRuntimeRun stored, HttpResponse response, int statusCode)
+    public static IResult RunResult(StoredRuntimeRun stored, HttpResponse response, int statusCode, bool includeToolPayloads = false)
     {
         response.Headers.ETag = stored.ETag;
-        return Results.Json(stored.Value, statusCode: statusCode);
+        return Results.Json(includeToolPayloads ? stored.Value : stored.Value.WithoutToolPayloads(), statusCode: statusCode);
     }
 
     public static void RequireApiVersion(HttpRequest request)

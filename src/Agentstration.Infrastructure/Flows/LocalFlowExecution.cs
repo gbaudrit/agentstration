@@ -24,6 +24,7 @@ public sealed class WorkspaceFlowRunExecutionScope(
     IPlatformAuthorizationService platformAuthorization,
     IRequestContextScopeFactory scopeFactory,
     IPersonalAccessTokenStore tokens,
+    IScopedAuthorizationService scopedAuthorization,
     TimeProvider timeProvider) : IFlowRunExecutionScope, IWorkExecutionScopeAccessor
 {
     private readonly AsyncLocal<FlowRunScope?> current = new();
@@ -39,7 +40,7 @@ public sealed class WorkspaceFlowRunExecutionScope(
             var token = (await tokens.GetCredentialAsync(credentialId, cancellationToken))?.Token;
             if (token is null || token.PrincipalId != scope.PrincipalId || token.WorkspaceId != scope.WorkspaceId.Value
                 || token.Scope != scope.AccessScopeRef || scope.AccessScopeRef.Kind != ResourceScopeKind.Workspace
-                || !await PersonalAccessTokenService.IsActiveAsync(tokens, token, timeProvider.GetUtcNow(), cancellationToken) || !token.Permissions.Contains(AuthorizationPermissions.RunsExecute, StringComparer.Ordinal))
+                || !await PersonalAccessTokenService.IsActiveAsync(tokens, scopedAuthorization, token, timeProvider.GetUtcNow(), cancellationToken) || !token.Permissions.Contains(AuthorizationPermissions.RunsExecute, StringComparer.Ordinal))
                 throw Denied();
         }
         if (scope.AccessScopeRef.Kind == ResourceScopeKind.Instance)

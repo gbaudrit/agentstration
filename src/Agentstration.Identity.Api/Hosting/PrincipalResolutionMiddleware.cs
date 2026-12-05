@@ -63,8 +63,9 @@ public sealed class PrincipalResolutionMiddleware(RequestDelegate next)
             return;
         }
         var isPersonalAccessToken = Guid.TryParse(personalAccessTokenClaim, out var personalAccessTokenId);
-        var hasPersonalAccessTokenScope = ResourceScopeRef.TryParse(
-            httpContext.User.FindFirst(PersonalAccessTokenClaimTypes.Scope)?.Value, out var personalAccessTokenScope);
+        ResourceScopeRef personalAccessTokenScope = default;
+        var hasPersonalAccessTokenScope = isPersonalAccessToken && ResourceScopeRef.TryParse(
+            httpContext.User.FindFirst(PersonalAccessTokenClaimTypes.Scope)?.Value, out personalAccessTokenScope);
         var personalAccessTokenWorkspaceId = Guid.TryParse(
             httpContext.User.FindFirst(PersonalAccessTokenClaimTypes.WorkspaceId)?.Value,
             out var parsedPersonalAccessTokenWorkspaceId)
@@ -140,8 +141,15 @@ public sealed class PrincipalResolutionMiddleware(RequestDelegate next)
                     .ToHashSet(StringComparer.Ordinal))
             { LogicalScope = personalAccessTokenScope }
             : null;
-        var requestContext = new RequestContext(principal.Id, workspace.TenantId, workspace.Id, restriction);
-        using (restriction?.Scope.Kind switch
+        ResourceScopeRef? signedScope = isInternalDelegation ? workspace.Kind switch
+        {
+            WorkspaceKind.InstanceOperations => ResourceScopeRef.Instance,
+            WorkspaceKind.TenantOperations => ResourceScopeRef.Tenant(workspace.TenantId),
+            _ => ResourceScopeRef.Workspace(workspace.Id)
+        } : null;
+        var requestContext = new RequestContext(principal.Id, workspace.TenantId, workspace.Id, restriction)
+        { SignedDelegationScope = signedScope };
+        using ((restriction?.Scope ?? signedScope)?.Kind switch
         {
             ResourceScopeKind.Instance => scopeFactory.PushInstance(requestContext),
             ResourceScopeKind.Tenant => scopeFactory.PushTenantAdministration(requestContext),

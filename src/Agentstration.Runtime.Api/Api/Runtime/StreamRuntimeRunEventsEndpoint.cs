@@ -34,7 +34,7 @@ internal sealed class StreamRuntimeRunEventsEndpoint : IRuntimeEndpoint
         {
             await response.WriteAsync($"id: {runEvent.Sequence}\n", cancellationToken);
             await response.WriteAsync($"event: {runEvent.Kind}\n", cancellationToken);
-            await response.WriteAsync($"data: {JsonSerializer.Serialize(runEvent, JsonOptions)}\n\n", cancellationToken);
+            await response.WriteAsync($"data: {JsonSerializer.Serialize(runEvent.WithoutToolPayload(), JsonOptions)}\n\n", cancellationToken);
             await response.Body.FlushAsync(cancellationToken);
         }
     }

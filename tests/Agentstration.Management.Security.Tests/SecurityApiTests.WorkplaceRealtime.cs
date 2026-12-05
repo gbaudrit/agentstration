@@ -7,6 +7,7 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Work;
 using Agentstration.Work.Contracts;
+using Agentstration.Work.Storage.Abstractions;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -47,6 +48,39 @@ public sealed partial class SecurityApiTests
 
         Assert.AreEqual("Owner conversation", (await ownerReceived.WaitAsync(TimeSpan.FromSeconds(10))).Message.Content);
         Assert.AreEqual("Viewer conversation", (await viewerReceived.WaitAsync(TimeSpan.FromSeconds(10))).Message.Content);
+
+        var repository = factory.Services.GetRequiredService<IWorkplaceRepository>();
+        var workspace = new WorkspaceId(workspaceId);
+        var interactionId = InteractionId.New();
+        var now = DateTimeOffset.UtcNow;
+        await repository.CreateInteractionAsync(new WorkplaceInteraction
+        {
+            Id = interactionId,
+            WorkspaceId = workspace,
+            OwnerPrincipalId = context.Context.PrincipalId,
+            EntryId = new EntryId("fixture"),
+            StartedAt = now,
+            LastActivityAt = now
+        }, default);
+        var privateNotification = new WorkNotification
+        {
+            Id = WorkNotificationId.New(),
+            InteractionId = interactionId,
+            WorkspaceId = workspace,
+            Title = "Private notification",
+            Message = "Fixture",
+            Kind = WorkNotificationKind.ActionRequired,
+            CreatedAt = now
+        };
+        await repository.CreateNotificationAsync(privateNotification, default);
+        var sharedNotification = privateNotification with
+        { Id = WorkNotificationId.New(), InteractionId = null, Kind = WorkNotificationKind.Information };
+        await repository.CreateNotificationAsync(sharedNotification, default);
+        Assert.AreEqual(2, await repository.CountUnreadNotificationsAsync(workspace, context.Context.PrincipalId, default));
+        Assert.AreEqual(1, await repository.CountUnreadNotificationsAsync(workspace, second.PrincipalId, default));
+        Assert.AreEqual(sharedNotification.Id,
+            (await repository.ListNotificationsAsync(workspace, second.PrincipalId, null, default)).Single().Id);
+        Assert.IsNull(await repository.GetVisibleNotificationAsync(workspace, second.PrincipalId, privateNotification.Id, default));
 
         HubConnection Connect(string token) => new HubConnectionBuilder().WithUrl("http://localhost/hubs/workplace", options =>
         {

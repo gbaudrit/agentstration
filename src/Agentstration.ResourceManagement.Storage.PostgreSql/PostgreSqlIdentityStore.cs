@@ -114,6 +114,28 @@ public sealed class PostgreSqlIdentityStore(IDbContextFactory<ResourceManagement
     }
     public async Task<IReadOnlyList<RoleAssignment>> ListRoleAssignmentsAsync(Guid tenantId, Guid principalId, CancellationToken token) { await using var db = await CreateAsync(token); return (await db.RoleAssignments.AsNoTracking().Where(x => x.TenantId == tenantId && x.PrincipalId == principalId).ToArrayAsync(token)).Select(x => Map(x)!).ToArray(); }
     public async Task<IReadOnlyList<RoleAssignment>> ListRoleAssignmentsAsync(Guid principalId, CancellationToken token) { await using var db = await CreateAsync(token); return (await db.RoleAssignments.AsNoTracking().Where(x => x.PrincipalId == principalId).ToArrayAsync(token)).Select(x => Map(x)!).ToArray(); }
+    public async Task<IReadOnlyList<(RoleAssignment Assignment, RoleDefinition Role)>> ListAssignedRolesAsync(
+        Guid principalId, Guid? tenantId, IReadOnlyCollection<string>? scopes, CancellationToken token)
+    {
+        await using var db = await CreateAsync(token);
+        var assignments = db.RoleAssignments.AsNoTracking().Where(row => row.PrincipalId == principalId && row.PrincipalType == PrincipalType.User);
+        if (tenantId is { } tenant) assignments = assignments.Where(row => row.TenantId == tenant);
+        if (scopes is not null) assignments = assignments.Where(row => scopes.Contains(row.Scope));
+        var grants = await (from assignment in assignments
+                            join role in db.RoleDefinitions.AsNoTracking() on assignment.RoleDefinitionId equals role.Id
+                            select new { assignment, role }).ToArrayAsync(token);
+        return grants.Select(grant => (Map(grant.assignment)!, Map(grant.role)!)).ToArray();
+    }
+
+    public async Task<IReadOnlyList<RoleDefinition>> ListScopedRoleDefinitionsAsync(string namePrefix, CancellationToken token)
+    {
+        await using var db = await CreateAsync(token);
+        var roles = await db.RoleDefinitions.AsNoTracking()
+            .Where(role => !role.IsBuiltIn && role.Name.StartsWith(namePrefix))
+            .OrderBy(role => role.Name).ToArrayAsync(token);
+        return roles.Select(role => Map(role)!).ToArray();
+    }
+
     public Task AddRoleAssignmentAsync(RoleAssignment x, CancellationToken token) => AddAsync(db => db.RoleAssignments.Add(new() { Id = x.Id, TenantId = x.TenantId, PrincipalId = x.PrincipalId, PrincipalType = x.PrincipalType, RoleDefinitionId = x.RoleDefinitionId, Scope = x.Scope }), token);
     public async Task RemoveRoleAssignmentAsync(Guid id, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.RoleAssignments.SingleOrDefaultAsync(value => value.Id == id, token); if (row is null) return; db.RoleAssignments.Remove(row); await db.SaveChangesAsync(token); }
     public Task AppendAsync(SecurityAuditEvent x, CancellationToken token) => AddAsync(db => db.SecurityAuditEvents.Add(new() { Id = x.Id, Action = x.Action, Outcome = x.Outcome, ActorPrincipalId = x.ActorPrincipalId, TargetPrincipalId = x.TargetPrincipalId, TargetAccountId = x.TargetAccountId, TenantId = x.TenantId, WorkspaceId = x.WorkspaceId, ReasonCode = x.ReasonCode, CorrelationId = x.CorrelationId, OccurredAtUtcTicks = x.OccurredAt.UtcTicks }), token);

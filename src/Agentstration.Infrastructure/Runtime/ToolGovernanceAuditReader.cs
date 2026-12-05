@@ -17,7 +17,7 @@ public sealed class ToolGovernanceAuditReader(
     public static ScopedPermissionDefinition ListTraces { get; } = new("observability-traces/list",
         [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace], AuthorizationPermissions.RunsRead);
 
-    public static ScopedPermissionDefinition ReadPayload { get; } = new("observability-diagnostics/read-payload",
+    public static ScopedPermissionDefinition ReadPayload { get; } = new(DiagnosticsPayloadAccess.Permission,
         [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace],
         AuthorizationPermissions.AuthorizationRead, AllowLegacyTokenGrant: false);
 

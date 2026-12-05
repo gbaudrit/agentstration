@@ -52,7 +52,8 @@ public sealed class AgentManagementService(
     IAgentRevisionRunRetention revisionRunRetention,
     ISecurityAuditWriter audit,
     AgentRevisionRetentionOptions revisionRetentionOptions,
-    ISchemaBindingResolver? schemaBindingResolver = null)
+    ISchemaBindingResolver? schemaBindingResolver = null,
+    IScopedAuthorizationService? scopedAuthorization = null)
 {
     private const string JsonSchemaFormat = "json-schema";
     public static ScopedPermissionDefinition CreatePermission { get; } = new("agents/create",
@@ -80,6 +81,13 @@ public sealed class AgentManagementService(
         ValidateResource(resource, AgentResourceKinds.Agent);
         ValidateDefinition(resource.Definition);
         var scopeRef = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(AgentResourceKinds.Agent);
+        if (scopedAuthorization is not null && requestContext.AccessMode != ControlPlaneAccessMode.System)
+        {
+            var permissions = await scopedAuthorization.ListEffectiveAsync(scopeRef, cancellationToken);
+            if (!permissions.Contains(CreatePermission.Name, StringComparer.Ordinal)
+                && !permissions.Contains(UpdatePermission.Name, StringComparer.Ordinal))
+                throw new AuthorizationDeniedException("agents/write");
+        }
         var address = ScopedResourceAddress.Create(scopeRef, resource.Namespace, AgentResourceKinds.Agent, resource.Name);
         var existing = await store.GetExactAsync<AgentResource>(address, cancellationToken);
         var permission = existing is null ? CreatePermission : UpdatePermission;

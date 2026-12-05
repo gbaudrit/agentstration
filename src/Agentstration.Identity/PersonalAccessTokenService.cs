@@ -87,7 +87,7 @@ public sealed class PersonalAccessTokenService(
         if (current.Restriction is { } authority)
         {
             var delegated = credential.Token with { ParentTokenId = authority.PersonalAccessTokenId };
-            if (!await IsActiveAsync(tokens, delegated, timeProvider.GetUtcNow(), cancellationToken))
+            if (!await IsActiveAsync(tokens, scopedAuthorization, delegated, timeProvider.GetUtcNow(), cancellationToken))
                 throw new AuthorizationDeniedException(IssueSelfPermission.Name);
             credential = credential with { Token = delegated };
         }
@@ -98,11 +98,15 @@ public sealed class PersonalAccessTokenService(
 
     public static async Task<bool> IsActiveAsync(
         IPersonalAccessTokenStore tokens,
+        IScopedAuthorizationService authorization,
         PersonalAccessToken token,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
         const int maximumChainLength = 8;
+        if (token.ParentTokenId is not null
+            && !await authorization.HasPrincipalPermissionAsync(token.PrincipalId, IssueSelfPermission.Name, token.Scope, cancellationToken))
+            return false;
         for (var depth = 0; depth < maximumChainLength; depth++)
         {
             if (token.RevokedAt is not null || token.ExpiresAt <= now) return false;
@@ -125,14 +129,15 @@ public sealed class PersonalAccessTokenService(
         if (old is null || old.PrincipalId != current.PrincipalId || old.RevokedAt is not null || old.ExpiresAt <= timeProvider.GetUtcNow())
             throw new KeyNotFoundException("An active personal access token owned by the current Principal is required.");
 
+        await scopedAuthorization.EnsureAsync(IssueSelfPermission.Name, old.Scope, cancellationToken);
         var request = new CreatePersonalAccessToken(old.Name, old.WorkspaceId, old.Permissions, old.ExpiresAt) { ScopeRef = old.Scope };
         var (credential, token) = await PrepareCredentialAsync(current, request, cancellationToken);
         credential = credential with { Token = credential.Token with { ParentTokenId = old.ParentTokenId } };
-        if (!await IsActiveAsync(tokens, credential.Token, timeProvider.GetUtcNow(), cancellationToken))
+        if (!await IsActiveAsync(tokens, scopedAuthorization, credential.Token, timeProvider.GetUtcNow(), cancellationToken))
             throw new AuthorizationDeniedException(IssueSelfPermission.Name);
         if (!await tokens.ReplaceAsync(old.Id, credential, cancellationToken))
             throw new InvalidOperationException("The personal access token changed before it could be replaced.");
-        await AuditRevocationAsync(current.PrincipalId, current.TenantId, old.WorkspaceId, cancellationToken);
+        await AuditRevocationAsync(current.PrincipalId, old.WorkspaceId, cancellationToken);
         await AuditCreationAsync(current, old.WorkspaceId, cancellationToken);
         return new CreatedPersonalAccessToken(credential.Token, token);
     }
@@ -255,19 +260,25 @@ public sealed class PersonalAccessTokenService(
         return workspace;
     }
 
-    private Task AuditCreationAsync(RequestContext current, Guid workspaceId, CancellationToken cancellationToken) =>
-        audit.WriteAsync(new(
+    private async Task AuditCreationAsync(RequestContext current, Guid workspaceId, CancellationToken cancellationToken) =>
+        await audit.WriteAsync(new(
             SecurityAuditActions.PersonalAccessTokenCreated,
             TargetPrincipalId: current.PrincipalId,
-            TenantId: current.TenantId,
+            TenantId: await TargetTenantAsync(workspaceId, cancellationToken),
             WorkspaceId: workspaceId), cancellationToken);
+
+    private async Task<Guid> TargetTenantAsync(Guid workspaceId, CancellationToken cancellationToken) =>
+        (await identities.GetWorkspaceAsync(workspaceId, cancellationToken))?.TenantId
+        ?? throw new InvalidOperationException("The token scope no longer exists.");
 
     public async Task<bool> RevokeCurrentAsync(Guid tokenId, CancellationToken cancellationToken)
     {
         var current = RequireInteractiveContext();
-        var revoked = await tokens.RevokeAsync(tokenId, current.PrincipalId, timeProvider.GetUtcNow(), cancellationToken);
+        var target = (await tokens.GetCredentialAsync(tokenId, cancellationToken))?.Token;
+        var revoked = target?.PrincipalId == current.PrincipalId
+            && await tokens.RevokeAsync(tokenId, current.PrincipalId, timeProvider.GetUtcNow(), cancellationToken);
         if (revoked)
-            await AuditRevocationAsync(current.PrincipalId, current.TenantId, current.WorkspaceId, cancellationToken);
+            await AuditRevocationAsync(current.PrincipalId, target!.WorkspaceId, cancellationToken);
         return revoked;
     }
 
@@ -289,9 +300,11 @@ public sealed class PersonalAccessTokenService(
         var current = RequireInteractiveContext();
         if (!await platformAuthorization.IsPlatformAdministratorAsync(current.PrincipalId, cancellationToken))
             throw new AuthorizationDeniedException("platform/admin");
-        var revoked = await tokens.RevokeAsync(tokenId, principalId, timeProvider.GetUtcNow(), cancellationToken);
+        var target = (await tokens.GetCredentialAsync(tokenId, cancellationToken))?.Token;
+        var revoked = target?.PrincipalId == principalId
+            && await tokens.RevokeAsync(tokenId, principalId, timeProvider.GetUtcNow(), cancellationToken);
         if (revoked)
-            await AuditRevocationAsync(principalId, current.TenantId, current.WorkspaceId, cancellationToken);
+            await AuditRevocationAsync(principalId, target!.WorkspaceId, cancellationToken);
         return revoked;
     }
 
@@ -327,9 +340,9 @@ public sealed class PersonalAccessTokenService(
         return requestContext.Current;
     }
 
-    private Task AuditRevocationAsync(Guid principalId, Guid tenantId, Guid workspaceId, CancellationToken cancellationToken) =>
-        audit.WriteAsync(new(SecurityAuditActions.PersonalAccessTokenRevoked,
-            TargetPrincipalId: principalId, TenantId: tenantId, WorkspaceId: workspaceId), cancellationToken);
+    private async Task AuditRevocationAsync(Guid principalId, Guid workspaceId, CancellationToken cancellationToken) =>
+        await audit.WriteAsync(new(SecurityAuditActions.PersonalAccessTokenRevoked,
+            TargetPrincipalId: principalId, TenantId: await TargetTenantAsync(workspaceId, cancellationToken), WorkspaceId: workspaceId), cancellationToken);
 
     private static string Base64Url(ReadOnlySpan<byte> value) =>
         Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');

@@ -4,6 +4,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.Security.Contracts;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Management.Tests;
 
@@ -113,6 +115,126 @@ public sealed partial class SecurityApiTests
         Assert.AreEqual(HttpStatusCode.NoContent, revoked.StatusCode);
         using var denied = await childClient.GetAsync("/api/agents");
         Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task RemovingInstanceIssuanceAuthorityDisablesDelegatedTokensAndRotation()
+    {
+        await using var factory = Factory("Local");
+        using var owner = UnredirectedClient(factory);
+        await BootstrapAsync(owner, "platform-delegation-owner");
+        var console = await owner.GetFromJsonAsync<ConsoleContextView>("/api/identity/context");
+        Assert.IsNotNull(console);
+        var account = await CreateAccountAsync(owner, console.Context.WorkspaceId, "platform-delegate", BuiltInIdentityRoles.Viewer);
+        using var viewer = UnredirectedClient(factory);
+        await LoginAsync(viewer, "platform-delegate", LocalPassword);
+
+        const string roleScope = "?scopeRef=%2Finstance";
+        var issuerAssignment = await GrantAsync("token-issuer", "pats/issue-self");
+        _ = await GrantAsync("catalog-reader", "agents/list");
+        var root = await IssueAsync(viewer, ["agents/list", "pats/issue-self"], DateTimeOffset.UtcNow.AddDays(2));
+        using var parent = Client(root.Value);
+        var delegated = await IssueAsync(parent, ["agents/list"], DateTimeOffset.UtcNow.AddDays(1));
+        using var child = Client(delegated.Value);
+        using var initiallyAllowed = await child.GetAsync("/api/agents");
+        Assert.AreEqual(HttpStatusCode.OK, initiallyAllowed.StatusCode);
+
+        using var revoked = await owner.DeleteAsync(issuerAssignment);
+        Assert.AreEqual(HttpStatusCode.NoContent, revoked.StatusCode);
+        using var denied = await child.GetAsync("/api/agents");
+        Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
+        using var parentRead = await parent.GetAsync("/api/agents");
+        Assert.AreEqual(HttpStatusCode.OK, parentRead.StatusCode);
+        using var rotation = await viewer.PostAsync($"/api/identity/pat/{root.Id:D}/rotate", null);
+        Assert.AreEqual(HttpStatusCode.Forbidden, rotation.StatusCode);
+
+        async Task<string> GrantAsync(string name, string permission)
+        {
+            var path = $"/api/identity/roles/{name}";
+            using var role = await owner.PutAsJsonAsync(path + roleScope, new PutScopedRole("Delegation role", [permission]));
+            Assert.AreEqual(HttpStatusCode.OK, role.StatusCode);
+            var assignment = $"{path}/assignments/{account.PrincipalId:D}" + roleScope;
+            using var grant = await owner.PutAsync(assignment, null);
+            Assert.AreEqual(HttpStatusCode.NoContent, grant.StatusCode);
+            return assignment;
+        }
+
+        static async Task<(Guid Id, string Value)> IssueAsync(HttpClient client, string[] permissions, DateTimeOffset expiresAt)
+        {
+            using var response = await client.PostAsJsonAsync("/api/identity/pat", new
+            { name = "Scoped delegation", scopeRef = "/instance", permissions, expiresAt });
+            Assert.AreEqual(HttpStatusCode.Created, response.StatusCode, await response.Content.ReadAsStringAsync());
+            using var token = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            return (token.RootElement.GetProperty("metadata").GetProperty("id").GetGuid(), token.RootElement.GetProperty("token").GetString()!);
+        }
+
+        HttpClient Client(string value)
+        {
+            var client = UnredirectedClient(factory);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", value);
+            return client;
+        }
+    }
+
+    [TestMethod]
+    public async Task OrganizationMemberProjectionHidesRolesFromSiblingWorkspaces()
+    {
+        await using var factory = Factory("Local");
+        using var owner = UnredirectedClient(factory);
+        await BootstrapAsync(owner, "organization-role-owner");
+        var console = await owner.GetFromJsonAsync<ConsoleContextView>("/api/identity/context");
+        Assert.IsNotNull(console);
+        var store = factory.Services.GetRequiredService<IIdentityStore>();
+        var local = await CreateAccountAsync(owner, console.Context.WorkspaceId, "workspace-role-reader", BuiltInIdentityRoles.Admin);
+        var sibling = new Workspace(Guid.NewGuid(), console.Context.TenantId, "hidden-roles", "Sibling",
+            WorkspaceStatus.Active, DateTimeOffset.UtcNow);
+        await store.AddWorkspaceAsync(sibling, default);
+        var other = await CreateAccountAsync(owner, sibling.Id, "sibling-role-user", BuiltInIdentityRoles.Viewer);
+        var hidden = new RoleDefinition(Guid.NewGuid(), $"/workspaces/{sibling.Id:D}/roles/hidden-reader", "Hidden reader", ["agents/list"], false);
+        await store.AddRoleDefinitionAsync(hidden, default);
+        await store.AddRoleAssignmentAsync(new(Guid.NewGuid(), sibling.TenantId, other.PrincipalId, PrincipalType.User,
+            hidden.Id, AuthorizationScopes.Workspace(sibling.Id)), default);
+
+        using var reader = UnredirectedClient(factory);
+        await LoginAsync(reader, "workspace-role-reader", LocalPassword);
+        var members = await reader.GetFromJsonAsync<OrganizationMemberResponse[]>("/api/identity/members");
+        Assert.IsNotNull(members);
+        Assert.IsTrue(members.Single(member => member.Principal.Id == local.PrincipalId).Roles.Any());
+        Assert.IsEmpty(members.Single(member => member.Principal.Id == other.PrincipalId).Roles);
+        var ownerView = await owner.GetFromJsonAsync<OrganizationAdministrationResponse>("/api/identity/organization");
+        Assert.IsNotNull(ownerView);
+        Assert.IsTrue(ownerView.Members.Single(member => member.Principal.Id == other.PrincipalId).Roles.Any(grant => grant.Role.Id == hidden.Id));
+    }
+
+    [TestMethod]
+    public async Task TokenIssuanceAndRotationAuditTheTargetTenant()
+    {
+        await using var factory = Factory("Local");
+        using var owner = UnredirectedClient(factory);
+        await BootstrapAsync(owner, "cross-tenant-audit-owner");
+        var store = factory.Services.GetRequiredService<IIdentityStore>();
+        var now = DateTimeOffset.UtcNow;
+        var target = new Tenant(Guid.NewGuid(), "token-audit-target", "Target", TenantStatus.Active, now);
+        await store.AddTenantAsync(target, default);
+        var workspace = new Workspace(Guid.NewGuid(), target.Id, "audit-destination", "Destination", WorkspaceStatus.Active, now);
+        await store.AddWorkspaceAsync(workspace, default);
+        using var issued = await owner.PostAsJsonAsync("/api/identity/pat", new
+        {
+            name = "Audit target",
+            workspaceId = workspace.Id,
+            permissions = new[] { "agents/list" },
+            expiresAt = now.AddDays(1)
+        });
+        Assert.AreEqual(HttpStatusCode.Created, issued.StatusCode, await issued.Content.ReadAsStringAsync());
+        using var token = JsonDocument.Parse(await issued.Content.ReadAsStringAsync());
+        var id = token.RootElement.GetProperty("metadata").GetProperty("id").GetGuid();
+        using var rotated = await owner.PostAsync($"/api/identity/pat/{id:D}/rotate", null);
+        Assert.AreEqual(HttpStatusCode.Created, rotated.StatusCode);
+        var events = await owner.GetFromJsonAsync<SecurityAuditEvent[]>("/api/identity/audit-events");
+        Assert.IsNotNull(events);
+        var tokenEvents = events.Where(entry => entry.Action is SecurityAuditActions.PersonalAccessTokenCreated or SecurityAuditActions.PersonalAccessTokenRevoked).ToArray();
+        Assert.HasCount(3, tokenEvents);
+        Assert.IsTrue(tokenEvents.All(entry => entry.WorkspaceId == workspace.Id && entry.TenantId == target.Id));
     }
 
     [TestMethod]

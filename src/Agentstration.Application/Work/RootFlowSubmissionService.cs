@@ -239,6 +239,8 @@ public sealed class RootFlowSubmissionService(
         CancellationToken cancellationToken)
     {
         var target = item.Flow ?? throw new WorkValidationException("flow_invocation_target_missing", "The WorkItem has no root Flow target.");
+        if (scope.DelegatingCredentialId != item.DelegatingCredentialId)
+            throw new WorkValidationException("flow_invocation_credential_mismatch", "The invocation must retain its original execution credential.");
         return await runs.EnsureAsync(new RootFlowRunRequest(
             runId,
             target,

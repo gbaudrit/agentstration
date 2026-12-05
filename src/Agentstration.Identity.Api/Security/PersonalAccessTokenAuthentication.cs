@@ -29,6 +29,7 @@ public sealed class PersonalAccessTokenAuthenticationHandler(
     ILoggerFactory logger,
     UrlEncoder encoder,
     IPersonalAccessTokenStore tokens,
+    IScopedAuthorizationService scopedAuthorization,
     IIdentityStore identities,
     TimeProvider timeProvider)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
@@ -53,7 +54,7 @@ public sealed class PersonalAccessTokenAuthenticationHandler(
             return AuthenticateResult.Fail("The personal access token is invalid.");
 
         var token = credential.Token;
-        if (!await PersonalAccessTokenService.IsActiveAsync(tokens, token, now, Context.RequestAborted))
+        if (!await PersonalAccessTokenService.IsActiveAsync(tokens, scopedAuthorization, token, now, Context.RequestAborted))
             return AuthenticateResult.Fail("The personal access token is no longer authorized.");
         var principal = await identities.GetPrincipalAsync(token.PrincipalId, Context.RequestAborted);
         var workspace = await identities.GetWorkspaceAsync(token.WorkspaceId, Context.RequestAborted);

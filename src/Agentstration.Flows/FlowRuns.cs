@@ -56,6 +56,18 @@ public readonly record struct FlowRunKey(ResourceScopeRef ScopeRef, string RunId
 [method: JsonConstructor]
 public sealed record FlowRunEvent(ResourceScopeRef ScopeRef, string RunId, long Sequence, FlowRunEventType Type, string? StepId, JsonElement? Payload, DateTimeOffset Timestamp)
 {
+    public FlowRunEvent WithoutToolArguments()
+    {
+        if (Type is not (FlowRunEventType.ToolCallStarted or FlowRunEventType.ToolCallGovernanceEvaluated
+            or FlowRunEventType.ToolCallCompleted or FlowRunEventType.ToolCallFailed)
+            || Payload is not { ValueKind: JsonValueKind.Object } payload)
+            return this;
+        var properties = payload.EnumerateObject()
+            .Where(property => !property.Name.Equals("arguments", StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(property => property.Name, property => property.Value, StringComparer.Ordinal);
+        return this with { Payload = JsonSerializer.SerializeToElement(properties) };
+    }
+
     public bool TransientPayloads { get; init; }
     public string? TransientPayloadTicket { get; init; }
     public FlowRunEvent(WorkspaceId workspaceId, string runId, long sequence, FlowRunEventType type, string? stepId,

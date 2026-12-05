@@ -80,7 +80,7 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
             ToolDefinitionCallerKind.Console), default);
         Assert.AreEqual(true, preview?.GetProperty("dryRun").GetBoolean());
         Assert.IsEmpty(await factory.Services.GetRequiredService<IWorkplaceRepository>()
-            .ListNotificationsAsync(new WorkspaceId(context.WorkspaceId), null, default));
+            .ListNotificationsAsync(new WorkspaceId(context.WorkspaceId), context.PrincipalId, null, default));
     }
 
     [TestMethod]
@@ -129,7 +129,7 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
         await tool.InvokeAsync(arguments);
 
         var notifications = await factory.Services.GetRequiredService<IWorkplaceRepository>()
-            .ListNotificationsAsync(new WorkspaceId(context.WorkspaceId), null, default);
+            .ListNotificationsAsync(new WorkspaceId(context.WorkspaceId), context.PrincipalId, null, default);
         Assert.HasCount(2, notifications);
         Assert.AreNotEqual(notifications[0].Id, notifications[1].Id);
         Assert.IsTrue(notifications.All(value => value.WorkspaceId.Value == context.WorkspaceId));
@@ -257,7 +257,7 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
         Assert.AreEqual("1.0.0", delivery.Value.FlowVersion);
         Assert.AreEqual(arguments.GetRawText(), delivery.Value.Input.GetRawText());
         var notification = (await factory.Services.GetRequiredService<IWorkplaceRepository>()
-            .ListNotificationsAsync(workspaceId, null, default)).Single();
+            .ListNotificationsAsync(workspaceId, context.PrincipalId, null, default)).Single();
         Assert.AreEqual(delivery.Value.Id, notification.SourceRunId);
         Assert.AreEqual("create-notification", notification.SourceStepId);
         StringAssert.Contains(notification.SourceToolCallId, "step:create-notification");

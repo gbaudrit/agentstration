@@ -131,6 +131,8 @@ public sealed class ResourceScopeOperationService(
     {
         if (requestContext.AccessMode == ControlPlaneAccessMode.System)
             return await operation(cancellationToken);
+        if (requestContext.SignedDelegationScope is { } signedScope && signedScope != scopeRef)
+            throw new ResourceScopeAccessDeniedException(scopeRef);
         if (scopedAuthorization is not null && scopedPermissions.Contains(permission))
         {
             var currentScope = requestContext.AccessMode switch

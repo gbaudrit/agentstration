@@ -17,6 +17,16 @@ public sealed class RequestContextMiddleware(RequestDelegate next)
         IRequestContextScopeFactory scopeFactory,
         IdentityExperienceService experience)
     {
+        if (current.SignedDelegationScope is { } signedScope)
+        {
+            if (TryGetConsoleScope(httpContext.Request, out var selectedScope)
+                && (!ResourceScopeRef.TryParse(selectedScope, out var requestedScope) || requestedScope != signedScope))
+                await DenySelectionAsync(httpContext);
+            else
+                await next(httpContext);
+            return;
+        }
+
         if (!current.IsInitialized)
         {
             await next(httpContext);

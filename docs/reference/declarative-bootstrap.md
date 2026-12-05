@@ -1015,9 +1015,11 @@ value before making the credential usable. Reapplying a successfully provisioned
 Secret reuses the binding. The credential remains in the Vault and is absent from the
 profile, application results and history.
 
-Use the Secret as the `bearerToken` binding of a Workspace OpenAPI Connected Service
-whose OpenAPI document and operation endpoints are on the trusted Agentstration API
-origin. The Connected Service and its discovery still need their usual extension and
+Set `Agentstration:Bootstrap:TrustedApiOrigin` in server configuration to the trusted
+Agentstration API origin, including its scheme and port. Use the Secret as the
+`bearerToken` binding of a Workspace OpenAPI Connected Service whose resolved
+`baseUrl` matches that origin. The Vault value carries the same restriction so
+other Secret references to the key cannot release it to another origin. The Connected Service and its discovery still need their usual extension and
 origin configuration. See [OpenAPI discovery](openapi-extension.md#connected-service-operation-discovery).
 
 The opt-in [Nantes - Alertes profile](https://github.com/gbaudrit/agentstration/blob/main/deploy/bootstrap/profiles/nantes-alertes/README.md)

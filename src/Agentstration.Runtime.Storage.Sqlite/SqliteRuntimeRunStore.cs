@@ -128,6 +128,8 @@ public sealed class SqliteRuntimeRunStore(IDbContextFactory<RuntimeRunDbContext>
             );
             CREATE UNIQUE INDEX IF NOT EXISTS IX_RuntimeWorkerAssignments_ScopeRef_TargetKind_TargetRunId
                 ON RuntimeWorkerAssignments (ScopeRef, TargetKind, TargetRunId);
+            CREATE INDEX IF NOT EXISTS IX_RuntimeWorkerAssignments_ScopeRef_UpdatedAt_AssignmentId
+                ON RuntimeWorkerAssignments (ScopeRef, UpdatedAt, AssignmentId);
             CREATE INDEX IF NOT EXISTS IX_RuntimeWorkerAssignments_State_RuntimeCapability_CreatedAt
                 ON RuntimeWorkerAssignments (State, RuntimeCapability, CreatedAt);
             CREATE INDEX IF NOT EXISTS IX_RuntimeWorkerAssignments_State_LeaseExpiresAt

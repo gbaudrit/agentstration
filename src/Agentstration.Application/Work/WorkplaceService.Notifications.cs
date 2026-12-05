@@ -20,21 +20,16 @@ public sealed partial class WorkplaceService
 
     public sealed record NotificationDelivery(WorkNotification Notification, bool Recovered);
 
-    public async Task<IReadOnlyList<WorkNotification>> ListNotificationsAsync(WorkspaceId workspaceId, bool? unreadOnly, CancellationToken token)
-    {
-        var notifications = await repository.ListNotificationsAsync(workspaceId, unreadOnly, token);
-        var visible = new List<WorkNotification>(notifications.Count);
-        foreach (var notification in notifications)
-            if (await CanReadNotificationAsync(notification, token)) visible.Add(notification);
-        return visible;
-    }
+    public Task<IReadOnlyList<WorkNotification>> ListNotificationsAsync(WorkspaceId workspaceId, bool? unreadOnly, CancellationToken token) =>
+        repository.ListNotificationsAsync(workspaceId, context.PrincipalId, unreadOnly, token);
 
-    public async Task<int> UnreadCountAsync(WorkspaceId workspaceId, CancellationToken token) => (await ListNotificationsAsync(workspaceId, true, token)).Count;
+    public Task<int> UnreadCountAsync(WorkspaceId workspaceId, CancellationToken token) =>
+        repository.CountUnreadNotificationsAsync(workspaceId, context.PrincipalId, token);
 
     public async Task<WorkNotification> MarkNotificationReadAsync(WorkspaceId workspaceId, WorkNotificationId id, CancellationToken token)
     {
-        var value = await repository.GetNotificationAsync(workspaceId, id, token);
-        if (value is null || !await CanReadNotificationAsync(value, token))
+        var value = await repository.GetVisibleNotificationAsync(workspaceId, context.PrincipalId, id, token);
+        if (value is null)
             throw new KeyNotFoundException($"Notification '{id}' was not found.");
         if (value.ReadAt is not null) return value;
         var updated = value with { ReadAt = timeProvider.GetUtcNow(), Version = value.Version + 1 };
@@ -48,18 +43,6 @@ public sealed partial class WorkplaceService
         foreach (var value in await ListNotificationsAsync(workspaceId, true, token))
             await MarkNotificationReadAsync(workspaceId, value.Id, token);
         await PublishAsync(new UnreadNotificationCountChangedEvent(EventId(), workspaceId.Value, Sequence(), timeProvider.GetUtcNow(), 0), token);
-    }
-
-    private async Task<bool> CanReadNotificationAsync(WorkNotification notification, CancellationToken token)
-    {
-        if (notification.InteractionId is { } interactionId
-            && await repository.GetInteractionAsync(notification.WorkspaceId, context.PrincipalId, interactionId, token) is null)
-            return false;
-        if (notification.WorkTaskId is { } taskId
-            && await workItems.GetAsync(notification.WorkspaceId, taskId.ToWorkItemId(), token) is null)
-            return false;
-        return notification.InteractionId is not null || notification.WorkTaskId is not null
-            || notification.PendingActionId is null && notification.Kind == WorkNotificationKind.Information;
     }
 
     public async Task<NotificationDelivery> DeliverNotificationAsync(DeliverNotificationCommand command, CancellationToken token)

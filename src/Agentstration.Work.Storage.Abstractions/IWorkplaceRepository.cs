@@ -45,7 +45,9 @@ public interface IWorkplaceRepository
     Task<IReadOnlyList<WorkTaskArtifact>> ListArtifactsAsync(WorkspaceId workspaceId, WorkTaskId taskId, CancellationToken cancellationToken);
     Task<WorkTaskArtifact?> GetArtifactAsync(WorkspaceId workspaceId, WorkTaskId taskId, WorkTaskArtifactId artifactId, CancellationToken cancellationToken);
     Task CreateNotificationAsync(WorkNotification notification, CancellationToken cancellationToken);
-    Task<IReadOnlyList<WorkNotification>> ListNotificationsAsync(WorkspaceId workspaceId, bool? unreadOnly, CancellationToken cancellationToken);
+    Task<IReadOnlyList<WorkNotification>> ListNotificationsAsync(WorkspaceId workspaceId, Guid principalId, bool? unreadOnly, CancellationToken cancellationToken);
+    Task<int> CountUnreadNotificationsAsync(WorkspaceId workspaceId, Guid principalId, CancellationToken cancellationToken);
+    Task<WorkNotification?> GetVisibleNotificationAsync(WorkspaceId workspaceId, Guid principalId, WorkNotificationId notificationId, CancellationToken cancellationToken);
     Task<WorkNotification?> GetNotificationAsync(WorkspaceId workspaceId, WorkNotificationId notificationId, CancellationToken cancellationToken);
     Task SaveNotificationAsync(WorkNotification notification, long expectedVersion, CancellationToken cancellationToken);
 }

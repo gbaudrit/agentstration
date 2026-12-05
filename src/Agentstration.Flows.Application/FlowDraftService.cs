@@ -97,7 +97,7 @@ public sealed class FlowDraftService(IFlowRepository repository, FlowService flo
         var validation = await validator.ValidateAsync(draft.Value.Definition, new FlowValidationContext(true, workspaceId, flowId), cancellationToken);
         if (!validation.IsValid) throw new FlowValidationException("flow_validation_failed", "The Flow Draft contains validation errors and cannot be published.");
         var definition = await repository.GetExactAsync(ownerScopeRef, flowId, cancellationToken) ?? throw new FlowNotFoundException(flowId);
-        await flows.UpdateExactAsync(ownerScopeRef, flowId, new UpdateFlowCommand(draft.Value.Description, version, true, FlowDraftSnapshotAdapter.ToPublishedDefinition(draft.Value.Definition), draft.Value.Tags,
+        await flows.UpdateExactAsync(ownerScopeRef, flowId, new UpdateFlowCommand(draft.Value.Description, version, definition.Value.Enabled, FlowDraftSnapshotAdapter.ToPublishedDefinition(draft.Value.Definition), draft.Value.Tags,
             draft.Value.Definition, draft.Value.DisplayName), definition.ETag, cancellationToken);
         return await flows.PublishAuthorizedVersionExactAsync(ownerScopeRef, flowId, version, activate, releaseNotes, cancellationToken);
     }

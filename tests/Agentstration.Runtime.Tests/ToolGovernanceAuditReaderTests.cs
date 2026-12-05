@@ -54,6 +54,9 @@ public sealed class ToolGovernanceAuditReaderTests
         public Task<IReadOnlyList<string>> ListEffectiveAsync(ResourceScopeRef scope, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<string>>([ToolGovernanceAuditReader.ListTraces.Name]);
 
+        public Task<bool> HasPrincipalPermissionAsync(Guid principalId, string permission, ResourceScopeRef scope,
+            CancellationToken cancellationToken) => Task.FromResult(false);
+
         public Task EnsureAsync(string permission, ResourceScopeRef scope, CancellationToken cancellationToken) =>
             throw new AuthorizationDeniedException(permission);
     }

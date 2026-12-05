@@ -177,6 +177,23 @@ public sealed partial class SecurityApiTests
             management.Headers.Authorization = new("Bearer", issued.AccessToken);
             using var managementResponse = await client.SendAsync(management);
             Assert.AreEqual(HttpStatusCode.OK, managementResponse.StatusCode);
+            var sibling = new Workspace(Guid.NewGuid(), identity.TenantId, "signed-scope-sibling", "Sibling",
+                WorkspaceStatus.Active, DateTimeOffset.UtcNow);
+            await factory.Services.GetRequiredService<IIdentityStore>().AddWorkspaceAsync(sibling, default);
+            using var scopedClient = UnredirectedClient(factory);
+            scopedClient.DefaultRequestHeaders.Authorization = new("Bearer", issued.AccessToken);
+            using var roles = await scopedClient.PutAsJsonAsync(
+                $"/api/identity/roles/workspace-reader?scopeRef=%2Fworkspaces%2F{sibling.Id:D}",
+                new PutScopedRole("Sibling reader", ["agents/list"]));
+            Assert.AreEqual(HttpStatusCode.Forbidden, roles.StatusCode);
+            using var pat = await scopedClient.PostAsJsonAsync("/api/identity/pat", new
+            {
+                name = "Signed scope",
+                workspaceId = sibling.Id,
+                permissions = new[] { "agents/list" },
+                expiresAt = DateTimeOffset.UtcNow.AddDays(1)
+            });
+            Assert.AreEqual(HttpStatusCode.Forbidden, pat.StatusCode);
             using var lowerCaseScheme = new HttpRequestMessage(HttpMethod.Get, "/api/identity/context");
             lowerCaseScheme.Headers.Authorization = new("bearer", issued.AccessToken);
             using var lowerCaseResponse = await client.SendAsync(lowerCaseScheme);

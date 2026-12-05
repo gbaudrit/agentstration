@@ -25,6 +25,7 @@ public sealed partial class SecurityApiTests
         Assert.IsNotNull(console);
         using var creator = await ClientAsync("agents/create");
         using var editor = await ClientAsync("agents/update");
+        using var viewer = await ClientAsync("agents/list");
         const string path = "/api/agents/scoped-agent";
         var request = new AgentResourceRequest
         {
@@ -34,10 +35,17 @@ public sealed partial class SecurityApiTests
             Definition = new() { DisplayName = "Scoped Agent", Instructions = "Return a test acknowledgement.", ModelProfile = new("default") }
         };
 
+        using var deniedAbsent = await viewer.PutAsJsonAsync(path, request);
+        Assert.AreEqual(HttpStatusCode.Forbidden, deniedAbsent.StatusCode);
         using var editorCannotCreate = await editor.PutAsJsonAsync(path, request);
         Assert.AreEqual(HttpStatusCode.Forbidden, editorCannotCreate.StatusCode);
         using var created = await creator.PutAsJsonAsync(path, request);
         Assert.AreEqual(HttpStatusCode.OK, created.StatusCode, await created.Content.ReadAsStringAsync());
+        using var deniedPresent = await viewer.PutAsJsonAsync(path, request);
+        Assert.AreEqual(HttpStatusCode.Forbidden, deniedPresent.StatusCode);
+        using var before = JsonDocument.Parse(await deniedAbsent.Content.ReadAsStringAsync());
+        using var after = JsonDocument.Parse(await deniedPresent.Content.ReadAsStringAsync());
+        Assert.AreEqual(before.RootElement.GetProperty("detail").GetString(), after.RootElement.GetProperty("detail").GetString());
         var changed = request with { Definition = request.Definition with { DisplayName = "Scoped Agent updated" } };
         using var creatorCannotUpdate = await creator.PutAsJsonAsync(path, changed);
         Assert.AreEqual(HttpStatusCode.Forbidden, creatorCannotUpdate.StatusCode);

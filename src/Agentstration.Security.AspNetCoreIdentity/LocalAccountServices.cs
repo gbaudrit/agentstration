@@ -212,6 +212,25 @@ public sealed class LocalAccountSecurityService(
         (await identityStore.FindLocalIdentityAsync(accountId, cancellationToken))?.PrincipalId;
 }
 
+public sealed class LocalSessionValidator(
+    IDbContextFactory<LocalIdentityDbContext> contextFactory, IIdentityStore identities, TimeProvider timeProvider)
+    : ILocalSessionValidator
+{
+    public async Task<bool> IsCurrentAsync(Guid principalId, string authenticationVersion, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(authenticationVersion)) return false;
+        var link = await identities.FindLocalIdentityByPrincipalAsync(principalId, cancellationToken);
+        if (link is null) return false;
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var account = await db.Users.AsNoTracking().Where(user => user.Id == link.AccountId)
+            .Select(user => new { user.SecurityStamp, user.LockoutEnabled, user.LockoutEnd })
+            .SingleOrDefaultAsync(cancellationToken);
+        return account is not null
+            && (!account.LockoutEnabled || account.LockoutEnd is null || account.LockoutEnd < timeProvider.GetUtcNow())
+            && string.Equals(LocalAuthenticationService.AuthenticationVersion(account.SecurityStamp), authenticationVersion, StringComparison.Ordinal);
+    }
+}
+
 public sealed class LocalAuthenticationService(
     UserManager<LocalIdentityUser> users,
     SignInManager<LocalIdentityUser> signIn,
@@ -297,7 +316,7 @@ public sealed class LocalAuthenticationService(
         await audit.WriteAsync(new(SecurityAuditActions.LocalLogout), cancellationToken);
     }
 
-    private static string? AuthenticationVersion(string? securityStamp) =>
+    internal static string? AuthenticationVersion(string? securityStamp) =>
         string.IsNullOrWhiteSpace(securityStamp)
             ? null
             : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(securityStamp)));

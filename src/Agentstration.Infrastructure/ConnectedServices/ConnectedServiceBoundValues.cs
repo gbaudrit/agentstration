@@ -24,7 +24,8 @@ public sealed class ConnectedServiceBoundValues(
         try
         {
             var declared = version.Inputs.Select(input => input.Id).ToArray();
-            foreach (var binding in service.Definition.Bindings)
+            // Resolve the exact base URL that will be sent to OpenAPI before issuing its protected bearer value.
+            foreach (var binding in service.Definition.Bindings.OrderBy(binding => binding.Kind == ConnectedServiceBindingKind.Secret))
             {
                 if (binding.Kind == ConnectedServiceBindingKind.Literal)
                 {
@@ -52,7 +53,14 @@ public sealed class ConnectedServiceBoundValues(
                     var context = new SecretCapabilityContext(
                         new(registration.ScopeRef!.Value, registration.Namespace, registration.Kind, registration.Name),
                         manifest.Extension.Id, new(service.ScopeRef!.Value, service.Namespace, service.Kind, service.Name),
-                        binding.InputId, invocation.CallId);
+                        binding.InputId, invocation.CallId)
+                    {
+                        DestinationOrigin = manifest.Extension.Id == "Agentstration.Extensions.OpenApi"
+                            && service.Definition.Type.Type.Name == "openapi" && binding.InputId == "bearerToken"
+                            && values.SingleOrDefault(value => value.RequirementId == "baseUrl")?.InlineValue is { ValueKind: JsonValueKind.String } destination
+                                ? OriginBoundSecret.Origin(destination.GetString())
+                                : null
+                    };
                     var handle = await capabilities.IssueAsync(context, new(binding.InputId, binding.Secret!),
                         declared, cancellationToken, cancellationToken);
                     handles.Add(handle);

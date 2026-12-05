@@ -19,7 +19,8 @@ public sealed partial class SecurityApiTests
     [TestMethod]
     public async Task WorkspaceBootstrapStoresOneAgentCatalogTokenInTheVault()
     {
-        await using var factory = Factory("Local");
+        await using var factory = Factory("Local").WithWebHostBuilder(builder =>
+            builder.UseSetting(SecretBootstrapResourceHandler.TrustedPatOriginKey, "http://localhost"));
         using var owner = UnredirectedClient(factory);
         await BootstrapAsync(owner, "bootstrap-pat-owner");
         var console = await owner.GetFromJsonAsync<ConsoleContextView>("/api/identity/context");
@@ -61,8 +62,22 @@ public sealed partial class SecurityApiTests
         Assert.HasCount(1, credentials);
         CollectionAssert.AreEqual(new[] { "agents/list" }, credentials.Single().Permissions.ToArray());
 
-        using var secret = await secrets.ResolveAsync(new(new(ResourceNamespace.Default, SecretResourceKinds.Secret, "bootstrap-agents-pat"), scope),
-            new(scope, new(ResourceNamespace.Default, "ConnectedService", "agent-catalog")));
+        var reference = new SecretReference(new(ResourceNamespace.Default, SecretResourceKinds.Secret, "bootstrap-agents-pat"), scope);
+        var consumer = new SecretResolutionContext(scope, new(ResourceNamespace.Default, "ConnectedService", "agent-catalog"));
+        await Assert.ThrowsExactlyAsync<SecretAccessDeniedException>(() =>
+            secrets.ResolveAsync(reference, consumer with { DestinationOrigin = "http://localhost:5000" }));
+        _ = await secrets.CreateSecretAsync(new SecretResource
+        {
+            ApiVersion = plan.ApiVersion,
+            Kind = plan.Kind,
+            ScopeRef = scope,
+            Metadata = new() { Name = "alias-for-agent-catalog" },
+            Definition = new() { DisplayName = "Alias", Key = "agent-catalog-token", Vault = new ResourceReference("bootstrap-agents-vault") }
+        }, default);
+        var alias = new SecretReference(new(ResourceNamespace.Default, SecretResourceKinds.Secret, "alias-for-agent-catalog"), scope);
+        await Assert.ThrowsExactlyAsync<SecretAccessDeniedException>(() =>
+            secrets.ResolveAsync(alias, consumer with { DestinationOrigin = "https://localhost" }));
+        using var secret = await secrets.ResolveAsync(reference, consumer with { DestinationOrigin = "http://localhost" });
         Assert.IsNotNull(secret);
         using var serviceClient = UnredirectedClient(factory);
         serviceClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Encoding.UTF8.GetString(secret.Value.AccessValue().Span));

@@ -235,6 +235,16 @@ public sealed partial class FlowTests
         var workflow = Assert.IsInstanceOfType<WorkflowFlowDefinition>(published.Value.Definition);
         Assert.AreEqual("input", workflow.EntryNodeId);
         Assert.AreEqual(FlowNodeKind.Input, workflow.Nodes.Single().Kind);
+        var flow = await fixture.Service.GetAsync(TestScope.WorkspaceId, published.Value.FlowId, default);
+        Assert.IsNotNull(flow);
+        await fixture.Service.UpdateAsync(TestScope.WorkspaceId, published.Value.FlowId,
+            new UpdateFlowCommand(null, "1.0.0", false, flow.Value.Definition, flow.Value.Metadata, flow.Value.Graph),
+            flow.ETag, default);
+        await drafts.PublishAsync(TestScope.WorkspaceId, published.Value.FlowId, "2.0.0", null, false, default);
+        var disabled = await fixture.Service.GetAsync(TestScope.WorkspaceId, published.Value.FlowId, default);
+        Assert.IsNotNull(disabled);
+        Assert.IsFalse(disabled.Value.Enabled);
+        Assert.AreEqual("1.0.0", disabled.Value.ActiveVersion);
     }
 
     [TestMethod]

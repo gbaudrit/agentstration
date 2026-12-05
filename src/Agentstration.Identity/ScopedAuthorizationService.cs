@@ -6,7 +6,7 @@ namespace Agentstration.Identity;
 public sealed class ScopedAuthorizationService(
     ICurrentRequestContext requestContext,
     IIdentityStore identities,
-    IAuthorizationService authorization,
+    PermissionAuthorizationService authorization,
     IPlatformAuthorizationService platformAuthorization,
     IEnumerable<ScopedPermissionDefinition> definitions) : IScopedAuthorizationService
 {
@@ -19,8 +19,19 @@ public sealed class ScopedAuthorizationService(
             return [];
 
         var restriction = requestContext.CredentialRestriction;
-        if (restriction is not null && scope != restriction.Scope)
+        if (restriction is not null && scope != restriction.Scope
+            || requestContext.SignedDelegationScope is { } signedScope && scope != signedScope)
             return [];
+        return await ListPrincipalEffectiveAsync(principalId, scope, restriction, cancellationToken);
+    }
+
+    public async Task<bool> HasPrincipalPermissionAsync(Guid principalId, string permission, ResourceScopeRef scope,
+        CancellationToken cancellationToken) =>
+        (await ListPrincipalEffectiveAsync(principalId, scope, null, cancellationToken)).Contains(permission, StringComparer.Ordinal);
+
+    private async Task<IReadOnlyList<string>> ListPrincipalEffectiveAsync(Guid principalId, ResourceScopeRef scope,
+        AuthorizationRestriction? restriction, CancellationToken cancellationToken)
+    {
 
         if (scope == ResourceScopeRef.Instance)
         {
@@ -52,9 +63,8 @@ public sealed class ScopedAuthorizationService(
             target = new(principalId, scope.TargetId!.Value, Guid.Empty);
         }
 
-        var effective = await authorization.GetPermissionsAsync(target, cancellationToken);
+        var (effective, direct) = await authorization.EvaluateAsync(target, cancellationToken);
         if (effective.Count == 0) return [];
-        var direct = await GetDirectGrantsAsync(principalId, target.TenantId, scope, cancellationToken);
         return permissions.Values.Where(definition => definition.Scopes.Contains(scope.Kind)
                 && (direct.Contains(definition.Name)
                     || definition.BuiltInGrant is { } builtIn && effective.Contains(builtIn))
@@ -65,15 +75,8 @@ public sealed class ScopedAuthorizationService(
 
     private async Task<HashSet<string>> GetDirectGrantsAsync(Guid principalId, Guid tenantId, ResourceScopeRef scope, CancellationToken cancellationToken)
     {
-        var assignments = await identities.ListRoleAssignmentsAsync(tenantId, principalId, cancellationToken);
-        var grants = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var assignment in assignments.Where(assignment => assignment.PrincipalType == PrincipalType.User && assignment.Scope == scope.Value))
-        {
-            var role = await identities.GetRoleDefinitionAsync(assignment.RoleDefinitionId, cancellationToken);
-            if (role is not null)
-                grants.UnionWith(role.Permissions);
-        }
-        return grants;
+        var grants = await identities.ListAssignedRolesAsync(principalId, tenantId, [scope.Value], cancellationToken);
+        return grants.SelectMany(grant => grant.Role.Permissions).ToHashSet(StringComparer.Ordinal);
     }
 
     public async Task EnsureAsync(string permission, ResourceScopeRef scope, CancellationToken cancellationToken)

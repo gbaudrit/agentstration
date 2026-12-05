@@ -43,12 +43,8 @@ public sealed class RuntimeObservabilityQueryService(
         if (exporting) await authorization.EnsureAsync(ExportMetrics.Name, scopeRef, cancellationToken);
 
         const int limit = 250;
-        var retained = await assignments.ListAsync(new RuntimeWorkerAssignmentQuery
-        {
-            ScopeRef = dataScopeRef,
-            Take = limit + 1
-        }, cancellationToken);
-        var counts = retained.Take(limit).GroupBy(record => record.Value.State)
+        var retained = await assignments.ListRecentStatesAsync(dataScopeRef, limit + 1, cancellationToken);
+        var counts = retained.Take(limit).GroupBy(state => state)
             .ToDictionary(group => group.Key, group => group.Count());
         return new(scopeRef, timeProvider.GetUtcNow(), retained.Count > limit,
             Enum.GetValues<RuntimeAssignmentState>().Select(state => new RuntimeAssignmentMetric(state, counts.GetValueOrDefault(state))).ToArray());

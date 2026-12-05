@@ -1,3 +1,5 @@
+using Agentstration.Resources;
+
 namespace Agentstration.Identity.Contracts;
 
 public enum TenantStatus { Active, Disabled }
@@ -158,6 +160,7 @@ public sealed record RequestContext(
     AuthorizationRestriction? Restriction = null)
 {
     public Guid UserId => PrincipalId;
+    public ResourceScopeRef? SignedDelegationScope { get; init; }
 }
 public enum ControlPlaneAccessMode
 {
@@ -169,11 +172,19 @@ public enum ControlPlaneAccessMode
     TenantAdministration = 5
 }
 
+public interface ILocalSessionValidator
+{
+    const string AccountClaim = "agentstration:local_account_id";
+    const string VersionClaim = "agentstration:local_session_version";
+    Task<bool> IsCurrentAsync(Guid principalId, string authenticationVersion, CancellationToken cancellationToken);
+}
+
 public interface ICurrentRequestContext
 {
     bool IsInitialized { get; }
     Guid? ActorPrincipalId => IsInitialized ? Current.PrincipalId : null;
     AuthorizationRestriction? CredentialRestriction => IsInitialized ? Current.Restriction : null;
+    ResourceScopeRef? SignedDelegationScope => IsInitialized ? Current.SignedDelegationScope : null;
     RequestContext Current { get; }
     ControlPlaneAccessMode AccessMode => IsInitialized ? ControlPlaneAccessMode.Workspace : ControlPlaneAccessMode.Unavailable;
 }
@@ -363,6 +374,9 @@ public interface IIdentityStore
     Task UpdateRoleDefinitionAsync(RoleDefinition roleDefinition, CancellationToken cancellationToken);
     Task<IReadOnlyList<RoleAssignment>> ListRoleAssignmentsAsync(Guid tenantId, Guid principalId, CancellationToken cancellationToken);
     Task<IReadOnlyList<RoleAssignment>> ListRoleAssignmentsAsync(Guid principalId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<(RoleAssignment Assignment, RoleDefinition Role)>> ListAssignedRolesAsync(
+        Guid principalId, Guid? tenantId, IReadOnlyCollection<string>? scopes, CancellationToken cancellationToken);
+    Task<IReadOnlyList<RoleDefinition>> ListScopedRoleDefinitionsAsync(string namePrefix, CancellationToken cancellationToken);
     Task AddRoleAssignmentAsync(RoleAssignment roleAssignment, CancellationToken cancellationToken);
     Task RemoveRoleAssignmentAsync(Guid roleAssignmentId, CancellationToken cancellationToken);
 }

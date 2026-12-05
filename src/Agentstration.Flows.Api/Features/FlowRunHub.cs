@@ -42,5 +42,5 @@ public sealed class FlowRunHub(ICurrentRequestContext requestContext, FlowRunSer
 public sealed class SignalRFlowRunEventSink(IHubContext<FlowRunHub> hub) : IFlowRunEventSink
 {
     public Task PublishAsync(FlowRunEvent runEvent, CancellationToken cancellationToken) =>
-        hub.Clients.Group(FlowRunHub.Group(runEvent.ScopeRef, runEvent.RunId)).SendAsync("FlowRunEvent", runEvent, cancellationToken);
+        hub.Clients.Group(FlowRunHub.Group(runEvent.ScopeRef, runEvent.RunId)).SendAsync("FlowRunEvent", runEvent.WithoutToolArguments(), cancellationToken);
 }

@@ -33,7 +33,8 @@ public static class WorkEndpoints
             var inputs = request.Inputs?.Select(value => new WorkInput(value.Text, value.Structured, value.Metadata)).ToArray();
             var attachments = request.Attachments?.Select(ToWorkAttachment).ToArray();
             WorkCorrelationId? correlation = string.IsNullOrWhiteSpace(request.CorrelationId) ? null : new WorkCorrelationId(request.CorrelationId.Trim());
-            var scope = CurrentScope(requestContext, request.ExecutionScopeRef);
+            var scope = CurrentScope(requestContext, request.ExecutionScopeRef) with
+            { DelegatingCredentialId = requestContext.CredentialRestriction?.PersonalAccessTokenId };
             await executionScopes.ValidateAsync(scope, token);
             using var activeScope = executionScopes.Enter(scope);
             var stored = await service.SubmitAsync(new SubmitWorkItemCommand(
@@ -197,8 +198,10 @@ public static class WorkEndpoints
     private static FlowRunScope CurrentScope(ICurrentRequestContext requestContext, ResourceScopeRef? requestedScopeRef)
     {
         var current = requestContext.Current;
-        var requested = requestedScopeRef ?? ResourceScopeRef.Workspace(current.WorkspaceId);
-        if (current.Restriction is { } restriction && requested != ResourceScopeRef.Workspace(restriction.WorkspaceId))
+        var boundWorkspace = ResourceScopeRef.Workspace(current.WorkspaceId);
+        var requested = requestedScopeRef ?? boundWorkspace;
+        if (current.Restriction is { } restriction && requested != restriction.Scope
+            || current.SignedDelegationScope is { } signedScope && requested != signedScope && requested != boundWorkspace)
             throw new AuthorizationDeniedException(AuthorizationPermissions.RunsExecute);
         return requested.Kind switch
         {

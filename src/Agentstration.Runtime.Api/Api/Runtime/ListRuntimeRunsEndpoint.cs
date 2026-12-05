@@ -9,7 +9,7 @@ internal sealed class ListRuntimeRunsEndpoint : IRuntimeEndpoint
 {
     public static void Map(RouteGroupBuilder group) => group.MapGet("/", HandleAsync).RequireAuthorization(Agentstration.Web.Security.AgentstrationPolicies.CanReadRuns);
 
-    private static Task<IResult> HandleAsync(string? scopeRef, string? agentResourceId, int? skip, int? top, RuntimeRunService service, ICurrentRequestContext requestContext, CancellationToken cancellationToken) =>
+    private static Task<IResult> HandleAsync(string? scopeRef, string? agentResourceId, int? skip, int? top, RuntimeRunService service, ICurrentRequestContext requestContext, IScopedAuthorizationService authorization, CancellationToken cancellationToken) =>
         RuntimeHttp.ExecuteAsync(async () =>
         {
             var actualSkip = Math.Max(0, skip ?? 0);
@@ -23,6 +23,8 @@ internal sealed class ListRuntimeRunsEndpoint : IRuntimeEndpoint
             var nextLink = values.Count == actualTop
                 ? $"/api/runtime/runs?scopeRef={Uri.EscapeDataString(executionScopeRef.Value)}&skip={actualSkip + actualTop}&top={actualTop}{agentFilter}"
                 : null;
-            return Results.Ok(new RuntimeRunPageResponse(values.Select(value => value.Value).ToArray(), nextLink));
+            var includePayload = await DiagnosticsPayloadAccess.IsAllowedAsync(authorization, executionScope.AccessScopeRef, cancellationToken);
+            return Results.Ok(new RuntimeRunPageResponse(values.Select(value =>
+                includePayload ? value.Value : value.Value.WithoutToolPayloads()).ToArray(), nextLink));
         });
 }

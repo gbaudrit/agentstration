@@ -48,6 +48,7 @@ internal static class RuntimeWorkerAssignmentModel
         assignment.Property(value => value.ETag).HasMaxLength(64).IsConcurrencyToken();
         assignment.HasIndex(value => new { value.ScopeRef, value.TargetKind, value.TargetRunId }).IsUnique();
         assignment.HasIndex(value => new { value.State, value.RuntimeCapability, value.CreatedAt });
+        assignment.HasIndex(value => new { value.ScopeRef, value.UpdatedAt, value.AssignmentId });
         assignment.HasIndex(value => new { value.State, value.LeaseExpiresAt });
         assignment.HasIndex(value => new { value.State, value.ActiveWorkerId, value.ActiveWorkerSessionId });
     }
@@ -105,6 +106,17 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             value.ScopeRef == scopeRef.Value && value.TargetKind == kind
             && value.TargetRunId == targetRunId, cancellationToken);
         return document is null ? null : Deserialize(document);
+    }
+
+    public async Task<IReadOnlyList<RuntimeAssignmentState>> ListRecentStatesAsync(
+        ResourceScopeRef scopeRef, int take, CancellationToken cancellationToken)
+    {
+        if (scopeRef == default || take is < 1 or > 500) throw new ArgumentOutOfRangeException(nameof(take));
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var states = await context.WorkerAssignments.AsNoTracking().Where(value => value.ScopeRef == scopeRef.Value)
+            .OrderByDescending(value => value.UpdatedAt).ThenByDescending(value => value.AssignmentId)
+            .Select(value => value.State).Take(take).ToArrayAsync(cancellationToken);
+        return states.Select(Enum.Parse<RuntimeAssignmentState>).ToArray();
     }
 
     public async Task<IReadOnlyList<StoredRuntimeWorkerAssignment>> ListAsync(

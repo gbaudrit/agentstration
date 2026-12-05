@@ -20,8 +20,7 @@ public sealed class ScopedRoleService(IIdentityStore store, IScopedAuthorization
     {
         await authorization.EnsureAsync(List, scope, cancellationToken);
         var prefix = Prefix(scope);
-        return (await store.ListRoleDefinitionsAsync(cancellationToken))
-            .Where(role => !role.IsBuiltIn && role.Name.StartsWith(prefix, StringComparison.Ordinal))
+        return (await store.ListScopedRoleDefinitionsAsync(prefix, cancellationToken))
             .Select(role => Project(scope, role, prefix)).ToArray();
     }
 

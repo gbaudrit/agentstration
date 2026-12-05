@@ -80,7 +80,11 @@ public sealed class SecretBootstrapResourceHandler(
     IMasterKeyProvider masterKeys,
     TimeProvider timeProvider) : IBootstrapResourceHandler
 {
-    private const string GeneratedPatOwner = "agentstration.io/bootstrap-pat-owner";
+    public const string TrustedPatOriginKey = "Agentstration:Bootstrap:TrustedApiOrigin";
+
+    private string TrustedPatOrigin() =>
+        OriginBoundSecret.Origin(configuration[TrustedPatOriginKey])
+        ?? throw new InvalidOperationException("bootstrap_pat_trusted_origin_required");
     public string Kind => SecretResourceKinds.Secret;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
     public bool SupportsProfileScope(BootstrapProfileScope profileScope) => true;
@@ -92,10 +96,12 @@ public sealed class SecretBootstrapResourceHandler(
         ArgumentException.ThrowIfNullOrWhiteSpace(value.Definition.Key);
         var scope = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
         var days = GeneratedPatDuration(resource, scope);
+        var trustedOrigin = days is null ? null : TrustedPatOrigin();
         var existing = await services.GetSecretExactAsync(scope, value.Name, cancellationToken);
         if (existing is not null && (await services.GetSecretViewExactAsync(scope, value.Name, cancellationToken)).ValueStatus == SecretValueStatus.Configured)
         {
-            if (days is null || await tokens.GetCredentialAsync(existing.Value.Uid, cancellationToken) is not null)
+            if (days is null || existing.Value.Metadata.Annotations.GetValueOrDefault(OriginBoundSecret.OriginAnnotation) == trustedOrigin
+                && await tokens.GetCredentialAsync(existing.Value.Uid, cancellationToken) is not null)
                 return new(BootstrapResourceDisposition.Skip);
         }
         if (days is null && (!resource.Definition.TryGetProperty("valueFrom", out var initializer) || !initializer.TryGetProperty("configuration", out _)))
@@ -155,17 +161,20 @@ public sealed class SecretBootstrapResourceHandler(
         if (workspace is not { Kind: WorkspaceKind.Business, Status: WorkspaceStatus.Active })
             throw new InvalidOperationException("bootstrap_pat_workspace_required");
         var owner = actor.Value.ToString("D");
+        var trustedOrigin = TrustedPatOrigin();
         using var target = scopes.Push(new RequestContext(actor.Value, workspace.TenantId, workspace.Id));
         var stored = await services.GetSecretExactAsync(scope, value.Name, token);
         if (stored is null)
         {
             var annotations = new Dictionary<string, string>(value.Metadata.Annotations, StringComparer.Ordinal)
             {
-                [GeneratedPatOwner] = owner
+                [OriginBoundSecret.BootstrapOwnerAnnotation] = owner,
+                [OriginBoundSecret.OriginAnnotation] = trustedOrigin
             };
             stored = await services.CreateSecretAsync(value with { Metadata = value.Metadata with { Annotations = annotations } }, token);
         }
-        else if (stored.Value.Metadata.Annotations.GetValueOrDefault(GeneratedPatOwner) != owner
+        else if (stored.Value.Metadata.Annotations.GetValueOrDefault(OriginBoundSecret.BootstrapOwnerAnnotation) != owner
+            || stored.Value.Metadata.Annotations.GetValueOrDefault(OriginBoundSecret.OriginAnnotation) != trustedOrigin
             || stored.Value.Definition.Vault != value.Definition.Vault || stored.Value.Definition.Key != value.Definition.Key)
         {
             return BootstrapResourceApplyResult.Conflict;
@@ -196,7 +205,8 @@ public sealed class SecretBootstrapResourceHandler(
                 stored.Value.Uid, credentialMaterial, async (text, cancellationToken) =>
                 {
                     using var secret = new SecretValue(Encoding.UTF8.GetBytes(text));
-                    await services.SetValueExactAsync(scope, value.Name, secret, cancellationToken);
+                    using var bound = OriginBoundSecret.Wrap(trustedOrigin, secret);
+                    await services.SetValueExactAsync(scope, value.Name, bound, cancellationToken);
                 }, token);
         }
         finally { CryptographicOperations.ZeroMemory(credentialMaterial); }
