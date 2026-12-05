@@ -18,7 +18,7 @@ public enum RuntimeRunOrigin { Console, Api, WorkItem, Flow }
 [JsonConverter(typeof(JsonStringEnumConverter<RuntimeMessageRole>))]
 public enum RuntimeMessageRole { System, Developer, User, Assistant, Tool }
 [JsonConverter(typeof(JsonStringEnumConverter<RuntimeRunEventKind>))]
-public enum RuntimeRunEventKind { RunCreated, StatusChanged, StepStarted, StepCompleted, ResponseDelta, ToolCallStarted, ToolCallGovernanceEvaluated, ToolCallCompleted, ToolCallFailed, Metrics, Error, RunCompleted }
+public enum RuntimeRunEventKind { RunCreated, StatusChanged, StepStarted, StepCompleted, ResponseDelta, ToolCallStarted, ToolCallGovernanceEvaluated, ToolCallCompleted, ToolCallFailed, Metrics, Error, RunCompleted, ModelCallCompleted }
 
 public sealed record RuntimeAgentReference(string ResourceId, long Version)
 {
@@ -77,6 +77,7 @@ public sealed record RuntimeExecutionOptions
     public int TimeoutSeconds { get; init; } = 120;
     public RuntimeStreamingMode Streaming { get; init; } = RuntimeStreamingMode.Automatic;
     public bool? PersistToolArguments { get; init; }
+    public bool? PersistToolResponses { get; init; }
     public IReadOnlyDictionary<string, JsonElement> Parameters { get; init; } = new Dictionary<string, JsonElement>();
 }
 
@@ -103,6 +104,9 @@ public sealed record RuntimeToolCall
     public double? DurationMilliseconds { get; init; }
     public string? ProviderId { get; init; }
     public string? ExternalToolId { get; init; }
+    public string? AgentName { get; init; }
+    public int? EstimatedResultTokens { get; init; }
+    public bool HasResponse { get; init; }
     public string? Arguments { get; init; }
     public string? Result { get; init; }
     public string? Error { get; init; }
@@ -127,6 +131,7 @@ public sealed record RuntimeRunStatus
     public string? ModelProvider { get; init; }
     public int? InputTokens { get; init; }
     public int? OutputTokens { get; init; }
+    public int? TotalTokens { get; init; }
     public float? EffectiveTemperature { get; init; }
     public int? EffectiveMaxOutputTokens { get; init; }
     public IReadOnlyList<RuntimeToolCall> ToolCalls { get; init; } = [];
@@ -172,6 +177,7 @@ public sealed record RuntimeRunEvent
     public string? Content { get; init; }
     public RuntimeRunState? State { get; init; }
     public RuntimeToolCall? ToolCall { get; init; }
+    public RuntimeModelCall? ModelCall { get; init; }
 }
 
 public sealed record StoredRuntimeRun(RuntimeRun Value, string ETag, DateTimeOffset UpdatedAt);

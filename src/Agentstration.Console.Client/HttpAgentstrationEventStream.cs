@@ -134,6 +134,7 @@ public sealed class HttpAgentstrationEventStream(
         RuntimeRunEventKind.ToolCallCompleted => $"Tool call {runEvent.ToolCall?.Name ?? "completed"}",
         RuntimeRunEventKind.ToolCallFailed => $"Tool call {runEvent.ToolCall?.Name ?? "failed"}",
         RuntimeRunEventKind.Metrics => "Runtime metrics recorded",
+        RuntimeRunEventKind.ModelCallCompleted => "Model call completed",
         RuntimeRunEventKind.Error => "Runtime run failed",
         RuntimeRunEventKind.RunCompleted => $"Run completed with status {runEvent.State ?? run.Status.State}",
         _ => runEvent.Kind.ToString()

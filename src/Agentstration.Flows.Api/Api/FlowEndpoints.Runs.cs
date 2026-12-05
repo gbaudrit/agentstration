@@ -40,7 +40,9 @@ public static partial class FlowEndpoints
             Type: "flow-api",
             Instruction: $"Execute Flow '{flowId}'.")
         {
-            ExecutionScopeRef = scope.ScopeRef
+            ExecutionScopeRef = scope.ScopeRef,
+            PersistToolArguments = body.PersistToolArguments,
+            PersistToolResponses = body.PersistToolResponses
         }, token);
         response.Headers.Location = $"/api/flowRuns/{submission.FlowRun.Run.Id}";
         response.Headers.ETag = submission.FlowRun.ETag;

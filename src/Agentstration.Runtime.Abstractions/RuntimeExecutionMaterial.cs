@@ -112,6 +112,9 @@ public sealed record RuntimeRootFlowExecutionMaterial(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? CompletedGraphSteps { get; init; }
     public string? FlowScopeRef { get; init; }
+    public bool? PersistToolArguments { get; init; }
+    public bool? PersistToolResponses { get; init; }
+    public bool HasSecretInputs { get; init; }
     public InvocationDataContracts? ContractContext { get; init; }
     public JsonElement? ProcessOrigin { get; init; }
 }

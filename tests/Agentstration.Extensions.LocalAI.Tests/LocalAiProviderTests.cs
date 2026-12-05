@@ -87,18 +87,25 @@ public sealed class LocalAiProviderTests
     }
 
     [TestMethod]
-    public async Task StreamingMapsTextAndAccumulatesFragmentedToolCalls()
+    public async Task StreamingMapsTextFragmentedToolCallsAndTrailingUsage()
     {
-        using var client = Client((_, _) => Task.FromResult(Sse("""
+        using var client = Client(async (request, cancellationToken) =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            Assert.IsTrue(body.RootElement.GetProperty("stream_options").GetProperty("include_usage").GetBoolean());
+            return Sse("""
             data: {"model":"chat-model","choices":[{"delta":{"role":"assistant","content":"hello "},"finish_reason":null}]}
 
             data: {"model":"chat-model","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"weather","arguments":"{\"city\":"}}]},"finish_reason":null}]}
 
             data: {"model":"chat-model","choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"Paris\"}"}}]},"finish_reason":"tool_calls"}]}
 
+            data: {"model":"chat-model","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":16}}
+
             data: [DONE]
 
-            """)));
+            """);
+        });
         var updates = new List<AepChatUpdate>();
 
         await foreach (var update in new LocalAiAepModelProvider(client).ChatStreamingAsync(Request(), default)) updates.Add(update);
@@ -107,7 +114,9 @@ public sealed class LocalAiProviderTests
         var call = updates.SelectMany(value => value.Contents).Single(value => value.ToolCall is not null).ToolCall!;
         Assert.AreEqual("weather", call.Name);
         Assert.AreEqual("Paris", call.Arguments.GetProperty("city").GetString());
-        Assert.AreEqual(AepFinishReason.ToolCalls, updates[^1].FinishReason);
+        Assert.AreEqual(AepFinishReason.ToolCalls, updates[^2].FinishReason);
+        Assert.IsEmpty(updates[^1].Contents);
+        Assert.AreEqual(new AepUsage(12, 4, 16), updates[^1].Usage);
     }
 
     [TestMethod]

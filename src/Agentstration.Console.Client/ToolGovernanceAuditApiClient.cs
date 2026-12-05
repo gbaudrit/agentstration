@@ -15,6 +15,18 @@ namespace Agentstration.Web.Console;
 
 public sealed class ToolGovernanceAuditApiClient(HttpClient httpClient) : IToolGovernanceAuditClient
 {
+    public Task<ToolResponseCapture> GetModelInputAsync(ToolExecutionOwnerKind ownerKind, string runId,
+        ResourceScopeRef scopeRef, Guid modelCallId, CancellationToken cancellationToken) =>
+        ApiResponse.ReadAsync<ToolResponseCapture>(httpClient,
+            $"api/tool-governance/{OwnerPath(ownerKind)}/{Uri.EscapeDataString(runId)}/model-calls/{modelCallId:D}/tool-input?scopeRef={Uri.EscapeDataString(scopeRef.Value)}",
+            cancellationToken);
+
+    public Task<ToolResponseCapture> GetResponseAsync(ToolExecutionOwnerKind ownerKind, string runId,
+        ResourceScopeRef scopeRef, string toolCallId, string invocationId, CancellationToken cancellationToken) =>
+        ApiResponse.ReadAsync<ToolResponseCapture>(httpClient,
+            $"api/tool-governance/{OwnerPath(ownerKind)}/{Uri.EscapeDataString(runId)}/response?scopeRef={Uri.EscapeDataString(scopeRef.Value)}&toolCallId={Uri.EscapeDataString(toolCallId)}&invocationId={Uri.EscapeDataString(invocationId)}",
+            cancellationToken);
+
     public Task<ToolGovernanceAuditPage> GetAsync(
         ToolExecutionOwnerKind ownerKind,
         string runId,
@@ -25,12 +37,7 @@ public sealed class ToolGovernanceAuditApiClient(HttpClient httpClient) : IToolG
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(filters);
-        var owner = ownerKind switch
-        {
-            ToolExecutionOwnerKind.RuntimeRun => "runtime",
-            ToolExecutionOwnerKind.FlowRun => "flow",
-            _ => throw new ArgumentOutOfRangeException(nameof(ownerKind))
-        };
+        var owner = OwnerPath(ownerKind);
         var query = new List<string>
         {
             $"afterSequence={afterSequence.ToString(System.Globalization.CultureInfo.InvariantCulture)}",
@@ -51,6 +58,13 @@ public sealed class ToolGovernanceAuditApiClient(HttpClient httpClient) : IToolG
             $"api/tool-governance/{owner}/{Uri.EscapeDataString(runId)}?{string.Join('&', query)}",
             cancellationToken);
     }
+
+    private static string OwnerPath(ToolExecutionOwnerKind ownerKind) => ownerKind switch
+    {
+        ToolExecutionOwnerKind.RuntimeRun => "runtime",
+        ToolExecutionOwnerKind.FlowRun => "flow",
+        _ => throw new ArgumentOutOfRangeException(nameof(ownerKind))
+    };
 
     private static void Add(List<string> query, string name, string? value)
     {

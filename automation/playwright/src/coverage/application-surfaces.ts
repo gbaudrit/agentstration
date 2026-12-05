@@ -227,7 +227,7 @@ const baseApplicationSurfaces: readonly ApplicationSurface[] = [
   {
     id: 'agent-runner', host: 'console', source: `${consolePages}/AgentRunner.razor`, routes: ['/agents/{Name}/run', '/runs/{RunId}'], fixtureKeys: ['name', 'runId'],
     pageObject: 'src/pages/execution-scopes.page.ts', journey: 'exercise-execution-scopes',
-    specification: 'tests/execution-scopes.spec.ts', coverage: 'covered',
+    specification: 'tests/execution-scopes.spec.ts', relatedSpecifications: ['tests/flow-observability.spec.ts'], coverage: 'covered',
   },
   coveredFlow('agent-runs', `${consolePages}/AgentRuns.razor`, ['/agent-runs'], [], 'inspect-flow-observability'),
   {
@@ -259,7 +259,7 @@ const baseApplicationSurfaces: readonly ApplicationSurface[] = [
   {
     id: 'flow-run-details', host: 'console', source: `${consolePages}/FlowRunDetails.razor`, routes: ['/flow-runs/{RunId}'], fixtureKeys: ['runId'],
     pageObject: 'src/pages/execution-scopes.page.ts', journey: 'exercise-execution-scopes',
-    specification: 'tests/execution-scopes.spec.ts', coverage: 'covered',
+    specification: 'tests/execution-scopes.spec.ts', relatedSpecifications: ['tests/flow-observability.spec.ts'], coverage: 'covered',
   },
   coveredFlow('run-events', `${consolePages}/RunEvents.razor`, ['/run-events'], [], 'inspect-flow-observability'),
   coveredFlow('tasks', `${consolePages}/Tasks.razor`, ['/tasks', '/work'], [], 'inspect-flow-observability'),

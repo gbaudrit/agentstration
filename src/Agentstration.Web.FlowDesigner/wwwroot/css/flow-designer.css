@@ -293,3 +293,12 @@
 .open-flow-draft{display:inline-flex;margin-left:10px;font-size:.8rem;padding:5px 10px}.output-mapping-readonly{font-size:.85rem}.output-passthrough-technical code{display:block;border:0;background:transparent;cursor:text;white-space:pre-wrap;overflow-wrap:anywhere}
 
 .flow-designer-page:has(.step-settings-backdrop) .designer-view-controls{visibility:hidden}
+
+dialog.flow-draft-run-dialog {
+    width: min(940px, calc(100vw - 2rem));
+    max-width: 940px;
+    max-height: calc(100dvh - 2rem);
+    overflow: auto;
+}
+.flow-draft-run-content { display: grid; gap: var(--space-4); min-width: 0; }
+.flow-draft-run-content h2, .flow-draft-run-content h3 { margin: 0 0 var(--space-2); }
