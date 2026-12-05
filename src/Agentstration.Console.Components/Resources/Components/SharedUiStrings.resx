@@ -20,6 +20,7 @@
   <data name="ExecutionProgress.CurrentStep" xml:space="preserve"><value>Current step:</value></data>
   <data name="ExecutionProgress.WaitingStep" xml:space="preserve"><value>Waiting for the next step</value></data>
   <data name="ExecutionProgress.BeforePublication" xml:space="preserve"><value>Transformation before publication</value></data>
+  <data name="ResourceSection.Relations" xml:space="preserve"><value>Relations</value></data>
   <data name="OperationProgress.Phase.publication-prepare" xml:space="preserve"><value>Prepare Storage publication</value></data>
   <data name="OperationProgress.Phase.publication-seal" xml:space="preserve"><value>Confirm Storage publication</value></data>
   <data name="OperationProgress.Phase.publication-register" xml:space="preserve"><value>Register Artifact</value></data>

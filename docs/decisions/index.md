@@ -369,3 +369,19 @@ Use **Proposed** when implementation or repository evidence does not establish a
 281. [ADR-0281 — Execution traces can retain Tool results passed to model clients](0281-execution-traces-retain-tool-results-passed-to-model-clients.md)
 
 294. [ADR-0294 — Resource graphs project named requirements onto pure dependency algorithms](0294-resource-graphs-project-named-requirements-onto-pure-dependency-algorithms.md)
+
+295. [ADR-0295 — SystemGraph is an authorized rebuildable semantic projection](0295-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
+
+296. [ADR-0296 — SystemGraph impact uses authorized family evidence](0296-system-graph-impact-uses-authorized-family-evidence.md)
+
+297. [ADR-0297 — Authored systems and replaceable Explorer rendering](0297-authored-systems-and-replaceable-explorer-rendering.md)
+
+298. [ADR-0298 — Reconciliation preview reviews selected authorized evidence](0298-reconciliation-preview-reviews-selected-authorized-evidence.md)
+
+299. [ADR-0299 — System operations is a separate authorized volatile overlay](0299-system-operations-is-a-separate-authorized-volatile-overlay.md)
+
+300. [ADR-0300 — System Explorer streams provisional authorized observations](0300-system-explorer-streams-provisional-authorized-observations.md)
+
+301. [ADR-0301 — Agent deployments record exact durable assignments](0301-agent-deployments-record-exact-durable-assignments.md)
+
+302. [ADR-0302 — Tool access summaries preserve authorized provenance](0302-tool-access-summaries-preserve-authorized-provenance.md)
