@@ -28,7 +28,7 @@ public static class IdentityEndpoints
         group.MapPost("/context/workspace", SelectWorkspaceAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapPost("/context/selection", SelectConsoleContextAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapGet("/pat", ListPersonalAccessTokensAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
-        group.MapPost("/pat", CreatePersonalAccessTokenAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
+        group.MapPost("/pat", CreatePersonalAccessTokenAsync).RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         group.MapPost("/pat/{tokenId:guid}/rotate", RotatePersonalAccessTokenAsync)
             .RequireAuthorization(AgentstrationPolicies.InteractiveUser)
             .Produces<CreatedPersonalAccessTokenResponse>(StatusCodes.Status201Created)
@@ -37,7 +37,7 @@ public static class IdentityEndpoints
         group.MapDelete("/pat/{tokenId:guid}", RevokePersonalAccessTokenAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapGet("/organization/structure", async (IdentityAdministrationService service, CancellationToken token) =>
             Results.Ok(await service.GetStructureAsync(token))).RequireAuthorization(AgentstrationPolicies.AuthorizationReader);
-        group.MapPost("/tenants", CreateTenantAsync).RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
+        group.MapPost("/tenants", CreateTenantAsync).RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         // The service authorizes the explicit parent in Instance, Tenant and Workspace contexts.
         group.MapPost("/organization/workspaces", CreateTenantWorkspaceAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapGet("/organization", async (IdentityAdministrationService service, CancellationToken token) =>
@@ -76,9 +76,7 @@ public static class IdentityEndpoints
             .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
         group.MapDelete("/principals/{principalId:guid}/pat/{tokenId:guid}", RevokePrincipalPersonalAccessTokenAsync)
             .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
-        group.MapGet("/audit-events", async (int? limit, SecurityAuditService service, CancellationToken token) =>
-            Results.Ok(await service.ListLatestAsync(limit ?? 100, token)))
-            .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
+        group.MapGet("/audit-events", ListSecurityAuditAsync).RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         endpoints.MapPost("/bff/identity/context/workspace", SelectWorkspaceAsync)
             .RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         endpoints.MapPost("/bff/identity/context/selection", SelectConsoleContextAsync)
@@ -94,6 +92,12 @@ public static class IdentityEndpoints
         if (!ResourceScopeRef.TryParse(scopeRef, out var scope))
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "invalid_resource_scope");
         return Results.Ok(await authorization.ListEffectiveAsync(scope, cancellationToken));
+    }
+
+    private static async Task<IResult> ListSecurityAuditAsync(int? limit, SecurityAuditService service, CancellationToken token)
+    {
+        try { return Results.Ok(await service.ListLatestAsync(limit ?? 100, token)); }
+        catch (AuthorizationDeniedException error) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: error.Message); }
     }
 
     private static async Task<IResult> GetConsoleContextAsync(
@@ -219,7 +223,7 @@ public static class IdentityEndpoints
         try
         {
             var created = await service.CreateAsync(
-                new(request.Name, request.WorkspaceId, request.Permissions, request.ExpiresAt),
+                new(request.Name, request.WorkspaceId, request.Permissions, request.ExpiresAt) { ScopeRef = request.ScopeRef },
                 cancellationToken);
             response.Headers.CacheControl = "no-store";
             return Results.Created(
@@ -284,7 +288,7 @@ public static class IdentityEndpoints
     private static PersonalAccessTokenResponse ToResponse(PersonalAccessToken token, DateTimeOffset now) =>
         new(
             token.Id,
-            token.WorkspaceId,
+            token.Scope.Kind == ResourceScopeKind.Workspace ? token.WorkspaceId : null,
             token.Name,
             token.TokenPrefix,
             token.Permissions,
@@ -292,7 +296,8 @@ public static class IdentityEndpoints
             token.ExpiresAt,
             token.LastUsedAt,
             token.RevokedAt,
-            token.RevokedAt is not null ? "Revoked" : token.ExpiresAt <= now ? "Expired" : "Active");
+            token.RevokedAt is not null ? "Revoked" : token.ExpiresAt <= now ? "Expired" : "Active")
+        { ScopeRef = token.Scope, ParentTokenId = token.ParentTokenId };
 
     private static async Task<IResult> GetPreferencesAsync(
         HttpContext context,
@@ -590,10 +595,13 @@ public sealed record CreatePersonalAccessTokenRequest(
     string Name,
     Guid WorkspaceId,
     IReadOnlyCollection<string> Permissions,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt)
+{
+    public ResourceScopeRef? ScopeRef { get; init; }
+}
 public sealed record PersonalAccessTokenResponse(
     Guid Id,
-    Guid WorkspaceId,
+    Guid? WorkspaceId,
     string Name,
     string TokenPrefix,
     IReadOnlyCollection<string> Permissions,
@@ -601,5 +609,9 @@ public sealed record PersonalAccessTokenResponse(
     DateTimeOffset ExpiresAt,
     DateTimeOffset? LastUsedAt,
     DateTimeOffset? RevokedAt,
-    string Status);
+    string Status)
+{
+    public ResourceScopeRef? ScopeRef { get; init; }
+    public Guid? ParentTokenId { get; init; }
+}
 public sealed record CreatedPersonalAccessTokenResponse(PersonalAccessTokenResponse Metadata, string Token);

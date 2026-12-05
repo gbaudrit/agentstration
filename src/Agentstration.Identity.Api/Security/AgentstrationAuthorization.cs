@@ -63,6 +63,8 @@ public sealed class WorkspacePermissionHandler(
         if (context.Resource is Workspace) return;
         var feature = httpContextAccessor.HttpContext?.Features.Get<ResolvedPrincipalFeature>();
         if (feature is null) return;
+        // Logical Instance and Tenant PATs only exercise action-specific policies.
+        if (requestContext.CredentialRestriction is { Scope.Kind: not Agentstration.Resources.ResourceScopeKind.Workspace }) return;
         if (requestContext.AccessMode == ControlPlaneAccessMode.Instance)
         {
             var administrativePermission = requirement.Permission is

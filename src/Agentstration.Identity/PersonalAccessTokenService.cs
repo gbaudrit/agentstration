@@ -11,7 +11,10 @@ public sealed record CreatePersonalAccessToken(
     string Name,
     Guid WorkspaceId,
     IReadOnlyCollection<string> Permissions,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt)
+{
+    public ResourceScopeRef? ScopeRef { get; init; }
+}
 
 public sealed class PersonalAccessTokenService(
     IPersonalAccessTokenStore tokens,
@@ -22,10 +25,14 @@ public sealed class PersonalAccessTokenService(
     IPlatformAuthorizationService platformAuthorization,
     ISecurityAuditWriter audit,
     TimeProvider timeProvider,
+    IOperationalTopologyProvisioner operationalTopology,
     IEnumerable<ScopedPermissionDefinition> permissionDefinitions)
 {
     public const string TokenPrefix = "agt_pat_";
     public static readonly TimeSpan MaximumLifetime = TimeSpan.FromDays(365);
+    public static ScopedPermissionDefinition IssueSelfPermission { get; } = new("pats/issue-self",
+        [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace],
+        AuthorizationPermissions.WorkspacesRead, AllowLegacyTokenGrant: false);
     public static readonly IReadOnlySet<string> SupportedPermissions = new HashSet<string>(
         [
             AuthorizationPermissions.WorkspacesRead,
@@ -47,6 +54,9 @@ public sealed class PersonalAccessTokenService(
         .Concat(permissionDefinitions.Where(definition => definition.Scopes.Contains(ResourceScopeKind.Workspace))
             .Select(definition => definition.Name))
         .ToHashSet(StringComparer.Ordinal);
+    public IEnumerable<string> ScopePermissions => WorkspacePermissions.Concat(scopedPermissions.Keys).Distinct(StringComparer.Ordinal);
+    private readonly Dictionary<string, ScopedPermissionDefinition> scopedPermissions =
+        permissionDefinitions.ToDictionary(value => value.Name, StringComparer.Ordinal);
 
     public async Task<IReadOnlyList<PersonalAccessToken>> ListCurrentAsync(CancellationToken cancellationToken)
     {
@@ -70,11 +80,42 @@ public sealed class PersonalAccessTokenService(
         CreatePersonalAccessToken request,
         CancellationToken cancellationToken)
     {
-        var current = RequireInteractiveContext();
+        var current = RequireContext();
+        var scope = request.ScopeRef ?? ResourceScopeRef.Workspace(request.WorkspaceId);
+        await scopedAuthorization.EnsureAsync(IssueSelfPermission.Name, scope, cancellationToken);
         var (credential, token) = await PrepareCredentialAsync(current, request, cancellationToken);
+        if (current.Restriction is { } authority)
+        {
+            var delegated = credential.Token with { ParentTokenId = authority.PersonalAccessTokenId };
+            if (!await IsActiveAsync(tokens, delegated, timeProvider.GetUtcNow(), cancellationToken))
+                throw new AuthorizationDeniedException(IssueSelfPermission.Name);
+            credential = credential with { Token = delegated };
+        }
         await tokens.AddAsync(credential, cancellationToken);
         await AuditCreationAsync(current, credential.Token.WorkspaceId, cancellationToken);
         return new CreatedPersonalAccessToken(credential.Token, token);
+    }
+
+    public static async Task<bool> IsActiveAsync(
+        IPersonalAccessTokenStore tokens,
+        PersonalAccessToken token,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        const int maximumChainLength = 8;
+        for (var depth = 0; depth < maximumChainLength; depth++)
+        {
+            if (token.RevokedAt is not null || token.ExpiresAt <= now) return false;
+            if (token.ParentTokenId is not { } parentId) return true;
+            var parent = (await tokens.GetCredentialAsync(parentId, cancellationToken))?.Token;
+            if (parent is null || parent.PrincipalId != token.PrincipalId || parent.Scope != token.Scope
+                || !parent.Permissions.Contains(IssueSelfPermission.Name, StringComparer.Ordinal)
+                || parent.ExpiresAt < token.ExpiresAt
+                || token.Permissions.Any(permission => !parent.Permissions.Contains(permission, StringComparer.Ordinal)))
+                return false;
+            token = parent;
+        }
+        return false;
     }
 
     public async Task<CreatedPersonalAccessToken> RotateCurrentAsync(Guid tokenId, CancellationToken cancellationToken)
@@ -84,8 +125,11 @@ public sealed class PersonalAccessTokenService(
         if (old is null || old.PrincipalId != current.PrincipalId || old.RevokedAt is not null || old.ExpiresAt <= timeProvider.GetUtcNow())
             throw new KeyNotFoundException("An active personal access token owned by the current Principal is required.");
 
-        var request = new CreatePersonalAccessToken(old.Name, old.WorkspaceId, old.Permissions, old.ExpiresAt);
+        var request = new CreatePersonalAccessToken(old.Name, old.WorkspaceId, old.Permissions, old.ExpiresAt) { ScopeRef = old.Scope };
         var (credential, token) = await PrepareCredentialAsync(current, request, cancellationToken);
+        credential = credential with { Token = credential.Token with { ParentTokenId = old.ParentTokenId } };
+        if (!await IsActiveAsync(tokens, credential.Token, timeProvider.GetUtcNow(), cancellationToken))
+            throw new AuthorizationDeniedException(IssueSelfPermission.Name);
         if (!await tokens.ReplaceAsync(old.Id, credential, cancellationToken))
             throw new InvalidOperationException("The personal access token changed before it could be replaced.");
         await AuditRevocationAsync(current.PrincipalId, current.TenantId, old.WorkspaceId, cancellationToken);
@@ -102,6 +146,8 @@ public sealed class PersonalAccessTokenService(
     {
         if (secretId == Guid.Empty || credentialMaterial.Length != 32)
             throw new ArgumentException("A stored Secret and 32 bytes of credential material are required.", nameof(secretId));
+        if (request.ScopeRef is { Kind: not ResourceScopeKind.Workspace })
+            throw new ArgumentException("Bootstrap Secret credentials require a Workspace scope.", nameof(request));
         var current = RequireInteractiveContext();
         var (credential, token) = await PrepareCredentialAsync(current, request, cancellationToken,
             secretId, Base64Url(credentialMaterial.Span));
@@ -129,6 +175,7 @@ public sealed class PersonalAccessTokenService(
     private void EnsureSameProvisionedCredential(PersonalAccessTokenCredential expected, PersonalAccessTokenCredential actual)
     {
         if (actual.Token.PrincipalId != expected.Token.PrincipalId || actual.Token.WorkspaceId != expected.Token.WorkspaceId
+            || actual.Token.Scope != expected.Token.Scope || actual.Token.ParentTokenId is not null
             || actual.Token.ExpiresAt <= timeProvider.GetUtcNow() || actual.Token.RevokedAt is not null
             || !expected.Token.Permissions.SequenceEqual(actual.Token.Permissions, StringComparer.Ordinal)
             || !CryptographicOperations.FixedTimeEquals(expected.SecretHash, actual.SecretHash))
@@ -147,23 +194,21 @@ public sealed class PersonalAccessTokenService(
         if (principal.Status != PrincipalStatus.Active || principal.Kind != PrincipalKind.Human)
             throw new InvalidOperationException("Personal access tokens require an active human Principal.");
 
-        var workspace = await identities.GetWorkspaceAsync(current.TenantId, request.WorkspaceId, cancellationToken)
-            ?? throw new ArgumentException("The selected Workspace does not exist in the current Tenant.", nameof(request));
-        if (workspace.Status != WorkspaceStatus.Active || OperationalTopologyIdentities.IsOperationalWorkspace(workspace))
-            throw new ArgumentException("An active business Workspace is required.", nameof(request));
-
         var name = request.Name.Trim();
         if (name.Length is < 2 or > 80)
             throw new ArgumentException("PAT names must contain 2-80 characters.", nameof(request));
+        var scope = request.ScopeRef ?? ResourceScopeRef.Workspace(request.WorkspaceId);
         var permissions = request.Permissions.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        if (permissions.Length == 0 || permissions.Any(permission => !WorkspacePermissions.Contains(permission)))
+        if (permissions.Length == 0 || permissions.Any(permission => !SupportsPermission(scope.Kind, permission)))
             throw new ArgumentException("The PAT contains an unsupported permission.", nameof(request));
-
-        var candidateContext = new RequestContext(current.PrincipalId, current.TenantId, workspace.Id);
-        var effectivePermissions = await authorization.GetPermissionsAsync(candidateContext, cancellationToken);
-        var effectiveActions = await scopedAuthorization.ListEffectiveAsync(ResourceScopeRef.Workspace(workspace.Id), cancellationToken);
+        var effectiveActions = await scopedAuthorization.ListEffectiveAsync(scope, cancellationToken);
+        var workspace = await ResolveWorkspaceAsync(scope, cancellationToken);
+        var candidateContext = new RequestContext(current.PrincipalId, workspace.TenantId, workspace.Id);
+        var effectivePermissions = scope.Kind == ResourceScopeKind.Workspace
+            ? await authorization.GetPermissionsAsync(candidateContext, cancellationToken)
+            : null;
         if (permissions.Any(permission => SupportedPermissions.Contains(permission)
-                ? !effectivePermissions.Contains(permission)
+                ? effectivePermissions?.Contains(permission) != true
                 : !effectiveActions.Contains(permission, StringComparer.Ordinal)))
             throw new AuthorizationDeniedException("personal-access-token/permissions");
 
@@ -184,8 +229,30 @@ public sealed class PersonalAccessTokenService(
             now,
             request.ExpiresAt,
             null,
-            null);
+            null)
+        { LogicalScope = scope.Kind == ResourceScopeKind.Workspace ? null : scope };
         return (new PersonalAccessTokenCredential(metadata, HashSecret(secret)), $"{publicPrefix}_{secret}");
+    }
+
+    private bool SupportsPermission(ResourceScopeKind kind, string permission) =>
+        kind == ResourceScopeKind.Workspace && SupportedPermissions.Contains(permission)
+        || scopedPermissions.TryGetValue(permission, out var definition) && definition.Scopes.Contains(kind);
+
+    private async Task<Workspace> ResolveWorkspaceAsync(ResourceScopeRef scope, CancellationToken cancellationToken)
+    {
+        if (scope == ResourceScopeRef.Instance)
+            return await operationalTopology.GetInstanceOperationsWorkspaceAsync(cancellationToken);
+        if (scope.Kind == ResourceScopeKind.Tenant)
+        {
+            var tenant = await identities.GetTenantAsync(scope.TargetId!.Value, cancellationToken);
+            if (tenant is not { Kind: TenantKind.Standard, Status: TenantStatus.Active })
+                throw new AuthorizationDeniedException("personal-access-token/scope");
+            return await operationalTopology.GetTenantOperationsWorkspaceAsync(tenant.Id, cancellationToken);
+        }
+        var workspace = await identities.GetWorkspaceAsync(scope.TargetId!.Value, cancellationToken);
+        if (workspace is not { Kind: WorkspaceKind.Business, Status: WorkspaceStatus.Active })
+            throw new AuthorizationDeniedException("personal-access-token/scope");
+        return workspace;
     }
 
     private Task AuditCreationAsync(RequestContext current, Guid workspaceId, CancellationToken cancellationToken) =>
@@ -246,9 +313,17 @@ public sealed class PersonalAccessTokenService(
 
     private RequestContext RequireInteractiveContext()
     {
-        if (!requestContext.IsInitialized) throw new AuthorizationDeniedException("authenticated");
-        if (requestContext.Current.Restriction is not null)
+        var current = RequireContext();
+        if (current.Restriction is not null)
             throw new AuthorizationDeniedException("interactive-user");
+        return current;
+    }
+
+    private RequestContext RequireContext()
+    {
+        if (requestContext.AccessMode is not (ControlPlaneAccessMode.Workspace or ControlPlaneAccessMode.Instance
+            or ControlPlaneAccessMode.Tenant or ControlPlaneAccessMode.TenantAdministration))
+            throw new AuthorizationDeniedException("authenticated");
         return requestContext.Current;
     }
 

@@ -23,12 +23,12 @@ public sealed class RequestContextMiddleware(RequestDelegate next)
             return;
         }
 
-        if (current.Current.Restriction is { } restriction)
+        if (current.CredentialRestriction is { } restriction)
         {
             // A presentation selector cannot replace the context established by credential validation.
             if (TryGetConsoleScope(httpContext.Request, out var selectedScope)
                 && (!ResourceScopeRef.TryParse(selectedScope, out var requestedScope)
-                    || requestedScope != ResourceScopeRef.Workspace(restriction.WorkspaceId))
+                    || requestedScope != restriction.Scope)
                 || !HasExplicitConsoleScope(httpContext.Request)
                 && httpContext.Request.Cookies.TryGetValue(WorkspaceCookie, out var restrictedCookie)
                 && Guid.TryParse(restrictedCookie, out var cookieWorkspace)
@@ -103,7 +103,7 @@ public sealed class RequestContextMiddleware(RequestDelegate next)
         title: "console_context_access_denied",
         detail: "The requested Console context is invalid or unavailable.").ExecuteAsync(context);
 
-    private static bool TryGetConsoleScope(HttpRequest request, out string scopeRef)
+    internal static bool TryGetConsoleScope(HttpRequest request, out string scopeRef)
     {
         scopeRef = request.Headers[ConsoleContextHeader].FirstOrDefault() ?? string.Empty;
         if (!string.IsNullOrWhiteSpace(scopeRef)) return true;

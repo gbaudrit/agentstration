@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.Resources;
 using Agentstration.Web.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -22,7 +23,10 @@ public sealed class PatModel(
 
     public IReadOnlyList<PersonalAccessToken> Tokens { get; private set; } = [];
     public IReadOnlyList<ConsoleWorkspaceView> Workspaces { get; private set; } = [];
-    public IReadOnlySet<string> SupportedPermissions => personalAccessTokens.WorkspacePermissions;
+    public IReadOnlyList<ConsoleContextOptionView> AdministrativeScopes { get; private set; } = [];
+    public IEnumerable<string> SupportedPermissions => AdministrativeScopes.Count == 0
+        ? personalAccessTokens.WorkspacePermissions
+        : personalAccessTokens.ScopePermissions;
     public string? CreatedToken { get; private set; }
 
     public async Task OnGetAsync(CancellationToken cancellationToken) => await LoadAsync(cancellationToken);
@@ -34,12 +38,23 @@ public sealed class PatModel(
 
         try
         {
+            ResourceScopeRef? scope = null;
+            if (!string.IsNullOrEmpty(Input.ScopeRef))
+            {
+                if (!ResourceScopeRef.TryParse(Input.ScopeRef, out var selected))
+                {
+                    ModelState.AddModelError(string.Empty, localizer["TokenScopeInvalid"]);
+                    return Page();
+                }
+                scope = selected;
+            }
             var created = await personalAccessTokens.CreateAsync(
                 new(
                     Input.Name,
                     Input.WorkspaceId,
                     Input.Permissions,
-                    timeProvider.GetUtcNow().AddDays(Input.ExpiresInDays)),
+                    timeProvider.GetUtcNow().AddDays(Input.ExpiresInDays))
+                { ScopeRef = scope },
                 cancellationToken);
             CreatedToken = created.Token;
             Input = new();
@@ -100,7 +115,9 @@ public sealed class PatModel(
     private async Task LoadAsync(CancellationToken cancellationToken)
     {
         Tokens = await personalAccessTokens.ListCurrentAsync(cancellationToken);
-        Workspaces = (await identity.GetContextAsync(cancellationToken)).AvailableWorkspaces;
+        var context = await identity.GetContextAsync(cancellationToken);
+        Workspaces = context.AvailableWorkspaces;
+        AdministrativeScopes = context.AvailableContexts.Where(option => option.ScopeRef.Kind != ResourceScopeKind.Workspace).ToArray();
         if (Input.WorkspaceId == Guid.Empty) Input.WorkspaceId = Workspaces.FirstOrDefault()?.Id ?? Guid.Empty;
     }
 
@@ -111,6 +128,7 @@ public sealed class PatModel(
 
         [Required]
         public Guid WorkspaceId { get; set; }
+        public string? ScopeRef { get; set; }
 
         [Range(1, 365), Display(Name = "Expires in")]
         public int ExpiresInDays { get; set; } = 90;

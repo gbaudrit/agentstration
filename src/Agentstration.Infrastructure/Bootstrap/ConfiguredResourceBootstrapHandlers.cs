@@ -149,7 +149,7 @@ public sealed class SecretBootstrapResourceHandler(
     {
         var actor = operation.ActorPrincipalId ?? requestContext.ActorPrincipalId;
         if (actor is null || requestContext.ActorPrincipalId is { } currentActor && currentActor != actor
-            || requestContext.IsInitialized && requestContext.Current.Restriction is not null)
+            || requestContext.CredentialRestriction is not null)
             throw new InvalidOperationException("bootstrap_pat_actor_required");
         var workspace = await identities.GetWorkspaceAsync(scope.TargetId!.Value, token);
         if (workspace is not { Kind: WorkspaceKind.Business, Status: WorkspaceStatus.Active })

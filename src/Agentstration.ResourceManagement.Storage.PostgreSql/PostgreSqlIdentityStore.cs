@@ -150,7 +150,7 @@ public sealed class PostgreSqlIdentityStore(IDbContextFactory<ResourceManagement
             Name = value.Name,
             TokenPrefix = value.TokenPrefix,
             SecretHash = credential.SecretHash.ToArray(),
-            PermissionsJson = JsonSerializer.Serialize(value.Permissions, JsonOptions),
+            PermissionsJson = JsonSerializer.Serialize(new PersonalAccessTokenGrants(value.LogicalScope, value.Permissions, value.ParentTokenId), JsonOptions),
             CreatedAt = value.CreatedAt,
             ExpiresAt = value.ExpiresAt,
             LastUsedAt = value.LastUsedAt,
@@ -178,7 +178,20 @@ public sealed class PostgreSqlIdentityStore(IDbContextFactory<ResourceManagement
     private static RoleDefinition? Map(RoleDefinitionRow? x) => x is null ? null : new(x.Id, x.Name, x.DisplayName, JsonSerializer.Deserialize<string[]>(x.PermissionsJson, JsonOptions) ?? [], x.IsBuiltIn);
     private static RoleAssignment? Map(RoleAssignmentRow? x) => x is null ? null : new(x.Id, x.TenantId, x.PrincipalId, x.PrincipalType, x.RoleDefinitionId, x.Scope);
     private static SecurityAuditEvent Map(SecurityAuditRow x) => new(x.Id, x.Action, x.Outcome, x.ActorPrincipalId, x.TargetPrincipalId, x.TargetAccountId, x.TenantId, x.WorkspaceId, x.ReasonCode, x.CorrelationId, new DateTimeOffset(x.OccurredAtUtcTicks, TimeSpan.Zero));
-    private static PersonalAccessToken Map(PersonalAccessTokenRow x) => new(x.Id, x.PrincipalId, x.WorkspaceId, x.Name, x.TokenPrefix, JsonSerializer.Deserialize<string[]>(x.PermissionsJson, JsonOptions) ?? [], x.CreatedAt, x.ExpiresAt, x.LastUsedAt, x.RevokedAt);
+    private static PersonalAccessToken Map(PersonalAccessTokenRow value)
+    {
+        using var document = JsonDocument.Parse(value.PermissionsJson);
+        var grants = document.RootElement.ValueKind == JsonValueKind.Array
+            ? new PersonalAccessTokenGrants(null, document.RootElement.Deserialize<string[]>(JsonOptions) ?? [])
+            : document.RootElement.Deserialize<PersonalAccessTokenGrants>(JsonOptions)
+                ?? throw new InvalidOperationException("The persisted credential grants are invalid.");
+        return new PersonalAccessToken(value.Id, value.PrincipalId, value.WorkspaceId, value.Name, value.TokenPrefix,
+            grants.Permissions, value.CreatedAt, value.ExpiresAt, value.LastUsedAt, value.RevokedAt)
+        {
+            LogicalScope = grants.LogicalScope,
+            ParentTokenId = grants.ParentTokenId
+        };
+    }
     private sealed record PersistedPrincipalPreferences(
         ThemePreference Theme,
         string? Language = null,

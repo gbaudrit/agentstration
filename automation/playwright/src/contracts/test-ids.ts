@@ -181,6 +181,7 @@ export const TestIds = {
     patPermission: 'pat-permission',
     patCreate: 'pat-create',
     patTokenRow: 'pat-token-row',
+    patRotate: 'pat-rotate',
     patRevoke: 'pat-revoke',
     logoutSubmit: 'logout-submit',
   },

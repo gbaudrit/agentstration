@@ -18,8 +18,8 @@ public sealed class ScopedAuthorizationService(
         if (scope == default || requestContext.ActorPrincipalId is not { } principalId)
             return [];
 
-        var restriction = requestContext.IsInitialized ? requestContext.Current.Restriction : null;
-        if (restriction is not null && scope != ResourceScopeRef.Workspace(restriction.WorkspaceId))
+        var restriction = requestContext.CredentialRestriction;
+        if (restriction is not null && scope != restriction.Scope)
             return [];
 
         if (scope == ResourceScopeRef.Instance)
@@ -27,13 +27,15 @@ public sealed class ScopedAuthorizationService(
             var principal = await identities.GetPrincipalAsync(principalId, cancellationToken);
             if (principal?.Status != PrincipalStatus.Active) return [];
             if (await platformAuthorization.IsPlatformAdministratorAsync(principalId, cancellationToken))
-                return permissions.Values.Where(definition => definition.Scopes.Contains(ResourceScopeKind.Instance))
+                return permissions.Values.Where(definition => definition.Scopes.Contains(ResourceScopeKind.Instance)
+                        && (restriction is null || restriction.Permissions.Contains(definition.Name)))
                     .Select(definition => definition.Name).Order(StringComparer.Ordinal).ToArray();
             var system = await identities.FindTenantByNameAsync(OperationalTopologyIdentities.SystemTenantName, cancellationToken);
             if (system is not { Kind: TenantKind.System, Status: TenantStatus.Active }) return [];
             var assigned = await GetDirectGrantsAsync(principalId, system.Id, scope, cancellationToken);
             return permissions.Values.Where(definition => definition.Scopes.Contains(ResourceScopeKind.Instance)
-                    && assigned.Contains(definition.Name))
+                    && assigned.Contains(definition.Name)
+                    && (restriction is null || restriction.Permissions.Contains(definition.Name)))
                 .Select(definition => definition.Name).Order(StringComparer.Ordinal).ToArray();
         }
 

@@ -31,6 +31,18 @@
         <input asp-for="Input.Name" autocomplete="off" placeholder="@Auth["TokenNamePlaceholder"]" data-testid="pat-name" clear-label="@Auth["Name"]" validation-id="Input_Name-error" />
         <span id="Input_Name-error" asp-validation-for="Input.Name" class="field-error"></span>
 
+        @if (Model.AdministrativeScopes.Count > 0)
+        {
+            <label asp-for="Input.ScopeRef">@Auth["TokenScope"]</label>
+            <select asp-for="Input.ScopeRef" clear-label="@Auth["TokenScope"]" validation-id="Input_ScopeRef-error">
+                <option value="">@Auth["TokenWorkspaceScope"]</option>
+                @foreach (var scope in Model.AdministrativeScopes)
+                {
+                    <option value="@scope.ScopeRef.Value">@scope.DisplayName</option>
+                }
+            </select>
+            <span id="Input_ScopeRef-error" asp-validation-for="Input.ScopeRef" class="field-error"></span>
+        }
         <label asp-for="Input.WorkspaceId">@Auth["Workspace"]</label>
         <select asp-for="Input.WorkspaceId" clear-label="@Auth["Workspace"]" validation-id="Input_WorkspaceId-error">
             @foreach (var workspace in Model.Workspaces)
@@ -91,7 +103,7 @@
                 <article class="token-row" role="listitem" data-testid="pat-token-row">
                     <div>
                         <div class="collection-identity"><component type="typeof(ResourceIcon)" render-mode="Static" param-IconName='"key"' /><strong>@token.Name</strong></div>
-                        <component type="typeof(ResourceScopeBadge)" render-mode="Static" param-ScopeRef="ResourceScopeRef.Workspace(token.WorkspaceId)" param-DisplayName="Model.Workspaces.FirstOrDefault(workspace => workspace.Id == token.WorkspaceId)?.DisplayName" />
+                        <component type="typeof(ResourceScopeBadge)" render-mode="Static" param-ScopeRef="token.Scope" param-DisplayName="@(token.Scope.Kind == ResourceScopeKind.Workspace ? Model.Workspaces.FirstOrDefault(workspace => workspace.Id == token.WorkspaceId)?.DisplayName : Model.AdministrativeScopes.FirstOrDefault(scope => scope.ScopeRef == token.Scope)?.DisplayName)" />
                         <component type="typeof(StatusBadge)" render-mode="Static" param-Text='@(Auth[$"TokenStatus.{status}"].Value)' param-Status='@(status == "Active" ? UiStatus.Success : UiStatus.Neutral)'  />
                         <code>@token.TokenPrefix…</code>
                         <small>@Auth["ExpiresAt", token.ExpiresAt.ToLocalTime().ToString("g")] · @Auth["LastUsed", token.LastUsedAt?.ToLocalTime().ToString("g") ?? Auth["Never"]]</small>

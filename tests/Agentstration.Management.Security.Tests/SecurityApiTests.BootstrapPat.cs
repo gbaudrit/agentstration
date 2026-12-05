@@ -51,7 +51,8 @@ public sealed partial class SecurityApiTests
             })
         };
         var operation = new BootstrapResourceOperationContext("agent-catalog", "", BootstrapProfileScope.Workspace,
-            new(console.Context.TenantId, console.Context.WorkspaceId)) { ActorPrincipalId = console.Context.PrincipalId };
+            new(console.Context.TenantId, console.Context.WorkspaceId))
+        { ActorPrincipalId = console.Context.PrincipalId };
         var handler = services.ServiceProvider.GetServices<IBootstrapResourceHandler>().OfType<SecretBootstrapResourceHandler>().Single();
         Assert.AreEqual(BootstrapResourceDisposition.Create, (await handler.PlanAsync(plan, operation, new(), default)).Disposition);
         Assert.AreEqual(BootstrapResourceApplyResult.Created, await handler.ApplyAsync(plan, operation, default));

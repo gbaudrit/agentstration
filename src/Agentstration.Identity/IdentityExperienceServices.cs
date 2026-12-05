@@ -54,8 +54,11 @@ public sealed class IdentityAdministrationService(
     IAuthorizationService authorization,
     TimeProvider timeProvider,
     IWorkspaceProvisioner workspaceProvisioner,
-    IOperationalTopologyProvisioner operationalTopology)
+    IOperationalTopologyProvisioner operationalTopology,
+    IScopedAuthorizationService scopedAuthorization)
 {
+    public static ScopedPermissionDefinition CreateTenantPermission { get; } = new("tenants/create", [ResourceScopeKind.Instance]);
+
     public async Task<OrganizationStructureResponse> GetStructureAsync(CancellationToken cancellationToken)
     {
         var context = requestContext.Current;
@@ -77,14 +80,15 @@ public sealed class IdentityAdministrationService(
                 && await authorization.HasPermissionAsync(context, AuthorizationPermissions.WorkspacesWrite, cancellationToken);
             result.Add(new(tenant, workspaces, canCreate));
         }
-        return new(result, instance
-            && await authorization.HasPermissionAsync(context, AuthorizationPermissions.TenantsManage, cancellationToken));
+        return new(result, instance && (await scopedAuthorization.ListEffectiveAsync(ResourceScopeRef.Instance, cancellationToken))
+            .Contains(CreateTenantPermission.Name, StringComparer.Ordinal));
     }
 
     public async Task<Tenant> CreateTenantAsync(string name, string displayName, CancellationToken cancellationToken)
     {
-        await EnsureInstanceAdministratorAsync(cancellationToken);
-        await authorization.EnsurePermissionAsync(requestContext.Current, AuthorizationPermissions.TenantsManage, cancellationToken);
+        if (requestContext.AccessMode != ControlPlaneAccessMode.Instance)
+            throw new AuthorizationDeniedException(CreateTenantPermission.Name);
+        await scopedAuthorization.EnsureAsync(CreateTenantPermission.Name, ResourceScopeRef.Instance, cancellationToken);
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(displayName);
         name = name.Trim().ToLowerInvariant();

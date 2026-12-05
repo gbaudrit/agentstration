@@ -33,7 +33,8 @@ public sealed partial class SecurityApiTests
         var pat = patDocument.RootElement.GetProperty("token").GetString();
         var tokenId = patDocument.RootElement.GetProperty("metadata").GetProperty("id").GetGuid();
         var scope = FlowRunScope.Workspace(context.Context.TenantId, new WorkspaceId(context.Context.WorkspaceId), context.Context.PrincipalId)
-            with { DelegatingCredentialId = tokenId };
+            with
+        { DelegatingCredentialId = tokenId };
         var execution = factory.Services.GetRequiredService<IFlowRunExecutionScope>();
         await execution.ValidateAsync(scope, default);
 

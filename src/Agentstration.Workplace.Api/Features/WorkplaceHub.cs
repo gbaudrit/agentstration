@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Agentstration.Application.Work;
+using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Work.Contracts;
 using Microsoft.AspNetCore.SignalR;
@@ -54,7 +55,7 @@ public sealed class SignalRWorkplaceEventSink(
     IHubContext<WorkplaceHub> hub,
     WorkplaceRealtimeSubscriptions subscriptions,
     IIdentityStore identities,
-    IAuthorizationService authorization,
+    Agentstration.Identity.Contracts.IAuthorizationService authorization,
     IPersonalAccessTokenStore tokens,
     TimeProvider timeProvider) : IWorkplaceEventSink
 {
@@ -90,7 +91,7 @@ public sealed class SignalRWorkplaceEventSink(
         if (context.Restriction is { } restriction)
         {
             var token = (await tokens.GetCredentialAsync(restriction.PersonalAccessTokenId, cancellationToken))?.Token;
-            if (token is null || token.RevokedAt is not null || token.ExpiresAt <= timeProvider.GetUtcNow()
+            if (token is null || token.Scope != restriction.Scope || !await PersonalAccessTokenService.IsActiveAsync(tokens, token, timeProvider.GetUtcNow(), cancellationToken)
                 || token.PrincipalId != context.PrincipalId || token.WorkspaceId != context.WorkspaceId) return false;
         }
         return await authorization.HasPermissionAsync(context, AuthorizationPermissions.RunsRead, cancellationToken);

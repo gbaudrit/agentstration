@@ -1,3 +1,5 @@
+using Agentstration.Resources;
+
 namespace Agentstration.Identity.Contracts;
 
 public sealed record PersonalAccessToken(
@@ -10,7 +12,14 @@ public sealed record PersonalAccessToken(
     DateTimeOffset CreatedAt,
     DateTimeOffset ExpiresAt,
     DateTimeOffset? LastUsedAt,
-    DateTimeOffset? RevokedAt);
+    DateTimeOffset? RevokedAt)
+{
+    public ResourceScopeRef? LogicalScope { get; init; }
+    public Guid? ParentTokenId { get; init; }
+    public ResourceScopeRef Scope => LogicalScope ?? ResourceScopeRef.Workspace(WorkspaceId);
+}
+
+public sealed record PersonalAccessTokenGrants(ResourceScopeRef? LogicalScope, IReadOnlyCollection<string> Permissions, Guid? ParentTokenId = null);
 
 public sealed record PersonalAccessTokenCredential(
     PersonalAccessToken Token,
@@ -34,4 +43,8 @@ public interface IPersonalAccessTokenStore
 public sealed record AuthorizationRestriction(
     Guid PersonalAccessTokenId,
     Guid WorkspaceId,
-    IReadOnlySet<string> Permissions);
+    IReadOnlySet<string> Permissions)
+{
+    public ResourceScopeRef? LogicalScope { get; init; }
+    public ResourceScopeRef Scope => LogicalScope ?? ResourceScopeRef.Workspace(WorkspaceId);
+}

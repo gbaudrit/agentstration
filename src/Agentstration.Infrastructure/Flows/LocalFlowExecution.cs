@@ -5,6 +5,7 @@ using Agentstration.Agents;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
@@ -37,8 +38,8 @@ public sealed class WorkspaceFlowRunExecutionScope(
         {
             var token = (await tokens.GetCredentialAsync(credentialId, cancellationToken))?.Token;
             if (token is null || token.PrincipalId != scope.PrincipalId || token.WorkspaceId != scope.WorkspaceId.Value
-                || scope.AccessScopeRef.Kind != ResourceScopeKind.Workspace || token.RevokedAt is not null
-                || token.ExpiresAt <= timeProvider.GetUtcNow() || !token.Permissions.Contains(AuthorizationPermissions.RunsExecute, StringComparer.Ordinal))
+                || token.Scope != scope.AccessScopeRef || scope.AccessScopeRef.Kind != ResourceScopeKind.Workspace
+                || !await PersonalAccessTokenService.IsActiveAsync(tokens, token, timeProvider.GetUtcNow(), cancellationToken) || !token.Permissions.Contains(AuthorizationPermissions.RunsExecute, StringComparer.Ordinal))
                 throw Denied();
         }
         if (scope.AccessScopeRef.Kind == ResourceScopeKind.Instance)

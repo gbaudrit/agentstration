@@ -116,7 +116,7 @@ export class ConsoleAdministrationPage {
     const trigger = row.locator('.collection-actions-menu > summary');
     await trigger.focus();
     await trigger.press('ArrowDown');
-    await expect(row.getByTestId(TestIds.consoleAdministration.patRevoke)).toBeFocused();
+    await expect(row.getByTestId(TestIds.consoleAdministration.patRotate)).toBeFocused();
     await this.page.keyboard.press('Escape');
     await expect(trigger).toBeFocused();
     await revealCollectionAction(row.getByTestId(TestIds.consoleAdministration.patRevoke));

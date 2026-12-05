@@ -173,6 +173,7 @@ public interface ICurrentRequestContext
 {
     bool IsInitialized { get; }
     Guid? ActorPrincipalId => IsInitialized ? Current.PrincipalId : null;
+    AuthorizationRestriction? CredentialRestriction => IsInitialized ? Current.Restriction : null;
     RequestContext Current { get; }
     ControlPlaneAccessMode AccessMode => IsInitialized ? ControlPlaneAccessMode.Workspace : ControlPlaneAccessMode.Unavailable;
 }
