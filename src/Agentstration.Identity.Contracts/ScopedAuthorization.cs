@@ -6,7 +6,8 @@ namespace Agentstration.Identity.Contracts;
 public sealed record ScopedPermissionDefinition(
     string Name,
     IReadOnlyList<ResourceScopeKind> Scopes,
-    string? BuiltInGrant = null);
+    string? BuiltInGrant = null,
+    bool AllowLegacyTokenGrant = true);
 
 public interface IScopedAuthorizationService
 {

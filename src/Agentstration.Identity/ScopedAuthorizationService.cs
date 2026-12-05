@@ -57,7 +57,7 @@ public sealed class ScopedAuthorizationService(
                 && (direct.Contains(definition.Name)
                     || definition.BuiltInGrant is { } builtIn && effective.Contains(builtIn))
                 && (restriction is null || restriction.Permissions.Contains(definition.Name)
-                    || definition.BuiltInGrant is { } delegated && restriction.Permissions.Contains(delegated)))
+                    || definition.AllowLegacyTokenGrant && definition.BuiltInGrant is { } delegated && restriction.Permissions.Contains(delegated)))
             .Select(definition => definition.Name).Order(StringComparer.Ordinal).ToArray();
     }
 
