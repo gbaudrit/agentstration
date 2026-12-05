@@ -31,12 +31,12 @@
             {
                 @foreach (var property in Schema.Variants![selected].Properties.Where(property => property.Name != key.Name))
                 {
-                    <JsonSchemaField @key="(property.Path, property.Kind)" Schema="property" Value="@ObjectValue(property.Name)" ValueChanged="value => ChangePropertyAsync(property, value)" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="Issues" PreservePresence="true" IsPresent="@(Value is JsonObject current && current.ContainsKey(property.Name))" ValueRemoved="() => RemovePropertyAsync(property.Name)" />
+                    <JsonSchemaField @key="(property.Path, property.Kind)" Schema="property" Value="@ObjectValue(property.Name)" ValueChanged="value => ChangePropertyAsync(property, value)" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="Issues" PreservePresence="true" IsPresent="@(Value is JsonObject current && current.ContainsKey(property.Name))" ValueRemoved="() => RemovePropertyAsync(property.Name)" SingleLineText="SingleLineText" />
                 }
             }
             else
             {
-                <JsonSchemaField @key="(Schema.Path, selected)" Schema="@(variants[selected] with { Required = Schema.Required, Title = variants[selected].Title ?? Schema.Title })" Value="Value" ValueChanged="ValueChanged" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="@Issues.Where(issue => issue.Path != Schema.Path).ToArray()" PreservePresence="true" IsPresent="IsPresent" Compact="Compact" Embedded="true" />
+                <JsonSchemaField @key="(Schema.Path, selected)" Schema="@(variants[selected] with { Required = Schema.Required, Title = variants[selected].Title ?? Schema.Title })" Value="Value" ValueChanged="ValueChanged" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="@Issues.Where(issue => issue.Path != Schema.Path).ToArray()" PreservePresence="true" IsPresent="IsPresent" Compact="Compact" Embedded="true" SingleLineText="SingleLineText" />
             }
         }
     }
@@ -46,7 +46,7 @@
         <div class="schema-object-fields">
             @foreach (var property in Schema.Properties)
             {
-                <JsonSchemaField @key="(property.Path, property.Kind)" Schema="property" Value="@ObjectValue(property.Name)" ValueChanged="value => ChangePropertyAsync(property, value)" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="Issues" PreservePresence="PreservePresence" IsPresent="@(Value is JsonObject current && current.ContainsKey(property.Name))" ValueRemoved="() => RemovePropertyAsync(property.Name)" />
+                <JsonSchemaField @key="(property.Path, property.Kind)" Schema="property" Value="@ObjectValue(property.Name)" ValueChanged="value => ChangePropertyAsync(property, value)" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="Issues" PreservePresence="PreservePresence" IsPresent="@(Value is JsonObject current && current.ContainsKey(property.Name))" ValueRemoved="() => RemovePropertyAsync(property.Name)" SingleLineText="SingleLineText" />
             }
         </div>
     }
@@ -58,7 +58,7 @@
             {
                 <div class="schema-array-item">
                     <div class="schema-array-item-heading"><span>@Localizer["ItemNumber", item.index + 1]</span><button type="button" class="button-secondary schema-item-remove" disabled="@FieldDisabled" aria-label="@Localizer["RemoveItemNumber", item.index + 1]" @onclick="() => RemoveArrayItemAsync(item.index)"><UiIcon Name="trash" />@Localizer["RemoveItemShort"]</button></div>
-                    <JsonSchemaField Schema="@(JsonSchemaInputModel.AtPath(Schema.Items!, $"{Schema.Path}[{item.index}]") with { Name = $"{Schema.Name} {item.index + 1}" })" Value="item.value" ValueChanged="value => ChangeArrayItemAsync(item.index, value)" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="Issues" PreservePresence="PreservePresence" Embedded="true" />
+                    <JsonSchemaField Schema="@(JsonSchemaInputModel.AtPath(Schema.Items!, $"{Schema.Path}[{item.index}]") with { Name = $"{Schema.Name} {item.index + 1}" })" Value="item.value" ValueChanged="value => ChangeArrayItemAsync(item.index, value)" Disabled="FieldDisabled" LockedPaths="LockedPaths" Issues="Issues" PreservePresence="PreservePresence" Embedded="true" SingleLineText="SingleLineText" />
                 </div>
             }
             <button type="button" class="button-secondary schema-item-add" @onclick="AddArrayItemAsync" disabled="@(FieldDisabled || ArrayItems.Count >= EffectiveMaximumItems)"><UiIcon Name="plus" />@Localizer["AddItem"]</button>
@@ -131,6 +131,7 @@
     [Parameter] public bool IsPresent { get; set; } = true;
     [Parameter] public EventCallback ValueRemoved { get; set; }
     [Parameter] public bool Compact { get; set; }
+    [Parameter] public bool SingleLineText { get; set; }
     [Parameter] public bool Embedded { get; set; }
     private bool IsScalarUnion => Schema.Kind == JsonSchemaInputKind.Union && Schema.Variants!.All(variant => variant.Kind is JsonSchemaInputKind.Text or JsonSchemaInputKind.WholeNumber or JsonSchemaInputKind.DecimalNumber or JsonSchemaInputKind.Toggle or JsonSchemaInputKind.NullValue);
     private JsonSchemaInputNode? Discriminator => Schema.Kind != JsonSchemaInputKind.Union ? null
@@ -199,7 +200,7 @@
     private string RequiredMark => Schema.Required ? Localizer[AllowsEmptyString ? "RequiredEmptyStringMarker" : "RequiredMarker"] : string.Empty;
     private string StringValue => Value is JsonValue value && value.TryGetValue<string>(out var text) ? text : string.Empty;
     private string NumberValue => Value?.ToJsonString() ?? string.Empty;
-    private bool UsesMultilineText => Schema.MaximumLength is >= 1000;
+    private bool UsesMultilineText => !SingleLineText && Schema.MaximumLength is >= 1000;
     private bool BooleanValue => Value is JsonValue value && value.TryGetValue<bool>(out var result) && result;
     private string SerializedValue => Value?.ToJsonString() ?? (IsPresent ? "null" : string.Empty);
     private IReadOnlyList<JsonNode?> ArrayItems => Value is JsonArray array ? array.Take(JsonSchemaInputModel.MaximumRenderedItems).ToArray() : [];

@@ -24,6 +24,9 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<DataSourceProfileService>();
         services.AddSingleton<DataSourceManagementService>();
         services.AddSingleton<DataSourceDatasetCompositionService>();
+        services.AddSingleton<DataSourceAcquisitionValues>();
+        services.AddSingleton<Agentstration.Parameters.IParameterUsageProvider, DataSourceValueUsages>();
+        services.AddSingleton<Agentstration.Secrets.ISecretUsageProvider, DataSourceValueUsages>();
         services.AddSingleton<DataSourceDocumentStorage>();
         services.AddSingleton<Agentstration.Flows.ISourceSequenceService, Agentstration.Flows.Application.SourceSequenceService>();
         services.AddSingleton<SourceSampleService>();

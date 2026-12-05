@@ -333,6 +333,7 @@ public sealed class DataSourceAcquisitionFlowGateway(FlowRunService runs, IReque
                 CompositionDefinitionUseScopes = request.CompositionDefinitionUseScopes,
                 Compositions = request.Compositions,
                 AcceptedCompositionSchemas = true,
+                SecretInputs = request.SecretInputs,
                 TransientPayloads = request.TransientPayloads
             }, cancellationToken);
             return Snapshot(stored.Value);
