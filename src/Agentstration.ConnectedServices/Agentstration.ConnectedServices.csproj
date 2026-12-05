@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <ProjectReference Include="../Agentstration.Schemas/Agentstration.Schemas.csproj" />
     <ProjectReference Include="../Agentstration.ResourceGraph.Contracts/Agentstration.ResourceGraph.Contracts.csproj" />
     <ProjectReference Include="../Agentstration.ConnectedServices.Contracts/Agentstration.ConnectedServices.Contracts.csproj" />
     <ProjectReference Include="../Agentstration.Identity.Contracts/Agentstration.Identity.Contracts.csproj" />

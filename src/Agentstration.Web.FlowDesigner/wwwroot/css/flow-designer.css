@@ -295,10 +295,13 @@
 .flow-designer-page:has(.step-settings-backdrop) .designer-view-controls{visibility:hidden}
 
 dialog.flow-draft-run-dialog {
-    width: min(940px, calc(100vw - 2rem));
-    max-width: 940px;
+    width: min(1100px, calc(100vw - 48px));
+    max-width: 1100px;
     max-height: calc(100dvh - 2rem);
     overflow: auto;
 }
 .flow-draft-run-content { display: grid; gap: var(--space-4); min-width: 0; }
 .flow-draft-run-content h2, .flow-draft-run-content h3 { margin: 0 0 var(--space-2); }
+dialog.flow-draft-run-dialog textarea { min-height: 320px; max-height: 60dvh; resize: vertical; }
+dialog.flow-draft-run-dialog .dialog-actions { flex-wrap: wrap; }
+@media(max-width:600px){dialog.flow-draft-run-dialog{width:calc(100vw - 20px);max-height:calc(100dvh - 20px);padding:16px}dialog.flow-draft-run-dialog textarea{min-height:240px}dialog.flow-draft-run-dialog .dialog-actions button{flex:1}}

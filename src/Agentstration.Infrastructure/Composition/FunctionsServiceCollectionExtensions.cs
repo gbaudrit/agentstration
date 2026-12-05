@@ -11,13 +11,7 @@ internal static class FunctionsServiceCollectionExtensions
     internal static IServiceCollection AddAgentstrationFunctions(this IServiceCollection services, AgentstrationCompositionContext context)
     {
         services.AddSingleton(context.Options.FunctionContent);
-        services.AddSingleton<INativeTransformationFunction, JsonSelectFunction>();
-        services.AddSingleton<INativeTransformationFunction, XmlToJsonFunction>();
-        services.AddSingleton<INativeTransformationFunction, JsonProjectFunction>();
-        services.AddSingleton<INativeTransformationFunction, CollectionFilterFunction>();
-        services.AddSingleton<INativeTransformationFunction, CollectionDistinctFunction>();
-        services.AddSingleton<INativeTransformationFunction, Agentstration.Infrastructure.Functions.ArtifactExplodeFunction>();
-        services.AddSingleton<INativeTransformationFunction, Agentstration.Infrastructure.Functions.JsonExplodeFunction>();
+        services.AddBuiltinTransformationFunctions();
         services.AddSingleton<NativeFunctionRegistry>();
         services.AddSingleton<NativeFunctionExecutionContext>();
         services.AddSingleton<INativeFunctionExecutionContext>(provider => provider.GetRequiredService<NativeFunctionExecutionContext>());

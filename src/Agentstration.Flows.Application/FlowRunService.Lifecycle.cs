@@ -139,10 +139,19 @@ public sealed partial class FlowRunService
         var draftScopeRef = draft.ScopeRef ?? ResourceScopeRef.Workspace(draft.WorkspaceId.Value);
         if (draft.WorkspaceId != scope.WorkspaceId || draftScopeRef != scope.AccessScopeRef)
             throw new FlowValidationException("flow_run_scope_mismatch", "The Flow Draft and execution scope must belong to the same context.");
-        ValidateInput(draft.Definition.InputSchema, input);
         var validationVersion = $"0.0.0-draft.{draft.Revision}";
-        var snapshot = new FlowVersion(draftScopeRef, draft.FlowId, validationVersion, draft.Description, FlowDraftSnapshotAdapter.ToRoutingDefinition(draft.Definition), draft.Tags,
+        var snapshot = new FlowVersion(draftScopeRef, draft.FlowId, validationVersion, draft.Description, FlowDraftSnapshotAdapter.ToPublishedDefinition(draft.Definition), draft.Tags,
             timeProvider.GetUtcNow(), draft.Definition, draft.DefinitionHash);
+        FlowCompositionReceipt? composition = null;
+        if (flowDefinitions is not null)
+        {
+            snapshot = await flowDefinitions.PrepareDraftExecutionAsync(snapshot, cancellationToken);
+            var compiled = await new FlowCompositionService(flowDefinitions, contentOptions).ResolveAsync(snapshot,
+                new Dictionary<string, IReadOnlyList<FlowCompositionCall>>(), scope.AccessScopeRef, cancellationToken);
+            snapshot = compiled.Definition;
+            composition = compiled.Receipt;
+        }
+        ValidateInput(snapshot.Graph?.ResolveInputSchema(), input);
         var now = timeProvider.GetUtcNow();
         var run = new FlowRun
         {
@@ -152,9 +161,10 @@ public sealed partial class FlowRunService
             FlowVersion = validationVersion,
             DefinitionState = FlowDefinitionState.Draft,
             DraftRevision = draft.Revision,
+            DefinitionHash = snapshot.DefinitionHash,
+            Composition = composition,
             PersistToolArguments = persistToolArguments,
             PersistToolResponses = persistToolResponses,
-            DefinitionHash = draft.DefinitionHash,
             DefinitionScopeRef = snapshot.ScopeRef,
             DefinitionSnapshotId = $"snapshot-{Guid.NewGuid():N}",
             DeploymentResourceId = "designer",

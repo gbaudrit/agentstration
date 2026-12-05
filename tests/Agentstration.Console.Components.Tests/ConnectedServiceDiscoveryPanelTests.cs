@@ -4,6 +4,8 @@ using System.Text.Json;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
+using Agentstration.Schemas;
+using Agentstration.Schemas.Contracts;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
@@ -32,6 +34,8 @@ public sealed class ConnectedServiceDiscoveryPanelTests
             Assert.HasCount(1, rendered.FindAll("[data-testid='connected-service-operation-row']"));
             Assert.IsFalse(rendered.Find("[data-testid='connected-service-start-discovery']").HasAttribute("disabled"));
         });
+        Assert.IsEmpty(rendered.FindAll("[data-testid=operation-content-contract]"));
+        Assert.Contains("#content-contract", rendered.Find("[data-testid=operation-content-contract-link]").GetAttribute("href")!);
         Assert.AreEqual(0, handler.Discoveries);
         Assert.AreEqual(0, handler.Activations);
         await rendered.Find("[data-testid='connected-service-operation-enabled']").ClickAsync(new());
@@ -86,6 +90,43 @@ public sealed class ConnectedServiceDiscoveryPanelTests
         Assert.AreEqual(0, handler.Activations);
     }
 
+    [TestMethod]
+    [DataRow("en-US", "No published XML or JSON Schema")]
+    [DataRow("fr-FR", "Aucun Schema XML ou JSON publié")]
+    public async Task ContentContractExplainsMissingPublishedSchemas(string locale, string explanation)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var handler = new DiscoveryHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = await SetupAsync(http, true);
+        var rendered = context.Render<OperationContentContractEditor>(p => p.Add(c => c.Operation, handler.Operation).Add(c => c.CanManage, true).Add(c => c.InitiallyExpanded, true));
+        rendered.WaitForAssertion(() => Assert.Contains(explanation, rendered.Find("[data-testid=operation-content-no-schemas]").TextContent));
+        Assert.Contains("/schemas", rendered.Find("[data-testid=operation-content-no-schemas] a").GetAttribute("href")!);
+        Assert.IsTrue(rendered.Find("[data-testid=operation-content-adopt]").HasAttribute("disabled"));
+    }
+
+    [TestMethod]
+    public async Task PublishedRssXmlContractCanBeExplicitlyAdoptedAtTheContentBoundary()
+    {
+        using var handler = new DiscoveryHandler { IncludeSchemas = true };
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = await SetupAsync(http, true);
+        var rendered = context.Render<OperationContentContractEditor>(p => p.Add(c => c.Operation, handler.Operation).Add(c => c.CanManage, true).Add(c => c.InitiallyExpanded, true));
+        rendered.WaitForAssertion(() => Assert.HasCount(2, rendered.Find("[data-testid=operation-content-schema]").QuerySelectorAll("option")));
+        Assert.AreNotEqual("DETAILS", rendered.Find("[data-testid=operation-content-contract]").TagName);
+        Assert.IsEmpty(rendered.FindAll("[data-testid=operation-content-contract] > summary"));
+        rendered.Find("[data-testid=operation-content-schema]").Change($"{handler.Schema.Uid}:1.0.0");
+        rendered.Find("[data-testid=operation-content-media-type]").Change("application/rss+xml");
+        await rendered.Find("[data-testid=operation-content-adopt]").ClickAsync(new());
+        rendered.WaitForAssertion(() => Assert.AreEqual(1, handler.Adoptions));
+        Assert.AreEqual("application/rss+xml", handler.Adopted!.MediaType);
+        Assert.AreEqual("/content", handler.Adopted.ContentPointer);
+        Assert.AreEqual("rss-2-0-xml", handler.Adopted.Schema.Name);
+        Assert.AreEqual("1.0.0", handler.Adopted.Schema.Version);
+        Assert.AreEqual(ResourceScopeRef.Instance, handler.Adopted.Schema.ScopeRef);
+        Assert.AreEqual("\"reviewed\"", handler.AdoptionEtag);
+    }
+
     private static async Task<BunitContext> SetupAsync(HttpClient http, bool write)
     {
         var context = new BunitContext().WithCollectionPresentation();
@@ -94,12 +135,26 @@ public sealed class ConnectedServiceDiscoveryPanelTests
         await state.EnsureLoadedAsync(default);
         context.Services.AddSingleton(state);
         context.Services.AddSingleton<IConnectedServiceOperationsClient>(new ConnectedServiceOperationsApiClient(http));
+        context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
         return context;
     }
 
     private sealed class DiscoveryHandler : HttpMessageHandler
     {
         public Guid WorkspaceId { get; } = Guid.NewGuid();
+        public bool IncludeSchemas { get; init; }
+        public int Adoptions { get; private set; }
+        public AdoptOperationContentContractRequest? Adopted { get; private set; }
+        public string? AdoptionEtag { get; private set; }
+        public SchemaResource Schema { get; } = new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = "Schema",
+            Uid = Guid.NewGuid(),
+            ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "rss-2-0-xml" },
+            Definition = new() { DisplayName = "RSS 2.0 XML", Format = BuiltinXmlSchemaFormatHandler.Format, Content = JsonSerializer.SerializeToElement("<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"/>") }
+        };
         public int Discoveries { get; private set; }
         public int Activations { get; private set; }
         public string? ActivationEtag { get; private set; }
@@ -143,7 +198,7 @@ public sealed class ConnectedServiceDiscoveryPanelTests
                     DefinitionDigest = "digest",
                     Type = null!,
                     Provenance = null!,
-                    Definition = JsonSerializer.SerializeToElement(new { }),
+                    Definition = JsonSerializer.SerializeToElement(new { outputSchema = new { type = "object" } }),
                     Service = new() { ServiceUid = Service.Uid, Generation = Service.Generation, Service = new(Service.Address, Service.ScopeRef!.Value) }
                 },
                 ObservedState = new() { Availability = ConnectedServiceOperationAvailability.Available, ObservedAt = DateTimeOffset.UtcNow }
@@ -198,6 +253,22 @@ public sealed class ConnectedServiceDiscoveryPanelTests
                 Operation = Operation with { Enabled = change!.Enabled, Generation = Operation.Generation + 1 };
                 body = Operation;
             }
+            else if (path == "/api/connected-service-operations/fixture-operation/content-contract")
+            {
+                AdoptionEtag = request.Headers.IfMatch.Single().Tag;
+                Adopted = await request.Content!.ReadFromJsonAsync<AdoptOperationContentContractRequest>(cancellationToken);
+                Adoptions++; body = Operation;
+            }
+            else if (path == "/api/schemas") body = new { value = IncludeSchemas ? new[] { Schema } : Array.Empty<SchemaResource>() };
+            else if (path == "/api/schemas/rss-2-0-xml/versions") body = new
+            {
+                value = new[] { new SchemaVersionResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1, Kind = "SchemaVersion", Metadata = new() { Name = "rss-2-0-xml-1.0.0" }, ScopeRef = ResourceScopeRef.Instance,
+                SchemaUid = Schema.Uid, SchemaName = Schema.Name, SchemaNamespace = ResourceNamespace.Default, SchemaGeneration = 1,
+                Version = "1.0.0", Format = BuiltinXmlSchemaFormatHandler.Format, Content = Schema.Definition.Content, DefinitionHash = "xml-hash", PublishedAt = DateTimeOffset.MinValue
+            } }
+            };
             else return new(HttpStatusCode.NotFound);
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(body) };
             response.Headers.ETag = new("\"reviewed\"");

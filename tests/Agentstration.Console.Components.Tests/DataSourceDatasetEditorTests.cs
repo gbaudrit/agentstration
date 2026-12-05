@@ -265,6 +265,28 @@ public sealed partial class DataSourceDatasetEditorTests
     }
 
     [TestMethod]
+    public async Task ExpandedAcquisitionShowsABoundedArtifactCountAndOpensDetailsOnDemand()
+    {
+        using var handler = new DatasetHandler { Existing = true, WithHistory = true, ArtifactCount = 100 };
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = await SetupAsync(http);
+        context.Services.AddSingleton<IConsoleNavigationContext>(new ArtifactNavigationContext());
+        DataSourceScreenTestSupport.Configure(context);
+        context.ComponentFactories.AddStub<DataSourceAcquisitionArtifacts>("<div data-testid='artifact-inspection'></div>");
+        var rendered = context.Render<DataSourceDatasetEditor>(parameters => parameters.Add(value => value.Name, "inventory").Add(value => value.ScopeRef, "/instance"));
+        rendered.WaitForAssertion(() => Assert.HasCount(3, rendered.FindAll(".resource-overview [data-testid=dataset-artifact-count]")));
+        DataSourceScreenTestSupport.Select(rendered, "acquisitions");
+        var pane = rendered.Find(".resource-details-section:not([hidden])");
+        Assert.HasCount(4, pane.QuerySelectorAll("[data-testid=dataset-artifact-count]"));
+        Assert.IsEmpty(pane.QuerySelectorAll("[data-testid=dataset-artifact-link]"));
+        Assert.DoesNotContain(handler.Acquisitions[0].Manifest!.Artifacts[0].ArtifactId, pane.TextContent);
+        Assert.IsEmpty(rendered.FindAll("[data-testid=artifact-inspection]"));
+        rendered.Find(".resource-details-section:not([hidden]) [data-testid=dataset-view-artifacts]").Click();
+        Assert.HasCount(1, rendered.FindAll(".resource-details-section:not([hidden]) [data-testid=artifact-inspection]"));
+        Assert.AreEqual("true", rendered.Find(".resource-details-section:not([hidden]) [data-testid=dataset-view-artifacts]").GetAttribute("aria-expanded"));
+    }
+
+    [TestMethod]
     public async Task OverviewOrdersAndLimitsHistoryAndReadingAnAcquisitionOpensTheContentTab()
     {
         using var handler = new DatasetHandler { Existing = true, WithHistory = true };
@@ -476,6 +498,12 @@ public sealed partial class DataSourceDatasetEditorTests
         return context;
     }
 
+    private sealed class ArtifactNavigationContext : IConsoleNavigationContext
+    {
+        public string? ScopeRef => "/instance";
+        public string AddToUri(string uri) => Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(uri, "context", "/instance");
+    }
+
     private sealed class DatasetHandler : HttpMessageHandler
     {
         public DatasetHandler(bool withParameters = false)
@@ -528,6 +556,7 @@ public sealed partial class DataSourceDatasetEditorTests
         public string ReadEtag { get; set; } = "\"fixture\"";
         public HttpStatusCode? ReadFailure { get; set; }
         public bool WithHistory { get; set; }
+        public int ArtifactCount { get; set; }
         public int ContentReads { get; private set; }
         public IReadOnlyList<DataSourceAcquisitionResource> Acquisitions => Enumerable.Range(0, 4).Select(index => new DataSourceAcquisitionResource
         {
@@ -549,7 +578,17 @@ public sealed partial class DataSourceDatasetEditorTests
             TenantId = Guid.Empty,
             WorkspaceId = Guid.Empty,
             CreatedAt = DateTimeOffset.Parse("2026-11-09T10:00:00Z", System.Globalization.CultureInfo.InvariantCulture).AddHours(index),
-            Content = new($"acq-{index}", "v1", 20, "digest", "reference")
+            Content = new($"acq-{index}", "v1", 20, "digest", "reference"),
+            Manifest = ArtifactCount == 0 ? null : new()
+            {
+                Artifacts = Enumerable.Range(0, ArtifactCount).Select(value => new DataSourceAcquisitionArtifact
+                {
+                    ArtifactId = (value + 1).ToString("D32", System.Globalization.CultureInfo.InvariantCulture),
+                    Kind = DataSourceArtifactKind.Durable,
+                    Disposition = DataSourceArtifactDisposition.Publishable,
+                    Name = "Item " + value
+                }).ToArray()
+            }
         }).ToArray();
         public ConnectedServiceResource Service => new()
         {

@@ -368,4 +368,16 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 281. [ADR-0281 — Execution traces can retain Tool results passed to model clients](0281-execution-traces-retain-tool-results-passed-to-model-clients.md)
 
+282. [ADR-0282 — Data Source Artifact expansion preserves publication membership](0282-data-source-artifact-expansion-preserves-publication-membership.md)
+
+283. [ADR-0283 — Content transformations share function editors and contract resolution](0283-content-transformations-share-function-editors-and-contract-resolution.md)
+
+284. [ADR-0284 — Native functions own analysis and builtin registration](0284-native-functions-own-analysis-and-registration.md)
+
+285. [ADR-0285 — Flow input shape is independent of object contracts](0285-flow-input-shape-is-independent-of-object-contracts.md)
+
 294. [ADR-0294 — Resource graphs project named requirements onto pure dependency algorithms](0294-resource-graphs-project-named-requirements-onto-pure-dependency-algorithms.md)
+
+295. [ADR-0295 — Source authoring keeps contracts and raw samples separate](0295-source-authoring-keeps-contracts-and-raw-samples-separate.md)
+
+296. [ADR-0296 — Guided projections and disabled composition calls](0296-guided-projections-and-disabled-composition-calls.md)

@@ -1064,6 +1064,7 @@ public sealed partial class KnowledgeSourceEditorTests
         public List<(string Id, ResourceScopeRef Scope)> RunReads { get; } = [];
         public Task<FlowRun> GetFlowRunAsync(string id, ResourceScopeRef scope, CancellationToken token)
         { RunReads.Add((id, scope)); return Task.FromResult(Runs.TryGetValue(id, out var run) ? run : throw new NotSupportedException()); }
+        public bool SystemManagedTransformation { get; init; }
         public FlowGraphDefinition? SequenceGraph { get; init; }
         public IReadOnlyList<string> TransformationVersions { get; init; } = ["1.0.0"];
         public CreateFlowDraftRequest? CreatedTransformation { get; private set; }
@@ -1083,7 +1084,7 @@ public sealed partial class KnowledgeSourceEditorTests
             var contract = Contract(flowId);
             return Task.FromResult(new FlowResponse(flowId, flowId, null, "1.0.0", true, "1.0.0",
                 new WorkflowFlowDefinition("input", [], [], []),
-                new Dictionary<string, string> { [FlowMetadataKeys.Contract] = contract },
+                new Dictionary<string, string> { [FlowMetadataKeys.Contract] = contract, ["systemManaged"] = (SystemManagedTransformation && flowId == "artifact-transform-builtin").ToString() },
                 DateTimeOffset.UtcNow, DateTimeOffset.UtcNow)
             { ScopeRef = WorkspaceScope });
         }

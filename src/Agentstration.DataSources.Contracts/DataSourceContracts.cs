@@ -413,6 +413,10 @@ public sealed record DataSourceAcquisitionInput
 public sealed record DataSourceAcquisitionProgress(string StepName, string State, int Attempt,
     DateTimeOffset? StartedAt, DateTimeOffset UpdatedAt, DateTimeOffset? CompletedAt = null, string? ErrorCode = null);
 
+/// <summary>Accepted inline output metadata; bytes live exclusively in the sealed record publication.</summary>
+public sealed record DataSourceExpandedArtifact(string Identity, string? Name,
+    Agentstration.Schemas.ResolvedDataContract? DataContract, IReadOnlyDictionary<string, string>? Provenance);
+
 public sealed record DataSourceAcquisitionResource : Resource
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -420,6 +424,8 @@ public sealed record DataSourceAcquisitionResource : Resource
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? PublicationSealedAt { get; init; }
     public Agentstration.Schemas.ResolvedDataContract? RecordContract { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<DataSourceExpandedArtifact>? ExpandedArtifacts { get; init; }
     public required ResourceScopeRef DataSourceScopeRef { get; init; }
     public required Guid DataSourceUid { get; init; }
     public required string DataSourceName { get; init; }

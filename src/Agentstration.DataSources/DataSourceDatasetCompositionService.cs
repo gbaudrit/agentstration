@@ -75,7 +75,7 @@ public sealed class DataSourceDatasetCompositionService(
             bindings.Add("transformations", definition.Transformations);
         }
         bindings.Add("acquisition", [new() { Flow = new(flow.Name, FlowCallVersionStrategy.Exact, flow.Version, flow.Namespace, flow.ScopeRef)
-            { DefinitionHash = flow.DefinitionHash, OutputSchema = rawOutput.Clone() }, PassInputDirectly = true }]);
+            { DefinitionHash = flow.DefinitionHash, OutputSchema = rawOutput.Clone(), OutputSchemaSnapshot = definition.Acquisition.OutputSchemaSnapshot }, PassInputDirectly = true }]);
         var root = definition.Orchestration ?? new FlowCallReference("data-source-orchestration-builtin",
             FlowCallVersionStrategy.Exact, definition.Storage is null ? "1.0.0" : "2.0.0", ScopeRef: ResourceScopeRef.Instance);
         if (definition.Storage is null && root.ResourceId == "data-source-orchestration-builtin" && root.VersionStrategy == FlowCallVersionStrategy.Active)
@@ -87,7 +87,7 @@ public sealed class DataSourceDatasetCompositionService(
         var durablePublication = accepted?.DurablePublication ?? (definition.Storage is not null
             && root.ResourceId == "data-source-orchestration-builtin" && root.ScopeRef == ResourceScopeRef.Instance && root.Version == "2.0.0");
         var templateUseScope = durablePublication && definition.Orchestration is null ? ResourceScopeRef.Instance : (ResourceScopeRef?)null;
-        var unchangedOutput = definition.Transformations.Count == 0 && definition.Compositions.All(pair => pair.Value.Count == 0);
+        var unchangedOutput = definition.Transformations.All(call => call.Disabled) && definition.Compositions.All(pair => pair.Value.All(call => call.Disabled));
         try
         {
             var composed = await sequences.ResolveOwnedAsync(consumer, source.Namespace, root, bindings, templateUseScope,

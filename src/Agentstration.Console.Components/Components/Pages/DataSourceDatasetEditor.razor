@@ -68,6 +68,11 @@
     [Parameter] public string? Namespace { get; set; }
     [Parameter] public string? ScopeRef { get; set; }
 
+    private ResourceNamespace AuthoringNamespace => model.NamespaceValid ? ResourceNamespace.Parse(model.Namespace) : ResourceNamespace.Default;
+    private DataSourceOperationAcquisitionBinding? PreviewAcquisition => SelectedOperation is { } operation ? new(new(new(operation.ScopeRef!.Value, operation.Namespace, operation.Kind, operation.Name), operation.Uid, operation.Generation, operation.Definition.DefinitionDigest), model.Parameters) { OutputSchemaBinding = model.AcquisitionOutputBinding }
+        : HasSavedOperationPin && source?.Definition.Dataset?.Acquisition is { } savedAcquisition ? savedAcquisition with { Parameters = model.Parameters, OutputSchemaBinding = model.AcquisitionOutputBinding } : null;
+    private SchemaBindingSnapshot? PreviewContract => SelectedType?.Acquisition is { } adapter && DefinitionSchema(adapter.OutputSchemaProperty) is { } schema
+        ? new("operation", SchemaFormatIds.JsonSchema, BuiltinJsonSchemaFormatHandler.Draft202012, schema, JsonSchemaSelection.DefinitionHash(SchemaFormatIds.JsonSchema, BuiltinJsonSchemaFormatHandler.Draft202012, schema)) : null;
     private readonly CancellationTokenSource cancellation = new();
     private DataSourceResource? source;
     private DataSourceReadiness? readiness;
@@ -84,6 +89,7 @@
     private long contractVersion;
     private bool loadingOperationContract;
     private string contentAcquisitionKey = "";
+    private Guid? expandedArtifactAcquisition;
     private enum DatasetTab { Overview, Definition, Acquisitions, Content, Queries, Tools, Access, Yaml }
     private IEnumerable<DataSourceAcquisitionResource> OrderedHistory => history.OrderByDescending(item => item.CreatedAt);
     private static IReadOnlyDictionary<string, object> AcquisitionAttributes(DataSourceAcquisitionResource item) => new Dictionary<string, object> { ["data-state"] = item.State.ToString() };
@@ -138,7 +144,11 @@
     private IEnumerable<ConnectedServiceOperationResource> ServiceOperations => operations.Where(item => SelectedService is { } service
         && item.Definition.Service.ServiceUid == service.Uid && item.Definition.Service.Service.ScopeRef == service.ScopeRef
         && item.Definition.Service.Service.Address == service.Address);
-    private ConnectedServiceOperationResource? SelectedOperation => ServiceOperations.FirstOrDefault(item => OperationKey(item) == model.OperationKey);
+    private ConnectedServiceOperationResource? SelectedOperation => ServiceOperations.FirstOrDefault(item => OperationKey(item) == model.OperationKey)
+        ?? (HasSavedOperationPin && readiness?.Dataset?.Operation is { } pinned
+            && source?.Definition.Dataset?.Acquisition.Operation is { } reference
+            && pinned.Uid == reference.OperationUid && pinned.ScopeRef == reference.Operation.ScopeRef
+            && pinned.Address == reference.Operation.Address && OperationKey(pinned) == model.OperationKey ? pinned : null);
     private bool HasSavedOperationPin => source?.Definition.Dataset?.Acquisition.Operation is { } saved
         && model.OperationKey == $"{saved.OperationUid}:{saved.Generation}:{saved.DefinitionDigest}" && model.ServiceKey == savedServiceKey;
     private bool HasOperationSelection => SelectedOperation is not null || HasSavedOperationPin;
@@ -198,6 +208,7 @@
         var key = $"{Name}|{Namespace}|{ScopeRef}|{new Uri(Navigation.Uri).Query}";
         if (key == loadedKey) return Task.CompletedTask;
         loadedKey = key;
+        expandedArtifactAcquisition = null;
         return LoadInitialAsync();
     }
     private void ApplySnapshot(ResourceSnapshot<DataSourceResource> snapshot)
@@ -327,7 +338,7 @@
                 <FormField Label="@T("DatasetOperation")" Class="form-field-wide" Help="@T("DatasetOperationHelp")" Required="true"><ChildContent><ClearableSelect TValue="string" Value="@model.OperationKey" ValueExpression="@(() => model.OperationKey)" ValueChanged="value => ChangeOperation(new ChangeEventArgs { Value = value })" data-testid="dataset-operation" required Disabled="@(SelectedService is null && !HasSavedOperationPin)">
                     <option value="">@T("Select")</option>
                     @foreach (var operation in ServiceOperations) { <option value="@OperationKey(operation)">@operation.Definition.DisplayName · @operation.Generation · @T(operation.Enabled ? "Enabled" : "Disabled")</option> }
-                    @if (HasSavedOperationPin && ServiceOperations.All(value => OperationKey(value) != model.OperationKey)) { <option value="@model.OperationKey">@source!.Definition.Dataset!.Acquisition.Operation.Operation · @T("DatasetPinnedUnavailable")</option> }
+                    @if (HasSavedOperationPin && ServiceOperations.All(value => OperationKey(value) != model.OperationKey)) { <option value="@model.OperationKey">@source!.Definition.Dataset!.Acquisition.Operation.Operation · @(SelectedOperation is { } pinned ? $"{T("Generation")} {pinned.Generation}" : T("DatasetPinnedUnavailable"))</option> }
                 </ClearableSelect></ChildContent><Validation><ValidationMessage For="@(() => model.OperationKey)" /></Validation></FormField>
                 @if (SelectedService is not null && !ServiceOperations.Any() && !HasSavedOperationPin) { <p class="form-field-wide" role="status">@T("DatasetNoServiceOperations")</p> }
                 @if (loadingOperationContract) { <p class="form-field-wide" role="status">@T("Loading")</p> }
@@ -369,10 +380,11 @@
     </div>;
 
     private RenderFragment TreatmentsContent => @<div class="dataset-step-fields">
-<SourceFlowCompositionEditor AcquisitionOutputSchema="AcquisitionResponseSchema" @bind-Orchestration="model.Orchestration" @bind-Value="model.CompositionPoints" ReadOnly="@(busy || !CanManage || !interactive)" />
+<SourceFlowCompositionEditor SampleOperationLabel="@SelectedOperation?.Definition.DisplayName" SampleContextKey="@(source is null ? null : "DataSource:" + source.Uid)" AcquisitionOutputSchema="AcquisitionResponseSchema" InputBinding="model.AcquisitionOutputBinding" SampleAcquisition="@PreviewAcquisition" InputContract="@PreviewContract" ContentInput="@SelectedOperation?.Definition.AdoptedContentContract?.Schema" OwnerNamespace="AuthoringNamespace" @bind-Orchestration="model.Orchestration" @bind-Value="model.CompositionPoints" ReadOnly="@(busy || !CanManage || !interactive)" />
     </div>;
 
     private RenderFragment ContractsContent => @<div class="dataset-step-fields">
+<SourceContractsSummary InputBinding="model.AcquisitionOutputBinding" Input="PreviewContract" Content="@SelectedOperation?.Definition.AdoptedContentContract?.Schema" Calls="@(model.CompositionPoints.GetValueOrDefault("transformations") ?? [])" OwnerNamespace="AuthoringNamespace" />
 <ReusableSchemaBindingEditor Title="@T("AcquisitionOutputSchema")" TestId="dataset-acquisition-schema"
                     Binding="@model.AcquisitionOutputBinding" ReadOnly="@(busy || !CanManage || !interactive)"
                     ValueChanged="value => model.AcquisitionOutputBinding = value.Binding" />
@@ -622,7 +634,7 @@
                 @if (history.Count == 0) { <p class="muted">@T("NoAcquisitions")</p> }
                 else
                 {
-                    <CollectionView TItem="DataSourceAcquisitionResource" Items="VisibleHistory" Compact RowTestId="data-source-acquisition-row" ItemAttributes="AcquisitionAttributes" IdentityLabel="@T("Created")" InformationLabels="@(new[] { T("DatasetContent"), T("FlowRun") })">
+                    <CollectionView TItem="DataSourceAcquisitionResource" Items="VisibleHistory" Compact RowTestId="data-source-acquisition-row" ItemAttributes="AcquisitionAttributes" IsExpanded="@(item => expandedArtifactAcquisition == item.Uid && item.ContentRetiredAt is null && item.Manifest is { Artifacts.Count: > 0 })" IdentityLabel="@T("Created")" InformationLabels="@(new[] { T("DatasetContent"), T("FlowRun") })">
                         <Identity Context="item"><CollectionIdentity DisplayName="@item.CreatedAt.ToLocalTime().ToString("g")" Name="@item.Name" IconName="download">
                             <IconBadges><StatusBadge Text="@T($"AcquisitionState.{item.State}")" Status="@AcquisitionTone(item.State)" IconOnly /></IconBadges>
                         </CollectionIdentity></Identity>
@@ -632,14 +644,23 @@
                                 @if (item.ContentRetiredAt is not null) { <span data-testid="dataset-content-retired">@T("ContentRetired")</span> }
                                 else if (item.ContentRetirementPending || item.ContentRetiringAt is not null) { <span>@T("ContentRetirementPending")</span> }
                                 @if (item.Content is not null && item.ContentRetiredAt is null) { <small>@Localizer["DatasetBytes", item.Content.Length]</small> }
-                                @foreach (var artifact in item.Manifest?.Artifacts ?? []) { <a class="text-button" data-testid="dataset-artifact-link" href="@($"/artifacts/durable/{Uri.EscapeDataString(artifact.ArtifactId)}")"><code>@artifact.ArtifactId</code></a> }
+                                @if (item.Manifest?.Artifacts is { Count: > 0 } artifacts)
+                                {
+                                    <span data-testid="dataset-artifact-count">@Localizer["Acquisition.ArtifactCount", artifacts.Count]</span>
+                                    @if (artifacts.Count == 1)
+                                    { <a class="text-button" data-testid="dataset-artifact-link" href="@($"/artifacts/durable/{Uri.EscapeDataString(artifacts[0].ArtifactId)}")">@T("Acquisition.OpenArtifact")</a> }
+                                }
                                 @if (item.ErrorCode is not null) { <span role="status">@FailureMessage(item.ErrorCode) <code>@item.ErrorCode</code>
                                     @if (item.ContractFailure is { } failure) { <code>@failure.Boundary · @failure.Path · @failure.Rule</code> }
                                 </span> }
                             </CollectionValue>
                             <CollectionValue Label="@T("FlowRun")"><a class="text-button" href="@FlowUrl(item)"><code>@item.FlowRunId</code></a></CollectionValue>
                         </Information>
-                        <Actions Context="item">@if (item.Content is not null && item.ContentRetiredAt is null) { <button class="button-secondary" type="button" disabled="@(busy || !interactive)" data-testid="dataset-read-content" @onclick="() => ReadAsync(item)">@T("DatasetReadContent")</button> }</Actions>
+                        <Details Context="item">@if (item.Manifest is { Artifacts.Count: > 0 } manifest && ResourceOwnershipContext.TryGetCurrent(Services) is { } contextScope)
+                        { <DataSourceAcquisitionArtifacts @key="item.Uid" Artifacts="manifest.Artifacts" ContextScope="contextScope" /> }</Details>
+                        <Actions Context="item">@if (item.Manifest is { Artifacts.Count: > 1 } && item.ContentRetiredAt is null)
+                        { <button type="button" class="button-secondary" data-testid="dataset-view-artifacts" disabled="@(ResourceOwnershipContext.TryGetCurrent(Services) is null)" aria-expanded="@((expandedArtifactAcquisition == item.Uid).ToString().ToLowerInvariant())" @onclick="() => expandedArtifactAcquisition = expandedArtifactAcquisition == item.Uid ? null : item.Uid">@T(expandedArtifactAcquisition == item.Uid ? "HideAcquiredArtifacts" : "ViewAcquiredArtifacts")</button> }
+                        @if (item.Content is not null && item.ContentRetiredAt is null) { <button class="button-secondary" type="button" disabled="@(busy || !interactive)" data-testid="dataset-read-content" @onclick="() => ReadAsync(item)">@T("DatasetReadContent")</button> }</Actions>
                     </CollectionView>
                 }
             </section>

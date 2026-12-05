@@ -610,37 +610,37 @@ public sealed partial class FlowTests
                 Fallback = new("fallback-agent")
             }]
         });
-        CollectionAssert.AreEqual(new[] { "sql-expert", "dotnet-expert" }, routed.Destinations.Select(target => target.Id).ToArray());
-        Assert.AreEqual("fallback-agent", routed.Fallback?.Id);
+        CollectionAssert.AreEqual(new[] { "sql-expert", "dotnet-expert" }, Assert.IsInstanceOfType<RoutingFlowDefinition>(routed).Destinations.Select(target => target.Id).ToArray());
+        Assert.AreEqual("fallback-agent", Assert.IsInstanceOfType<RoutingFlowDefinition>(routed).Fallback?.Id);
 
         var staticAgent = await SnapshotAsync("static", new FlowGraphDefinition
         {
             EntryStep = "agent",
             Steps = [new AgentFlowStepDefinition { Name = "agent", Agent = new("sql-expert") }]
         });
-        CollectionAssert.AreEqual(new[] { "sql-expert" }, staticAgent.Destinations.Select(target => target.Id).ToArray());
+        CollectionAssert.AreEqual(new[] { "sql-expert" }, Assert.IsInstanceOfType<RoutingFlowDefinition>(staticAgent).Destinations.Select(target => target.Id).ToArray());
 
         var dynamicAgent = await SnapshotAsync("dynamic", new FlowGraphDefinition
         {
             EntryStep = "agent",
             Steps = [new AgentFlowStepDefinition { Name = "agent", Agent = new("${steps.router.output.selectedAgent}") }]
         });
-        CollectionAssert.AreEqual(new[] { "unconfigured-agent" }, dynamicAgent.Destinations.Select(target => target.Id).ToArray());
+        Assert.IsInstanceOfType<WorkflowFlowDefinition>(dynamicAgent);
 
         var noTarget = await SnapshotAsync("no-target", new FlowGraphDefinition
         {
             EntryStep = "input",
             Steps = [new InputFlowStepDefinition { Name = "input" }]
         });
-        CollectionAssert.AreEqual(new[] { "unconfigured-agent" }, noTarget.Destinations.Select(target => target.Id).ToArray());
+        Assert.IsInstanceOfType<WorkflowFlowDefinition>(noTarget);
 
-        async Task<RoutingFlowDefinition> SnapshotAsync(string id, FlowGraphDefinition graph)
+        async Task<FlowDefinition> SnapshotAsync(string id, FlowGraphDefinition graph)
         {
             var now = TimeProvider.System.GetUtcNow();
             var draft = new FlowDraft { WorkspaceId = TestScope.WorkspaceId, Id = $"{id}-draft", FlowId = new(id), DisplayName = id, Definition = graph, CreatedAt = now, UpdatedAt = now };
             using var input = JsonDocument.Parse("{}");
             var pending = await runs.CreateDraftAsync(draft, FlowRunTrigger.Manual, "tester", id, input.RootElement, TestScope, default);
-            return Assert.IsInstanceOfType<RoutingFlowDefinition>(pending.Value.DefinitionSnapshot.Definition);
+            return pending.Value.DefinitionSnapshot.Definition;
         }
     }
 

@@ -91,3 +91,50 @@ For a fresh local instance, compose `nantes-postgresql`, then `nantes-alertes`.
 A preview can instead compose `preview-postgresql-documents`, then Nantes with an
 explicit binding. Existing Vaults and Secrets are retained when upgrading; this
 change neither deletes them nor rotates their values.
+
+## Authoring RSS transformations
+
+`nantes-alertes` retains the raw RSS response. It does not publish a content XSD or
+configure transformations. To use the supplied generic RSS examples, explicitly
+apply `rss-2-0-schemas`, then `rss-2-0-functions`, at Instance scope.
+
+On the RSS Connected Service, open the discovered operation's **Content contract**
+action. The operation's dedicated section provides a full-width adoption form.
+Select the published `rss-2-0-xml` version, XML/RSS media type and `/content`
+boundary, then adopt explicitly. The XSD validates XML, while the operation's JSON
+transport envelope remains separate. Return to the Data Source configuration and
+explicitly adopt the new operation revision before saving; existing pins are not
+silently changed.
+
+Acquire one sample and use **Recalculate preview** after editing transformations.
+Selecting a left card inspects its already calculated intermediate value; it does
+not reacquire content. Failed transformations retain the raw sample. During the
+Console session, returning to the saved source restores its sample reference and
+rechecks authorization. Samples still expire after 15 minutes and are lost when
+the server restarts; **Replace sample** deliberately fetches a fresh response.
+
+After `json.explode`, add `json.project` and choose **Properties to keep**, for example
+`title`, `description`, `publishedAt` and `link`. This preserves every article and
+its order while projecting each record's contract. Use the activation switch to
+exclude a draft step without losing its configuration, and recalculate on the same
+sample. Collapsing a card does not change the selected preview.
+
+The unreleased `json.project` 1.0.0 descriptor changed for this assistant. Use fresh,
+disposable Development state (or perform the intended local reseed) before applying
+the profiles; keep prior data intact. Published versions are not silently rewritten.
+
+To retain one Artifact per news item directly in this Data Source, append
+`artifact.explode` after `json.project`, select the declared root collection (`$`,
+empty JSON Pointer) and keep `arrayItems`. The preview returns one inline Artifact
+per projected item without publishing. A production acquisition prepares and seals
+the existing Storage record set, then registers each item independently. Knowledge
+consumes these item Artifacts directly; do not add a second explosion there.
+Reseed disposable Development state explicitly for the unreleased updated
+`artifact.explode@1.0.0` descriptor as well. Existing user publications are immutable.
+
+To reuse the complete sequence as one Flow, apply the optional
+[`rss-2-0-flow`](../rss-2-0-flow/README.md) profile after the two RSS profiles.
+It publishes the editable `rss-2-0-items@1.0.0` Flow with `title`, `description`,
+`publishedAt` and `link` retained per article. Select this exact Flow in place of
+the equivalent direct function calls; profile application does not modify existing
+Data Sources or perform an acquisition.

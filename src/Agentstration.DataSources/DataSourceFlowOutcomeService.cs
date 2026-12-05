@@ -35,8 +35,9 @@ public sealed class DataSourceFlowOutcomeService(IResourceStore store, IRequestC
                     try
                     {
                         if (output is not { } directOutput) throw new DataSourceAcquisitionException("data_source_output_missing", "No direct output is available.");
-                        var projection = direct.Composition is null ? null : JsonRecordProjection.Parse(directOutput);
-                        var valueToValidate = projection?.Value ?? directOutput;
+                        var expanded = direct.Composition is null ? null : DataSourceDatasetAcquisitionService.ExpandedOutput(directOutput);
+                        var projection = expanded?.Records ?? (direct.Composition is null ? null : JsonRecordProjection.Parse(directOutput));
+                        var valueToValidate = expanded is null ? projection?.Value ?? directOutput : directOutput;
                         if (direct.OutputSchemaSnapshot is not null)
                         {
                             if (JsonSerializer.SerializeToUtf8Bytes(valueToValidate).Length > (contentOptions ?? new()).MaximumValueBytes)
@@ -46,7 +47,7 @@ public sealed class DataSourceFlowOutcomeService(IResourceStore store, IRequestC
                         else DataSourceDatasetCompositionService.ValidateOutput(direct.OutputSchema, valueToValidate, (contentOptions ?? new()).MaximumValueBytes);
                         projection ??= JsonRecordProjection.Normalize(directOutput, DataSourceDatasetCompositionService.Contract(direct, value.Name));
                         var bytes = StorageRecordSets.Encode(projection.Value.EnumerateArray().ToArray());
-                        value = value with { DirectResult = new(bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)), value.DirectResult?.ExpiresAt ?? clock.GetUtcNow().AddMinutes(5), value.IdempotencyKey ?? value.Name), RecordContract = projection.RecordContract };
+                        value = value with { DirectResult = new(bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)), value.DirectResult?.ExpiresAt ?? clock.GetUtcNow().AddMinutes(5), value.IdempotencyKey ?? value.Name), RecordContract = projection.RecordContract, ExpandedArtifacts = expanded?.Artifacts };
                     }
                     catch (Exception exception) when (exception is ArgumentException or DataContractException or DataSourceValidationException or DataSourceAcquisitionException)
                     {
