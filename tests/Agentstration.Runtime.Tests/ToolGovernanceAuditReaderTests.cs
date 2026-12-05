@@ -24,6 +24,41 @@ public sealed class ToolGovernanceAuditReaderTests
     private static readonly Guid Principal = Guid.Parse("33333333-3333-3333-3333-333333333333");
 
     [TestMethod]
+    public async Task TraceMetadataWithoutPayloadPermissionStripsRetainedToolArguments()
+    {
+        await WithStoresAsync(async (runtimeRuns, flowRuns) =>
+        {
+            await runtimeRuns.CreateAsync(RuntimeRun(), default);
+            var observed = RuntimeEvent(1, "attempt-1", "lookup", Evaluation("local:audit", null, null, ToolExecutionHookEvaluationKind.Allowed));
+            await runtimeRuns.AppendEventAsync(observed with { ToolCall = observed.ToolCall! with { Arguments = "{\"selected\":true}" } }, default);
+            var context = CurrentContext();
+            using var requestScope = context.Push(new RequestContext(Principal, Tenant, Workspace.Value));
+            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, context, authorization: new TraceMetadataAuthorization());
+            var query = new ToolGovernanceAuditQuery
+            {
+                OwnerKind = ToolExecutionOwnerKind.RuntimeRun,
+                ScopeRef = ResourceScopeRef.Workspace(Workspace.Value),
+                RunId = "runtime-run",
+                ToolCallId = "logical-call",
+                InvocationId = "attempt-1"
+            };
+            var page = await reader.ListAsync(query);
+            Assert.AreEqual("attempt-1", page.Items.Single().InvocationId);
+            Assert.IsNull(page.Items.Single().Arguments);
+            await Assert.ThrowsExactlyAsync<AuthorizationDeniedException>(() => reader.GetResponseAsync(query));
+        });
+    }
+
+    private sealed class TraceMetadataAuthorization : IScopedAuthorizationService
+    {
+        public Task<IReadOnlyList<string>> ListEffectiveAsync(ResourceScopeRef scope, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>([ToolGovernanceAuditReader.ListTraces.Name]);
+
+        public Task EnsureAsync(string permission, ResourceScopeRef scope, CancellationToken cancellationToken) =>
+            throw new AuthorizationDeniedException(permission);
+    }
+
+    [TestMethod]
     public async Task RuntimeAuditFiltersAndPaginatesDurableGovernanceEvents()
     {
         await WithStoresAsync(async (runtimeRuns, flowRuns) =>
