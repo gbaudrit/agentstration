@@ -39,7 +39,7 @@ internal sealed class ConnectedServiceAcquisitionExecutor(DataSourceDatasetAcqui
         {
             DataSourceDatasetCompositionService.ValidateValue(acquisition.Dataset.InputSchema, resolvedInputs.Value);
             var result = await operationExecutor.ExecuteAsync(acquisition.Dataset.Definition.Acquisition with { Parameters = resolvedInputs.Value },
-                consumer, acquisition.CorrelationId, cancellationToken, resolvedInputs.IsSensitive);
+                consumer, acquisition.CorrelationId, resolvedInputs.IsSensitive, cancellationToken);
             var adapter = acquisition.Dataset.OperationType.Acquisition!;
             DataSourceDatasetCompositionService.ValidateValue(acquisition.Dataset.Operation.Definition.Definition.GetProperty(adapter.OutputSchemaProperty), result);
             var content = await OperationContentValidation.ValidateAsync(acquisition.Dataset.Operation.Definition.AdoptedContentContract, result, formats, cancellationToken);

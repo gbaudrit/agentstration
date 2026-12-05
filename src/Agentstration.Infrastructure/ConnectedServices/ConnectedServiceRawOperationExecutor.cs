@@ -23,10 +23,10 @@ internal sealed class ConnectedServiceRawOperationExecutor(
 {
     public Task<JsonElement> ExecuteAsync(Agentstration.DataSources.Contracts.DataSourceOperationAcquisitionBinding binding,
         ResourceScopeRef consumer, string correlationId, CancellationToken cancellationToken)
-        => ExecuteAsync(binding, consumer, correlationId, cancellationToken, false);
+        => ExecuteAsync(binding, consumer, correlationId, false, cancellationToken);
 
     public async Task<JsonElement> ExecuteAsync(Agentstration.DataSources.Contracts.DataSourceOperationAcquisitionBinding binding,
-        ResourceScopeRef consumer, string correlationId, CancellationToken cancellationToken, bool sensitivePayload)
+        ResourceScopeRef consumer, string correlationId, bool sensitivePayload, CancellationToken cancellationToken)
     {
         var (operation, operationContract) = await operations.ResolveAsync(binding.Operation, consumer, true, cancellationToken);
         if (operationContract.Acquisition is not { } acquisitionAdapter
