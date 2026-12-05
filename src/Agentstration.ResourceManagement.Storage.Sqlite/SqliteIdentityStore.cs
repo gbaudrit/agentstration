@@ -133,7 +133,43 @@ public sealed class SqliteIdentityStore(IDbContextFactory<ResourceManagementDbCo
     public async Task<IReadOnlyList<SecurityAuditEvent>> ListLatestAsync(int limit, CancellationToken token) { await using var db = await CreateAsync(token); return (await db.SecurityAuditEvents.AsNoTracking().OrderByDescending(x => x.OccurredAtUtcTicks).ThenByDescending(x => x.Id).Take(Math.Clamp(limit, 1, 200)).ToArrayAsync(token)).Select(Map).ToArray(); }
     public async Task<PersonalAccessTokenCredential?> GetCredentialAsync(Guid tokenId, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.PersonalAccessTokens.AsNoTracking().SingleOrDefaultAsync(x => x.Id == tokenId, token); return row is null ? null : new PersonalAccessTokenCredential(Map(row), row.SecretHash.ToArray()); }
     public async Task<IReadOnlyList<PersonalAccessToken>> ListAsync(Guid principalId, CancellationToken token) { await using var db = await CreateAsync(token); return (await db.PersonalAccessTokens.AsNoTracking().Where(x => x.PrincipalId == principalId).ToArrayAsync(token)).OrderByDescending(x => x.CreatedAt).Select(Map).ToArray(); }
-    public Task AddAsync(PersonalAccessTokenCredential credential, CancellationToken token) => AddAsync(db => { var x = credential.Token; db.PersonalAccessTokens.Add(new() { Id = x.Id, PrincipalId = x.PrincipalId, WorkspaceId = x.WorkspaceId, Name = x.Name, TokenPrefix = x.TokenPrefix, SecretHash = credential.SecretHash.ToArray(), PermissionsJson = JsonSerializer.Serialize(x.Permissions, JsonOptions), CreatedAt = x.CreatedAt, ExpiresAt = x.ExpiresAt, LastUsedAt = x.LastUsedAt, RevokedAt = x.RevokedAt }); }, token);
+    public Task AddAsync(PersonalAccessTokenCredential credential, CancellationToken token) =>
+        AddAsync(db => db.PersonalAccessTokens.Add(ToRow(credential)), token);
+
+    public async Task<bool> ReplaceAsync(Guid tokenId, PersonalAccessTokenCredential replacement, CancellationToken token)
+    {
+        await using var db = await CreateAsync(token);
+        await using var transaction = await db.Database.BeginTransactionAsync(token);
+        var next = replacement.Token;
+        var retired = await db.PersonalAccessTokens.Where(row => row.Id == tokenId
+                && row.PrincipalId == next.PrincipalId && row.WorkspaceId == next.WorkspaceId
+                && row.RevokedAt == null && row.ExpiresAt == next.ExpiresAt)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.RevokedAt, next.CreatedAt), token);
+        if (retired != 1) return false;
+        db.PersonalAccessTokens.Add(ToRow(replacement));
+        await db.SaveChangesAsync(token);
+        await transaction.CommitAsync(token);
+        return true;
+    }
+
+    private static PersonalAccessTokenRow ToRow(PersonalAccessTokenCredential credential)
+    {
+        var value = credential.Token;
+        return new PersonalAccessTokenRow
+        {
+            Id = value.Id,
+            PrincipalId = value.PrincipalId,
+            WorkspaceId = value.WorkspaceId,
+            Name = value.Name,
+            TokenPrefix = value.TokenPrefix,
+            SecretHash = credential.SecretHash.ToArray(),
+            PermissionsJson = JsonSerializer.Serialize(value.Permissions, JsonOptions),
+            CreatedAt = value.CreatedAt,
+            ExpiresAt = value.ExpiresAt,
+            LastUsedAt = value.LastUsedAt,
+            RevokedAt = value.RevokedAt
+        };
+    }
     public async Task<bool> RevokeAsync(Guid tokenId, Guid principalId, DateTimeOffset revokedAt, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.PersonalAccessTokens.SingleOrDefaultAsync(x => x.Id == tokenId && x.PrincipalId == principalId, token); if (row is null) return false; if (row.RevokedAt is null) { row.RevokedAt = revokedAt; await db.SaveChangesAsync(token); } return true; }
     public async Task<int> RevokeAllAsync(Guid principalId, DateTimeOffset revokedAt, CancellationToken token) { await using var db = await CreateAsync(token); var rows = await db.PersonalAccessTokens.Where(x => x.PrincipalId == principalId && x.RevokedAt == null).ToArrayAsync(token); foreach (var row in rows) row.RevokedAt = revokedAt; if (rows.Length > 0) await db.SaveChangesAsync(token); return rows.Length; }
     public async Task RecordUseAsync(Guid tokenId, DateTimeOffset usedAt, TimeSpan minimumInterval, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.PersonalAccessTokens.SingleOrDefaultAsync(x => x.Id == tokenId, token); if (row is null || row.LastUsedAt is { } previous && usedAt - previous < minimumInterval) return; row.LastUsedAt = usedAt; await db.SaveChangesAsync(token); }

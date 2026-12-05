@@ -25,6 +25,7 @@ public interface IPersonalAccessTokenStore
     Task<PersonalAccessTokenCredential?> GetCredentialAsync(Guid tokenId, CancellationToken cancellationToken);
     Task<IReadOnlyList<PersonalAccessToken>> ListAsync(Guid principalId, CancellationToken cancellationToken);
     Task AddAsync(PersonalAccessTokenCredential credential, CancellationToken cancellationToken);
+    Task<bool> ReplaceAsync(Guid tokenId, PersonalAccessTokenCredential replacement, CancellationToken cancellationToken);
     Task<bool> RevokeAsync(Guid tokenId, Guid principalId, DateTimeOffset revokedAt, CancellationToken cancellationToken);
     Task<int> RevokeAllAsync(Guid principalId, DateTimeOffset revokedAt, CancellationToken cancellationToken);
     Task RecordUseAsync(Guid tokenId, DateTimeOffset usedAt, TimeSpan minimumInterval, CancellationToken cancellationToken);

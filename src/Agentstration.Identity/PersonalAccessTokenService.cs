@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Agentstration.Identity.Contracts;
+using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 
 namespace Agentstration.Identity;
@@ -16,9 +17,11 @@ public sealed class PersonalAccessTokenService(
     IIdentityStore identities,
     ICurrentRequestContext requestContext,
     IAuthorizationService authorization,
+    IScopedAuthorizationService scopedAuthorization,
     IPlatformAuthorizationService platformAuthorization,
     ISecurityAuditWriter audit,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IEnumerable<ScopedPermissionDefinition> permissionDefinitions)
 {
     public const string TokenPrefix = "agt_pat_";
     public static readonly TimeSpan MaximumLifetime = TimeSpan.FromDays(365);
@@ -38,6 +41,11 @@ public sealed class PersonalAccessTokenService(
             AuthorizationPermissions.ArtifactsPurge
         ],
         StringComparer.Ordinal);
+
+    public IReadOnlySet<string> WorkspacePermissions { get; } = SupportedPermissions
+        .Concat(permissionDefinitions.Where(definition => definition.Scopes.Contains(ResourceScopeKind.Workspace))
+            .Select(definition => definition.Name))
+        .ToHashSet(StringComparer.Ordinal);
 
     public async Task<IReadOnlyList<PersonalAccessToken>> ListCurrentAsync(CancellationToken cancellationToken)
     {
@@ -62,6 +70,33 @@ public sealed class PersonalAccessTokenService(
         CancellationToken cancellationToken)
     {
         var current = RequireInteractiveContext();
+        var (credential, token) = await PrepareCredentialAsync(current, request, cancellationToken);
+        await tokens.AddAsync(credential, cancellationToken);
+        await AuditCreationAsync(current, credential.Token.WorkspaceId, cancellationToken);
+        return new CreatedPersonalAccessToken(credential.Token, token);
+    }
+
+    public async Task<CreatedPersonalAccessToken> RotateCurrentAsync(Guid tokenId, CancellationToken cancellationToken)
+    {
+        var current = RequireInteractiveContext();
+        var old = (await tokens.GetCredentialAsync(tokenId, cancellationToken))?.Token;
+        if (old is null || old.PrincipalId != current.PrincipalId || old.RevokedAt is not null || old.ExpiresAt <= timeProvider.GetUtcNow())
+            throw new KeyNotFoundException("An active personal access token owned by the current Principal is required.");
+
+        var request = new CreatePersonalAccessToken(old.Name, old.WorkspaceId, old.Permissions, old.ExpiresAt);
+        var (credential, token) = await PrepareCredentialAsync(current, request, cancellationToken);
+        if (!await tokens.ReplaceAsync(old.Id, credential, cancellationToken))
+            throw new InvalidOperationException("The personal access token changed before it could be replaced.");
+        await AuditRevocationAsync(current.PrincipalId, current.TenantId, old.WorkspaceId, cancellationToken);
+        await AuditCreationAsync(current, old.WorkspaceId, cancellationToken);
+        return new CreatedPersonalAccessToken(credential.Token, token);
+    }
+
+    private async Task<(PersonalAccessTokenCredential Credential, string Token)> PrepareCredentialAsync(
+        RequestContext current,
+        CreatePersonalAccessToken request,
+        CancellationToken cancellationToken)
+    {
         var principal = await identities.GetPrincipalAsync(current.PrincipalId, cancellationToken)
             ?? throw new InvalidOperationException("The current Principal does not exist.");
         if (principal.Status != PrincipalStatus.Active || principal.Kind != PrincipalKind.Human)
@@ -69,19 +104,22 @@ public sealed class PersonalAccessTokenService(
 
         var workspace = await identities.GetWorkspaceAsync(current.TenantId, request.WorkspaceId, cancellationToken)
             ?? throw new ArgumentException("The selected Workspace does not exist in the current Tenant.", nameof(request));
-        if (workspace.Status != WorkspaceStatus.Active)
-            throw new ArgumentException("The selected Workspace is disabled.", nameof(request));
+        if (workspace.Status != WorkspaceStatus.Active || OperationalTopologyIdentities.IsOperationalWorkspace(workspace))
+            throw new ArgumentException("An active business Workspace is required.", nameof(request));
 
         var name = request.Name.Trim();
         if (name.Length is < 2 or > 80)
             throw new ArgumentException("PAT names must contain 2-80 characters.", nameof(request));
         var permissions = request.Permissions.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        if (permissions.Length == 0 || permissions.Any(permission => !SupportedPermissions.Contains(permission)))
+        if (permissions.Length == 0 || permissions.Any(permission => !WorkspacePermissions.Contains(permission)))
             throw new ArgumentException("The PAT contains an unsupported permission.", nameof(request));
 
         var candidateContext = new RequestContext(current.PrincipalId, current.TenantId, workspace.Id);
         var effectivePermissions = await authorization.GetPermissionsAsync(candidateContext, cancellationToken);
-        if (permissions.Any(permission => !effectivePermissions.Contains(permission)))
+        var effectiveActions = await scopedAuthorization.ListEffectiveAsync(ResourceScopeRef.Workspace(workspace.Id), cancellationToken);
+        if (permissions.Any(permission => SupportedPermissions.Contains(permission)
+                ? !effectivePermissions.Contains(permission)
+                : !effectiveActions.Contains(permission, StringComparer.Ordinal)))
             throw new AuthorizationDeniedException("personal-access-token/permissions");
 
         var now = timeProvider.GetUtcNow();
@@ -102,14 +140,15 @@ public sealed class PersonalAccessTokenService(
             request.ExpiresAt,
             null,
             null);
-        await tokens.AddAsync(new PersonalAccessTokenCredential(metadata, HashSecret(secret)), cancellationToken);
-        await audit.WriteAsync(new(
+        return (new PersonalAccessTokenCredential(metadata, HashSecret(secret)), $"{publicPrefix}_{secret}");
+    }
+
+    private Task AuditCreationAsync(RequestContext current, Guid workspaceId, CancellationToken cancellationToken) =>
+        audit.WriteAsync(new(
             SecurityAuditActions.PersonalAccessTokenCreated,
             TargetPrincipalId: current.PrincipalId,
             TenantId: current.TenantId,
-            WorkspaceId: workspace.Id), cancellationToken);
-        return new CreatedPersonalAccessToken(metadata, $"{publicPrefix}_{secret}");
-    }
+            WorkspaceId: workspaceId), cancellationToken);
 
     public async Task<bool> RevokeCurrentAsync(Guid tokenId, CancellationToken cancellationToken)
     {

@@ -29,6 +29,10 @@ public static class IdentityEndpoints
         group.MapPost("/context/selection", SelectConsoleContextAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapGet("/pat", ListPersonalAccessTokensAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapPost("/pat", CreatePersonalAccessTokenAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
+        group.MapPost("/pat/{tokenId:guid}/rotate", RotatePersonalAccessTokenAsync)
+            .RequireAuthorization(AgentstrationPolicies.InteractiveUser)
+            .Produces<CreatedPersonalAccessTokenResponse>(StatusCodes.Status201Created)
+            .WithSummary("Replace a personal access token without increasing its grants");
         group.MapDelete("/pat", RevokeAllPersonalAccessTokensAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapDelete("/pat/{tokenId:guid}", RevokePersonalAccessTokenAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapGet("/organization/structure", async (IdentityAdministrationService service, CancellationToken token) =>
@@ -129,6 +133,22 @@ public static class IdentityEndpoints
         CancellationToken cancellationToken) =>
         Results.Ok((await service.ListCurrentAsync(cancellationToken)).Select(token => ToResponse(token, timeProvider.GetUtcNow())));
 
+    private static async Task<IResult> RotatePersonalAccessTokenAsync(Guid tokenId, PersonalAccessTokenService service,
+        TimeProvider timeProvider, HttpResponse response, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var replacement = await service.RotateCurrentAsync(tokenId, cancellationToken);
+            response.Headers.CacheControl = "no-store";
+            return Results.Created($"/api/identity/pat/{replacement.Metadata.Id:D}",
+                new CreatedPersonalAccessTokenResponse(ToResponse(replacement.Metadata, timeProvider.GetUtcNow()), replacement.Token));
+        }
+        catch (AuthorizationDeniedException error) { return Results.Problem(statusCode: 403, title: "permission_denied", detail: error.Message); }
+        catch (KeyNotFoundException error) { return Results.Problem(statusCode: 404, title: "pat_not_found", detail: error.Message); }
+        catch (ArgumentException error) { return Results.Problem(statusCode: 400, title: "pat_validation_failed", detail: error.Message); }
+        catch (InvalidOperationException error) { return Results.Problem(statusCode: 409, title: "pat_conflict", detail: error.Message); }
+    }
+
     private static Agentstration.Identity.Contracts.IdentityConsoleContextResponse ToResponse(ConsoleContextView view) =>
         new(
             view.Context,
@@ -193,6 +213,7 @@ public static class IdentityEndpoints
         CreatePersonalAccessTokenRequest request,
         PersonalAccessTokenService service,
         TimeProvider timeProvider,
+        HttpResponse response,
         CancellationToken cancellationToken)
     {
         try
@@ -200,6 +221,7 @@ public static class IdentityEndpoints
             var created = await service.CreateAsync(
                 new(request.Name, request.WorkspaceId, request.Permissions, request.ExpiresAt),
                 cancellationToken);
+            response.Headers.CacheControl = "no-store";
             return Results.Created(
                 $"/api/identity/pat/{created.Metadata.Id:D}",
                 new CreatedPersonalAccessTokenResponse(ToResponse(created.Metadata, timeProvider.GetUtcNow()), created.Token));

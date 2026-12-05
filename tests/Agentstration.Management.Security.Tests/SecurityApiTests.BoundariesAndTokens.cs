@@ -196,6 +196,52 @@ public sealed partial class SecurityApiTests
     }
 
     [TestMethod]
+    public async Task AgentListTokenRotatesAtomicallyAndNeverAcquiresResourceRead()
+    {
+        await using var factory = Factory("Local");
+        using var owner = UnredirectedClient(factory);
+        await BootstrapAsync(owner, "catalog-token-owner");
+        var context = await owner.GetFromJsonAsync<ConsoleContextView>("/api/identity/context");
+        Assert.IsNotNull(context);
+
+        using var issued = await owner.PostAsJsonAsync("/api/identity/pat", new
+        {
+            name = "Agent inventory client",
+            workspaceId = context.Context.WorkspaceId,
+            permissions = new[] { "agents/list" },
+            expiresAt = DateTimeOffset.UtcNow.AddDays(1)
+        });
+        Assert.AreEqual(HttpStatusCode.Created, issued.StatusCode);
+        Assert.IsTrue(issued.Headers.CacheControl?.NoStore == true);
+        using var original = JsonDocument.Parse(await issued.Content.ReadAsStringAsync());
+        var originalToken = original.RootElement.GetProperty("token").GetString();
+        var originalId = original.RootElement.GetProperty("metadata").GetProperty("id").GetGuid();
+
+        using var client = UnredirectedClient(factory);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", originalToken);
+        using var agents = await client.GetAsync("/api/agents");
+        Assert.AreEqual(HttpStatusCode.OK, agents.StatusCode);
+        using var models = await client.GetAsync("/api/modelproviders");
+        Assert.AreEqual(HttpStatusCode.Forbidden, models.StatusCode);
+
+        using var rotated = await owner.PostAsync($"/api/identity/pat/{originalId:D}/rotate", null);
+        Assert.AreEqual(HttpStatusCode.Created, rotated.StatusCode);
+        Assert.IsTrue(rotated.Headers.CacheControl?.NoStore == true);
+        using var replacement = JsonDocument.Parse(await rotated.Content.ReadAsStringAsync());
+        var replacementToken = replacement.RootElement.GetProperty("token").GetString();
+        Assert.AreNotEqual(originalToken, replacementToken);
+        using var rejected = await client.GetAsync("/api/agents");
+        Assert.AreEqual(HttpStatusCode.Unauthorized, rejected.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", replacementToken);
+        using var accepted = await client.GetAsync("/api/agents");
+        Assert.AreEqual(HttpStatusCode.OK, accepted.StatusCode);
+        using var denied = await client.GetAsync("/api/modelproviders");
+        Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
+        using var repeated = await owner.PostAsync($"/api/identity/pat/{originalId:D}/rotate", null);
+        Assert.AreEqual(HttpStatusCode.NotFound, repeated.StatusCode);
+    }
+
+    [TestMethod]
     public async Task PersonalAccessTokenPageUsesAntiforgeryAndNeverDisplaysExistingSecrets()
     {
         await using var factory = Factory("Local", fullHost: true);

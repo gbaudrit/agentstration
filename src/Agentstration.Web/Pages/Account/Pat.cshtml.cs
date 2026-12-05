@@ -10,6 +10,7 @@ using Microsoft.Extensions.Localization;
 namespace Agentstration.Web.Pages.Account;
 
 [Authorize(Policy = AgentstrationPolicies.InteractiveUser)]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class PatModel(
     PersonalAccessTokenService personalAccessTokens,
     IdentityExperienceService identity,
@@ -21,7 +22,7 @@ public sealed class PatModel(
 
     public IReadOnlyList<PersonalAccessToken> Tokens { get; private set; } = [];
     public IReadOnlyList<ConsoleWorkspaceView> Workspaces { get; private set; } = [];
-    public IReadOnlySet<string> SupportedPermissions => PersonalAccessTokenService.SupportedPermissions;
+    public IReadOnlySet<string> SupportedPermissions => personalAccessTokens.WorkspacePermissions;
     public string? CreatedToken { get; private set; }
 
     public async Task OnGetAsync(CancellationToken cancellationToken) => await LoadAsync(cancellationToken);
@@ -66,6 +67,22 @@ public sealed class PatModel(
     {
         await personalAccessTokens.RevokeCurrentAsync(tokenId, cancellationToken);
         return RedirectToPage("/Account/Pat");
+    }
+
+    public async Task<IActionResult> OnPostRotateAsync(Guid tokenId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var replacement = await personalAccessTokens.RotateCurrentAsync(tokenId, cancellationToken);
+            CreatedToken = replacement.Token;
+        }
+        catch (Exception exception) when (exception is AuthorizationDeniedException or ArgumentException
+            or KeyNotFoundException or InvalidOperationException)
+        {
+            ModelState.AddModelError(string.Empty, localizer["TokenRotationFailed"]);
+        }
+        await LoadAsync(cancellationToken);
+        return Page();
     }
 
     public async Task<IActionResult> OnPostRevokeAllAsync(CancellationToken cancellationToken)
