@@ -54,4 +54,5 @@
   <data name="ContextResourceUnavailable" xml:space="preserve"><value>Le périmètre a bien été changé. La liste est affichée, car cette ressource n’y est pas accessible.</value></data>
   <data name="ReturnToPreviousContext" xml:space="preserve"><value>Revenir au périmètre précédent</value></data>
   <data name="ContextResourceUnavailableTitle" xml:space="preserve"><value>Ressource indisponible dans ce périmètre</value></data>
+  <data name="ContextResourceUnavailableMessage" xml:space="preserve"><value>Cette ressource n’est pas accessible dans le périmètre sélectionné. Vous pouvez consulter les ressources disponibles ou revenir au périmètre précédent.</value></data>
 </root>

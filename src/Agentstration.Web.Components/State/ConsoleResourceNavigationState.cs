@@ -13,29 +13,38 @@ public sealed class ConsoleResourceNavigationState
     private object? registration;
     private PendingSwitch? pending;
     private ConsoleResourceSwitchFailure? failure;
+    private ConsoleResourceLocation? rejectedResource;
     public ConsoleResourceLocation? Current { get; private set; }
     public bool IsLoading { get; private set; }
-    public bool HasFrame => registration is not null;
+    public bool HasFrame => registration is not null || failure is not null;
     public event Action? Changed;
     public event Action<ConsoleResourceSwitchFailure>? ResourceUnavailable;
 
+    public ConsoleResourceSwitchFailure? GetFailure(Uri location) =>
+        failure is { } rejected && SameLocation(rejected.Target, location) ? rejected : null;
+
     public ConsoleResourceLocation? GetCurrent(Uri location, string contextScopeRef) =>
-        Current is { } current && current.ContextScopeRef == contextScopeRef
+        (GetFailure(location) is not null ? rejectedResource : Current) is { } current && current.ContextScopeRef == contextScopeRef
         && SameLocation(current.Location, location, contextScopeRef, current.OwnerScopeRef) ? current : null;
 
     public void BeginSwitch(Uri source, Uri target, string fallbackLocation, ConsoleResourceLocation? resource)
     {
         failure = null;
+        rejectedResource = null;
         pending = resource is null ? null : new(source, target, fallbackLocation, resource);
     }
 
     public void LocationChanged(Uri location)
     {
         if (pending is { } loading && !SameLocation(loading.Target, location)) pending = null;
-        if (failure is { } rejected && !SameLocation(rejected.Target, location)) failure = null;
+        if (failure is { } rejected && !SameLocation(rejected.Target, location))
+        {
+            failure = null;
+            rejectedResource = null;
+        }
     }
 
-    // Returns true when the frame must suppress content until the fallback navigation completes.
+    // Returns true when the expected resource is unavailable and its content must stay hidden.
     public bool Observe(object owner, Uri location, string contextScopeRef,
         ConsoleResourceLocation? resource, ResourceLoadState? loadState)
     {
@@ -55,6 +64,12 @@ public sealed class ConsoleResourceNavigationState
             {
                 pending = null;
                 failure = new(location, loading.Source.AbsoluteUri, loading.FallbackLocation);
+                // Keep only the previously saved coordinates for another context switch, never the rejected snapshot.
+                rejectedResource = loading.Resource with { Location = location, ContextScopeRef = contextScopeRef };
+                registration = owner;
+                Current = null;
+                IsLoading = false;
+                Changed?.Invoke();
                 ResourceUnavailable?.Invoke(failure);
                 return true;
             }

@@ -207,7 +207,6 @@ public partial class MainLayout
         PlatformStatus.Changed += OnPlatformStatusChanged;
         ContextState.Changed += OnContextChanged;
         ResourceNavigationState.Changed += OnResourceNavigationChanged;
-        ResourceNavigationState.ResourceUnavailable += OnResourceUnavailable;
         NavigationManager.LocationChanged += OnLocationChanged;
         await Task.WhenAll(
             ContextState.LoadAsync(ConsoleNavigationContext.GetScopeRef(NavigationManager.Uri), lifetimeCancellation.Token),
@@ -462,14 +461,6 @@ public partial class MainLayout
         _ = InvokeAsync(StateHasChanged);
     }
     private void OnResourceNavigationChanged() => _ = InvokeAsync(StateHasChanged);
-    private void OnResourceUnavailable(ConsoleResourceSwitchFailure failure) => _ = InvokeAsync(async () =>
-    {
-        await Task.Yield();
-        if (!ConsoleResourceNavigationState.SameLocation(failure.Target, new Uri(NavigationManager.Uri))) return;
-        var destination = NavigationManager.ToAbsoluteUri(failure.FallbackLocation).AbsoluteUri;
-        pendingContextSwitch = (failure.SourceLocation, destination, failure.FallbackLocation, null, true);
-        NavigationManager.NavigateTo(destination, replace: true);
-    });
     private void OnPlatformStatusChanged() => _ = InvokeAsync(StateHasChanged);
 
     public async ValueTask DisposeAsync()
@@ -480,7 +471,6 @@ public partial class MainLayout
         PlatformStatus.Changed -= OnPlatformStatusChanged;
         ContextState.Changed -= OnContextChanged;
         ResourceNavigationState.Changed -= OnResourceNavigationChanged;
-        ResourceNavigationState.ResourceUnavailable -= OnResourceUnavailable;
         NavigationManager.LocationChanged -= OnLocationChanged;
         locationChangingRegistration?.Dispose();
         lifetimeCancellation.Cancel();

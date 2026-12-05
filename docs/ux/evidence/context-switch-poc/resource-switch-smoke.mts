@@ -8,7 +8,8 @@ import { selectResourceSection } from '../../../../automation/playwright/src/pag
 import { TestIds } from '../../../../automation/playwright/src/contracts/test-ids.ts';
 
 // One-off evidence for the shared resource frame; reusable coverage remains deferred in #1255.
-const evidence = path.dirname(fileURLToPath(import.meta.url));
+const evidence = process.env.AGENTSTRATION_EVIDENCE_DIRECTORY ?? path.dirname(fileURLToPath(import.meta.url));
+await fs.mkdir(evidence, { recursive: true });
 const product = await startProductHosts('Local');
 const browser = await chromium.launch({ executablePath: process.env.AGENTSTRATION_CHROMIUM_EXECUTABLE ?? '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] });
 const results: object[] = [];
@@ -85,13 +86,21 @@ try {
   await page.goto(`${product.consoleUrl}/flows/${flowName}?context=%2Finstance#yaml`);
   await selectResourceSection(page, 'yaml');
   await switchTo(fixture.scopes.workspace);
-  await expect(page).toHaveURL(url => url.pathname === '/flows' && url.searchParams.get('context') === fixture.scopes.workspace);
+  await expect(page).toHaveURL(url => url.pathname === `/flows/${flowName}` && url.hash === '#yaml' && url.searchParams.get('context') === fixture.scopes.workspace);
   await expect(page.getByTestId(TestIds.console.contextResourceUnavailable)).toBeVisible();
-  await expect(page.locator('.resource-collection-page')).toContainText('Workspace homonym');
+  await expect(page.locator('.resource-collection-page')).toHaveCount(0);
+  await expect(page.getByTestId(TestIds.console.contextSelectorTrigger)).toBeEnabled();
+  await page.screenshot({ path: path.join(evidence, 'flow-unavailable-recovery.png'), fullPage: true });
   await page.getByTestId(TestIds.console.contextReturnPrevious).click();
   await expect(shell).toHaveAttribute('data-context-scope', '/instance');
   await expect(page).toHaveURL(url => url.pathname === `/flows/${flowName}` && url.hash === '#yaml');
-  results.push({ flowUnavailableFallback: true, homonymNotOpened: true, explicitReturn: true });
+  await switchTo(fixture.scopes.workspace);
+  await expect(page.getByTestId(TestIds.console.contextResourceUnavailable)).toBeVisible();
+  await page.getByTestId(TestIds.console.contextResourceList).click();
+  await expect(page).toHaveURL(url => url.pathname === '/flows' && url.searchParams.get('context') === fixture.scopes.workspace);
+  await expect(page.locator('.resource-collection-page')).toContainText('Workspace homonym');
+  await page.goto(`${product.consoleUrl}/flows/${flowName}?scopeRef=%2Finstance&context=%2Finstance#yaml`);
+  results.push({ flowUnavailableRecovery: true, homonymNotOpened: true, explicitReturn: true, explicitList: true });
 
   await flowGrants([{ targetScopeRef: fixture.scopes.workspace, actions: ['discover'], includeDescendants: false }]);
   await page.setViewportSize({ width: 390, height: 844 });

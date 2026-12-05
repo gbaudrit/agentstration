@@ -36,18 +36,31 @@ public sealed class ConsoleResourceNavigationStateTests
     [TestMethod]
     [DataRow(ResourceLoadStatus.NotFound)]
     [DataRow(ResourceLoadStatus.Forbidden)]
-    public void UnavailableLoadsSuppressTheFrameAndRequestOneFallback(ResourceLoadStatus status)
+    public void UnavailableLoadsHideContentAndRetainExplicitRecoveryDestinations(ResourceLoadStatus status)
     {
         var state = new ConsoleResourceNavigationState();
         var failures = new List<ConsoleResourceSwitchFailure>();
         state.ResourceUnavailable += failures.Add;
-        state.BeginSwitch(Source, Target, "/collection", Resource());
+        var resource = Resource();
+        state.BeginSwitch(Source, Target, "/collection", resource);
         var owner = new object();
+        state.Observe(owner, Target, TargetScope, null, new(ResourceLoadStatus.Loading));
+        Assert.IsTrue(state.IsLoading);
         Assert.IsTrue(state.Observe(owner, Target, TargetScope, null, new(status)));
         Assert.IsTrue(state.Observe(owner, Target, TargetScope, null, new(status)));
         Assert.HasCount(1, failures);
         Assert.AreEqual(Source.AbsoluteUri, failures[0].SourceLocation);
         Assert.AreEqual("/collection", failures[0].FallbackLocation);
+        Assert.IsFalse(state.IsLoading);
+        Assert.IsNull(state.Current);
+        state.Release(owner);
+        Assert.IsTrue(state.HasFrame);
+        Assert.AreEqual(resource.Uid, state.GetCurrent(Target, TargetScope)!.Uid);
+        Assert.AreEqual(resource.OwnerScopeRef, state.GetCurrent(Target, TargetScope)!.OwnerScopeRef);
+        Assert.IsNotNull(state.GetFailure(Target));
+        state.LocationChanged(new Uri("https://console.test/collection"));
+        Assert.IsNull(state.GetFailure(Target));
+        Assert.IsNull(state.GetCurrent(Target, TargetScope));
     }
 
     [TestMethod]
@@ -71,6 +84,9 @@ public sealed class ConsoleResourceNavigationStateTests
         };
         state.BeginSwitch(Source, Target, "/collection", resource);
         Assert.IsTrue(state.Observe(new object(), Target, TargetScope, destination, Ready));
+        Assert.AreEqual(resource.Uid, state.GetCurrent(Target, TargetScope)!.Uid);
+        Assert.AreEqual(resource.OwnerScopeRef, state.GetCurrent(Target, TargetScope)!.OwnerScopeRef);
+        Assert.IsNull(state.Current);
     }
 
     [TestMethod]

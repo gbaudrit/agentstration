@@ -115,6 +115,53 @@ public sealed partial class MainLayoutNavigationTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Resource unavailable in this context", "Go to the resource list")]
+    [DataRow("fr-FR", "Ressource indisponible dans ce périmètre", "Allez à la liste des ressources")]
+    public async Task UnavailableDestinationStaysOnTheResourceAndAllowsRecoveryOrAnotherContextSwitch(string locale, string title, string listLabel)
+    {
+        using var culture = new TestCultureScope(locale);
+        var resolver = new SwitchResolver(request =>
+        {
+            var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(request.Location.Query);
+            query["context"] = request.TargetScopeRef;
+            return Task.FromResult(new ConsoleContextSwitchDestination(
+                Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(request.Location.GetLeftPart(UriPartial.Path), query) + request.Location.Fragment));
+        });
+        using var context = SwitchContext(resolver);
+        context.Services.AddScoped<IConsoleContextProvider, RequestedNavigationContextProvider>();
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("/agents/same?scopeRef=%2Finstance&context=%2Finstance#yaml");
+        var source = new Uri(navigation.Uri);
+        var state = context.Services.GetRequiredService<ConsoleResourceNavigationState>();
+        var saved = new ConsoleResourceLocation(source, "/instance", Guid.NewGuid(), "/instance", "default", "Agent", "same", "/agents");
+        var owner = new object();
+        state.Observe(owner, source, "/instance", saved, new(ResourceLoadStatus.Ready) { HasContent = true });
+        var rendered = RenderLayout(context);
+        await SwitchWorkspaceAsync(rendered);
+        var target = new Uri(navigation.Uri);
+        await rendered.InvokeAsync(() => state.Observe(owner, target, SwitchTarget, null, new(ResourceLoadStatus.NotFound)));
+        rendered.WaitForAssertion(() => Assert.AreEqual(title, rendered.Find("[data-testid=context-resource-unavailable] h2").TextContent));
+        Assert.AreEqual(target.AbsoluteUri, navigation.Uri, "The load result must not redirect to the collection.");
+        Assert.AreEqual(source.AbsolutePath, target.AbsolutePath);
+        Assert.AreEqual(source.Fragment, target.Fragment);
+        Assert.DoesNotContain("Current page", rendered.Markup);
+        Assert.IsEmpty(rendered.FindAll(".context-resource-notice"));
+        Assert.AreEqual(source.AbsoluteUri, rendered.Find("[data-testid=context-return-previous]").GetAttribute("href"));
+        var list = rendered.Find("[data-testid=context-resource-list]");
+        Assert.AreEqual(listLabel, list.TextContent);
+        Assert.AreEqual("/agents", navigation.ToAbsoluteUri(list.GetAttribute("href")!).AbsolutePath);
+        Assert.AreEqual(SwitchTarget, Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(navigation.ToAbsoluteUri(list.GetAttribute("href")!).Query)["context"].ToString());
+        await rendered.InvokeAsync(() => state.Release(owner));
+        Assert.IsFalse(rendered.Find("[data-testid=context-selector-trigger]").HasAttribute("disabled"));
+        await rendered.Find("[data-testid=context-selector-trigger]").ClickAsync(new());
+        await rendered.Find("[data-testid=context-option-instance]").ClickAsync(new());
+        rendered.WaitForAssertion(() => Assert.Contains("Current page", rendered.Markup));
+        Assert.AreEqual("/instance", resolver.Request!.ResourceOwnerScopeRef);
+        Assert.AreEqual(source.AbsolutePath, new Uri(navigation.Uri).AbsolutePath);
+        Assert.IsEmpty(rendered.FindAll("[data-testid=context-resource-unavailable]"));
+    }
+
+    [TestMethod]
     public async Task HiddenDraftUsesTheExistingGuardAndCancellationKeepsTheCurrentContext()
     {
         using var culture = new TestCultureScope("en-US");
@@ -221,6 +268,17 @@ public sealed partial class MainLayoutNavigationTests
     {
         await rendered.WaitForElement("[data-testid=context-selector-trigger]").ClickAsync(new());
         await rendered.Find("[data-testid=context-option-workspace]").ClickAsync(new());
+    }
+
+    private sealed class RequestedNavigationContextProvider(NavigationManager navigation) : IConsoleContextProvider
+    {
+        private readonly SwitchingContextProvider snapshots = new(AllNavigationPermissions);
+        public async Task<ConsoleContextSnapshot> GetAsync(CancellationToken cancellationToken)
+        {
+            var snapshot = await snapshots.GetAsync(cancellationToken);
+            var scope = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(navigation.Uri).Query)["context"].ToString();
+            return snapshot with { SelectedScopeRef = scope, SelectedKind = scope == "/instance" ? ConsoleContextKind.Instance : ConsoleContextKind.Workspace };
+        }
     }
 
     private sealed class SwitchResolver(Func<ConsoleContextSwitchRequest, Task<ConsoleContextSwitchDestination>> resolve) : IConsoleContextSwitchResolver

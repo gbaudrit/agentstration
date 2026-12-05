@@ -1,6 +1,6 @@
 # POC — Changer de périmètre en conservant sa position
 
-La branche `codex/poc-context-switch`, initialement issue de `codex/ux-corrections` (`82206267`, puis `7ba891ad`), est de nouveau synchronisée avec `main` (`8db90e7d`, 5 décembre 2026), après un premier rebase sur `51969396`. Ses cinq commits propres conservent les nouvelles présentations et la navigation vers les collections déjà intégrées à `main`. La PR #1256 cible désormais `main` ; la FR #1254 et le sous-ticket natif #1255 suivent le POC et son parcours réutilisable différé.
+La branche `codex/poc-context-switch`, initialement issue de `codex/ux-corrections` (`82206267`, puis `7ba891ad`), est de nouveau synchronisée avec `main` (`8db90e7d`, 5 décembre 2026), après un premier rebase sur `51969396`. Le POC et ses correctifs conservent les nouvelles présentations et la navigation vers les collections déjà intégrées à `main`. La PR #1256 cible désormais `main` ; la FR #1254 et le sous-ticket natif #1255 suivent le POC et son parcours réutilisable différé.
 
 ## Mécanisme commun aux ressources
 
@@ -12,11 +12,28 @@ La page cible utilise ses lectures et contrôles d’accès habituels. Le compos
 
 - même identité autorisée : la fiche et son ancre restent ouvertes ; les droits de lecture seule, actions et sections sont recalculés par les règles existantes ;
 - section devenue indisponible, comme Accès sur une ressource héritée : le composant de navigation choisit la section autorisée et affiche son retour explicite ;
-- ressource absente ou interdite, ou identité remplacée : le cadre ne rend pas son contenu et revient à la liste, avec un message et un lien vers la fiche et le contexte précédents ; un homonyme du Workspace peut apparaître dans la liste mais n’est pas ouvert à la place de l’original ;
+- ressource absente ou interdite, ou identité remplacée : le cadre ne rend pas son contenu. La fiche conserve son URL/ancre et affiche une carte avec deux choix explicites : « Allez à la liste des ressources » dans le périmètre cible, ou retour à la fiche et au périmètre précédents. Il n’y a plus de redirection automatique vers la liste. Un homonyme n’est jamais ouvert à la place de l’original ;
 - erreur technique de chargement : l’état d’erreur et la commande de nouvel essai de la page restent applicables ; l’erreur ne devient pas une absence de ressource ;
 - navigation plus récente : une réponse tardive de l’ancienne fiche ne déclenche pas de repli sur la nouvelle page.
 
 Le mécanisme est partagé par les écrans utilisant le template Console. Chaque famille conserve la responsabilité de ses API, de son chargement et de son autorisation. Le support d’une nouvelle famille ne demande aucun cas supplémentaire dans le switch.
+
+## Chemins UX d’indisponibilité
+
+| Chemin | Résultat attendu |
+| --- | --- |
+| Ouvrir directement une URL de ressource introuvable | Carte « Ressource introuvable », avec accès explicite à sa liste. |
+| Changer de périmètre et retrouver la même ressource autorisée | Fiche conservée, droits et sections recalculés. |
+| Changer de périmètre vers une ressource absente, interdite ou remplacée | Carte « Ressource indisponible dans ce périmètre » sur la même URL, avec liste et retour au périmètre précédent. |
+| Changer à nouveau de périmètre depuis cette carte | Sélecteur utilisable ; propriétaire et identité d’origine conservés. |
+| Échec technique de chargement | État technique conservé, avec nouvel essai et accès à la liste. |
+| Adresse sans propriétaire déjà résolu ni propriétaire explicite | Liste sûre : le résolveur ne devine jamais l’identité ou le propriétaire. |
+
+La [capture du parcours explicite](flow-unavailable-recovery.png) et ses [résultats multi-familles](explicit-recovery-verification.json) vérifient la carte sur la fiche, le retour au périmètre précédent et l’accès volontaire à la liste sans ouvrir un homonyme.
+
+Les autres captures et JSON déjà présents sont historiques et décrivent encore l’ancien repli automatique. Les scripts sont adaptés au parcours explicite ; les vérifications courantes sont consignées dans la PR #1256.
+
+Les premiers smokes d’URL introuvable ne couvraient pas le changement de périmètre : son ancien repli automatique prenait la priorité et empêchait de voir la carte. La régression hiérarchique vérifie désormais ce chemin après confirmation d’abandon d’un brouillon.
 
 ## Navigation, brouillons et contexte
 
@@ -60,7 +77,7 @@ node --import ./automation/playwright/node_modules/tsx/dist/esm/index.mjs \
   docs/ux/evidence/context-switch-poc/resource-switch-smoke.mts
 ```
 
-Le SDK .NET du dépôt doit être dans `PATH`. Remplacer le nom du script pour exécuter un autre smoke. Chaque script démarre et arrête ses propres hôtes et données locales ; aucun modèle distant n’est appelé.
+La variable optionnelle `AGENTSTRATION_EVIDENCE_DIRECTORY` permet de placer les nouvelles captures dans un autre dossier sans remplacer les preuves historiques. Le SDK .NET du dépôt doit être dans `PATH`. Remplacer le nom du script pour exécuter un autre smoke. Chaque script démarre et arrête ses propres hôtes et données locales ; aucun modèle distant n’est appelé.
 
 ## Validation technique
 

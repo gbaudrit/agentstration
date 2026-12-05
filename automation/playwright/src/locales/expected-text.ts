@@ -116,6 +116,8 @@ export interface ExpectedText {
     workspace: string;
     globalAdministration: string;
     tenantAdministration: string;
+    unavailableTitle: string;
+    resourceList: string;
     confirmDiscard: string;
     cancel: string;
     discard: string;
@@ -202,6 +204,8 @@ export const ExpectedTextByLocale = {
       workspace: 'Workspace',
       globalAdministration: 'Global administration',
       tenantAdministration: 'Tenant administration',
+      unavailableTitle: 'Resource unavailable in this context',
+      resourceList: 'Go to the resource list',
       confirmDiscard: 'Your unsaved changes will be lost.',
       cancel: 'Cancel',
       discard: 'Discard',
@@ -286,6 +290,8 @@ export const ExpectedTextByLocale = {
       workspace: 'Workspace',
       globalAdministration: 'Administration globale',
       tenantAdministration: 'Administration du Tenant',
+      unavailableTitle: 'Ressource indisponible dans ce périmètre',
+      resourceList: 'Allez à la liste des ressources',
       confirmDiscard: 'Vos modifications non enregistrées seront perdues.',
       cancel: 'Annuler',
       discard: 'Abandonner',
