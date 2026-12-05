@@ -27,7 +27,8 @@ public sealed class AgentFrameworkRuntimeFactory(
         long generation,
         AgentRuntimeContext context,
         ToolExecutionScope? executionScope,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ModelTokenUsage? tokenUsage = null)
     {
         var presented = await PresentationAsync(definition, context, cancellationToken);
         var tools = presented.Tools
@@ -39,7 +40,7 @@ public sealed class AgentFrameworkRuntimeFactory(
         chatOptions.Instructions = presented.Instructions;
         chatOptions.Tools = tools;
         AIAgent agent = new ChatClientAgent(
-            chatClient,
+            tokenUsage?.Track(chatClient) ?? chatClient,
             new ChatClientAgentOptions
             {
                 Id = definition.AgentId.ToString("N"),
@@ -147,8 +148,9 @@ public sealed class AgentFrameworkRuntimeFactory(
             ArgumentException.ThrowIfNullOrWhiteSpace(request.Input);
             var chatClient = await chatClients.ResolveAsync(definition.ModelProfileNamespace, modelProfileId, cancellationToken);
             var model = chatClient.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
+            var tokenUsage = new ModelTokenUsage();
             AIAgent agent = AgentFrameworkRuntimeFactory.Observe(new ChatClientAgent(
-                chatClient,
+                tokenUsage.Track(chatClient),
                 instructions: instructions,
                 name: AgentId,
                 description: description,
@@ -181,7 +183,7 @@ public sealed class AgentFrameworkRuntimeFactory(
             var chatOptions = AgentFrameworkChatOptionsMapper.Map(model, request.Options);
             var runOptions = new ChatClientAgentRunOptions(chatOptions);
             var response = await agent.RunAsync(request.Input, options: runOptions, cancellationToken: cancellationToken);
-            return new AgentExecutionResult(response.Text, request.SessionId, model?.ContributionId, model?.ModelName, effective, MapUsage(response.Usage));
+            return new AgentExecutionResult(response.Text, request.SessionId, model?.ContributionId, model?.ModelName, effective, tokenUsage.Snapshot());
         }
 
         public async IAsyncEnumerable<AgentExecutionEvent> ExecuteEventsAsync(
@@ -194,7 +196,8 @@ public sealed class AgentFrameworkRuntimeFactory(
             var chatClient = await chatClients.ResolveAsync(definition.ModelProfileNamespace, modelProfileId, cancellationToken);
             var model = chatClient.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
             var mappedTools = tools.Select(tool => MapTool(tool, toolExecution, ToolContext(definition, RevisionId, null, request.ToolExecution))).ToList();
-            var agent = AgentFrameworkRuntimeFactory.Observe(new ChatClientAgent(chatClient, instructions: instructions, name: AgentId, description: description, tools: mappedTools), observabilityEnabled);
+            var tokenUsage = new ModelTokenUsage();
+            var agent = AgentFrameworkRuntimeFactory.Observe(new ChatClientAgent(tokenUsage.Track(chatClient), instructions: instructions, name: AgentId, description: description, tools: mappedTools), observabilityEnabled);
             var chatOptions = AgentFrameworkChatOptionsMapper.Map(model, request.Options);
             var streaming = ResolveStreamingMode(
                 request.Execution?.Streaming ?? request.Options?.Streaming ?? RuntimeStreamingMode.Automatic,
@@ -216,7 +219,7 @@ public sealed class AgentFrameworkRuntimeFactory(
                     options: new ChatClientAgentRunOptions(chatOptions),
                     cancellationToken: cancellationToken);
                 if (!string.IsNullOrEmpty(response.Text)) yield return new ContentDelta(response.Text);
-                var usage = MapUsage(response.Usage);
+                var usage = tokenUsage.Snapshot();
                 if (usage is not null) yield return new UsageUpdated(usage);
                 yield return new ExecutionCompleted(new AgentExecutionResult(response.Text, request.SessionId, model?.ContributionId, model?.ModelName, effective, usage));
                 yield break;
@@ -248,24 +251,9 @@ public sealed class AgentFrameworkRuntimeFactory(
                 output.Append(update.Text);
                 yield return new ContentDelta(update.Text);
             }
-            yield return new ExecutionCompleted(new AgentExecutionResult(output.ToString(), request.SessionId, model?.ContributionId, model?.ModelName, effective));
-        }
-
-        private static AgentExecutionUsage? MapUsage(UsageDetails? usage)
-        {
-            if (usage is null) return null;
-            var inputTokens = ToTokenCount(usage.InputTokenCount);
-            var outputTokens = ToTokenCount(usage.OutputTokenCount);
-            var totalTokens = ToTokenCount(usage.TotalTokenCount);
-            return inputTokens is null && outputTokens is null && totalTokens is null
-                ? null
-                : new(inputTokens, outputTokens, totalTokens);
-        }
-
-        private static int? ToTokenCount(long? count)
-        {
-            if (count is null || count < 0) return null;
-            return (int)Math.Min(count.Value, int.MaxValue);
+            var streamingUsage = tokenUsage.Snapshot();
+            if (streamingUsage is not null) yield return new UsageUpdated(streamingUsage);
+            yield return new ExecutionCompleted(new AgentExecutionResult(output.ToString(), request.SessionId, model?.ContributionId, model?.ModelName, effective, streamingUsage));
         }
 
         private void ValidateCompatibility(ModelChatClientMetadata? model, ModelExecutionOptions execution)

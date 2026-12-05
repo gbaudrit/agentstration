@@ -1,0 +1,7 @@
+<Project Sdk="MSTest.Sdk/4.3.3">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Agentstration.ResourceGraph/Agentstration.ResourceGraph.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Agents/Agentstration.Agents.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Models/Agentstration.Models.csproj" />
+  </ItemGroup>
+</Project>

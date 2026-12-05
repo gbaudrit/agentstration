@@ -178,6 +178,13 @@ public sealed class ToolGovernanceAuditConsoleTests
 
     private sealed class DeferredAuditClient(Task<ToolGovernanceAuditPage> first) : IToolGovernanceAuditClient
     {
+        public Task<ToolResponseCapture> GetModelInputAsync(ToolExecutionOwnerKind ownerKind, string runId,
+            ResourceScopeRef scopeRef, Guid modelCallId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<ToolResponseCapture> GetResponseAsync(ToolExecutionOwnerKind ownerKind, string runId,
+            ResourceScopeRef scopeRef, string toolCallId, string invocationId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<ToolGovernanceAuditPage> GetAsync(ToolExecutionOwnerKind ownerKind, string runId, ResourceScopeRef? scopeRef,
             long afterSequence, int limit, ToolGovernanceAuditFilters filters, CancellationToken cancellationToken) =>
             runId == "first-run" ? first : Task.FromResult(AuditPage(runId));
@@ -208,6 +215,13 @@ public sealed class ToolGovernanceAuditConsoleTests
 
     private sealed class FakeAuditClient(string? arguments = null, long? nextSequence = null) : IToolGovernanceAuditClient
     {
+        public Task<ToolResponseCapture> GetModelInputAsync(ToolExecutionOwnerKind ownerKind, string runId,
+            ResourceScopeRef scopeRef, Guid modelCallId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<ToolResponseCapture> GetResponseAsync(ToolExecutionOwnerKind ownerKind, string runId,
+            ResourceScopeRef scopeRef, string toolCallId, string invocationId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public int ReadCount { get; private set; }
         public Exception? Error { get; set; }
         public long AfterSequence { get; private set; }

@@ -444,8 +444,8 @@ have no Storage step. See [ADR-0279](../../decisions/0279-native-acquisition-pub
 for the shared #1373 interface, commit boundaries and Worker compatibility.
 
 
-Source authoring follows [ADR-0280](../../decisions/0280-source-authoring-keeps-contracts-and-raw-samples-separate.md)
-and [ADR-0281](../../decisions/0281-guided-projections-and-disabled-composition-calls.md).
+Source authoring follows [ADR-0295](../../decisions/0295-source-authoring-keeps-contracts-and-raw-samples-separate.md)
+and [ADR-0296](../../decisions/0296-guided-projections-and-disabled-composition-calls.md).
 Raw operation samples and sequence previews never invoke the production publication
 steps or change acquisition freshness. Exact operation output snapshots survive
 composition with the durable root. Disabled calls remain in authored receipts but

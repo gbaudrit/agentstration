@@ -60,6 +60,27 @@ public sealed partial class FlowTests
     }
 
     [TestMethod]
+    public async Task FinalUsageIncludesEveryRecordedRoundOnceAndPreservesPartialCoverage()
+    {
+        await using var fixture = await FlowFixture.CreateAsync();
+        var run = UsageRun("usage-rounds", [AgentStep("collect", FlowStepRunStatus.Succeeded, new(88, 88, 176))]);
+        await fixture.Repository.CreateRunAsync(run, default);
+        var first = new FlowModelCall(Guid.NewGuid(), "collector", Guid.NewGuid(), Now, true, true, false, new(12, 4, 16));
+        var second = new FlowModelCall(Guid.NewGuid(), "collector", first.TurnId, Now.AddSeconds(1), true, false, true, new(24, 6, 30));
+        var third = new FlowModelCall(Guid.NewGuid(), "collector", first.TurnId, Now.AddSeconds(2), false, false, false, new());
+        foreach (var call in new[] { first, second, first, third })
+            await fixture.Repository.AppendRunEventAsync(new FlowRunEvent(run.ExecutionScopeRef, run.Id, 0,
+                FlowRunEventType.ModelCallCompleted, "collect", JsonSerializer.SerializeToElement(call, JsonOptions), Now), default);
+
+        var usage = await new FlowRunTokenUsageConsolidator(fixture.Repository).FinalizeAsync(run, default);
+        Assert.AreEqual(36, usage.Direct.InputTokens);
+        Assert.AreEqual(10, usage.Direct.OutputTokens);
+        Assert.AreEqual(46, usage.Direct.TotalTokens);
+        Assert.AreEqual(FlowRunTokenUsageCoverage.Partial, usage.Direct.Coverage);
+        Assert.AreEqual(1, usage.Direct.ReportedInvocationCount);
+    }
+
+    [TestMethod]
     public async Task FinalTokenUsageIsIdempotentAndKeepsMeasuredZeroDistinctFromUnavailableUsage()
     {
         await using var fixture = await FlowFixture.CreateAsync();

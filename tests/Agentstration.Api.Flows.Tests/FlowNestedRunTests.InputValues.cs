@@ -14,7 +14,8 @@ public sealed partial class FlowTests
         await using var fixture = await FlowFixture.CreateAsync();
         var childGraph = new FlowGraphDefinition
         {
-            EntryStep = "input", InputSchema = FlowInputValues.StringSchema,
+            EntryStep = "input",
+            InputSchema = FlowInputValues.StringSchema,
             Steps = [new InputFlowStepDefinition { Name = "input" }, new OutputFlowStepDefinition { Name = "output", Schema = FlowInputValues.StringSchema, OutputMapping = JsonSerializer.SerializeToElement("${transition.output}") }],
             Transitions = [new("complete", "input", "completed", "output")]
         };

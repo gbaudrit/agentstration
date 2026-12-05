@@ -1,0 +1,35 @@
+@using System.Globalization
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Localizer
+
+<ExecutionCallDisclosure Class="tool-call-name" Expanded="Expanded" OnToggle="OnToggle" Metadata="@(ShowContext || Attempts.Count > 1 ? CallContext : null)">
+    <ChildContent>
+        <strong>@Latest.Name</strong>
+        @if (ShowContext)
+        {
+            <StatusBadge Text="@T(ExecutionInspectionPresentation.StatusKey(Latest.Status))" Status="@PlatformDashboardService.ToStatus(Latest.Status)" />
+        }
+    </ChildContent>
+</ExecutionCallDisclosure>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<InspectionToolCall> Attempts { get; set; } = [];
+    [Parameter] public bool ShowContext { get; set; }
+    [Parameter] public bool Expanded { get; set; }
+    [Parameter] public EventCallback OnToggle { get; set; }
+
+    private InspectionToolCall First => Attempts[0];
+    private InspectionToolCall Latest => Attempts[^1];
+
+    private RenderFragment CallContext => @<text>
+        @if (ShowContext)
+        {
+            <time datetime="@First.StartedAt.ToString("O", CultureInfo.InvariantCulture)">@First.StartedAt.ToLocalTime().ToString("T", CultureInfo.CurrentCulture)</time>
+            @if (First.Agent is { } agent) { <span>@agent</span> }
+            @if (First.Step is { } step) { <span>@step</span> }
+            @if (Latest.EstimatedResultTokens is { } estimate) { <span>@T("EstimatedTokens", estimate.ToString("N0", CultureInfo.CurrentCulture))</span> }
+        }
+        @if (Attempts.Count > 1) { <span>@T("AttemptCount", Attempts.Count)</span> }
+    </text>;
+
+    private string T(string key, params object[] arguments) => Localizer[key, arguments];
+}

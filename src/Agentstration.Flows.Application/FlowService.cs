@@ -353,7 +353,9 @@ public sealed class FlowService(
         return version with
         {
             Definition = await PinAgentsAsync(version.ScopeRef, version.FlowId.Namespace, version.Definition, cancellationToken),
-            Graph = prepared.Graph, SchemaBindings = prepared.Bindings, DefinitionHash = FlowDefinitionHash.Compute(prepared.Graph)
+            Graph = prepared.Graph,
+            SchemaBindings = prepared.Bindings,
+            DefinitionHash = FlowDefinitionHash.Compute(prepared.Graph)
         };
     }
 

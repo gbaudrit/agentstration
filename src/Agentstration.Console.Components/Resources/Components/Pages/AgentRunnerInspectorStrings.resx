@@ -51,6 +51,7 @@
   <data name="Live" xml:space="preserve"><value>Live</value></data>
   <data name="Temperature" xml:space="preserve"><value>Temperature</value></data>
   <data name="Tokens" xml:space="preserve"><value>Tokens</value></data>
+  <data name="Total" xml:space="preserve"><value>total</value></data>
   <data name="RunState.Pending" xml:space="preserve"><value>Pending</value></data>
   <data name="RunState.Running" xml:space="preserve"><value>Running</value></data>
   <data name="RunState.Succeeded" xml:space="preserve"><value>Succeeded</value></data>

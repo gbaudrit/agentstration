@@ -1,0 +1,26 @@
+.execution-call-disclosure {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-width: 11.5rem;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+.execution-call-disclosure:hover { background: var(--primary-soft); }
+.execution-call-disclosure:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.execution-call-disclosure ::deep .execution-call-chevron { color: var(--muted); flex: none; }
+.execution-call-caption { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.execution-call-title, .execution-call-context {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+}
+.execution-call-context { color: var(--muted); font-size: .82rem; font-weight: 400; }

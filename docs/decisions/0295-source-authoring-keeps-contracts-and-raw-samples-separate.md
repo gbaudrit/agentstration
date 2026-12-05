@@ -1,4 +1,4 @@
-# ADR-0280: Source authoring keeps contracts and raw samples separate
+# ADR-0295: Source authoring keeps contracts and raw samples separate
 
 ## Status
 
