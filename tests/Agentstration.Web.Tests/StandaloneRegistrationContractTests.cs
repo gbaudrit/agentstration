@@ -129,7 +129,7 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = 4,
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = 2,
             [typeof(IBootstrapContributionResourceResolver)] = 4,
-            [typeof(IBootstrapResourceHandler)] = 34,
+            [typeof(IBootstrapResourceHandler)] = 35,
             [typeof(NativeFunctionCatalogEntry)] = 7,
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = 7,
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = 4,

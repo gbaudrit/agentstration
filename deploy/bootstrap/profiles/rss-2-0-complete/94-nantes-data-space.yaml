@@ -1,0 +1,12 @@
+apiVersion: agentstration.io/v1
+kind: DataSpace
+metadata:
+  name: nantes-metropole-alertes
+definition:
+  displayName: Alertes Nantes Métropole
+  storage:
+    name: rss-2-0-postgresql
+  materialization:
+    name: nantes-metropole-alertes-mapping
+    version: 1.0.0
+  modelVersion: 1.0.0

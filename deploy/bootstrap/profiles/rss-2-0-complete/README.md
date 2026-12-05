@@ -1,24 +1,34 @@
-# RSS 2.0 complete structured ingestion
+# Nantes — RSS, OpenAPI and Knowledge
 
-Select **RSS 2.0 - Complete structured ingestion** in **System → Bootstrap profiles**
-and apply it to the Instance. A single selection declares the XML and JSON
-schemas, the XML-to-JSON adapter, a protected PostgreSQL connection and JSONB
-Storage, the versioned RSS mapping, a DataSpace with the adopted model, and the
-RSS operation and Data Source. The DataSpace and its Storage have dedicated
-resource names. The published RSS schemas and mapping use the same names and
-declarations as the reusable RSS profiles.
+Select **Nantes - RSS, OpenAPI and Knowledge** in **System → Bootstrap profiles**
+and apply `rss-2-0-complete` to the Instance. The profile installs both
+structured Data Sources, their published default Queries and Tools, and the
+Knowledge Source in one application.
+
+| Resource | Published configuration |
+| --- | --- |
+| `rss-2-0-actualites` | Google News RSS. Its XML adapter and materialization write one record per item to `RssItems`. |
+| `nantes-metropole-alertes` | Nantes Métropole OpenAPI. Its materialization writes one record per entry in `results` to `NantesAlerts`. |
+| `nantes-metropole-knowledge` | The Knowledge Source combines the two materialized sources and writes snapshots to `nantes-metropole-knowledge-content`. |
+
+Both Data Spaces share the profile's PostgreSQL JSONB Storage. Bootstrap
+publishes the `get` Query against each adopted model and exposes it as a
+Tool in the source's managed ToolSet. Feed retrieval and Knowledge projection
+run when requested.
 
 ## Inputs
 
 Use a provisioned PostgreSQL database and role, an enrolled PostgreSQL
-extension with its PostgreSQL and JSONB contributions available, and a
-connected AWP Worker for operation discovery. The database needs the extension's
-`asc_jsonb` layout. For an empty development database, explicitly enable
-`PostgreSqlDocuments:ProvisionSchema` on the extension with a role that may create
-the layout. Supply
+extension with its PostgreSQL and JSONB contributions available, an enrolled
+OpenAPI extension and a connected AWP Worker. Allow `data.nantesmetropole.fr`
+in the OpenAPI extension's destination configuration. If you override the
+origin, allow the configured host instead.
+
+The database needs the extension's `asc_jsonb` layout. For an empty development
+database, enable `PostgreSqlDocuments:ProvisionSchema` on the extension with a
+role that may create the layout. Supply
 `Agentstration:Bootstrap:Secrets:PostgreSqlDocumentsPassword` through the
-Bootstrap secret input or private configuration. The profile uses the same
-PostgreSQL connection keys as the preview deployment recipe.
+Bootstrap secret input or private configuration.
 
 Optional keys under `Agentstration:Bootstrap:Parameters` have the following defaults.
 
@@ -29,21 +39,26 @@ Optional keys under `Agentstration:Bootstrap:Parameters` have the following defa
 | `PostgreSqlDocumentsDatabase` | `agentstration_documents` |
 | `PostgreSqlDocumentsUsername` | `agentstration` |
 | `RssNewsQuery` | `Nantes when:1d` |
+| `NantesOpenApiUrl` | `https://data.nantesmetropole.fr` |
+| `NantesAlertsLimit` | `20` |
 
-## Run the RSS scenario
+## Run the example
 
-1. Preview and apply the profile. Bootstrap discovers the governed Google News
-   RSS operation from its request shape and binds the Data Source to
-   `rss-2-0-articles`. The application progress shows discovery while the Worker runs.
-2. Open **Actualités RSS 2.0** (`rss-2-0-actualites`), then start an acquisition.
-   One logical RSS item becomes one independently queryable record in
-   `RssItems`. Structured ingestion uses the pinned XML-to-JSON adapter and mapping.
-3. After the first successful publication, use the Data Source's **Queries**
-   and **Tools** sections to publish a Query against the acquired records and
-   expose it as a governed Tool. Query publication validates an available
-   acquisition. The Bootstrap application configures the resources and leaves
-   feed acquisition to the explicit runtime action.
+1. Preview and apply the profile. Bootstrap discovers the Google News RSS and
+   Nantes Métropole OpenAPI operations through the Worker. It creates and
+   publishes both `get` Queries and their Tools using the adopted Data Space
+   models, before any acquisition is needed.
+2. Start an acquisition from **Actualités RSS 2.0** and from
+   **Nantes - Alertes Métropole**. After each acquisition succeeds, open its
+   **Queries** section and preview `get` on that acquisition. Open the Query's
+   Tool and execute it with the default input to read the latest retained
+   publication.
+3. Open **Nantes - Alertes et actualités** under **Knowledge Sources** and
+   start a projection. The projection uses recent successful acquisitions from
+   both bindings. When an input is missing or stale, it requests a refresh.
+   Inspect the resulting snapshot and its provenance in the Knowledge Source.
 
-Reapplying the same inputs skips the resources already installed. An installed
-Data Source can be edited in the Console. Review resource changes separately
-from a replay of the profile.
+Reapplying the same inputs skips the installed resources and active Query
+exposures. The catalogue key is unchanged, so an installation of the earlier
+RSS-only profile can preview and apply the missing Nantes and Knowledge
+resources under the same profile.

@@ -1,0 +1,11 @@
+apiVersion: agentstration.io/v1
+kind: DataSourceQueryExposure
+metadata:
+  name: rss-2-0-actualites
+definition: {}
+---
+apiVersion: agentstration.io/v1
+kind: DataSourceQueryExposure
+metadata:
+  name: nantes-metropole-alertes
+definition: {}

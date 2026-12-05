@@ -170,8 +170,26 @@ public sealed partial class DataSourceDatasetTests
         var reference = new ResourceReference(source.Name, Owner, source.Namespace);
         var schema = await queries.DescribeRecordSchemaAsync(reference, source.Uid, Owner, default);
         Assert.IsTrue(schema.GetProperty("properties").TryGetProperty("dataset", out _));
-        var managed = await queries.EnsureDefaultAsync(Owner, reference, source.Uid, default);
-        Assert.IsNotNull(managed);
+        var handler = factory.Services.GetServices<IBootstrapResourceHandler>().Single(value => value.Kind == "DataSourceQueryExposure");
+        var declaration = new BootstrapResourceDocument
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = handler.Kind,
+            Metadata = new() { Name = source.Name, Namespace = source.Namespace },
+            Definition = Empty
+        };
+        var operation = new BootstrapResourceOperationContext("query-authoring", ".", BootstrapProfileScope.Instance)
+        { ActorPrincipalId = fixture.Context.PrincipalId };
+        Assert.AreEqual(BootstrapResourceDisposition.Create, (await handler.PlanAsync(declaration, operation, new(), default)).Disposition);
+        Assert.AreEqual(BootstrapResourceApplyResult.Created, await handler.ApplyAsync(declaration, operation, default));
+        var managed = (await queries.GetAsync(Owner, source.Namespace, DataSourceQueryService.DefaultName(source.Uid), default)).Value;
+        var tools = factory.Services.GetRequiredService<DataSourceQueryToolService>();
+        var exposure = await tools.ExposureAsync(managed, default);
+        Assert.IsTrue(exposure.Enabled);
+        Assert.IsNotNull(exposure.Tool);
+        Assert.IsNotNull(await tools.GetToolSetAsync(Owner, source.Uid, default));
+        Assert.AreEqual(BootstrapResourceDisposition.Skip, (await handler.PlanAsync(declaration, operation, new(), default)).Disposition);
+        Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await handler.ApplyAsync(declaration, operation, default));
         var acquired = await AcquireAsync(client, source.Name);
         var preview = await queries.PreviewAsync(new(managed.Definition with
         {

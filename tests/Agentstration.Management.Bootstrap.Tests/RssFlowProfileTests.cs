@@ -7,7 +7,7 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DeclarativeBootstrapTests
 {
     [TestMethod]
-    public async Task CompleteRssProfileDeclaresItsDependenciesInApplicationOrder()
+    public async Task CompleteNantesProfileDeclaresBothSourcesAndTheirConsumersInApplicationOrder()
     {
         var root = FindRepositoryRoot();
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -19,22 +19,40 @@ public sealed partial class DeclarativeBootstrapTests
         var resources = loaded.Resources.Select(value => value.Resource).ToArray();
 
         Assert.AreEqual(BootstrapProfileScope.Instance, loaded.Summary.Scope);
-        CollectionAssert.AreEqual(new[] { "Schema", "Schema", "Schema", "Vault", "Secret", "ConnectedService",
-            "Storage", "DataMaterialization", "DataSpace", "ConnectedService", "ConnectedServiceOperationDiscovery", "DataSource" },
+        CollectionAssert.AreEqual(new[] { "Schema", "Schema", "Schema", "Schema", "Vault", "Secret", "ConnectedService",
+            "Storage", "DataMaterialization", "DataSpace", "ConnectedService", "ConnectedServiceOperationDiscovery", "DataSource",
+            "ConnectedService", "ConnectedServiceOperationDiscovery", "DataMaterialization", "DataSpace", "DataSource",
+            "DataSourceQueryExposure", "DataSourceQueryExposure", "Storage", "KnowledgeSource" },
             resources.Select(resource => resource.Kind).ToArray());
 
-        var storage = resources.Single(resource => resource.Kind == "Storage");
-        var materialization = resources.Single(resource => resource.Kind == "DataMaterialization");
-        var space = resources.Single(resource => resource.Kind == "DataSpace");
-        var discovery = resources.Single(resource => resource.Kind == "ConnectedServiceOperationDiscovery");
-        var producer = resources.Single(resource => resource.Kind == "DataSource").Definition;
+        var storage = Named("Storage", "rss-2-0-postgresql");
+        var knowledge = Named("KnowledgeSource", "nantes-metropole-knowledge");
+        var inputs = knowledge.Definition.GetProperty("dataSources").EnumerateArray().ToArray();
+        foreach (var (sourceName, spaceName, mappingName, discoveryName, pointer) in new[]
+        {
+            ("rss-2-0-actualites", "rss-2-0-articles", "rss-items-mapping", "rss-2-0-google-news-operations", "/items"),
+            ("nantes-metropole-alertes", "nantes-metropole-alertes", "nantes-metropole-alertes-mapping", "nantes-metropole-operations", "/results")
+        })
+        {
+            var source = Named("DataSource", sourceName);
+            var materialization = Named("DataMaterialization", mappingName);
+            var space = Named("DataSpace", spaceName);
+            var discovery = Named("ConnectedServiceOperationDiscovery", discoveryName);
+            var exposure = Named("DataSourceQueryExposure", sourceName);
+            var binding = source.Definition.GetProperty("materializationBinding");
+            Assert.AreEqual(storage.Metadata.Name, space.Definition.GetProperty("storage").GetProperty("name").GetString());
+            Assert.AreEqual(space.Metadata.Name, binding.GetProperty("dataSpace").GetProperty("name").GetString());
+            Assert.AreEqual(materialization.Metadata.Name, binding.GetProperty("materialization").GetProperty("name").GetString());
+            Assert.AreEqual(pointer, materialization.Definition.GetProperty("draft").GetProperty("selection").GetProperty("sourcePointer").GetString());
+            Assert.AreEqual(discovery.Metadata.Name, source.Definition.GetProperty("dataset").GetProperty("acquisition")
+                .GetProperty("operation").GetProperty("resourceRef").GetProperty("name").GetString());
+            Assert.IsTrue(Array.IndexOf(resources, source) < Array.IndexOf(resources, exposure));
+            Assert.IsTrue(Array.IndexOf(resources, source) < Array.IndexOf(resources, knowledge));
+            Assert.IsTrue(inputs.Any(input => input.GetProperty("dataSource").GetProperty("name").GetString() == sourceName));
+        }
 
-        Assert.AreEqual(storage.Metadata.Name, space.Definition.GetProperty("storage").GetProperty("name").GetString());
-        var binding = producer.GetProperty("materializationBinding");
-        Assert.AreEqual(space.Metadata.Name, binding.GetProperty("dataSpace").GetProperty("name").GetString());
-        Assert.AreEqual(materialization.Metadata.Name, binding.GetProperty("materialization").GetProperty("name").GetString());
-        Assert.AreEqual(discovery.Metadata.Name, producer.GetProperty("dataset").GetProperty("acquisition")
-            .GetProperty("operation").GetProperty("resourceRef").GetProperty("name").GetString());
+        BootstrapResourceDocument Named(string kind, string name) =>
+            resources.Single(resource => resource.Kind == kind && resource.Metadata.Name == name);
     }
 
     [TestMethod]

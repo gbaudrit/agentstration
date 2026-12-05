@@ -182,7 +182,7 @@ public sealed class KnowledgeProjectionInputResolver(
             ? compatible.FirstOrDefault(value => value.DirectResult is null || value.DirectResult.RequestId == requestId)
             : compatible.SingleOrDefault(value => string.Equals(value.Name, acquisitionId, StringComparison.Ordinal));
         var policy = source.Value.Definition.Dataset?.Lifecycle;
-        var directOnly = source.Value.Definition.Dataset is { Storage: null };
+        var directOnly = source.Value.Definition.Dataset is { Retained: false };
         KnowledgeInputRefreshFailure? refreshFailure = null;
         var needsRefresh = string.IsNullOrWhiteSpace(acquisitionId) && (directOnly || policy is not null
             ? directOnly || acquisition?.CompletedAt is null || policy?.TimeToLive is { } ttl && timeProvider.GetUtcNow() >= acquisition.CompletedAt + ttl
@@ -287,8 +287,8 @@ public sealed class KnowledgeProjectionInputResolver(
             AcquisitionId = acquisition.Name,
             AcquisitionUid = acquisition.Uid,
             AcquisitionFlowRunId = acquisition.FlowRunId,
-            StorageInput = acquisition.Dataset is { } nativeDataset && acquisition.Content is { } content
-                ? new(nativeDataset.Definition.Storage!, content.Key, content.Version, content.Length, content.Sha256)
+            StorageInput = acquisition.Publication is { Target.Storage: { } storage } && acquisition.Content is { } content
+                ? new(storage, content.Key, content.Version, content.Length, content.Sha256)
                 : null,
             AcquiredAt = acquisition.CompletedAt.Value,
             AcquisitionComposition = JsonSerializer.SerializeToElement<object?>(acquisition.Dataset is { } native ? native : acquisition.Composition),
@@ -312,7 +312,7 @@ public sealed class KnowledgeProjectionInputResolver(
     {
         if (!binding.AllowStaleOnRefreshFailure && binding.MaximumFallbackAge is null) return;
         if (!binding.AllowStaleOnRefreshFailure || binding.MaximumFallbackAge is not { } maximum || maximum <= TimeSpan.Zero
-            || maximum > TimeSpan.FromDays(3650) || source.Definition.Dataset is { Storage: null }
+            || maximum > TimeSpan.FromDays(3650) || source.Definition.Dataset is { Retained: false }
             || source.Definition.Dataset?.Lifecycle?.TimeToLive is { } ttl && maximum < ttl)
             throw new KnowledgeSourceValidationException("knowledge_source_fallback_invalid", "Stale fallback requires a retained input and a positive age ceiling at least as long as the Data Source TTL.");
     }

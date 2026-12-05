@@ -1,7 +1,7 @@
 # RSS 2.0 materialization
 
 For a single application that also declares the RSS schemas, PostgreSQL Storage
-and Data Source, use [RSS 2.0 complete structured ingestion](../rss-2-0-complete/README.md).
+and Data Source, use the [complete Nantes profile](../rss-2-0-complete/README.md).
 
 Apply `rss-2-0-schemas`, the PostgreSQL profile `preview-postgresql-documents` with its configured connection, then this opt-in profile. The plan declares the effective model and mapping and the proposed DataSpace adoption. A second apply skips the published definition and adopted model. Applying these profiles does not acquire a feed or run an LLM.
 

@@ -18,9 +18,24 @@ public sealed partial class DataSourceQueryToolService
     {
         var source = await FindSourceReferenceAsync(scope, sourceUid, ct);
         if (source is null) return null;
-        var toolSet = await toolSets.GetExactAsync(scope, source.Namespace!.Value, ToolSetName(sourceUid), ct);
-        return toolSet?.Value is { } value && IsSourceToolSet(value, sourceUid)
-            ? new(value.Name, scope, value.Namespace) : null;
+        var toolSet = await FindSourceToolSetAsync(scope, source.Namespace!.Value, sourceUid, ct);
+        return toolSet is null ? null : new(toolSet.Name, scope, toolSet.Namespace);
+    }
+
+    public async Task<bool> IsInPublishedToolSetAsync(ResourceScopeRef scope, ResourceNamespace ns, Guid sourceUid,
+        ResourceReference tool, CancellationToken ct)
+    {
+        var toolSet = await FindSourceToolSetAsync(scope, ns, sourceUid, ct);
+        if (toolSet?.Definition.Enabled is not true) return false;
+        var publication = await toolSets.GetVersionExactAsync(scope, ns, toolSet.Name, toolSet.Definition.Version, ct);
+        return publication?.Value.Members.Any(member => member.ToolName == tool.Name
+            && member.ToolScopeRef == tool.ScopeRef && member.ToolNamespace == tool.Namespace) == true;
+    }
+
+    private async Task<ToolSetResource?> FindSourceToolSetAsync(ResourceScopeRef scope, ResourceNamespace ns, Guid sourceUid, CancellationToken ct)
+    {
+        var toolSet = await toolSets.GetExactAsync(scope, ns, ToolSetName(sourceUid), ct);
+        return toolSet?.Value is { } value && IsSourceToolSet(value, sourceUid) ? value : null;
     }
 
     public async Task<ResourceReference?> SynchronizeToolSetAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct)
