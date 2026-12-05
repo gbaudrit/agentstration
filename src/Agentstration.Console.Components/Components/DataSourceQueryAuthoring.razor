@@ -42,8 +42,8 @@ else
             }
             @if (CanManage && saved is not null)
             {
-                <ResourceActivationToggle Enabled="exposed" EnabledChanged="ChangeExposureAsync"
-                    Disabled="@(busy || versions.Count == 0 || !saved.Value.Definition.Enabled && !exposed)"
+                <ResourceActivationToggle Enabled="Exposed" EnabledChanged="ChangeExposureAsync"
+                    Disabled="@(busy || versions.Count == 0 || !saved.Value.Definition.Enabled && !Exposed)"
                     Label="@L("Queries.Expose")" TestId="query-expose" />
                 @if (CanUpdateTool)
                 {
@@ -56,16 +56,18 @@ else
                 <a class="button-secondary" href="@DataSourceQueryNavigation.Create(source, Scope, Services, duplicate: saved.Value.Name)">@L("Queries.Duplicate")</a>
             }
         </Actions>
-        <OverviewContent>
+        <OverviewMetrics>
+            <MetricCard Label="@L("Queries.Version")" Value="@(LatestVersion?.Version ?? L("Queries.Unpublished"))"
+                Status="@(LatestVersion is null ? UiStatus.Neutral : UiStatus.Success)" />
             @if (ExposedToolUrl is { } toolUrl)
             {
-                <ResourceQuickActions Title="@L("Queries.LinkedTool")" TestId="query-linked-tool">
-                    <a class="button-primary" href="@toolUrl"><UiIcon Name="arrow-up-right" />@L("Queries.OpenTool")</a>
-                </ResourceQuickActions>
+                var name = exposure?.ToolDisplayName;
+                <MetricCard Label="@L("Queries.LinkedTool")" Value="@(name ?? L("Queries.OpenTool"))"
+                    Detail="@(name is null ? null : L("Queries.OpenTool"))" Url="@toolUrl" Status="UiStatus.Success" TruncateValue />
             }
-        </OverviewContent>
+        </OverviewMetrics>
         <OverviewConfiguration>
-            <DataSourceQueryConfigurationSummary SourceName="@source?.Definition.DisplayName" SourceUrl="@CollectionUrl" LatestVersion="@versions.FirstOrDefault()" />
+            <DataSourceQueryConfigurationSummary SourceName="@source?.Definition.DisplayName" SourceUrl="@CollectionUrl" LatestVersion="LatestVersion" />
         </OverviewConfiguration>
         <DefinitionContent Context="section">
             @if (draft is not null)
@@ -119,8 +121,8 @@ else
     private bool CanManage => CanWrite && saved is { } item && ResourceOwnershipContext.CanManage(item.Value.ScopeRef, Services);
     private bool IsDefault => saved is { } item && item.Value.Name == $"get-{item.Value.Definition.Selection.SourceUid:N}";
     private bool CanEdit => CanManage && !IsDefault && saved?.Value.Governance.IsManaged == false;
-    private bool CanUpdateTool => exposed && exposureContract is not null
-        && versions.FirstOrDefault() is { } latest && latest.ContractDigest != exposureContract;
+    private bool CanUpdateTool => Exposed && exposure?.ContractDigest is { } contract
+        && LatestVersion is { } latest && latest.ContractDigest != contract;
     private bool CanRun => Context.HasPermission(AuthorizationPermissions.RunsExecute);
     private bool ReadyToSave => draft is { } value && !string.IsNullOrWhiteSpace(value.Name)
         && !string.IsNullOrWhiteSpace(value.DisplayName) && (value.Fields is null || value.Fields.Any(option => option.Return));
@@ -143,14 +145,16 @@ else
     private EditContext? editContext;
     private Draft? draft;
     private ResourceLoadState load = new(ResourceLoadStatus.Loading);
-    private bool busy, dirty, updateTool, exposed;
+    private bool busy, dirty, updateTool;
     private bool criteriaChanged;
-    private ResourceReference? exposedTool;
+    private DataSourceQueryExposure? exposure;
     private string selectedAcquisition = "", publishVersion = "1.0.0";
-    private string? error, errorId, errorCode, errorDetails, notice, nextCursor, exposureContract;
+    private string? error, errorId, errorCode, errorDetails, notice, nextCursor;
     private string runVersion = "";
     private DataSourceQueryParameters? previewParameters;
-    private string? ExposedToolUrl => exposed && exposedTool is { } tool ? DataSourceQueryNavigation.Tool(tool, Services) : null;
+    private DataSourceQueryVersionResource? LatestVersion => versions.FirstOrDefault();
+    private bool Exposed => exposure?.Enabled == true;
+    private string? ExposedToolUrl => Exposed && exposure?.Tool is { } tool ? DataSourceQueryNavigation.Tool(tool, Services) : null;
     private string ResourceYaml => saved is null ? "" : ResourceManifestSerializer.ToYaml(new { saved.Value.ApiVersion, saved.Value.Kind, saved.Value.Metadata, saved.Value.ScopeRef, saved.Value.Definition });
     private string L(string key) => Localizer[key].Value;
 
@@ -226,7 +230,7 @@ else
                         </FormField>
                     </FormGrid>
                 </CascadingValue>
-                @if (exposed)
+                @if (Exposed)
                 {
                     <ResourceActivationToggle Enabled="updateTool" EnabledChanged="value => updateTool = value"
                         Disabled="busy" Label="@L("Queries.UpdateExposedTool")" />
@@ -329,7 +333,7 @@ else
             {
                 saved = await Client.GetQueryAsync(Scope, ResourceNamespace.Parse(QueryNamespace), QueryName, cancellation.Token);
                 await LoadVersionsAsync();
-                SetExposure(await Client.GetQueryExposureAsync(saved.Value, cancellation.Token));
+                exposure = await Client.GetQueryExposureAsync(saved.Value, cancellation.Token);
                 runVersion = "";
             }
             var reference = saved?.Value.Definition.Selection.Source ?? new ResourceReference(
@@ -357,7 +361,7 @@ else
             if (editContext is not null) editContext.OnFieldChanged -= MarkDirty;
             editContext = new(draft);
             editContext.OnFieldChanged += MarkDirty;
-            shape = versions.FirstOrDefault()?.Shape;
+            shape = LatestVersion?.Shape;
             dirty = false;
             result = null;
             nextCursor = null;
@@ -445,20 +449,14 @@ else
     });
     private Task ChangeExposureAsync(bool value) => PerformAsync(async () =>
     {
-        SetExposure(await Client.SetQueryExposureAsync(saved!.Value, value, cancellation.Token));
+        exposure = await Client.SetQueryExposureAsync(saved!.Value, value, cancellation.Token);
         notice = L("Queries.Done");
     });
     private Task UpdateExposedToolAsync() => PerformAsync(async () =>
     {
-        SetExposure(await Client.SetQueryExposureAsync(saved!.Value, true, true, cancellation.Token));
+        exposure = await Client.SetQueryExposureAsync(saved!.Value, true, true, cancellation.Token);
         notice = L("Queries.Done");
     });
-    private void SetExposure(DataSourceQueryExposure value)
-    {
-        exposed = value.Enabled;
-        exposedTool = value.Tool;
-        exposureContract = value.ContractDigest;
-    }
     private Task NextAsync() => PerformAsync(() => RunPublishedCoreAsync(new() { Cursor = nextCursor }));
     private async Task RunPublishedCoreAsync(DataSourceQueryExecutionRequest request)
     {
@@ -498,7 +496,7 @@ else
         await LoadVersionsAsync();
         runVersion = "";
         ClearPreview();
-        SetExposure(await Client.GetQueryExposureAsync(saved.Value, cancellation.Token));
+        exposure = await Client.GetQueryExposureAsync(saved.Value, cancellation.Token);
         updateTool = false;
         notice = Localizer["Queries.VersionPublished", published.Version];
     });

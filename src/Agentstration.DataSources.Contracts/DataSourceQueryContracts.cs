@@ -71,7 +71,10 @@ public sealed record DataSourceQueryPreviewRequest(DataSourceQueryProperties Def
 public sealed record DataSourceQueryPreview(DataSourceQueryShape Shape, DataSourceDocumentQueryResult? Result, JsonElement EffectiveQuery);
 public sealed record DataSourceQueryExposureRequest(bool Enabled, bool UpdateToLatest = false);
 public sealed record EnsureDataSourceDefaultQueryRequest(ResourceReference Source, Guid SourceUid);
-public sealed record DataSourceQueryExposure(bool Enabled, ResourceReference? Tool, string? Version, string? ContractDigest = null);
+public sealed record DataSourceQueryExposure(bool Enabled, ResourceReference? Tool, string? Version, string? ContractDigest = null)
+{
+    public string? ToolDisplayName { get; init; }
+}
 public sealed record DataSourceQueryAcquisitionPin(string Id, Guid Uid);
 public sealed record PublishDataSourceQueryRequest(string Version, bool UpdateExposedTool = false);
 public sealed record PublishDataSourceQueryToolRequest(string Name, string DisplayName, string Version,

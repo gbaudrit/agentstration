@@ -21,7 +21,6 @@
     private IReadOnlyList<Setting> Settings =>
     [
         new(Localizer["Queries.Source"], SourceName ?? "—", SourceName is null ? null : SourceUrl),
-        new(Localizer["Queries.Version"], LatestVersion?.Version ?? Localizer["Queries.Unpublished"]),
         new(Localizer["Queries.OutputSchema"], LatestVersion?.Shape?.RowSchema.TryGetProperty("properties", out var fields) == true
             ? string.Join(", ", fields.EnumerateObject().Select(property => property.Name)) : "—")
     ];

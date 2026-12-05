@@ -83,6 +83,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsNotNull(exposure.Tool);
         var tool = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<ToolResource>(
             new(Owner, draft.Value.Namespace, ToolResourceKinds.Tool, exposure.Tool.Name), default))!.Value;
+        Assert.AreEqual(tool.Definition.DisplayName, exposure.ToolDisplayName);
         var policies = factory.Services.GetRequiredService<IResourceAccessPolicyService>();
         var descendant = ResourceScopeRef.Workspace(fixture.Context.WorkspaceId);
         var toolIdentity = new ResourceAccessIdentity(tool.Uid, Owner, tool.Namespace, tool.Kind);

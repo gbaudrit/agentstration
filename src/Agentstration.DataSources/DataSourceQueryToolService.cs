@@ -70,12 +70,15 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
         if (existing is null || existing.Value.Metadata.Annotations.GetValueOrDefault("agentstration.io/query-managed") != query.Uid.ToString("D"))
             return new(false, null, null);
         var version = existing.Value.Definition.Version;
-        if (await definitions.GetPublicationAsync(ToolDefinitionService.VersionName(name, version), query.Namespace, scope, ct) is null)
+        var publicationName = ToolDefinitionService.VersionName(name, version);
+        var publication = await definitions.GetPublicationAsync(publicationName, query.Namespace, scope, ct);
+        if (publication is null)
             return new(false, null, null);
         return new(existing.Value.Definition.Enabled,
-            new(AgentstrationToolProvider.ToolResourceName(ToolDefinitionService.VersionName(name, version)), scope, query.Namespace), version,
+            new(AgentstrationToolProvider.ToolResourceName(publicationName), scope, query.Namespace), version,
             (existing.Value.Definition as RelayToolDefinitionProperties)?.Bindings.OfType<LiteralToolArgumentBinding>()
-                .FirstOrDefault(binding => binding.Path == "/contract")?.Value.GetString());
+                .FirstOrDefault(binding => binding.Path == "/contract")?.Value.GetString())
+        { ToolDisplayName = publication.Value.Definition.DisplayName };
     }
 
     public async Task<DataSourceQueryExposure> SetExposureAsync(DataSourceQueryResource query, bool enabled, string? updateToVersion, CancellationToken ct)

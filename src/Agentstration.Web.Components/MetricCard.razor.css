@@ -1,0 +1,5 @@
+.metric-card-value-truncated {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

@@ -15,6 +15,7 @@ The Data Source’s Tools section links to this ToolSet and initializes it for
 previously published relays when an operator with resource write access opens
 the section. The REST operations are `GET` and `PUT /api/datasourcequeries/tools/set`,
 with `scopeRef` and `sourceUid` query parameters. `PUT` reconciles the group.
+The Query exposure response includes `toolDisplayName` from the exact published Tool.
 ToolSet publication uses the existing Tool permissions, and Agents and Flows
 continue to reference exact published ToolSet versions.
 

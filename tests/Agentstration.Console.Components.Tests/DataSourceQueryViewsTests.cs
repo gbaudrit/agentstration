@@ -167,12 +167,18 @@ public sealed class DataSourceQueryViewsTests
         using var handler = new QueryHandler(managed: true)
         {
             Exposure = new(true, new("agentstration.fixture-query.v1.0.0", ResourceScopeRef.Instance, ResourceNamespace.Default), "1.0.0")
+            { ToolDisplayName = "Fixture Query Tool" }
         };
         var first = handler.StructuredAcquisition();
         handler.Acquisitions = [first, first with { Metadata = new() { Name = "second" } }];
         using var context = await AuthoringContextAsync(handler);
         var page = RenderQuery(context, handler);
-        var toolLink = page.Find("[data-testid=query-linked-tool] a[href^='/tools/agentstration.fixture-query.v1.0.0']");
+        var metrics = page.Find("[data-testid=query-overview] .resource-overview-metrics");
+        Assert.AreEqual(handler.PublishedVersion, metrics.QuerySelector(".metric-card strong")?.TextContent);
+        var toolLink = page.Find("[data-testid=query-overview] a.metric-card[href^='/tools/agentstration.fixture-query.v1.0.0']");
+        var toolName = toolLink.QuerySelector("strong.metric-card-value-truncated");
+        Assert.AreEqual("Fixture Query Tool", toolName?.TextContent);
+        Assert.AreEqual("Fixture Query Tool", toolName?.GetAttribute("title"));
         Assert.Contains("scopeRef=%2Finstance", toolLink.GetAttribute("href")!);
         Assert.AreEqual(toolLink.GetAttribute("href"), page.Find(".resource-header a[href^='/tools/agentstration.fixture-query.v1.0.0']").GetAttribute("href"));
         DataSourceScreenTestSupport.Select(page, "definition/configuration");
@@ -238,7 +244,7 @@ public sealed class DataSourceQueryViewsTests
         handler.Acquisitions = [handler.StructuredAcquisition()];
         using var context = await AuthoringContextAsync(handler);
         var page = RenderQuery(context, handler);
-        Assert.IsEmpty(page.FindAll("[data-testid=query-linked-tool]"));
+        Assert.IsEmpty(page.FindAll("[data-testid=query-overview] a.metric-card"));
         DataSourceScreenTestSupport.Select(page, "preview");
         await page.Find("[data-testid=query-preview-run]").ClickAsync();
         var failure = page.FindComponent<ContractFailurePanel>();
