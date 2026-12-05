@@ -9,6 +9,7 @@ public static class WorkplaceApiModule
 {
     public static IServiceCollection AddWorkplaceApi(this IServiceCollection services)
     {
+        services.AddSingleton<WorkplaceRealtimeSubscriptions>();
         services.AddSingleton<IWorkplaceEventSink, SignalRWorkplaceEventSink>();
         return services;
     }

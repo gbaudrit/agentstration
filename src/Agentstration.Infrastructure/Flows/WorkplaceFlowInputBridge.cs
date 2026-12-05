@@ -112,10 +112,10 @@ public sealed class WorkplaceFlowInputProjectionSink(
                     ActionUrl = $"/interactions/{interaction.Id}"
                 };
                 await repository.CreateNotificationAsync(notification, cancellationToken);
-                await PublishAsync(new NotificationCreatedEvent(EventId(), workspaceId.Value, Sequence(), now, notification), cancellationToken);
+                await PublishAsync(interaction.OwnerPrincipalId, new NotificationCreatedEvent(EventId(), workspaceId.Value, Sequence(), now, notification), cancellationToken);
             }
-            await PublishAsync(new PendingActionCreatedEvent(EventId(), workspaceId.Value, Sequence(), now, WorkplaceService.ToContract(action)), cancellationToken);
-            await PublishAsync(new InteractionUpdatedEvent(EventId(), workspaceId.Value, Sequence(), now, interaction.Id.Value, updated.Status), cancellationToken);
+            await PublishAsync(interaction.OwnerPrincipalId, new PendingActionCreatedEvent(EventId(), workspaceId.Value, Sequence(), now, WorkplaceService.ToContract(action)), cancellationToken);
+            await PublishAsync(interaction.OwnerPrincipalId, new InteractionUpdatedEvent(EventId(), workspaceId.Value, Sequence(), now, interaction.Id.Value, updated.Status), cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -178,8 +178,8 @@ public sealed class WorkplaceFlowInputProjectionSink(
                 ActionUrl = $"/tasks/{workTaskId}"
             };
             await repository.CreateNotificationAsync(notification, cancellationToken);
-            await PublishAsync(new NotificationCreatedEvent(EventId(), workspaceId.Value, Sequence(), now, notification), cancellationToken);
-            await PublishAsync(new PendingActionCreatedEvent(EventId(), workspaceId.Value, Sequence(), now, WorkplaceService.ToContract(action)), cancellationToken);
+            await PublishAsync(stored.Value.OwnerPrincipalId, new NotificationCreatedEvent(EventId(), workspaceId.Value, Sequence(), now, notification), cancellationToken);
+            await PublishAsync(stored.Value.OwnerPrincipalId, new PendingActionCreatedEvent(EventId(), workspaceId.Value, Sequence(), now, WorkplaceService.ToContract(action)), cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception exception) { logger.LogError(exception, "Could not project autonomous input request {InputRequestId} for Flow Run {FlowRunId}", request.Id, run.Id); }
@@ -226,8 +226,8 @@ public sealed class WorkplaceFlowInputProjectionSink(
         _ => false
     };
 
-    private Task PublishAsync(WorkplaceEventContract value, CancellationToken token) =>
-        Task.WhenAll(eventSinks.Select(sink => sink.PublishAsync(value, token)));
+    private Task PublishAsync(Guid ownerPrincipalId, WorkplaceEventContract value, CancellationToken token) =>
+        Task.WhenAll(eventSinks.Select(sink => sink.PublishAsync(ownerPrincipalId, value, token)));
 
     private long Sequence() => Interlocked.Increment(ref eventSequence);
     private static string EventId() => Guid.NewGuid().ToString("N");
