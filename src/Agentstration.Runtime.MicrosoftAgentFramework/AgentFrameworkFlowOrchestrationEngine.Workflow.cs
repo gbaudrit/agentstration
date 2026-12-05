@@ -38,13 +38,15 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
                 throw new FlowValidationException("flow_runtime_binding_mismatch", $"The exact runtime binding for participant '{reference.Id}' is no longer available.");
             if (!string.Equals(resolved.Definition.Handler, agentFactory.Handler, StringComparison.Ordinal))
                 throw new FlowValidationException("flow_participant_handler_unsupported", $"Agent '{reference.Id}' does not use the supported runtime handler.");
+            var tokenUsage = new ModelTokenUsage();
             var agent = await agentFactory.CreateAgentAsync(
                 resolved.Definition,
                 resolved.RevisionId,
                 resolved.Generation,
                 new AgentRuntimeContext(tools, toolExecution),
                 executionScope,
-                cancellationToken);
+                cancellationToken,
+                tokenUsage);
             var effectiveBinding = binding ?? new RuntimeExecutionBinding
             {
                 ParticipantId = reference.Id,
@@ -61,7 +63,7 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
                 RuntimeProfileNamespace = resolved.RuntimeProfileNamespace,
                 ModelProfileName = resolved.ModelProfileName
             };
-            participants.Add(reference.Id, new ResolvedParticipant(reference.Id, resolved, agent, effectiveBinding));
+            participants.Add(reference.Id, new ResolvedParticipant(reference.Id, resolved, agent, effectiveBinding, tokenUsage));
         }
         return participants;
     }
@@ -97,7 +99,7 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine
                 return new(AgentWorkflowBuilder.BuildConcurrent(Ordered(definition, participants)), null);
             case HandoffOrchestrationPattern handoff:
                 var handoffBuilder = AgentWorkflowBuilder.CreateHandoffBuilderWith(participants[handoff.InitialParticipant].Agent);
-                // Streaming updates already carry text, function calls, finish reasons, and usage. Emitting the
+                // Streaming updates already carry text, function calls and finish reasons. Emitting the
                 // aggregated response as well would report the same agent invocation twice.
                 handoffBuilder.EmitAgentResponseUpdateEvents(true).EmitAgentResponseEvents(false);
                 foreach (var routes in handoff.Handoffs.GroupBy(route => route.From, StringComparer.Ordinal))

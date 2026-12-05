@@ -321,7 +321,13 @@ public sealed class AgentFrameworkRuntimeFactoryTests
                     new FunctionCallContent("direct-call-1", options!.Tools!.Single().Name,
                         new Dictionary<string, object?> { ["value"] = "hello" })
                 ]))
+                {
+                    Usage = new UsageDetails { InputTokenCount = 12, OutputTokenCount = 4, TotalTokenCount = 16 }
+                }
                 : new ChatResponse(new ChatMessage(ChatRole.Assistant, "DIRECT_OK"))
+                {
+                    Usage = new UsageDetails { InputTokenCount = 23, OutputTokenCount = 7, TotalTokenCount = 30 }
+                }
         };
         var tool = new TestTool();
         var pipeline = new RecordingToolExecutionPipeline();
@@ -352,6 +358,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
             }), default);
 
         Assert.AreEqual("DIRECT_OK", result.Output);
+        Assert.AreEqual(new AgentExecutionUsage(35, 11, 46), result.Usage);
         Assert.AreEqual(new ResourceReference(tool.Id, ResourceScopeRef.Instance, ResourceNamespace.Default), pipeline.Contexts.Single().ExposedTools!.Single());
         var invocation = pipeline.Contexts.Single();
         Assert.AreEqual(workspaceId, invocation.WorkspaceId);
@@ -373,7 +380,13 @@ public sealed class AgentFrameworkRuntimeFactoryTests
                     new FunctionCallContent("stream-call-1", options!.Tools!.Single().Name,
                         new Dictionary<string, object?> { ["value"] = "hello" })
                 ]))
+                {
+                    Usage = new UsageDetails { InputTokenCount = 12, TotalTokenCount = 16 }
+                }
                 : new ChatResponse(new ChatMessage(ChatRole.Assistant, "STREAM_OK"))
+                {
+                    Usage = new UsageDetails { InputTokenCount = 23, OutputTokenCount = 7, TotalTokenCount = 30 }
+                }
         };
         var tool = new TestTool();
         var pipeline = new RecordingToolExecutionPipeline();
@@ -396,7 +409,10 @@ public sealed class AgentFrameworkRuntimeFactoryTests
             }))) events.Add(item);
 
         Assert.IsTrue(chatClient.StreamingCalls > 0);
-        Assert.AreEqual("STREAM_OK", events.OfType<ExecutionCompleted>().Single().Result.Output);
+        var result = events.OfType<ExecutionCompleted>().Single().Result;
+        Assert.AreEqual("STREAM_OK", result.Output);
+        Assert.AreEqual(new AgentExecutionUsage(35, 7, 46), result.Usage);
+        Assert.AreEqual(result.Usage, events.OfType<UsageUpdated>().Single().Usage);
         var invocation = pipeline.Contexts.Single();
         Assert.AreEqual(workspaceId, invocation.WorkspaceId);
         Assert.AreEqual("run-stream", invocation.RunId);
@@ -542,6 +558,43 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    public async Task OrchestrationCountsBothModelRoundsOfAGovernedToolCallForItsParticipant()
+    {
+        var tool = new TestTool();
+        var pipeline = new RecordingToolExecutionPipeline();
+        using var chatClient = new RecordingChatClient
+        {
+            ResponseFactory = (call, _, _) => call switch
+            {
+                1 => new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                    [new FunctionCallContent("lookup-1", tool.Name, new Dictionary<string, object?>())]))
+                {
+                    FinishReason = ChatFinishReason.ToolCalls,
+                    Usage = new UsageDetails { InputTokenCount = 12, OutputTokenCount = 4, TotalTokenCount = 16 }
+                },
+                2 => new ChatResponse(new ChatMessage(ChatRole.Assistant, "Tool result"))
+                {
+                    FinishReason = ChatFinishReason.Stop,
+                    Usage = new UsageDetails { InputTokenCount = 23, OutputTokenCount = 7, TotalTokenCount = 30 }
+                },
+                _ => new ChatResponse(new ChatMessage(ChatRole.Assistant, "Reviewed"))
+                {
+                    FinishReason = ChatFinishReason.Stop,
+                    Usage = new UsageDetails { InputTokenCount = 20, OutputTokenCount = 1, TotalTokenCount = 21 }
+                }
+            }
+        };
+        var events = await ExecuteOrchestrationAsync(new SequentialOrchestrationPattern(), chatClient,
+            new RecordingAgentResolver([tool.Id]), new SingleToolCatalog(tool), pipeline);
+
+        Assert.HasCount(3, chatClient.Calls);
+        Assert.HasCount(1, pipeline.Contexts);
+        var participants = events.OfType<FlowExecutionCompleted>().Single().Result.Participants;
+        Assert.AreEqual(new FlowStepRunUsage(35, 11, 46), participants.Single(value => value.ParticipantId == "agent-1").Usage);
+        Assert.AreEqual(new FlowStepRunUsage(20, 1, 21), participants.Single(value => value.ParticipantId == "agent-2").Usage);
+    }
+
+    [TestMethod]
     public void HandoffTerminationPhraseFilterRemovesMarkerAcrossStreamingUpdates()
     {
         var filter = new AgentFrameworkFlowOrchestrationEngine.TerminationPhraseFilter("[[HANDOFF_COMPLETE]]");
@@ -642,8 +695,8 @@ public sealed class AgentFrameworkRuntimeFactoryTests
             new[] { "agent-1", "agent-2" },
             events.OfType<FlowParticipantCompleted>().Select(value => value.Result.ParticipantId).ToArray());
         var destination = events.OfType<FlowParticipantCompleted>().Single(value => value.Result.ParticipantId == "agent-2");
-        Assert.AreEqual(12, destination.Result.Usage?.InputTokens);
-        Assert.AreEqual(3, destination.Result.Usage?.OutputTokens);
+        Assert.AreEqual(24, destination.Result.Usage?.InputTokens);
+        Assert.AreEqual(6, destination.Result.Usage?.OutputTokens);
         Assert.AreEqual("HANDOFF_OK", events.OfType<FlowExecutionCompleted>().Single().Result.FinalOutput.GetString());
         Assert.IsFalse(events.OfType<FlowParticipantDelta>()
             .Any(value => value.Content.Contains("HANDOFF_COMPLETE", StringComparison.Ordinal)));
@@ -705,13 +758,16 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     private static async Task<List<FlowExecutionEvent>> ExecuteOrchestrationAsync(
         FlowOrchestrationPattern pattern,
         RecordingChatClient chatClient,
-        RecordingAgentResolver? agentResolver = null)
+        RecordingAgentResolver? agentResolver = null,
+        IToolCatalog? tools = null,
+        IToolExecutionPipeline? pipeline = null)
     {
         var factory = new AgentFrameworkRuntimeFactory(
             new RecordingResolver(chatClient),
             NullLoggerFactory.Instance,
             new GenAiObservabilityOptions { Enabled = true });
-        var engine = new AgentFrameworkFlowOrchestrationEngine(agentResolver ?? new RecordingAgentResolver(), new EmptyToolCatalog(), factory);
+        var engine = new AgentFrameworkFlowOrchestrationEngine(agentResolver ?? new RecordingAgentResolver(),
+            tools ?? new EmptyToolCatalog(), factory, configuredToolExecution: pipeline);
         var definition = new OrchestrationFlowDefinition(
             [
                 new FlowTargetReference(FlowTargetKind.Agent, "agent-1"),

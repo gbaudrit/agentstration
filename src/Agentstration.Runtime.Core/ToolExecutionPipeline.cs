@@ -10,6 +10,7 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
     private readonly IToolExecutionHookResolver hookResolver;
     private readonly IReadOnlyList<IToolExecutionEventSink> eventSinks;
     private readonly TimeProvider timeProvider;
+    private readonly ToolExecutionCaptureOptions captureOptions;
 
     public ToolExecutionPipeline(IToolInvoker invoker)
         : this(invoker, [], EmptyToolExecutionHookResolver.Instance, [], TimeProvider.System) { }
@@ -32,13 +33,16 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
         IEnumerable<IToolExecutionHook> hooks,
         IToolExecutionHookResolver hookResolver,
         IEnumerable<IToolExecutionEventSink> eventSinks,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        ToolExecutionCaptureOptions? captureOptions = null)
     {
         this.invoker = invoker;
         localHooks = OrderHooks(hooks);
         this.hookResolver = hookResolver;
         this.eventSinks = eventSinks.ToArray();
         this.timeProvider = timeProvider;
+        this.captureOptions = captureOptions ?? new();
+        this.captureOptions.Validate();
     }
 
     public async ValueTask<JsonElement?> ExecuteAsync(
@@ -189,7 +193,19 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
             throw;
         }
         var completedAt = completionTimestamp ?? timeProvider.GetUtcNow();
-        await PublishAsync(new ToolExecutionCompleted(context, completedAt, completedAt - startedAt), cancellationToken);
+        var completedEvent = new ToolExecutionCompleted(context, completedAt, completedAt - startedAt);
+        if (!context.TransientPayloads && !context.HasSensitiveArguments
+            && context.OwnerKind is ToolExecutionOwnerKind.RuntimeRun or ToolExecutionOwnerKind.FlowRun)
+        {
+            var content = result.Output?.GetRawText() ?? "null";
+            var estimate = (int)((System.Text.Encoding.UTF8.GetByteCount(content) + 3L) / 4);
+            completedEvent = completedEvent with { EstimatedResultTokens = estimate };
+            if (context.PersistResponse ?? captureOptions.PersistResponses)
+            {
+                completedEvent = completedEvent with { Response = ToolResponseCapture.Bounded(content, captureOptions.MaximumResponseLength) };
+            }
+        }
+        await PublishAsync(completedEvent, cancellationToken);
         return result;
     }
 

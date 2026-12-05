@@ -1,18 +1,18 @@
 <Solution>
   <Folder Name="/aep/src/" />
-  <Folder Name="/asp/">
-    <Project Path="asp/src/Agentstration.Asp.Abstractions/Agentstration.Asp.Abstractions.csproj" />
-    <Project Path="asp/src/Agentstration.Asp.Server/Agentstration.Asp.Server.csproj" />
-    <Project Path="asp/src/Agentstration.Asp.Aep/Agentstration.Asp.Aep.csproj" />
-    <Project Path="asp/src/Agentstration.Asp.Client/Agentstration.Asp.Client.csproj" />
-    <Project Path="asp/samples/LocalStorage/LocalStorage.csproj" />
-    <Project Path="asp/tests/Agentstration.Asp.Tests/Agentstration.Asp.Tests.csproj" />
+  <Folder Name="/asc/">
+    <Project Path="asc/src/Agentstration.Asc.Abstractions/Agentstration.Asc.Abstractions.csproj" />
+    <Project Path="asc/src/Agentstration.Asc.Server/Agentstration.Asc.Server.csproj" />
+    <Project Path="asc/src/Agentstration.Asc.Aep/Agentstration.Asc.Aep.csproj" />
+    <Project Path="asc/src/Agentstration.Asc.Client/Agentstration.Asc.Client.csproj" />
+    <Project Path="asc/samples/LocalStorage/LocalStorage.csproj" />
+    <Project Path="asc/tests/Agentstration.Asc.Tests/Agentstration.Asc.Tests.csproj" />
   </Folder>
-  <Folder Name="/asp/samples/">
-    <Project Path="asp/samples/StructuredDocuments/StructuredDocuments.csproj" />
+  <Folder Name="/asc/samples/">
+    <Project Path="asc/samples/StructuredDocuments/StructuredDocuments.csproj" />
   </Folder>
-  <Folder Name="/asp/src/">
-    <Project Path="asp/src/Agentstration.Asp.OData/Agentstration.Asp.OData.csproj" />
+  <Folder Name="/asc/src/">
+    <Project Path="asc/src/Agentstration.Asc.OData/Agentstration.Asc.OData.csproj" />
   </Folder>
   <Folder Name="/automation/">
     <Project Path="automation/playwright/fixtures/AcquisitionFailureHost/AcquisitionFailureHost.csproj" />
@@ -30,6 +30,9 @@
     <Project Path="awp/src/Agentstration.Awp.Abstractions/Agentstration.Awp.Abstractions.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/Agentstration.DependencyGraph/Agentstration.DependencyGraph.csproj" />
+    <Project Path="src/Agentstration.ResourceGraph.Contracts/Agentstration.ResourceGraph.Contracts.csproj" />
+    <Project Path="src/Agentstration.ResourceGraph/Agentstration.ResourceGraph.csproj" />
     <Project Path="src/Agentstration.Functions.Abstractions/Agentstration.Functions.Abstractions.csproj" />
     <Project Path="src/Agentstration.Functions.Api/Agentstration.Functions.Api.csproj" />
     <Project Path="src/Agentstration.Functions.Builtins/Agentstration.Functions.Builtins.csproj" />
@@ -208,7 +211,10 @@
     <Project Path="src/Agentstration.Workplace.Api/Agentstration.Workplace.Api.csproj" />
     <Project Path="src/Agentstration.Workplace.Web/Agentstration.Workplace.Web.csproj" />
   </Folder>
-  <Folder Name="/tests/" />
+  <Folder Name="/tests/">
+    <Project Path="tests/Agentstration.DependencyGraph.Tests/Agentstration.DependencyGraph.Tests.csproj" />
+    <Project Path="tests/Agentstration.ResourceGraph.Tests/Agentstration.ResourceGraph.Tests.csproj" />
+  </Folder>
   <Folder Name="/tests/Api/">
     <Project Path="tests/Agentstration.Api.Tests/Agentstration.Api.Tests.csproj" />
     <Project Path="tests/Agentstration.Api.Flows.Tests/Agentstration.Api.Flows.Tests.csproj" />
@@ -233,7 +239,8 @@
   <Folder Name="/tests/Extensions/">
     <Project Path="tests/Agentstration.Management.Aep.Tests/Agentstration.Management.Aep.Tests.csproj" />
     <Project Path="tests/Agentstration.Management.Aep.Automatic.Tests/Agentstration.Management.Aep.Automatic.Tests.csproj" />
-    <Project Path="tests/Agentstration.SourceProviders.Git.Tests/Agentstration.SourceProviders.Git.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.Git.Tests/Agentstration.Extensions.Git.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.Utilities.Tests/Agentstration.Extensions.Utilities.Tests.csproj" />
     <Project Path="tests/Agentstration.Extensions.Crawl4AI.Tests/Agentstration.Extensions.Crawl4AI.Tests.csproj" />
     <Project Path="tests/Agentstration.Extensions.OpenApi.Tests/Agentstration.Extensions.OpenApi.Tests.csproj" />
     <Project Path="tests/Agentstration.Extensions.OpenDal.Tests/Agentstration.Extensions.OpenDal.Tests.csproj" />
@@ -245,6 +252,10 @@
   <Folder Name="/tests/Models/">
     <Project Path="tests/Agentstration.Models.Tests/Agentstration.Models.Tests.csproj" />
     <Project Path="tests/Agentstration.ModelProviders.Tests/Agentstration.ModelProviders.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.Foundry.Tests/Agentstration.Extensions.Foundry.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.LocalAI.Tests/Agentstration.Extensions.LocalAI.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.LlamaCpp.Tests/Agentstration.Extensions.LlamaCpp.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.Ollama.Tests/Agentstration.Extensions.Ollama.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/Resources/">
     <Project Path="tests/Agentstration.Storage.Tests/Agentstration.Storage.Tests.csproj" />

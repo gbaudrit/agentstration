@@ -36,7 +36,7 @@ public static class FlowProcessGraph
         return new()
         {
             EntryStep = inputName,
-            Steps = [new InputFlowStepDefinition { Name = inputName, Schema = (owner as ForeachFlowStepDefinition)?.ItemSchema },
+            Steps = [new InputFlowStepDefinition { Name = inputName, Schema = (owner as ForeachFlowStepDefinition)?.ItemSchema ?? JsonSerializer.SerializeToElement(new { type = new[] { "object", "array", "string", "number", "boolean", "null" } }) },
                 .. graph.Steps.Where(step => names.Contains(step.Name)),
                 new OutputFlowStepDefinition { Name = resultName, Outcome = FlowOutputOutcome.Success, Schema = (owner as ForeachFlowStepDefinition)?.ResultSchema,
                     OutputMapping = JsonSerializer.SerializeToElement("${transition.output}") }],

@@ -15,6 +15,12 @@ public sealed record FlowCompositionCall
     // Resolved at admission and retained in the server-owned receipt. Null on older receipts means previous result.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public FlowCompositionFunctionInputSource? FunctionInputSource { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DerivedItemSchemaParentHash { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Disabled { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DerivedProjectionInputHash { get; init; }
     public JsonElement Parameters { get; init; } = JsonSerializer.SerializeToElement(new { });
     // Used by platform-owned acquisition bindings whose existing contract receives the complete envelope.
     public bool PassInputDirectly { get; init; }
@@ -41,6 +47,14 @@ public sealed record ResolvedFlowComposition(FlowCallReference Orchestration, Js
 
 public interface IFlowCompositionResolver
 {
+    // Only application-owned required boundaries may supply owner-side definition authority.
+    Task<ResolvedFlowComposition> ResolveOwnedAsync(ResourceScopeRef consumer, ResourceNamespace ownerNamespace,
+        FlowCallReference orchestration, IReadOnlyDictionary<string, IReadOnlyList<FlowCompositionCall>> bindings,
+        ResourceScopeRef? templateUseScope, IReadOnlyDictionary<string, ResourceScopeRef> ownedPointUseScopes,
+        bool accepted, CancellationToken cancellationToken) => accepted
+        ? ResolveAcceptedAsync(consumer, ownerNamespace, orchestration, bindings, cancellationToken)
+        : ResolveAsync(consumer, ownerNamespace, orchestration, bindings, cancellationToken);
+
     // Accepted receipts originate in server storage, never in caller-authored resource definitions.
     Task<ResolvedFlowComposition> ResolveAcceptedAsync(ResourceScopeRef consumer, ResourceNamespace ownerNamespace,
         FlowCallReference orchestration, IReadOnlyDictionary<string, IReadOnlyList<FlowCompositionCall>> bindings,

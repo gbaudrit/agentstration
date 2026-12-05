@@ -13,6 +13,7 @@ internal static class RssTransformationTestData
     public static JsonElement Json(string value) => JsonSerializer.Deserialize<JsonElement>(value);
     public static IReadOnlyList<BootstrapResourceDocument> Declarations => Read("rss-2-0-schemas");
     public static BootstrapResourceDocument Exposure => Read("rss-2-0-functions").Single();
+    public static BootstrapResourceDocument Flow => Read("rss-2-0-flow").Single();
     public static ExposeTransformationSchemaRequest Request(ResourceScopeRef owner) => new("rss-2-0-xml-to-json", "RSS 2.0 XML to JSON", "1.0.0",
         new() { Name = "rss-2-0-mapping", Version = "1.0.0" }, owner, ResourceNamespace.Default);
 

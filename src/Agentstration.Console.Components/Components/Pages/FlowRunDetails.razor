@@ -1,6 +1,7 @@
 @page "/flow-runs/{RunId}"
 @implements IDisposable
 @inject IFlowApiClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Inspection
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 @inject NavigationManager Navigation
@@ -127,6 +128,8 @@
                         }
                         else
                         {
+                            @if (selected.OperationProgress is { } operationProgress)
+                            { <FlowOperationProgressSummary StepName="@selected.StepName" State="@(selected.Status is FlowStepRunStatus.Succeeded or FlowStepRunStatus.Failed or FlowStepRunStatus.Cancelled ? selected.Status.ToString() : operationProgress.State)" Attempt="operationProgress.Attempt" StartedAt="selected.StartedAt" UpdatedAt="operationProgress.UpdatedAt" CompletedAt="selected.CompletedAt" ErrorCode="@(selected.Error?.Code ?? operationProgress.ErrorCode)" /> }
                             <dl class="details-list"><dt>@T("Status")</dt><dd>@StepStatusLabel(selected.Status)</dd><dt>@T("Type")</dt><dd>@selected.StepType</dd><dt>@T("Duration")</dt><dd>@Duration(selected.StartedAt, selected.CompletedAt)</dd><dt>@T("Attempt")</dt><dd>@selected.Attempt</dd><dt>@T("Transition")</dt><dd>@(selected.SelectedTransition ?? "—")</dd><dt>@T("ChildFlowRun")</dt><dd>@if (selected.ChildFlowRunId is { } childRunId) { <a href="@($"/flow-runs/{Uri.EscapeDataString(childRunId)}?scopeRef={Uri.EscapeDataString(run.ExecutionScopeRef.Value)}")"><code>@childRunId</code></a> } else { <span>—</span> }</dd><dt>@T("Agent")</dt><dd>@(selected.AgentResourceId ?? "—")</dd><dt>@T("AgentVersion")</dt><dd>@(selected.AgentVersion?.ToString() ?? "—")</dd><dt>@T("ModelProfile")</dt><dd>@(selected.ModelProfileResourceId ?? "—")</dd><dt>@T("Provider")</dt><dd>@(selected.Provider ?? "—")</dd><dt>@T("Tokens")</dt><dd>@TokenUsage(selected.Usage)</dd><dt>@T("Tools")</dt><dd>@(selected.Tools.Count == 0 ? "—" : string.Join(", ", selected.Tools))</dd></dl>
                             @if (IsContractFailure(selected.Error))
                             { <ContractFailurePanel Details="@selected.Error!.Details" ErrorCode="@selected.Error.Code" Run="run" RelatedRuns="contractOrigins" /> }
@@ -159,43 +162,76 @@
             {
                 <section class="causality-view" aria-label="@T("CausalityAriaLabel")">
                     <article class="panel causality-origin">
-                        <div class="panel-header"><h2>@T("InvocationOrigin")</h2><span>@causality.TotalCount @T("FlowRuns")</span></div>
-                        <dl class="details-list"><dt>@T("Origin")</dt><dd>@(causality.Origin.InvocationOrigin is { } origin ? OriginLabel(origin) : "—")</dd><dt>@T("Trigger")</dt><dd>@TriggerLabel(causality.Origin.Trigger)</dd><dt>@T("Caller")</dt><dd>@(causality.Origin.CallerId ?? "—")</dd><dt>@T("CausationId")</dt><dd><code>@(causality.Origin.CausationId ?? "—")</code></dd><dt>@T("CorrelationId")</dt><dd><code>@(causality.Origin.CorrelationId ?? "—")</code></dd></dl>
+                        <div class="panel-header">
+                            <h2><TablerIcon Name="git-branch" />@T("InvocationOrigin")</h2>
+                            <span class="causality-run-count">@T(causality.TotalCount == 1 ? "CausalRunCount.One" : "CausalRunCount.Many", causality.TotalCount)</span>
+                        </div>
+                        <dl class="causality-origin-details">
+                            <div><dt>@T("Origin")</dt><dd>@(causality.Origin.InvocationOrigin is { } origin ? OriginLabel(origin) : "—")</dd></div>
+                            <div><dt>@T("Trigger")</dt><dd>@TriggerLabel(causality.Origin.Trigger)</dd></div>
+                            @if (causality.Origin.CallerId is { } caller) { <div><dt>@T("Caller")</dt><dd>@caller</dd></div> }
+                            @if (causality.Origin.CausationId is { } cause) { <div><dt>@T("CausationId")</dt><dd><CopyableValue Value="@cause" /></dd></div> }
+                            @if (causality.Origin.CorrelationId is { } correlation) { <div><dt>@T("CorrelationId")</dt><dd><CopyableValue Value="@correlation" /></dd></div> }
+                        </dl>
                     </article>
                     <ol class="causality-tree">
                         @foreach (var node in causality.Value)
                         {
-                            <li @key="node.FlowRunId" style="--causality-depth:@node.NestingDepth">
+                            <li @key="node.FlowRunId" class="@(node.NestingDepth > 0 ? "causality-child" : null)" style="--causality-depth:@node.NestingDepth">
                                 <article class="panel causality-node">
-                                    <div class="panel-header"><CollectionIdentity DisplayName="@(node.ProcessOrigin is { } processNode ? ProcessLabel(processNode) : $"{node.FlowId.Value} · {node.FlowVersion}")" Name="@node.FlowRunId" Href="@CausalRunUrl(node.FlowRunId)" HeadingLevel="2" IconName="workflow"><IconBadges><StatusBadge Text="@StatusLabel(node.Status)" Status="@PlatformDashboardService.ToStatus(node.Status.ToString())" IconOnly /></IconBadges></CollectionIdentity></div>
-                                    <div class="causality-meta"><a href="@CausalRunUrl(node.FlowRunId)">@T("OpenExecution") ↗</a><span>@(node.ResolvedFromActiveReference ? T("ResolvedFromActive") : T("ExactReference"))</span>@if (node.ParentStepName is { } parentStep) { <a href="@CausalRunUrl(node.ParentFlowRunId ?? run.Id, parentStep)">@T("CalledByStep", parentStep)</a> }</div>
+                                    <div class="panel-header">
+                                        <CollectionIdentity DisplayName="@(node.ProcessOrigin is { } processNode ? ProcessLabel(processNode) : $"{node.FlowId.Value} · {node.FlowVersion}")"
+                                            Name="@node.FlowRunId" HeadingLevel="2" IconName="workflow" />
+                                        <StatusBadge Text="@StatusLabel(node.Status)" Status="@PlatformDashboardService.ToStatus(node.Status.ToString())" />
+                                    </div>
+                                    <div class="causality-meta">
+                                        <a class="button-secondary" href="@CausalRunUrl(node.FlowRunId)"><TablerIcon Name="arrow-up-right" />@T("OpenExecution")</a>
+                                        @if (node.ParentStepName is { } parentStep)
+                                        {
+                                            <a class="resource-name-link" href="@CausalRunUrl(node.ParentFlowRunId ?? run.Id, parentStep)"><TablerIcon Name="git-branch" />@T("CalledByStep", parentStep)</a>
+                                        }
+                                        <span>@(node.ResolvedFromActiveReference ? T("ResolvedFromActive") : T("ExactReference"))</span>
+                                    </div>
                                     @if (node.ProcessOrigin is { } processOrigin)
                                     { <p class="muted">@T("SourceFlow"): @processOrigin.Definition.SourceFlowId.Value · @processOrigin.Definition.SourceVersion · @T("ProcessAttempt", processOrigin.OwnerAttempt)</p> }
                                     @if (node.ErrorOrigin is { } originFailure && originFailure.RunId != node.FlowRunId)
-                                    { <p><a href="@CausalRunUrl(originFailure.RunId, originFailure.StepName)">@T("FailureOrigin"): @originFailure.StepName</a></p> }
+                                    {
+                                        <div class="causality-failure">
+                                            <TablerIcon Name="alert-circle" />
+                                            <a class="resource-name-link" href="@CausalRunUrl(originFailure.RunId, originFailure.StepName)">@T("FailureOrigin") · @originFailure.StepName</a>
+                                        </div>
+                                    }
                                     @foreach (var owned in node.Processes)
                                     { <FlowProcessSummary Admission="owned.Value" OwnerRunId="@node.FlowRunId" StepName="@owned.Key" Scope="run.ExecutionScopeRef" LogicalScope="run.Scope.LogicalScopeRef" Nodes="causality.Value" /> }
                                     <FlowRunCausalityOutput RunId="@node.FlowRunId" Scope="run.ExecutionScopeRef" LogicalScope="run.Scope.LogicalScopeRef" Status="node.Status" Root="run" />
                                     @if (node.AgentExecutions.Count > 0)
                                     {
-                                        <h3>@T("AgentExecutions")</h3>
-                                        <ul class="causality-details">@foreach (var agent in node.AgentExecutions)
-                                        {
-                                            <li><CollectionIdentity DisplayName="@agent.StepName" Name="@agent.AgentResourceId" IconName="robot"><IconBadges><StatusBadge Text="@StepStatusLabel(agent.Status)" Status="@PlatformDashboardService.ToStatus(agent.Status.ToString())" IconOnly /></IconBadges><Badges>@if (agent.AgentVersion is { } version) { <span>@T("AgentVersion") · @version</span> }<span>@T("Provider"): @(agent.Provider ?? "—")</span></Badges></CollectionIdentity></li>
-                                        }</ul>
+                                        <section class="causality-agents" aria-label="@T("AgentExecutions")">
+                                            <h3><UiIcon Name="agent" />@T("AgentExecutions")</h3>
+                                            <ul class="causality-details">
+                                                @foreach (var agent in node.AgentExecutions)
+                                                {
+                                                    <li>
+                                                        <div class="causality-agent-heading">
+                                                            <CollectionIdentity DisplayName="@(agent.AgentResourceId ?? agent.StepName)" Name="@agent.StepName" IconName="robot" />
+                                                            <StatusBadge Text="@StepStatusLabel(agent.Status)" Status="@PlatformDashboardService.ToStatus(agent.Status.ToString())" />
+                                                        </div>
+                                                        @if (agent.AgentVersion is not null || agent.Provider is not null)
+                                                        {
+                                                            <dl class="causality-agent-meta">
+                                                                @if (agent.AgentVersion is { } version) { <div><dt>@T("AgentVersion")</dt><dd>@version</dd></div> }
+                                                                @if (agent.Provider is { } provider) { <div><dt>@T("Provider")</dt><dd>@provider</dd></div> }
+                                                            </dl>
+                                                        }
+                                                    </li>
+                                                }
+                                            </ul>
+                                        </section>
                                     }
                                     @if (node.ToolCalls.Count > 0)
                                     {
-                                        <h3>@T("ToolCalls")</h3>
-                                        <ul class="causality-details">
-                                            @foreach (var tool in node.ToolCalls)
-                                            {
-                                                <li><CollectionIdentity DisplayName="@(tool.ToolName ?? tool.ToolId ?? tool.LogicalCallId)" Name="@(tool.ToolId ?? tool.LogicalCallId)" Namespace="@(tool.ToolId is null ? null : tool.ToolNamespace)" Href="@(tool.ToolId is { } toolId ? $"/tools/{Uri.EscapeDataString(toolId)}" : null)" IconName="tools"><IconBadges><StatusBadge Text="@ToolStatusLabel(tool.Status)" Status="@PlatformDashboardService.ToStatus(tool.Status)" IconOnly /></IconBadges></CollectionIdentity>
-                                                    <span>@T("LogicalCall") <CopyableValue Value="@tool.LogicalCallId" /><a href="@GovernanceUrl(node.FlowRunId, tool.LogicalCallId)">@T("ToolGovernance")</a></span><span>@T("Provider"): @if (tool.ProviderId is { } providerId) { <a href="@($"/tools/providers/{Uri.EscapeDataString(providerId)}")">@providerId</a> } else { <text>—</text> }</span>
-                                                    <ul class="tool-attempts">@foreach (var attempt in tool.Attempts) { <li><span>@T("Attempt") @attempt.Attempt <StatusBadge Text="@ToolStatusLabel(attempt.Status)" Status="@PlatformDashboardService.ToStatus(attempt.Status)" /></span><CopyableValue Value="@attempt.InvocationId" /><a href="@GovernanceUrl(node.FlowRunId, tool.LogicalCallId, attempt.InvocationId)">@T("GovernanceEvaluations", attempt.GovernanceEvaluationCount)</a></li> }</ul>
-                                                </li>
-                                            }
-                                        </ul>
+                                        <ExecutionToolCalls @key="node.FlowRunId" Calls="@ExecutionInspectionProjection.CausalTools(node)"
+                                            Owner="ToolExecutionOwnerKind.FlowRun" Scope="run.ExecutionScopeRef" RunId="@node.FlowRunId" Embedded="true" />
                                     }
                                 </article>
                             </li>
@@ -204,6 +240,26 @@
                 </section>
             }
         </div>
+        }
+        @if (sectionState.HasVisited("tokens"))
+        {
+            var entries = eventBuffer.Snapshot();
+            var tools = ExecutionInspectionProjection.FlowTools(entries);
+            var children = withChildTokens ? causality?.Value ?? [] : [];
+            var rows = ExecutionInspectionProjection.FlowRows(run, entries, tools, children,
+                step => CausalRunUrl(run.Id, step) + "#overview", child => CausalRunUrl(child) + "#tokens");
+            var total = withChildTokens ? run.TokenUsage.Inclusive : run.TokenUsage.Direct;
+            var collecting = run.TokenUsage.State == FlowRunTokenUsageState.Collecting;
+            var counts = collecting ? InspectionTokens.Sum(rows.Select(row => row.Tokens))
+                : new InspectionTokens(total.InputTokens, total.OutputTokens, total.TotalTokens);
+            <div hidden="@(activeTab != RunTab.Tokens)">
+            <ExecutionTokenDetails @key="run.Id" Rows="rows" Totals="counts" Scope="run.ExecutionScopeRef" RunId="@run.Id"
+                Owner="ToolExecutionOwnerKind.FlowRun" Collecting="collecting"
+                Partial="@(total.Coverage == FlowRunTokenUsageCoverage.Partial)"
+                Coverage="@(collecting ? null : T("ReportedInvocations", total.ReportedInvocationCount, total.InvocationCount))"
+                WithChildren="withChildTokens" WithChildrenChanged="SetTokenScopeAsync"
+                ChildDetailsUnavailable="@(withChildTokens && causality is null)" />
+            </div>
         }
         @if (sectionState.HasVisited("input-output"))
         {
@@ -222,8 +278,18 @@
         }
         @foreach (var timelineTab in AvailableTabs.Where(value => (value is RunTab.Activity or RunTab.Handoffs or RunTab.RawEvents) && sectionState.HasVisited(SectionPath(value))))
         {
-            <div @key="timelineTab" hidden="@(activeTab != timelineTab)"><FlowRunTimeline Events="eventBuffer.Snapshot()" IsLive="@(!run.Status.IsTerminal())" InferParticipantHandoffs="IsHandoffRun"
-                             View="@TimelineView(timelineTab)" ShowHeader="false" ShowNavigation="false" /></div>
+            <div @key="timelineTab" hidden="@(activeTab != timelineTab)">
+                @if (timelineTab == RunTab.Activity)
+                {
+                    var tools = ExecutionInspectionProjection.FlowTools(eventBuffer.Snapshot());
+                    if (tools.Count > 0)
+                    {
+                        <ExecutionToolCalls @key="run.Id" Calls="tools" Owner="ToolExecutionOwnerKind.FlowRun" Scope="run.ExecutionScopeRef" RunId="@run.Id" />
+                    }
+                }
+                <FlowRunTimeline Events="eventBuffer.Snapshot()" IsLive="@(!run.Status.IsTerminal())" InferParticipantHandoffs="IsHandoffRun"
+                                 View="@TimelineView(timelineTab)" ShowHeader="false" ShowNavigation="false" />
+            </div>
         }
         }
         </Content>
@@ -260,6 +326,7 @@
     private readonly FlowRunEventBuffer eventBuffer = new();
     private FlowRun? run;
     private FlowRunCausalityPageResponse? causality;
+    private bool withChildTokens;
     private string ProcessLabel(FlowProcessRunOrigin process) => T("ProcessRun", process.Definition.OwnerStepDisplayName ?? process.OwnerStepName, process.Ordinal + 1);
     private string CausalRunUrl(string id, string? step = null) => FlowRunInspection.RunUrl(id, run!.ExecutionScopeRef, run.Scope.LogicalScopeRef, step);
     private string? causalityError;
@@ -285,8 +352,8 @@
     private CancellationTokenSource? replayCancellation;
     private readonly ResourceSectionState sectionState = new();
     private RunTab activeTab => AvailableTabs.FirstOrDefault(tab => SectionPath(tab) == sectionState.CurrentPath);
-    private static readonly RunTab[] StandardTabs = [RunTab.Summary, RunTab.Worker, RunTab.Causality, RunTab.Activity, RunTab.InputOutput, RunTab.RawEvents];
-    private static readonly RunTab[] HandoffTabs = [RunTab.Summary, RunTab.Worker, RunTab.Causality, RunTab.Activity, RunTab.Handoffs, RunTab.InputOutput, RunTab.RawEvents];
+    private static readonly RunTab[] StandardTabs = [RunTab.Summary, RunTab.Worker, RunTab.Causality, RunTab.Activity, RunTab.Tokens, RunTab.InputOutput, RunTab.RawEvents];
+    private static readonly RunTab[] HandoffTabs = [RunTab.Summary, RunTab.Worker, RunTab.Causality, RunTab.Activity, RunTab.Tokens, RunTab.Handoffs, RunTab.InputOutput, RunTab.RawEvents];
     private IReadOnlyList<RunTab> AvailableTabs => IsHandoffRun ? HandoffTabs : StandardTabs;
     private IReadOnlyDictionary<string, string> ParticipantUrls => BuildParticipantUrls();
     private static FlowRunTimeline.TimelineView TimelineView(RunTab tab) => tab switch
@@ -303,7 +370,7 @@
         ? new([], [], "horizontal", T("FlowTopology"))
         : FlowTopologyProjector.ProjectPreview(replayEvents is null ? run : ReplaySnapshot(run, TopologyEvents), TopologyEvents);
 
-    private string TabLabel(RunTab tab) => T(tab switch
+    private string TabLabel(RunTab tab) => tab == RunTab.Tokens ? Inspection["Tokens"] : T(tab switch
     {
         RunTab.Summary => "Summary",
         RunTab.Worker => "Worker",
@@ -318,7 +385,18 @@
     private long loadVersion;
     private string? appliedFocusStep;
     private static string SectionPath(RunTab tab) => tab == RunTab.Summary ? "overview" : tab == RunTab.InputOutput ? "input-output" : tab == RunTab.RawEvents ? "raw-events" : tab.ToString().ToLowerInvariant();
-    private IReadOnlyList<ResourceNavigationItem> Sections => AvailableTabs.Select(tab => new ResourceNavigationItem(SectionPath(tab), tab == RunTab.Summary ? Shared["Overview"] : TabLabel(tab), tab switch { RunTab.Summary => "home", RunTab.Worker => "server", RunTab.Causality => "sitemap", RunTab.Activity => "activity", RunTab.InputOutput => "code", _ => "list" })).ToArray();
+    private IReadOnlyList<ResourceNavigationItem> Sections => AvailableTabs.Select(tab => new ResourceNavigationItem(SectionPath(tab), tab == RunTab.Summary ? Shared["Overview"] : TabLabel(tab), tab switch
+    {
+        RunTab.Summary => "home",
+        RunTab.Worker => "server",
+        RunTab.Causality => "git-branch",
+        RunTab.Activity => "activity",
+        RunTab.Tokens => "hash",
+        RunTab.Handoffs => "arrows-exchange",
+        RunTab.InputOutput => "switch-horizontal",
+        RunTab.RawEvents => "terminal-2",
+        _ => "list"
+    })).ToArray();
     private sealed record SavedSetting(string Label, string Value, string? TestId = null);
     private static IReadOnlyDictionary<string, object> SettingAttributes(SavedSetting value) => value.TestId is { } id ? new Dictionary<string, object> { ["data-testid"] = id } : new Dictionary<string, object>();
     private IReadOnlyList<SavedSetting> SavedConfiguration => run is null ? [] : [
@@ -398,7 +476,7 @@
         run = null; causality = null; contractOrigins = []; selected = null; pendingInput = null;
         responseText = selectedChoice = string.Empty; inputError = realtimeError = causalityError = null;
         submittingInput = inspectorVisible = replayInProgress = loading = initializing = false;
-        replayEvents = null; replaySequence = null; replayElapsed = null; eventBuffer.Clear();
+        replayEvents = null; replaySequence = null; replayElapsed = null; eventBuffer.Clear(); withChildTokens = false;
     }
     private void SetLoadFailure(Exception exception)
     {
@@ -543,9 +621,11 @@
         if (tab == RunTab.Causality && causality is null) await RefreshCausalityAsync();
     }
 
-    private string GovernanceUrl(string flowRunId, string toolCallId, string? invocationId = null) =>
-        $"/tool-governance/flow/{Uri.EscapeDataString(flowRunId)}?scopeRef={Uri.EscapeDataString(run!.ExecutionScopeRef.Value)}&toolCallId={Uri.EscapeDataString(toolCallId)}"
-        + (invocationId is null ? string.Empty : $"&invocationId={Uri.EscapeDataString(invocationId)}");
+    private async Task SetTokenScopeAsync(bool includeChildren)
+    {
+        withChildTokens = includeChildren;
+        if (includeChildren && causality is null) await RefreshCausalityAsync();
+    }
 
     private async Task RefreshInputAsync()
     {
@@ -672,7 +752,7 @@
 
     private static bool IsReplayFrame(FlowRunEvent runEvent) => runEvent.Type is
         FlowRunEventType.FlowRunStarted or FlowRunEventType.FlowRunResumed or
-        FlowRunEventType.StepRunStarted or FlowRunEventType.StepRunCompleted or FlowRunEventType.StepRunFailed or
+        FlowRunEventType.StepProgressChanged or FlowRunEventType.StepRunStarted or FlowRunEventType.StepRunCompleted or FlowRunEventType.StepRunFailed or
         FlowRunEventType.ParticipantTurnStarted or FlowRunEventType.ParticipantTurnCompleted or FlowRunEventType.ParticipantHandoff or
         FlowRunEventType.FlowRunCompleted or FlowRunEventType.FlowRunFailed or FlowRunEventType.FlowRunCancelled or FlowRunEventType.FlowRunTimedOut;
 
@@ -768,5 +848,5 @@
         cancellation.Dispose();
     }
 
-    private enum RunTab { Summary, Worker, Causality, Activity, Handoffs, InputOutput, RawEvents }
+    private enum RunTab { Summary, Worker, Causality, Activity, Tokens, Handoffs, InputOutput, RawEvents }
 }

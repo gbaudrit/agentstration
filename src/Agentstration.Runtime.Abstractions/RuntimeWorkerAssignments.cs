@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Agentstration.Resources;
 
 namespace Agentstration.Runtime.Abstractions;
@@ -58,6 +59,22 @@ public sealed record RuntimeWorkerAssignment
     public IReadOnlyList<RuntimeAssignmentCheckpoint> Checkpoints { get; init; } = [];
     public IReadOnlyList<string> ChildFlowRunIds { get; init; } = [];
     public RuntimeAssignmentAttempt? CurrentAttempt => Attempts.LastOrDefault();
+
+    public AgentExecutionUsage? GetRuntimeRunUsage()
+    {
+        var diagnostic = ExecutionEvents.LastOrDefault(value => value.Kind == "Diagnostic"
+            && value.RunId == TargetRunId && value.StepExecutionId is null && value.TurnId is not null);
+        if (diagnostic?.Payload is not { ValueKind: JsonValueKind.Object } payload) return null;
+
+        var input = ReadTokenCount(payload, "inputTokens");
+        var output = ReadTokenCount(payload, "outputTokens");
+        var total = ReadTokenCount(payload, "totalTokens");
+        return input is null && output is null && total is null ? null : new(input, output, total);
+    }
+
+    private static int? ReadTokenCount(JsonElement payload, string name) =>
+        payload.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.Number
+            && property.TryGetInt32(out var count) && count >= 0 ? count : null;
 }
 
 public sealed record StoredRuntimeWorkerAssignment(RuntimeWorkerAssignment Value, string ETag);
@@ -300,6 +317,10 @@ public interface IRuntimeWorkerAssignmentStore
         RuntimeAssignmentTerminalCommand command,
         DateTimeOffset completedAt,
         CancellationToken cancellationToken);
+    // Explicit durable-Flow recovery only; ordinary suspension requeue keeps its original contract.
+    Task<StoredRuntimeWorkerAssignment> RequeueInterruptedFlowExactAsync(ResourceScopeRef scopeRef,
+        RuntimeAssignmentId assignmentId, DateTimeOffset requestedAt, CancellationToken cancellationToken) =>
+        Task.FromException<StoredRuntimeWorkerAssignment>(new NotSupportedException("Interrupted Flow recovery is not supported by this store."));
     Task<IReadOnlyList<RuntimeAssignmentTerminalResult>> ExpireLeasesAsync(
         DateTimeOffset observedAt,
         int take,

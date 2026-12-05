@@ -122,17 +122,26 @@ public sealed partial class TransformationFunctionService(IResourceStore store, 
             throw Error("function_implementation_changed", "The exact native implementation contract has changed.");
         var transformation = version.TransformationSchema is null ? null
             : await ResolveTransformationAsync(version.TransformationSchema, resource.ScopeRef!.Value, resource.Namespace, consumer, ct);
-        if (transformation is not null && (handler.Descriptor.Id != "xml.to_json" || handler.Descriptor.Version != "1.0.0"))
-            throw Error("transformation_engine_invalid", "The exposed function must use the declared XML mapping engine.");
+        if (transformation is not null)
+        {
+            var engine = await ResolveAsync(transformation.Engine, consumer, ct);
+            if (handler.Capabilities.Declaration is null || handler.Descriptor.Id != engine.ImplementationId || handler.Descriptor.Version != engine.ImplementationVersion)
+                throw Error("transformation_engine_invalid", "The exposed function must use the exact declared native engine.");
+        }
         if (version.TransformationSnapshot is { } snapshot && FunctionDigests.Compute(snapshot) != FunctionDigests.Compute(transformation))
             throw Error("transformation_dependency_changed", "An exact transformation dependency has changed.");
         return new(new(resource.Name, version.Version, resource.ScopeRef!.Value, resource.Namespace, resource.Uid, FunctionDigests.Compute(version)),
             new(kind.Name, kindVersion.Version, kind.ScopeRef!.Value, kind.Namespace, kind.Uid, FunctionDigests.Compute(kindVersion)),
             handler.Descriptor.Id, handler.Descriptor.Version,
-            transformation is null ? handler.Descriptor.InputSchema.Clone() : XmlInvocationSchema,
+            transformation is null ? handler.Descriptor.InputSchema.Clone() : handler.Capabilities.Declaration!.InvocationSchema.Clone(),
             transformation is null ? handler.Descriptor.OutputSchema.Clone() : transformation.Output.Content.Clone())
         { Transformation = transformation };
     }
+
+    public NativeFunctionAnalysis Analyze(NativeFunctionAnalysisContext context, CancellationToken ct) =>
+        registry.Resolve(context.Function.ImplementationId, context.Function.ImplementationVersion).Analyze(context, ct);
+    public NativeFunctionCapabilities Capabilities(ResolvedTransformationFunction function) =>
+        registry.Capabilities(function.ImplementationId, function.ImplementationVersion);
 
     public async Task<JsonElement> InvokeAsync(ResolvedTransformationFunction accepted, ResourceScopeRef consumer, JsonElement input, CancellationToken ct, string? invocationId = null,
         IReadOnlyDictionary<string, Agentstration.Schemas.Contracts.SchemaBindingSnapshot>? schemaBindings = null)
@@ -161,29 +170,15 @@ public sealed partial class TransformationFunctionService(IResourceStore store, 
             input = JsonSerializer.SerializeToElement(values);
             ValidateValue(resolved.InputSchema, input, "function-input", (options ?? new()).MaximumValueBytes);
         }
+        var implementation = registry.Resolve(resolved.ImplementationId, resolved.ImplementationVersion);
         if (resolved.Transformation is { } mapping)
         {
-            var validator = await schemaFormats.ResolveAsync(mapping.Input.Format, SchemaFormatCapabilities.ValidateInstance,
-                new("builtin/xml-xsd", "1.0"), ct);
+            var capability = implementation.Capabilities.Declaration
+                ?? throw Error("transformation_engine_invalid", "The native engine no longer accepts declarations.");
+            var validator = await schemaFormats.ResolveAsync(mapping.Input.Format, SchemaFormatCapabilities.ValidateInstance, capability.InputValidator, ct);
             var validation = await validator.ValidateInstanceAsync(mapping.Input.Content, input.GetProperty("value"), mapping.Input.Dialect, ct);
-            if (!validation.IsValid)
-            {
-                if (validation.Issues.FirstOrDefault(issue => issue.Limit is not null) is { Limit: { } limit } exceeded)
-                    throw DataContracts.Failure("transformation_input_invalid", "function-input", mapping.Input.Path, "$.value",
-                        exceeded.Code, "bounded XML content", "processing limit exceeded", limit: limit);
-                var issue = validation.Issues[0];
-                var xml = issue.Xml ?? new XmlContractDiagnostic("contract");
-                if (mapping.Input.Source is { ScopeRef: { } schemaScope, Namespace: { } schemaNamespace } source
-                    && mapping.Input.SchemaUid is { } schemaUid && mapping.Input.SchemaGeneration is { } generation)
-                    xml = xml with
-                    {
-                        Schema = new(source.Name, source.Version, schemaScope, schemaNamespace, schemaUid, generation,
-                        mapping.Input.ParentDefinitionHash ?? mapping.Input.DefinitionHash, source.SchemaPath, mapping.Input.DefinitionHash)
-                    };
-                throw DataContracts.Failure("transformation_input_invalid", "function-input", mapping.Input.Path, "$.value",
-                    issue.Code, "XML matching the accepted XSD", "invalid XML content", xml: xml);
-            }
-            input = JsonSerializer.SerializeToElement(new { value = input.GetProperty("value"), rules = ParseDeclaration(mapping.Declaration.Content).Rules });
+            if (!validation.IsValid) throw implementation.DeclarationFailure(mapping, validation);
+            input = implementation.PrepareDeclarationInput(input, mapping);
         }
         var output = await registry.Resolve(resolved.ImplementationId, resolved.ImplementationVersion).ExecuteAsync(input, ct);
         ValidateValue(resolved.OutputSchema, output, "function-output", (options ?? new()).MaximumValueBytes);

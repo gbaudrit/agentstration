@@ -66,6 +66,21 @@ public sealed record FlowRunEvent(ResourceScopeRef ScopeRef, string RunId, long 
         : default;
 }
 public sealed record FlowStepRunUsage(int? InputTokens = null, int? OutputTokens = null, int? TotalTokens = null);
+
+public sealed record FlowModelCall(
+    Guid Id, string AgentName, Guid? TurnId, DateTimeOffset StartedAt, bool Succeeded,
+    bool RequestedTools, bool ReceivedToolResults, FlowStepRunUsage Usage,
+    string? Provider = null, string? Model = null)
+{
+    public bool HasToolInput { get; init; }
+
+    private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
+
+    public static FlowModelCall? Read(FlowRunEvent entry) =>
+        entry is { Type: FlowRunEventType.ModelCallCompleted, Payload.ValueKind: JsonValueKind.Object }
+            ? entry.Payload.Value.Deserialize<FlowModelCall>(WireJson)
+            : null;
+}
 public enum FlowRunTokenUsageState { Collecting, Final }
 public enum FlowRunTokenUsageCoverage { Complete, Partial, Unavailable }
 public sealed record FlowRunTokenUsageTotal(
@@ -119,8 +134,11 @@ public sealed record FlowToolRouteResolution(
     long ToolGeneration,
     string ProviderName,
     ResourceNamespace ProviderNamespace);
+public sealed record FlowOperationProgress(string State, int Attempt, DateTimeOffset UpdatedAt, string? ErrorCode = null);
+
 public sealed record FlowStepRun
 {
+    public FlowOperationProgress? OperationProgress { get; init; }
     public FlowProcessAdmission? Process { get; init; }
     public required string StepName { get; init; }
     public required string StepType { get; init; }
@@ -153,6 +171,10 @@ public sealed record FlowStepRun
 
 public sealed record FlowRun
 {
+    public bool? PersistToolArguments { get; init; }
+    public bool? PersistToolResponses { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, ResourceScopeRef>? CompositionDefinitionUseScopes { get; init; }
     public FlowProcessRunOrigin? ProcessOrigin { get; init; }
     public IReadOnlyList<string>? ReservedDescendantRunIds { get; init; }
     public FlowArtifactProcessingContext? ArtifactProcessing { get; init; }

@@ -9743,13 +9743,13 @@
     },
     {
       "id": "flow-run-details-tool-invocations",
-      "source": "src/Agentstration.Console.Components/Components/Pages/FlowRunDetails.razor",
+      "source": "src/Agentstration.Console.Components/Components/ExecutionToolCalls.razor",
       "host": "console",
       "routes": [
         "/flow-runs/{RunId}"
       ],
       "renderer": "native-specialized",
-      "adaptation": "Keep execution grouping, correlation and bounded event buffers; existing exact scoped links, business details and common status primitives remain domain-owned.",
+      "adaptation": "The shared Tool table groups attempts by logical call and identifies the Agent, step, outcome and estimated result size.",
       "validation": "source-adopted-and-regression-mapped",
       "verification": {
         "sourceReviewed": true,
@@ -15826,7 +15826,7 @@
     },
     {
       "id": "flow-run-details-tool-attempt-history",
-      "source": "src/Agentstration.Console.Components/Components/Pages/FlowRunDetails.razor",
+      "source": "src/Agentstration.Console.Components/Components/ExecutionToolCalls.razor",
       "host": "console",
       "routes": [
         "/flow-runs/{RunId}"
@@ -16462,14 +16462,14 @@
     },
     {
       "id": "agent-runner-tool-invocation-history",
-      "source": "src/Agentstration.Console.Components/Components/Pages/AgentRunner.razor",
+      "source": "src/Agentstration.Console.Components/Components/ExecutionToolCalls.razor",
       "host": "console",
       "routes": [
         "/agents/{Name}/run",
         "/runs/{RunId}"
       ],
       "renderer": "native-specialized",
-      "adaptation": "Tool invocation diagnostics retain current state, exact governance links and complete input/output evidence.",
+      "adaptation": "The shared Tool table groups attempts by logical call and exposes each outcome, exact governance link and retained arguments or response.",
       "validation": "source-adopted-and-regression-mapped",
       "discoveredDuring": "2026-11-13 compact rollout reconciliation",
       "verification": {
@@ -18171,6 +18171,91 @@
         "routeEvidence": [],
         "interpretation": "Existing Tool component and browser regressions remain mapped; FR #1257 Preview evidence is recorded independently."
       }
+    },
+    {
+      "id": "operation-content-contract-schema-choices",
+      "source": "src/Agentstration.Console.Components/Components/Pages/OperationContentContractEditor.razor",
+      "host": "console",
+      "routes": [
+        "/connected-service-operations/{Name}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Exact published Schema/version choices for explicit native-content adoption; preserve the reviewed ETag, content boundary and administrative authorization.",
+      "validation": "implementation-tested-reusable-ux-scenario-gated",
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "Native resource selection retains exact Schema/version identity and existing ClearableSelect semantics.",
+        "behaviorTests": [
+          "tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.GuidedContracts.cs"
+        ],
+        "routeEvidence": [],
+        "trackingIssue": 1374,
+        "implementationPR": 1375,
+        "interpretation": "Source and application/API behavior are verified in #1375. This inventory is not a populated browser coverage claim. The reusable adoption journey remains blocked by explicit maintainer UX validation and implementation merge under #1374."
+      }
+    },
+    {
+      "id": "source-value-inspector-json-values",
+      "source": "src/Agentstration.Console.Components/Components/Pages/SourceValueInspector.razor",
+      "host": "console",
+      "routes": [
+        "/data-sources/new",
+        "/data-sources/{Name}",
+        "/knowledge-sources/new",
+        "/knowledge-sources/{Name}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Bounded recursive Property / Type / Value inspection preserves object, array, scalar and null values, expansion and JSON/native source views. Step selection remains owned by the left sequence.",
+      "validation": "implementation-tested-reusable-ux-scenario-gated",
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "Native recursive value inspection has no resource identity, owner badge, lifecycle or production action.",
+        "behaviorTests": [
+          "tests/Agentstration.Console.Components.Tests/SourceValueInspectorTests.cs",
+          "tests/Agentstration.Console.Components.Tests/FlowSequencePreviewTests.cs"
+        ],
+        "routeEvidence": [],
+        "trackingIssue": 1374,
+        "implementationPR": 1375,
+        "interpretation": "Component tests and desktop/mobile en-US/fr-FR implementation smoke are verified in #1375. Existing route checks do not certify populated preview coverage. The reusable paired-source journey remains gated under #1374."
+      }
+    },
+    {
+      "id": "execution-token-chronology",
+      "source": "src/Agentstration.Console.Components/Components/ExecutionTokenDetails.razor",
+      "host": "console",
+      "routes": [
+        "/agents/{Name}/run",
+        "/runs/{RunId}",
+        "/flow-runs/{RunId}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Preserve step grouping, chronological model and Tool calls, running token totals and independently expandable details.",
+      "validation": "implementation-smoke-and-component-tests; reusable-journey-deferred",
+      "verification": {
+        "sourceReviewed": true,
+        "domainSpecifications": [
+          "tests/flow-observability.spec.ts"
+        ],
+        "interpretation": "The browser smoke checks the Tokens table on both execution surfaces. The reusable scenario for independent disclosures and retained data is tracked in #1488."
+      }
+    },
+    {
+      "id": "execution-tool-attempt-technical-details",
+      "source": "src/Agentstration.Console.Components/Components/ExecutionToolDetail.razor",
+      "host": "console",
+      "routes": [
+        "/agents/{Name}/run",
+        "/runs/{RunId}",
+        "/flow-runs/{RunId}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Show the available attempt identifiers, Tool and provider in a read-only configuration table with copy and navigation where applicable.",
+      "validation": "source-reviewed-and-component-tested",
+      "verification": {
+        "sourceReviewed": true,
+        "interpretation": "ExecutionInspectionTests covers the technical table and its disclosure. Reusable browser coverage for retained data is tracked in #1488."
+      }
     }
   ],
   "sourceAudit": [
@@ -18333,6 +18418,21 @@
       "source": "src/Agentstration.Console.Components/Components/FlowRunTimeline.razor",
       "classification": "inventoried",
       "reason": "Functional collections are enumerated in the surface entries, including the compact-rollout reconciliation. Fixed navigation, tabs, enum options and schema-generated form fields remain controls, not extra collections."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/ExecutionTokenDetails.razor",
+      "classification": "inventoried",
+      "reason": "The token chronology and its grouped step details form one execution surface. Embedded Tool attempts reuse the existing attempt details."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/ExecutionToolCalls.razor",
+      "classification": "inventoried",
+      "reason": "Tool calls and attempts are mapped to their Agent and Flow Run usages. The Agent options filter these calls."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/ExecutionToolDetail.razor",
+      "classification": "inventoried",
+      "reason": "The attempt's technical fields form a configuration table shared by the call table and token chronology."
     },
     {
       "source": "src/Agentstration.Console.Components/Components/ModelProfiles/ModelProfilePicker.razor",
@@ -18508,6 +18608,11 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/ExtensionDetails.razor",
       "classification": "inventoried",
       "reason": "Functional collections are enumerated in the surface entries, including the compact-rollout reconciliation. Fixed navigation, tabs, enum options and schema-generated form fields remain controls, not extra collections."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/ExtensionConfigurationPanel.razor",
+      "classification": "non-collection-control",
+      "reason": "Installation option fields generated from the extension contract and their contextual value-creation dialog outlets belong to one configuration form."
     },
     {
       "source": "src/Agentstration.Console.Components/Components/Pages/SourceProviderDetails.razor",
@@ -19173,6 +19278,36 @@
       "source": "src/Agentstration.Console.Components/Components/DataSourceQueryResourceSummary.razor",
       "classification": "inventoried",
       "reason": "Saved Data Source Query configuration is shared by the native embedded query overview and exact-address Preview. Draft JSON remains in the existing native editor."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/OperationContentContractEditor.razor",
+      "classification": "inventoried",
+      "reason": "Native functional surface is explicitly inventoried; implementation checks and gated reusable coverage under #1374 remain distinct."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/SourceValueInspector.razor",
+      "classification": "inventoried",
+      "reason": "Native functional surface is explicitly inventoried; implementation checks and gated reusable coverage under #1374 remain distinct."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/JsonProjectionPropertyPicker.razor",
+      "classification": "non-collection-control",
+      "reason": "Declared-schema property checkboxes configure one function parameter. They are bounded native form controls, with no resource identity, lifecycle or independent collection query. Populated guided authoring remains tracked by gated scenario #1374."
+    },
+    {
+      "source": "src/Agentstration.Web.FlowDesigner/Components/Functions/CollectionContentEditor.razor",
+      "classification": "non-collection-control",
+      "reason": "Schema-declared collection choices configure one function parameter; native select options are form controls, not independently navigable resource collections."
+    },
+    {
+      "source": "src/Agentstration.Web.FlowDesigner/Components/Functions/FunctionContentFields.razor",
+      "classification": "non-collection-control",
+      "reason": "Schema-generated function parameter fields and exact Schema choices retain native form-control semantics."
+    },
+    {
+      "source": "src/Agentstration.Web.FlowDesigner/Components/Functions/JsonProjectPropertyPicker.razor",
+      "classification": "non-collection-control",
+      "reason": "Recursive schema-property checkboxes configure one bounded projection parameter; they are form controls rather than a resource collection."
     }
   ],
   "reconciliation": {

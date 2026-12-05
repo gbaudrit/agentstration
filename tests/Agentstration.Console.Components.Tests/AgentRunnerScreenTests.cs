@@ -92,6 +92,11 @@ public sealed class AgentRunnerScreenTests
         Assert.DoesNotContain("current-profile", rendered.Find(".resource-configuration-summary").TextContent);
         Assert.AreEqual(2, handler.Stored.Properties.Agent.Version);
         Assert.AreEqual(7, handler.Agent.Generation);
+        Select(context, "execution/details");
+        var details = rendered.Find(".runner-details");
+        StringAssert.Contains(details.TextContent, "35 input");
+        StringAssert.Contains(details.TextContent, "11 output");
+        StringAssert.Contains(details.TextContent, "46 total");
         Select(context, "history");
         StringAssert.Contains(rendered.Markup, "team/runner");
         Assert.AreEqual(1, handler.RunReads);
@@ -256,7 +261,7 @@ public sealed class AgentRunnerScreenTests
             WorkspaceId = new(Execution.TargetId!.Value),
             Scope = RuntimeRunScope.Workspace(Guid.NewGuid(), new(Execution.TargetId.Value), Guid.NewGuid()),
             Properties = new() { Agent = reference, Input = new() { Messages = [new(RuntimeMessageRole.User, "Recorded request")] }, Execution = new(), Origin = RuntimeRunOrigin.Console, Initiator = "Fixture actor" },
-            Status = new() { State = RuntimeRunState.Succeeded, CreatedAt = DateTimeOffset.UnixEpoch, Response = "Recorded response", ModelProfile = "recorded-profile", ModelProvider = "recorded-provider", ResolvedModel = "recorded-model" }
+            Status = new() { State = RuntimeRunState.Succeeded, CreatedAt = DateTimeOffset.UnixEpoch, Response = "Recorded response", ModelProfile = "recorded-profile", ModelProvider = "recorded-provider", ResolvedModel = "recorded-model", InputTokens = 35, OutputTokens = 11, TotalTokens = 46 }
         };
     }
 }

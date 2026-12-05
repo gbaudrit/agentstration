@@ -134,7 +134,11 @@ public sealed class LocalWorkExecutionWorker(
                 execution.Request.Metadata.GetValueOrDefault("workplace.interactionId"),
                 execution.Request.Metadata.GetValueOrDefault("workplace.taskId") ?? execution.Request.WorkItemId.Value.ToString("D"),
                 execution.Request.Metadata.GetValueOrDefault("workplace.triggerMessageId"),
-                scope), cancellationToken);
+                scope)
+            {
+                PersistToolArguments = RootFlowSubmissionService.ReadToolArgumentRetention(execution.Request.Metadata),
+                PersistToolResponses = RootFlowSubmissionService.ReadToolResponseRetention(execution.Request.Metadata)
+            }, cancellationToken);
             created = ensured.Run;
         }
         else

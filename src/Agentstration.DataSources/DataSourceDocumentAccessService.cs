@@ -112,7 +112,7 @@ public sealed class DataSourceDocumentAccessService(DataSourceAcquisitionService
             return new(acquisition.Name, acquisition.Uid, publication.Publication.Id, selection.Contract,
                 page with { Cursor = null }, next, next is null ? null : session.Expires)
             {
-                ArtifactId = acquisition.Manifest?.Artifacts.SingleOrDefault()?.ArtifactId,
+                ArtifactId = acquisition.Manifest?.Artifacts.Count == 1 ? acquisition.Manifest.Artifacts[0].ArtifactId : null,
                 Records = page.Documents.Select(document => lineage[document.Id]).ToArray()
             };
         }

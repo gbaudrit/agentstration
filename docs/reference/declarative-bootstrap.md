@@ -98,7 +98,7 @@ A Platform administrator has instance-wide access to every active Tenant and Wor
 
 After initialization, a Platform administrator can open **System → Bootstrap profiles** to compose profiles in lexical dependency order, choose an explicit Tenant or Workspace target, resolve profile bindings, preview the complete application, and apply it. Preview is side-effect free and its digest covers the ordered profile contents, scope, target, and binding selections. The retained application history records the actor, target, selections, outcomes, and partial failures.
 
-Workspace profiles can declare ordinary interactive bindings. Automatic extension contribution bindings are also supported in Instance and Tenant profiles. Each declaration is typed and may provide a default target for non-interactive application:
+Workspace profiles can declare ordinary interactive bindings. The `connectedService` binding is also supported in Instance and Tenant profiles; other ordinary binding kinds retain their existing restrictions. Automatic extension contribution bindings remain supported in all profile scopes. Each declaration is typed and may provide a default target for non-interactive application:
 
 ```yaml
 apiVersion: agentstration.io/v1
@@ -127,6 +127,23 @@ definition:
 ```
 
 The resolver replaces only an object containing the single `binding` property with the selected `ResourceReference`; it does not perform string interpolation. A selection cannot cross Workspace boundaries. It may reference existing state or a compatible resource planned earlier in the same composed application. Required unresolved bindings, unknown names, malformed placeholders, and unavailable or type-incompatible targets invalidate preview. Secret bindings carry only a resource reference, never the secret value.
+
+### Connected Service consumers
+
+Declare `targetKind: connectedService` and use `connectedService: {binding: documents-database}`
+in a Storage. The selected resource is resolved through the same native service
+revision/export validation as `resourceRef`; its values and Secret remain owned by
+the service. Use an explicit scope for an ancestor; unrelated scopes and stale,
+unavailable or incompatible dependencies are refused. A manual plan may select a
+connection created by an earlier producer profile. Preview stays read-only and
+marks unavailable predecessor validation as deferred.
+
+The Nantes catalogue now separates `nantes-postgresql` (optional local connection)
+from `nantes-alertes` (consumer). Fresh local installations select them in that
+order; an existing `nantes-alertes-postgresql` connection remains the default.
+Managed previews select `preview-postgresql-documents` and explicitly bind its
+connection. No second Nantes password is needed. Existing installed resources are
+retained on replay.
 
 ## Credentials and deployment
 
@@ -494,13 +511,14 @@ variables use double underscores in place of colons):
 }
 ```
 
-Start the OpenAPI extension separately with `OpenApi:AllowedDomains:0=example.invalid`,
-`Aep:EnrollmentMode=SharedKeyFile`,
+Start the OpenAPI extension separately with `Aep:EnrollmentMode=SharedKeyFile`,
 `Aep:SharedKeyFile:Path` pointing to that same key file,
 `Aep:SharedKeyFile:AuthorityUrl` pointing to the orchestrated server's HTTP
 endpoint, `Aep:SharedKeyFile:PublicEndpoint` pointing to its own reachable
 endpoint, and a durable `Aep:SharedKeyFile:StateFile`. For local HTTP, explicitly
-set `Aep:SharedKeyFile:AllowInsecureHttp=true`. Use stable externally advertised
+set `Aep:SharedKeyFile:AllowInsecureHttp=true`. `OpenApi:AllowedDomains` can remain unset
+for enrollment; a fresh installation denies outbound destinations until an allowlist
+is applied through Extensions or Bootstrap. Use stable externally advertised
 ports when retaining an installation across orchestration restarts. Start AppHost
 with a Bootstrap-enabled profile and override the ordinary profile's PairingCode
 mode with `-- --Agentstration:Aep:EnrollmentMode SharedKeyFile`. `https-NoBootstrap` continues to
@@ -1058,3 +1076,50 @@ the existing discovery boundary. Stable instruction keys reconnect to unfinished
 runs or reuse completed evidence. Process restarts retain existing Interrupted
 semantics; there is no automatic replay, rollback, consumer repinning or operation
 reactivation.
+
+## Instance extension configuration
+
+An Instance profile can configure an authenticated installation using its public
+extension selector. Existing extension-reference preparation and bounded waits resolve
+it to the exact registration. Multiple installations require an explicit installation
+selector; no name fallback is allowed. The option contract id/version are authored;
+its actual descriptor digest is pinned at application (an optional explicit
+`schemaDigest` can require an exact known contract).
+
+```yaml
+apiVersion: agentstration.io/v1
+kind: ExtensionConfiguration
+metadata:
+  name: openapi-options
+  namespace: default
+definition:
+  extension:
+    id: Agentstration.Extensions.OpenApi
+  optionSet: io.agentstration.openapi/installation
+  version: 1.0.0
+  bindings:
+    - requirementId: AllowedDomains
+      kind: literal
+      literal:
+        - data.nantesmetropole.fr
+```
+
+Use the existing `ExtensionEnrollmentPolicy` earlier in the Instance topology phase
+when automatic SharedKeyFile enrollment is wanted. This resource does not establish
+trust from an arbitrary endpoint or bypass PairingCode authentication. Its handler
+is Instance-only. Preview discovers/validates the contract but never applies settings;
+existing infrastructure reports unresolved extension dependencies before application.
+
+`kind: parameter` uses an exact `parameter` reference (`address` with namespace/kind/name,
+plus `scopeRef: /instance`); the Parameter's `valueType: array` stores a JSON list,
+limited to 128 elements and the normal 65,536-byte bound. `kind: secret` uses an exact
+`secret` reference for options that permit it. Secured options cannot use literal
+values. Create protected inputs through existing Secret/configuration initializers;
+never embed Secret values in `ExtensionConfiguration` documents.
+
+Application delegates to the same configuration service as Extensions. A repeat keeps
+existing operator-edited desired values and Secret versions; it does not overwrite
+configuration with the profile defaults. Pending delivery is retried using the saved
+configuration. Unconfirmed activation reports a failure/pending diagnostic rather
+than allowing the profile to claim activation. This handler does not restart an
+extension or implement the later multi-scope enrollment orchestration from #1396.

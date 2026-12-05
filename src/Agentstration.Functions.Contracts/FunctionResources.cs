@@ -56,6 +56,13 @@ public interface ITransformationFunctionResolver
 {
     Task<ResolvedTransformationFunction> ResolveAsync(FunctionReference reference, ResourceScopeRef consumer,
         CancellationToken cancellationToken);
+    NativeFunctionAnalysis Analyze(NativeFunctionAnalysisContext context, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return new(context.Parameters, context.Function.Transformation?.Output ?? FunctionContentSchemas.Inline(context.Function.OutputSchema,
+            $"function:{context.Function.Reference.Name}@{context.Function.Reference.Version}/{context.Function.Reference.Digest}"));
+    }
+
 }
 
 public static class FunctionDigests

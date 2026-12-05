@@ -29,6 +29,8 @@ public sealed record ResolvedDataContract(JsonElement? Schema, string? MediaType
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SchemaContractEvidence? SchemaEvidence { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Agentstration.Schemas.SchemaDerivationEvidence? Derivation { get; init; }
     [JsonIgnore]
     public bool HasStructuralConstraints => Schema is { } schema && HasConstraints(schema);
     private static bool HasConstraints(JsonElement schema) => schema.ValueKind == JsonValueKind.Object && schema.EnumerateObject().Any(p =>

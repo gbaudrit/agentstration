@@ -35,6 +35,7 @@ public sealed record FlowRunCausalityNode(
     public FlowProcessRunOrigin? ProcessOrigin { get; init; }
     public FlowFailureOrigin? ErrorOrigin { get; init; }
     public string? ActiveStepName { get; init; }
+    public FlowRunTokenUsage? TokenUsage { get; init; }
     public IReadOnlyDictionary<string, FlowProcessAdmission> Processes { get; init; } = new Dictionary<string, FlowProcessAdmission>();
 }
 
@@ -60,7 +61,10 @@ public sealed record FlowRunToolCall(
     string? ExternalToolId,
     string Status,
     string? CorrelationId,
-    IReadOnlyList<FlowRunToolAttempt> Attempts);
+    IReadOnlyList<FlowRunToolAttempt> Attempts)
+{
+    public string? AgentName { get; init; }
+}
 
 public sealed record FlowRunToolAttempt(
     string InvocationId,
@@ -71,4 +75,8 @@ public sealed record FlowRunToolAttempt(
     double? DurationMilliseconds,
     string? ErrorCode,
     string? FailureKind,
-    int GovernanceEvaluationCount);
+    int GovernanceEvaluationCount)
+{
+    public int? EstimatedResultTokens { get; init; }
+    public bool HasResponse { get; init; }
+}

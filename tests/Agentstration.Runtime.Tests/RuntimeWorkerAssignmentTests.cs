@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Agentstration.Runtime.Tests;
 
 [TestClass]
-public sealed class RuntimeWorkerAssignmentTests
+public sealed partial class RuntimeWorkerAssignmentTests
 {
     [TestMethod]
     public async Task HostAdmissionSkipsOlderOrdinaryWorkAndAnEmptySetClaimsNothing()
@@ -126,6 +126,19 @@ public sealed class RuntimeWorkerAssignmentTests
         await using var fixture = await AssignmentFixture.CreateAsync();
         await fixture.CreateAssignmentAsync();
         var claim = await fixture.ClaimRequiredAsync();
+        var turn = await fixture.Service.OpenTurnAsync(claim.Ownership, fixture.RunId, null, "agent", default);
+        await fixture.Service.AppendEventsAsync(claim.Ownership,
+            [new RuntimeAssignmentExecutionEvent
+            {
+                EventId = Guid.NewGuid(),
+                AttemptEventSequence = 1,
+                OccurredAt = fixture.Clock.GetUtcNow(),
+                Kind = "Diagnostic",
+                RunId = fixture.RunId,
+                TurnId = turn.Id,
+                TurnAttemptId = turn.AttemptId,
+                Payload = System.Text.Json.JsonSerializer.SerializeToElement(new { inputTokens = 35, outputTokens = 0, totalTokens = 35 })
+            }], default);
         var eventId = Guid.NewGuid();
         var command = new RuntimeAssignmentTerminalCommand(RuntimeAssignmentTerminalOutcome.Succeeded, eventId, "done");
 
@@ -137,6 +150,11 @@ public sealed class RuntimeWorkerAssignmentTests
         Assert.IsFalse(first.IdempotentReplay);
         Assert.IsTrue(replay.IdempotentReplay);
         Assert.AreEqual(RuntimeAssignmentState.Succeeded, afterCancellation.Value.State);
+        var run = await fixture.Runs.GetAsync(Workspace, fixture.RunId, default);
+        Assert.IsNotNull(run);
+        Assert.AreEqual(35, run.Value.Status.InputTokens);
+        Assert.AreEqual(0, run.Value.Status.OutputTokens);
+        Assert.AreEqual(35, run.Value.Status.TotalTokens);
         var events = await fixture.Runs.ListEventsAsync(Workspace, fixture.RunId, 0, default);
         Assert.AreEqual(1, events.Count(value => value.EventId == eventId));
         var conflict = await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() => fixture.Service.CompleteAsync(

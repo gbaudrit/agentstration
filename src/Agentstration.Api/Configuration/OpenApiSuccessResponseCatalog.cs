@@ -123,6 +123,8 @@ internal static class OpenApiSuccessResponseCatalog
     private static OpenApiSuccessResponse? ToolGovernance(string method, string path)
     {
         if (method != "GET" || !path.StartsWith("/api/tool-governance/", StringComparison.OrdinalIgnoreCase)) return null;
+        if (path.EndsWith("/tool-input", StringComparison.OrdinalIgnoreCase)) return Json<ToolResponseCapture>(200, "Get the retained Tool input to a model call");
+        if (path.EndsWith("/response", StringComparison.OrdinalIgnoreCase)) return Json<ToolResponseCapture>(200, "Get a retained Tool response");
         return Json<ToolGovernanceAuditPage>(200, "List tool governance audit records");
     }
 
@@ -322,6 +324,9 @@ internal static class OpenApiSuccessResponseCatalog
         if (method == "DELETE" && IsModelManagementPath(path)) return NoContent("Delete the resource");
         if (path == "/api/extensions") return Json<ValueResponse<ExtensionResponse>>(200, "List extensions");
         if (path == "/api/extensions/inventory") return Json<ValueResponse<ExtensionInventoryItemResponse>>(200, "List extension inventory");
+        if (path.StartsWith("/api/extensionregistrations/", StringComparison.OrdinalIgnoreCase)
+            && (path.EndsWith("/configuration", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/configuration/apply", StringComparison.OrdinalIgnoreCase)))
+            return Json<ExtensionConfigurationView>(200, "Get or apply Instance extension configuration");
         if (path.StartsWith("/api/extensionregistrations", StringComparison.OrdinalIgnoreCase))
             return path == "/api/extensionregistrations"
                 ? method == "POST" ? Json<ExtensionRegistrationResource>(201, "Create an extension registration") : Json<ValueResponse<ExtensionRegistrationResource>>(200, "List extension registrations")

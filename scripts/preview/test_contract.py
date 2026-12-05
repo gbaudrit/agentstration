@@ -22,6 +22,18 @@ def request(**kwargs):
 
 
 class ContractTests(unittest.TestCase):
+    def test_v4_requested_revision_is_independent_from_reused_server_and_worker_images(self):
+        value = request(source_sha='e' * 40)
+        self.assertEqual(4, value['schemaVersion'])
+        self.assertEqual('e' * 40, value['sourceSha'])
+        self.assertEqual('a' * 40, contract.images(value)['server']['sourceSha'])
+        self.assertEqual('c' * 40, contract.images(value)['worker']['sourceSha'])
+        self.assertEqual(value, contract.loads(json.dumps(value)))
+        value['schemaVersion'] = 1
+        del value['extensions']
+        with self.assertRaises(ValueError):
+            contract.validate(value)
+
     def test_default_request_is_canonical_and_keeps_independent_image_sources(self):
         value = request()
         self.assertEqual(value, contract.loads(json.dumps(value)))
@@ -57,7 +69,9 @@ class ContractTests(unittest.TestCase):
     def test_mutable_digests_wrong_kinds_and_protocols_are_rejected(self):
         for path, invalid in ((("digest",), "latest"), (("sourceSha",), "branch"), (("schemaVersion",), True),
                               (("component", "kind"), "aep-extension"), (("component", "version"), "1.0.0-alpha.01"),
-                              (("component", "awpVersion"), "99.0"), (("component", "executionMaterialVersions"), [["1.0"]])):
+                              (("component", "awpVersion"), "99.0"), (("component", "executionMaterialVersions"), [["1.0"]]),
+                              (("component", "executionMaterialVersions"), ["99.0"]),
+                              (("component", "executionMaterialVersions"), ["1.0", "1.2", "99.0"])):
             value = request()
             current = value["deliveries"]["worker"]
             for key in path[:-1]:
@@ -65,6 +79,17 @@ class ContractTests(unittest.TestCase):
             current[path[-1]] = invalid
             with self.subTest(path=path), self.assertRaises(ValueError):
                 contract.validate(value)
+
+    def test_durable_material_and_older_worker_deliveries_round_trip_without_protocol_upgrade(self):
+        for versions in (["1.0"], ["1.0", "1.1"], ["1.0", "1.1", "1.2"], ["1.2"]):
+            value = request()
+            value["deliveries"]["worker"]["component"]["executionMaterialVersions"] = versions
+            with self.subTest(versions=versions):
+                self.assertEqual(value, contract.loads(json.dumps(value)))
+                self.assertEqual("1.0", contract.images(value)["worker"]["awpVersion"])
+        value["deliveries"]["worker"]["component"]["awpVersion"] = "2.0"
+        with self.assertRaises(ValueError):
+            contract.validate(value)
 
     def test_provider_fields_are_isolated_and_only_ssh_execution_is_unavailable(self):
         azure = request(provider="azure-vm", target={"subscriptionId": str(uuid.uuid4()), "resourceGroup": "previews", "imageVersion": "24.04.202511120", "region": "westeurope", "vmSize": "Standard_B2ms"})

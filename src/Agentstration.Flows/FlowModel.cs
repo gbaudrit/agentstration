@@ -60,7 +60,9 @@ public enum FlowRunEventType
     ChildFlowRunCreated,
     FlowRunWaitingForChild,
     FlowRunResumedFromChild,
-    ProcessUnitChanged
+    ProcessUnitChanged,
+    StepProgressChanged,
+    ModelCallCompleted
 }
 
 public enum InputRequestType { Text, Choice, Confirmation }

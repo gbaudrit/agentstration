@@ -16,7 +16,7 @@ public sealed class BuiltinHttpOperationTests
     {
         using var transport = new ProtectedTransport();
         using var configured = new HttpClient(transport) { BaseAddress = new("https://extension.test/") };
-        using var client = new HttpClient(new ConnectedServiceAcquisitionExecutor.ProtectedRequestHandler(configured))
+        using var client = new HttpClient(new ConnectedServiceRawOperationExecutor.ProtectedRequestHandler(configured))
         { BaseAddress = configured.BaseAddress };
         using var request = new HttpRequestMessage(HttpMethod.Post, "aep/acquire")
         { Content = new StringContent("synthetic-protected-input") };
