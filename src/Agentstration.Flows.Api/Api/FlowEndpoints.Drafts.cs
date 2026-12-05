@@ -72,11 +72,11 @@ public static partial class FlowEndpoints
         return Results.Ok(new FlowDraftResponse(stored.Value, stored.ETag));
     });
 
-    private static Task<IResult> PublishDraftAsync(string id, string? scopeRef, PublishFlowDraftRequest body, HttpResponse response, FlowDraftService service, IResourceScopeOperations scopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
+    private static Task<IResult> PublishDraftAsync(string id, string? scopeRef, PublishFlowDraftRequest body, HttpResponse response, FlowDraftService service, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
     {
         var workspaceId = CurrentWorkspace(requestContext);
         var ownerScope = RequestedOwnerScope(scopeRef, requestContext);
-        var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.PublishExactAsync(workspaceId, ownerScope, new FlowId(id), body.Version, body.ReleaseNotes, body.Activate, operationToken), token);
+        var stored = await service.PublishExactAsync(workspaceId, ownerScope, new FlowId(id), body.Version, body.ReleaseNotes, body.Activate, token);
         response.Headers.ETag = stored.ETag;
         response.Headers.Location = $"/api/flows/{id}/versions/{body.Version}";
         return Results.Json(ToVersion(stored.Value), statusCode: StatusCodes.Status201Created);
@@ -89,7 +89,7 @@ public static partial class FlowEndpoints
         var draft = await drafts.GetExactAsync(workspaceId, ownerScope, new FlowId(id), token) ?? throw new FlowNotFoundException(new FlowId(id));
         var validation = await drafts.ValidateExactAsync(workspaceId, ownerScope, new FlowId(id), token);
         if (!validation.IsValid) throw new FlowValidationException("flow_validation_failed", "The Flow Draft contains validation errors and cannot run.");
-        var scope = CurrentScope(requestContext);
+        var scope = CurrentScope(requestContext) with { DelegatingCredentialId = requestContext.Current.Restriction?.PersonalAccessTokenId };
         var startedBy = context.Features.Get<ResolvedPrincipalFeature>()?.DisplayName ?? scope.PrincipalId.ToString("D");
         var stored = await runs.CreateDraftAsync(draft.Value, body.Trigger, startedBy, body.CorrelationId, body.Input, scope, token, body.PersistToolResponses, body.PersistToolArguments);
         response.Headers.Location = $"/api/flowRuns/{stored.Value.Id}";
@@ -150,12 +150,12 @@ public static partial class FlowEndpoints
         return Results.Ok(new FlowDraftResponse(stored.Value, stored.ETag));
     });
 
-    private static Task<IResult> PublishNamespacedDraftAsync(string @namespace, string id, string? scopeRef, PublishFlowDraftRequest body, HttpResponse response, FlowDraftService service, IResourceScopeOperations scopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
+    private static Task<IResult> PublishNamespacedDraftAsync(string @namespace, string id, string? scopeRef, PublishFlowDraftRequest body, HttpResponse response, FlowDraftService service, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
     {
         var flowId = NamespacedFlowId(@namespace, id);
         var workspaceId = CurrentWorkspace(requestContext);
         var ownerScope = RequestedOwnerScope(scopeRef, requestContext);
-        var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.PublishExactAsync(workspaceId, ownerScope, flowId, body.Version, body.ReleaseNotes, body.Activate, operationToken), token);
+        var stored = await service.PublishExactAsync(workspaceId, ownerScope, flowId, body.Version, body.ReleaseNotes, body.Activate, token);
         response.Headers.ETag = stored.ETag;
         response.Headers.Location = $"/api/namespaces/{flowId.Namespace.Value}/flows/{id}/versions/{body.Version}";
         return Results.Json(ToVersion(stored.Value), statusCode: StatusCodes.Status201Created);
@@ -169,7 +169,7 @@ public static partial class FlowEndpoints
         var draft = await drafts.GetExactAsync(workspaceId, ownerScope, flowId, token) ?? throw new FlowNotFoundException(flowId);
         var validation = await drafts.ValidateExactAsync(workspaceId, ownerScope, flowId, token);
         if (!validation.IsValid) throw new FlowValidationException("flow_validation_failed", "The Flow Draft contains validation errors and cannot run.");
-        var scope = CurrentScope(requestContext);
+        var scope = CurrentScope(requestContext) with { DelegatingCredentialId = requestContext.Current.Restriction?.PersonalAccessTokenId };
         var startedBy = context.Features.Get<ResolvedPrincipalFeature>()?.DisplayName ?? scope.PrincipalId.ToString("D");
         var stored = await runs.CreateDraftAsync(draft.Value, body.Trigger, startedBy, body.CorrelationId, body.Input, scope, token, body.PersistToolResponses, body.PersistToolArguments);
         response.Headers.Location = $"/api/flowRuns/{stored.Value.Id}";

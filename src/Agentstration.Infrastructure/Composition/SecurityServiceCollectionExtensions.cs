@@ -62,15 +62,24 @@ internal static class SecurityServiceCollectionExtensions
         services.AddSingleton<IPlatformAdministratorPolicy>(provider => provider.GetRequiredService<PlatformAdministratorAdministrationService>());
         services.AddSingleton<ExternalIdentityLifecycleLock>();
         services.AddSingleton<ExternalIdentityAdministrationService>();
-        services.AddSingleton<IAuthorizationService, PermissionAuthorizationService>();
+        services.AddSingleton<PermissionAuthorizationService>();
+        services.AddSingleton<IAuthorizationService>(provider => provider.GetRequiredService<PermissionAuthorizationService>());
+        services.AddSingleton<ScopedAuthorizationService>();
+        services.AddSingleton<IScopedAuthorizationService>(provider => provider.GetRequiredService<ScopedAuthorizationService>());
+        services.AddSingleton<ScopedRoleService>();
+        foreach (var permission in ScopedRoleService.Permissions)
+            services.AddSingleton(permission);
         services.AddSingleton<SecurityAuditService>();
+        services.AddSingleton(SecurityAuditService.ListPermission);
         services.AddSingleton<ISecurityAuditWriter>(provider => provider.GetRequiredService<SecurityAuditService>());
         services.AddSingleton<ILocalEnvironmentBootstrapper, LocalEnvironmentBootstrapper>();
         services.AddSingleton<IdentityAdministrationService>();
+        services.AddSingleton(IdentityAdministrationService.CreateTenantPermission);
         services.AddSingleton<WorkspaceMembershipAdministrationService>();
         services.AddSingleton<IdentityExperienceService>();
         services.AddSingleton<PrincipalPreferencesService>();
         services.AddSingleton<PersonalAccessTokenService>();
+        services.AddSingleton(PersonalAccessTokenService.IssueSelfPermission);
         return services;
     }
 }

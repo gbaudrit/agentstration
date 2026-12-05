@@ -22,6 +22,8 @@ public sealed class CurrentRequestContext : ICurrentRequestContext, IRequestCont
     private readonly AsyncLocal<AmbientRequestContext?> ambient = new();
     public bool IsInitialized => AccessMode == ControlPlaneAccessMode.Workspace;
     public Guid? ActorPrincipalId => ambient.Value?.PrincipalId;
+    public AuthorizationRestriction? CredentialRestriction => ambient.Value?.Context?.Restriction;
+    public Agentstration.Resources.ResourceScopeRef? SignedDelegationScope => ambient.Value?.Context?.SignedDelegationScope;
     public ControlPlaneAccessMode AccessMode => ambient.Value?.AccessMode ?? ControlPlaneAccessMode.Unavailable;
     public RequestContext Current => ambient.Value switch
     {

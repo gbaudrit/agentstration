@@ -11,8 +11,16 @@ public sealed class ToolGovernanceAuditReader(
     IRuntimeRunStore runtimeRuns,
     IFlowRepository flowRuns,
     ICurrentRequestContext requestContext,
-    ToolResponseCaptures? captures = null) : IToolGovernanceAuditReader
+    ToolResponseCaptures? captures = null,
+    IScopedAuthorizationService? authorization = null) : IToolGovernanceAuditReader
 {
+    public static ScopedPermissionDefinition ListTraces { get; } = new("observability-traces/list",
+        [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace], AuthorizationPermissions.RunsRead);
+
+    public static ScopedPermissionDefinition ReadPayload { get; } = new(DiagnosticsPayloadAccess.Permission,
+        [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace],
+        AuthorizationPermissions.AuthorizationRead, AllowLegacyTokenGrant: false);
+
     public async Task<ToolResponseCapture?> GetResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken = default)
     {
         Validate(query);
@@ -34,16 +42,9 @@ public sealed class ToolGovernanceAuditReader(
 
     private async Task<ToolGovernanceAuditQuery> AuthorizeCaptureAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken)
     {
-        var current = requestContext.Current;
-        var logicalScope = requestContext.AccessMode switch
-        {
-            ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
-            ControlPlaneAccessMode.Tenant or ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(current.TenantId),
-            _ => ResourceScopeRef.Workspace(current.WorkspaceId)
-        };
-        var physicalScope = current.WorkspaceId == Guid.Empty ? logicalScope : ResourceScopeRef.Workspace(current.WorkspaceId);
-        if (query.ScopeRef != logicalScope && query.ScopeRef != physicalScope)
-            throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
+        var (logicalScope, physicalScope) = ResolveScope(query);
+        if (authorization is not null)
+            await authorization.EnsureAsync(ReadPayload.Name, logicalScope, cancellationToken);
         query = query with { ScopeRef = physicalScope };
         var logicalOverride = physicalScope == logicalScope ? (ResourceScopeRef?)null : logicalScope;
         if (query.OwnerKind == ToolExecutionOwnerKind.FlowRun)
@@ -56,7 +57,7 @@ public sealed class ToolGovernanceAuditReader(
         {
             var scope = RuntimeScope(query.ScopeRef) with { LogicalScopeRef = logicalOverride };
             var stored = await runtimeRuns.GetExactAsync(query.ScopeRef, query.RunId, cancellationToken);
-            if (stored is null || stored.Value.Scope != scope)
+            if (stored is null || (stored.Value.Scope with { DelegatingCredentialId = null }) != scope)
                 throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
         }
         return query;
@@ -67,27 +68,54 @@ public sealed class ToolGovernanceAuditReader(
         CancellationToken cancellationToken = default)
     {
         Validate(query);
+        var (logicalScope, physicalScope) = ResolveScope(query);
+        var includeArguments = true;
+        if (authorization is not null)
+        {
+            var permissions = await authorization.ListEffectiveAsync(logicalScope, cancellationToken);
+            if (!permissions.Contains(ListTraces.Name, StringComparer.Ordinal))
+                throw new AuthorizationDeniedException(ListTraces.Name);
+            includeArguments = permissions.Contains(ReadPayload.Name, StringComparer.Ordinal);
+        }
         var records = query.OwnerKind switch
         {
-            ToolExecutionOwnerKind.RuntimeRun => await RuntimeRecordsAsync(query, cancellationToken),
-            ToolExecutionOwnerKind.FlowRun => await FlowRecordsAsync(query, cancellationToken),
+            ToolExecutionOwnerKind.RuntimeRun => await RuntimeRecordsAsync(query with { ScopeRef = physicalScope }, logicalScope, cancellationToken),
+            ToolExecutionOwnerKind.FlowRun => await FlowRecordsAsync(query with { ScopeRef = physicalScope }, logicalScope, cancellationToken),
             _ => throw new ToolGovernanceAuditValidationException(
                 "invalid_owner_kind",
                 "Tool governance audit supports RuntimeRun and FlowRun owners.")
         };
         var filtered = records.Where(record => Matches(record, query)).Take(query.Limit + 1).ToArray();
         var hasMore = filtered.Length > query.Limit;
-        var items = filtered.Take(query.Limit).ToArray();
+        var items = filtered.Take(query.Limit).Select(record => includeArguments ? record : record with { Arguments = null }).ToArray();
         return new ToolGovernanceAuditPage(items, hasMore ? items[^1].Sequence : null);
+    }
+
+    private (ResourceScopeRef Logical, ResourceScopeRef Physical) ResolveScope(ToolGovernanceAuditQuery query)
+    {
+        var current = requestContext.Current;
+        var logical = requestContext.AccessMode switch
+        {
+            ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
+            ControlPlaneAccessMode.Tenant or ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(current.TenantId),
+            _ => ResourceScopeRef.Workspace(current.WorkspaceId)
+        };
+        var physical = current.WorkspaceId == Guid.Empty ? logical : ResourceScopeRef.Workspace(current.WorkspaceId);
+        if (query.ScopeRef == logical || query.ScopeRef == physical) return (logical, physical);
+        if (query.ScopeRef == ResourceScopeRef.Instance
+            || current.TenantId != Guid.Empty && query.ScopeRef == ResourceScopeRef.Tenant(current.TenantId))
+            return (query.ScopeRef, query.ScopeRef);
+        throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
     }
 
     private async Task<IReadOnlyList<ToolGovernanceAuditRecord>> RuntimeRecordsAsync(
         ToolGovernanceAuditQuery query,
+        ResourceScopeRef logicalScope,
         CancellationToken cancellationToken)
     {
-        var expectedScope = RuntimeScope(query.ScopeRef);
+        var expectedScope = RuntimeScope(query.ScopeRef) with { LogicalScopeRef = logicalScope == query.ScopeRef ? null : logicalScope };
         var stored = await runtimeRuns.GetExactAsync(query.ScopeRef, query.RunId, cancellationToken);
-        if (stored is null || stored.Value.Scope != expectedScope)
+        if (stored is null || (stored.Value.Scope with { DelegatingCredentialId = null }) != expectedScope)
             throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
         var events = await runtimeRuns.ListEventsExactAsync(
             query.ScopeRef,
@@ -102,9 +130,10 @@ public sealed class ToolGovernanceAuditReader(
 
     private async Task<IReadOnlyList<ToolGovernanceAuditRecord>> FlowRecordsAsync(
         ToolGovernanceAuditQuery query,
+        ResourceScopeRef logicalScope,
         CancellationToken cancellationToken)
     {
-        var scope = FlowScope(query.ScopeRef);
+        var scope = FlowScope(query.ScopeRef) with { LogicalScopeRef = logicalScope == query.ScopeRef ? null : logicalScope };
         if (await flowRuns.GetRunAsync(scope, query.RunId, cancellationToken) is null)
             throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
         var events = await flowRuns.ListRunEventsExactAsync(

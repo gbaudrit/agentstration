@@ -177,6 +177,76 @@ public sealed partial class SecurityApiTests
             management.Headers.Authorization = new("Bearer", issued.AccessToken);
             using var managementResponse = await client.SendAsync(management);
             Assert.AreEqual(HttpStatusCode.OK, managementResponse.StatusCode);
+            var sibling = new Workspace(Guid.NewGuid(), identity.TenantId, "signed-scope-sibling", "Sibling",
+                WorkspaceStatus.Active, DateTimeOffset.UtcNow);
+            await factory.Services.GetRequiredService<IIdentityStore>().AddWorkspaceAsync(sibling, default);
+            using var scopedClient = UnredirectedClient(factory);
+            scopedClient.DefaultRequestHeaders.Authorization = new("Bearer", issued.AccessToken);
+            using var roles = await scopedClient.PutAsJsonAsync(
+                $"/api/identity/roles/workspace-reader?scopeRef=%2Fworkspaces%2F{sibling.Id:D}",
+                new PutScopedRole("Sibling reader", ["agents/list"]));
+            Assert.AreEqual(HttpStatusCode.Forbidden, roles.StatusCode);
+            using var pat = await scopedClient.PostAsJsonAsync("/api/identity/pat", new
+            {
+                name = "Signed scope",
+                workspaceId = sibling.Id,
+                permissions = new[] { "agents/list" },
+                expiresAt = DateTimeOffset.UtcNow.AddDays(1)
+            });
+            Assert.AreEqual(HttpStatusCode.Forbidden, pat.StatusCode);
+            var localToken = await IssueForScopeAsync($"/workspaces/{identity.WorkspaceId:D}");
+            var secondLocalToken = await IssueForScopeAsync($"/workspaces/{identity.WorkspaceId:D}");
+            var siblingToken = await IssueForScopeAsync($"/workspaces/{sibling.Id:D}");
+            var instanceToken = await IssueForScopeAsync("/instance");
+            const string ownPatPath = "/api/identity/pat";
+            var managedPatPath = $"/api/identity/principals/{identity.PrincipalId:D}/pat";
+            foreach (var path in new[] { ownPatPath, managedPatPath })
+            {
+                var metadata = await scopedClient.GetFromJsonAsync<JsonElement[]>(path);
+                Assert.IsNotNull(metadata);
+                CollectionAssert.AreEquivalent(new[] { localToken, secondLocalToken },
+                    metadata.Select(value => value.GetProperty("id").GetGuid()).ToArray());
+                foreach (var outside in new[] { siblingToken, instanceToken })
+                {
+                    using var refused = await scopedClient.DeleteAsync($"{path}/{outside:D}");
+                    Assert.AreEqual(HttpStatusCode.NotFound, refused.StatusCode);
+                }
+            }
+
+            using var localRevocation = await scopedClient.DeleteAsync($"{ownPatPath}/{localToken:D}");
+            Assert.AreEqual(HttpStatusCode.NoContent, localRevocation.StatusCode);
+            using var bulk = await scopedClient.DeleteAsync(ownPatPath);
+            Assert.AreEqual(HttpStatusCode.OK, bulk.StatusCode);
+            Assert.AreEqual(1, (await bulk.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("revoked").GetInt32());
+            var thirdLocalToken = await IssueForScopeAsync($"/workspaces/{identity.WorkspaceId:D}");
+            using var managedBulk = await scopedClient.DeleteAsync(managedPatPath);
+            Assert.AreEqual(HttpStatusCode.OK, managedBulk.StatusCode);
+            Assert.AreEqual(1, (await managedBulk.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("revoked").GetInt32());
+            var accountTokens = await client.GetFromJsonAsync<JsonElement[]>(ownPatPath);
+            Assert.IsNotNull(accountTokens);
+            CollectionAssert.AreEquivalent(new[] { localToken, secondLocalToken, thirdLocalToken, siblingToken, instanceToken },
+                accountTokens.Select(value => value.GetProperty("id").GetGuid()).ToArray());
+            CollectionAssert.AreEquivalent(new[] { siblingToken, instanceToken },
+                accountTokens.Where(value => value.GetProperty("revokedAt").ValueKind == JsonValueKind.Null)
+                    .Select(value => value.GetProperty("id").GetGuid()).ToArray());
+            using var accountRevocation = await client.DeleteAsync(ownPatPath);
+            Assert.AreEqual(HttpStatusCode.OK, accountRevocation.StatusCode);
+            Assert.AreEqual(2, (await accountRevocation.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("revoked").GetInt32());
+
+            async Task<Guid> IssueForScopeAsync(string scopeRef)
+            {
+                using var response = await client.PostAsJsonAsync("/api/identity/pat", new
+                {
+                    name = "Account fixture token",
+                    scopeRef,
+                    permissions = new[] { "agents/list" },
+                    expiresAt = DateTimeOffset.UtcNow.AddDays(1)
+                });
+                Assert.AreEqual(HttpStatusCode.Created, response.StatusCode, await response.Content.ReadAsStringAsync());
+                var issuedToken = await response.Content.ReadFromJsonAsync<JsonElement>();
+                return issuedToken.GetProperty("metadata").GetProperty("id").GetGuid();
+            }
+
             using var lowerCaseScheme = new HttpRequestMessage(HttpMethod.Get, "/api/identity/context");
             lowerCaseScheme.Headers.Authorization = new("bearer", issued.AccessToken);
             using var lowerCaseResponse = await client.SendAsync(lowerCaseScheme);

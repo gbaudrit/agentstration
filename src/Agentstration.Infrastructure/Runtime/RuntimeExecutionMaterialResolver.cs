@@ -97,7 +97,11 @@ public sealed class RuntimeExecutionMaterialResolver(
     {
         var stored = await runtimeRuns.GetExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
             ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Runtime Run was not found.");
-        await runtimeScopes.ValidateAsync(stored.Value.Scope, cancellationToken);
+        try { await runtimeScopes.ValidateAsync(stored.Value.Scope, cancellationToken); }
+        catch (RuntimeRunValidationException exception)
+        {
+            throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+        }
         using var scope = runtimeScopes.Enter(stored.Value.Scope);
         var agent = await ResolveAgentAsync("agent", stored.Value.Properties.Agent, cancellationToken);
         var directOutput = FlowDataContracts.AgentOutput(null, agent.ParticipantId, assignment.TargetRunId,

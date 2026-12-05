@@ -121,7 +121,7 @@ public sealed class RuntimeWorkerOperationGatewayTests
                 _ => ResourceScopeRef.Workspace(scope.WorkspaceId.Value)
             }
         };
-        var execution = new WorkspaceFlowRunExecutionScope(null!, null!, null!, context);
+        var execution = new WorkspaceFlowRunExecutionScope(null!, null!, null!, context, null!, null!, TimeProvider.System);
         using var worker = context.PushSystem();
         using (execution.Enter(scope))
         {

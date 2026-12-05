@@ -403,10 +403,25 @@ public sealed partial class SecurityApiTests
         var account = await created.Content.ReadFromJsonAsync<LocalAccountView>();
         Assert.IsNotNull(account);
 
+        var store = factory.Services.GetRequiredService<IIdentityStore>();
+        var workspaceScope = AuthorizationScopes.Workspace(context.Context.WorkspaceId);
+        var rolePath = $"/api/identity/roles/catalog-reader?scopeRef={Uri.EscapeDataString(workspaceScope)}";
+        using var customRole = await client.PutAsJsonAsync(rolePath, new PutScopedRole("Catalog reader", ["agents/list"]));
+        Assert.AreEqual(HttpStatusCode.OK, customRole.StatusCode);
+        using var customAssignment = await client.PutAsync(
+            $"/api/identity/roles/catalog-reader/assignments/{account.PrincipalId:D}?scopeRef={Uri.EscapeDataString(workspaceScope)}", null);
+        Assert.AreEqual(HttpStatusCode.NoContent, customAssignment.StatusCode);
+
         using var promoted = await client.PutAsJsonAsync(
             $"/api/identity/workspaces/{context.Context.WorkspaceId:D}/memberships/{account.PrincipalId:D}",
             new { role = BuiltInIdentityRoles.Owner });
         Assert.AreEqual(HttpStatusCode.OK, promoted.StatusCode);
+        var storedRoles = await store.ListAssignedRolesAsync(account.PrincipalId, context.Context.TenantId, [workspaceScope], default);
+        Assert.IsTrue(storedRoles.Any(grant => !grant.Role.IsBuiltIn && grant.Role.Permissions.Contains("agents/list")));
+        var localOwner = storedRoles.Single(grant => grant.Role.Name == BuiltInIdentityRoles.Owner);
+        await store.AddRoleAssignmentAsync(localOwner.Assignment with
+        { Id = Guid.NewGuid(), Scope = AuthorizationScopes.Tenant(context.Context.TenantId) }, default);
+        await store.RemoveRoleAssignmentAsync(localOwner.Assignment.Id, default);
         var memberships = await client.GetFromJsonAsync<WorkspaceMemberView[]>(
             $"/api/identity/workspaces/{context.Context.WorkspaceId:D}/memberships");
         Assert.IsNotNull(memberships);

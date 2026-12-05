@@ -77,6 +77,8 @@ public sealed record AgentInstanceResponse(
 
 public interface IRuntimeObservabilityQueryService
 {
+    Task<RuntimeAssignmentMetrics> GetAssignmentMetricsAsync(ResourceScopeRef scopeRef, ResourceScopeRef dataScopeRef,
+        bool exporting, CancellationToken cancellationToken);
     Task<IReadOnlyList<RuntimeWorkerSummaryResponse>> ListWorkersAsync(CancellationToken cancellationToken);
     Task<RuntimeWorkerSummaryResponse?> GetWorkerSummaryAsync(Guid workerId, CancellationToken token) =>
         throw new NotSupportedException("This service does not support exact Worker summaries.");
@@ -88,3 +90,7 @@ public interface IRuntimeObservabilityQueryService
     Task<RuntimeAssignmentPlacementResponse?> GetPlacementExactAsync(ResourceScopeRef scopeRef, RuntimeAssignmentTargetKind targetKind,
         string runId, CancellationToken cancellationToken);
 }
+
+public sealed record RuntimeAssignmentMetric(RuntimeAssignmentState State, int Count);
+public sealed record RuntimeAssignmentMetrics(ResourceScopeRef ScopeRef, DateTimeOffset ObservedAt, bool Partial,
+    IReadOnlyList<RuntimeAssignmentMetric> Assignments);

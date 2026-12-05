@@ -55,6 +55,13 @@ public sealed class AgentManagementService(
     ISchemaBindingResolver? schemaBindingResolver = null)
 {
     private const string JsonSchemaFormat = "json-schema";
+    public static ScopedPermissionDefinition CreatePermission { get; } = new("agents/create",
+        [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace],
+        AuthorizationPermissions.ResourcesWrite, AllowLegacyTokenGrant: false);
+
+    public static ScopedPermissionDefinition UpdatePermission { get; } = new("agents/update",
+        [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace],
+        AuthorizationPermissions.ResourcesWrite, AllowLegacyTokenGrant: false);
 
     public Task InitializeAsync(CancellationToken cancellationToken) => store.InitializeAsync(cancellationToken);
 
@@ -68,15 +75,30 @@ public sealed class AgentManagementService(
         await ValidateReferencesAsync(resource, scopeRef, cancellationToken);
     }
 
-    public async Task<StoredResource<AgentResource>> PutAgentAsync(AgentResource resource, string? ifMatch, bool ifNoneMatch, CancellationToken cancellationToken)
+    public Task<StoredResource<AgentResource>> PutAgentAsync(AgentResource resource, string? ifMatch, bool ifNoneMatch, CancellationToken cancellationToken)
     {
         ValidateResource(resource, AgentResourceKinds.Agent);
         ValidateDefinition(resource.Definition);
         var scopeRef = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(AgentResourceKinds.Agent);
-        var address = ScopedResourceAddress.Create(scopeRef, resource.Namespace, AgentResourceKinds.Agent, resource.Name);
-        var existing = await store.GetExactAsync<AgentResource>(address, cancellationToken);
+        return scopeOperations.WriteWithPermissionsAsync(resource, scopeRef, [CreatePermission.Name, UpdatePermission.Name],
+            async (permissions, token) =>
+            {
+                var address = ScopedResourceAddress.Create(scopeRef, resource.Namespace, AgentResourceKinds.Agent, resource.Name);
+                var existing = await store.GetExactAsync<AgentResource>(address, token);
+                var permission = existing is null ? CreatePermission.Name : UpdatePermission.Name;
+                if (!permissions.Contains(permission, StringComparer.Ordinal))
+                    throw new AuthorizationDeniedException(permission);
+                return await SaveAgentAsync(resource, scopeRef, existing, ifMatch, ifNoneMatch, token);
+            }, cancellationToken);
+    }
+
+    private async Task<StoredResource<AgentResource>> SaveAgentAsync(AgentResource resource, ResourceScopeRef scopeRef,
+        StoredResource<AgentResource>? existing, string? ifMatch, bool ifNoneMatch, CancellationToken cancellationToken)
+    {
+        // The authorized effect must remain a create or an update even if a concurrent writer changes the target.
+        if (existing is null) ifNoneMatch = true;
+        else ifMatch ??= existing.ETag;
         ValidatePreconditions(existing, ifMatch, ifNoneMatch);
-        ResourceScopePolicy.EnsureAllowed(resource, scopeRef);
         await ValidateReferencesAsync(resource, scopeRef, cancellationToken);
         var contracts = await ResolveContractsAsync(resource.Definition, scopeRef, resource.Namespace, cancellationToken);
         resource = resource with { Definition = contracts.Definition };
@@ -90,8 +112,7 @@ public sealed class AgentManagementService(
             ETag = null,
             Status = new ResourceStatus { ProvisioningState = ProvisioningState.Accepted }
         };
-        var stored = await scopeOperations.WriteAsync(desired, scopeRef, AuthorizationPermissions.ResourcesWrite,
-            token => store.PutExactAsync(scopeRef, desired, ifMatch, ifNoneMatch, token), cancellationToken);
+        var stored = await store.PutExactAsync(scopeRef, desired, ifMatch, ifNoneMatch, cancellationToken);
         if (existing is null)
             await eventBus.PublishAsync(new AgentCreated(stored.Value.Uid, stored.Value.Metadata.Name, stored.Value.Generation, timeProvider.GetUtcNow()), cancellationToken);
         else

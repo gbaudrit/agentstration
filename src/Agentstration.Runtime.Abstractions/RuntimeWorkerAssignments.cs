@@ -235,6 +235,8 @@ public interface IRuntimeWorkerAssignmentStore
     Task<IReadOnlyList<StoredRuntimeWorkerAssignment>> ListAsync(
         RuntimeWorkerAssignmentQuery query,
         CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<StoredRuntimeWorkerAssignment>>([]);
+    Task<IReadOnlyList<RuntimeAssignmentState>> ListRecentStatesAsync(ResourceScopeRef scopeRef, int take,
+        CancellationToken cancellationToken);
     Task<StoredRuntimeWorkerAssignment?> ClaimNextAsync(
         RuntimeWorkerClaimRequest request,
         byte[] ownershipTokenDigest,

@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.Resources;
 using Agentstration.Web.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -10,6 +11,7 @@ using Microsoft.Extensions.Localization;
 namespace Agentstration.Web.Pages.Account;
 
 [Authorize(Policy = AgentstrationPolicies.InteractiveUser)]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class PatModel(
     PersonalAccessTokenService personalAccessTokens,
     IdentityExperienceService identity,
@@ -21,7 +23,10 @@ public sealed class PatModel(
 
     public IReadOnlyList<PersonalAccessToken> Tokens { get; private set; } = [];
     public IReadOnlyList<ConsoleWorkspaceView> Workspaces { get; private set; } = [];
-    public IReadOnlySet<string> SupportedPermissions => PersonalAccessTokenService.SupportedPermissions;
+    public IReadOnlyList<ConsoleContextOptionView> AdministrativeScopes { get; private set; } = [];
+    public IEnumerable<string> SupportedPermissions => AdministrativeScopes.Count == 0
+        ? personalAccessTokens.WorkspacePermissions
+        : personalAccessTokens.ScopePermissions;
     public string? CreatedToken { get; private set; }
 
     public async Task OnGetAsync(CancellationToken cancellationToken) => await LoadAsync(cancellationToken);
@@ -33,12 +38,23 @@ public sealed class PatModel(
 
         try
         {
+            ResourceScopeRef? scope = null;
+            if (!string.IsNullOrEmpty(Input.ScopeRef))
+            {
+                if (!ResourceScopeRef.TryParse(Input.ScopeRef, out var selected))
+                {
+                    ModelState.AddModelError(string.Empty, localizer["TokenScopeInvalid"]);
+                    return Page();
+                }
+                scope = selected;
+            }
             var created = await personalAccessTokens.CreateAsync(
                 new(
                     Input.Name,
                     Input.WorkspaceId,
                     Input.Permissions,
-                    timeProvider.GetUtcNow().AddDays(Input.ExpiresInDays)),
+                    timeProvider.GetUtcNow().AddDays(Input.ExpiresInDays))
+                { ScopeRef = scope },
                 cancellationToken);
             CreatedToken = created.Token;
             Input = new();
@@ -68,6 +84,22 @@ public sealed class PatModel(
         return RedirectToPage("/Account/Pat");
     }
 
+    public async Task<IActionResult> OnPostRotateAsync(Guid tokenId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var replacement = await personalAccessTokens.RotateCurrentAsync(tokenId, cancellationToken);
+            CreatedToken = replacement.Token;
+        }
+        catch (Exception exception) when (exception is AuthorizationDeniedException or ArgumentException
+            or KeyNotFoundException or InvalidOperationException)
+        {
+            ModelState.AddModelError(string.Empty, localizer["TokenRotationFailed"]);
+        }
+        await LoadAsync(cancellationToken);
+        return Page();
+    }
+
     public async Task<IActionResult> OnPostRevokeAllAsync(CancellationToken cancellationToken)
     {
         await personalAccessTokens.RevokeAllCurrentAsync(cancellationToken);
@@ -83,7 +115,9 @@ public sealed class PatModel(
     private async Task LoadAsync(CancellationToken cancellationToken)
     {
         Tokens = await personalAccessTokens.ListCurrentAsync(cancellationToken);
-        Workspaces = (await identity.GetContextAsync(cancellationToken)).AvailableWorkspaces;
+        var context = await identity.GetContextAsync(cancellationToken);
+        Workspaces = context.AvailableWorkspaces;
+        AdministrativeScopes = context.AvailableContexts.Where(option => option.ScopeRef.Kind != ResourceScopeKind.Workspace).ToArray();
         if (Input.WorkspaceId == Guid.Empty) Input.WorkspaceId = Workspaces.FirstOrDefault()?.Id ?? Guid.Empty;
     }
 
@@ -94,6 +128,7 @@ public sealed class PatModel(
 
         [Required]
         public Guid WorkspaceId { get; set; }
+        public string? ScopeRef { get; set; }
 
         [Range(1, 365), Display(Name = "Expires in")]
         public int ExpiresInDays { get; set; } = 90;

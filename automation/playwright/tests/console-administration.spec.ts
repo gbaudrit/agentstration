@@ -50,4 +50,6 @@ test('Console navigation adapts to a mobile viewport @smoke @responsive', async 
   await expect(page.getByTestId(TestIds.console.sidebarToggle)).toBeVisible();
   await expect(page.getByTestId(TestIds.console.commandTrigger)).toBeHidden();
   await expect(page.getByTestId(TestIds.console.breadcrumb)).toBeHidden();
+  await pages.consoleAdministration.open(product.consoleUrl, '/account/pat', 'accountPat');
+  await expect(page.getByTestId(TestIds.consoleAdministration.patName)).toBeVisible();
 });

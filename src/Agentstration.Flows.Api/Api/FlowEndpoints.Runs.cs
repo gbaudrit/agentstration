@@ -20,7 +20,10 @@ public static partial class FlowEndpoints
 
     private static Task<IResult> CreateRunCoreAsync(FlowId flowId, CreateFlowRunRequest body, HttpContext context, HttpResponse response, RootFlowSubmissionService service, IFlowRunExecutionScope executionScopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
     {
-        var scope = CurrentScope(requestContext, body.ExecutionScopeRef);
+        var scope = CurrentScope(requestContext, body.ExecutionScopeRef) with
+        {
+            DelegatingCredentialId = requestContext.Current.Restriction?.PersonalAccessTokenId
+        };
         await executionScopes.ValidateAsync(scope, token);
         using var activeScope = executionScopes.Enter(scope);
         var startedBy = context.Features.Get<ResolvedPrincipalFeature>()?.DisplayName ?? scope.PrincipalId.ToString("D");
@@ -197,11 +200,13 @@ public static partial class FlowEndpoints
         return Results.Empty;
     });
 
-    private static Task<IResult> ListRunEventsAsync(string runId, string? scopeRef, long? afterSequence, FlowRunService service, IFlowRunExecutionScope executionScopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
+    private static Task<IResult> ListRunEventsAsync(string runId, string? scopeRef, long? afterSequence, FlowRunService service, IFlowRunExecutionScope executionScopes, ICurrentRequestContext requestContext, IScopedAuthorizationService authorization, CancellationToken token) => ExecuteAsync(async () =>
     {
         var scope = CurrentScope(requestContext, ParseScope(scopeRef));
         await executionScopes.ValidateAsync(scope, token);
-        return Results.Ok(await service.ListEventsAsync(scope, runId, Math.Max(0, afterSequence ?? 0), token));
+        var events = await service.ListEventsAsync(scope, runId, Math.Max(0, afterSequence ?? 0), token);
+        var includePayload = await DiagnosticsPayloadAccess.IsAllowedAsync(authorization, scope.AccessScopeRef, token);
+        return Results.Ok(includePayload ? events : events.Select(value => value.WithoutToolArguments()).ToArray());
     });
 
     private static async Task<StoredFlowRun> RequiredRunAsync(string id, FlowRunService service, FlowRunScope scope, CancellationToken token) =>

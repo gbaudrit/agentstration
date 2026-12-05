@@ -74,7 +74,8 @@ public sealed class WorkItemService(
             throw new WorkValidationException("work_execution_scope_mismatch", "The requested execution scope must match the authenticated scope.");
         var item = WorkItem.Create(
             command.Id ?? WorkItemId.New(), executionScope.Exact, command.Type, command.Instruction, now, command.Title, command.Description,
-            command.RequesterIdentity, command.CorrelationId, command.Metadata, command.RequestedAgentId, command.Inputs, command.Attachments, command.Flow);
+            command.RequesterIdentity, command.CorrelationId, command.Metadata, command.RequestedAgentId, command.Inputs, command.Attachments, command.Flow,
+            executionScope.DelegatingCredentialId);
         activity?.SetTag("work.item.id", item.Id.ToString());
         activity?.SetTag("work.correlation.id", item.CorrelationId.ToString());
         await repository.CreateAsync(item, cancellationToken);

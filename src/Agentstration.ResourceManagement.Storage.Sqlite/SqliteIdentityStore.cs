@@ -127,15 +127,85 @@ public sealed class SqliteIdentityStore(IDbContextFactory<ResourceManagementDbCo
     }
     public async Task<IReadOnlyList<RoleAssignment>> ListRoleAssignmentsAsync(Guid tenantId, Guid principalId, CancellationToken token) { await using var db = await CreateAsync(token); return (await db.RoleAssignments.AsNoTracking().Where(x => x.TenantId == tenantId && x.PrincipalId == principalId).ToArrayAsync(token)).Select(x => Map(x)!).ToArray(); }
     public async Task<IReadOnlyList<RoleAssignment>> ListRoleAssignmentsAsync(Guid principalId, CancellationToken token) { await using var db = await CreateAsync(token); return (await db.RoleAssignments.AsNoTracking().Where(x => x.PrincipalId == principalId).ToArrayAsync(token)).Select(x => Map(x)!).ToArray(); }
+    public async Task<IReadOnlyList<(RoleAssignment Assignment, RoleDefinition Role)>> ListAssignedRolesAsync(
+        Guid principalId, Guid? tenantId, IReadOnlyCollection<string>? scopes, CancellationToken token)
+    {
+        await using var db = await CreateAsync(token);
+        var assignments = db.RoleAssignments.AsNoTracking().Where(row => row.PrincipalId == principalId && row.PrincipalType == PrincipalType.User);
+        if (tenantId is { } tenant) assignments = assignments.Where(row => row.TenantId == tenant);
+        if (scopes is not null) assignments = assignments.Where(row => scopes.Contains(row.Scope));
+        var grants = await (from assignment in assignments
+                            join role in db.RoleDefinitions.AsNoTracking() on assignment.RoleDefinitionId equals role.Id
+                            select new { assignment, role }).ToArrayAsync(token);
+        return grants.Select(grant => (Map(grant.assignment)!, Map(grant.role)!)).ToArray();
+    }
+
+    public async Task<IReadOnlyList<RoleDefinition>> ListScopedRoleDefinitionsAsync(string namePrefix, CancellationToken token)
+    {
+        await using var db = await CreateAsync(token);
+        var roles = await db.RoleDefinitions.AsNoTracking()
+            .Where(role => !role.IsBuiltIn && role.Name.StartsWith(namePrefix))
+            .OrderBy(role => role.Name).ToArrayAsync(token);
+        return roles.Select(role => Map(role)!).ToArray();
+    }
+
     public Task AddRoleAssignmentAsync(RoleAssignment x, CancellationToken token) => AddAsync(db => db.RoleAssignments.Add(new() { Id = x.Id, TenantId = x.TenantId, PrincipalId = x.PrincipalId, PrincipalType = x.PrincipalType, RoleDefinitionId = x.RoleDefinitionId, Scope = x.Scope }), token);
     public async Task RemoveRoleAssignmentAsync(Guid id, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.RoleAssignments.SingleOrDefaultAsync(value => value.Id == id, token); if (row is null) return; db.RoleAssignments.Remove(row); await db.SaveChangesAsync(token); }
     public Task AppendAsync(SecurityAuditEvent x, CancellationToken token) => AddAsync(db => db.SecurityAuditEvents.Add(new() { Id = x.Id, Action = x.Action, Outcome = x.Outcome, ActorPrincipalId = x.ActorPrincipalId, TargetPrincipalId = x.TargetPrincipalId, TargetAccountId = x.TargetAccountId, TenantId = x.TenantId, WorkspaceId = x.WorkspaceId, ReasonCode = x.ReasonCode, CorrelationId = x.CorrelationId, OccurredAtUtcTicks = x.OccurredAt.UtcTicks }), token);
     public async Task<IReadOnlyList<SecurityAuditEvent>> ListLatestAsync(int limit, CancellationToken token) { await using var db = await CreateAsync(token); return (await db.SecurityAuditEvents.AsNoTracking().OrderByDescending(x => x.OccurredAtUtcTicks).ThenByDescending(x => x.Id).Take(Math.Clamp(limit, 1, 200)).ToArrayAsync(token)).Select(Map).ToArray(); }
     public async Task<PersonalAccessTokenCredential?> GetCredentialAsync(Guid tokenId, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.PersonalAccessTokens.AsNoTracking().SingleOrDefaultAsync(x => x.Id == tokenId, token); return row is null ? null : new PersonalAccessTokenCredential(Map(row), row.SecretHash.ToArray()); }
-    public async Task<IReadOnlyList<PersonalAccessToken>> ListAsync(Guid principalId, CancellationToken token) { await using var db = await CreateAsync(token); return (await db.PersonalAccessTokens.AsNoTracking().Where(x => x.PrincipalId == principalId).ToArrayAsync(token)).OrderByDescending(x => x.CreatedAt).Select(Map).ToArray(); }
-    public Task AddAsync(PersonalAccessTokenCredential credential, CancellationToken token) => AddAsync(db => { var x = credential.Token; db.PersonalAccessTokens.Add(new() { Id = x.Id, PrincipalId = x.PrincipalId, WorkspaceId = x.WorkspaceId, Name = x.Name, TokenPrefix = x.TokenPrefix, SecretHash = credential.SecretHash.ToArray(), PermissionsJson = JsonSerializer.Serialize(x.Permissions, JsonOptions), CreatedAt = x.CreatedAt, ExpiresAt = x.ExpiresAt, LastUsedAt = x.LastUsedAt, RevokedAt = x.RevokedAt }); }, token);
+    public async Task<IReadOnlyList<PersonalAccessToken>> ListAsync(Guid principalId, CancellationToken token, Guid? workspaceId = null)
+    {
+        await using var db = await CreateAsync(token);
+        return (await db.PersonalAccessTokens.AsNoTracking()
+            .Where(x => x.PrincipalId == principalId && (workspaceId == null || x.WorkspaceId == workspaceId)).ToArrayAsync(token)).OrderByDescending(x => x.CreatedAt).Select(Map).ToArray();
+    }
+    public Task AddAsync(PersonalAccessTokenCredential credential, CancellationToken token) =>
+        AddAsync(db => db.PersonalAccessTokens.Add(ToRow(credential)), token);
+
+    public async Task<bool> ReplaceAsync(Guid tokenId, PersonalAccessTokenCredential replacement, CancellationToken token)
+    {
+        await using var db = await CreateAsync(token);
+        await using var transaction = await db.Database.BeginTransactionAsync(token);
+        var next = replacement.Token;
+        var retired = await db.PersonalAccessTokens.Where(row => row.Id == tokenId
+                && row.PrincipalId == next.PrincipalId && row.WorkspaceId == next.WorkspaceId
+                && row.RevokedAt == null && row.ExpiresAt == next.ExpiresAt)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.RevokedAt, next.CreatedAt), token);
+        if (retired != 1) return false;
+        db.PersonalAccessTokens.Add(ToRow(replacement));
+        await db.SaveChangesAsync(token);
+        await transaction.CommitAsync(token);
+        return true;
+    }
+
+    private static PersonalAccessTokenRow ToRow(PersonalAccessTokenCredential credential)
+    {
+        var value = credential.Token;
+        return new PersonalAccessTokenRow
+        {
+            Id = value.Id,
+            PrincipalId = value.PrincipalId,
+            WorkspaceId = value.WorkspaceId,
+            Name = value.Name,
+            TokenPrefix = value.TokenPrefix,
+            SecretHash = credential.SecretHash.ToArray(),
+            PermissionsJson = JsonSerializer.Serialize(new PersonalAccessTokenGrants(value.LogicalScope, value.Permissions, value.ParentTokenId, value.BootstrapManaged), JsonOptions),
+            CreatedAt = value.CreatedAt,
+            ExpiresAt = value.ExpiresAt,
+            LastUsedAt = value.LastUsedAt,
+            RevokedAt = value.RevokedAt
+        };
+    }
     public async Task<bool> RevokeAsync(Guid tokenId, Guid principalId, DateTimeOffset revokedAt, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.PersonalAccessTokens.SingleOrDefaultAsync(x => x.Id == tokenId && x.PrincipalId == principalId, token); if (row is null) return false; if (row.RevokedAt is null) { row.RevokedAt = revokedAt; await db.SaveChangesAsync(token); } return true; }
-    public async Task<int> RevokeAllAsync(Guid principalId, DateTimeOffset revokedAt, CancellationToken token) { await using var db = await CreateAsync(token); var rows = await db.PersonalAccessTokens.Where(x => x.PrincipalId == principalId && x.RevokedAt == null).ToArrayAsync(token); foreach (var row in rows) row.RevokedAt = revokedAt; if (rows.Length > 0) await db.SaveChangesAsync(token); return rows.Length; }
+    public async Task<int> RevokeAllAsync(Guid principalId, DateTimeOffset revokedAt, CancellationToken token, Guid? workspaceId = null)
+    {
+        await using var db = await CreateAsync(token);
+        return await db.PersonalAccessTokens
+            .Where(row => row.PrincipalId == principalId && row.RevokedAt == null
+                && (workspaceId == null || row.WorkspaceId == workspaceId))
+            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.RevokedAt, revokedAt), token);
+    }
     public async Task RecordUseAsync(Guid tokenId, DateTimeOffset usedAt, TimeSpan minimumInterval, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.PersonalAccessTokens.SingleOrDefaultAsync(x => x.Id == tokenId, token); if (row is null || row.LastUsedAt is { } previous && usedAt - previous < minimumInterval) return; row.LastUsedAt = usedAt; await db.SaveChangesAsync(token); }
     private async Task<ResourceManagementDbContext> CreateAsync(CancellationToken token) => await contextFactory.CreateDbContextAsync(token);
     private async Task AddAsync(Action<ResourceManagementDbContext> add, CancellationToken token) { await using var db = await CreateAsync(token); add(db); try { await db.SaveChangesAsync(token); } catch (DbUpdateException ex) { throw new ResourceConcurrencyException(ex.InnerException?.Message ?? ex.Message); } }
@@ -155,7 +225,21 @@ public sealed class SqliteIdentityStore(IDbContextFactory<ResourceManagementDbCo
     private static RoleDefinition? Map(RoleDefinitionRow? x) => x is null ? null : new(x.Id, x.Name, x.DisplayName, JsonSerializer.Deserialize<string[]>(x.PermissionsJson, JsonOptions) ?? [], x.IsBuiltIn);
     private static RoleAssignment? Map(RoleAssignmentRow? x) => x is null ? null : new(x.Id, x.TenantId, x.PrincipalId, x.PrincipalType, x.RoleDefinitionId, x.Scope);
     private static SecurityAuditEvent Map(SecurityAuditRow x) => new(x.Id, x.Action, x.Outcome, x.ActorPrincipalId, x.TargetPrincipalId, x.TargetAccountId, x.TenantId, x.WorkspaceId, x.ReasonCode, x.CorrelationId, new DateTimeOffset(x.OccurredAtUtcTicks, TimeSpan.Zero));
-    private static PersonalAccessToken Map(PersonalAccessTokenRow x) => new(x.Id, x.PrincipalId, x.WorkspaceId, x.Name, x.TokenPrefix, JsonSerializer.Deserialize<string[]>(x.PermissionsJson, JsonOptions) ?? [], x.CreatedAt, x.ExpiresAt, x.LastUsedAt, x.RevokedAt);
+    private static PersonalAccessToken Map(PersonalAccessTokenRow value)
+    {
+        using var document = JsonDocument.Parse(value.PermissionsJson);
+        var grants = document.RootElement.ValueKind == JsonValueKind.Array
+            ? new PersonalAccessTokenGrants(null, document.RootElement.Deserialize<string[]>(JsonOptions) ?? [])
+            : document.RootElement.Deserialize<PersonalAccessTokenGrants>(JsonOptions)
+                ?? throw new InvalidOperationException("The persisted credential grants are invalid.");
+        return new PersonalAccessToken(value.Id, value.PrincipalId, value.WorkspaceId, value.Name, value.TokenPrefix,
+            grants.Permissions, value.CreatedAt, value.ExpiresAt, value.LastUsedAt, value.RevokedAt)
+        {
+            LogicalScope = grants.LogicalScope,
+            ParentTokenId = grants.ParentTokenId,
+            BootstrapManaged = grants.BootstrapManaged
+        };
+    }
     private sealed record PersistedPrincipalPreferences(
         ThemePreference Theme,
         string? Language = null,

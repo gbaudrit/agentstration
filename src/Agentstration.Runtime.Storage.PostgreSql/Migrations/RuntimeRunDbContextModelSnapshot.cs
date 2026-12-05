@@ -218,6 +218,8 @@ namespace Agentstration.Runtime.Storage.PostgreSql.Migrations
 
                     b.HasKey("ScopeRef", "AssignmentId");
 
+                    b.HasIndex("ScopeRef", "UpdatedAt", "AssignmentId");
+
                     b.HasIndex("State", "LeaseExpiresAt");
 
                     b.HasIndex("State", "ActiveWorkerId", "ActiveWorkerSessionId");

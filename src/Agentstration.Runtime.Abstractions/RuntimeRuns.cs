@@ -35,6 +35,8 @@ public sealed record RuntimeRunScope(
     Guid PrincipalId)
 {
     public ResourceScopeRef? LogicalScopeRef { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? DelegatingCredentialId { get; init; }
     public ResourceScopeRef ScopeRef => WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)
         : TenantId != Guid.Empty
@@ -107,6 +109,8 @@ public sealed record RuntimeToolCall
     public string? AgentName { get; init; }
     public int? EstimatedResultTokens { get; init; }
     public bool HasResponse { get; init; }
+    public RuntimeToolCall WithoutPayload() => Arguments is null && Result is null
+        ? this : this with { Arguments = null, Result = null };
     public string? Arguments { get; init; }
     public string? Result { get; init; }
     public string? Error { get; init; }
@@ -158,6 +162,11 @@ public sealed record RuntimeRun
     public required RuntimeRunStatus Status { get; init; }
     public string? ETag { get; init; }
     public ResourceScopeRef ExecutionScopeRef => Scope.ScopeRef;
+
+    public RuntimeRun WithoutToolPayloads() => this with
+    {
+        Status = Status with { ToolCalls = Status.ToolCalls.Select(call => call.WithoutPayload()).ToArray() }
+    };
 }
 
 public sealed record RuntimeRunEvent
@@ -178,6 +187,7 @@ public sealed record RuntimeRunEvent
     public RuntimeRunState? State { get; init; }
     public RuntimeToolCall? ToolCall { get; init; }
     public RuntimeModelCall? ModelCall { get; init; }
+    public RuntimeRunEvent WithoutToolPayload() => ToolCall is null ? this : this with { ToolCall = ToolCall.WithoutPayload() };
 }
 
 public sealed record StoredRuntimeRun(RuntimeRun Value, string ETag, DateTimeOffset UpdatedAt);

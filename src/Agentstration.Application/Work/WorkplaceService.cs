@@ -35,7 +35,8 @@ public sealed record OperationalWorkTaskPage(IReadOnlyList<WorkTask> Items, int 
 
 public interface IWorkplaceEventSink
 {
-    Task PublishAsync(WorkplaceEventContract workplaceEvent, CancellationToken cancellationToken);
+    Task PublishAsync(Guid ownerPrincipalId, WorkplaceEventContract workplaceEvent, CancellationToken cancellationToken);
+    Task PublishWorkspaceNotificationAsync(NotificationCreatedEvent notification, CancellationToken cancellationToken);
 }
 public interface IWorkplaceExternalInputResponder
 {

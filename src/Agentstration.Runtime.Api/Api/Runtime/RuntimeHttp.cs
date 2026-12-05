@@ -26,7 +26,8 @@ internal static class RuntimeHttp
         if (current.WorkspaceId != Guid.Empty)
             return RuntimeRunScope.Workspace(current.TenantId, new WorkspaceId(current.WorkspaceId), current.PrincipalId) with
             {
-                LogicalScopeRef = logicalCurrent == physicalCurrent ? null : logicalCurrent
+                LogicalScopeRef = logicalCurrent == physicalCurrent ? null : logicalCurrent,
+                DelegatingCredentialId = current.Restriction?.PersonalAccessTokenId
             };
         return requested.Kind switch
         {
@@ -46,6 +47,7 @@ internal static class RuntimeHttp
         catch (RuntimeRunNotFoundException exception) { return Results.Problem(statusCode: 404, title: "run_not_found", detail: exception.Message); }
         catch (RuntimeRunNotTerminalException exception) { return Results.Problem(statusCode: 409, title: "run_not_terminal", detail: exception.Message); }
         catch (RuntimeRunConcurrencyException exception) { return Results.Problem(statusCode: 412, title: "precondition_failed", detail: exception.Message); }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
         catch (RuntimeRunValidationException exception) { return Results.Problem(statusCode: 400, title: exception.Code, detail: exception.Message); }
         catch (ResourceNotFoundException exception) { return Results.Problem(statusCode: 404, title: "resource_not_found", detail: exception.Message); }
         catch (ResourceConcurrencyException exception) { return Results.Problem(statusCode: 409, title: "resource_version_conflict", detail: exception.Message); }
@@ -53,10 +55,10 @@ internal static class RuntimeHttp
         catch (InvalidOperationException exception) { return Results.Problem(statusCode: 409, title: "operation_conflict", detail: exception.Message); }
     }
 
-    public static IResult RunResult(StoredRuntimeRun stored, HttpResponse response, int statusCode)
+    public static IResult RunResult(StoredRuntimeRun stored, HttpResponse response, int statusCode, bool includeToolPayloads = false)
     {
         response.Headers.ETag = stored.ETag;
-        return Results.Json(stored.Value, statusCode: statusCode);
+        return Results.Json(includeToolPayloads ? stored.Value : stored.Value.WithoutToolPayloads(), statusCode: statusCode);
     }
 
     public static void RequireApiVersion(HttpRequest request)
