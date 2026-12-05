@@ -20,7 +20,10 @@ public static partial class FlowEndpoints
 
     private static Task<IResult> CreateRunCoreAsync(FlowId flowId, CreateFlowRunRequest body, HttpContext context, HttpResponse response, RootFlowSubmissionService service, IFlowRunExecutionScope executionScopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
     {
-        var scope = CurrentScope(requestContext, body.ExecutionScopeRef);
+        var scope = CurrentScope(requestContext, body.ExecutionScopeRef) with
+        {
+            DelegatingCredentialId = requestContext.Current.Restriction?.PersonalAccessTokenId
+        };
         await executionScopes.ValidateAsync(scope, token);
         using var activeScope = executionScopes.Enter(scope);
         var startedBy = context.Features.Get<ResolvedPrincipalFeature>()?.DisplayName ?? scope.PrincipalId.ToString("D");

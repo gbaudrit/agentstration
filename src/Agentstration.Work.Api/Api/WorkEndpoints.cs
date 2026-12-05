@@ -198,6 +198,8 @@ public static class WorkEndpoints
     {
         var current = requestContext.Current;
         var requested = requestedScopeRef ?? ResourceScopeRef.Workspace(current.WorkspaceId);
+        if (current.Restriction is { } restriction && requested != ResourceScopeRef.Workspace(restriction.WorkspaceId))
+            throw new AuthorizationDeniedException(AuthorizationPermissions.RunsExecute);
         return requested.Kind switch
         {
             ResourceScopeKind.Instance => FlowRunScope.Instance(current.PrincipalId),
@@ -248,6 +250,7 @@ public static class WorkEndpoints
         try { return await action(); }
         catch (KeyNotFoundException exception) { return Results.Problem(statusCode: 404, title: "workitem_not_found", detail: exception.Message); }
         catch (WorkItemConcurrencyException exception) { return Results.Problem(statusCode: 412, title: "precondition_failed", detail: exception.Message); }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
         catch (WorkValidationException exception) { return Results.Problem(statusCode: 400, title: exception.Code, detail: exception.Message); }
         catch (WorkTransitionException exception) { return Results.Problem(statusCode: 409, title: exception.Code, detail: exception.Message); }
         catch (ArgumentException exception) { return Results.Problem(statusCode: 400, title: "validation_failed", detail: exception.Message); }

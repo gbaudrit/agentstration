@@ -89,7 +89,7 @@ public static partial class FlowEndpoints
         var draft = await drafts.GetExactAsync(workspaceId, ownerScope, new FlowId(id), token) ?? throw new FlowNotFoundException(new FlowId(id));
         var validation = await drafts.ValidateExactAsync(workspaceId, ownerScope, new FlowId(id), token);
         if (!validation.IsValid) throw new FlowValidationException("flow_validation_failed", "The Flow Draft contains validation errors and cannot run.");
-        var scope = CurrentScope(requestContext);
+        var scope = CurrentScope(requestContext) with { DelegatingCredentialId = requestContext.Current.Restriction?.PersonalAccessTokenId };
         var startedBy = context.Features.Get<ResolvedPrincipalFeature>()?.DisplayName ?? scope.PrincipalId.ToString("D");
         var stored = await runs.CreateDraftAsync(draft.Value, body.Trigger, startedBy, body.CorrelationId, body.Input, scope, token, body.PersistToolResponses, body.PersistToolArguments);
         response.Headers.Location = $"/api/flowRuns/{stored.Value.Id}";
@@ -169,7 +169,7 @@ public static partial class FlowEndpoints
         var draft = await drafts.GetExactAsync(workspaceId, ownerScope, flowId, token) ?? throw new FlowNotFoundException(flowId);
         var validation = await drafts.ValidateExactAsync(workspaceId, ownerScope, flowId, token);
         if (!validation.IsValid) throw new FlowValidationException("flow_validation_failed", "The Flow Draft contains validation errors and cannot run.");
-        var scope = CurrentScope(requestContext);
+        var scope = CurrentScope(requestContext) with { DelegatingCredentialId = requestContext.Current.Restriction?.PersonalAccessTokenId };
         var startedBy = context.Features.Get<ResolvedPrincipalFeature>()?.DisplayName ?? scope.PrincipalId.ToString("D");
         var stored = await runs.CreateDraftAsync(draft.Value, body.Trigger, startedBy, body.CorrelationId, body.Input, scope, token, body.PersistToolResponses, body.PersistToolArguments);
         response.Headers.Location = $"/api/flowRuns/{stored.Value.Id}";
