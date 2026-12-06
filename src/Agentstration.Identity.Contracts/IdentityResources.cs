@@ -297,6 +297,7 @@ public sealed record LocalPrincipalProvisioning(
 
 public interface ILocalPrincipalProvisioner
 {
+    Task ValidateTargetWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken);
     Task<Principal> ProvisionAsync(LocalPrincipalProvisioning request, CancellationToken cancellationToken);
 }
 

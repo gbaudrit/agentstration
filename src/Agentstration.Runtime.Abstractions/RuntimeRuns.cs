@@ -205,6 +205,8 @@ public interface IRuntimeRunStore
     Task<IReadOnlyList<RuntimeRunEvent>> ListEventsAsync(WorkspaceId workspaceId, string runId, long afterSequence, CancellationToken cancellationToken);
     Task<StoredRuntimeRun?> GetExactAsync(ResourceScopeRef scopeRef, string runId, CancellationToken cancellationToken) =>
         GetAsync(RequiredWorkspace(scopeRef), runId, cancellationToken);
+    /// <summary>Reads only the stored execution scope for trusted system and runtime processing.</summary>
+    Task<RuntimeRunScope?> GetScopeExactAsync(ResourceScopeRef scopeRef, string runId, CancellationToken cancellationToken);
     Task<IReadOnlyList<StoredRuntimeRun>> ListExactAsync(ResourceScopeRef scopeRef, string? agentResourceId, int skip, int take, CancellationToken cancellationToken) =>
         ListAsync(RequiredWorkspace(scopeRef), agentResourceId, skip, take, cancellationToken);
     Task DeleteExactAsync(ResourceScopeRef scopeRef, string runId, string expectedETag, CancellationToken cancellationToken) =>

@@ -203,6 +203,17 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
         return document is null ? null : ToRun(document);
     }
 
+    public async Task<FlowRunScope?> GetRunScopeExactAsync(ResourceScopeRef executionScopeRef, string runId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var scope = await context.Database.SqlQuery<string?>($"""
+            SELECT "Payload"::jsonb ->> 'scope' AS "Value"
+            FROM flow."FlowResources"
+            WHERE "Key" = {RunKey(executionScopeRef, runId)}
+            """).SingleOrDefaultAsync(cancellationToken);
+        return scope is null ? null : JsonSerializer.Deserialize<FlowRunScope>(scope, JsonOptions);
+    }
+
     public async Task<StoredFlowRun?> GetRunAsync(FlowRunScope scope, string runId, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);

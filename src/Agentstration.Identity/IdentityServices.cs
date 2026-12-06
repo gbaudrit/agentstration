@@ -1,4 +1,5 @@
 using Agentstration.Identity.Contracts;
+using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 using Agentstration.Triggers;
 
@@ -232,6 +233,9 @@ public sealed class LocalPrincipalProvisioner(
     ISecurityAuditWriter audit,
     TimeProvider timeProvider) : ILocalPrincipalProvisioner
 {
+    public async Task ValidateTargetWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken) =>
+        _ = await ResolveTargetWorkspaceAsync(workspaceId, cancellationToken);
+
     public async Task<Principal> ProvisionAsync(LocalPrincipalProvisioning request, CancellationToken cancellationToken)
     {
         if (requestContext.ActorPrincipalId is not Guid actorPrincipalId
@@ -239,9 +243,7 @@ public sealed class LocalPrincipalProvisioner(
             throw new AuthorizationDeniedException("platform/admin");
         if (await store.FindLocalIdentityAsync(request.AccountId, cancellationToken) is not null)
             throw new InvalidOperationException("The local account is already linked.");
-        var workspace = await store.GetWorkspaceAsync(request.WorkspaceId, cancellationToken)
-            ?? throw new ArgumentException("The target Workspace does not exist.", nameof(request));
-        if (workspace.Status != WorkspaceStatus.Active) throw new ArgumentException("The target Workspace is disabled.", nameof(request));
+        var workspace = await ResolveTargetWorkspaceAsync(request.WorkspaceId, cancellationToken);
         await BuiltInIdentityRoles.EnsureAsync(store, cancellationToken);
         var role = await store.FindRoleDefinitionByNameAsync(request.Role, cancellationToken);
         if (role is null || !BuiltInIdentityRoles.Names.Contains(role.Name, StringComparer.Ordinal))
@@ -263,5 +265,22 @@ public sealed class LocalPrincipalProvisioner(
             WorkspaceId: workspace.Id,
             ReasonCode: $"role-{role.Name.ToLowerInvariant()}"), cancellationToken);
         return principal;
+    }
+
+    private async Task<Workspace> ResolveTargetWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken)
+    {
+        var scope = requestContext.SignedDelegationScope;
+        if (scope is { Kind: ResourceScopeKind.Workspace, TargetId: var signedWorkspaceId } && signedWorkspaceId != workspaceId)
+            throw new AuthorizationDeniedException("platform/admin");
+
+        var workspace = scope is { Kind: ResourceScopeKind.Tenant, TargetId: { } tenantId }
+            ? await store.GetWorkspaceAsync(tenantId, workspaceId, cancellationToken)
+            : await store.GetWorkspaceAsync(workspaceId, cancellationToken);
+        if ((scope is { Kind: ResourceScopeKind.Tenant } && workspace is null)
+            || workspace is { Kind: not WorkspaceKind.Business })
+            throw new AuthorizationDeniedException("platform/admin");
+        if (workspace is null) throw new ArgumentException("The target Workspace does not exist.", nameof(workspaceId));
+        if (workspace.Status != WorkspaceStatus.Active) throw new ArgumentException("The target Workspace is disabled.", nameof(workspaceId));
+        return workspace;
     }
 }

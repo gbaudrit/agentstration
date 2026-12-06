@@ -23,7 +23,7 @@ public sealed class InternalDelegationService(
     Microsoft.Extensions.Options.IOptions<InternalDelegationOptions> options,
     TimeProvider timeProvider)
 {
-    public async Task<BffDelegationResponse?> IssueAsync(
+    public async Task<(BffDelegationResponse? Delegation, bool AuthenticationFailed)> IssueAsync(
         BffDelegationRequest request,
         CancellationToken cancellationToken)
     {
@@ -31,7 +31,7 @@ public sealed class InternalDelegationService(
             || request.PrincipalId == Guid.Empty || request.TenantId == Guid.Empty || request.WorkspaceId == Guid.Empty
             || request.SessionId.Length != 43 || request.SessionId.Any(value =>
                 !char.IsAsciiLetterOrDigit(value) && value != '-' && value != '_'))
-            return null;
+            return (null, false);
 
         var validation = await authority.ValidateAsync(new(
             request.PrincipalId,
@@ -40,11 +40,13 @@ public sealed class InternalDelegationService(
             request.AuthenticationMethod,
             request.Provider,
             request.AuthenticationVersion), cancellationToken);
-        if (!validation.Active || validation.Identity is not { } identity
+        if (!validation.Active)
+            return (null, validation.ReasonCode != BffSessionValidationResponse.ScopeDenied);
+        if (validation.Identity is not { } identity
             || identity.PrincipalId != request.PrincipalId
             || identity.TenantId != request.TenantId
             || identity.WorkspaceId != request.WorkspaceId)
-            return null;
+            return (null, false);
 
         var now = timeProvider.GetUtcNow();
         var expiresAt = now.AddSeconds(options.Value.LifetimeSeconds);
@@ -67,6 +69,6 @@ public sealed class InternalDelegationService(
             Expires = expiresAt.UtcDateTime,
             SigningCredentials = new SigningCredentials(keys.SigningKey, SecurityAlgorithms.RsaSha256)
         };
-        return new(InternalDelegationDefaults.TokenPrefix + new JsonWebTokenHandler().CreateToken(descriptor), expiresAt);
+        return (new(InternalDelegationDefaults.TokenPrefix + new JsonWebTokenHandler().CreateToken(descriptor), expiresAt), false);
     }
 }

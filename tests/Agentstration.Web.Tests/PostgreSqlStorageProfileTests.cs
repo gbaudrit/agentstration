@@ -202,7 +202,11 @@ public sealed class PostgreSqlStorageProfileTests
     private static async Task AssertRuntimeRunVersionAsync(IServiceProvider services, Guid tenantId, Guid workspaceId, bool create)
     {
         var store = services.GetRequiredService<IRuntimeRunStore>();
-        var scope = RuntimeRunScope.Workspace(tenantId, new(workspaceId), Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc"));
+        var scope = RuntimeRunScope.Workspace(tenantId, new(workspaceId), Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc")) with
+        {
+            LogicalScopeRef = ResourceScopeRef.Tenant(tenantId),
+            DelegatingCredentialId = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd")
+        };
         const string runId = "canonical-api-version";
         if (create)
         {
@@ -232,6 +236,8 @@ public sealed class PostgreSqlStorageProfileTests
         var restored = await store.GetExactAsync(scope.ScopeRef, runId, default);
         Assert.IsNotNull(restored);
         Assert.AreEqual("agentstration.io/v1", restored.Value.ApiVersion);
+        Assert.AreEqual(scope, await store.GetScopeExactAsync(scope.ScopeRef, runId, default));
+        Assert.IsNull(await store.GetScopeExactAsync(ResourceScopeRef.Workspace(Guid.NewGuid()), runId, default));
         Assert.AreEqual(RuntimeRunState.Cancelled, restored.Value.Status.State);
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(restored.Value, JsonOptions));
         Assert.AreEqual("agentstration.io/v1", document.RootElement.GetProperty("apiVersion").GetString());

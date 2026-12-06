@@ -51,16 +51,16 @@ public sealed class RuntimeExecutionMaterialResolver(
             switch (assignment.TargetKind)
             {
                 case RuntimeAssignmentTargetKind.RuntimeRun:
-                    var runtime = await runtimeRuns.GetExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
+                    var runtime = await runtimeRuns.GetScopeExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
                         ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Runtime Run was not found.");
-                    if (runtime.Value.Scope.DelegatingCredentialId is not null)
-                        await runtimeScopes.ValidateAsync(runtime.Value.Scope, cancellationToken);
+                    if (runtime.DelegatingCredentialId is not null)
+                        await runtimeScopes.ValidateAsync(runtime, cancellationToken);
                     break;
                 case RuntimeAssignmentTargetKind.FlowRun:
-                    var flow = await flowRuns.GetRunExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
+                    var flow = await flowRuns.GetRunScopeExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
                         ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Flow Run was not found.");
-                    if (flow.Value.Scope.DelegatingCredentialId is not null)
-                        await flowScopes.ValidateAsync(flow.Value.Scope, cancellationToken);
+                    if (flow.DelegatingCredentialId is not null)
+                        await flowScopes.ValidateAsync(flow, cancellationToken);
                     break;
                 default:
                     throw new RuntimeExecutionMaterialException("execution_target_unsupported", "The assignment target is unsupported.");

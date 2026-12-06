@@ -818,6 +818,8 @@ public sealed class ToolExecutionLifecycleTests
         public Task<StoredRuntimeRun> CreateAsync(RuntimeRun value, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<StoredRuntimeRun?> GetAsync(WorkspaceId workspaceId, string runId, CancellationToken cancellationToken) =>
             Task.FromResult<StoredRuntimeRun?>(workspaceId == Current.Value.WorkspaceId && runId == Current.Value.Id ? Current : null);
+        public Task<RuntimeRunScope?> GetScopeExactAsync(ResourceScopeRef scopeRef, string runId, CancellationToken cancellationToken) =>
+            Task.FromResult(scopeRef == Current.Value.ExecutionScopeRef && runId == Current.Value.Id ? Current.Value.Scope : null);
         public Task<IReadOnlyList<StoredRuntimeRun>> ListAsync(WorkspaceId workspaceId, string? agentResourceId, int skip, int take, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<RuntimeRunKey>> ListRecoverableAsync(int skip, int take, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task DeleteAsync(WorkspaceId workspaceId, string runId, string expectedETag, CancellationToken cancellationToken) => throw new NotSupportedException();

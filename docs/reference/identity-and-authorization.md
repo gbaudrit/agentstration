@@ -273,7 +273,7 @@ Interactive sessions can list, rotate, and revoke PATs. A PAT with `pats/issue-s
 
 `PlatformAdmin` is a persisted instance grant, not a Workspace role. Workspace Owner or Admin never implies Platform administrator. Conversely, a Platform administrator needs no membership or role assignment: the authorization boundary grants the complete permission catalog for every active Tenant and Workspace, subject to narrower credential restrictions such as PAT scope.
 
-An active Platform administrator can list grants, grant the role to another active Principal, and revoke another Principal. Console server delegations for administrator grants, external identity changes, local account listings and local account status changes must be signed for the Instance. From the organization member list, select Instance administration to list, enable or disable local accounts. A Workspace member’s details link to the same principal in Instance context for role and external identity administration. A Workspace-signed delegation can create a local account with its initial membership in that Workspace. A Tenant-signed delegation can create one in a business Workspace belonging to that Tenant. The Console filters the Workspace picker to match the selected scope.
+An active Platform administrator can list grants, grant the role to another active Principal, and revoke another Principal. Console server delegations for administrator grants, external identity changes, local account listings and local account status changes must be signed for the Instance. From the organization member list, select Instance administration to list, enable or disable local accounts. A Workspace member’s details link to the same principal in Instance context for role and external identity administration. Creating a local account always requires an active business Workspace for its initial membership. A Workspace-signed delegation can create a local account in that Workspace. A Tenant-signed delegation can create one in a business Workspace belonging to that Tenant. The Console filters the Workspace picker to match the selected scope.
 
 A signed Tenant operations context uses active Tenant membership for a non-Platform administrator. The API still checks current permissions for each action. If an authenticated Console session requests an unavailable scope, the Console returns an access denial and retains that session.
 
@@ -359,7 +359,7 @@ There is no auto-linking by email, IdP tenant-to-Workspace mapping, provider use
 | `DELETE /api/identity/principals/{principalId}/pat/{tokenId}` | PlatformAdmin | revoke one PAT for another Principal |
 | `DELETE /api/identity/principals/{principalId}/pat` | PlatformAdmin | revoke all PATs for another Principal |
 
-API cookie handlers return 401/403 instead of redirecting. Independently deployed API clients should use audience-bound Bearer tokens.
+API cookie handlers return 401/403 instead of redirecting. Independently deployed API clients should use audience-bound Bearer tokens. In the separated Console, a requested context that is unavailable to an otherwise valid session returns 403 at selection or delegation issuance. The browser session remains available to open an authorized context.
 
 ## Console and Razor UI
 

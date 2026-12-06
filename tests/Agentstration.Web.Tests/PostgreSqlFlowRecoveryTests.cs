@@ -52,7 +52,13 @@ public sealed class PostgreSqlFlowRecoveryTests
         var repository = provider.GetRequiredService<IFlowRepository>();
         await repository.InitializeAsync(default);
         var principal = Guid.NewGuid();
-        var scopes = new[] { FlowRunScope.Instance(principal), FlowRunScope.Tenant(Guid.NewGuid(), principal), FlowRunScope.Workspace(Guid.NewGuid(), new(Guid.NewGuid()), principal) };
+        var tenantId = Guid.NewGuid();
+        var delegated = FlowRunScope.Workspace(tenantId, new(Guid.NewGuid()), principal) with
+        {
+            LogicalScopeRef = ResourceScopeRef.Tenant(tenantId),
+            DelegatingCredentialId = Guid.NewGuid()
+        };
+        var scopes = new[] { FlowRunScope.Instance(principal), FlowRunScope.Tenant(tenantId, principal), delegated };
         var expected = new List<FlowRunKey>();
         var original = new List<StoredFlowRun>();
         for (var index = 0; index < 621; index++)
@@ -79,6 +85,9 @@ public sealed class PostgreSqlFlowRecoveryTests
         // Model the old PostgreSQL bug in both directions: active payload/terminal metadata and vice versa.
         await context.Database.ExecuteSqlRawAsync("UPDATE flow.\"FlowResources\" SET \"Status\" = CASE WHEN \"Status\" IN (0, 1, 2, 7) THEN 3 ELSE 0 END WHERE \"Kind\" = 'run'");
         await context.Database.MigrateAsync();
+        foreach (var scope in scopes)
+            Assert.AreEqual(scope, await repository.GetRunScopeExactAsync(scope.ScopeRef, "same-id-0000", default));
+        Assert.IsNull(await repository.GetRunScopeExactAsync(ResourceScopeRef.Workspace(Guid.NewGuid()), "same-id-0000", default));
         foreach (var stored in original)
         {
             var repaired = (await repository.GetRunExactAsync(stored.Value.Scope.ScopeRef, stored.Value.Id, default))!;

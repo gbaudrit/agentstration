@@ -445,16 +445,28 @@ public sealed partial class SecurityApiTests
         var otherTenant = new Tenant(Guid.NewGuid(), "other-tenant", "Other tenant", TenantStatus.Active, now);
         var sibling = new Workspace(Guid.NewGuid(), identity.TenantId, "sibling", "Sibling", WorkspaceStatus.Active, now);
         var foreign = new Workspace(Guid.NewGuid(), otherTenant.Id, "foreign", "Foreign", WorkspaceStatus.Active, now);
+        var disabled = new Workspace(Guid.NewGuid(), identity.TenantId, "disabled", "Disabled", WorkspaceStatus.Disabled, now);
         await identities.AddTenantAsync(otherTenant, default);
         await identities.AddWorkspaceAsync(sibling, default);
         await identities.AddWorkspaceAsync(foreign, default);
+        await identities.AddWorkspaceAsync(disabled, default);
         using var tenantAdministrator = await DelegatedClientAsync(identity.TenantId, tenantWorkspace.Id);
         await AssertAccountCreationDeniedAsync(workspace, sibling.Id, "delegated-sibling");
         await AssertAccountCreationDeniedAsync(workspace, foreign.Id, "delegated-foreign");
         await AssertAccountCreationDeniedAsync(tenantAdministrator, foreign.Id, "delegated-foreign");
+        await AssertAccountCreationDeniedAsync(instance, selectedContext.Identity.WorkspaceId, "instance-operations-account");
+        await AssertAccountCreationDeniedAsync(instance, tenantWorkspace.Id, "tenant-operations-account");
+        await AssertAccountCreationDeniedAsync(owner, tenantWorkspace.Id, "tenant-operations-account");
+        using var inactiveTarget = await instance.PostAsJsonAsync("/api/identity/accounts/",
+            new Agentstration.Identity.Contracts.CreateLocalAccountRequest(
+                "inactive-workspace-account", LocalPassword, "Inactive Workspace account", null, disabled.Id, BuiltInIdentityRoles.Owner));
+        Assert.AreEqual(HttpStatusCode.BadRequest, inactiveTarget.StatusCode);
         var workspaceAccount = await CreateAccountAsync(workspace, identity.WorkspaceId, "delegated-sibling", BuiltInIdentityRoles.Owner);
         var tenantAccount = await CreateAccountAsync(tenantAdministrator, sibling.Id, "delegated-tenant", BuiltInIdentityRoles.Owner);
         var instanceAccount = await CreateAccountAsync(instance, foreign.Id, "delegated-foreign", BuiltInIdentityRoles.Owner);
+        await CreateAccountAsync(instance, sibling.Id, "instance-operations-account", BuiltInIdentityRoles.Owner);
+        await CreateAccountAsync(instance, sibling.Id, "tenant-operations-account", BuiltInIdentityRoles.Owner);
+        await CreateAccountAsync(instance, sibling.Id, "inactive-workspace-account", BuiltInIdentityRoles.Owner);
         Assert.IsNotNull(await identities.FindWorkspaceMembershipAsync(identity.WorkspaceId, workspaceAccount.PrincipalId, default));
         Assert.IsNotNull(await identities.FindWorkspaceMembershipAsync(sibling.Id, tenantAccount.PrincipalId, default));
         Assert.IsNotNull(await identities.FindWorkspaceMembershipAsync(foreign.Id, instanceAccount.PrincipalId, default));
@@ -486,6 +498,63 @@ public sealed partial class SecurityApiTests
             var client = UnredirectedClient(factory);
             client.DefaultRequestHeaders.Authorization = new("Bearer", delegation.AccessToken);
             return client;
+        }
+    }
+
+    [TestMethod]
+    public async Task BffRejectsDisabledWorkspaceSelectionAndDelegationWithoutInvalidatingTheOriginalSession()
+    {
+        using var fixture = BffFixture.Create();
+        await using var factory = fixture.Factory();
+        using var owner = UnredirectedClient(factory);
+        const string userName = "disabled-bookmark-owner";
+        await BootstrapAsync(owner, userName);
+        using var login = fixture.SignedRequest("primary", "/api/internal/bff/sessions/local",
+            method: HttpMethod.Post, json: JsonSerializer.Serialize(new BffLocalSessionRequest(userName, LocalPassword)));
+        using var loginResponse = await owner.SendAsync(login);
+        Assert.AreEqual(HttpStatusCode.OK, loginResponse.StatusCode);
+        var identity = await loginResponse.Content.ReadFromJsonAsync<BffSessionIdentityResponse>();
+        Assert.IsNotNull(identity);
+        var store = factory.Services.GetRequiredService<IIdentityStore>();
+        var workspace = new Workspace(Guid.NewGuid(), identity.TenantId, "bookmark-target", "Bookmark target", WorkspaceStatus.Active, DateTimeOffset.UtcNow);
+        await store.AddWorkspaceAsync(workspace, default);
+        var validation = new BffSessionValidationRequest(identity.PrincipalId, identity.TenantId, identity.WorkspaceId,
+            identity.AuthenticationMethod, identity.Provider, identity.AuthenticationVersion)
+        { RequestedScope = ResourceScopeRef.Workspace(workspace.Id) };
+
+        var available = await ValidateAsync(validation);
+        Assert.AreEqual(validation.RequestedScope, available.ValidatedScope);
+        Assert.AreEqual(workspace.Id, available.Identity?.WorkspaceId);
+        await store.UpdateWorkspaceAsync(workspace with { Status = WorkspaceStatus.Disabled }, default);
+
+        var refused = await ValidateAsync(validation);
+        Assert.IsTrue(refused.Active);
+        Assert.AreEqual(BffSessionValidationResponse.ScopeDenied, refused.ReasonCode);
+        Assert.AreEqual(identity, refused.Identity);
+        Assert.IsNull(refused.ValidatedScope);
+
+        var sessionId = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var issue = new BffDelegationRequest(identity.PrincipalId, identity.TenantId, workspace.Id, sessionId,
+            identity.AuthenticationMethod, identity.Provider, identity.AuthenticationVersion, InternalDelegationAudiences.Management);
+        Assert.AreEqual(HttpStatusCode.Forbidden, await IssueStatusAsync(issue));
+        Assert.AreEqual(HttpStatusCode.Unauthorized, await IssueStatusAsync(issue with { AuthenticationVersion = "stale-version" }));
+        Assert.AreEqual(HttpStatusCode.OK, await IssueStatusAsync(issue with { WorkspaceId = identity.WorkspaceId }));
+
+        async Task<BffSessionValidationResponse> ValidateAsync(BffSessionValidationRequest request)
+        {
+            using var signed = fixture.SignedRequest("primary", "/api/internal/bff/sessions/validate",
+                method: HttpMethod.Post, json: JsonSerializer.Serialize(request));
+            using var response = await owner.SendAsync(signed);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            return (await response.Content.ReadFromJsonAsync<BffSessionValidationResponse>())!;
+        }
+
+        async Task<HttpStatusCode> IssueStatusAsync(BffDelegationRequest request)
+        {
+            using var signed = fixture.SignedRequest("primary", "/api/internal/bff/delegations",
+                method: HttpMethod.Post, json: JsonSerializer.Serialize(request));
+            using var response = await owner.SendAsync(signed);
+            return response.StatusCode;
         }
     }
 

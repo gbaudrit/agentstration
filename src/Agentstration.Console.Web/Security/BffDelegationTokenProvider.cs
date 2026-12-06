@@ -105,9 +105,14 @@ public sealed class BffDelegationTokenProvider(
                 identity.AuthenticationVersion,
                 audience), cancellationToken);
         }
-        catch (HttpRequestException) { return (null, HttpStatusCode.Unauthorized); }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return (null, HttpStatusCode.Unauthorized); }
-        if (issued is null) return (null, HttpStatusCode.Unauthorized);
+        catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.Forbidden)
+        { return (null, HttpStatusCode.Forbidden); }
+        catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.Unauthorized)
+        { cache.RevokeSession(sessionId); return (null, HttpStatusCode.Unauthorized); }
+        catch (HttpRequestException) { return (null, HttpStatusCode.BadGateway); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        { return (null, HttpStatusCode.GatewayTimeout); }
+        if (issued is null) return (null, HttpStatusCode.BadGateway);
         cache.Put(key, issued);
         return (issued.AccessToken, HttpStatusCode.OK);
     }

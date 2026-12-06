@@ -340,9 +340,8 @@ public sealed class IdentityExperienceService(
         if (current?.Restriction is { } restriction
             && (current.PrincipalId != principalId || workspaceId != restriction.WorkspaceId))
             throw new AuthorizationDeniedException(AuthorizationPermissions.WorkspacesRead);
-        var workspace = await store.GetWorkspaceAsync(workspaceId, cancellationToken)
-            ?? throw new AuthorizationDeniedException(AuthorizationPermissions.WorkspacesRead);
-        if (OperationalTopologyIdentities.IsOperationalWorkspace(workspace))
+        var workspace = await store.GetWorkspaceAsync(workspaceId, cancellationToken);
+        if (workspace is not { Status: WorkspaceStatus.Active, Kind: WorkspaceKind.Business })
             throw new AuthorizationDeniedException(AuthorizationPermissions.WorkspacesRead);
         var context = new RequestContext(principalId, workspace.TenantId, workspaceId, current?.Restriction);
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.WorkspacesRead, cancellationToken);

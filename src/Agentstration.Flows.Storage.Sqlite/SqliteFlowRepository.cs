@@ -207,6 +207,17 @@ public sealed class SqliteFlowRepository(IDbContextFactory<FlowDbContext> contex
         return document is null ? null : ToRun(document);
     }
 
+    public async Task<FlowRunScope?> GetRunScopeExactAsync(ResourceScopeRef executionScopeRef, string runId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var scope = await context.Database.SqlQuery<string?>($"""
+            SELECT json_extract("Payload", '$.scope') AS "Value"
+            FROM "FlowResources"
+            WHERE "Key" = {RunKey(executionScopeRef, runId)}
+            """).SingleOrDefaultAsync(cancellationToken);
+        return scope is null ? null : JsonSerializer.Deserialize<FlowRunScope>(scope, JsonOptions);
+    }
+
     public async Task<StoredFlowRun?> GetRunAsync(FlowRunScope scope, string runId, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);

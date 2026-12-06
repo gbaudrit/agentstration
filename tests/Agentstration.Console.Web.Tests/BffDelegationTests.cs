@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using Agentstration.Console.Web.Security;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
@@ -75,6 +76,43 @@ public sealed class BffDelegationTests
         await store.RemoveAsync(key);
         Assert.IsNull((await provider.GetAsync(InternalDelegationAudiences.Management, CancellationToken.None)).Token);
         Assert.AreEqual(3, issuer.Requests.Count);
+    }
+
+    [TestMethod]
+    [DataRow(HttpStatusCode.Forbidden, HttpStatusCode.Forbidden, 2)]
+    [DataRow(HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized, 3)]
+    [DataRow(HttpStatusCode.ServiceUnavailable, HttpStatusCode.BadGateway, 2)]
+    public async Task DelegationIssuanceKeepsScopeDenialDistinctFromInvalidAuthentication(
+        HttpStatusCode issuerStatus, HttpStatusCode expectedStatus, int expectedIssuances)
+    {
+        var identity = new BffSessionIdentityResponse(
+            Guid.NewGuid(), "Test user", BffSessionAuthenticationMethods.Local, "local", Guid.NewGuid(), Guid.NewGuid(), "version");
+        var principal = BffSessionClaims.Create(identity);
+        var store = new InMemoryBffSessionStore(Options.Create(new BffSessionOptions()), TimeProvider.System);
+        await store.StoreAsync(new AuthenticationTicket(principal, ConsoleAuthenticationDefaults.Scheme));
+        var instance = identity with { TenantId = Guid.NewGuid(), WorkspaceId = Guid.NewGuid() };
+        var authority = new StubAuthority(identity) { InstanceContext = instance };
+        var issuance = new IssuanceHandler(instance.WorkspaceId, issuerStatus);
+        using var authorityHttp = new HttpClient(issuance) { BaseAddress = new Uri("https://api.example.test/") };
+        var provider = new BffDelegationTokenProvider(new HttpContextAccessor { HttpContext = new DefaultHttpContext { User = principal } },
+            new StubAuthenticationStateProvider(principal), store, authority, new BffDelegationClient(authorityHttp),
+            new BffDelegationTokenCache(TimeProvider.System), Options.Create(new BffWorkloadClientOptions { Enabled = true }));
+        using var client = new HttpClient(new BffDelegationHandler(
+            provider, InternalDelegationAudiences.Management, authorityHttp.BaseAddress)
+        {
+            InnerHandler = new CaptureHandler()
+        });
+        var original = await provider.GetAsync(InternalDelegationAudiences.Management, default);
+        Assert.AreEqual("agd_1", original.Token);
+
+        using var bookmark = new HttpRequestMessage(HttpMethod.Get, "https://api.example.test/api/identity/context");
+        bookmark.Headers.Add("X-Agentstration-Context", ResourceScopeRef.Instance.Value);
+        using var refused = await client.SendAsync(bookmark);
+        Assert.AreEqual(expectedStatus, refused.StatusCode);
+        var returned = await provider.GetAsync(InternalDelegationAudiences.Management, default);
+        Assert.AreEqual(HttpStatusCode.OK, returned.StatusCode);
+        Assert.AreEqual(expectedIssuances == 2 ? "agd_1" : "agd_3", returned.Token);
+        Assert.AreEqual(expectedIssuances, issuance.Calls);
     }
 
     [TestMethod]
@@ -156,6 +194,21 @@ public sealed class BffDelegationTests
     {
         public override Task<AuthenticationState> GetAuthenticationStateAsync() =>
             Task.FromResult(new AuthenticationState(principal));
+    }
+
+    private sealed class IssuanceHandler(Guid selectedWorkspace, HttpStatusCode status) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            var issued = await request.Content!.ReadFromJsonAsync<BffDelegationRequest>(cancellationToken);
+            if (issued!.WorkspaceId == selectedWorkspace) return new HttpResponseMessage(status);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new BffDelegationResponse($"agd_{Calls}", DateTimeOffset.UtcNow.AddMinutes(2)))
+            };
+        }
     }
 
     private sealed class CaptureHandler : HttpMessageHandler

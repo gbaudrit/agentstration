@@ -14,7 +14,7 @@ public sealed class BffDelegationClient(HttpClient client) : IBffDelegationClien
     {
         using var response = await client.PostAsJsonAsync(
             "api/internal/bff/delegations", request, cancellationToken);
-        if (!response.IsSuccessStatusCode) return null;
+        response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<BffDelegationResponse>(cancellationToken);
     }
 }

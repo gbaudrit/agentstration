@@ -117,6 +117,17 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
         return document is null ? null : Deserialize(document);
     }
 
+    public async Task<RuntimeRunScope?> GetScopeExactAsync(ResourceScopeRef scopeRef, string runId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var scope = await context.Database.SqlQuery<string?>($"""
+            SELECT "Payload"::jsonb ->> 'scope' AS "Value"
+            FROM runtime."RuntimeRuns"
+            WHERE "ScopeRef" = {scopeRef.Value} AND "RunId" = {runId}
+            """).SingleOrDefaultAsync(cancellationToken);
+        return scope is null ? null : JsonSerializer.Deserialize<RuntimeRunScope>(scope, JsonOptions);
+    }
+
     public async Task<IReadOnlyList<StoredRuntimeRun>> ListAsync(WorkspaceId workspaceId, string? agentResourceId, int skip, int take, CancellationToken cancellationToken)
         => await ListExactAsync(ResourceScopeRef.Workspace(workspaceId.Value), agentResourceId, skip, take, cancellationToken);
 

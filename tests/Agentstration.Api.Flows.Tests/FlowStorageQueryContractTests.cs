@@ -11,6 +11,27 @@ namespace Agentstration.Application.Tests;
 public sealed partial class FlowTests
 {
     [TestMethod]
+    public async Task SqliteFlowRunScopeQueryProjectsOnlyTheStoredScope()
+    {
+        var commands = new FlowCommandInterceptor();
+        await using var fixture = await FlowFixture.CreateAsync(commands);
+        var run = CreateStoredRun("projected-scope", new FlowId("catalog"), FlowRunStatus.Pending);
+        var delegation = run.Scope with { DelegatingCredentialId = Guid.NewGuid(), LogicalScopeRef = ResourceScopeRef.Tenant(run.Scope.TenantId) };
+        await fixture.Repository.CreateRunAsync(run with { Scope = delegation }, default);
+        var otherWorkspace = new WorkspaceId(Guid.NewGuid());
+        var otherScope = FlowRunScope.Workspace(run.Scope.TenantId, otherWorkspace, run.Scope.PrincipalId);
+        await fixture.Repository.CreateRunAsync(run with { Scope = otherScope, WorkspaceId = otherWorkspace }, default);
+        commands.Reset();
+
+        var actual = await fixture.Repository.GetRunScopeExactAsync(delegation.ScopeRef, run.Id, default);
+        Assert.AreEqual(delegation, actual);
+        var sql = commands.CommandTexts.Single();
+        StringAssert.Contains(sql, "SELECT json_extract(\"Payload\", '$.scope') AS \"Value\"");
+        Assert.AreEqual(otherScope, await fixture.Repository.GetRunScopeExactAsync(otherScope.ScopeRef, run.Id, default));
+        Assert.IsNull(await fixture.Repository.GetRunScopeExactAsync(ResourceScopeRef.Workspace(Guid.NewGuid()), run.Id, default));
+    }
+
+    [TestMethod]
     public async Task SqliteConcurrentFlowRunCreationDoesNotSubmitDuplicateInserts()
     {
         var commands = new FlowCommandInterceptor();

@@ -28,9 +28,12 @@ public sealed class BffSessionAuthorityService(
             || validation.PrincipalId is not { } principalId
             || string.IsNullOrWhiteSpace(validation.AuthenticationVersion))
             return new(validation.Outcome);
+        var principal = await identities.GetPrincipalAsync(principalId, cancellationToken);
+        if (principal is not { Status: PrincipalStatus.Active, Kind: PrincipalKind.Human })
+            return new(LocalLoginOutcome.Failed);
 
         var identity = await ResolveAsync(
-            principalId,
+            principal,
             BffSessionAuthenticationMethods.Local,
             "local",
             validation.AuthenticationVersion,
@@ -54,15 +57,18 @@ public sealed class BffSessionAuthorityService(
                 request.AuthenticationVersion,
                 cancellationToken))
             return new(false, null, "authentication-unavailable");
+        var principal = await identities.GetPrincipalAsync(request.PrincipalId, cancellationToken);
+        if (principal is not { Status: PrincipalStatus.Active, Kind: PrincipalKind.Human })
+            return new(false, null, "authentication-unavailable");
         var identity = await ResolveAsync(
-            request.PrincipalId,
+            principal,
             BffSessionAuthenticationMethods.Local,
             "local",
             request.AuthenticationVersion,
             request.TenantId,
             request.WorkspaceId,
             cancellationToken);
-        if (identity is null) return new(false, null, "principal-or-context-unavailable");
+        if (identity is null) return new(false, null, BffSessionValidationResponse.ScopeDenied);
         if (request.RequestedScope is not { } requestedScope) return new(true, identity);
 
         using var sessionScope = requestScopes.Push(new RequestContext(identity.PrincipalId, identity.TenantId, identity.WorkspaceId));
@@ -82,7 +88,7 @@ public sealed class BffSessionAuthorityService(
     }
 
     private async Task<BffSessionIdentityResponse?> ResolveAsync(
-        Guid principalId,
+        Principal principal,
         string authenticationMethod,
         string provider,
         string authenticationVersion,
@@ -90,9 +96,7 @@ public sealed class BffSessionAuthorityService(
         Guid? requestedWorkspaceId,
         CancellationToken cancellationToken)
     {
-        var principal = await identities.GetPrincipalAsync(principalId, cancellationToken);
-        if (principal is not { Status: PrincipalStatus.Active, Kind: PrincipalKind.Human }) return null;
-
+        var principalId = principal.Id;
         var isPlatformAdministrator = await platformAuthorization.IsPlatformAdministratorAsync(principalId, cancellationToken);
         if (requestedWorkspaceId is { } workspaceId)
         {
