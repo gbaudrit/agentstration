@@ -274,4 +274,5 @@
   <data name="ToolCapture.Arguments" xml:space="preserve"><value>Conserver les arguments des outils</value></data>
   <data name="ToolCapture.Responses" xml:space="preserve"><value>Conserver les réponses des outils</value></data>
   <data name="ToolCapture.Help" xml:space="preserve"><value>La conservation des réponses inclut les résultats transmis au modèle. Les limites de capture de l’hôte s’appliquent.</value></data>
+  <data name="GoToResourceList" xml:space="preserve"><value>Allez à la liste des ressources</value></data>
 </root>

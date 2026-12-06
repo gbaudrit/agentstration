@@ -19,9 +19,19 @@ public static partial class FlowEndpoints
         string? scopeRef,
         FlowService service,
         ICurrentRequestContext requestContext,
-        CancellationToken token) =>
-        await service.GetVisibleAsync(CurrentConsumerScope(requestContext), id, ParseScopeRef(scopeRef), token)
-        ?? throw new FlowNotFoundException(id);
+        CancellationToken token)
+    {
+        try
+        {
+            return await service.GetVisibleAsync(CurrentConsumerScope(requestContext), id, ParseScopeRef(scopeRef), token)
+                ?? throw new FlowNotFoundException(id);
+        }
+        catch (FlowReferenceOutsideScopeException)
+        {
+            // An exact read must not expose a resource outside the consumer hierarchy.
+            throw new FlowNotFoundException(id);
+        }
+    }
 
     private static WorkspaceId CurrentWorkspace(ICurrentRequestContext requestContext) => requestContext.AccessMode switch
     {

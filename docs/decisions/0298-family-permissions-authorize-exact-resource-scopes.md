@@ -1,4 +1,4 @@
-# ADR-0297: Family permissions authorize exact resource scopes
+# ADR-0298: Family permissions authorize exact resource scopes
 
 ## Status
 

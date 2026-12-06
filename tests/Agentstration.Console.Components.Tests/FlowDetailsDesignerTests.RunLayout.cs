@@ -57,7 +57,8 @@ public sealed partial class FlowDetailsDesignerTests
         var other = LayoutRun("other-execution");
         context.Services.AddSingleton<IFlowApiClient>(new FlowClientStub { RunLoader = _ => Task.FromResult(other) });
         var rendered = context.Render<FlowRunDetails>(p => p.Add(value => value.RunId, "requested-execution"));
-        rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindComponents<ErrorState>()));
+        rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindComponents<EmptyState>()));
+        Assert.AreEqual(ResourceLoadStatus.NotFound, rendered.FindComponent<ResourceDetailsTemplate>().Instance.LoadState!.Status);
         Assert.IsFalse(rendered.FindComponent<ResourceDetailsTemplate>().Instance.LoadState!.HasContent);
         Assert.IsEmpty(rendered.FindAll(".resource-form, .flow-run-overview, .input-request-panel"));
         Assert.DoesNotContain(other.Id, rendered.Markup);
