@@ -475,6 +475,8 @@ public sealed partial class SecurityApiTests
         Assert.AreEqual(HttpStatusCode.NoContent, instanceRevoke.StatusCode);
         Assert.IsFalse(await identities.IsPlatformAdministratorAsync(target.PrincipalId, default));
 
+        await AssertDisabledBookmarkPreservesSessionAsync(fixture, owner, identity, identities);
+
         static async Task AssertAccountCreationDeniedAsync(HttpClient client, Guid workspaceId, string userName)
         {
             using var refused = await client.PostAsJsonAsync("/api/identity/accounts/",
@@ -501,21 +503,9 @@ public sealed partial class SecurityApiTests
         }
     }
 
-    [TestMethod]
-    public async Task BffRejectsDisabledWorkspaceSelectionAndDelegationWithoutInvalidatingTheOriginalSession()
+    private static async Task AssertDisabledBookmarkPreservesSessionAsync(
+        BffFixture fixture, HttpClient owner, BffSessionIdentityResponse identity, IIdentityStore store)
     {
-        using var fixture = BffFixture.Create();
-        await using var factory = fixture.Factory();
-        using var owner = UnredirectedClient(factory);
-        const string userName = "disabled-bookmark-owner";
-        await BootstrapAsync(owner, userName);
-        using var login = fixture.SignedRequest("primary", "/api/internal/bff/sessions/local",
-            method: HttpMethod.Post, json: JsonSerializer.Serialize(new BffLocalSessionRequest(userName, LocalPassword)));
-        using var loginResponse = await owner.SendAsync(login);
-        Assert.AreEqual(HttpStatusCode.OK, loginResponse.StatusCode);
-        var identity = await loginResponse.Content.ReadFromJsonAsync<BffSessionIdentityResponse>();
-        Assert.IsNotNull(identity);
-        var store = factory.Services.GetRequiredService<IIdentityStore>();
         var workspace = new Workspace(Guid.NewGuid(), identity.TenantId, "bookmark-target", "Bookmark target", WorkspaceStatus.Active, DateTimeOffset.UtcNow);
         await store.AddWorkspaceAsync(workspace, default);
         var validation = new BffSessionValidationRequest(identity.PrincipalId, identity.TenantId, identity.WorkspaceId,
