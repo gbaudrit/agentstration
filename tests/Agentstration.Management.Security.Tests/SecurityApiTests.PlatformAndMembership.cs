@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.Resources;
 using Agentstration.Security.AspNetCoreIdentity;
 using Agentstration.Security.Contracts;
 using Microsoft.AspNetCore.Hosting;
@@ -339,10 +340,16 @@ public sealed partial class SecurityApiTests
         Assert.AreEqual(HttpStatusCode.NoContent, removed.StatusCode);
         Assert.IsNull(await resolver.ResolveAsync(firstIssuer, "same-subject", default));
 
-        using var details = await administrator.GetAsync(
-            $"/settings/organization/members/{first.PrincipalId:D}?context={Uri.EscapeDataString(context.SelectedScopeRef.Value)}");
-        Assert.AreEqual(HttpStatusCode.OK, details.StatusCode);
-        StringAssert.Contains(await details.Content.ReadAsStringAsync(), "External authentication");
+        var detailsPath = $"/settings/organization/members/{first.PrincipalId:D}";
+        var workspaceDetails = await administrator.GetStringAsync(
+            $"{detailsPath}?context={Uri.EscapeDataString(context.SelectedScopeRef.Value)}");
+        Assert.IsTrue(workspaceDetails.Contains("organization-member-open-instance", StringComparison.Ordinal));
+        Assert.IsFalse(workspaceDetails.Contains("organization-member-link-identity", StringComparison.Ordinal));
+
+        var instanceDetails = await administrator.GetStringAsync(
+            $"{detailsPath}?context={Uri.EscapeDataString(ResourceScopeRef.Instance.Value)}");
+        Assert.IsTrue(instanceDetails.Contains("External authentication", StringComparison.Ordinal));
+        Assert.IsTrue(instanceDetails.Contains("organization-member-link-identity", StringComparison.Ordinal));
         var auditEvents = await administrator.GetFromJsonAsync<SecurityAuditEvent[]>("/api/identity/audit-events");
         Assert.IsNotNull(auditEvents);
         Assert.IsTrue(auditEvents.Any(value => value.Action == SecurityAuditActions.ExternalIdentityLinked
