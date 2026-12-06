@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject IIdentityAdministrationApiClient Client
 @inject IServiceProvider Services
+@inject NavigationManager Navigation
 @inject ConsoleContextState Context
 @inject Microsoft.Extensions.Localization.IStringLocalizer<OrganizationStrings> Localizer
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
@@ -23,7 +24,7 @@
         @if (!string.IsNullOrWhiteSpace(accountMessage)) { <p class="form-alert @(accountError ? "form-alert-danger" : "form-alert-success")">@accountMessage</p> }
         @if (!IsInstanceContext)
         {
-            <FormActions><a class="button-secondary" href="/settings/organization/members?context=%2Finstance#organization-local-accounts" data-enhance-nav="false">@T("Member.OpenInstanceAdministration")</a></FormActions>
+            <FormActions><a class="button-secondary" href="@InstanceLocalAccountsUrl" @onclick="OpenInstanceLocalAccounts" @onclick:preventDefault data-enhance-nav="false">@T("Member.OpenInstanceAdministration")</a></FormActions>
         }
         @if (CanCreateLocalAccount)
         {
@@ -58,6 +59,8 @@
 </div>
 
 @code {
+    private const string InstanceLocalAccountsUrl = "/settings/organization/members?context=%2Finstance#organization-local-accounts";
+    private void OpenInstanceLocalAccounts() => Navigation.NavigateTo(InstanceLocalAccountsUrl, forceLoad: true);
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
     private CollectionColumn<OrganizationMemberResponse> IdentityColumn => new("member", T("Member"), member => @<text><CollectionIdentity DisplayName="@member.Principal.DisplayName" Name="@member.Principal.Id.ToString("D")" Href="@MemberUrl(member)" IconName="user"><IconBadges><StatusBadge Text="@T($"Status.{member.Membership.Status}")" Status="@(member.Membership.Status == MembershipStatus.Active ? UiStatus.Success : UiStatus.Warning)" IconOnly /></IconBadges></CollectionIdentity><small>@(member.Principal.Email ?? T("NoEmail"))</small></text>)
     {

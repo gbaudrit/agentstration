@@ -3,6 +3,7 @@
 @inject Agentstration.Web.Console.IIdentityAdministrationApiClient Client
 @inject ConsoleContextState ContextState
 @inject IServiceProvider Services
+@inject NavigationManager Navigation
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 @inject Microsoft.Extensions.Localization.IStringLocalizer<OrganizationStrings> Localizer
 
@@ -24,7 +25,7 @@
             {
                 <FormSection Title="@T("InstanceAdministration")">
                     <p>@T("Member.InstanceAdministrationScope")</p>
-                    <FormActions><a class="button-secondary" href="@InstanceAdministrationUrl" data-enhance-nav="false" data-testid="organization-member-open-instance">@T("Member.OpenInstanceAdministration")</a></FormActions>
+                    <FormActions><a class="button-secondary" href="@InstanceAdministrationUrl" @onclick="OpenInstanceAdministration" @onclick:preventDefault data-enhance-nav="false" data-testid="organization-member-open-instance">@T("Member.OpenInstanceAdministration")</a></FormActions>
                 </FormSection>
             }
             @if (member.Membership is not null)
@@ -116,6 +117,7 @@
         : ResourceOwnershipContext.PreserveNavigation("/settings/organization/members", Services);
     private string InstanceAdministrationUrl =>
         $"/settings/organization/members/{UserId:D}?context=%2Finstance&returnContext={Uri.EscapeDataString(ContextState.Current?.SelectedScopeRef ?? string.Empty)}#administration";
+    private void OpenInstanceAdministration() => Navigation.NavigateTo(InstanceAdministrationUrl, forceLoad: true);
     private void ClearPrivate()
     {
         member = null; workspaceMembership = null; newerBundle = null; selectedRole = roleBaseline = BuiltInIdentityRoleNames.Viewer; newIssuer = newSubject = "";

@@ -8,6 +8,7 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Security.AspNetCoreIdentity;
 using Agentstration.Security.Contracts;
+using Agentstration.Web.Hosting;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -360,6 +361,11 @@ public sealed partial class SecurityApiTests
 
         using var workspace = await DelegatedClientAsync(identity.TenantId, identity.WorkspaceId);
         using var instance = await DelegatedClientAsync(selectedContext.Identity.TenantId, selectedContext.Identity.WorkspaceId);
+        instance.DefaultRequestHeaders.Add(RequestContextMiddleware.ConsoleContextHeader, ResourceScopeRef.Instance.Value);
+        var consoleContext = await instance.GetFromJsonAsync<IdentityConsoleContextResponse>("/api/identity/context");
+        Assert.IsNotNull(consoleContext);
+        Assert.AreEqual(IdentityConsoleContextKind.Instance, consoleContext.SelectedKind);
+        Assert.AreEqual(ResourceScopeRef.Instance.Value, consoleContext.SelectedScopeRef);
         var viewPath = $"/api/identity/principals/{target.PrincipalId:D}/instance-administration";
         using var workspaceView = await workspace.GetAsync(viewPath);
         Assert.AreEqual(HttpStatusCode.Forbidden, workspaceView.StatusCode);

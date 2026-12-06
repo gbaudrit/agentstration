@@ -8,6 +8,7 @@ public static class AgentstrationPolicies
     public const string Authenticated = "agentstration:authenticated";
     public const string ScopedOperation = "agentstration:scoped-operation";
     public const string PlatformAdmin = "agentstration:platform-admin";
+    public const string ConsoleContextReader = "agentstration:console-context-reader";
     public const string WorkspaceReader = "agentstration:workspace-reader";
     public const string WorkspaceAdmin = "agentstration:workspace-admin";
     public const string AuthorizationReader = "agentstration:authorization-reader";

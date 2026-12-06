@@ -20,7 +20,7 @@ public static class IdentityEndpoints
             .WithSummary("List effective action permissions for the requested scope");
         ScopedRoleEndpoints.Map(group);
         group.MapGet("/context", GetConsoleContextAsync)
-            .RequireAuthorization(AgentstrationPolicies.WorkspaceReader);
+            .RequireAuthorization(AgentstrationPolicies.ConsoleContextReader);
         group.MapGet("/administration-capabilities", GetAdministrationCapabilitiesAsync)
             .RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapGet("/preferences", GetPreferencesAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
@@ -66,7 +66,10 @@ public static class IdentityEndpoints
         group.MapDelete("/platform-administrators/{principalId:guid}", RevokePlatformAdministratorAsync)
             .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
         group.MapGet("/principals/{principalId:guid}/instance-administration", GetInstancePrincipalAdministrationAsync)
-            .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
+            .RequireAuthorization(AgentstrationPolicies.PlatformAdmin)
+            .Produces<InstancePrincipalAdministrationResponse>()
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
         group.MapGet("/principals/{principalId:guid}/external-identities", ListExternalIdentitiesAsync)
             .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
         group.MapPost("/principals/{principalId:guid}/external-identities", LinkExternalIdentityAsync)
@@ -542,7 +545,7 @@ public static class IdentityEndpoints
     {
         try { return Results.Ok(await service.GetPrincipalAsync(principalId, cancellationToken)); }
         catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
-        catch (ArgumentException exception) { return Results.NotFound(new { error = exception.Message }); }
+        catch (ArgumentException exception) { return Results.Problem(statusCode: 404, title: "principal_not_found", detail: exception.Message); }
     }
 
     private static async Task<IResult> ListExternalIdentitiesAsync(

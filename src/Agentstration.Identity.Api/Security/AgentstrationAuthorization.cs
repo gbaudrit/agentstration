@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 
 namespace Agentstration.Web.Security;
 
-public sealed record WorkspacePermissionRequirement(string Permission) : IAuthorizationRequirement;
+public sealed record WorkspacePermissionRequirement(string Permission, bool AllowsInstanceContext = false) : IAuthorizationRequirement;
 
 public sealed record PlatformAdministratorRequirement : IAuthorizationRequirement;
 public sealed record InteractiveUserRequirement : IAuthorizationRequirement;
@@ -67,7 +67,7 @@ public sealed class WorkspacePermissionHandler(
         if (requestContext.CredentialRestriction is { Scope.Kind: not Agentstration.Resources.ResourceScopeKind.Workspace }) return;
         if (requestContext.AccessMode == ControlPlaneAccessMode.Instance)
         {
-            var administrativePermission = requirement.Permission is
+            var administrativePermission = requirement.AllowsInstanceContext || requirement.Permission is
                 AuthorizationPermissions.TenantsRead or
                 AuthorizationPermissions.ResourcesRead or
                 AuthorizationPermissions.ResourcesWrite or

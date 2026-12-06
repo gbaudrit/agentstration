@@ -264,6 +264,12 @@ public static class IdentityApiModule
                 policy.RequireAuthenticatedUser();
                 policy.AddRequirements(new InteractiveUserRequirement());
             })
+            .AddPolicy(AgentstrationPolicies.ConsoleContextReader, policy =>
+            {
+                policy.RequireAuthenticatedUser();
+                policy.AddRequirements(new WorkspacePermissionRequirement(
+                    AuthorizationPermissions.WorkspacesRead, AllowsInstanceContext: true));
+            })
             .AddPolicy(AgentstrationPolicies.WorkspaceReader, policy => WorkspacePolicy(policy, AuthorizationPermissions.WorkspacesRead))
             .AddPolicy(AgentstrationPolicies.WorkspaceAdmin, policy => WorkspacePolicy(policy, AuthorizationPermissions.WorkspacesWrite))
             .AddPolicy(AgentstrationPolicies.AuthorizationReader, policy => WorkspacePolicy(policy, AuthorizationPermissions.AuthorizationRead))
