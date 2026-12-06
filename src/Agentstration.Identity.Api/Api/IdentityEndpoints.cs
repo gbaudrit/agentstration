@@ -67,6 +67,7 @@ public static class IdentityEndpoints
             .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
         group.MapGet("/principals/{principalId:guid}/instance-administration", GetInstancePrincipalAdministrationAsync)
             .RequireAuthorization(AgentstrationPolicies.PlatformAdmin)
+            .WithSummary("Read Instance administration details for a principal")
             .Produces<InstancePrincipalAdministrationResponse>()
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
