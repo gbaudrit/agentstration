@@ -175,13 +175,18 @@ public sealed partial class FlowDetailsDesignerTests
     }
 
     [TestMethod]
-    public async Task FlowFailedRefreshRetainsInvalidContextAndRetryDoesNotSubmitAMutation()
+    [DataRow(0)]
+    [DataRow(400)]
+    [DataRow(500)]
+    public async Task FlowFailedRefreshRetainsInvalidContextAndRetryDoesNotSubmitAMutation(int status)
     {
         var (context, client, page) = DetailsFoundation(); using (context)
         {
             var formContext = page.FindComponent<ResourceDefinitionForm>().Instance.EditContext;
             page.Find("[data-testid=flow-definition-display-name]").Input(string.Empty);
-            client.SnapshotFailure = new HttpRequestException("Offline fixture");
+            client.SnapshotFailure = status == 0
+                ? new HttpRequestException("Offline fixture")
+                : new AgentstrationApiException("Technical fixture", "fixture-technical-error", (HttpStatusCode)status);
             await page.InvokeAsync(() => page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.OnRefresh.InvokeAsync());
             Assert.AreEqual(ResourceLoadStatus.Failed, page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.LoadState!.Status);
             Assert.AreSame(formContext, page.FindComponent<ResourceDefinitionForm>().Instance.EditContext);

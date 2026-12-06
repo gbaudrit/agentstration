@@ -109,6 +109,58 @@ try {
   await expect(page.getByTestId('inherited-resource-notice')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: path.join(evidence, 'flow-mobile-retained.png'), fullPage: true });
+  // The exact owner remains Workspace A when switching to either kind of sibling.
+  const sourceScope = fixture.scopes.workspace;
+  const originalWorkspaceFlow = await (await page.request.get(
+    `${product.consoleUrl}/api/flows/${flowName}?scopeRef=${encodeURIComponent(sourceScope)}`,
+    { headers: { 'X-Agentstration-Context': sourceScope } },
+  )).json();
+  for (const [otherTenant, workspaceId] of [[false, fixture.siblingWorkspaceId], [true, fixture.siblingTenantWorkspaceId]] as const) {
+    const targetScope = `/workspaces/${workspaceId}`;
+    const targetTitle = otherTenant ? 'Cross Tenant homonym' : 'Sibling Workspace homonym';
+    const targetCreated = await page.request.post(product.consoleUrl + '/api/flows/drafts', {
+      headers: { 'X-Agentstration-Context': targetScope },
+      data: { name: flowName, displayName: targetTitle, template: 'AgentRouting', scopeRef: targetScope },
+    });
+    expect(targetCreated.status(), await targetCreated.text()).toBe(201);
+    const targetFlow = await (await page.request.get(
+      `${product.consoleUrl}/api/flows/${flowName}?scopeRef=${encodeURIComponent(targetScope)}`,
+      { headers: { 'X-Agentstration-Context': targetScope } },
+    )).json();
+    expect(targetFlow.uid).not.toBe(originalWorkspaceFlow.uid);
+    await page.setViewportSize(otherTenant ? { width: 390, height: 844 } : { width: 1440, height: 1000 });
+    await page.goto(`${product.consoleUrl}/flows/${flowName}?scopeRef=${encodeURIComponent(sourceScope)}&context=${encodeURIComponent(sourceScope)}#overview`);
+    await expect(page.getByTestId(TestIds.console.contextResourceUnavailable)).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Workspace homonym', exact: true })).toBeVisible();
+    await page.evaluate(() => { (window as any).__resourceSwitchDocument = 'workspace-retained'; });
+    // Blazor performs its reads server-side; probe the same API coordinates separately.
+    const exactRead = await page.request.get(
+      `${product.consoleUrl}/api/flows/${flowName}?scopeRef=${encodeURIComponent(sourceScope)}`,
+      { headers: { 'X-Agentstration-Context': targetScope } },
+    );
+    expect(exactRead.status()).toBe(404);
+    expect((await exactRead.json()).title).toBe('flow_not_found');
+    await switchTo(targetScope);
+    await expect(page.getByTestId(TestIds.console.contextResourceUnavailable)).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Ressource indisponible dans ce périmètre', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Impossible de charger la ressource', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: targetTitle, exact: true })).toHaveCount(0);
+    await expect(page).toHaveURL(url => url.pathname === `/flows/${flowName}` && url.hash === '#overview'
+      && url.searchParams.get('scopeRef') === sourceScope && url.searchParams.get('context') === targetScope);
+    expect(await page.evaluate(() => (window as any).__resourceSwitchDocument)).toBe('workspace-retained');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: path.join(evidence, otherTenant ? 'flow-cross-tenant-workspace-unavailable.png' : 'flow-sibling-workspace-unavailable.png'), fullPage: true });
+    await page.getByTestId(TestIds.console.contextReturnPrevious).click();
+    await expect(shell).toHaveAttribute('data-context-scope', sourceScope);
+    await expect(page.getByRole('heading', { name: 'Workspace homonym', exact: true })).toBeVisible();
+    await switchTo(targetScope);
+    await expect(page.getByTestId(TestIds.console.contextResourceUnavailable)).toBeVisible();
+    await page.getByTestId(TestIds.console.contextResourceList).click();
+    await expect(page).toHaveURL(url => url.pathname === '/flows' && url.searchParams.get('context') === targetScope);
+    await expect(page.locator('.resource-collection-page')).toContainText(targetTitle);
+    results.push({ workspaceToWorkspace: true, otherTenant, exactReadStatus: 404, ownerPinned: true,
+      homonymNotOpened: true, explicitReturn: true, explicitList: true, noReload: true });
+  }
   expect(errors).toEqual([]);
   results.push({ mobileFlowRetained: true, noHorizontalOverflow: true, noBrowserErrors: true });
   await fs.writeFile(path.join(evidence, 'resource-switch-verification.json'), JSON.stringify(results, null, 2) + '\n');

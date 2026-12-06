@@ -55,6 +55,12 @@ L’écran envoyait la chaîne littérale `PublishedVersion` au lieu de la valeu
 
 La synchronisation avec la branche mère conserve ses nouveaux en-têtes et exports complets de ressources. Le Designer de version publiée conserve séparément son source YAML de graphe, vérifié par un test de lecture et de désérialisation.
 
+### Flow d’un Workspace vers un autre Workspace
+
+Le propriétaire `scopeRef` reste celui du Workspace d’origine ; seul le `context` change. La lecture exacte renvoyait auparavant `400 flow_reference_outside_scope` pour un propriétaire hors de la hiérarchie du contexte cible, ce qui affichait l’erreur technique rouge. La frontière HTTP de lecture du Flow, de ses versions et de leur liste traduit désormais ce cas en `404 flow_not_found`. Le cadre commun affiche alors la même carte neutre que pour Instance → Workspace, avec liste et retour explicites.
+
+La normalisation reste limitée à ces lectures : les références d’exécution hors périmètre gardent leur rejet `400`, et les autres erreurs `400`, `500` et réseau restent techniques. Le smoke multi-familles inclut désormais Workspace → Workspace dans le même Tenant et dans un autre Tenant, avec un homonyme distinct dans chaque cible. Il vérifie la réponse `404` par une sonde HTTP distincte, puis l’URL, l’ancre, l’absence de rechargement et les deux actions de récupération dans le navigateur. Les deux cas réussissent : [Workspace frère, bureau](flow-sibling-workspace-unavailable.png), [autre Tenant, mobile](flow-cross-tenant-workspace-unavailable.png), [résultats du 6 décembre](workspace-switch-verification.json). Les régressions API couvrent les trois lectures dans le namespace par défaut et un namespace nommé ; celles du composant conservent l’état technique pour `400`, `500` et réseau.
+
 ### Langue
 
 Le changement involontaire vers l’anglais n’est pas reproduit en langue automatique sur Chromium, ni sous AppHost en HTTP/HTTPS sur les ports 5100/7100. Le mainteneur indique qu’il peut s’agir d’une fausse alerte. Aucun comportement de langue n’est modifié.
