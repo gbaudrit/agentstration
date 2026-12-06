@@ -1,3 +1,4 @@
+using Agentstration.Flows;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
@@ -121,7 +122,16 @@ public sealed class RuntimeObservabilityQueryService(
             var attempt = assignment.CurrentAttempt;
             if (attempt is not { State: RuntimeAssignmentAttemptState.Active } || attempt.LeaseExpiresAt <= now)
                 continue;
-            var material = await materials.ResolveAsync(assignment, cancellationToken);
+            RuntimeExecutionMaterial material;
+            try { material = await materials.ResolveAsync(assignment, cancellationToken); }
+            catch (RuntimeExecutionMaterialException exception) when (exception.Code == "runtime_run_authorization_denied")
+            {
+                continue;
+            }
+            catch (FlowValidationException exception) when (exception.Code == "flow_run_authorization_denied")
+            {
+                continue;
+            }
             var agents = material switch
             {
                 RuntimeDirectAgentExecutionMaterial direct => new[] { direct.Agent },

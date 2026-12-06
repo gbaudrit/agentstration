@@ -28,7 +28,7 @@ public sealed class RuntimeWorkerOperationGatewayTests
         var resolver = new ContextAssertingChatClientResolver(scopes, tenantId, workspaceId.Value, principalId);
         var gateway = new RuntimeWorkerOperationGateway(
             resolver, null!, null!, null!, null!, null!, null!, null!, null!, TimeProvider.System, scopes,
-            NullLogger<RuntimeWorkerOperationGateway>.Instance);
+            NullLogger<RuntimeWorkerOperationGateway>.Instance, null!);
 
         var response = await gateway.InvokeModelAsync(new RuntimeGovernedModelRequest(
             Agent(),
@@ -56,7 +56,7 @@ public sealed class RuntimeWorkerOperationGatewayTests
         var resolver = new ContextAssertingChatClientResolver(scopes, tenantId, workspaceId.Value, principalId);
         var gateway = new RuntimeWorkerOperationGateway(
             resolver, null!, null!, null!, null!, null!, null!, null!, null!, TimeProvider.System, scopes,
-            NullLogger<RuntimeWorkerOperationGateway>.Instance);
+            NullLogger<RuntimeWorkerOperationGateway>.Instance, null!);
         var updates = new List<RuntimeGovernedModelUpdate>();
 
         await foreach (var update in gateway.StreamModelAsync(new RuntimeGovernedModelRequest(
@@ -86,7 +86,7 @@ public sealed class RuntimeWorkerOperationGatewayTests
         var resolver = new AccessModeAssertingChatClientResolver(scopes, ControlPlaneAccessMode.System);
         var gateway = new RuntimeWorkerOperationGateway(
             resolver, null!, null!, null!, null!, null!, null!, null!, null!, TimeProvider.System, scopes,
-            NullLogger<RuntimeWorkerOperationGateway>.Instance);
+            NullLogger<RuntimeWorkerOperationGateway>.Instance, null!);
         var agent = Agent() with { ModelProfileScopeRef = ResourceScopeRef.Instance };
 
         var response = await gateway.InvokeModelAsync(new RuntimeGovernedModelRequest(
@@ -142,7 +142,7 @@ public sealed class RuntimeWorkerOperationGatewayTests
         var logger = new RecordingLogger();
         var scopes = new RecordingRequestContextScopes();
         var gateway = new RuntimeWorkerOperationGateway(null!, new FailingToolPipeline(), null!, null!, null!,
-            null!, null!, null!, null!, TimeProvider.System, scopes, logger);
+            null!, null!, null!, null!, TimeProvider.System, scopes, logger, null!);
         var tool = new RuntimeExecutionToolMaterial("catalog-tool", ResourceNamespace.Default, "Catalog Tool", null,
             JsonSerializer.SerializeToElement(new { }), null, false, "provider", ResourceNamespace.Default, "external");
         var request = new RuntimeGovernedToolRequest(Agent(), tool, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
@@ -172,7 +172,7 @@ public sealed class RuntimeWorkerOperationGatewayTests
     {
         var scopes = new RecordingRequestContextScopes();
         var gateway = new RuntimeWorkerOperationGateway(null!, new ValidatingKnowledgePipeline(), null!, null!, null!,
-            null!, null!, null!, null!, TimeProvider.System, scopes, NullLogger<RuntimeWorkerOperationGateway>.Instance);
+            null!, null!, null!, null!, TimeProvider.System, scopes, NullLogger<RuntimeWorkerOperationGateway>.Instance, null!);
         var tool = new RuntimeExecutionToolMaterial("status-tool", ResourceNamespace.Default, "Knowledge status", null,
             KnowledgeAccessSchemas.Envelope(KnowledgeSourceOperation.GetStatus), null, false, "provider", ResourceNamespace.Default, "external");
         var arguments = JsonSerializer.SerializeToElement(new

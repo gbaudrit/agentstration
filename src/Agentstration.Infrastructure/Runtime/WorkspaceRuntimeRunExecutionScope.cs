@@ -20,6 +20,9 @@ public sealed class WorkspaceRuntimeRunExecutionScope(
     public async ValueTask ValidateReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken)
         => await ValidateAsync(scope, AuthorizationPermissions.RunsRead, cancellationToken);
 
+    public async ValueTask ValidateDeleteAsync(RuntimeRunScope scope, CancellationToken cancellationToken)
+        => await ValidateAsync(scope, AuthorizationPermissions.RunsDelete, cancellationToken);
+
     private async ValueTask ValidateAsync(
         RuntimeRunScope scope,
         string permission,

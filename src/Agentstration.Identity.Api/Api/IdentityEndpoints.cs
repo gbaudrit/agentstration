@@ -514,6 +514,7 @@ public static class IdentityEndpoints
         CancellationToken cancellationToken)
     {
         try { return Results.Ok(ToResponse(await service.GrantAsync(principalId, cancellationToken))); }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
         catch (ArgumentException exception) { return Results.NotFound(new { error = exception.Message }); }
         catch (InvalidOperationException exception) { return Results.Conflict(new { error = exception.Message }); }
     }
@@ -528,6 +529,7 @@ public static class IdentityEndpoints
             await service.RevokeAsync(principalId, cancellationToken);
             return Results.NoContent();
         }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
         catch (InvalidOperationException exception) { return Results.Conflict(new { error = exception.Message }); }
     }
 

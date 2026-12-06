@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Agentstration.Web.Tests;
 
@@ -80,10 +81,62 @@ public sealed class PostgreSqlStorageProfileTests
         {
             await AssertWorkplaceDefaultReplacementAsync(host.Services);
             await AssertPrincipalPreferencesRoundTripAsync(host.Services);
+            await AssertBulkRevocationIncludesConcurrentReplacementAsync(connectionString, host.Services);
             await WriteScopedSecretsAsync(host.Services, tenantId, workspaceId);
             await AssertScopeReadAuthorizationAsync(host.Services, tenantId, workspaceId);
         }
         else await AssertScopedSecretsAfterRestartAsync(host.Services, tenantId, workspaceId);
+    }
+
+    private static async Task AssertBulkRevocationIncludesConcurrentReplacementAsync(string connectionString, IServiceProvider services)
+    {
+        var context = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var now = DateTimeOffset.UtcNow;
+        var suffix = Guid.NewGuid().ToString("N");
+        var old = new PersonalAccessToken(Guid.NewGuid(), context.PrincipalId, context.WorkspaceId,
+            "Concurrent rotation fixture", $"fixture_{suffix}", [AuthorizationPermissions.RunsRead], now,
+            now.AddDays(1), null, null);
+        var next = old with { Id = Guid.NewGuid(), TokenPrefix = $"replacement_{suffix}", CreatedAt = now.AddSeconds(1) };
+        var storeOptions = new DbContextOptionsBuilder<Agentstration.ResourceManagement.Storage.PostgreSql.ResourceManagementDbContext>()
+            .UseNpgsql(new NpgsqlConnectionStringBuilder(connectionString) { ApplicationName = suffix }.ConnectionString)
+            .Options;
+        var factory = new Microsoft.EntityFrameworkCore.Infrastructure.PooledDbContextFactory<Agentstration.ResourceManagement.Storage.PostgreSql.ResourceManagementDbContext>(storeOptions);
+        var tokens = new Agentstration.ResourceManagement.Storage.PostgreSql.PostgreSqlIdentityStore(factory);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        await tokens.AddAsync(new(old, new byte[32]), token);
+
+        await using var blocker = new NpgsqlConnection(connectionString);
+        await blocker.OpenAsync(token);
+        await using var observer = new NpgsqlConnection(connectionString);
+        await observer.OpenAsync(token);
+        await using var transaction = await blocker.BeginTransactionAsync(token);
+        await using var holdOriginal = new NpgsqlCommand(
+            @"SELECT ""Id"" FROM management.""PersonalAccessTokens""
+              WHERE ""Id"" = @id AND ""WorkspaceId"" = @workspace FOR UPDATE", blocker, transaction);
+        holdOriginal.Parameters.AddWithValue("id", old.Id);
+        holdOriginal.Parameters.AddWithValue("workspace", context.WorkspaceId);
+        Assert.AreEqual(old.Id, await holdOriginal.ExecuteScalarAsync(token));
+
+        var rotation = tokens.ReplaceAsync(old.Id, new(next, new byte[32]), token);
+        await WaitForBlockedMutationsAsync(1);
+        var revocation = tokens.RevokeAllAsync(context.PrincipalId, now.AddSeconds(2), token, context.WorkspaceId);
+        await WaitForBlockedMutationsAsync(2);
+        await transaction.CommitAsync(token);
+
+        Assert.IsTrue(await rotation);
+        Assert.AreEqual(1, await revocation);
+        var replacement = await tokens.GetCredentialAsync(next.Id, token);
+        Assert.IsNotNull(replacement?.Token.RevokedAt);
+
+        async Task WaitForBlockedMutationsAsync(long expected)
+        {
+            await using var command = new NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE application_name = @app AND wait_event_type = 'Lock'", observer);
+            command.Parameters.AddWithValue("app", suffix);
+            while ((long)(await command.ExecuteScalarAsync(token))! < expected)
+                await Task.Delay(TimeSpan.FromMilliseconds(20), token);
+        }
     }
 
     private static async Task AssertRuntimeRunVersionAsync(IServiceProvider services, Guid tenantId, Guid workspaceId, bool create)

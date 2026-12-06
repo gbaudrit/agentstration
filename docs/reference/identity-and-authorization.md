@@ -267,13 +267,13 @@ PATs are delegated credentials for scripts and CLI clients. They are bound to on
 
 Supported permissions are `workspaces/read`, `resources/read`, `resources/write`, `resources/delete`, `runs/read`, `runs/execute`, and `runs/delete`. Expiration is mandatory and limited to 365 days. The complete `agt_pat_…` Bearer value is returned once. Only its SHA-256 digest and a non-secret prefix are persisted. A revoked or expired token and a disabled Principal or Workspace fail authentication immediately; inactive membership also fails for a non-Platform administrator.
 
-PAT administration is deliberately interactive: a PAT cannot create, list, revoke, or use Platform administration. The owner can revoke one or all tokens; a Platform administrator can list metadata and revoke one or all tokens of another Principal. Revocation affects the next request and does not interrupt already-running work.
+Interactive sessions can list, rotate, and revoke PATs. A PAT with `pats/issue-self` can issue a child token within its own scope, grants, and expiration. The owner can revoke one or all tokens, and a Platform administrator can list and revoke another Principal's tokens within the scope of the caller's authority. Workers revalidate the recorded PAT before starting delayed runs and before invoking a Flow Tool. A tool call already dispatched may complete.
 
 ## Platform administrator lifecycle
 
 `PlatformAdmin` is a persisted instance grant, not a Workspace role. Workspace Owner or Admin never implies Platform administrator. Conversely, a Platform administrator needs no membership or role assignment: the authorization boundary grants the complete permission catalog for every active Tenant and Workspace, subject to narrower credential restrictions such as PAT scope.
 
-An active Platform administrator can list grants, grant the role to another active Principal, and revoke another Principal. The supported handover is:
+An active Platform administrator can list grants, grant the role to another active Principal, and revoke another Principal. Console server delegations must be signed for the Instance to grant or revoke the role. The supported handover is:
 
 1. grant the successor;
 2. have the successor authenticate;

@@ -238,7 +238,7 @@ public sealed class OllamaReasoningPropagationTests
 
     private static RuntimeWorkerOperationGateway CreateGateway(IChatClientResolver resolver, TimeProvider? clock = null) => new(
         resolver, null!, null!, null!, null!, null!, null!, null!, null!, clock ?? TimeProvider.System,
-        new CurrentRequestContext(), NullLogger<RuntimeWorkerOperationGateway>.Instance);
+        new CurrentRequestContext(), NullLogger<RuntimeWorkerOperationGateway>.Instance, null!);
 
     [TestMethod]
     [DataRow(false, false)]

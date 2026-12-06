@@ -11,6 +11,7 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
+using Agentstration.Runtime.Contracts;
 using Agentstration.Web.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,10 +24,12 @@ public sealed partial class SecurityApiTests
     [TestMethod]
     public async Task WorkspaceRunDelegationIsCheckedAgainAfterRevocation()
     {
+        var tool = new RecordingFlowTool();
         await using var factory = Factory("Local").WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IFlowRunQueue>();
             services.AddSingleton<IFlowRunQueue, PausedFlowQueue>();
+            services.Replace(ServiceDescriptor.Singleton<IFlowToolExecutor>(tool));
         }));
         using var owner = UnredirectedClient(factory);
         await BootstrapAsync(owner, "run-delegation-owner");
@@ -65,11 +68,30 @@ public sealed partial class SecurityApiTests
         var acceptedRun = await started.Content.ReadFromJsonAsync<FlowRun>();
         Assert.IsNotNull(acceptedRun);
         var scope = FlowRunScope.Workspace(context.Context.TenantId, new WorkspaceId(context.Context.WorkspaceId), context.Context.PrincipalId);
-        var stored = await factory.Services.GetRequiredService<IFlowRepository>().GetRunAsync(scope, acceptedRun.Id, default);
+        var repository = factory.Services.GetRequiredService<IFlowRepository>();
+        var stored = await repository.GetRunAsync(scope, acceptedRun.Id, default);
         Assert.IsNotNull(stored);
         Assert.AreEqual(tokenId, stored.Value.Scope.DelegatingCredentialId);
         var execution = factory.Services.GetRequiredService<IFlowRunExecutionScope>();
         await execution.ValidateAsync(stored.Value.Scope, default);
+        const string toolStep = "tool";
+        var toolRun = await repository.CreateRunAsync(stored.Value with
+        {
+            Id = $"run-{Guid.NewGuid():N}",
+            DefinitionSnapshot = stored.Value.DefinitionSnapshot with
+            {
+                Graph = new FlowGraphDefinition
+                {
+                    EntryStep = toolStep,
+                    Steps = [new ToolFlowStepDefinition { Name = toolStep, Tool = new("test-tool") }]
+                }
+            },
+            Steps = [new FlowStepRun { StepName = toolStep, StepType = "tool", Attempt = 1 }]
+        }, default);
+        var operations = factory.Services.GetRequiredService<IRuntimeWorkerOperationGateway>();
+        var arguments = JsonSerializer.SerializeToElement(new { });
+        await operations.InvokeFlowToolAsync(scope.ScopeRef, scope.WorkspaceId, toolRun.Value.Id, toolStep, arguments, default);
+        Assert.AreEqual(1, tool.Calls);
         await factory.Services.GetRequiredService<IFlowRepository>().AppendRunEventAsync(new FlowRunEvent(
             scope.ScopeRef, acceptedRun.Id, 0, FlowRunEventType.ToolCallGovernanceEvaluated, "lookup",
             JsonSerializer.SerializeToElement(new { ToolCallId = "lookup", InvocationId = "lookup-1", Arguments = "flow-capture-fixture" }),
@@ -86,6 +108,10 @@ public sealed partial class SecurityApiTests
         Assert.AreEqual(HttpStatusCode.NoContent, revoke.StatusCode);
         var error = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => execution.ValidateAsync(stored.Value.Scope, default).AsTask());
         Assert.AreEqual("flow_run_authorization_denied", error.Code);
+        var rejectedInvocation = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() =>
+            operations.InvokeFlowToolAsync(scope.ScopeRef, scope.WorkspaceId, toolRun.Value.Id, toolStep, arguments, default));
+        Assert.AreEqual("flow_run_authorization_denied", rejectedInvocation.Code);
+        Assert.AreEqual(1, tool.Calls);
     }
 
     [TestMethod]
@@ -138,13 +164,47 @@ public sealed partial class SecurityApiTests
         var materials = factory.Services.GetRequiredService<IRuntimeExecutionMaterialResolver>();
         Assert.IsInstanceOfType<RuntimeDirectAgentExecutionMaterial>(await materials.ResolveAsync(assignment.Value, wait.Token));
 
+        var healthy = await factory.Services.GetRequiredService<RuntimeRunService>().CreateAsync(
+            run.Value.Scope with { DelegatingCredentialId = null }, run.Value.Properties.Agent, run.Value.Properties.Input,
+            run.Value.Properties.Execution, RuntimeRunOrigin.Api, "fixture", wait.Token);
+        var activeRunIds = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = 0; index < 2; index++)
+        {
+            var claimed = await assignments.ClaimNextAsync(new RuntimeWorkerId(Guid.NewGuid()),
+                new RuntimeWorkerSessionId(Guid.NewGuid()), "microsoft-agent-framework",
+                new HashSet<string>(StringComparer.Ordinal) { "1.0" },
+                new HashSet<string>(StringComparer.Ordinal) { "1.0" }, 1, wait.Token);
+            Assert.IsNotNull(claimed);
+            activeRunIds.Add(claimed.Assignment.TargetRunId);
+            await assignments.OpenTurnAsync(claimed.Ownership, claimed.Assignment.TargetRunId, null, "agent", wait.Token);
+        }
+        CollectionAssert.AreEquivalent(new[] { run.Value.Id, healthy.Value.Id }, activeRunIds.ToArray());
+        var before = await owner.GetFromJsonAsync<AgentInstanceResponse[]>("/api/runtime/agent-instances", wait.Token);
+        Assert.IsNotNull(before);
+        Assert.HasCount(2, before);
+
         using var revoked = await owner.DeleteAsync($"/api/identity/pat/{tokenId:D}");
         Assert.AreEqual(HttpStatusCode.NoContent, revoked.StatusCode);
         var denied = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(
             () => materials.ResolveAsync(assignment.Value, wait.Token));
         Assert.AreEqual("runtime_run_authorization_denied", denied.Code);
+        var after = await owner.GetFromJsonAsync<AgentInstanceResponse[]>("/api/runtime/agent-instances", wait.Token);
+        Assert.IsNotNull(after);
+        Assert.AreEqual(healthy.Value.Id, after.Single().RunId);
         await factory.Services.GetRequiredService<IRuntimeRunExecutionScope>().ValidateAsync(
             run.Value.Scope with { DelegatingCredentialId = null }, wait.Token);
+    }
+
+    private sealed class RecordingFlowTool : IFlowToolExecutor
+    {
+        public int Calls { get; private set; }
+
+        public Task<FlowToolExecutionResult> ExecuteAsync(FlowToolExecutionRequest request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(new FlowToolExecutionResult(null, "test-tool", ResourceNamespace.Default,
+                Guid.NewGuid(), 1, "test-provider", ResourceNamespace.Default, "test", "test-tool"));
+        }
     }
 
     private sealed class PausedFlowQueue : IFlowRunQueue

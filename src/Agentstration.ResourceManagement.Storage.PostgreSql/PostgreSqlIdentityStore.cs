@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.Json;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
@@ -94,6 +95,15 @@ public sealed class PostgreSqlIdentityStore(IDbContextFactory<ResourceManagement
     public Task AddMembershipAsync(TenantMembership x, CancellationToken token) => AddAsync(db => db.TenantMemberships.Add(new() { Id = x.Id, TenantId = x.TenantId, PrincipalId = x.PrincipalId, Status = x.Status, JoinedAt = x.JoinedAt }), token);
     public async Task<WorkspaceMembership?> FindWorkspaceMembershipAsync(Guid workspaceId, Guid principalId, CancellationToken token) { await using var db = await CreateAsync(token); return Map(await db.WorkspaceMemberships.AsNoTracking().SingleOrDefaultAsync(x => x.WorkspaceId == workspaceId && x.PrincipalId == principalId, token)); }
     public async Task<IReadOnlyList<WorkspaceMembership>> ListWorkspaceMembershipsAsync(Guid principalId, CancellationToken token) { await using var db = await CreateAsync(token); return (await db.WorkspaceMemberships.AsNoTracking().Where(x => x.PrincipalId == principalId).ToArrayAsync(token)).Select(x => Map(x)!).ToArray(); }
+    public async Task<IReadOnlyList<Guid>> ListActiveWorkspaceMembershipIdsAsync(Guid tenantId, Guid principalId, CancellationToken token)
+    {
+        await using var db = await CreateAsync(token);
+        return await (from membership in db.WorkspaceMemberships
+                      join workspace in db.Workspaces on membership.WorkspaceId equals workspace.Id
+                      where workspace.TenantId == tenantId && membership.PrincipalId == principalId
+                          && membership.Status == MembershipStatus.Active
+                      select membership.WorkspaceId).ToArrayAsync(token);
+    }
     public async Task<IReadOnlyList<WorkspaceMembership>> ListWorkspaceMembersAsync(Guid workspaceId, CancellationToken token) { await using var db = await CreateAsync(token); return (await db.WorkspaceMemberships.AsNoTracking().Where(x => x.WorkspaceId == workspaceId).ToArrayAsync(token)).OrderBy(x => x.JoinedAt).Select(x => Map(x)!).ToArray(); }
     public Task AddWorkspaceMembershipAsync(WorkspaceMembership x, CancellationToken token) => AddAsync(db => db.WorkspaceMemberships.Add(new() { Id = x.Id, WorkspaceId = x.WorkspaceId, PrincipalId = x.PrincipalId, Status = x.Status, JoinedAt = x.JoinedAt }), token);
     public async Task UpdateWorkspaceMembershipAsync(WorkspaceMembership x, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.WorkspaceMemberships.SingleAsync(value => value.Id == x.Id, token); row.Status = x.Status; await db.SaveChangesAsync(token); }
@@ -153,8 +163,9 @@ public sealed class PostgreSqlIdentityStore(IDbContextFactory<ResourceManagement
     public async Task<bool> ReplaceAsync(Guid tokenId, PersonalAccessTokenCredential replacement, CancellationToken token)
     {
         await using var db = await CreateAsync(token);
-        await using var transaction = await db.Database.BeginTransactionAsync(token);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
         var next = replacement.Token;
+        await LockPersonalAccessTokensAsync(db, next.PrincipalId, token);
         var retired = await db.PersonalAccessTokens.Where(row => row.Id == tokenId
                 && row.PrincipalId == next.PrincipalId && row.WorkspaceId == next.WorkspaceId
                 && row.RevokedAt == null && row.ExpiresAt == next.ExpiresAt)
@@ -188,11 +199,23 @@ public sealed class PostgreSqlIdentityStore(IDbContextFactory<ResourceManagement
     public async Task<int> RevokeAllAsync(Guid principalId, DateTimeOffset revokedAt, CancellationToken token, Guid? workspaceId = null)
     {
         await using var db = await CreateAsync(token);
-        return await db.PersonalAccessTokens
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
+        await LockPersonalAccessTokensAsync(db, principalId, token);
+        var count = await db.PersonalAccessTokens
             .Where(row => row.PrincipalId == principalId && row.RevokedAt == null
                 && (workspaceId == null || row.WorkspaceId == workspaceId))
             .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.RevokedAt, revokedAt), token);
+        await transaction.CommitAsync(token);
+        return count;
     }
+
+    // Acquire the transaction lock before either mutation takes its statement snapshot.
+    private static Task LockPersonalAccessTokensAsync(ResourceManagementDbContext db, Guid principalId, CancellationToken token)
+    {
+        var lockKey = $"agentstration:pat:{principalId:D}";
+        return db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))", token);
+    }
+
     public async Task RecordUseAsync(Guid tokenId, DateTimeOffset usedAt, TimeSpan minimumInterval, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.PersonalAccessTokens.SingleOrDefaultAsync(x => x.Id == tokenId, token); if (row is null || row.LastUsedAt is { } previous && usedAt - previous < minimumInterval) return; row.LastUsedAt = usedAt; await db.SaveChangesAsync(token); }
     private async Task<ResourceManagementDbContext> CreateAsync(CancellationToken token) => await contextFactory.CreateDbContextAsync(token);
     private async Task AddAsync(Action<ResourceManagementDbContext> add, CancellationToken token) { await using var db = await CreateAsync(token); add(db); try { await db.SaveChangesAsync(token); } catch (DbUpdateException ex) { throw new ResourceConcurrencyException(ex.InnerException?.Message ?? ex.Message); } }

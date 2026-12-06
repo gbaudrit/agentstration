@@ -755,6 +755,7 @@ public sealed class RuntimeRunTests
     private sealed class TestRuntimeRunExecutionScope : IRuntimeRunExecutionScope
     {
         public ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+        public ValueTask ValidateDeleteAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => ValueTask.CompletedTask;
         public IDisposable Enter(RuntimeRunScope scope) => new EmptyScope();
 
         private sealed class EmptyScope : IDisposable

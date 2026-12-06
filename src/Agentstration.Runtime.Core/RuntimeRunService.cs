@@ -40,6 +40,9 @@ public sealed class RuntimeRunService(
     public ValueTask AuthorizeReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
         executionScopes.ValidateReadAsync(scope, cancellationToken);
 
+    public ValueTask AuthorizeDeleteAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
+        executionScopes.ValidateDeleteAsync(scope, cancellationToken);
+
     public async Task<StoredRuntimeRun> CreateAsync(
         RuntimeRunScope scope,
         RuntimeAgentReference agentReference,

@@ -1,4 +1,5 @@
 using Agentstration.Identity.Contracts;
+using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 
 namespace Agentstration.Identity;
@@ -28,6 +29,7 @@ public sealed class PlatformAdministratorAdministrationService(
 
     public async Task<PlatformAdministratorView> GrantAsync(Guid principalId, CancellationToken cancellationToken)
     {
+        RequireInstanceDelegation();
         await lifecycleLock.Semaphore.WaitAsync(cancellationToken);
         try
         {
@@ -53,6 +55,7 @@ public sealed class PlatformAdministratorAdministrationService(
 
     public async Task RevokeAsync(Guid principalId, CancellationToken cancellationToken)
     {
+        RequireInstanceDelegation();
         await lifecycleLock.Semaphore.WaitAsync(cancellationToken);
         try
         {
@@ -94,6 +97,12 @@ public sealed class PlatformAdministratorAdministrationService(
             lifecycleLock.Semaphore.Release();
             throw;
         }
+    }
+
+    private void RequireInstanceDelegation()
+    {
+        if (requestContext.SignedDelegationScope is { } scope && scope != ResourceScopeRef.Instance)
+            throw new AuthorizationDeniedException("platform/admin");
     }
 
     private async Task<Guid> RequireActorAsync(CancellationToken cancellationToken)

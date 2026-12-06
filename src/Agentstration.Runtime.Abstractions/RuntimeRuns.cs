@@ -274,6 +274,7 @@ public interface IRuntimeRunExecutionScope
     ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken);
     ValueTask ValidateReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
         ValidateAsync(scope, cancellationToken);
+    ValueTask ValidateDeleteAsync(RuntimeRunScope scope, CancellationToken cancellationToken);
     IDisposable Enter(RuntimeRunScope scope);
 }
 

@@ -313,6 +313,56 @@ public sealed partial class SecurityApiTests
     }
 
     [TestMethod]
+    public async Task PlatformAdministratorMutationsRequireAnInstanceDelegation()
+    {
+        using var fixture = BffFixture.Create();
+        await using var factory = fixture.Factory();
+        using var owner = UnredirectedClient(factory);
+        await BootstrapAsync(owner, "platform-delegation-owner");
+        using var login = fixture.SignedRequest("primary", "/api/internal/bff/sessions/local",
+            method: HttpMethod.Post,
+            json: JsonSerializer.Serialize(new BffLocalSessionRequest("platform-delegation-owner", LocalPassword)));
+        using var response = await owner.SendAsync(login);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        var identity = await response.Content.ReadFromJsonAsync<BffSessionIdentityResponse>();
+        Assert.IsNotNull(identity);
+        var target = await CreateAccountAsync(owner, identity.WorkspaceId, "platform-delegation-target", BuiltInIdentityRoles.Viewer);
+        var instanceWorkspace = await factory.Services.GetRequiredService<IOperationalTopologyProvisioner>()
+            .GetInstanceOperationsWorkspaceAsync(default);
+        using var workspace = await DelegatedClientAsync(identity.TenantId, identity.WorkspaceId);
+        using var instance = await DelegatedClientAsync(instanceWorkspace.TenantId, instanceWorkspace.Id);
+        var path = $"/api/identity/platform-administrators/{target.PrincipalId:D}";
+        using var workspaceGrant = await workspace.PutAsync(path, null);
+        Assert.AreEqual(HttpStatusCode.Forbidden, workspaceGrant.StatusCode);
+        using var instanceGrant = await instance.PutAsync(path, null);
+        Assert.AreEqual(HttpStatusCode.OK, instanceGrant.StatusCode);
+
+        using var workspaceRevoke = await workspace.DeleteAsync(path);
+        Assert.AreEqual(HttpStatusCode.Forbidden, workspaceRevoke.StatusCode);
+        var identities = factory.Services.GetRequiredService<IIdentityStore>();
+        Assert.IsTrue(await identities.IsPlatformAdministratorAsync(target.PrincipalId, default));
+        using var instanceRevoke = await instance.DeleteAsync(path);
+        Assert.AreEqual(HttpStatusCode.NoContent, instanceRevoke.StatusCode);
+        Assert.IsFalse(await identities.IsPlatformAdministratorAsync(target.PrincipalId, default));
+
+        async Task<HttpClient> DelegatedClientAsync(Guid tenantId, Guid workspaceId)
+        {
+            var sessionId = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            using var issue = fixture.SignedRequest("primary", "/api/internal/bff/delegations",
+                method: HttpMethod.Post, json: JsonSerializer.Serialize(new BffDelegationRequest(
+                    identity.PrincipalId, tenantId, workspaceId, sessionId, identity.AuthenticationMethod,
+                    identity.Provider, identity.AuthenticationVersion, InternalDelegationAudiences.Management)));
+            using var issuedResponse = await owner.SendAsync(issue);
+            Assert.AreEqual(HttpStatusCode.OK, issuedResponse.StatusCode);
+            var delegation = await issuedResponse.Content.ReadFromJsonAsync<BffDelegationResponse>();
+            Assert.IsNotNull(delegation);
+            var client = UnredirectedClient(factory);
+            client.DefaultRequestHeaders.Authorization = new("Bearer", delegation.AccessToken);
+            return client;
+        }
+    }
+
+    [TestMethod]
     public async Task BffDelegationExpiresWithoutClockSkew()
     {
         var fixture = BffFixture.Create();

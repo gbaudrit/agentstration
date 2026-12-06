@@ -363,6 +363,7 @@ public interface IIdentityStore
     Task AddMembershipAsync(TenantMembership membership, CancellationToken cancellationToken);
     Task<WorkspaceMembership?> FindWorkspaceMembershipAsync(Guid workspaceId, Guid principalId, CancellationToken cancellationToken);
     Task<IReadOnlyList<WorkspaceMembership>> ListWorkspaceMembershipsAsync(Guid principalId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<Guid>> ListActiveWorkspaceMembershipIdsAsync(Guid tenantId, Guid principalId, CancellationToken cancellationToken);
     Task<IReadOnlyList<WorkspaceMembership>> ListWorkspaceMembersAsync(Guid workspaceId, CancellationToken cancellationToken);
     Task AddWorkspaceMembershipAsync(WorkspaceMembership membership, CancellationToken cancellationToken);
     Task UpdateWorkspaceMembershipAsync(WorkspaceMembership membership, CancellationToken cancellationToken);

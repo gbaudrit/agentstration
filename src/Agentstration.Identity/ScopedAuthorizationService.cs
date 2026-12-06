@@ -51,9 +51,7 @@ public sealed class ScopedAuthorizationService(
                 ? candidates.Select(scope => scope.Value).ToArray() : [];
 
         var tenantMembership = await identities.FindMembershipAsync(tenant.Id, principalId, cancellationToken);
-        var workspaceMemberships = (await identities.ListWorkspaceMembershipsAsync(principalId, cancellationToken))
-            .Where(value => value.Status == MembershipStatus.Active)
-            .Select(value => value.WorkspaceId)
+        var workspaceMemberships = (await identities.ListActiveWorkspaceMembershipIdsAsync(tenant.Id, principalId, cancellationToken))
             .ToHashSet();
         var eligible = candidates.Where(scope => scope.Kind == ResourceScopeKind.Tenant
             ? tenantMembership?.Status == MembershipStatus.Active

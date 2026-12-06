@@ -190,6 +190,15 @@ public sealed partial class SecurityApiTests
             WorkspaceStatus.Active, DateTimeOffset.UtcNow);
         await store.AddWorkspaceAsync(sibling, default);
         var other = await CreateAccountAsync(owner, sibling.Id, "sibling-role-user", BuiltInIdentityRoles.Viewer);
+        var now = DateTimeOffset.UtcNow;
+        var foreignTenant = new Tenant(Guid.NewGuid(), "foreign-role-visibility", "Foreign", TenantStatus.Active, now);
+        await store.AddTenantAsync(foreignTenant, default);
+        var foreignWorkspace = new Workspace(Guid.NewGuid(), foreignTenant.Id, "foreign", "Foreign", WorkspaceStatus.Active, now);
+        await store.AddWorkspaceAsync(foreignWorkspace, default);
+        await store.AddWorkspaceMembershipAsync(new(Guid.NewGuid(), foreignWorkspace.Id, local.PrincipalId, MembershipStatus.Active, now), default);
+        await store.AddWorkspaceMembershipAsync(new(Guid.NewGuid(), sibling.Id, local.PrincipalId, MembershipStatus.Suspended, now), default);
+        var activeMemberships = await store.ListActiveWorkspaceMembershipIdsAsync(console.Context.TenantId, local.PrincipalId, default);
+        CollectionAssert.AreEqual(new[] { console.Context.WorkspaceId }, activeMemberships.ToArray());
         var hidden = new RoleDefinition(Guid.NewGuid(), $"/workspaces/{sibling.Id:D}/roles/hidden-reader", "Hidden reader", ["agents/list"], false);
         await store.AddRoleDefinitionAsync(hidden, default);
         await store.AddRoleAssignmentAsync(new(Guid.NewGuid(), sibling.TenantId, other.PrincipalId, PrincipalType.User,

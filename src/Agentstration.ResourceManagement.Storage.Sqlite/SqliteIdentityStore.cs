@@ -107,6 +107,15 @@ public sealed class SqliteIdentityStore(IDbContextFactory<ResourceManagementDbCo
     public Task AddMembershipAsync(TenantMembership x, CancellationToken token) => AddAsync(db => db.TenantMemberships.Add(new() { Id = x.Id, TenantId = x.TenantId, PrincipalId = x.PrincipalId, Status = x.Status, JoinedAt = x.JoinedAt }), token);
     public async Task<WorkspaceMembership?> FindWorkspaceMembershipAsync(Guid workspaceId, Guid principalId, CancellationToken token) { await using var db = await CreateAsync(token); return Map(await db.WorkspaceMemberships.AsNoTracking().SingleOrDefaultAsync(x => x.WorkspaceId == workspaceId && x.PrincipalId == principalId, token)); }
     public async Task<IReadOnlyList<WorkspaceMembership>> ListWorkspaceMembershipsAsync(Guid principalId, CancellationToken token) { await using var db = await CreateAsync(token); return (await db.WorkspaceMemberships.AsNoTracking().Where(x => x.PrincipalId == principalId).ToArrayAsync(token)).Select(x => Map(x)!).ToArray(); }
+    public async Task<IReadOnlyList<Guid>> ListActiveWorkspaceMembershipIdsAsync(Guid tenantId, Guid principalId, CancellationToken token)
+    {
+        await using var db = await CreateAsync(token);
+        return await (from membership in db.WorkspaceMemberships
+                      join workspace in db.Workspaces on membership.WorkspaceId equals workspace.Id
+                      where workspace.TenantId == tenantId && membership.PrincipalId == principalId
+                          && membership.Status == MembershipStatus.Active
+                      select membership.WorkspaceId).ToArrayAsync(token);
+    }
     public async Task<IReadOnlyList<WorkspaceMembership>> ListWorkspaceMembersAsync(Guid workspaceId, CancellationToken token) { await using var db = await CreateAsync(token); return (await db.WorkspaceMemberships.AsNoTracking().Where(x => x.WorkspaceId == workspaceId).ToArrayAsync(token)).OrderBy(x => x.JoinedAt).Select(x => Map(x)!).ToArray(); }
     public Task AddWorkspaceMembershipAsync(WorkspaceMembership x, CancellationToken token) => AddAsync(db => db.WorkspaceMemberships.Add(new() { Id = x.Id, WorkspaceId = x.WorkspaceId, PrincipalId = x.PrincipalId, Status = x.Status, JoinedAt = x.JoinedAt }), token);
     public async Task UpdateWorkspaceMembershipAsync(WorkspaceMembership x, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.WorkspaceMemberships.SingleAsync(value => value.Id == x.Id, token); row.Status = x.Status; await db.SaveChangesAsync(token); }

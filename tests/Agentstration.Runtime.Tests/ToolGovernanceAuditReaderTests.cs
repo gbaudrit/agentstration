@@ -289,7 +289,7 @@ public sealed class ToolGovernanceAuditReaderTests
             var modelResult = JsonSerializer.Deserialize<JsonElement>("""{"corpus":{"reference":"fixture:corpus"}}""");
             using var model = new ToolInputModel();
             var gateway = new RuntimeWorkerOperationGateway(model, null!, null!, states, flowRuns, null!, null!, null!, null!,
-                TimeProvider.System, requestContext, NullLogger<RuntimeWorkerOperationGateway>.Instance,
+                TimeProvider.System, requestContext, NullLogger<RuntimeWorkerOperationGateway>.Instance, null!,
                 runtimeRuns: runtimeRuns, captures: captures, captureOptions: new());
             var agent = new RuntimeExecutionAgentMaterial("agent-material", "agent", Guid.NewGuid(), "agent", 1, "revision",
                 "hash", "handler", "Agent", "Agent", "Instructions", "default-reasoning", ResourceNamespace.Default, []);

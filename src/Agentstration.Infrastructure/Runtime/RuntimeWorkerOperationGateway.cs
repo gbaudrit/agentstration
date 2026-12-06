@@ -29,6 +29,7 @@ public sealed class RuntimeWorkerOperationGateway(
     TimeProvider timeProvider,
     IRequestContextScopeFactory requestScopes,
     ILogger<RuntimeWorkerOperationGateway> logger,
+    IFlowRunExecutionScope flowExecutionScope,
     Agentstration.Infrastructure.Artifacts.ArtifactProcessingService? artifactProcessing = null,
     IRuntimeRunStore? runtimeRuns = null,
     IFlowRunEventSink? flowEvents = null,
@@ -326,6 +327,14 @@ public sealed class RuntimeWorkerOperationGateway(
         var stored = await flowRunRepository.GetRunExactAsync(executionScopeRef, flowRunId, cancellationToken)
             ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Flow Run was not found.");
         var run = stored.Value;
+        if (run.Scope.DelegatingCredentialId is not null)
+        {
+            try { await flowExecutionScope.ValidateAsync(run.Scope, cancellationToken); }
+            catch (FlowValidationException exception)
+            {
+                throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+            }
+        }
         using var requestScope = EnterScope(run.Scope);
         var step = run.DefinitionSnapshot.Graph?.Steps.SingleOrDefault(value =>
             string.Equals(value.Name, stepDefinitionId, StringComparison.Ordinal))
