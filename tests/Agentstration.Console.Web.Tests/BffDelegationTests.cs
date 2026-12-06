@@ -1,6 +1,7 @@
 using System.Net;
 using Agentstration.Console.Web.Security;
 using Agentstration.Identity.Contracts;
+using Agentstration.Resources;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -77,9 +78,11 @@ public sealed class BffDelegationTests
         var httpContext = new DefaultHttpContext { User = principal };
         httpContext.Request.Headers.Cookie = "agentstration.context=/instance";
         var accessor = new HttpContextAccessor { HttpContext = httpContext };
+        var instance = identity with { TenantId = Guid.NewGuid(), WorkspaceId = Guid.NewGuid() };
+        var authority = new StubAuthority(identity) { InstanceContext = instance };
         var provider = new BffDelegationTokenProvider(
             accessor,
-            new StubAuthenticationStateProvider(principal), store, new StubAuthority(identity), issuer,
+            new StubAuthenticationStateProvider(principal), store, authority, issuer,
             new BffDelegationTokenCache(TimeProvider.System),
             Options.Create(new BffWorkloadClientOptions { Enabled = true }));
         var downstream = new CaptureHandler();
@@ -95,6 +98,9 @@ public sealed class BffDelegationTests
         Assert.AreEqual(HttpStatusCode.OK, allowed.StatusCode);
         Assert.AreEqual("agd_1", downstream.Token);
         Assert.AreEqual("/instance", downstream.ConsoleContext);
+        Assert.AreEqual(instance.WorkspaceId, issuer.Requests.Single().WorkspaceId);
+        Assert.AreEqual(ResourceScopeRef.Instance, authority.LastRequest?.RequestedScope);
+        Assert.AreEqual(identity.WorkspaceId, authority.LastRequest?.WorkspaceId);
         Assert.IsNull(client.DefaultRequestHeaders.Authorization);
         Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.AreEqual(1, downstream.Calls);
@@ -104,13 +110,20 @@ public sealed class BffDelegationTests
     {
         public int Validations { get; private set; }
         public bool Active { get; set; } = true;
+        public BffSessionIdentityResponse? InstanceContext { get; init; }
+        public BffSessionValidationRequest? LastRequest { get; private set; }
         public Task<BffLocalAuthenticationResult> AuthenticateLocalAsync(string userName, string password,
             CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<BffSessionValidationResponse> ValidateAsync(BffSessionValidationRequest request,
             CancellationToken cancellationToken)
         {
             Validations++;
-            return Task.FromResult(new BffSessionValidationResponse(Active, Active ? identity : null));
+            LastRequest = request;
+            var selected = request.RequestedScope == ResourceScopeRef.Instance ? InstanceContext : identity;
+            return Task.FromResult(new BffSessionValidationResponse(Active && selected is not null, Active ? selected : null)
+            {
+                ValidatedScope = selected is null ? null : request.RequestedScope
+            });
         }
     }
 

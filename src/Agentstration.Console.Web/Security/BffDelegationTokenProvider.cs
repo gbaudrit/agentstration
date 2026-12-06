@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Claims;
 using Agentstration.Identity.Contracts;
+using Agentstration.Resources;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Options;
 
@@ -54,7 +55,7 @@ public sealed class BffDelegationTokenProvider(
     BffDelegationTokenCache cache,
     IOptions<BffWorkloadClientOptions> workloadOptions)
 {
-    public async Task<string?> GetAsync(string audience, CancellationToken cancellationToken)
+    public async Task<string?> GetAsync(string audience, CancellationToken cancellationToken, ResourceScopeRef? scope = null)
     {
         if (!InternalDelegationAudiences.IsKnown(audience) || !workloadOptions.Value.Enabled) return null;
         var principal = httpContextAccessor.HttpContext?.User.Identity?.IsAuthenticated == true
@@ -70,13 +71,15 @@ public sealed class BffDelegationTokenProvider(
             return null;
 
         BffSessionValidationResponse validation;
-        try { validation = await authority.ValidateAsync(validationRequest, cancellationToken); }
+        try { validation = await authority.ValidateAsync(validationRequest with { RequestedScope = scope }, cancellationToken); }
         catch (HttpRequestException) { cache.RevokeSession(sessionId); return null; }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         { cache.RevokeSession(sessionId); return null; }
         if (!validation.Active || validation.Identity is not { } identity
             || identity.PrincipalId != validationRequest.PrincipalId
-            || identity.TenantId != tenantId || identity.WorkspaceId != workspaceId)
+            || (scope is null
+                ? identity.TenantId != tenantId || identity.WorkspaceId != workspaceId
+                : validation.ValidatedScope != scope))
         {
             cache.RevokeSession(sessionId);
             return null;

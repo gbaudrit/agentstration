@@ -65,6 +65,8 @@ public static class IdentityEndpoints
             .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
         group.MapDelete("/platform-administrators/{principalId:guid}", RevokePlatformAdministratorAsync)
             .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
+        group.MapGet("/principals/{principalId:guid}/instance-administration", GetInstancePrincipalAdministrationAsync)
+            .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
         group.MapGet("/principals/{principalId:guid}/external-identities", ListExternalIdentitiesAsync)
             .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
         group.MapPost("/principals/{principalId:guid}/external-identities", LinkExternalIdentityAsync)
@@ -533,6 +535,16 @@ public static class IdentityEndpoints
         catch (InvalidOperationException exception) { return Results.Conflict(new { error = exception.Message }); }
     }
 
+    private static async Task<IResult> GetInstancePrincipalAdministrationAsync(
+        Guid principalId,
+        PlatformAdministratorAdministrationService service,
+        CancellationToken cancellationToken)
+    {
+        try { return Results.Ok(await service.GetPrincipalAsync(principalId, cancellationToken)); }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
+        catch (ArgumentException exception) { return Results.NotFound(new { error = exception.Message }); }
+    }
+
     private static async Task<IResult> ListExternalIdentitiesAsync(
         Guid principalId,
         ExternalIdentityAdministrationService service,
@@ -553,6 +565,7 @@ public static class IdentityEndpoints
             var identity = await service.LinkAsync(principalId, request.Issuer, request.Subject, cancellationToken);
             return Results.Ok(identity);
         }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
         catch (ArgumentException exception) when (exception.ParamName == "principalId")
         {
             return Results.NotFound(new { error = exception.Message });
@@ -578,6 +591,7 @@ public static class IdentityEndpoints
             await service.UnlinkAsync(principalId, externalIdentityId, cancellationToken);
             return Results.NoContent();
         }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
         catch (Exception exception) when (exception is ArgumentException or KeyNotFoundException)
         {
             return Results.NotFound(new { error = exception.Message });

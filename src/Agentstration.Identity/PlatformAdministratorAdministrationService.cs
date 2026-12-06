@@ -1,5 +1,4 @@
 using Agentstration.Identity.Contracts;
-using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 
 namespace Agentstration.Identity;
@@ -27,9 +26,21 @@ public sealed class PlatformAdministratorAdministrationService(
         return result.OrderBy(value => value.Principal.DisplayName, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
+    public async Task<InstancePrincipalAdministrationResponse> GetPrincipalAsync(Guid principalId, CancellationToken cancellationToken)
+    {
+        requestContext.EnsureInstanceDelegation();
+        if (requestContext.AccessMode != ControlPlaneAccessMode.Instance)
+            throw new AuthorizationDeniedException("platform/admin");
+        await RequireActorAsync(cancellationToken);
+        var principal = await store.GetPrincipalAsync(principalId, cancellationToken)
+            ?? throw new ArgumentException("The Principal does not exist.", nameof(principalId));
+        return new(principal, await store.ListExternalIdentitiesAsync(principalId, cancellationToken),
+            await store.IsPlatformAdministratorAsync(principalId, cancellationToken));
+    }
+
     public async Task<PlatformAdministratorView> GrantAsync(Guid principalId, CancellationToken cancellationToken)
     {
-        RequireInstanceDelegation();
+        requestContext.EnsureInstanceDelegation();
         await lifecycleLock.Semaphore.WaitAsync(cancellationToken);
         try
         {
@@ -55,7 +66,7 @@ public sealed class PlatformAdministratorAdministrationService(
 
     public async Task RevokeAsync(Guid principalId, CancellationToken cancellationToken)
     {
-        RequireInstanceDelegation();
+        requestContext.EnsureInstanceDelegation();
         await lifecycleLock.Semaphore.WaitAsync(cancellationToken);
         try
         {
@@ -97,12 +108,6 @@ public sealed class PlatformAdministratorAdministrationService(
             lifecycleLock.Semaphore.Release();
             throw;
         }
-    }
-
-    private void RequireInstanceDelegation()
-    {
-        if (requestContext.SignedDelegationScope is { } scope && scope != ResourceScopeRef.Instance)
-            throw new AuthorizationDeniedException("platform/admin");
     }
 
     private async Task<Guid> RequireActorAsync(CancellationToken cancellationToken)

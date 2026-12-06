@@ -37,6 +37,7 @@ public sealed class LocalAccountAdministrationService(
 {
     public async Task<IReadOnlyList<LocalAccountView>> ListAsync(CancellationToken cancellationToken)
     {
+        requestContext.EnsureInstanceDelegation();
         await EnsurePlatformAdministratorAsync(cancellationToken);
         var result = new List<LocalAccountView>();
         foreach (var account in await users.Users.AsNoTracking().OrderBy(value => value.UserName).ToArrayAsync(cancellationToken))
@@ -93,6 +94,7 @@ public sealed class LocalAccountAdministrationService(
 
     public async Task<LocalAccountView> SetEnabledAsync(Guid accountId, bool enabled, CancellationToken cancellationToken)
     {
+        requestContext.EnsureInstanceDelegation();
         await EnsurePlatformAdministratorAsync(cancellationToken);
         var account = await users.FindByIdAsync(accountId.ToString("D"))
             ?? throw new ArgumentException("The local account does not exist.", nameof(accountId));

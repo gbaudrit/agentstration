@@ -160,22 +160,26 @@ public sealed class PostgreSqlIdentityStore(IDbContextFactory<ResourceManagement
     public Task AddAsync(PersonalAccessTokenCredential credential, CancellationToken token) =>
         AddAsync(db => db.PersonalAccessTokens.Add(ToRow(credential)), token);
 
-    public async Task<bool> ReplaceAsync(Guid tokenId, PersonalAccessTokenCredential replacement, CancellationToken token)
-    {
-        await using var db = await CreateAsync(token);
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
-        var next = replacement.Token;
-        await LockPersonalAccessTokensAsync(db, next.PrincipalId, token);
-        var retired = await db.PersonalAccessTokens.Where(row => row.Id == tokenId
-                && row.PrincipalId == next.PrincipalId && row.WorkspaceId == next.WorkspaceId
-                && row.RevokedAt == null && row.ExpiresAt == next.ExpiresAt)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.RevokedAt, next.CreatedAt), token);
-        if (retired != 1) return false;
-        db.PersonalAccessTokens.Add(ToRow(replacement));
-        await db.SaveChangesAsync(token);
-        await transaction.CommitAsync(token);
-        return true;
-    }
+    public Task<bool> ReplaceAsync(Guid tokenId, PersonalAccessTokenCredential replacement, CancellationToken token) =>
+        MutatePersonalAccessTokensAsync(replacement.Token.PrincipalId, async db =>
+        {
+            var next = replacement.Token;
+            var retired = await db.PersonalAccessTokens.Where(row => row.Id == tokenId
+                    && row.PrincipalId == next.PrincipalId && row.WorkspaceId == next.WorkspaceId
+                    && row.RevokedAt == null && row.ExpiresAt == next.ExpiresAt)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.RevokedAt, next.CreatedAt), token);
+            if (retired != 1)
+            {
+                // A failed commit acknowledgment can retry a replacement that already committed.
+                var persistedHash = await db.PersonalAccessTokens
+                    .Where(row => row.Id == next.Id && row.PrincipalId == next.PrincipalId && row.WorkspaceId == next.WorkspaceId)
+                    .Select(row => row.SecretHash).SingleOrDefaultAsync(token);
+                return persistedHash is not null && persistedHash.AsSpan().SequenceEqual(replacement.SecretHash);
+            }
+            db.PersonalAccessTokens.Add(ToRow(replacement));
+            await db.SaveChangesAsync(token);
+            return true;
+        }, token);
 
     private static PersonalAccessTokenRow ToRow(PersonalAccessTokenCredential credential)
     {
@@ -196,17 +200,25 @@ public sealed class PostgreSqlIdentityStore(IDbContextFactory<ResourceManagement
         };
     }
     public async Task<bool> RevokeAsync(Guid tokenId, Guid principalId, DateTimeOffset revokedAt, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.PersonalAccessTokens.SingleOrDefaultAsync(x => x.Id == tokenId && x.PrincipalId == principalId, token); if (row is null) return false; if (row.RevokedAt is null) { row.RevokedAt = revokedAt; await db.SaveChangesAsync(token); } return true; }
-    public async Task<int> RevokeAllAsync(Guid principalId, DateTimeOffset revokedAt, CancellationToken token, Guid? workspaceId = null)
-    {
-        await using var db = await CreateAsync(token);
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
-        await LockPersonalAccessTokensAsync(db, principalId, token);
-        var count = await db.PersonalAccessTokens
+    public Task<int> RevokeAllAsync(Guid principalId, DateTimeOffset revokedAt, CancellationToken token, Guid? workspaceId = null) =>
+        MutatePersonalAccessTokensAsync(principalId, db => db.PersonalAccessTokens
             .Where(row => row.PrincipalId == principalId && row.RevokedAt == null
                 && (workspaceId == null || row.WorkspaceId == workspaceId))
-            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.RevokedAt, revokedAt), token);
-        await transaction.CommitAsync(token);
-        return count;
+            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.RevokedAt, revokedAt), token), token);
+
+    private async Task<T> MutatePersonalAccessTokensAsync<T>(
+        Guid principalId, Func<ResourceManagementDbContext, Task<T>> mutation, CancellationToken token)
+    {
+        await using var strategyContext = await CreateAsync(token);
+        return await strategyContext.Database.CreateExecutionStrategy().ExecuteAsync(async retryToken =>
+        {
+            await using var db = await CreateAsync(retryToken);
+            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, retryToken);
+            await LockPersonalAccessTokensAsync(db, principalId, retryToken);
+            var result = await mutation(db);
+            await transaction.CommitAsync(retryToken);
+            return result;
+        }, token);
     }
 
     // Acquire the transaction lock before either mutation takes its statement snapshot.

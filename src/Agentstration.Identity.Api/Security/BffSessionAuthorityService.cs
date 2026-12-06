@@ -12,6 +12,8 @@ public sealed class BffSessionAuthorityService(
     IIdentityStore identities,
     IPlatformAuthorizationService platformAuthorization,
     Agentstration.Identity.Contracts.IAuthorizationService authorization,
+    IdentityExperienceService experience,
+    IRequestContextScopeFactory requestScopes,
     IAuthenticationAdmissionPolicy? admission = null)
 {
     public async Task<BffLocalSessionAuthorityResult> AuthenticateLocalAsync(
@@ -60,9 +62,23 @@ public sealed class BffSessionAuthorityService(
             request.TenantId,
             request.WorkspaceId,
             cancellationToken);
-        return identity is null
-            ? new(false, null, "principal-or-context-unavailable")
-            : new(true, identity);
+        if (identity is null) return new(false, null, "principal-or-context-unavailable");
+        if (request.RequestedScope is not { } requestedScope) return new(true, identity);
+
+        using var sessionScope = requestScopes.Push(new RequestContext(identity.PrincipalId, identity.TenantId, identity.WorkspaceId));
+        try
+        {
+            var selection = await experience.ValidateConsoleContextSelectionAsync(identity.PrincipalId, requestedScope, cancellationToken);
+            var target = selection.OperationalContext;
+            return new(true, identity with { TenantId = target.TenantId, WorkspaceId = target.WorkspaceId })
+            {
+                ValidatedScope = selection.ScopeRef
+            };
+        }
+        catch (AuthorizationDeniedException)
+        {
+            return new(false, null, "principal-or-context-unavailable");
+        }
     }
 
     private async Task<BffSessionIdentityResponse?> ResolveAsync(

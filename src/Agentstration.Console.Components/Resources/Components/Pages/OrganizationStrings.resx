@@ -183,4 +183,10 @@
   <data name="Member.RefreshDraftConflict" xml:space="preserve"><value>Updated member access is available. Your pending role and authentication inputs are retained until you discard them.</value></data>
   <data name="Member.Value" xml:space="preserve"><value>Value</value></data>
   <data name="Member.OperationUnconfirmed" xml:space="preserve"><value>Could not confirm the member access change. Your pending inputs are retained. Refresh to inspect the saved state before retrying.</value></data>
+  <data name="Member.OpenInstanceAdministration" xml:space="preserve">
+    <value>Open Instance administration</value>
+  </data>
+  <data name="Member.InstanceAdministrationScope" xml:space="preserve">
+    <value>Switch to the Instance context to manage this principal’s platform role and external sign-in identities.</value>
+  </data>
 </root>

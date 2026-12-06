@@ -47,7 +47,9 @@ public sealed class PostgreSqlStorageProfileTests
         if (string.IsNullOrWhiteSpace(connectionString))
             Assert.Inconclusive("Set AGENTSTRATION_TEST_POSTGRES to run PostgreSQL integration tests.");
 
-        var dataDirectory = Path.Combine(Path.GetTempPath(), $"agentstration-postgresql-profile-{Guid.NewGuid():N}");
+        var applicationName = $"agentstration-profile-{Guid.NewGuid():N}";
+        connectionString = new NpgsqlConnectionStringBuilder(connectionString) { ApplicationName = applicationName }.ConnectionString;
+        var dataDirectory = Path.Combine(Path.GetTempPath(), applicationName);
         var tenantId = Guid.NewGuid();
         var workspaceId = Guid.NewGuid();
         try
@@ -97,11 +99,12 @@ public sealed class PostgreSqlStorageProfileTests
             "Concurrent rotation fixture", $"fixture_{suffix}", [AuthorizationPermissions.RunsRead], now,
             now.AddDays(1), null, null);
         var next = old with { Id = Guid.NewGuid(), TokenPrefix = $"replacement_{suffix}", CreatedAt = now.AddSeconds(1) };
-        var storeOptions = new DbContextOptionsBuilder<Agentstration.ResourceManagement.Storage.PostgreSql.ResourceManagementDbContext>()
-            .UseNpgsql(new NpgsqlConnectionStringBuilder(connectionString) { ApplicationName = suffix }.ConnectionString)
-            .Options;
-        var factory = new Microsoft.EntityFrameworkCore.Infrastructure.PooledDbContextFactory<Agentstration.ResourceManagement.Storage.PostgreSql.ResourceManagementDbContext>(storeOptions);
-        var tokens = new Agentstration.ResourceManagement.Storage.PostgreSql.PostgreSqlIdentityStore(factory);
+        var tokens = services.GetRequiredService<IPersonalAccessTokenStore>();
+        var contextFactory = services.GetRequiredService<IDbContextFactory<Agentstration.ResourceManagement.Storage.PostgreSql.ResourceManagementDbContext>>();
+        await using var db = await contextFactory.CreateDbContextAsync();
+        Assert.IsTrue(db.Database.CreateExecutionStrategy().RetriesOnFailure);
+        var applicationName = new NpgsqlConnectionStringBuilder(connectionString).ApplicationName
+            ?? throw new InvalidOperationException("The PostgreSQL test application name is required.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = timeout.Token;
         await tokens.AddAsync(new(old, new byte[32]), token);
@@ -133,7 +136,7 @@ public sealed class PostgreSqlStorageProfileTests
         {
             await using var command = new NpgsqlCommand(
                 "SELECT count(*) FROM pg_stat_activity WHERE application_name = @app AND wait_event_type = 'Lock'", observer);
-            command.Parameters.AddWithValue("app", suffix);
+            command.Parameters.AddWithValue("app", applicationName);
             while ((long)(await command.ExecuteScalarAsync(token))! < expected)
                 await Task.Delay(TimeSpan.FromMilliseconds(20), token);
         }

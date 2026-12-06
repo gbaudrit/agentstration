@@ -189,6 +189,15 @@ public interface ICurrentRequestContext
     ControlPlaneAccessMode AccessMode => IsInitialized ? ControlPlaneAccessMode.Workspace : ControlPlaneAccessMode.Unavailable;
 }
 
+public static class InstanceAdministrationScope
+{
+    public static void EnsureInstanceDelegation(this ICurrentRequestContext requestContext)
+    {
+        if (requestContext.SignedDelegationScope is { } scope && scope != ResourceScopeRef.Instance)
+            throw new AuthorizationDeniedException("platform/admin");
+    }
+}
+
 public sealed class UnavailableRequestContext : ICurrentRequestContext
 {
     public bool IsInitialized => false;

@@ -169,6 +169,7 @@ export const TestIds = {
     organizationAccess: 'console-admin-organization-access',
     organizationMembers: 'console-admin-organization-members',
     organizationMemberDetails: 'console-admin-organization-member-details',
+    organizationMemberOpenInstance: 'organization-member-open-instance',
     organizationSecurityAudit: 'console-admin-organization-security-audit',
     accountPat: 'console-admin-account-pat',
     accountSecurity: 'console-admin-account-security',

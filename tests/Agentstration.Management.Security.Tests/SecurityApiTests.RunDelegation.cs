@@ -25,11 +25,13 @@ public sealed partial class SecurityApiTests
     public async Task WorkspaceRunDelegationIsCheckedAgainAfterRevocation()
     {
         var tool = new RecordingFlowTool();
+        var capture = new RecordingArtifactCapture();
         await using var factory = Factory("Local").WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IFlowRunQueue>();
             services.AddSingleton<IFlowRunQueue, PausedFlowQueue>();
             services.Replace(ServiceDescriptor.Singleton<IFlowToolExecutor>(tool));
+            services.Replace(ServiceDescriptor.Singleton<IFlowStepArtifactCapture>(capture));
         }));
         using var owner = UnredirectedClient(factory);
         await BootstrapAsync(owner, "run-delegation-owner");
@@ -74,7 +76,7 @@ public sealed partial class SecurityApiTests
         Assert.AreEqual(tokenId, stored.Value.Scope.DelegatingCredentialId);
         var execution = factory.Services.GetRequiredService<IFlowRunExecutionScope>();
         await execution.ValidateAsync(stored.Value.Scope, default);
-        const string toolStep = "tool";
+        const string toolStep = "tool", processingStep = "processing";
         var toolRun = await repository.CreateRunAsync(stored.Value with
         {
             Id = $"run-{Guid.NewGuid():N}",
@@ -83,15 +85,24 @@ public sealed partial class SecurityApiTests
                 Graph = new FlowGraphDefinition
                 {
                     EntryStep = toolStep,
-                    Steps = [new ToolFlowStepDefinition { Name = toolStep, Tool = new("test-tool") }]
+                    Steps =
+                    [
+                        new ToolFlowStepDefinition { Name = toolStep, Tool = new("test-tool"), ArtifactOutput = new() },
+                        new ForeachArtifactsFlowStepDefinition { Name = processingStep }
+                    ]
                 }
             },
-            Steps = [new FlowStepRun { StepName = toolStep, StepType = "tool", Attempt = 1 }]
+            Steps = [new FlowStepRun { StepName = toolStep, StepType = "tool", Attempt = 1 },
+                new FlowStepRun { StepName = processingStep, StepType = "foreachArtifacts", Attempt = 1 }]
         }, default);
         var operations = factory.Services.GetRequiredService<IRuntimeWorkerOperationGateway>();
         var arguments = JsonSerializer.SerializeToElement(new { });
         await operations.InvokeFlowToolAsync(scope.ScopeRef, scope.WorkspaceId, toolRun.Value.Id, toolStep, arguments, default);
         Assert.AreEqual(1, tool.Calls);
+        var provenance = new Dictionary<string, string>();
+        var artifact = await operations.CaptureFlowArtifactAsync(scope.ScopeRef, scope.WorkspaceId,
+            toolRun.Value.Id, toolStep, "fixture.json", "application/json", arguments, provenance, default);
+        Assert.AreEqual(1, capture.Captures);
         await factory.Services.GetRequiredService<IFlowRepository>().AppendRunEventAsync(new FlowRunEvent(
             scope.ScopeRef, acceptedRun.Id, 0, FlowRunEventType.ToolCallGovernanceEvaluated, "lookup",
             JsonSerializer.SerializeToElement(new { ToolCallId = "lookup", InvocationId = "lookup-1", Arguments = "flow-capture-fixture" }),
@@ -112,6 +123,22 @@ public sealed partial class SecurityApiTests
             operations.InvokeFlowToolAsync(scope.ScopeRef, scope.WorkspaceId, toolRun.Value.Id, toolStep, arguments, default));
         Assert.AreEqual("flow_run_authorization_denied", rejectedInvocation.Code);
         Assert.AreEqual(1, tool.Calls);
+
+        var rejectedCapture = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() =>
+            operations.CaptureFlowArtifactAsync(scope.ScopeRef, scope.WorkspaceId, toolRun.Value.Id, toolStep,
+                "fixture.json", "application/json", arguments, provenance, default));
+        Assert.AreEqual("flow_run_authorization_denied", rejectedCapture.Code);
+        Assert.AreEqual(1, capture.Captures);
+        foreach (var action in new[] { "open", "prepare", "finish" })
+        {
+            var rejectedProcessing = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() =>
+                operations.ProcessArtifactAsync(scope.ScopeRef, scope.WorkspaceId, toolRun.Value.Id, processingStep, 0,
+                    action, arguments, default));
+            Assert.AreEqual("flow_run_authorization_denied", rejectedProcessing.Code);
+        }
+
+        await operations.CleanupFlowArtifactAsync(scope.ScopeRef, scope.WorkspaceId, toolRun.Value.Id, toolStep, artifact, default);
+        Assert.AreEqual(1, capture.Cleanups);
     }
 
     [TestMethod]
@@ -193,6 +220,26 @@ public sealed partial class SecurityApiTests
         Assert.AreEqual(healthy.Value.Id, after.Single().RunId);
         await factory.Services.GetRequiredService<IRuntimeRunExecutionScope>().ValidateAsync(
             run.Value.Scope with { DelegatingCredentialId = null }, wait.Token);
+    }
+
+    private sealed class RecordingArtifactCapture : IFlowStepArtifactCapture
+    {
+        public int Captures { get; private set; }
+        public int Cleanups { get; private set; }
+
+        public Task<FlowStepArtifactReference> CaptureAsync(FlowStepArtifactCaptureRequest request, CancellationToken cancellationToken)
+        {
+            Captures++;
+            return Task.FromResult(new FlowStepArtifactReference(Guid.NewGuid().ToString("D"),
+                request.Definition.FileName!, request.Definition.MediaType));
+        }
+
+        public Task CleanupAsync(FlowRunScope scope, string flowRunId, string stepName, FlowStepArtifactReference artifact,
+            CancellationToken cancellationToken)
+        {
+            Cleanups++;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class RecordingFlowTool : IFlowToolExecutor

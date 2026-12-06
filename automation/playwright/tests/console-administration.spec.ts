@@ -32,6 +32,7 @@ test('all Console administration routes render deterministic states @smoke', asy
   await administration.open(product.consoleUrl, '/settings/organization/access', 'organizationAccess');
   await administration.open(product.consoleUrl, '/settings/organization/members', 'organizationMembers');
   await administration.openFirstMember();
+  await administration.openMemberInstanceAdministration();
   await administration.open(product.consoleUrl, '/settings/organization/security-audit', 'organizationSecurityAudit');
   await administration.openWorkspaces(product.consoleUrl);
   await administration.open(product.consoleUrl, '/account/security', 'accountSecurity');
@@ -52,4 +53,7 @@ test('Console navigation adapts to a mobile viewport @smoke @responsive', async 
   await expect(page.getByTestId(TestIds.console.breadcrumb)).toBeHidden();
   await pages.consoleAdministration.open(product.consoleUrl, '/account/pat', 'accountPat');
   await expect(page.getByTestId(TestIds.consoleAdministration.patName)).toBeVisible();
+  await pages.consoleAdministration.open(product.consoleUrl, '/settings/organization/members', 'organizationMembers');
+  await pages.consoleAdministration.openFirstMember();
+  await pages.consoleAdministration.openMemberInstanceAdministration();
 });

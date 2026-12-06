@@ -62,6 +62,8 @@ public sealed class RuntimeWorkerOperationGateway(
         var (run, step) = await GetFlowStepAsync(executionScopeRef, flowRunId, stepDefinitionId, cancellationToken);
         if (run.WorkspaceId != workspaceId || step is not ForeachArtifactsFlowStepDefinition processing)
             throw new RuntimeGovernedOperationException("artifact_processing_scope_invalid", "Artifact processing requires its owning Flow step.");
+        // Abort compensates for work in progress, including when authorization was revoked.
+        if (action != "abort") await EnsureFlowPatAsync(run.Scope, cancellationToken);
         using var requestScope = EnterScope(run.Scope);
         return await (artifactProcessing ?? throw new RuntimeGovernedOperationException("artifact_processing_unavailable", "Artifact processing is unavailable."))
             .ExecuteOwnerAsync(run, processing, index, action, arguments, cancellationToken);
@@ -237,6 +239,7 @@ public sealed class RuntimeWorkerOperationGateway(
             {
                 var run = (await flowRunRepository.GetRunExactAsync(request.ExecutionScopeRef, request.RunId, cancellationToken))?.Value
                     ?? throw new RuntimeGovernedOperationException("artifact_processing_scope_invalid", "The processing Flow is unavailable.");
+                await EnsureFlowPatAsync(run.Scope, cancellationToken);
                 using var artifactScope = EnterScope(run.Scope);
                 return await (artifactProcessing ?? throw new RuntimeGovernedOperationException("artifact_processing_unavailable", "Artifact processing is unavailable."))
                     .ExecuteToolAsync(run, request.Tool.ExternalId!, request.Arguments ?? JsonSerializer.SerializeToElement(new { }), cancellationToken);
@@ -327,14 +330,7 @@ public sealed class RuntimeWorkerOperationGateway(
         var stored = await flowRunRepository.GetRunExactAsync(executionScopeRef, flowRunId, cancellationToken)
             ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Flow Run was not found.");
         var run = stored.Value;
-        if (run.Scope.DelegatingCredentialId is not null)
-        {
-            try { await flowExecutionScope.ValidateAsync(run.Scope, cancellationToken); }
-            catch (FlowValidationException exception)
-            {
-                throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
-            }
-        }
+        await EnsureFlowPatAsync(run.Scope, cancellationToken);
         using var requestScope = EnterScope(run.Scope);
         var step = run.DefinitionSnapshot.Graph?.Steps.SingleOrDefault(value =>
             string.Equals(value.Name, stepDefinitionId, StringComparison.Ordinal))
@@ -455,6 +451,7 @@ public sealed class RuntimeWorkerOperationGateway(
         var declaration = step.ArtifactOutput
             ?? throw new RuntimeExecutionMaterialException("flow_step_artifact_not_declared",
                 "The assigned Flow step does not declare an Artifact output.");
+        await EnsureFlowPatAsync(run.Scope, cancellationToken);
         using var requestScope = EnterScope(run.Scope);
         var trustedProvenance = new Dictionary<string, string>(provenance, StringComparer.Ordinal)
         {
@@ -544,6 +541,7 @@ public sealed class RuntimeWorkerOperationGateway(
         try
         {
             var (owner, definition) = await GetFlowStepAsync(executionScopeRef, parentRunId, stepDefinitionId, cancellationToken);
+            await EnsureFlowPatAsync(owner.Scope, cancellationToken);
             using var context = EnterScope(owner.Scope);
             InvocationDataContracts? contracts = null;
             if (purpose is "artifactProcessing" or "process" && iteration is { } index)
@@ -653,6 +651,16 @@ public sealed class RuntimeWorkerOperationGateway(
                 "The StepDefinition is not present in the assigned Flow snapshot.");
         return (stored.Value, step);
     }
+    private async Task EnsureFlowPatAsync(FlowRunScope scope, CancellationToken cancellationToken)
+    {
+        if (scope.DelegatingCredentialId is null) return;
+        try { await flowExecutionScope.ValidateAsync(scope, cancellationToken); }
+        catch (FlowValidationException exception)
+        {
+            throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+        }
+    }
+
     private IDisposable EnterScope(ResourceScopeRef scopeRef, Guid tenantId, Guid principalId) =>
         scopeRef.Kind switch
         {
