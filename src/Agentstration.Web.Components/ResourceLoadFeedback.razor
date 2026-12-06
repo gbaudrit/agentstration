@@ -17,9 +17,17 @@ else if (State.Status != ResourceLoadStatus.Ready)
             @RetryAction
         </div>
     }
+    else if (State.Status == ResourceLoadStatus.NotFound)
+    {
+        <EmptyState Title="@ResolvedTitle" Message="@Message" IconName="search">@CollectionAction</EmptyState>
+    }
     else
     {
-        <ErrorState Title="@ResolvedTitle" Message="@Message" ErrorId="@State.ErrorId">@RetryAction</ErrorState>
+        <div class="resource-load-failure">
+            <ErrorState Title="@ResolvedTitle" Message="@Message" ErrorId="@State.ErrorId">
+                <div class="resource-load-actions">@CollectionAction @RetryAction</div>
+            </ErrorState>
+        </div>
     }
 }
 
@@ -27,6 +35,8 @@ else if (State.Status != ResourceLoadStatus.Ready)
     [Parameter, EditorRequired] public ResourceLoadState State { get; set; } = new(ResourceLoadStatus.Ready);
     [Parameter] public EventCallback OnRetry { get; set; }
     [Parameter] public string? RetryTestId { get; set; }
+    [Parameter] public string? CollectionHref { get; set; }
+    [Parameter] public string? CollectionTestId { get; set; }
     [Parameter] public string? Title { get; set; }
     [Parameter] public string? RefreshingMessage { get; set; }
     [Parameter] public string? RefreshFailureTitle { get; set; }
@@ -42,6 +52,8 @@ else if (State.Status != ResourceLoadStatus.Ready)
         ResourceLoadStatus.Forbidden => "ResourceForbiddenMessage",
         _ => "ResourceLoadFailedMessage"
     }];
+    private RenderFragment? CollectionAction => !string.IsNullOrWhiteSpace(CollectionHref)
+        ? @<a class="button-primary" href="@CollectionHref" data-testid="@CollectionTestId">@Shared["GoToResourceList"]</a> : null;
     private RenderFragment? RetryAction => State.CanRetry && OnRetry.HasDelegate
         ? @<button type="button" class="button-secondary" @onclick="OnRetry" data-testid="@RetryTestId">@Shared["RetryResourceLoad"]</button> : null;
 }

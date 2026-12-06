@@ -382,4 +382,6 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 296. [ADR-0296 — Guided projections and disabled composition calls](0296-guided-projections-and-disabled-composition-calls.md)
 
-297. [ADR-0297 — Dataset operation inputs use exact value bindings](0297-dataset-operation-inputs-use-exact-value-bindings.md)
+297. [ADR-0297 — Tenant administration discovers explicitly shared ancestors (proposed)](0297-tenant-administration-discovers-explicitly-shared-ancestors.md)
+
+298. [ADR-0298 — Dataset operation inputs use exact value bindings](0298-dataset-operation-inputs-use-exact-value-bindings.md)

@@ -1,4 +1,4 @@
-# ADR-0297: Dataset operation inputs use exact value bindings
+# ADR-0298: Dataset operation inputs use exact value bindings
 
 ## Status
 

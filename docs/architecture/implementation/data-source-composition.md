@@ -76,7 +76,7 @@ new acquisition sees current Parameter values. Secrets remain symbolic in accept
 acquisition/Flow inputs and resolve only at the server's operation boundary. Rotation
 is observed on the next attempt. The wizard review and YAML retain references only;
 protected output echoes are redacted and request/response body diagnostics are
-suppressed for protected calls. See [ADR-0297](../../decisions/0297-dataset-operation-inputs-use-exact-value-bindings.md).
+suppressed for protected calls. See [ADR-0298](../../decisions/0298-dataset-operation-inputs-use-exact-value-bindings.md).
 
 When transformations are configured, the governed acquisition boundary uses the
 selected Operation's validated output schema if its adapter Flow has no declared
