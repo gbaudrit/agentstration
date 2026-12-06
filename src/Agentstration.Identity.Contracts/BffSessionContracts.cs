@@ -35,5 +35,7 @@ public sealed record BffSessionValidationResponse(
     BffSessionIdentityResponse? Identity,
     string? ReasonCode = null)
 {
+    public const string ScopeDenied = "scope-denied";
+
     public ResourceScopeRef? ValidatedScope { get; init; }
 }

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Agentstration.Identity.Contracts;
+using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
@@ -54,6 +55,18 @@ public sealed class LocalAccountAdministrationService(
     public async Task<(LocalAccountView? Account, IReadOnlyList<string> Errors)> CreateAsync(CreateLocalAccountRequest request, CancellationToken cancellationToken)
     {
         await EnsurePlatformAdministratorAsync(cancellationToken);
+        if (requestContext.SignedDelegationScope is { } scope)
+        {
+            var targetAllowed = scope.Kind switch
+            {
+                ResourceScopeKind.Instance => true,
+                ResourceScopeKind.Tenant => await identityStore.GetWorkspaceAsync(
+                    scope.TargetId!.Value, request.WorkspaceId, cancellationToken) is { Kind: WorkspaceKind.Business },
+                ResourceScopeKind.Workspace => scope.TargetId == request.WorkspaceId,
+                _ => false
+            };
+            if (!targetAllowed) throw new AuthorizationDeniedException("platform/admin");
+        }
         if (string.IsNullOrWhiteSpace(request.UserName) || request.UserName.Trim().Length is < 3 or > 64)
             return (null, ["UserName must contain between 3 and 64 characters."]);
         if (string.IsNullOrWhiteSpace(request.DisplayName) || request.DisplayName.Trim().Length is < 2 or > 120)

@@ -40,8 +40,7 @@ public sealed class OperationalTopologyProvisioner(
 
     public async Task<Workspace> GetInstanceOperationsWorkspaceAsync(CancellationToken cancellationToken)
     {
-        var workspace = (await store.ListWorkspacesAsync(cancellationToken))
-            .SingleOrDefault(value => value.Kind == WorkspaceKind.InstanceOperations);
+        var workspace = await store.FindInstanceOperationsWorkspaceAsync(cancellationToken);
         return workspace is { Status: WorkspaceStatus.Active }
             ? workspace
             : throw new InvalidOperationException("The Instance operations Workspace is unavailable.");
@@ -52,8 +51,7 @@ public sealed class OperationalTopologyProvisioner(
         var tenant = await store.GetTenantAsync(tenantId, cancellationToken);
         if (tenant is null || OperationalTopologyIdentities.IsSystemTenant(tenant))
             throw new InvalidOperationException("The reserved system Tenant does not have a Tenant operations Workspace.");
-        var workspace = (await store.ListWorkspacesAsync(tenantId, cancellationToken))
-            .SingleOrDefault(value => value.Kind == WorkspaceKind.TenantOperations);
+        var workspace = await store.FindTenantOperationsWorkspaceAsync(tenantId, cancellationToken);
         return workspace is { Status: WorkspaceStatus.Active }
             ? workspace
             : throw new InvalidOperationException($"The operations Workspace for Tenant '{tenantId:D}' is unavailable.");
@@ -95,15 +93,16 @@ public sealed class OperationalTopologyProvisioner(
         string displayName,
         CancellationToken cancellationToken)
     {
-        var byKind = (await store.ListWorkspacesAsync(tenant.Id, cancellationToken))
-            .SingleOrDefault(value => value.Kind == kind);
+        var byKind = kind == WorkspaceKind.InstanceOperations
+            ? await store.FindInstanceOperationsWorkspaceAsync(cancellationToken)
+            : await store.FindTenantOperationsWorkspaceAsync(tenant.Id, cancellationToken);
         var byName = await store.FindWorkspaceByNameAsync(tenant.Id, name, cancellationToken);
         if (byKind is not null && byName is not null && byKind.Id != byName.Id)
             throw new InvalidOperationException($"The reserved Workspace name '{name}' and identity refer to different Workspaces.");
         var workspace = byKind;
         if (workspace is not null)
         {
-            if (!string.Equals(workspace.Name, name, StringComparison.Ordinal))
+            if (workspace.TenantId != tenant.Id || !string.Equals(workspace.Name, name, StringComparison.Ordinal))
                 throw new InvalidOperationException($"The Workspace kind '{kind}' is used by another Workspace.");
             if (workspace.Status == WorkspaceStatus.Disabled)
                 throw new InvalidOperationException($"The reserved Workspace '{name}' is disabled.");

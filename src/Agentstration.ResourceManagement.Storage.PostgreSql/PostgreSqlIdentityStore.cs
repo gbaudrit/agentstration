@@ -5,6 +5,7 @@ using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Agentstration.ResourceManagement.Storage.PostgreSql;
 
@@ -56,6 +57,20 @@ public sealed class PostgreSqlIdentityStore(IDbContextFactory<ResourceManagement
         await SaveAsync(db, token);
     }
     public async Task<Workspace?> FindWorkspaceByNameAsync(Guid tenantId, string name, CancellationToken token) { await using var db = await CreateAsync(token); return Map(await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenantId && x.Name == name, token)); }
+    public async Task<Workspace?> FindInstanceOperationsWorkspaceAsync(CancellationToken token)
+    {
+        await using var db = await CreateAsync(token);
+        return Map(await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(
+            workspace => workspace.Kind == WorkspaceKind.InstanceOperations, token));
+    }
+
+    public async Task<Workspace?> FindTenantOperationsWorkspaceAsync(Guid tenantId, CancellationToken token)
+    {
+        await using var db = await CreateAsync(token);
+        return Map(await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(
+            workspace => workspace.TenantId == tenantId && workspace.Kind == WorkspaceKind.TenantOperations, token));
+    }
+
     public async Task<Workspace?> GetWorkspaceAsync(Guid id, CancellationToken token) { await using var db = await CreateAsync(token); return Map(await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, token)); }
     public async Task<Workspace?> GetWorkspaceAsync(Guid tenantId, Guid id, CancellationToken token) { await using var db = await CreateAsync(token); return Map(await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, token)); }
     public async Task<IReadOnlyList<Workspace>> ListWorkspacesAsync(CancellationToken token) { await using var db = await CreateAsync(token); return (await db.Workspaces.AsNoTracking().OrderBy(x => x.TenantId).ThenBy(x => x.Name).ToArrayAsync(token)).Select(x => Map(x)!).ToArray(); }
@@ -200,11 +215,39 @@ public sealed class PostgreSqlIdentityStore(IDbContextFactory<ResourceManagement
         };
     }
     public async Task<bool> RevokeAsync(Guid tokenId, Guid principalId, DateTimeOffset revokedAt, CancellationToken token) { await using var db = await CreateAsync(token); var row = await db.PersonalAccessTokens.SingleOrDefaultAsync(x => x.Id == tokenId && x.PrincipalId == principalId, token); if (row is null) return false; if (row.RevokedAt is null) { row.RevokedAt = revokedAt; await db.SaveChangesAsync(token); } return true; }
-    public Task<int> RevokeAllAsync(Guid principalId, DateTimeOffset revokedAt, CancellationToken token, Guid? workspaceId = null) =>
-        MutatePersonalAccessTokensAsync(principalId, db => db.PersonalAccessTokens
-            .Where(row => row.PrincipalId == principalId && row.RevokedAt == null
-                && (workspaceId == null || row.WorkspaceId == workspaceId))
-            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.RevokedAt, revokedAt), token), token);
+    public async Task<int> RevokeAllAsync(Guid principalId, DateTimeOffset revokedAt, CancellationToken token, Guid? workspaceId = null)
+    {
+        await using var db = await CreateAsync(token);
+        string? transactionId = null;
+        return await db.Database.CreateExecutionStrategy().ExecuteInTransactionAsync<int>(
+            async cancellationToken =>
+            {
+                await LockPersonalAccessTokensAsync(db, principalId, cancellationToken);
+                var count = await db.PersonalAccessTokens
+                    .Where(row => row.PrincipalId == principalId && row.RevokedAt == null
+                        && (workspaceId == null || row.WorkspaceId == workspaceId))
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.RevokedAt, revokedAt), cancellationToken);
+                transactionId = count == 0 ? null : await db.Database
+                    .SqlQuery<string>($"SELECT pg_current_xact_id()::text AS \"Value\"").SingleAsync(cancellationToken);
+                return count;
+            },
+            async cancellationToken =>
+            {
+                if (transactionId is null) return true;
+                await using var verification = await CreateAsync(cancellationToken);
+                await using var transaction = await verification.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+                // Wait for the original transaction to release its lock before inspecting its outcome.
+                await LockPersonalAccessTokensAsync(verification, principalId, cancellationToken);
+                var status = await verification.Database.SqlQuery<string?>(
+                    $"SELECT pg_xact_status({transactionId}::xid8) AS \"Value\"").SingleAsync(cancellationToken);
+                return status switch
+                {
+                    "committed" => true,
+                    "aborted" => false,
+                    _ => throw new InvalidOperationException("The PAT revocation transaction outcome could not be verified.")
+                };
+            }, IsolationLevel.ReadCommitted, token);
+    }
 
     private async Task<T> MutatePersonalAccessTokensAsync<T>(
         Guid principalId, Func<ResourceManagementDbContext, Task<T>> mutation, CancellationToken token)

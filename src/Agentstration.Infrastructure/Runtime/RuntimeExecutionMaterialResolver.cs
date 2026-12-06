@@ -44,6 +44,38 @@ public sealed class RuntimeExecutionMaterialResolver(
             _ => throw new RuntimeExecutionMaterialException("execution_target_unsupported", "The assignment target is unsupported.")
         };
 
+    public async Task ValidateDelegationAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
+    {
+        try
+        {
+            switch (assignment.TargetKind)
+            {
+                case RuntimeAssignmentTargetKind.RuntimeRun:
+                    var runtime = await runtimeRuns.GetExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
+                        ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Runtime Run was not found.");
+                    if (runtime.Value.Scope.DelegatingCredentialId is not null)
+                        await runtimeScopes.ValidateAsync(runtime.Value.Scope, cancellationToken);
+                    break;
+                case RuntimeAssignmentTargetKind.FlowRun:
+                    var flow = await flowRuns.GetRunExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
+                        ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Flow Run was not found.");
+                    if (flow.Value.Scope.DelegatingCredentialId is not null)
+                        await flowScopes.ValidateAsync(flow.Value.Scope, cancellationToken);
+                    break;
+                default:
+                    throw new RuntimeExecutionMaterialException("execution_target_unsupported", "The assignment target is unsupported.");
+            }
+        }
+        catch (RuntimeRunValidationException exception)
+        {
+            throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+        }
+        catch (FlowValidationException exception)
+        {
+            throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+        }
+    }
+
     public async Task<RuntimeFlowStepMaterial> ResolveStepAsync(
         RuntimeWorkerAssignment assignment,
         string flowRunId,

@@ -103,6 +103,9 @@ public sealed class OrganizationMembersCollectionTests
         Assert.AreEqual("/settings/organization/members?context=%2Finstance#organization-local-accounts",
             cut.Find("#organization-local-accounts a").GetAttribute("href"));
         Assert.AreEqual(0, handler.AccountReads);
+        var workspaceOptions = cut.FindAll("#organization-local-accounts select").First().QuerySelectorAll("option[value]:not([value=''])");
+        Assert.HasCount(1, workspaceOptions);
+        Assert.AreEqual(WorkspaceId.ToString("D"), workspaceOptions[0].GetAttribute("value"));
         var inputs = cut.FindAll("#organization-local-accounts input");
         await inputs[0].ChangeAsync(new() { Value = "fixture-new" });
         await inputs[1].ChangeAsync(new() { Value = "Fixture new" });
@@ -139,7 +142,9 @@ public sealed class OrganizationMembersCollectionTests
     private static HttpResponseMessage Response(int count) => new(HttpStatusCode.OK)
     {
         Content = JsonContent.Create(new OrganizationAdministrationResponse(new(TenantId, "tenant", "Tenant", TenantStatus.Active, DateTimeOffset.UnixEpoch),
-            [new(WorkspaceId, TenantId, "team", "Team", WorkspaceStatus.Active, DateTimeOffset.UnixEpoch)],
+            [new(WorkspaceId, TenantId, "team", "Team", WorkspaceStatus.Active, DateTimeOffset.UnixEpoch),
+             new(Guid.NewGuid(), TenantId, "sibling", "Sibling", WorkspaceStatus.Active, DateTimeOffset.UnixEpoch),
+             new(Guid.NewGuid(), TenantId, "technical", "Technical", WorkspaceStatus.Active, DateTimeOffset.UnixEpoch, WorkspaceKind.TenantOperations)],
             Enumerable.Range(0, count).Select(index =>
             {
                 var principal = Guid.ParseExact((index + 1).ToString("x32", CultureInfo.InvariantCulture), "N");
@@ -159,6 +164,7 @@ public sealed class OrganizationMembersCollectionTests
             return snapshot with
             {
                 TenantId = Tenant,
+                WorkspaceId = WorkspaceId,
                 Permissions = Permissions,
                 SelectedKind = Instance ? ConsoleContextKind.Instance : ConsoleContextKind.Workspace,
                 SelectedScopeRef = Instance ? "/instance" : WorkspaceScope

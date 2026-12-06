@@ -57,6 +57,7 @@ public static class AuthenticationEndpoints
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["account"] = result.Errors.ToArray() });
             return Results.Created($"/api/identity/accounts/{result.Account.AccountId:D}", ToResponse(result.Account));
         }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
         catch (ArgumentException exception)
         {
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["account"] = [exception.Message] });

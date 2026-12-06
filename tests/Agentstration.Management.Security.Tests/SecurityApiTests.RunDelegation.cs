@@ -115,10 +115,21 @@ public sealed partial class SecurityApiTests
         Assert.DoesNotContain("flow-capture-fixture", await metadata.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         Assert.Contains("flow-capture-fixture", await owner.GetStringAsync(eventsRoute), StringComparison.Ordinal);
 
+        var assignments = factory.Services.GetRequiredService<RuntimeWorkerAssignmentService>();
+        var assignment = await assignments.CreateAsync(scope.WorkspaceId, scope.TenantId,
+            RuntimeAssignmentTargetKind.FlowRun, toolRun.Value.Id, "microsoft-agent-framework",
+            "1.0", "1.0", "test-material", "test-digest", default);
+        var claim = await ClaimArtifactAssignmentAsync(assignments, default);
+        Assert.AreEqual(assignment.Value.Id, claim.Assignment.Id);
+        var worker = factory.Services.GetRequiredService<RuntimeWorkerExecutionService>();
+        var assignmentArtifact = await WriteAndReadAssignmentArtifactAsync(worker, claim.Ownership, default);
+
         using var revoke = await owner.DeleteAsync($"/api/identity/pat/{tokenId:D}");
         Assert.AreEqual(HttpStatusCode.NoContent, revoke.StatusCode);
         var error = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => execution.ValidateAsync(stored.Value.Scope, default).AsTask());
         Assert.AreEqual("flow_run_authorization_denied", error.Code);
+        await AssertAssignmentArtifactsAreDeniedAsync(worker, claim.Ownership, assignmentArtifact,
+            error.Code, default);
         var rejectedInvocation = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() =>
             operations.InvokeFlowToolAsync(scope.ScopeRef, scope.WorkspaceId, toolRun.Value.Id, toolStep, arguments, default));
         Assert.AreEqual("flow_run_authorization_denied", rejectedInvocation.Code);
@@ -194,18 +205,17 @@ public sealed partial class SecurityApiTests
         var healthy = await factory.Services.GetRequiredService<RuntimeRunService>().CreateAsync(
             run.Value.Scope with { DelegatingCredentialId = null }, run.Value.Properties.Agent, run.Value.Properties.Input,
             run.Value.Properties.Execution, RuntimeRunOrigin.Api, "fixture", wait.Token);
-        var activeRunIds = new HashSet<string>(StringComparer.Ordinal);
+        var activeRuns = new Dictionary<string, RuntimeAssignmentOwnershipProof>(StringComparer.Ordinal);
         for (var index = 0; index < 2; index++)
         {
-            var claimed = await assignments.ClaimNextAsync(new RuntimeWorkerId(Guid.NewGuid()),
-                new RuntimeWorkerSessionId(Guid.NewGuid()), "microsoft-agent-framework",
-                new HashSet<string>(StringComparer.Ordinal) { "1.0" },
-                new HashSet<string>(StringComparer.Ordinal) { "1.0" }, 1, wait.Token);
-            Assert.IsNotNull(claimed);
-            activeRunIds.Add(claimed.Assignment.TargetRunId);
+            var claimed = await ClaimArtifactAssignmentAsync(assignments, wait.Token);
+            activeRuns.Add(claimed.Assignment.TargetRunId, claimed.Ownership);
             await assignments.OpenTurnAsync(claimed.Ownership, claimed.Assignment.TargetRunId, null, "agent", wait.Token);
         }
-        CollectionAssert.AreEquivalent(new[] { run.Value.Id, healthy.Value.Id }, activeRunIds.ToArray());
+        CollectionAssert.AreEquivalent(new[] { run.Value.Id, healthy.Value.Id }, activeRuns.Keys.ToArray());
+        var worker = factory.Services.GetRequiredService<RuntimeWorkerExecutionService>();
+        var delegatedOwnership = activeRuns[run.Value.Id];
+        var artifactId = await WriteAndReadAssignmentArtifactAsync(worker, delegatedOwnership, wait.Token);
         var before = await owner.GetFromJsonAsync<AgentInstanceResponse[]>("/api/runtime/agent-instances", wait.Token);
         Assert.IsNotNull(before);
         Assert.HasCount(2, before);
@@ -215,11 +225,46 @@ public sealed partial class SecurityApiTests
         var denied = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(
             () => materials.ResolveAsync(assignment.Value, wait.Token));
         Assert.AreEqual("runtime_run_authorization_denied", denied.Code);
+        await AssertAssignmentArtifactsAreDeniedAsync(worker, delegatedOwnership, artifactId, denied.Code, wait.Token);
+        await WriteAndReadAssignmentArtifactAsync(worker, activeRuns[healthy.Value.Id], wait.Token);
         var after = await owner.GetFromJsonAsync<AgentInstanceResponse[]>("/api/runtime/agent-instances", wait.Token);
         Assert.IsNotNull(after);
         Assert.AreEqual(healthy.Value.Id, after.Single().RunId);
         await factory.Services.GetRequiredService<IRuntimeRunExecutionScope>().ValidateAsync(
             run.Value.Scope with { DelegatingCredentialId = null }, wait.Token);
+    }
+
+    private static async Task<ClaimedRuntimeWorkerAssignment> ClaimArtifactAssignmentAsync(
+        RuntimeWorkerAssignmentService assignments, CancellationToken cancellationToken)
+    {
+        var claim = await assignments.ClaimNextAsync(new RuntimeWorkerId(Guid.NewGuid()),
+            new RuntimeWorkerSessionId(Guid.NewGuid()), "microsoft-agent-framework",
+            new HashSet<string>(StringComparer.Ordinal) { "1.0" },
+            new HashSet<string>(StringComparer.Ordinal) { "1.0" }, 1, cancellationToken);
+        Assert.IsNotNull(claim);
+        return claim;
+    }
+
+    private static async Task<Guid> WriteAndReadAssignmentArtifactAsync(RuntimeWorkerExecutionService worker,
+        RuntimeAssignmentOwnershipProof ownership, CancellationToken cancellationToken)
+    {
+        var content = "artifact fixture"u8.ToArray();
+        var stored = await worker.StoreArtifactAsync(ownership, "fixture.txt", "text/plain", content, cancellationToken);
+        var read = await worker.GetArtifactAsync(ownership, stored.ArtifactId, cancellationToken);
+        Assert.IsNotNull(read);
+        CollectionAssert.AreEqual(content, read.Content);
+        return stored.ArtifactId;
+    }
+
+    private static async Task AssertAssignmentArtifactsAreDeniedAsync(RuntimeWorkerExecutionService worker,
+        RuntimeAssignmentOwnershipProof ownership, Guid artifactId, string code, CancellationToken cancellationToken)
+    {
+        var read = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() =>
+            worker.GetArtifactAsync(ownership, artifactId, cancellationToken));
+        Assert.AreEqual(code, read.Code);
+        var write = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() =>
+            worker.StoreArtifactAsync(ownership, "fixture.txt", "text/plain", "fixture"u8.ToArray(), cancellationToken));
+        Assert.AreEqual(code, write.Code);
     }
 
     private sealed class RecordingArtifactCapture : IFlowStepArtifactCapture

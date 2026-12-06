@@ -787,6 +787,9 @@ public sealed partial class RuntimeWorkerAssignmentTests
 
         private sealed class UnusedMaterialResolver : IRuntimeExecutionMaterialResolver
         {
+            public Task ValidateDelegationAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken) =>
+                Task.CompletedTask;
+
             public Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken) =>
                 Task.FromException<RuntimeExecutionMaterial>(new AssertFailedException("Material resolution was not expected."));
 

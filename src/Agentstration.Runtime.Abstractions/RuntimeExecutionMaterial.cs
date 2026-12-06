@@ -144,6 +144,7 @@ public sealed record RuntimeFlowStepMaterial(
 public interface IRuntimeExecutionMaterialResolver
 {
     Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken);
+    Task ValidateDelegationAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken);
     Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(
         RuntimeWorkerAssignment assignment,
         string flowRunId,

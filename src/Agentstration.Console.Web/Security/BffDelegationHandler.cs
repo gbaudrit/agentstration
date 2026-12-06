@@ -26,8 +26,8 @@ public sealed class BffDelegationHandler(
                 return new HttpResponseMessage(HttpStatusCode.Forbidden);
             scope = selected;
         }
-        var token = await tokens.GetAsync(audience, cancellationToken, scope);
-        if (token is null) return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        var (token, statusCode) = await tokens.GetAsync(audience, cancellationToken, scope);
+        if (token is null) return new HttpResponseMessage(statusCode);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return await base.SendAsync(request, cancellationToken);
     }

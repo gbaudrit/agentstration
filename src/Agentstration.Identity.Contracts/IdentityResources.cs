@@ -342,6 +342,8 @@ public interface IIdentityStore
     Task<IReadOnlyList<Tenant>> ListTenantsAsync(CancellationToken cancellationToken);
     Task AddTenantAsync(Tenant tenant, CancellationToken cancellationToken);
     Task<Workspace?> FindWorkspaceByNameAsync(Guid tenantId, string name, CancellationToken cancellationToken);
+    Task<Workspace?> FindInstanceOperationsWorkspaceAsync(CancellationToken cancellationToken);
+    Task<Workspace?> FindTenantOperationsWorkspaceAsync(Guid tenantId, CancellationToken cancellationToken);
     Task<Workspace?> GetWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken);
     Task<Workspace?> GetWorkspaceAsync(Guid tenantId, Guid workspaceId, CancellationToken cancellationToken);
     Task<IReadOnlyList<Workspace>> ListWorkspacesAsync(CancellationToken cancellationToken);

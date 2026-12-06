@@ -409,7 +409,7 @@ public sealed class IdentityExperienceService(
     {
         var tenantId = scopeRef.TargetId!.Value;
         var tenant = await store.GetTenantAsync(tenantId, cancellationToken);
-        if (tenant?.Status != TenantStatus.Active)
+        if (tenant is not { Status: TenantStatus.Active, Kind: TenantKind.Standard })
             throw new AuthorizationDeniedException(AuthorizationPermissions.TenantsRead);
         var isPlatformAdministrator = await platformAuthorization.IsPlatformAdministratorAsync(principalId, cancellationToken);
         if (!isPlatformAdministrator)

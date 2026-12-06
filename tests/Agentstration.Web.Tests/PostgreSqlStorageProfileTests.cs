@@ -1,18 +1,22 @@
+using System.Data.Common;
 using System.Net;
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows.Storage.PostgreSql;
+using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 using Agentstration.Secrets;
+using Agentstration.Security.Contracts;
 using Agentstration.Work;
 using Agentstration.Work.Storage.Abstractions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -66,6 +70,7 @@ public sealed class PostgreSqlStorageProfileTests
 
     private static async Task StartAndAssertReadyAsync(string connectionString, string dataDirectory, Guid tenantId, Guid workspaceId, bool exerciseWorkplace)
     {
+        var commit = new LostCommitAcknowledgment();
         await using var host = new WebApplicationFactory<global::Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
@@ -73,6 +78,9 @@ public sealed class PostgreSqlStorageProfileTests
             builder.UseSetting("ConnectionStrings:Agentstration", connectionString);
             builder.UseSetting("Data:Directory", dataDirectory);
             builder.UseSetting("Agentstration:Bootstrap:InitialBootstrapEnabled", "false");
+            builder.ConfigureServices(services =>
+                services.ConfigureDbContext<Agentstration.ResourceManagement.Storage.PostgreSql.ResourceManagementDbContext>(
+                    options => options.AddInterceptors(commit)));
         });
         using var client = host.CreateClient();
         using var response = await client.GetAsync("/health/ready");
@@ -84,6 +92,7 @@ public sealed class PostgreSqlStorageProfileTests
             await AssertWorkplaceDefaultReplacementAsync(host.Services);
             await AssertPrincipalPreferencesRoundTripAsync(host.Services);
             await AssertBulkRevocationIncludesConcurrentReplacementAsync(connectionString, host.Services);
+            await AssertBulkRevocationSurvivesLostCommitAcknowledgmentAsync(host.Services, commit);
             await WriteScopedSecretsAsync(host.Services, tenantId, workspaceId);
             await AssertScopeReadAuthorizationAsync(host.Services, tenantId, workspaceId);
         }
@@ -139,6 +148,54 @@ public sealed class PostgreSqlStorageProfileTests
             command.Parameters.AddWithValue("app", applicationName);
             while ((long)(await command.ExecuteScalarAsync(token))! < expected)
                 await Task.Delay(TimeSpan.FromMilliseconds(20), token);
+        }
+    }
+
+    private static async Task AssertBulkRevocationSurvivesLostCommitAcknowledgmentAsync(
+        IServiceProvider services, LostCommitAcknowledgment commit)
+    {
+        var context = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var tokens = services.GetRequiredService<IPersonalAccessTokenStore>();
+        var audit = services.GetRequiredService<ISecurityAuditStore>();
+        var now = DateTimeOffset.UtcNow;
+        var issued = Enumerable.Range(0, 2).Select(_ => new PersonalAccessToken(
+            Guid.NewGuid(), context.PrincipalId, context.WorkspaceId, "Acknowledgment fixture",
+            $"fixture_{Guid.NewGuid():N}", [AuthorizationPermissions.RunsRead], now, now.AddDays(1), null, null)).ToArray();
+        foreach (var credential in issued)
+            await tokens.AddAsync(new(credential, new byte[32]), default);
+
+        using var requestScope = services.GetRequiredService<IRequestContextScopeFactory>().Push(context);
+        await using var applicationScope = services.CreateAsyncScope();
+        var service = applicationScope.ServiceProvider.GetRequiredService<PersonalAccessTokenService>();
+        var before = await CountAuditAsync();
+        commit.Arm();
+        Assert.AreEqual(2, await service.RevokeAllCurrentAsync(default));
+        Assert.AreEqual(1, commit.Faults);
+        foreach (var credential in issued)
+            Assert.IsNotNull((await tokens.GetCredentialAsync(credential.Id, default))?.Token.RevokedAt);
+        Assert.AreEqual(0, await service.RevokeAllCurrentAsync(default));
+        Assert.AreEqual(before + 1, await CountAuditAsync());
+
+        async Task<int> CountAuditAsync() => (await audit.ListLatestAsync(200, default)).Count(value =>
+            value.Action == SecurityAuditActions.PersonalAccessTokensRevoked && value.TargetPrincipalId == context.PrincipalId);
+    }
+
+    private sealed class LostCommitAcknowledgment : DbTransactionInterceptor
+    {
+        private int armed;
+        public int Faults { get; private set; }
+
+        public void Arm() => Interlocked.Exchange(ref armed, 1);
+
+        public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Exchange(ref armed, 0) != 0)
+            {
+                Faults++;
+                throw new NpgsqlException("The test connection lost its commit acknowledgment.", new IOException("Fixture"));
+            }
+            return Task.CompletedTask;
         }
     }
 

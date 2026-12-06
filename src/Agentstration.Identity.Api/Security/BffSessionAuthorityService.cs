@@ -77,7 +77,7 @@ public sealed class BffSessionAuthorityService(
         }
         catch (AuthorizationDeniedException)
         {
-            return new(false, null, "principal-or-context-unavailable");
+            return new(true, identity, BffSessionValidationResponse.ScopeDenied);
         }
     }
 
@@ -93,8 +93,21 @@ public sealed class BffSessionAuthorityService(
         var principal = await identities.GetPrincipalAsync(principalId, cancellationToken);
         if (principal is not { Status: PrincipalStatus.Active, Kind: PrincipalKind.Human }) return null;
 
+        var isPlatformAdministrator = await platformAuthorization.IsPlatformAdministratorAsync(principalId, cancellationToken);
+        if (requestedWorkspaceId is { } workspaceId)
+        {
+            var workspace = requestedTenantId is { } tenantId
+                ? await identities.GetWorkspaceAsync(tenantId, workspaceId, cancellationToken)
+                : await identities.GetWorkspaceAsync(workspaceId, cancellationToken);
+            if (workspace is not { Status: WorkspaceStatus.Active }
+                || (await identities.GetTenantAsync(workspace.TenantId, cancellationToken))?.Status != TenantStatus.Active
+                || !await CanReadWorkspaceAsync(workspace, principalId, isPlatformAdministrator, cancellationToken))
+                return null;
+            return ForWorkspace(workspace);
+        }
+
         var candidates = new List<Workspace>();
-        if (await platformAuthorization.IsPlatformAdministratorAsync(principalId, cancellationToken))
+        if (isPlatformAdministrator)
         {
             foreach (var tenant in (await identities.ListTenantsAsync(cancellationToken))
                          .Where(value => value.Status == TenantStatus.Active))
@@ -114,33 +127,20 @@ public sealed class BffSessionAuthorityService(
             foreach (var membership in (await identities.ListTenantMembershipsAsync(principalId, cancellationToken))
                          .Where(value => value.Status == MembershipStatus.Active))
             {
-                var workspace = (await identities.ListWorkspacesAsync(membership.TenantId, cancellationToken))
-                    .SingleOrDefault(value => value.Kind == WorkspaceKind.TenantOperations);
+                var workspace = await identities.FindTenantOperationsWorkspaceAsync(membership.TenantId, cancellationToken);
                 if (workspace is { Status: WorkspaceStatus.Active }) candidates.Add(workspace);
             }
         }
 
         var readable = new List<Workspace>();
         foreach (var workspace in candidates.DistinctBy(value => value.Id))
-        {
-            var context = new RequestContext(principalId, workspace.TenantId, workspace.Id);
-            if (await authorization.HasPermissionAsync(context, AuthorizationPermissions.WorkspacesRead, cancellationToken))
+            if (await CanReadWorkspaceAsync(workspace, principalId, isPlatformAdministrator, cancellationToken))
                 readable.Add(workspace);
-        }
         if (readable.Count == 0) return null;
 
-        Workspace? selected = null;
-        if (requestedWorkspaceId is { } workspaceId)
-            selected = readable.SingleOrDefault(value => value.Id == workspaceId
-                && (requestedTenantId is null || value.TenantId == requestedTenantId));
-        if (requestedWorkspaceId is not null && selected is null) return null;
-
-        if (selected is null)
-        {
-            var preferences = await identities.GetPrincipalPreferencesAsync(principalId, cancellationToken);
-            selected = readable.SingleOrDefault(value => value.Id == preferences?.DefaultWorkspaceId
-                && (preferences?.DefaultTenantId is null || value.TenantId == preferences.DefaultTenantId));
-        }
+        var preferences = await identities.GetPrincipalPreferencesAsync(principalId, cancellationToken);
+        var selected = readable.SingleOrDefault(value => value.Id == preferences?.DefaultWorkspaceId
+            && (preferences?.DefaultTenantId is null || value.TenantId == preferences.DefaultTenantId));
         selected ??= readable.Where(value => !OperationalTopologyIdentities.IsOperationalWorkspace(value))
             .OrderBy(value => value.TenantId)
             .ThenBy(value => value.Name, StringComparer.Ordinal)
@@ -149,13 +149,23 @@ public sealed class BffSessionAuthorityService(
             .ThenBy(value => value.Name, StringComparer.Ordinal)
             .First();
 
-        return new(
-            principal.Id,
-            principal.DisplayName,
-            authenticationMethod,
-            provider,
-            selected.TenantId,
-            selected.Id,
-            authenticationVersion);
+        return ForWorkspace(selected);
+
+        BffSessionIdentityResponse ForWorkspace(Workspace workspace) => new(
+            principal.Id, principal.DisplayName, authenticationMethod, provider,
+            workspace.TenantId, workspace.Id, authenticationVersion);
+    }
+
+    private async Task<bool> CanReadWorkspaceAsync(
+        Workspace workspace, Guid principalId, bool isPlatformAdministrator, CancellationToken cancellationToken)
+    {
+        if (isPlatformAdministrator) return true;
+        if (workspace.Kind == WorkspaceKind.InstanceOperations) return false;
+        if (workspace.Kind == WorkspaceKind.TenantOperations
+            && !await authorization.HasPermissionAsync(new(principalId, workspace.TenantId, Guid.Empty),
+                AuthorizationPermissions.TenantsRead, cancellationToken))
+            return false;
+        return await authorization.HasPermissionAsync(new(principalId, workspace.TenantId, workspace.Id),
+            AuthorizationPermissions.WorkspacesRead, cancellationToken);
     }
 }

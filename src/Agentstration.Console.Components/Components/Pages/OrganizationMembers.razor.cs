@@ -23,7 +23,10 @@ public partial class OrganizationMembers
     private IReadOnlyList<LocalAccountResponse> localAccounts = [];
     private bool canManageLocalAccounts;
     private bool IsInstanceContext => Context.Current?.SelectedKind == ConsoleContextKind.Instance;
-    private bool CanCreateLocalAccount => canManageLocalAccounts && !IsInstanceContext && view?.Workspaces.Count > 0;
+    private IEnumerable<Workspace> AccountWorkspaces => (view?.Workspaces ?? [])
+        .Where(workspace => workspace is { Kind: WorkspaceKind.Business, Status: WorkspaceStatus.Active }
+            && (Context.Current?.SelectedKind != ConsoleContextKind.Workspace || workspace.Id == Context.Current.WorkspaceId));
+    private bool CanCreateLocalAccount => canManageLocalAccounts && !IsInstanceContext && AccountWorkspaces.Any();
     private bool savingAccount;
     private bool accountError;
     private string newUserName = "", newDisplayName = "", newPassword = "";
@@ -102,9 +105,9 @@ public partial class OrganizationMembers
             var accounts = IsInstanceContext && capabilities.SupportsLocalAccounts && capabilities.IsPlatformAdministrator
                 ? await Client.GetLocalAccountsAsync(token) : [];
             if (!IsCurrent(requestRevision, scope)) return;
-            if (!result.Workspaces.Any(workspace => workspace.Id == newWorkspaceId))
-                newWorkspaceId = result.Workspaces.FirstOrDefault(workspace => workspace.Id == capabilities.WorkspaceId)?.Id
-                    ?? result.Workspaces.FirstOrDefault()?.Id ?? Guid.Empty;
+            if (!AccountWorkspaces.Any(workspace => workspace.Id == newWorkspaceId))
+                newWorkspaceId = AccountWorkspaces.FirstOrDefault(workspace => workspace.Id == capabilities.WorkspaceId)?.Id
+                    ?? AccountWorkspaces.FirstOrDefault()?.Id ?? Guid.Empty;
             localAccounts = accounts;
             canManageLocalAccounts = capabilities.SupportsLocalAccounts && capabilities.IsPlatformAdministrator;
             CorrectPage();
@@ -159,7 +162,8 @@ public partial class OrganizationMembers
 
     private async Task CreateAccountAsync()
     {
-        if (invalidAccount || savingAccount || !CanCreateLocalAccount) return;
+        if (invalidAccount || savingAccount || !CanCreateLocalAccount
+            || !AccountWorkspaces.Any(workspace => workspace.Id == newWorkspaceId)) return;
         var requestRevision = revision;
         var scope = CurrentContextKey;
         savingAccount = true; accountMessage = null;

@@ -62,6 +62,20 @@ public sealed class SqliteIdentityStore(IDbContextFactory<ResourceManagementDbCo
         await SaveAsync(db, token);
     }
     public async Task<Workspace?> FindWorkspaceByNameAsync(Guid tenantId, string name, CancellationToken token) { await using var db = await CreateAsync(token); return Map(await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenantId && x.Name == name, token)); }
+    public async Task<Workspace?> FindInstanceOperationsWorkspaceAsync(CancellationToken token)
+    {
+        await using var db = await CreateAsync(token);
+        return Map(await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(
+            workspace => workspace.Kind == WorkspaceKind.InstanceOperations, token));
+    }
+
+    public async Task<Workspace?> FindTenantOperationsWorkspaceAsync(Guid tenantId, CancellationToken token)
+    {
+        await using var db = await CreateAsync(token);
+        return Map(await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(
+            workspace => workspace.TenantId == tenantId && workspace.Kind == WorkspaceKind.TenantOperations, token));
+    }
+
     public async Task<Workspace?> GetWorkspaceAsync(Guid id, CancellationToken token) { await using var db = await CreateAsync(token); return Map(await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, token)); }
     public async Task<Workspace?> GetWorkspaceAsync(Guid tenantId, Guid id, CancellationToken token) { await using var db = await CreateAsync(token); return Map(await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, token)); }
     public async Task<IReadOnlyList<Workspace>> ListWorkspacesAsync(CancellationToken token) { await using var db = await CreateAsync(token); return (await db.Workspaces.AsNoTracking().OrderBy(x => x.TenantId).ThenBy(x => x.Name).ToArrayAsync(token)).Select(x => Map(x)!).ToArray(); }
