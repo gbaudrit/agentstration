@@ -44,13 +44,9 @@ internal sealed class ConnectedServiceAcquisitionExecutor(DataSourceDatasetAcqui
             DataSourceDatasetCompositionService.ValidateValue(acquisition.Dataset.Operation.Definition.Definition.GetProperty(adapter.OutputSchemaProperty), result);
             var content = await OperationContentValidation.ValidateAsync(acquisition.Dataset.Operation.Definition.AdoptedContentContract, result, formats, cancellationToken);
             if (!content.IsValid) throw new DataSourceAcquisitionException(content.Issues[0].Code, "The native operation content does not satisfy its adopted contract.");
-            JsonElement? output = result;
-            if (resolvedInputs.IsSensitive || acquisition.Dataset.SecretInputs.Count > 0)
-            {
-                var protectedOutput = resolvedInputs.Protect(result);
-                output = protectedOutput is null ? null : SecretInputs.Rewrite(protectedOutput.Value,
-                    value => SecretInputs.IsReference(value, acquisition.Dataset.SecretInputs) ? JsonSerializer.SerializeToElement("[REDACTED]") : null);
-            }
+            var protectedOutput = resolvedInputs.Protect(result);
+            var output = protectedOutput is null ? (JsonElement?)null : SecretInputs.Rewrite(protectedOutput.Value,
+                value => SecretInputs.IsReference(value, acquisition.Dataset.SecretInputs) ? JsonSerializer.SerializeToElement("[REDACTED]") : null);
             if (output is { } safeResult) DataSourceDatasetCompositionService.ValidateOperationOutput(acquisition.Dataset, safeResult, invocation.RunId);
             return output;
         }

@@ -26,6 +26,8 @@ The #1044 reconciliation moves the 12 ToolDefinition and 5 relay API cases into 
 
 By PR #1273, Management API had grown to 164 cases and again exceeded the same ceiling despite all tests passing. Its [CI investigation](ci-memory-1273.md) moves the 40 Model/Profile/Provider cases to `Agentstration.Management.Models.Api.Tests`, leaving 124 in Management API. Both compile the test-root `ManagementApiTestFixtures`, retain private per-test state and one class worker, and run separately with unchanged 1920/2560 MiB limits. Both participate in Integration and coverage shard A; the existing Management API diagnostic runner executes them sequentially. Minimum counts require the complete 124 + 40 inventory. The global module concurrency remains unchanged.
 
+The 20 Data Source Artifact expansion, durable publication, receipt and recovery cases run in Agentstration.Api.Artifacts.Tests, alongside the existing Artifact cases. Their names and assertions are preserved; the existing test-root Dataset and structured-Storage fixtures are linked by both modules, with their shared clock in the Dataset fixture. The inventory is redistributed from 122 DataSources + 39 Artifacts to 102 + 59 (161 total), and both modules remain in Integration and coverage shard A. Diagnostic minimum counts now require all 102 + 59 cases; the per-module warning/failure limits remain 2048/2432 MiB. This isolates publication/recovery host cost in a separate existing process; retain the resulting reports before claiming that the working-set regression is resolved.
+
 ### Local Storage link rejection on Windows
 
 `LocalStorageContentTests.LinksAtStorageDirectoryAndContentFileAreRejected` creates real directory and file symbolic links before checking that Storage rejects them. The Windows test session must have permission to create those links. A privilege failure during setup is an environment limitation, not a successful Storage validation: report it explicitly and run the case in an environment with that capability. Keep the rejection assertions enabled; do not replace this check with a passing stub or silently skip it.
@@ -83,8 +85,8 @@ The Management budgets below use Release runs on Windows 11 10.0.26200 with .NET
 | `Agentstration.Api.Flows.Tests` | Pending after split | 2048 | 2432 | 80 |
 | `Agentstration.Api.Execution.Tests` | Pending after split | 2048 | 2432 | 58 |
 | `Agentstration.Api.Resources.Tests` | Pending after resource-family split | 2048 | 2432 | 111 |
-| `Agentstration.Api.DataSources.Tests` | Pending after resource-family split | 2048 | 2432 | 80 |
-| `Agentstration.Api.Artifacts.Tests` | Pending after resource-family split | 2048 | 2432 | 39 |
+| `Agentstration.Api.DataSources.Tests` | Publication/recovery redistribution in PR #1354 | 2048 | 2432 | 102 |
+| `Agentstration.Api.Artifacts.Tests` | Publication/recovery redistribution in PR #1354 | 2048 | 2432 | 59 |
 | `Agentstration.Management.Api.Tests` | Historical consolidated baseline: 1784.1 | 1920 | 2560 | 124 |
 | `Agentstration.Management.Models.Api.Tests` | Pending CI baseline after split | 1920 | 2560 | 40 |
 | `Agentstration.Management.Bootstrap.Tests` | 355.3 | 500 | 700 | 31 |
@@ -122,7 +124,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Api.Execution.Tests` | Integration | Hosted Work, Workplace, Runtime Run, SignalR, and AWP worker execution boundaries |
 | `Agentstration.Api.Resources.Tests` | Integration | Sources, Source Registry, Packs, and Data Source API transport behavior |
 | `Agentstration.Api.DataSources.Tests` | Integration | Data Source acquisition, Knowledge Snapshots and structured Storage |
-| `Agentstration.Api.Artifacts.Tests` | Integration | Artifact APIs, processing and storage-backed content |
+| `Agentstration.Api.Artifacts.Tests` | Integration | Artifact APIs, processing, durable Data Source publication/recovery and storage-backed content |
 | `Agentstration.Management.Api.Tests` | Integration | Hosted Management API tests using the API-only test profile |
 | `Agentstration.Management.Models.Api.Tests` | Integration | Hosted Model/Profile/Provider API and exact-read tests using the same API-only test profile |
 | `Agentstration.Management.Bootstrap.Tests` | Integration | Bootstrap framework, catalog, enrollment and startup contracts using the API-only test profile |
