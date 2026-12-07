@@ -4,7 +4,7 @@ using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
 
-namespace Agentstration.Management.Tests;
+namespace Agentstration.Infrastructure.Tests;
 
 [TestClass]
 public sealed class OperationContentValidationTests

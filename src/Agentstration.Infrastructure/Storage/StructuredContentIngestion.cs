@@ -22,8 +22,6 @@ internal sealed class StructuredContentIngestion(
     ICurrentRequestContext current, IAuthorizationService authorization, AscStructuredIngestionLimits limits,
     StorageContentOptions storageLimits) : IStructuredIngestion
 {
-    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
-
     public async Task<AcceptedStructuredIngestion> AdmitAsync(
         StructuredIngestionDesign design, ScopedResourceAddress producer, CancellationToken ct)
     {
@@ -111,17 +109,8 @@ internal sealed class StructuredContentIngestion(
     {
         ArgumentNullException.ThrowIfNull(data);
         await RequireWriteAsync(ct);
-        using var buffer = new MemoryStream();
-        var block = new byte[storageLimits.TransferChunkBytes];
-        while (true)
-        {
-            var read = await data.ReadAsync(block.AsMemory(), ct);
-            if (read == 0) break;
-            if (buffer.Length + read > limits.MaximumInputBytes)
-                throw InputLimit();
-            await buffer.WriteAsync(block.AsMemory(0, read), ct);
-        }
-        return await PrepareBytesAsync(plan, publicationId, mediaType, buffer.ToArray(), notAfter, ct);
+        var original = await StructuredIngestionInput.ReadAsync(data, storageLimits.TransferChunkBytes, limits.MaximumInputBytes, ct);
+        return await PrepareBytesAsync(plan, publicationId, mediaType, original, notAfter, ct);
     }
 
     public async Task<StructuredIngestionReceipt> PrepareRetainedAsync(AcceptedStructuredIngestion plan, string publicationId,
@@ -133,7 +122,7 @@ internal sealed class StructuredContentIngestion(
             throw Error("reference_invalid", "An exact retained input digest is required.");
         var item = await content.StatAsync(input.Target, input.Reference, ct);
         if (item.Length < 0 || item.Length > limits.MaximumInputBytes)
-            throw InputLimit();
+            throw StructuredIngestionInput.InputLimit(limits.MaximumInputBytes);
         using var buffer = new MemoryStream((int)item.Length);
         var chunkBytes = Math.Min(storageLimits.TransferChunkBytes, Math.Min(storageLimits.MaximumReadBytes, input.Target.Policy.MaximumReadBytes));
         while (buffer.Length < item.Length)
@@ -181,30 +170,12 @@ internal sealed class StructuredContentIngestion(
         string publicationId, string mediaType, byte[] original, DateTimeOffset notAfter, CancellationToken ct)
     {
         var target = await spaces.ResolveAsync(plan.Destination, plan.EntitySetUid, ct);
-        var normalized = mediaType.Split(';', 2)[0].Trim().ToLowerInvariant();
-        JsonElement logical;
-        try
-        {
-            if (normalized.EndsWith("+xml", StringComparison.Ordinal) || normalized is "application/xml" or "text/xml")
-            {
-                var adaptation = plan.Adaptation ?? throw Error("adaptation_required", "The native input needs an accepted adaptation.");
-                var offset = original.AsSpan().StartsWith("\uFEFF"u8) ? 3 : 0;
-                logical = await transformations.AdaptContentAsync(adaptation, JsonSerializer.SerializeToElement(StrictUtf8.GetString(original.AsSpan(offset))),
-                    plan.Producer.ScopeRef, plan.Producer.Namespace, Consumer(plan).ConsumerScopeRef, ct);
-            }
-            else if ((normalized.EndsWith("+json", StringComparison.Ordinal) || normalized == "application/json") && plan.Adaptation is null)
-            {
-                using var document = JsonDocument.Parse(original, new JsonDocumentOptions { MaxDepth = limits.MaximumJsonDepth });
-                logical = document.RootElement.Clone();
-            }
-            else throw Error("media_type_unsupported", "The input media type and accepted adaptation do not match.");
-        }
-        catch (Exception exception) when (exception is JsonException or DecoderFallbackException)
-        { throw Error("input_invalid", "The native content is invalid for its media type."); }
-
-        if (JsonSerializer.SerializeToUtf8Bytes(logical, AscContract.JsonOptions).Length > limits.MaximumLogicalBytes)
-            throw Error("logical_limit", FormattableString.Invariant($"The logical input exceeds the structured ingestion limit of {limits.MaximumLogicalBytes} bytes."));
-
+        var logical = await StructuredIngestionInput.ToLogicalAsync(mediaType, original, limits,
+            plan.Adaptation is { } adaptation
+                ? (value, token) => transformations.AdaptContentAsync(adaptation, value, plan.Producer.ScopeRef,
+                    plan.Producer.Namespace, Consumer(plan).ConsumerScopeRef, token)
+                : null,
+            ct);
         var source = plan.LogicalSource;
         var adapter = plan.Adaptation is { } pinned
             ? Definition(pinned.Declaration.Format, pinned.Declaration.Dialect ?? "1", pinned.Declaration.Source!.Version,
@@ -250,9 +221,6 @@ internal sealed class StructuredContentIngestion(
 
     private static AscModelDefinition Definition(string format, string dialect, string version, JsonElement value) =>
         new(format, dialect, version, AscStructuredEvidence.Digest(value), value);
-
-    private DataSpaceException InputLimit() =>
-        Error("input_limit", FormattableString.Invariant($"The original input exceeds the structured ingestion limit of {limits.MaximumInputBytes} bytes."));
 
     private static DataSpaceException Error(string code, string message) => new("structured_ingestion_" + code, message);
 }
