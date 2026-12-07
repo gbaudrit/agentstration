@@ -62,7 +62,7 @@ public static class StructuredProgram
             {
                 ModelBinding = selection.Target is null ? null : StructuredSampleAccess.ModelBinding
             });
-        }, sp.GetRequiredService<TimeProvider>()));
+        }, sp.GetRequiredService<TimeProvider>(), ingestionLimits: sp.GetService<AscStructuredIngestionLimits>()));
         builder.Services.AddMcpServer().WithHttpTransport(o => o.SessionMode = HttpServerSessionMode.Stateless)
             .WithListToolsHandler((r, ct) => r.Services!.GetRequiredService<AscDocumentServer>().ListToolsAsync(r, ct))
             .WithCallToolHandler((r, ct) => r.Services!.GetRequiredService<AscDocumentServer>().CallToolAsync(r, ct));

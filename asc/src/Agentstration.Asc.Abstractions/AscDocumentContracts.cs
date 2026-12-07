@@ -57,6 +57,8 @@ public sealed record AscDocumentContext(AscStoreRef Store, AscDocumentSelection 
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public AscModelBinding? ModelBinding { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Func<int, int, CancellationToken, Task>? ReportPublicationProgress { get; init; }
 }
 public sealed record AscDocumentDescription(string AscVersion, string Profile, AscStoreRef Store,
     AscDocumentSelection Selection, string ProviderId, string ProviderVersion, AscDocumentPolicy Policy,

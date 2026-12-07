@@ -49,14 +49,16 @@ public sealed partial class AscDocumentServer(
             AscValidation.RequestId(requestId);
             id = requestId;
             var isIngestion = parameters.Name == prefix + "_ingest" || parameters.Name == prefix + "_ingest_related";
-            var maximumRequestBytes = isIngestion ? limits.MaximumIngestionRequestBytes : limits.MaximumRequestBytes;
+            var isPrepare = parameters.Name == prefix + "_prepare";
+            var maximumRequestBytes = isIngestion || isPrepare ? limits.MaximumIngestionRequestBytes : limits.MaximumRequestBytes;
             AscValidation.Require(System.Text.Encoding.UTF8.GetByteCount(wire.GetRawText()) <= maximumRequestBytes,
-                isIngestion ? "structured_ingestion_request_limit" : "limit_exceeded", "Request exceeds its configured wire limit.");
+                isIngestion || isPrepare ? "structured_ingestion_request_limit" : "limit_exceeded", "Request exceeds its configured wire limit.");
             AscValidation.Store(call.Store);
             AscStructuredEvidence.ValidateSelection(call.Selection);
             AscDocumentValidation.Identity(call.Selection.Collection);
             if (call.Selection.Publication is { } publication) AscDocumentValidation.Identity(publication);
-            if (isIngestion) AscDocumentValidation.ValidateJson(wire, limits);
+            if (isPrepare) AscDocumentValidation.ValidatePublicationInvocation(wire, limits);
+            else if (isIngestion) AscDocumentValidation.ValidateJson(wire, limits);
             else AscDocumentValidation.ValidateJson(wire);
             AscValidation.Require(parameters.Name.StartsWith(prefix + "_", StringComparison.Ordinal), "unsupported_operation", "Unknown mapping.");
             var operation = parameters.Name[(prefix.Length + 1)..];
@@ -70,7 +72,10 @@ public sealed partial class AscDocumentServer(
             var context = grant with
             {
                 Policy = AscDocumentValidation.Intersect(binding.Policy, grant.Policy),
-                ModelBinding = binding.ModelBinding
+                ModelBinding = binding.ModelBinding,
+                ReportPublicationProgress = isPrepare && parameters.ProgressToken is { } progressToken
+                    ? (processed, total, token) => request.Server.NotifyProgressAsync(new()
+                    { ProgressToken = progressToken, Progress = new() { Progress = processed, Total = total } }, token) : null
             };
             if (context.Selection.Target is not null)
                 AscStructuredEvidence.ValidateBinding(binding.ModelBinding!, context.Selection, limits);
@@ -224,9 +229,18 @@ public sealed partial class AscDocumentServer(
                 var prepare = AscValidation.Parse<AscDocumentPrepare>(args);
                 AscDocumentValidation.Identity(prepare.PublicationId); AscValidation.Deadline(prepare.NotAfter, clock);
                 AscValidation.Require(context.Selection.Target is null, "unsupported_operation", "Adopted targets require model-driven ingestion.");
-                AscValidation.Require(prepare.IngestionDigest is null && prepare.Documents is { Count: <= 100 }, "limit_exceeded", "Publication document count exceeds its bound.");
+                AscValidation.Require(prepare.IngestionDigest is null && prepare.Documents is not null,
+                    "invalid_request", "Publication requires documents and cannot claim model-driven ingestion evidence.");
+                long logicalBytes = 0;
                 foreach (var document in prepare.Documents)
-                { AscDocumentValidation.Identity(document.Id); AscDocumentValidation.Document(document.Value, context.Policy.MaximumDocumentBytes); }
+                {
+                    ct.ThrowIfCancellationRequested();
+                    AscDocumentValidation.Identity(document.Id);
+                    AscDocumentValidation.Document(document.Value, context.Policy.MaximumDocumentBytes);
+                    logicalBytes += System.Text.Encoding.UTF8.GetByteCount(document.Value.GetRawText());
+                    AscValidation.Require(logicalBytes <= limits.MaximumLogicalBytes, "structured_ingestion_logical_limit",
+                        "ASC prepare: document values exceed the configured logical byte limit.");
+                }
                 return await Publisher(provider).PrepareAsync(context, prepare, ct);
             default:
                 var publication = AscValidation.Parse<AscDocumentPublicationRequest>(args);

@@ -137,6 +137,8 @@ public sealed record FlowToolRouteResolution(
 public sealed record FlowOperationProgress(string State, int Attempt, DateTimeOffset UpdatedAt, string? ErrorCode = null)
 {
     public string? ErrorMessage { get; init; }
+    public int? ProcessedItems { get; init; }
+    public int? TotalItems { get; init; }
 }
 
 public sealed record FlowStepRun
@@ -172,8 +174,14 @@ public sealed record FlowStepRun
     public string? ArtifactStorageFlowRunId { get; init; }
 }
 
+public sealed record FlowRunParent(string RunId, string StepName);
+
 public sealed record FlowRun
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AuthorityCoordinated { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CausalParentStepName { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

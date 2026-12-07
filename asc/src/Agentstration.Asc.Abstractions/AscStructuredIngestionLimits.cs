@@ -9,10 +9,15 @@ public sealed class AscStructuredIngestionLimits
     public int MaximumLogicalBytes { get; set; } = 10 * 1024 * 1024;
     public int MaximumJsonDepth { get; set; } = 16;
     public int MaximumJsonArrayItems { get; set; } = 1024;
-    public int MaximumRecordsPerPublication { get; set; } = 100;
+    public int MaximumRecordsPerPublication { get; set; } = 10_000;
     public int MaximumDefinitionBytes { get; set; } = 64 * 1024;
     public int MaximumRequestBytes { get; set; } = 100_000;
     public int MaximumIngestionRequestBytes { get; set; } = 11 * 1024 * 1024;
+
+    public AscException PublicationCountExceeded(int received, string step) => new(
+        "structured_ingestion_records_limit", FormattableString.Invariant(
+            $"{step}: received {received} documents; the effective publication limit is {MaximumRecordsPerPublication}."))
+        { ProviderFailure = AscProviderFailureKind.Rejected };
 
     public void Validate()
     {

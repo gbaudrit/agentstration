@@ -175,8 +175,8 @@ public sealed class CsdlDocumentModel
 
         var root = Select(input.LogicalData, definition.SourcePointer);
         var count = root.ValueKind == JsonValueKind.Array ? root.GetArrayLength() : 1;
-        AscValidation.Require(count <= limits.MaximumRecordsPerPublication, "structured_ingestion_records_limit",
-            "The projected collection exceeds its configured record limit.");
+        if (count > limits.MaximumRecordsPerPublication)
+            throw limits.PublicationCountExceeded(count, "DataSpace mapping");
         var items = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().ToArray() : [root];
         var result = new List<AscDocumentInput>(items.Length);
         foreach (var item in items)

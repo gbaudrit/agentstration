@@ -8,6 +8,7 @@
 @inject IConsoleRealtimeConnectionConfigurator RealtimeSession
 @inject ILogger<FlowRunDetails> Logger
 @inject Microsoft.Extensions.Localization.IStringLocalizer<FlowRunDetailsStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Knowledge
 @inject TimeProvider TimeProvider
 
 <UnsavedNavigationGuard IsDirty="@HasPendingResponse" HasUnsavedChanges="@(() => HasPendingResponse)" />
@@ -16,7 +17,7 @@
     <ResourceDetailsTemplate Name="@(run?.ProcessOrigin is { } processTitle ? ProcessLabel(processTitle) : T("FlowRun"))" ResourceType="@T("FlowRun")" Domain="flow" IconName="flow-run" CollectionHref="@RunCollectionUrl" CollectionLabel="@T("BackToRuns")" Description="@(run?.Id ?? RunId)"
                              StatusText="@(run is null ? null : StatusLabel(run.Status))" Status="@(run is null ? UiStatus.Neutral : PlatformDashboardService.ToStatus(run.Status.ToString()))"
                              Sections="Sections" DefaultSection="overview" ResourceIdentity="@loadedKey" SelectionChanged="SelectSectionAsync" SectionState="sectionState" LoadState="loadState" OnRefresh="RefreshAsync" OnRetry="RetryAsync" Busy="IsLoading" NavigationLabel="@T("RunViewsAriaLabel")">
-        <Actions>@if (run is not null) { @if (!run.Status.IsTerminal()) { <button class="button-danger" @onclick="CancelAsync">@T("Cancel")</button> }<a class="button-secondary" href="/tool-governance/flow/@Uri.EscapeDataString(run.Id)?scopeRef=@Uri.EscapeDataString(run.ExecutionScopeRef.Value)">@T("ToolGovernance")</a><a class="button-secondary" href="@ConsoleResourceUrls.Flow(run.FlowId, run.DefinitionScopeRef)">@T("FlowDefinition")</a> }</Actions>
+        <Actions>@if (run is not null) { @if (!run.Status.IsTerminal() && !run.AuthorityCoordinated) { <button class="button-danger" @onclick="CancelAsync">@T("Cancel")</button> }<a class="button-secondary" href="/tool-governance/flow/@Uri.EscapeDataString(run.Id)?scopeRef=@Uri.EscapeDataString(run.ExecutionScopeRef.Value)">@T("ToolGovernance")</a><a class="button-secondary" href="@ConsoleResourceUrls.Flow(run.FlowId, run.DefinitionScopeRef)">@T("FlowDefinition")</a> }</Actions>
         <Feedback>
     @if (run is not null) {
     @if (run.Error is not null && activeTab == RunTab.Summary)
@@ -24,7 +25,7 @@
         <article class="panel run-error" data-testid="flow-run-error">
             @if (run.Error.Origin is { } failureOrigin && failureOrigin.RunId != run.Id)
             { <p><span class="muted">@T("FailurePropagated")</span> · <a data-testid="flow-failure-origin" href="@CausalRunUrl(failureOrigin.RunId, failureOrigin.StepName)">@T("FailureOrigin"): @failureOrigin.StepName</a></p> }
-            <ContractFailurePanel Details="@(IsContractFailure(run.Error) ? run.Error.Details : RunErrorDetail(run.Error))" ErrorCode="@run.Error.Code" Message="@RunErrorMessage(run.Error)" Run="run" RelatedRuns="contractOrigins" Collapsible="true" />
+            <ContractFailurePanel Title="@AuthorityFailureTitle(run, run.Steps.FirstOrDefault(step => step.Status == FlowStepRunStatus.Failed)?.StepName)" Details="@(IsContractFailure(run.Error) ? run.Error.Details : RunErrorDetail(run.Error))" ErrorCode="@run.Error.Code" Message="@RunErrorMessage(run.Error)" Run="run" RelatedRuns="contractOrigins" Collapsible="true" />
         </article>
     }
     @if (pendingInput is not null)
@@ -129,8 +130,8 @@
                         else
                         {
                             @if (selected.OperationProgress is { } operationProgress)
-                            { <FlowOperationProgressSummary StepName="@selected.StepName" State="@(selected.Status is FlowStepRunStatus.Succeeded or FlowStepRunStatus.Failed or FlowStepRunStatus.Cancelled ? selected.Status.ToString() : operationProgress.State)" Attempt="operationProgress.Attempt" StartedAt="selected.StartedAt" UpdatedAt="operationProgress.UpdatedAt" CompletedAt="selected.CompletedAt" ErrorCode="@(selected.Error?.Code ?? operationProgress.ErrorCode)" ErrorMessage="@(selected.Error?.Message ?? operationProgress.ErrorMessage)" /> }
-                            <dl class="details-list"><dt>@T("Status")</dt><dd>@StepStatusLabel(selected.Status)</dd><dt>@T("Type")</dt><dd>@selected.StepType</dd><dt>@T("Duration")</dt><dd>@Duration(selected.StartedAt, selected.CompletedAt)</dd><dt>@T("Attempt")</dt><dd>@selected.Attempt</dd><dt>@T("Transition")</dt><dd>@(selected.SelectedTransition ?? "—")</dd><dt>@T("ChildFlowRun")</dt><dd>@if (selected.ChildFlowRunId is { } childRunId) { <a href="@($"/flow-runs/{Uri.EscapeDataString(childRunId)}?scopeRef={Uri.EscapeDataString(run.ExecutionScopeRef.Value)}")"><code>@childRunId</code></a> } else { <span>—</span> }</dd><dt>@T("Agent")</dt><dd>@(selected.AgentResourceId ?? "—")</dd><dt>@T("AgentVersion")</dt><dd>@(selected.AgentVersion?.ToString() ?? "—")</dd><dt>@T("ModelProfile")</dt><dd>@(selected.ModelProfileResourceId ?? "—")</dd><dt>@T("Provider")</dt><dd>@(selected.Provider ?? "—")</dd><dt>@T("Tokens")</dt><dd>@TokenUsage(selected.Usage)</dd><dt>@T("Tools")</dt><dd>@(selected.Tools.Count == 0 ? "—" : string.Join(", ", selected.Tools))</dd></dl>
+                            { <FlowOperationProgressSummary StepName="@selected.StepName" State="@(selected.Status is FlowStepRunStatus.Succeeded or FlowStepRunStatus.Failed or FlowStepRunStatus.Cancelled ? selected.Status.ToString() : operationProgress.State)" Attempt="operationProgress.Attempt" ProcessedItems="operationProgress.ProcessedItems" TotalItems="operationProgress.TotalItems" StartedAt="selected.StartedAt" UpdatedAt="operationProgress.UpdatedAt" CompletedAt="selected.CompletedAt" ErrorCode="@(selected.Error?.Code ?? operationProgress.ErrorCode)" ErrorMessage="@(selected.Error?.Message ?? operationProgress.ErrorMessage)" /> }
+                            <dl class="details-list"><dt>@T("Status")</dt><dd>@StepStatusLabel(selected.Status)</dd><dt>@T("Type")</dt><dd>@selected.StepType</dd><dt>@T("Duration")</dt><dd>@Duration(selected.StartedAt, selected.CompletedAt)</dd><dt>@T("Attempt")</dt><dd>@selected.Attempt</dd><dt>@T("Transition")</dt><dd>@(selected.SelectedTransition ?? "—")</dd><dt>@T("ChildFlowRun")</dt><dd>@{ var childIds = selected.ChildFlowRunIds.Concat(selected.ChildFlowRunId is { } primaryChild ? [primaryChild] : []).Distinct(StringComparer.Ordinal).ToArray(); } @if (childIds.Length > 0) { @foreach (var childId in childIds) { <div><a href="@CausalRunUrl(childId)"><code>@childId</code></a></div> } } else { <span>—</span> }</dd><dt>@T("Agent")</dt><dd>@(selected.AgentResourceId ?? "—")</dd><dt>@T("AgentVersion")</dt><dd>@(selected.AgentVersion?.ToString() ?? "—")</dd><dt>@T("ModelProfile")</dt><dd>@(selected.ModelProfileResourceId ?? "—")</dd><dt>@T("Provider")</dt><dd>@(selected.Provider ?? "—")</dd><dt>@T("Tokens")</dt><dd>@TokenUsage(selected.Usage)</dd><dt>@T("Tools")</dt><dd>@(selected.Tools.Count == 0 ? "—" : string.Join(", ", selected.Tools))</dd></dl>
                             @if (IsContractFailure(selected.Error))
                             { <ContractFailurePanel Details="@selected.Error!.Details" ErrorCode="@selected.Error.Code" Run="run" RelatedRuns="contractOrigins" /> }
                             <details><summary>@T("EffectiveContracts")</summary><p>@T("EffectiveContractsHelp")</p><pre>@Pretty(selected.Contracts is null ? null : JsonSerializer.SerializeToElement(selected.Contracts))</pre>
@@ -143,7 +144,7 @@
                             { <details><summary>@T("ContractPayloadDetails")</summary>                            <span class="field-label">@T("DeclaredInput")</span><pre>@Pretty(selected.DeclaredInput)</pre><span class="field-label">@T("ResolvedInput")</span><pre>@Pretty(selected.ResolvedInput)</pre><span class="field-label">@T("Output")</span><pre>@Pretty(selected.Output)</pre><span class="field-label">@T("Logs")</span><pre>@string.Join(Environment.NewLine, selected.Logs)</pre></details> }
                             else
                             {                            <span class="field-label">@T("DeclaredInput")</span><pre>@Pretty(selected.DeclaredInput)</pre><span class="field-label">@T("ResolvedInput")</span><pre>@Pretty(selected.ResolvedInput)</pre><span class="field-label">@T("Output")</span><pre>@Pretty(selected.Output)</pre><span class="field-label">@T("Logs")</span><pre>@string.Join(Environment.NewLine, selected.Logs)</pre>
-                                @if (selected.Error is not null) { <ContractFailurePanel ErrorCode="@selected.Error.Code" Message="@RunErrorMessage(selected.Error)" Details="@RunErrorDetail(selected.Error)" Collapsible="true" /> }
+                                @if (selected.Error is not null) { <ContractFailurePanel Title="@AuthorityFailureTitle(run, selected.StepName)" ErrorCode="@selected.Error.Code" Message="@RunErrorMessage(selected.Error)" Details="@RunErrorDetail(selected.Error)" Collapsible="true" /> }
                             }
                         }
                     </article>
@@ -811,6 +812,10 @@
     }
     private string? StepContractDescription(string name) => run?.Steps.FirstOrDefault(step => step.StepName == name)?.Contracts is { } contracts
         ? T("EffectiveContracts") + ": " + JsonSerializer.Serialize(contracts) : null;
+    private string? AuthorityFailureTitle(FlowRun execution, string? stepName) =>
+        execution.AuthorityCoordinated && Enum.TryParse<Agentstration.Knowledge.Contracts.KnowledgeProjectionStage>(stepName, true, out var stage)
+            ? Knowledge[$"ProjectionFailure.{stage}"].Value : null;
+
     private string RunErrorMessage(FlowRunError error) => error.Code switch
     {
         "data_contract_encoding_invalid" => T("Error.ContractEncodingInvalid"),

@@ -295,8 +295,12 @@ public sealed record KnowledgeProjectionInputEvidence
     public IReadOnlyList<KnowledgeProjectionArtifact> PreparedArtifacts { get; init; } = [];
 }
 
+public enum KnowledgeProjectionStage { Acquisition, Transformation, Projection, Publication }
+
 public sealed record KnowledgeProjectionResource : Resource
 {
+    public string? OrchestrationFlowRunId { get; init; }
+    public KnowledgeProjectionStage? FailureStage { get; init; }
     public string? RequestHash { get; init; }
     public string? IdempotencyKey { get; init; }
     public ResourceScopeRef? LogicalScopeRef { get; init; }
@@ -396,6 +400,7 @@ public sealed record KnowledgeSnapshotArtifact
 
 public sealed record KnowledgeSnapshotResource : Resource, IImmutableResource
 {
+    public string? OrchestrationFlowRunId { get; init; }
     [JsonIgnore] public DateTimeOffset? ContentRetiredAt { get; init; }
     public required Guid KnowledgeSourceUid { get; init; }
     public ResourceScopeRef? KnowledgeSourceScopeRef { get; init; }

@@ -393,3 +393,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 297. [ADR-0297 — Tenant administration discovers explicitly shared ancestors (proposed)](0297-tenant-administration-discovers-explicitly-shared-ancestors.md)
 
 298. [ADR-0298 — Governed Query Tools bind a reviewed result contract](0298-governed-query-tools-bind-a-reviewed-result-contract.md)
+
+299. [ADR-0299 — Knowledge Snapshot orchestration records authority-owned phases](0299-knowledge-snapshot-orchestration-records-authority-owned-phases.md)

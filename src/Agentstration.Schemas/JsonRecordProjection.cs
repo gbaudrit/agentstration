@@ -15,15 +15,17 @@ public sealed record JsonRecordProjection
 
     [JsonIgnore] public ResolvedDataContract CollectionContract => Collection(RecordContract);
 
-    public static ResolvedDataContract Collection(ResolvedDataContract record, bool allowEmpty = false) => DataContracts.Declared(
-        JsonSerializer.SerializeToElement(new { type = "array", minItems = allowEmpty ? 0 : 1, maxItems = MaximumRecords, items = record.Schema }),
+    public static ResolvedDataContract Collection(ResolvedDataContract record, bool allowEmpty = false, int maximumRecords = MaximumRecords) => DataContracts.Declared(
+        JsonSerializer.SerializeToElement(new { type = "array", minItems = allowEmpty ? 0 : 1, maxItems = maximumRecords, items = record.Schema }),
         "json.explode/collection", "application/json")! with
     { Validated = true };
 
-    public void Validate(CancellationToken ct = default)
+    public void Validate(CancellationToken ct = default) => Validate(MaximumRecords, ct);
+
+    public void Validate(int maximumRecords, CancellationToken ct)
     {
         if (Contract != Format || SelectionPath is null || RecordContract is null || SelectionPath.Length > 1024 || Value.ValueKind != JsonValueKind.Array
-            || Value.GetArrayLength() is < 1 or > MaximumRecords || RecordContract.Schema is null)
+            || (Value.GetArrayLength() < 1 || Value.GetArrayLength() > maximumRecords) || RecordContract.Schema is null)
             throw new ArgumentException("A JSON record projection requires a bounded non-empty object collection and its record contract.");
         var declared = DataContracts.Declared(RecordContract.Schema, RecordContract.Origin, RecordContract.MediaType)!;
         if (declared.Digest != RecordContract.Digest)

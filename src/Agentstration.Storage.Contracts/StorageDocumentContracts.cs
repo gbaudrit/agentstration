@@ -76,6 +76,10 @@ public interface IStorageDocumentGateway
     Task<StorageDocumentPage> QueryAsync(StorageDocumentTarget target, StorageDocumentQuery request, CancellationToken ct);
     Task<StorageDocumentPublicationReference> PrepareAsync(StorageDocumentTarget target, string publicationId,
         IReadOnlyList<StorageDocumentValue> documents, string requestId, DateTimeOffset notAfter, CancellationToken ct);
+    Task<StorageDocumentPublicationReference> PrepareWithProgressAsync(StorageDocumentTarget target, string publicationId,
+        IReadOnlyList<StorageDocumentValue> documents, string requestId, DateTimeOffset notAfter,
+        IProgress<(int Processed, int Total)> progress, CancellationToken ct) =>
+        PrepareAsync(target, publicationId, documents, requestId, notAfter, ct);
     Task SealAsync(StorageDocumentPublicationReference reference, CancellationToken ct);
     Task ValidatePublicationAsync(StorageDocumentPublicationReference reference, CancellationToken ct);
     Task RetireAsync(StorageDocumentPublicationReference reference, CancellationToken ct);

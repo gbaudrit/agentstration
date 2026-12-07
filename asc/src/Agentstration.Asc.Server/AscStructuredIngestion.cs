@@ -32,8 +32,9 @@ public sealed partial class AscDocumentServer
             "incompatible_model", "The provider could not adopt the declared model and mapping.");
 
         var documents = await mapper.MaterializeAsync(context, input, ct);
-        AscValidation.Require(documents is not null && documents.Count <= limits.MaximumRecordsPerPublication,
-            "structured_ingestion_records_limit", "The projected collection exceeds its configured record limit.");
+        AscValidation.Require(documents is not null, "invalid_result", "The provider did not return a materialized collection.");
+        if (documents.Count > limits.MaximumRecordsPerPublication)
+            throw limits.PublicationCountExceeded(documents.Count, "ASC structured ingestion");
         AscValidation.Require(documents.Select(d => d.Id).Distinct(StringComparer.Ordinal).Count() == documents.Count,
             "invalid_input", "The projected collection contains duplicate keys.");
         foreach (var document in documents)

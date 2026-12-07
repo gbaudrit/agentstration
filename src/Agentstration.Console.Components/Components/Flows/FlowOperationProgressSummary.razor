@@ -2,7 +2,12 @@
 @inject TimeProvider Clock
 <ExecutionProgress Label="@(PhaseLabel + " · " + Localizer[$"OperationProgress.State.{State}"].Value)" RunUrl="@RunUrl" Active="IsActive" Elapsed="Elapsed">
     <Details>
-        <span>@Localizer["OperationProgress.Attempt", Attempt]</span>
+        @if (ProcessedItems is { } processed && TotalItems is { } total)
+        {
+            <progress value="@processed" max="@total" aria-label="@Localizer["OperationProgress.Documents", processed, total]" />
+            <span>@Localizer["OperationProgress.Documents", processed, total]</span>
+        }
+        else { <span>@Localizer["OperationProgress.Attempt", Attempt]</span> }
         @if (StartedAt is { } start) { <span>@Localizer["OperationProgress.Since", start.ToLocalTime().ToString("g")]</span> }
         @if (ErrorCode is { } errorCode)
         {
@@ -17,6 +22,8 @@
     [Parameter, EditorRequired] public string StepName { get; set; } = string.Empty;
     [Parameter, EditorRequired] public string State { get; set; } = string.Empty;
     [Parameter] public int Attempt { get; set; }
+    [Parameter] public int? ProcessedItems { get; set; }
+    [Parameter] public int? TotalItems { get; set; }
     [Parameter] public DateTimeOffset? StartedAt { get; set; }
     [Parameter] public DateTimeOffset? UpdatedAt { get; set; }
     [Parameter] public DateTimeOffset? CompletedAt { get; set; }
@@ -27,7 +34,7 @@
     private TimeSpan? Elapsed => StartedAt is { } start && (CompletedAt ?? (IsActive ? Clock.GetUtcNow() : UpdatedAt)) is { } end ? end - start : null;
     private string PhaseLabel => StepName switch
     {
-        "publication-prepare" or "publication-seal" or "publication-register" => Localizer[$"OperationProgress.Phase.{StepName}"],
+        "publication" or "publication-prepare" or "publication-seal" or "publication-register" => Localizer[$"OperationProgress.Phase.{StepName}"],
         _ => Localizer["OperationProgress.Phase.Processing"]
     };
 }

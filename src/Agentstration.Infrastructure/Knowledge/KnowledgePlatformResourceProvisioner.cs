@@ -69,6 +69,7 @@ public sealed class KnowledgePlatformResourceProvisioner(
         }
         await EnsureCompositionFlowsAsync(instanceScope, tenantScope, cancellationToken);
         await EnsureProjectionFlowAsync(instanceScope, cancellationToken);
+        await EnsureSnapshotOrchestrationAsync(instanceScope, tenantScope, cancellationToken);
         await EnsureRetrievalFlowAsync(instanceScope, cancellationToken);
         await EnsureHttpAcquisitionFlowAsync(instanceScope, WebAcquisitionFlowName,
             "Web resource acquisition · Built-in", WebFetchMcpTool.ToolName, cancellationToken);
@@ -566,19 +567,43 @@ public sealed class KnowledgePlatformResourceProvisioner(
                         new FlowTransitionDefinition("publication-" + phase + "-failed", "publication-" + phase, "error", "publication-failure"))]
                 };
             await CreateAndPublishFlowAsync(scope, name, name, contract, null, boundary == "acquisition" ? "2.0.0" : CompositionFlowVersion, graph, ct);
-            var flow = (await flows.GetExactAsync(scope, new(name), ct))!.Value;
-            for (var attempt = 0; attempt < 3; attempt++)
-            {
-                var policy = await accessPolicies.GetAsync(flow.Uid, ct);
-                var grants = policy?.Policy.Grants.ToList() ?? [];
-                if (grants.Any(grant => grant.TargetScopeRef == tenant && grant.IncludeDescendants
-                    && grant.Actions.Contains(ResourceAccessAction.Discover) && grant.Actions.Contains(ResourceAccessAction.Use))) break;
-                grants.RemoveAll(grant => grant.TargetScopeRef == tenant);
-                grants.Add(new(tenant, [ResourceAccessAction.Discover, ResourceAccessAction.Use], true));
-                try { _ = await accessPolicies.PutAsync(new(new(flow.Uid, scope, flow.Id.Namespace, FlowResourceKinds.Flow), grants), policy?.ETag, ct); break; }
-                catch (ResourceConcurrencyException) when (attempt < 2) { }
-            }
+            await EnsureCompositionFlowAccessAsync(scope, tenant, name, ct);
         }
+    }
+
+    private async Task EnsureCompositionFlowAccessAsync(ResourceScopeRef scope, ResourceScopeRef tenant, string name, CancellationToken ct)
+    {
+        var flow = (await flows.GetExactAsync(scope, new(name), ct))!.Value;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var policy = await accessPolicies.GetAsync(flow.Uid, ct);
+            var grants = policy?.Policy.Grants.ToList() ?? [];
+            if (grants.Any(grant => grant.TargetScopeRef == tenant && grant.IncludeDescendants
+                && grant.Actions.Contains(ResourceAccessAction.Discover) && grant.Actions.Contains(ResourceAccessAction.Use))) break;
+            grants.RemoveAll(grant => grant.TargetScopeRef == tenant);
+            grants.Add(new(tenant, [ResourceAccessAction.Discover, ResourceAccessAction.Use], true));
+            try { _ = await accessPolicies.PutAsync(new(new(flow.Uid, scope, flow.Id.Namespace, FlowResourceKinds.Flow), grants), policy?.ETag, ct); break; }
+            catch (ResourceConcurrencyException) when (attempt < 2) { }
+        }
+    }
+
+    private async Task EnsureSnapshotOrchestrationAsync(ResourceScopeRef scope, ResourceScopeRef tenant, CancellationToken token)
+    {
+        var value = JsonSerializer.SerializeToElement(new { type = "object" });
+        FlowStepDefinition[] steps = [new InputFlowStepDefinition { Name = "input", Schema = value },
+            .. Enum.GetValues<KnowledgeProjectionStage>().Select(stage => new FlowCompositionPointStepDefinition
+            {
+                Name = stage.ToString().ToLowerInvariant(), Point = stage.ToString().ToLowerInvariant(),
+                AllowEmpty = true, InputSchema = value, OutputSchema = value
+            }),
+            new OutputFlowStepDefinition { Name = "output", Schema = value,
+                OutputMapping = JsonSerializer.SerializeToElement("${steps.publication.output}") }];
+        const string name = KnowledgeProjectionService.OrchestrationFlowName;
+        await CreateAndPublishFlowAsync(scope, name, "Knowledge Snapshot orchestration · Built-in",
+            "knowledge.snapshot.orchestration/v1", null, KnowledgeProjectionService.OrchestrationVersion,
+            new FlowGraphDefinition { EntryStep = "input", InputSchema = value, OutputSchema = value, Steps = steps,
+                Transitions = steps.Zip(steps.Skip(1), (left, right) => new FlowTransitionDefinition(left.Name + "-next", left.Name, "completed", right.Name)).ToArray() }, token);
+        await EnsureCompositionFlowAccessAsync(scope, tenant, name, token);
     }
 
     private async Task EnsureProjectionFlowAsync(ResourceScopeRef scope, CancellationToken cancellationToken)
@@ -633,6 +658,7 @@ public sealed class KnowledgePlatformResourceProvisioner(
             [FlowMetadataKeys.Contract] = contract
         };
         if (name == DatasetOrchestrationFlowName && version == "2.0.0") metadata["flow.durableGraph"] = "true";
+        if (name == KnowledgeProjectionService.OrchestrationFlowName) metadata[FlowMetadataKeys.AuthorityCoordinated] = "true";
         if (capabilities is not null) metadata[KnowledgeFlowContracts.CapabilitiesMetadataKey] = capabilities;
         var id = new FlowId(name);
         var existing = await flows.GetExactAsync(scope, id, cancellationToken);

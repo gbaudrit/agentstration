@@ -60,8 +60,13 @@ Optional keys under `Agentstration:Bootstrap:Parameters` have the following defa
    under **Snapshots**. The projection uses recent successful acquisitions from
    both bindings and requests a refresh when an input is missing or stale.
 
-The Knowledge snapshot's document publication supports up to 100 records from
-both inputs combined. Narrow `RssNewsQuery` or reduce `NantesAlertsLimit` for feeds
-that exceed this limit. Reapplying the same inputs skips installed resources and
+Knowledge publishes both inputs together in one JSONB publication. The default
+limit is 10,000 documents per publication, subject to the applicable byte and
+execution budgets. Configure `Agentstration:StructuredIngestion:MaximumRecordsPerPublication`
+on the authority and PostgreSQL extension. Under **Projections**, open the
+global Flow as soon as the projection is admitted. It shows new acquisitions,
+transformation, projection and publication. Reused acquisitions appear under
+provenance. Where the provider reports counts, the publication step shows the
+documents prepared while sealing and Snapshot activation complete. Reapplying the same inputs skips installed resources and
 active Query exposures. Use a fresh seed to apply the JSONB Knowledge destination
 if this profile was previously installed with local Knowledge output.

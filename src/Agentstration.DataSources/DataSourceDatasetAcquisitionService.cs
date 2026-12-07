@@ -64,16 +64,22 @@ public sealed partial class DataSourceDatasetAcquisitionService(
         return acquisition;
     }
 
+    public Task<StoredResource<DataSourceAcquisitionResource>> StartAsync(DataSourceResource source, JsonElement callerParameters,
+        string? correlationId, string? idempotencyKey, CancellationToken cancellationToken) =>
+        StartAsync(source, callerParameters, correlationId, idempotencyKey, null, cancellationToken);
+
     public async Task<StoredResource<DataSourceAcquisitionResource>> StartAsync(DataSourceResource source,
-        JsonElement callerParameters, string? correlationId, string? idempotencyKey, CancellationToken cancellationToken)
+        JsonElement callerParameters, string? correlationId, string? idempotencyKey,
+        Agentstration.Flows.FlowRunParent? parent, CancellationToken cancellationToken)
     {
         await admission.WaitAsync(cancellationToken);
-        try { return await StartCoreAsync(source, callerParameters, correlationId, idempotencyKey, cancellationToken); }
+        try { return await StartCoreAsync(source, callerParameters, correlationId, idempotencyKey, parent, cancellationToken); }
         finally { admission.Release(); }
     }
 
     private async Task<StoredResource<DataSourceAcquisitionResource>> StartCoreAsync(DataSourceResource source,
-        JsonElement callerParameters, string? correlationId, string? idempotencyKey, CancellationToken cancellationToken)
+        JsonElement callerParameters, string? correlationId, string? idempotencyKey,
+        Agentstration.Flows.FlowRunParent? parent, CancellationToken cancellationToken)
     {
         var context = execution.RequireContext("data_source_context_required");
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsExecute, cancellationToken);
@@ -87,8 +93,10 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             var prior = records.SingleOrDefault(item => item.Value.DataSourceUid == source.Uid && item.Value.IdempotencyKey == idempotencyKey);
             if (prior is not null)
             {
-                if (prior.Value.DataSourceGeneration != source.Generation || prior.Value.Dataset is null
+                if (prior.Value.DataSourceGeneration != source.Generation || prior.Value.Dataset is null || prior.Value.ParentFlow != parent
                     || !JsonElement.DeepEquals(JsonSerializer.SerializeToElement(prior.Value.Dataset.Definition), JsonSerializer.SerializeToElement(source.Definition.Dataset))) throw Invalid("data_source_acquisition_idempotency_conflict", "The idempotency key identifies another configuration.");
+                if (prior.Value.ParentFlow is not null && !Terminal(prior.Value.State))
+                    await EnsureStartedAsync(prior.Value, cancellationToken);
                 return await SynchronizeAsync(prior, cancellationToken);
             }
         }
@@ -125,6 +133,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             TenantId = context.TenantId,
             WorkspaceId = context.WorkspaceId,
             LogicalScopeRef = execution.ConsumerScope,
+            ParentFlow = parent,
             CreatedAt = clock.GetUtcNow()
         };
         var stored = await execution.InWorkspaceAsync(() => store.PutExactAsync(resource.ScopeRef.Value, resource, null, true, cancellationToken));
@@ -135,13 +144,16 @@ public sealed partial class DataSourceDatasetAcquisitionService(
     public async Task EnsureStartedAsync(DataSourceAcquisitionResource acquisition, CancellationToken cancellationToken)
     {
         await ValidateExecutionAsync(acquisition, cancellationToken);
-        if (await flows.GetAsync(acquisition.WorkspaceId, acquisition.FlowRunId, acquisition.TenantId, acquisition.CreatedBy, cancellationToken) is not null) return;
+        var existing = await flows.GetAsync(acquisition.WorkspaceId, acquisition.FlowRunId, acquisition.TenantId,
+            acquisition.CreatedBy, cancellationToken);
+        if (existing is not null && (acquisition.ParentFlow is null || existing.State != DataSourceAcquisitionState.Pending)) return;
         var input = InvocationInput(acquisition);
         _ = await flows.StartAsync(new(acquisition.FlowRunId, acquisition.Dataset!.Flow, input,
             acquisition.CreatedBy.ToString("D"), acquisition.CorrelationId, acquisition.Name,
             acquisition.TenantId, acquisition.WorkspaceId, acquisition.CreatedBy)
         {
             LogicalScopeRef = acquisition.LogicalScopeRef,
+            Parent = acquisition.ParentFlow,
             CompositionDefinitionUseScopes = acquisition.Dataset!.Composition is not null
                 ? new Dictionary<string, ResourceScopeRef> { ["acquisition"] = acquisition.Dataset.OperationFlow!.DefinitionUseScopeRef ?? acquisition.Dataset.Operation.ScopeRef!.Value }
                 : new Dictionary<string, ResourceScopeRef>(),

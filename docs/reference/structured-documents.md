@@ -30,10 +30,10 @@ For a process environment override, use keys such as `Agentstration__StructuredI
 | `MaximumInputBytes` | 10 MiB | Original content before adaptation, including retained objects. |
 | `MaximumLogicalBytes` | 10 MiB | Logical JSON sent to ASC, including properties later excluded by the mapping. |
 | `MaximumJsonDepth` / `MaximumJsonArrayItems` | 16 / 1024 | JSON nesting and array sizes in ingestion and protected binding requests. |
-| `MaximumRecordsPerPublication` | 100 | New structured records per entity set in a publication. |
+| `MaximumRecordsPerPublication` | 10,000 | New records per entity set or per Knowledge JSONB snapshot publication. |
 | `MaximumDefinitionBytes` | 64 KiB | An effective model, logical source schema, mapping or adaptation definition. |
 | `MaximumRequestBytes` | 100,000 bytes | Protected binding requests and ordinary document operations. |
-| `MaximumIngestionRequestBytes` | 11 MiB | Full MCP request budget for ingestion, including protocol overhead. |
+| `MaximumIngestionRequestBytes` | 11 MiB | Full MCP request budget for ingestion and document publication, including protocol overhead. |
 
 HTTP acquisition and XML adaptation also enforce their own configured
 `DataSourceContent`, `FunctionContent` and `XmlContent` budgets. Retained
@@ -41,6 +41,15 @@ content uses the configured `StorageContent` budgets. The Storage
 envelope declares its limits per materialized record and per ASC result.
 Align the Web and provider settings when increasing the logical payload budget,
 and leave room for JSON encoding and the MCP envelope in the wire budget.
+Aspire passes `Agentstration:StructuredIngestion` to Web and the PostgreSQL
+extension. When running the processes separately, configure the section on both.
+The smallest effective limit applies. A count refusal identifies the stage,
+the received document count and its effective limit. The document page size
+remains independently bounded at up to 100. JSON nesting, arrays within a
+document, wire size, logical bytes and execution deadlines have separate limits.
+DataSpace materialization can read a sealed publication in bounded pages when the
+provider grants both document reads and OData queries. It verifies the whole
+membership and per-record digests before reconstructing the original order.
 
 ## Previous collection design
 
@@ -197,7 +206,7 @@ the extra containment predicate used for declared scalar equality. Typed range
 and sort expressions can use bounded scans; SQL timeouts and collection limits
 remain enforced. Operator tuning must be benchmarked against the actual workload.
 Mutable collections admit at most 10,000 documents, retained publications at most
-256 per collection, each with at most 100 documents. Retire old publications using
+256 per collection, each bounded by `MaximumRecordsPerPublication`. Retire old publications using
 the governed producer lifecycle. Mutation receipts are transactionally persisted
 and bounded; cleanup is incremental. Pools use at most four connections per exact
 connection configuration, and SQL commands time out after ten seconds.

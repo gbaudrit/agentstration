@@ -75,12 +75,37 @@ public sealed partial class DataSourceDatasetTests
         var first = await projections.StartAsync(id, new(), default);
         var firstInput = first.Value.Inputs.Single();
         Assert.AreEqual(clock.Now, firstInput.AcquiredAt);
+        var runs = factory.Services.GetRequiredService<FlowRunService>();
+        var runScope = new FlowRunScope(fixture.Context.TenantId, new(fixture.Context.WorkspaceId), fixture.Context.PrincipalId)
+        { LogicalScopeRef = Owner };
+        var firstRoot = (await runs.GetAsync(first.Value.OrchestrationFlowRunId!, runScope, default))!.Value;
+        var acquisitionRun = (await runs.GetAsync(firstInput.AcquisitionFlowRunId, runScope, default))!.Value;
+        Assert.AreEqual(FlowRunStatus.Succeeded, firstRoot.Status);
+        Assert.AreEqual(firstRoot.Id, acquisitionRun.ParentFlowRunId);
+        Assert.AreEqual(firstRoot.CorrelationId, acquisitionRun.CorrelationId);
+        CollectionAssert.Contains(firstRoot.Steps.Single(step => step.StepName == "acquisition").ChildFlowRunIds.ToArray(), acquisitionRun.Id);
         clock.Now += TimeSpan.FromMinutes(21);
         Assert.IsTrue((await access.GetStatusAsync(id, new(), default)).PreparationRequired);
         var second = await projections.StartAsync(id, new(), default);
         Assert.AreEqual(firstInput.AcquisitionId, second.Value.Inputs.Single().AcquisitionId);
+        var secondRoot = (await runs.GetAsync(second.Value.OrchestrationFlowRunId!, runScope, default))!.Value;
+        Assert.IsEmpty(secondRoot.Steps.Single(step => step.StepName == "acquisition").ChildFlowRunIds);
+        var repeatedAcquisition = (await runs.GetAsync(firstInput.AcquisitionFlowRunId, runScope, default))!.Value;
+        Assert.AreEqual(firstRoot.Id, repeatedAcquisition.ParentFlowRunId);
         Assert.AreNotEqual(first.Value.SnapshotName, second.Value.SnapshotName);
         Assert.IsFalse((await access.GetStatusAsync(id, new(), default)).PreparationRequired);
+        controlled!.FailSnapshotWrites = true;
+        var publicationKey = "refused-snapshot";
+        await Assert.ThrowsAsync<KnowledgeProjectionException>(() => projections.StartAsync(id, new() { IdempotencyKey = publicationKey }, default));
+        var refusedPublication = (await projections.ListAsync(id, default)).Single(item => item.IdempotencyKey == publicationKey);
+        Assert.AreEqual(KnowledgeProjectionStage.Publication, refusedPublication.FailureStage);
+        Assert.IsNull(refusedPublication.SnapshotName);
+        Assert.AreEqual(second.Value.SnapshotName, (await access.GetStatusAsync(id, new(), default)).ActiveSnapshotId);
+        var failedRoot = (await runs.GetAsync(refusedPublication.OrchestrationFlowRunId!, runScope, default))!.Value;
+        Assert.AreEqual(FlowRunStatus.Failed, failedRoot.Status);
+        Assert.AreEqual(FlowStepRunStatus.Succeeded, failedRoot.Steps.Single(step => step.StepName == "projection").Status);
+        Assert.AreEqual(FlowStepRunStatus.Failed, failedRoot.Steps.Single(step => step.StepName == "publication").Status);
+        controlled.FailSnapshotWrites = false;
         clock.Now += TimeSpan.FromMinutes(40);
         var third = await projections.StartAsync(id, new(), default);
         Assert.AreNotEqual(firstInput.AcquisitionId, third.Value.Inputs.Single().AcquisitionId);
@@ -240,10 +265,14 @@ public sealed partial class DataSourceDatasetTests
     private sealed class ControlledPublications(IStoragePublicationGateway inner) : IStoragePublicationGateway
     {
         public bool FailWrites { get; set; }
+        public bool FailSnapshotWrites { get; set; }
         public Task ValidateAsync(StorageContentRequest target, CancellationToken cancellationToken = default) => inner.ValidateAsync(target, cancellationToken);
         public Task<StoragePublicationReference> PrepareRecordsAsync(StorageContentRequest target, string publicationId, IReadOnlyList<JsonElement> records,
             CancellationToken cancellationToken, DateTimeOffset? notAfter = null) => FailWrites && target.Consumer.Consumer.Kind == DataSourceResourceKinds.DataSource
-            ? throw new StorageException("fixture_write_failed", "Synthetic refresh failure.") : inner.PrepareRecordsAsync(target, publicationId, records, cancellationToken, notAfter);
+            ? throw new StorageException("fixture_write_failed", "Synthetic refresh failure.")
+            : FailSnapshotWrites && target.Consumer.Consumer.Kind == KnowledgeResourceKinds.KnowledgeSource
+                ? throw new StorageException("fixture_publication_failed", "Synthetic publication failure.")
+                : inner.PrepareRecordsAsync(target, publicationId, records, cancellationToken, notAfter);
         public Task<StoragePublicationReference> PrepareAsync(StorageContentRequest target, string publicationId, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken) =>
             inner.PrepareAsync(target, publicationId, bytes, cancellationToken);
         public Task SealAsync(StoragePublicationReference reference, CancellationToken cancellationToken) => inner.SealAsync(reference, cancellationToken);

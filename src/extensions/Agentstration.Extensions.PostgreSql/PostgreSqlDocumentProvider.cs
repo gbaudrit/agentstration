@@ -23,11 +23,13 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
     private readonly AscDataSpaceTarget? adopted;
     private readonly string? publishedModelDigest;
     private readonly JsonElement? historicalDefaults;
-    private readonly AscStructuredIngestionLimits? limits;
+    private readonly AscStructuredIngestionLimits limits;
 
-    public PostgreSqlDocumentProvider(string connectionString, JsonElement schema, TimeProvider? timeProvider = null)
+    public PostgreSqlDocumentProvider(string connectionString, JsonElement schema, TimeProvider? timeProvider = null,
+        AscStructuredIngestionLimits? limits = null)
     {
         this.connectionString = connectionString;
+        this.limits = limits ?? new();
         this.schema = schema.Clone();
         clock = timeProvider ?? TimeProvider.System;
         profile = new(schema);
@@ -37,7 +39,7 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
         AscStructuredIngestionLimits? limits = null)
     {
         this.connectionString = connectionString;
-        this.limits = limits;
+        this.limits = limits ?? new();
         schema = binding.Model.Content.Clone();
         clock = timeProvider ?? TimeProvider.System;
         model = new(binding, limits);
@@ -281,9 +283,10 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
         MutateAsync(context, "prepare", request.RequestId, request.NotAfter, request with { NotAfter = default }, async (connection, transaction) =>
         {
             AscDocumentValidation.Identity(request.PublicationId);
-            var maximumRecords = request.IngestionDigest is null ? 100 : (limits ?? new()).MaximumRecordsPerPublication;
-            AscValidation.Require(request.Documents.Count <= maximumRecords && request.Documents.Select(d => d.Id).Distinct(StringComparer.Ordinal).Count() == request.Documents.Count,
-                "limit_exceeded", "Invalid publication size or duplicate identities.");
+            if (request.Documents.Count > limits.MaximumRecordsPerPublication)
+                throw limits.PublicationCountExceeded(request.Documents.Count, "PostgreSQL prepare");
+            AscValidation.Require(request.Documents.Select(d => d.Id).Distinct(StringComparer.Ordinal).Count() == request.Documents.Count,
+                "invalid_request", "Publication document identities must be unique.");
             var digest = AscStructuredEvidence.PublicationDigest(request);
             var selection = context with { Selection = context.Selection with { Publication = request.PublicationId } };
             await using var existing = Command(connection, transaction, selection,
@@ -300,14 +303,26 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
             await using var capacity = Command(connection, transaction, context,
                 "SELECT count(*) FROM asc_jsonb.publications d WHERE d.store_id=@store AND d.binding_id=@binding AND d.space_id=@space AND d.collection_id=@collection");
             AscValidation.Require((long)(await capacity.ExecuteScalarAsync(ct))! < 256, "capacity_exceeded", "Retire old publications before publishing more.");
-            foreach (var item in request.Documents)
+            var inserted = 0;
+            var report = context.ReportPublicationProgress;
+            if (report is not null) await report(inserted, request.Documents.Count, ct);
+            var batchSize = Math.Clamp(request.Documents.Count / 16, 1, 128);
+            foreach (var batch in request.Documents.Chunk(batchSize))
             {
-                AscDocumentValidation.Identity(item.Id); AscDocumentValidation.Document(item.Value, context.Policy.MaximumDocumentBytes);
-                if (model is null) DocumentModel.Validate(schema, item.Value);
+                foreach (var item in batch)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    AscDocumentValidation.Identity(item.Id); AscDocumentValidation.Document(item.Value, context.Policy.MaximumDocumentBytes);
+                    if (model is null) DocumentModel.Validate(schema, item.Value);
+                }
                 await using var insert = Command(connection, transaction, selection,
-                    "INSERT INTO asc_jsonb.documents(store_id,binding_id,space_id,collection_id,publication_id,id,revision,body) VALUES(@store,@binding,@space,@collection,@publication,@id,@revision,@body)");
-                insert.Parameters.AddWithValue("id", item.Id); insert.Parameters.AddWithValue("revision", digest);
-                insert.Parameters.AddWithValue("body", NpgsqlDbType.Jsonb, item.Value.GetRawText()); await insert.ExecuteNonQueryAsync(ct);
+                    "INSERT INTO asc_jsonb.documents(store_id,binding_id,space_id,collection_id,publication_id,id,revision,body) "
+                    + "SELECT @store,@binding,@space,@collection,@publication,docs.id,@revision,docs.body::jsonb FROM unnest(@ids,@bodies) AS docs(id,body)");
+                insert.Parameters.AddWithValue("ids", NpgsqlDbType.Array | NpgsqlDbType.Text, batch.Select(item => item.Id).ToArray());
+                insert.Parameters.AddWithValue("revision", digest);
+                insert.Parameters.AddWithValue("bodies", NpgsqlDbType.Array | NpgsqlDbType.Text, batch.Select(item => item.Value.GetRawText()).ToArray());
+                inserted += await insert.ExecuteNonQueryAsync(ct);
+                if (report is not null) await report(inserted, request.Documents.Count, ct);
             }
             await using var publication = Command(connection, transaction, selection,
                 "INSERT INTO asc_jsonb.publications(store_id,binding_id,space_id,collection_id,publication_id,digest,count,model_digest) VALUES(@store,@binding,@space,@collection,@publication,@digest,@count,@model)");

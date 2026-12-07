@@ -44,9 +44,17 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
         }, ct);
     public Task<StorageDocumentPublicationReference> PrepareAsync(StorageDocumentTarget target, string publicationId,
         IReadOnlyList<StorageDocumentValue> documents, string requestId, DateTimeOffset notAfter, CancellationToken ct) =>
+        PrepareCoreAsync(target, publicationId, documents, requestId, notAfter, null, ct);
+    public Task<StorageDocumentPublicationReference> PrepareWithProgressAsync(StorageDocumentTarget target, string publicationId,
+        IReadOnlyList<StorageDocumentValue> documents, string requestId, DateTimeOffset notAfter,
+        IProgress<(int Processed, int Total)> progress, CancellationToken ct) =>
+        PrepareCoreAsync(target, publicationId, documents, requestId, notAfter, new DocumentProgress(progress, documents.Count), ct);
+    private Task<StorageDocumentPublicationReference> PrepareCoreAsync(StorageDocumentTarget target, string publicationId,
+        IReadOnlyList<StorageDocumentValue> documents, string requestId, DateTimeOffset notAfter,
+        IProgress<ModelContextProtocol.ProgressNotificationValue>? progress, CancellationToken ct) =>
         ExecuteAsync(target, "prepare", async (client, token) =>
         {
-            var publication = await client.PrepareAsync(new(requestId, notAfter, publicationId, documents.Select(d => new AscDocumentInput(d.Id, d.Value)).ToArray()), token);
+            var publication = await client.PrepareAsync(new(requestId, notAfter, publicationId, documents.Select(d => new AscDocumentInput(d.Id, d.Value)).ToArray()), progress, token);
             var profile = client.Description.QueryProfiles.FirstOrDefault()
                 ?? throw new AscException("unsupported_capability", "Structured publication needs an implemented query profile.");
             return new StorageDocumentPublicationReference(target with { Publication = publication.Id }, new(publication.Id, publication.Digest, publication.Count, publication.SchemaDigest),
@@ -156,6 +164,16 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
         };
         return (context, collection, policy);
     }
+    private sealed class DocumentProgress(IProgress<(int Processed, int Total)> progress, int total)
+        : IProgress<ModelContextProtocol.ProgressNotificationValue>
+    {
+        public void Report(ModelContextProtocol.ProgressNotificationValue value)
+        {
+            if (value.Total == total && value.Progress >= 0 && value.Progress <= total && value.Progress == Math.Truncate(value.Progress))
+                progress.Report(((int)value.Progress, total));
+        }
+    }
+
     internal static AscDocumentPolicy Map(StorageDocumentPolicy p, string id) => new(id, p.Get, p.Put, p.Delete, p.Query, p.Publish,
         p.MaximumPageSize, p.MaximumDocumentBytes, p.MaximumResultBytes, p.QueryProfiles ?? []) { WriteModes = p.WriteModes };
     internal static StorageDocumentPolicy From(AscDocumentPolicy p) => new(p.Get, p.Put, p.Delete, p.Query, p.Publish,

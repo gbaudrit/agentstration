@@ -113,6 +113,42 @@ public sealed partial class KnowledgeSourceEditorTests
         Assert.HasCount(2, rendered.FindAll("a"));
     }
 
+    [TestMethod]
+    [DataRow("en-US", "Snapshot publication failed")]
+    [DataRow("fr-FR", "Échec de la publication du snapshot")]
+    public async Task PublicationFailureNamesTheStageAndLinksToTheFailedStep(string cultureName, string title)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        var source = ProjectedSource();
+        var client = new KnowledgeClientStub(source);
+        var completed = (await client.StartProjectionAsync(source.Namespace, source.Name, new())).Value;
+        client.Projections[0] = completed with
+        {
+            OrchestrationFlowRunId = "flowrun-operation",
+            State = KnowledgeProjectionState.Failed,
+            FailureStage = KnowledgeProjectionStage.Publication,
+            ErrorCode = "knowledge_output_document_limit",
+            ErrorMessage = "Knowledge publication: received 120 documents; the effective publication limit is 119."
+        };
+        var flows = new FlowClientStub();
+        flows.Runs["flowrun-operation"] = PresentationRun("flowrun-operation", "snapshot", []) with
+        {
+            Status = FlowRunStatus.Failed,
+            AuthorityCoordinated = true
+        };
+        await using var context = CreateContext(client, flows: flows);
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/knowledge-sources/" + source.Name + "#projections");
+        var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters.Add(value => value.Name, source.Name));
+        await rendered.WaitForElement("[data-testid='knowledge-projection-row'] button.text-button").ClickAsync(new MouseEventArgs());
+        rendered.WaitForAssertion(() => Assert.AreEqual(title, rendered.Find(".contract-failure-title").TextContent));
+        Assert.AreEqual(title, rendered.Find("a[href*='step=publication']").TextContent);
+        Assert.Contains("120", rendered.Find(".contract-failure-summary").TextContent);
+        Assert.AreEqual("false", rendered.Find(".contract-failure-toggle").GetAttribute("aria-expanded"));
+        Assert.HasCount(0, rendered.FindAll(".contract-failure-body"));
+        rendered.Find(".contract-failure-toggle").Click();
+        Assert.Contains("knowledge_output_document_limit", rendered.Find(".contract-failure-body").TextContent);
+    }
+
     private static FlowRun PresentationRun(string id, string flow, IReadOnlyList<FlowStepRun> steps) => new()
     {
         Id = id,

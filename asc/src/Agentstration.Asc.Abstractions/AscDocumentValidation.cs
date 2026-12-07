@@ -119,7 +119,11 @@ public static class AscDocumentValidation
     public static void ValidateJson(JsonElement value, AscStructuredIngestionLimits limits) =>
         ValidateJson(value, 0, limits);
 
-    private static void ValidateJson(JsonElement value, int depth, AscStructuredIngestionLimits limits)
+    public static void ValidatePublicationInvocation(JsonElement value, AscStructuredIngestionLimits limits) =>
+        ValidateJson(value, 0, limits, publicationInvocation: true);
+
+    private static void ValidateJson(JsonElement value, int depth, AscStructuredIngestionLimits limits,
+        bool publicationInvocation = false, bool publicationArguments = false, bool publicationDocuments = false)
     {
         AscValidation.Require(depth <= limits.MaximumJsonDepth, "limit_exceeded", "JSON nesting exceeds its limit.");
         if (value.ValueKind == JsonValueKind.Object)
@@ -128,12 +132,18 @@ public static class AscDocumentValidation
             foreach (var property in value.EnumerateObject())
             {
                 AscValidation.Require(names.Add(property.Name) && !property.Name.Contains('\0'), "invalid_request", "Invalid or duplicate JSON property.");
-                ValidateJson(property.Value, depth + 1, limits);
+                ValidateJson(property.Value, depth + 1, limits,
+                    publicationArguments: publicationInvocation && property.NameEquals("arguments"),
+                    publicationDocuments: publicationArguments && property.NameEquals("documents"));
             }
         }
         else if (value.ValueKind == JsonValueKind.Array)
         {
-            AscValidation.Require(value.GetArrayLength() <= limits.MaximumJsonArrayItems, "limit_exceeded", "The array exceeds its limit.");
+            var count = value.GetArrayLength();
+            if (publicationDocuments && count > limits.MaximumRecordsPerPublication)
+                throw limits.PublicationCountExceeded(count, "ASC prepare");
+            if (!publicationDocuments)
+                AscValidation.Require(count <= limits.MaximumJsonArrayItems, "limit_exceeded", "The array exceeds its limit.");
             foreach (var item in value.EnumerateArray()) ValidateJson(item, depth + 1, limits);
         }
         else if (value.ValueKind == JsonValueKind.String)

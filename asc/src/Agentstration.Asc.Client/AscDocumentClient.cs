@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agentstration.Asc.Abstractions;
+using ModelContextProtocol;
 using ModelContextProtocol.Client;
 
 namespace Agentstration.Asc.Client;
@@ -117,13 +118,16 @@ public sealed class AscDocumentClient
         return receipt;
     }
 
-    public Task<AscDocumentPublication> PrepareAsync(AscDocumentPrepare request, CancellationToken ct = default) => CallAsync<AscDocumentPublication>("prepare", request, ct);
+    public Task<AscDocumentPublication> PrepareAsync(AscDocumentPrepare request, CancellationToken ct = default) => PrepareAsync(request, null, ct);
+    public Task<AscDocumentPublication> PrepareAsync(AscDocumentPrepare request, IProgress<ProgressNotificationValue>? progress, CancellationToken ct) =>
+        CallAsync<AscDocumentPublication>("prepare", request, ct, progress);
     public Task<AscDocumentPublication> SealAsync(AscDocumentPublicationRequest request, CancellationToken ct = default) => CallAsync<AscDocumentPublication>("seal", request, ct);
     public Task<AscDocumentPublication> InspectAsync(AscDocumentPublicationRequest request, CancellationToken ct = default) => CallAsync<AscDocumentPublication>("inspect", request, ct);
     public Task<AscDocumentPublication> RetireAsync(AscDocumentPublicationRequest request, CancellationToken ct = default) => CallAsync<AscDocumentPublication>("retire", request, ct);
-    private async Task<T> CallAsync<T>(string operation, object request, CancellationToken ct)
+    private async Task<T> CallAsync<T>(string operation, object request, CancellationToken ct,
+        IProgress<ProgressNotificationValue>? progress = null)
     {
-        var result = await InvokeAsync<T>(transport, prefix, operation, Description.Store, Description.Selection, request, ct);
+        var result = await InvokeAsync<T>(transport, prefix, operation, Description.Store, Description.Selection, request, ct, progress);
         if (result is AscDocument document)
         {
             var expectedId = request switch { AscDocumentGet get => get.Id, AscDocumentPut put => put.Id, _ => null };
@@ -145,7 +149,7 @@ public sealed class AscDocumentClient
         {
             var expected = request switch { AscDocumentPrepare prepare => prepare.PublicationId, AscDocumentPublicationRequest operationRequest => operationRequest.PublicationId, _ => null };
             AscValidation.Require(publication.Id == expected && publication.Count >= 0
-                && (Description.Structured is not null || publication.Count <= 100)
+                && (request is not AscDocumentPrepare prepareRequest || publication.Count == prepareRequest.Documents.Count)
                 && publication.Digest is { Length: 64 }
                 && (Description.Structured is not null ? publication.Digest == Description.Selection.PublicationDigest : publication.SchemaDigest == Description.SchemaDigest)
                 && publication.Contract == AscDocuments.PublicationContract,
@@ -159,13 +163,14 @@ public sealed class AscDocumentClient
         catch (AscException) { throw new AscException("invalid_result", "The provider returned an invalid document."); }
     }
     private static async Task<T> InvokeAsync<T>(McpClient transport, string prefix, string operation,
-        AscStoreRef store, AscDocumentSelection selection, object request, CancellationToken ct)
+        AscStoreRef store, AscDocumentSelection selection, object request, CancellationToken ct,
+        IProgress<ProgressNotificationValue>? progress = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(30));
         var args = JsonSerializer.SerializeToElement(request, AscContract.JsonOptions);
         var wire = JsonSerializer.SerializeToElement(new AscDocumentInvocation<JsonElement>(store, selection, args), AscContract.JsonOptions);
         var result = await transport.CallToolAsync(prefix + "_" + operation,
-            wire.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value), cancellationToken: timeout.Token);
+            wire.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value), progress, cancellationToken: timeout.Token);
         AscValidation.Require(result.StructuredContent is { ValueKind: JsonValueKind.Object }, "invalid_result", "Structured document results are required.");
         var raw = result.StructuredContent.Value;
         AscValidation.Require(raw.GetRawText().Length <= AscDocuments.MaximumResultBytes, "invalid_result", "Oversized document result.");

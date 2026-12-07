@@ -103,7 +103,7 @@ public sealed class PostgreSqlBindingFactory(IOptionsMonitor<PostgreSqlOptions> 
             ApplicationName = "Agentstration ASC JSONB"
         };
         var provider = model is null
-            ? new PostgreSqlDocumentProvider(connection.ConnectionString, schema!.Value, timeProvider)
+            ? new PostgreSqlDocumentProvider(connection.ConnectionString, schema!.Value, timeProvider, limits)
             : new PostgreSqlDocumentProvider(connection.ConnectionString, model, timeProvider, limits);
         if (options.CurrentValue.ProvisionSchema) await provider.InitializeAsync(ct);
         var subject = caller.FindFirstValue(ClaimTypes.NameIdentifier)!;

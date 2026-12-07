@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Agentstration.Asc.Abstractions;
 using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
@@ -20,19 +21,61 @@ internal sealed class DataSpaceMaterialization(
         var publication = Proof(evidence);
         return await storage.ExecuteAsync(target, consumer, null, publication, false, async (client, token) =>
         {
-            await client.InspectAsync(new("inspect-publication", publication.Id, publication.Digest), token);
-            using var aggregate = new MemoryStream();
+            var retained = await client.InspectAsync(new("inspect-publication", publication.Id, publication.Digest), token);
+            var expected = members.ToDictionary(member => member.Id, member => member.Digest, StringComparer.Ordinal);
+            var encoded = new Dictionary<string, byte[]>(members.Count, StringComparer.Ordinal);
+            long length = 2;
+            void Append(AscDocument record)
+            {
+                if (!expected.TryGetValue(record.Id, out var digest) || AscStructuredEvidence.Digest(record.Value) != digest)
+                    throw Invalid();
+                var bytes = StorageDocumentEncoding.Encode(record.Value);
+                length += bytes.Length + (encoded.Count == 0 ? 0 : 1);
+                if (length > options.MaximumObjectBytes)
+                    throw new StorageException("storage_content_limit_exceeded", "The retained record collection exceeds its byte limit.");
+                if (!encoded.TryAdd(record.Id, bytes)) throw Invalid();
+            }
+
+            var profile = client.Description.QueryProfiles.FirstOrDefault(value => value.Reference.Encoding == "odata-options+json");
+            if (members.Count > 1 && retained.Count == members.Count && client.Description.Policy.Get
+                && client.Description.Policy.Query && profile is not null)
+            {
+                // A sealed publication can be read in pages while preserving the original member order.
+                var query = JsonSerializer.SerializeToElement(new { });
+                var size = Math.Min(client.Description.Policy.MaximumPageSize, members.Count);
+                string? cursor = null;
+                while (true)
+                {
+                    AscDocumentPage page;
+                    try
+                    {
+                        page = await client.QueryAsync(new(Guid.NewGuid().ToString("N"), profile.Reference, query, size, cursor), token);
+                    }
+                    catch (AscException exception) when (exception.Code == "limit_exceeded" && size > 1)
+                    {
+                        size = Math.Max(1, size / 2);
+                        continue;
+                    }
+                    foreach (var record in page.Documents) Append(record);
+                    if (page.Groups.Count != 0 || page.Cursor is not null && (page.Documents.Count == 0 || encoded.Count == members.Count))
+                        throw Invalid();
+                    if (page.Cursor is null) break;
+                    cursor = page.Cursor;
+                }
+            }
+            else
+            {
+                foreach (var member in members)
+                    Append(await client.GetAsync(new("get-" + member.Id, member.Id), token));
+            }
+            if (encoded.Count != members.Count) throw Invalid();
+
+            using var aggregate = new MemoryStream((int)length);
             aggregate.WriteByte((byte)'[');
             foreach (var member in members)
             {
-                var record = await client.GetAsync(new("get-" + member.Id, member.Id), token);
-                if (AscStructuredEvidence.Digest(record.Value) != member.Digest)
-                    throw Invalid();
-                var bytes = StorageDocumentEncoding.Encode(record.Value);
-                if (aggregate.Length + bytes.Length + 2 > options.MaximumObjectBytes)
-                    throw new StorageException("storage_content_limit_exceeded", "The retained record collection exceeds its byte limit.");
                 if (aggregate.Length > 1) aggregate.WriteByte((byte)',');
-                await aggregate.WriteAsync(bytes, token);
+                await aggregate.WriteAsync(encoded[member.Id], token);
             }
             aggregate.WriteByte((byte)']');
             return aggregate.ToArray();

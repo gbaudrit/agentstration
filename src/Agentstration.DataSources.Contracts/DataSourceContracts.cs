@@ -426,6 +426,7 @@ public sealed record DataSourceExpandedArtifact(string Identity, string? Name,
 
 public sealed record DataSourceAcquisitionResource : Resource
 {
+    public Agentstration.Flows.FlowRunParent? ParentFlow { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DataSourceAcquisitionProgress? Progress { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

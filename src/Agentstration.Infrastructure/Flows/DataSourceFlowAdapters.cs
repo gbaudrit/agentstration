@@ -322,13 +322,14 @@ public sealed class DataSourceAcquisitionFlowGateway(FlowRunService runs, IReque
                 request.Input,
                 $"data-source-acquisition:{request.RunId}",
                 request.Flow.UsesActiveVersion,
-                null,
+                request.Parent?.RunId,
                 null,
                 null,
                 null,
                 Scope(request.WorkspaceId, request.TenantId, request.PrincipalId) with { LogicalScopeRef = request.LogicalScopeRef })
             {
                 DefinitionScopeRef = request.Flow.ScopeRef,
+                CausalParentStepName = request.Parent?.StepName,
                 DefinitionUseScopeRef = request.Flow.DefinitionUseScopeRef,
                 CompositionDefinitionUseScopes = request.CompositionDefinitionUseScopes,
                 Compositions = request.Compositions,

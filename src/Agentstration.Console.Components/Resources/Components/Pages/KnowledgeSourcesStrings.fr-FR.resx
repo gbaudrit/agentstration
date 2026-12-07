@@ -222,4 +222,9 @@
   <data name="KnowledgeComposition" xml:space="preserve"><value>Chaîne de projection</value></data>
   <data name="InputCount" xml:space="preserve"><value>{0} sources de données</value></data>
   <data name="InputCount.One" xml:space="preserve"><value>1 source de données</value></data>
+  <data name="ProjectionFailure.Acquisition" xml:space="preserve"><value>Échec de l’acquisition</value></data>
+  <data name="ProjectionFailure.Transformation" xml:space="preserve"><value>Échec de la transformation</value></data>
+  <data name="ProjectionFailure.Projection" xml:space="preserve"><value>Échec du Flow de projection</value></data>
+  <data name="ProjectionFailure.Publication" xml:space="preserve"><value>Échec de la publication du snapshot</value></data>
+  <data name="ProjectionDocumentsPrepared" xml:space="preserve"><value>{0} documents préparés sur {1}</value></data>
 </root>

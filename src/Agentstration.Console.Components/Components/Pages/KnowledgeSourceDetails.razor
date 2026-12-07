@@ -96,14 +96,23 @@
     private FlowRun? projectionRun, projectionFailureRun;
     private IReadOnlyList<FlowRun> activeProjectionRuns = [], projectionFailureOrigins = [];
     private string? projectionFailureCode, projectionFailureDetails, projectionFailureMessage;
+    private KnowledgeProjectionStage? projectionFailureStage;
+    private FlowStepRun? ActiveProjectionStep => projectionRun?.AuthorityCoordinated == true
+        ? projectionRun.Steps.FirstOrDefault(step => step.Status == FlowStepRunStatus.Running) : null;
     private KnowledgeProjectionResource? LiveProjection => projections.FirstOrDefault(value => value.IdempotencyKey == projectionRequestId && projectionRequestId is not null)
         ?? projections.FirstOrDefault(value => IsActiveProjection(value.State));
     private bool HasActiveProjection => projections.Any(value => IsActiveProjection(value.State));
     private static bool IsActiveProjection(KnowledgeProjectionState state) => state is KnowledgeProjectionState.Pending or KnowledgeProjectionState.Running or KnowledgeProjectionState.WaitingForChild or KnowledgeProjectionState.WaitingForInput;
     private string ProjectionProgressLabel => LiveProjection is null ? T("ProjectionStarting")
-        : projectionRun?.Status == FlowRunStatus.Succeeded ? T("ProjectionPublishing")
+        : ActiveProjectionStep?.StepName switch
+        {
+            "acquisition" => T("ProjectionAcquiring"),
+            "transformation" => T("ProjectionPreparing"),
+            "publication" => T("ProjectionPublishing"),
+            _ => projectionRun?.Status == FlowRunStatus.Succeeded ? T("ProjectionPublishing")
         : projectionRun is not null ? T("ProjectionRunning")
-        : LiveProjection.Inputs.Count == 0 ? T("ProjectionAcquiring") : T("ProjectionPreparing");
+        : LiveProjection.Inputs.Count == 0 ? T("ProjectionAcquiring") : T("ProjectionPreparing")
+        };
     private bool loading = true, busy, failed, requiresApproval, confirmDelete, interactive, projectionParametersValid = true;
 
     private string version = "1.0.0",
@@ -396,11 +405,12 @@
             selectedProjection = projections.FirstOrDefault(value => value.Name == selectedName) ?? LiveProjection ?? projections.FirstOrDefault();
             projectionStartedAt = LiveProjection?.CreatedAt ?? projectionStartedAt;
             projectionRun = null; activeProjectionRuns = [];
-            if (LiveProjection is { Inputs.Count: > 0 } active)
+            if (LiveProjection is { } active && (active.OrchestrationFlowRunId is not null || active.Inputs.Count > 0)
+                && VisibleRunId(active) is { } activeRunId)
             {
                 try
                 {
-                    var liveRun = await Flows.GetFlowRunAsync(active.ProjectionFlowRunId, ResourceScopeRef.Workspace(active.WorkspaceId), cancellation.Token);
+                    var liveRun = await Flows.GetFlowRunAsync(activeRunId, ResourceScopeRef.Workspace(active.WorkspaceId), cancellation.Token);
                     if (revision != sourceRevision || cancellation.IsCancellationRequested) return;
                     var activeRuns = await FlowRunInspection.ReadActiveAsync(Flows, liveRun, cancellation.Token);
                     if (revision != sourceRevision || cancellation.IsCancellationRequested) return;
@@ -472,25 +482,41 @@
     private async Task ReadProjectionFailureAsync(KnowledgeProjectionResource projection, int revision)
     {
         FlowRun? failedRun = null; IReadOnlyList<FlowRun> origins = [];
-        if (projection.Inputs.Count > 0)
+        if (VisibleRunId(projection) is { } runId)
         {
             try
             {
-                failedRun = await Flows.GetFlowRunAsync(projection.ProjectionFlowRunId, ResourceScopeRef.Workspace(projection.WorkspaceId), cancellation.Token);
-                origins = await FlowRunInspection.ReadErrorOriginsAsync(Flows, failedRun, cancellation.Token);
+                failedRun = await Flows.GetFlowRunAsync(runId, ResourceScopeRef.Workspace(projection.WorkspaceId), cancellation.Token);
+                if (failedRun.Status == FlowRunStatus.Failed)
+                    origins = await FlowRunInspection.ReadErrorOriginsAsync(Flows, failedRun, cancellation.Token);
             }
             catch (AgentstrationApiException) { }
             catch (NotSupportedException) { }
             catch (HttpRequestException) { }
         }
-        if (revision != sourceRevision || cancellation.IsCancellationRequested) return;
+        if (revision != sourceRevision || cancellation.IsCancellationRequested || selectedProjection?.Name != projection.Name) return;
         var diagnostic = Agentstration.Schemas.DataContracts.ParseFailure(failedRun?.Error?.Details);
         projectionFailureCode = diagnostic?.Code ?? failedRun?.Error?.Code ?? projection.ErrorCode ?? "knowledge_projection_failed";
         projectionFailureDetails = failedRun?.Error?.Details;
-        projectionFailureMessage = projection.ErrorMessage;
+        projectionFailureMessage = projection.ErrorMessage ?? T("ProjectionFailed", projectionFailureCode);
         // Authoritative execution diagnostics replace an earlier launch/transport message.
         message = null;
-        projectionFailureRun = failedRun; projectionFailureOrigins = origins;
+        projectionFailureStage = projection.FailureStage ?? (failedRun?.Status == FlowRunStatus.Succeeded
+            ? KnowledgeProjectionStage.Publication : failedRun is not null ? KnowledgeProjectionStage.Projection
+                : projection.Inputs.Count == 0 ? KnowledgeProjectionStage.Acquisition : null);
+        projectionFailureRun = failedRun?.Status == FlowRunStatus.Failed ? failedRun : null;
+        projectionFailureOrigins = origins;
+    }
+    private static string? VisibleRunId(KnowledgeProjectionResource projection) =>
+        projection.OrchestrationFlowRunId ?? (projection.State == KnowledgeProjectionState.Failed && projection.Inputs.Count == 0
+            ? null : projection.ProjectionFlowRunId);
+
+    private async Task SelectProjectionAsync(KnowledgeProjectionResource projection)
+    {
+        selectedProjection = projection;
+        projectionFailureCode = null;
+        if (projection.State == KnowledgeProjectionState.Failed)
+            await ReadProjectionFailureAsync(projection, sourceRevision);
     }
     private Task SelectSnapshotAsync(KnowledgeSnapshotView value) => RunActionAsync(async () => { await ScopedClient.SelectActiveSnapshotAsync(SourceNamespace, Name, value.Snapshot.Name, cancellation.Token); }, "SnapshotActivated");
     private Task ToggleEnabledAsync(bool value) => value == source?.Definition.Enabled || !CanEdit ? Task.CompletedTask : RunActionAsync(async () =>
@@ -592,7 +618,7 @@
     }
 
     private RenderFragment Feedback => @<div>
-        @if (projectionFailureCode is not null) { <div class="knowledge-projection-failure" role="status"><ContractFailurePanel ErrorCode="@projectionFailureCode" Details="@projectionFailureDetails" Message="@projectionFailureMessage" Run="projectionFailureRun" RelatedRuns="projectionFailureOrigins" Compact="true" /></div> }
+        @if (projectionFailureCode is not null) { <div class="knowledge-projection-failure" role="status"><ContractFailurePanel Title="@(projectionFailureStage is { } failedStage ? T($"ProjectionFailure.{failedStage}") : T("ProjectionFailure.Projection"))" ErrorCode="@projectionFailureCode" Details="@projectionFailureDetails" Message="@projectionFailureMessage" Run="projectionFailureRun" RelatedRuns="projectionFailureOrigins" Compact="true" Collapsible="true" /></div> }
         else if (message is not null) { <div class="form-alert @(failed ? "form-alert-danger" : "form-alert-success")" role="status">@message</div> }
         @if (newerSnapshot is not null) { <div class="form-alert form-alert-warning" role="status">@T("RefreshDraftConflict")</div> }
     </div>;
@@ -604,7 +630,12 @@
                 <ExecutionProgress Label="@ProjectionProgressLabel" TestId="knowledge-projection-progress"
                     Runs="activeProjectionRuns" CompletedSteps="@(projectionRun?.Steps.Count(step => step.Status == FlowStepRunStatus.Succeeded))" TotalSteps="@(projectionRun?.Steps.Count)"
                     RunUrl="@(projectionRun is { } progressRun ? FlowRunUrl(progressRun.Id, progressRun.ExecutionScopeRef, progressRun.Scope.LogicalScopeRef) : null)"
-                    Elapsed="@(projectionStartedAt is { } started ? Clock.GetUtcNow() - started : null)" />
+                    Elapsed="@(projectionStartedAt is { } started ? Clock.GetUtcNow() - started : null)">
+                    <Details>
+                        @if (ActiveProjectionStep?.OperationProgress is { ProcessedItems: { } processed, TotalItems: { } total })
+                        { <span>@T("ProjectionDocumentsPrepared", processed, total)</span> }
+                    </Details>
+                </ExecutionProgress>
             }
             @if (projectionRefreshError is not null) { <p class="inline-warning" role="status">@projectionRefreshError</p> }
             <div class="form-actions"><button class="button-secondary" type="button" disabled="@(!interactive || refreshingProjections)" @onclick="RefreshProjectionsManuallyAsync" data-testid="knowledge-projection-refresh">@T("Refresh")</button></div>
@@ -614,12 +645,22 @@
             {
                 <CollectionView TItem="KnowledgeProjectionResource" Items="projections" InformationLabels="@(new string[] { T("Inputs"), T("FlowRun"), T("Snapshot"), T("Created") })" RowTestId="knowledge-projection-row" IdentityLabel="@T("Projection")" StateLabel="@T("State")">
         <Identity Context="item">
-<button class="text-button" type="button" title="@item.Name" @onclick="() => selectedProjection = item"><code>@ShortIdentifier(item.Name)</code></button></Identity>
+<button class="text-button" type="button" title="@item.Name" @onclick="() => SelectProjectionAsync(item)"><code>@ShortIdentifier(item.Name)</code></button></Identity>
         <State Context="item">
 <StatusBadge Text="@T($"ProjectionState.{item.State}")" Status="@ProjectionTone(item.State)" /></State>
         <Information Context="item">
             <CollectionValue Label="@T("Inputs")">@item.Inputs.Count</CollectionValue>
-            <CollectionValue Label="@T("FlowRun")">@if (item.State == KnowledgeProjectionState.Failed && item.Inputs.Count == 0) { <span>@T("ProjectionFlowNotStarted")</span> } else { <a class="text-button" href="@FlowRunUrl(item.ProjectionFlowRunId, ResourceScopeRef.Workspace(item.WorkspaceId), item.LogicalScopeRef)" target="@(IsActiveProjection(item.State) ? "_blank" : null)" rel="@(IsActiveProjection(item.State) ? "noopener" : null)" aria-label="@(IsActiveProjection(item.State) ? T("FlowRunNewTab", item.ProjectionFlowRunId) : null)"><code>@ShortIdentifier(item.ProjectionFlowRunId)</code></a> }</CollectionValue>
+            <CollectionValue Label="@T("FlowRun")">
+                @if (VisibleRunId(item) is { } runId)
+                {
+                    <a class="text-button" href="@FlowRunUrl(runId, ResourceScopeRef.Workspace(item.WorkspaceId), item.LogicalScopeRef)" target="@(IsActiveProjection(item.State) ? "_blank" : null)" rel="@(IsActiveProjection(item.State) ? "noopener" : null)" aria-label="@(IsActiveProjection(item.State) ? T("FlowRunNewTab", runId) : null)"><code>@ShortIdentifier(runId)</code></a>
+                    @if (item.OrchestrationFlowRunId is not null && item.FailureStage is { } stage)
+                    {
+                        <small><a class="text-button" href="@FlowRunInspection.RunUrl(runId, ResourceScopeRef.Workspace(item.WorkspaceId), item.LogicalScopeRef, stage.ToString().ToLowerInvariant())">@T($"ProjectionFailure.{stage}")</a></small>
+                    }
+                }
+                else { <span>@T("ProjectionFlowNotStarted")</span> }
+            </CollectionValue>
             <CollectionValue Label="@T("Snapshot")">@if (item.SnapshotName is not null) { <code>@item.SnapshotName</code> }</CollectionValue>
             <CollectionValue Label="@T("Created")">@item.CreatedAt.ToLocalTime().ToString("g")</CollectionValue>
         </Information>
@@ -633,7 +674,7 @@
 <strong>@input.BindingName</strong></Identity>
         <Information Context="input">
             <CollectionValue Label="@T("DataSource")"><a class="text-button" href="@DataSourceUrl(input)">@input.DataSourceName</a><small>@input.DataSourceScopeRef · g@(input.DataSourceGeneration)</small></CollectionValue>
-            <CollectionValue Label="@T("Acquisition")"><code title="@input.AcquisitionId">@ShortIdentifier(input.AcquisitionId)</code><small>@input.AcquiredAt.ToLocalTime().ToString("g")</small>@if (input.DirectInput is not null) { <small data-testid="knowledge-input-direct">@T("DirectInput")</small> }@if (input.RefreshFailure is { } refreshFailure) { <div data-testid="knowledge-input-fallback"><StatusBadge Text="@T("InputFallbackUsed")" Status="UiStatus.Warning" /><small>@T("InputRefreshFailed") <code>@refreshFailure.Code</code></small>@if (refreshFailure.AcquisitionId is { } refreshId) { <small><code title="@refreshId">@ShortIdentifier(refreshId)</code></small> }</div> }</CollectionValue>
+            <CollectionValue Label="@T("Acquisition")"><a class="text-button" href="@FlowRunUrl(input.AcquisitionFlowRunId, selected.ScopeRef, selected.LogicalScopeRef)" title="@input.AcquisitionFlowRunId"><code>@ShortIdentifier(input.AcquisitionId)</code></a><small>@input.AcquiredAt.ToLocalTime().ToString("g")</small>@if (input.DirectInput is not null) { <small data-testid="knowledge-input-direct">@T("DirectInput")</small> }@if (input.RefreshFailure is { } refreshFailure) { <div data-testid="knowledge-input-fallback"><StatusBadge Text="@T("InputFallbackUsed")" Status="UiStatus.Warning" /><small>@T("InputRefreshFailed") <code>@refreshFailure.Code</code></small>@if (refreshFailure.AcquisitionId is { } refreshId) { <small><code title="@refreshId">@ShortIdentifier(refreshId)</code></small> }</div> }</CollectionValue>
             <CollectionValue Label="@T("Transformation")">@if (input.TransformationFlow is { } transformation) { <a class="text-button" href="@FlowUrl(transformation)">@transformation.Name</a><small><a class="text-button" href="@FlowRunUrl(input.TransformationFlowRunId!, selected.ScopeRef, selected.LogicalScopeRef)">@ShortIdentifier(input.TransformationFlowRunId!)</a></small> } else { <span>@T("IdentityTransformation")</span> }</CollectionValue>
             <CollectionValue Label="@T("Artifacts")">@foreach (var artifact in input.PreparedArtifacts) { @if (artifact.Kind == KnowledgeArtifactKind.Inline) { <code>@(artifact.Name ?? ShortIdentifier(artifact.ArtifactId))</code> } else { <a class="text-button" href="@ArtifactUrl(artifact)">@(artifact.Name ?? ShortIdentifier(artifact.ArtifactId))</a> } }</CollectionValue>
         </Information>
@@ -670,7 +711,7 @@
                     <dl class="resource-details knowledge-snapshot-provenance">
                         <dt>@T("ContentAvailability")</dt><dd data-testid="knowledge-content-availability">@T($"ContentAvailability.{selectedSnapshotView.ContentAvailability}")</dd>
                         <dt>@T("Projection")</dt><dd><code>@selectedSnapshotView.Snapshot.ProjectionId</code></dd>
-                        <dt>@T("FlowRun")</dt><dd><a class="text-button" href="@FlowRunUrl(selectedSnapshotView.Snapshot.ProjectionFlowRunId, selectedSnapshotView.Snapshot.ScopeRef)">@selectedSnapshotView.Snapshot.ProjectionFlowRunId</a></dd>
+                        <dt>@T("FlowRun")</dt><dd><a class="text-button" href="@FlowRunUrl(selectedSnapshotView.Snapshot.OrchestrationFlowRunId ?? selectedSnapshotView.Snapshot.ProjectionFlowRunId, selectedSnapshotView.Snapshot.ScopeRef)">@(selectedSnapshotView.Snapshot.OrchestrationFlowRunId ?? selectedSnapshotView.Snapshot.ProjectionFlowRunId)</a></dd>
                     </dl>
                     <CollectionView TItem="KnowledgeSnapshotArtifact" Items="selectedSnapshotView.Snapshot.Artifacts" InformationLabels="@(new string[] { T("MediaType"), T("Size"), T("ProducerFlow"), T("OutputStorage") })" RowTestId="knowledge-snapshot-artifact-row" IdentityLabel="@T("ArtifactId")">
         <Identity Context="artifact">
