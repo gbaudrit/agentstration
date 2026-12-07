@@ -39,11 +39,11 @@ public sealed class TransformationSchemaBootstrapScopeTests : ResourceManagement
             var functionUids = new HashSet<Guid>();
             foreach (var owner in owners)
             {
-                var scope = owner.Kind switch
+                var (scope, profileVersion) = owner.Kind switch
                 {
-                    ResourceScopeKind.Instance => BootstrapProfileScope.Instance,
-                    ResourceScopeKind.Tenant => BootstrapProfileScope.Tenant,
-                    _ => BootstrapProfileScope.Workspace
+                    ResourceScopeKind.Instance => (BootstrapProfileScope.Instance, "1.0.0"),
+                    ResourceScopeKind.Tenant => (BootstrapProfileScope.Tenant, "2.0.0"),
+                    _ => (BootstrapProfileScope.Workspace, "3.0.0")
                 };
                 BootstrapApplicationTarget? target = scope switch
                 {
@@ -51,17 +51,19 @@ public sealed class TransformationSchemaBootstrapScopeTests : ResourceManagement
                     BootstrapProfileScope.Tenant => new(TenantId: context.TenantId),
                     _ => new(TenantId: context.TenantId, WorkspaceId: context.WorkspaceId)
                 };
-                // Only the existing descriptor setting changes; resource files are reused unchanged.
+                // Each target scope has its own immutable profile version and reuses the same resource files.
                 foreach (var name in new[] { "rss-2-0-schemas", "rss-2-0-functions" })
                 {
                     var descriptor = Path.Combine(root, name, "profile.yaml");
-                    File.WriteAllText(descriptor, Regex.Replace(File.ReadAllText(descriptor),
-                        @"(?m)^  targetScope: \w+", "  targetScope: " + scope.ToString().ToLowerInvariant()));
+                    var template = File.ReadAllText(Path.Combine(RssTransformationTestData.ProfilesPath, name, "profile.yaml"));
+                    File.WriteAllText(descriptor, Regex.Replace(template, @"(?m)^  targetScope: \w+",
+                        $"  version: {profileVersion}\n  targetScope: {scope.ToString().ToLowerInvariant()}"));
                 }
                 var declarations = new BootstrapProfileSelection(["rss-2-0-schemas"], target);
                 var combined = new BootstrapProfileSelection(["rss-2-0-schemas", "rss-2-0-functions"], target);
                 var preview = await bootstrap.PreviewAsync(combined, context.PrincipalId, default);
                 Assert.AreEqual(scope, preview.Scope);
+                Assert.IsTrue(preview.Profiles.All(profile => profile.Version == profileVersion));
                 Assert.HasCount(4, preview.Resources);
                 Assert.IsTrue(preview.Resources.All(resource => resource.Disposition == BootstrapResourceDisposition.Create),
                     JsonSerializer.Serialize(preview.Resources));
