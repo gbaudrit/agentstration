@@ -12,6 +12,7 @@ using Agentstration.JsonSchemaToEdm;
 using Agentstration.Schemas;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Moq;
 
 namespace Agentstration.Infrastructure.Tests;
 
@@ -61,7 +62,7 @@ public sealed class RssStructuredIngestionTests
         Assert.AreEqual(AscProviderFailureKind.Rejected, reply.Error.ProviderFailure);
         Assert.Contains("DataSpace mapping: received 2", reply.Error.Message);
         Assert.Contains("limit is 1", reply.Error.Message);
-        Assert.IsNull(fixture.Prepared);
+        fixture.VerifyNoPublicationPrepared();
     }
 
     [TestMethod]
@@ -98,7 +99,7 @@ public sealed class RssStructuredIngestionTests
         Assert.AreEqual("schema_validation", reply.Error.Code);
         Assert.AreEqual(new AscSchemaViolation("/items/0/publishedAt", "format"), reply.Error.SchemaViolation);
         Assert.DoesNotContain("fixture-invalid-date", reply.Error.Message);
-        Assert.IsNull(fixture.Prepared);
+        fixture.VerifyNoPublicationPrepared();
     }
 
     private static byte[] Feed(int count, string description = "Discard this field", string date = "Tue, 17 Nov 2026 11:30:00 +0100")
@@ -131,7 +132,7 @@ public sealed class RssStructuredIngestionTests
     {
         private readonly AscDocumentServer server;
         private readonly AscDocumentContext context;
-        private readonly RecordingProvider provider;
+        private readonly Mock<IAscDocumentPublisher> publisher;
 
         public RssPublication(int recordLimit)
         {
@@ -149,15 +150,40 @@ public sealed class RssStructuredIngestionTests
             context = new(new("rss-store", "binding", "revision"), new(target.EntitySetId) { Target = target },
                 "fixture-subject", "grant", policy);
             var limits = new AscStructuredIngestionLimits { MaximumRecordsPerPublication = recordLimit };
-            provider = new RecordingProvider(binding, limits);
+            var documentModel = new CsdlDocumentModel(binding, limits);
+            var provider = new Mock<IAscDocumentProvider>();
+            var materializer = provider.As<IAscStructuredMaterializer>();
+            materializer.SetupGet(service => service.StructuredCapabilities).Returns(
+                [new(CsdlDocumentModel.Format, CsdlDocumentModel.Dialect, CsdlDocumentModel.Ingestion, new("odata", "1", "json"), [])]);
+            materializer.Setup(service => service.CheckModelAsync(It.IsAny<AscDocumentContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new AscStructuredCheck(binding.Model.Digest, true, []));
+            materializer.Setup(service => service.MaterializeAsync(It.IsAny<AscDocumentContext>(),
+                    It.IsAny<AscStructuredIngest>(), It.IsAny<CancellationToken>()))
+                .Returns((AscDocumentContext requestContext, AscStructuredIngest request, CancellationToken token) =>
+                    ValueTask.FromResult(documentModel.Materialize(requestContext, request, token)));
+
+            publisher = provider.As<IAscDocumentPublisher>();
+            publisher.Setup(service => service.PrepareAsync(It.IsAny<AscDocumentContext>(),
+                    It.IsAny<AscDocumentPrepare>(), It.IsAny<CancellationToken>()))
+                .Returns((AscDocumentContext _, AscDocumentPrepare request, CancellationToken _) =>
+                {
+                    Prepared = request;
+                    return ValueTask.FromResult(new AscDocumentPublication(request.PublicationId, request.IngestionDigest!,
+                        request.Documents.Count, binding.Model.Digest));
+                });
+
             server = new((_, _, _, _) => ValueTask.FromResult(
-                new AscDocumentBinding(context.Store, policy, provider, (_, _) => ValueTask.FromResult(context)) { ModelBinding = binding }),
+                new AscDocumentBinding(context.Store, policy, provider.Object, (_, _) => ValueTask.FromResult(context)) { ModelBinding = binding }),
                 new FixedClock(), ingestionLimits: limits);
             AdaptationDigest = adaptation.Digest;
         }
 
         private string AdaptationDigest { get; }
-        public AscDocumentPrepare? Prepared => provider.Prepared;
+        public AscDocumentPrepare? Prepared { get; private set; }
+
+        public void VerifyNoPublicationPrepared() =>
+            publisher.Verify(service => service.PrepareAsync(It.IsAny<AscDocumentContext>(),
+                It.IsAny<AscDocumentPrepare>(), It.IsAny<CancellationToken>()), Times.Never);
 
         public async Task<AscDocumentReply<AscIngestionReceipt>> IngestAsync(byte[] original, JsonElement logical)
         {
@@ -182,40 +208,5 @@ public sealed class RssStructuredIngestionTests
     private sealed class FixedClock : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => Now;
-    }
-
-    private sealed class RecordingProvider(AscModelBinding binding, AscStructuredIngestionLimits limits)
-        : IAscDocumentProvider, IAscStructuredMaterializer, IAscDocumentPublisher
-    {
-        private readonly CsdlDocumentModel model = new(binding, limits);
-        public AscDocumentPrepare? Prepared { get; private set; }
-        public string ProviderId => "rss-fixture";
-        public string ProviderVersion => "1";
-        public JsonElement DocumentSchema => binding.Model.Content;
-        public JsonElement ConfigurationSchema => JsonSerializer.SerializeToElement(new { });
-        public IReadOnlyList<AscQueryProfileDescriptor> QueryProfiles => [];
-        public IReadOnlyList<AscStructuredCapability> StructuredCapabilities =>
-            [new(CsdlDocumentModel.Format, CsdlDocumentModel.Dialect, CsdlDocumentModel.Ingestion, new("odata", "1", "json"), [])];
-
-        public ValueTask<AscStructuredCheck> CheckModelAsync(AscDocumentContext context, CancellationToken ct) =>
-            ValueTask.FromResult(new AscStructuredCheck(binding.Model.Digest, true, []));
-
-        public ValueTask<IReadOnlyList<AscDocumentInput>> MaterializeAsync(AscDocumentContext context, AscStructuredIngest input, CancellationToken ct) =>
-            ValueTask.FromResult(model.Materialize(context, input, ct));
-
-        public ValueTask<AscDocumentPublication> PrepareAsync(AscDocumentContext context, AscDocumentPrepare request, CancellationToken ct)
-        {
-            Prepared = request;
-            return ValueTask.FromResult(new AscDocumentPublication(request.PublicationId, request.IngestionDigest!,
-                request.Documents.Count, binding.Model.Digest));
-        }
-
-        public ValueTask<AscDocument> GetAsync(AscDocumentContext context, AscDocumentGet request, CancellationToken ct) => throw new NotSupportedException();
-        public ValueTask<AscDocument> PutAsync(AscDocumentContext context, AscDocumentPut request, CancellationToken ct) => throw new NotSupportedException();
-        public ValueTask<AscDocumentDeleted> DeleteAsync(AscDocumentContext context, AscDocumentDelete request, CancellationToken ct) => throw new NotSupportedException();
-        public ValueTask<AscDocumentProviderPage> QueryAsync(AscDocumentContext context, AscDocumentQuery request, string? position, CancellationToken ct) => throw new NotSupportedException();
-        public ValueTask<AscDocumentPublication> SealAsync(AscDocumentContext context, AscDocumentPublicationRequest request, CancellationToken ct) => throw new NotSupportedException();
-        public ValueTask<AscDocumentPublication> InspectAsync(AscDocumentContext context, AscDocumentPublicationRequest request, CancellationToken ct) => throw new NotSupportedException();
-        public ValueTask RetireAsync(AscDocumentContext context, AscDocumentPublicationRequest request, CancellationToken ct) => throw new NotSupportedException();
     }
 }

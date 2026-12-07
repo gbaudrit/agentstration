@@ -40,7 +40,7 @@ Les huit cas de `DataSourceDatasetTests.StructuredRss.cs` couvrent un même traj
 
 ### Doubles et composants réels
 
-Le dépôt utilise MSTest et ses assertions, des fakes locaux et des handlers HTTP. La recherche dans les références NuGet des tests et le catalogue central n'a trouvé aucune référence Moq. Le POC reprend les fakes locaux et n'ajoute aucun paquet. Les tests de composants exécutent les profils RSS du dépôt, `XmlToJsonFunction`, `JsonSchemaConverter`, `CsdlDocumentModel` et `AscDocumentServer` dans le processus de test. L'autorisation ASC est fournie par la fixture, le provider d'essai utilise le vrai moteur CSDL et enregistre la requête de préparation. Une préparation absente sur rejet est une propriété observable de la frontière de persistance.
+Les tests utilisent MSTest et ses assertions. Le POC ajoute Moq au seul projet `Agentstration.Infrastructure.Tests` pour simuler la frontière de publication ASC. Les tests de composants exécutent les profils RSS du dépôt, `XmlToJsonFunction`, `JsonSchemaConverter`, `CsdlDocumentModel` et `AscDocumentServer` dans le processus de test. La fixture fournit l'autorisation ASC. Le mock délègue la matérialisation au moteur CSDL réel et intercepte la demande de préparation. Les cas de rejet vérifient avec `Times.Never` qu'aucune préparation ne franchit la frontière de persistance.
 
 ## Matrice comportementale
 
@@ -53,7 +53,7 @@ Le dépôt utilise MSTest et ses assertions, des fakes locaux et des handlers HT
 | Diagnostic de validation du schéma logique, chemin et confidentialité | Cas RSS de date invalide et diagnostic transmis à l'Acquisition et au Flow. | Cas conservé pour la propagation et le résultat durable. Le test de composant vérifie la violation ASC et l'absence de préparation. Le test de conversion XML exerce aussi le rejet d'une date en entrée du moteur. |
 | Flux vide, nominal, contenu au-delà de 64 Kio et 101 documents | Quatre lignes RSS nominales avec lecture, mapping et pagination sur PostgreSQL. | Quatre lignes conservées, avec couverture au niveau composant du flux vide et des documents sélectionnés envoyés à la préparation. |
 | Prévisualisation, refus d'une génération obsolète, publication et adoption d'un modèle exact | Scénarios RSS hébergés et tests de configuration matérialisation/DataSpace. | Cas hébergés restants, complétés par la génération EDM réelle dans le test de composant. |
-| Scellement, identité DataSpace, preuve immuable, reconstruction, OData, lectures bornées | Scénarios RSS et conformance ASC/PostgreSQL. | Cas conservés. Le fake de préparation permet de vérifier les preuves produites et leur stabilité pour les mêmes entrées. L'idempotence transactionnelle reste prouvée par les tests de conformance et de publication durable. |
+| Scellement, identité DataSpace, preuve immuable, reconstruction, OData, lectures bornées | Scénarios RSS et conformance ASC/PostgreSQL. | Cas conservés. Le mock de publication permet de vérifier les preuves produites et leur stabilité pour les mêmes entrées. L'idempotence transactionnelle reste prouvée par les tests de conformance et de publication durable. |
 | Annulation, erreurs provider, permissions et reprise durable | Cas `Lifecycle`, `StorageFailures`, `DurablePublication`, `WorkerRecovery`, `OutcomeRecovery`. | Cas conservés. La lecture en flux ajoute un contrôle unitaire d'annulation. |
 | Stratégies de matérialisation publiées, mapping inline et alternatives de stockage | Tests de configuration et d'adoption dans `Materialization.cs`, ingestion inline dans `StructuredRss.cs`, conformance ASC/PostgreSQL et stockage local dans les cas RSS adjacents. | Les mêmes frontières d'intégration restent couvertes. Le composant se concentre sur le mapping inline qui génère une clé EDM. |
 
@@ -61,7 +61,7 @@ La suppression porte sur deux lignes du seul test paramétré `RssRunsIntoDataSp
 
 ## Résultats avant et après
 
-Le tableau porte sur le sous-ensemble décrit par les deux filtres de mesure. Chaque cas est compté une fois. Les suites complètes servent à la vérification de non-régression et sont rapportées séparément.
+La comparaison initiale porte sur le sous-ensemble décrit par les deux filtres de mesure. Le passage à Moq a ensuite été validé séparément. Chaque cas est compté une fois. Les suites complètes servent à la vérification de non-régression et sont rapportées séparément.
 
 | Indicateur | Avant | Après | Évolution |
 | --- | ---: | ---: | ---: |
@@ -93,6 +93,7 @@ Le temps des deux variantes hébergées retirées représente environ 5,0 s par 
 
 ### Validation des garanties
 
+- Passage à Moq après le comparatif initial (`ec947760`). Les 205 cas du projet de tests Infrastructure ont réussi. Les 14 cas ciblés ont réussi quatre fois. Leur temps médian est de 1,124 s sur les trois passages retenus (1,184 · 1,124 · 1,026 s).
 - Baseline avant tout changement et passage intermédiaire après extraction. Les huit cas RSS avec PostgreSQL ont tous réussi à chaque passage. Le module RSS complet de référence a réussi ses 13 cas.
 - Nouveau filtre rapide. Les 14 cas ont réussi dans le sandbox sans permission réseau ajoutée et sans variable PostgreSQL. Les fixtures d'essai n'ouvrent ni SQL, ni transport HTTP, ni processus Worker. Les entrées, l'horloge ASC et l'état du provider d'essai sont propres à chaque test. Les 14 cas ont aussi réussi avec quatre workers MSTest en parallèle au niveau des méthodes.
 - Contrôles négatifs. Pour les deux règles, remplacer temporairement `>` par `>=` a fait échouer le contrôle d'acceptation à la limite exacte. Les deux sources ont été rétablies et comparées à leur copie avant la compilation finale.
@@ -148,7 +149,7 @@ La couverture ciblée regroupe les lignes instrumentées des sources suivantes. 
 
 1. Décrire le comportement observable, les garanties existantes concernées et la frontière qui peut le faire échouer. Consulter les tests en place avant d'en ajouter.
 2. Choisir le niveau le plus bas qui exerce cette frontière. Utiliser MSTest et les assertions du dépôt. Qualifier la portée selon les dépendances effectives du test.
-3. Garder réels les modèles, validateurs, transformations, mappings et autres règles déterministes. Simuler les systèmes distants, l'accès aux stores et l'horloge lorsque ces frontières n'appartiennent pas à la garantie. Préférer un handler HTTP ou un fake local pour un protocole ou un état réutilisé. Utiliser les mocks d'interactions pour les effets qui font partie du contrat.
+3. Garder réels les modèles, validateurs, transformations, mappings et autres règles déterministes. Simuler les systèmes distants, l'accès aux stores et l'horloge lorsque ces frontières n'appartiennent pas à la garantie. Privilégier Moq pour les frontières exposées par une interface. Utiliser un handler pour la frontière HTTP et un fake local pour un état réutilisé. Réserver les vérifications d'interactions aux effets qui font partie du contrat.
 4. Mettre les tests sans host, SQL, processus enfant ou réseau dans Fast. Conserver en Integration les tests de composition, de transport, de persistance et de reprise. Réserver les parcours bout en bout aux cheminements complets qui justifient un environnement représentatif. Indiquer comment lancer chaque suite.
 5. Conserver les intégrations qui vérifient le provider réel, les transactions, l'autorisation, les versions et le transport. Une fixture mémoire peut vérifier le contrat applicatif. La preuve SQL exige un moteur relationnel et le provider concernés.
 6. Justifier chaque remplacement en faisant correspondre assertions et scénarios. Vérifier le remplacement avant de réduire le test d'origine. Exécuter un contrôle négatif ciblé lorsque son coût le permet et rétablir les sources avant la validation finale.

@@ -2,6 +2,7 @@
   <ItemGroup>
     <None Include="../../deploy/bootstrap/profiles/rss-2-0-schemas/02-rss-2-0-json.yaml" Link="RssProfiles/02-rss-2-0-json.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../deploy/bootstrap/profiles/rss-2-0-schemas/03-rss-2-0-mapping.yaml" Link="RssProfiles/03-rss-2-0-mapping.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <PackageReference Include="Moq" />
     <ProjectReference Include="../../asc/src/Agentstration.Asc.Server/Agentstration.Asc.Server.csproj" />
     <ProjectReference Include="../../src/Agentstration.ConnectedServices/Agentstration.ConnectedServices.csproj" />
     <ProjectReference Include="../../src/Agentstration.Infrastructure/Agentstration.Infrastructure.csproj" />
