@@ -129,7 +129,7 @@
         : AdditionalSections;
     private RenderFragment<string>? ComposedContent => HasRelations ? RenderAdditionalSection : AdditionalContent;
     private RenderFragment RenderAdditionalSection(string path) => path == "relations"
-        ? @<ResourceRelations @key="@((EffectiveIdentity, RelationsContext, Resource!.Generation, Resource.ETag))"
+        ? @<ConsoleResourceRelations @key="@((EffectiveIdentity, RelationsContext, Resource!.Generation, Resource.ETag))"
             Context="RelationsContext!.Value" Namespace="Resource!.Namespace" Root="@SystemGraphIds.Definition(Resource!.Uid)" />
         : AdditionalContent!(path);
     private string EffectiveIdentity => Resource is null ? $"{ResourceIdentity}|pending" : $"{ResourceIdentity}|{Resource.Uid}|{Resource.ScopeRef}|{Resource.Namespace}|{Resource.Kind}|{Resource.Name}";

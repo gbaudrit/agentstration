@@ -3,7 +3,7 @@ using Agentstration.Web.Components.State;
 
 namespace Agentstration.Web.Components;
 
-/// <summary>Exact observed identity required when opening a preview from a graph.</summary>
+/// <summary>Optional saved identity and actor context required by a preview consumer.</summary>
 public sealed record ResourcePreviewExpectation(ResourceScopeRef Context, Guid Uid, long? Generation = null, string? ETag = null)
 {
     internal bool CanRead(ConsoleContextState context) => context.Error is null

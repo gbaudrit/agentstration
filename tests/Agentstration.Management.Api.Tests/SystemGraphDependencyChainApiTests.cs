@@ -43,6 +43,7 @@ public sealed class SystemGraphDependencyChainApiTests : ModelManagementApiTestB
             foreach (var uid in new[] { seed.Tool.Uid, seed.Knowledge.Uid, seed.DataSource.Uid, seed.Service.Uid })
                 Assert.IsTrue(nodes.Any(node => node.Id == SystemGraphIds.Definition(uid)), "Missing chain endpoint: " + uid);
             Assert.AreEqual("Readable extension", nodes.Single(node => node.Id == SystemGraphIds.Definition(seed.Provider.Uid)).DisplayName);
+            Assert.AreEqual("Origin operation", nodes.Single(node => node.Identity.Kind == "ConnectedServiceOperation" && node.State == "definition").DisplayName);
             var edge = frames.SelectMany(frame => frame.Relations).Single(edge => edge.Source == SystemGraphIds.Publication(seed.Relay.DefinitionUid, "1.0.0")
                 && edge.Target == SystemGraphIds.Definition(seed.Knowledge.Uid));
             Assert.AreEqual("dynamic-dependency", edge.Kind); Assert.AreEqual("fixed-source-identity", edge.Resolution);

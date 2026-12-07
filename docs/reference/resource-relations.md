@@ -9,34 +9,59 @@ and canonical routes remain unchanged.
 
 ## Selected resource preview
 
-`ResourceRelationsPreview` reuses the existing on-demand `AgentResourcePreview`,
-`FlowResourcePreview` and `ExtensionResourcePreview`, so graph selection and list
-Preview share their family Summary, Identity, Configuration and authorized quick
-actions. The graph supplies exact owner/namespace/name plus the observed UID,
-generation/ETag and separate actor context. A changed UID or saved state is
-unavailable until the observation is refreshed; it never opens a homonym or a
-newer definition in place of the selected snapshot. Context changes and lost
-read permission clear the preview and cancel pending reads.
+The shared layout composes `ConsoleResourceRelations`, which connects two independent
+components: the graph workspace and the common `ConsoleResourcePreview` host. The
+graph exposes an optional `SelectedResourceContent` render fragment; its selection
+contains the exact node and a metadata fallback. It has no family Preview dispatch.
+The Console adapter translates the node into a `ScopedResourceAddress` and a neutral
+`ResourcePreviewExpectation`. Neither the common preview host nor family Preview
+components consume graph nodes or depend on the graph component.
 
-Only canonical current definitions use these previews. Historical generations,
-publications and unsupported families keep their authorized graph metadata;
-no current-definition request substitutes for historical evidence. Recentering,
-link provenance and expandable technical details remain graph-owned. Preview is
-mounted on selection, within the existing inline/fullscreen drawer, without a
-second modal or collection-fragment navigation. The family adapters retain their
-existing permission checks and command destinations. Registration Preview offers
-no enrollment-management action from the graph.
+```mermaid
+flowchart LR
+    Layout[Common Console layout] --> Adapter[ConsoleResourceRelations]
+    Adapter --> Graph[ResourceRelations]
+    Adapter --> Preview[ConsoleResourcePreview]
+    Preview --> Family[Existing family Preview]
+    Family --> Summary[Existing family Summary]
+```
 
-To support another family, add its existing Preview adapter to the centralized
-`ResourceRelationsPreview` dispatch and validate the supplied expectation before
-showing its Summary. No resource-screen changes are needed. Adding a preview does
-not enable that family's Relations section; activation is controlled centrally
-by the layout's supported resource kinds, independently of preview availability.
+The host supports Agent, Flow, Extension registration, Connected Service/Operation,
+Data Source/Profile/Query, Knowledge Source, model/runtime profiles, Model Provider,
+Schema, Storage/Type, Tool/Definition/Provider/Set, Function Kind, Transformation
+Function and Trigger. The resource-scope inventory reuses this same dispatch while
+preserving its existing authorized quick-action destinations. Other list families
+retain their current adapters. `ActorContext` supplies navigation context for list
+consumers without an expectation; it never falls back to the resource owner.
+
+Each family keeps its existing client, authorization, Summary and quick actions.
+The optional expectation carries the consumer's actor context and observed UID,
+generation/ETag. A changed identity or saved state is unavailable until refresh;
+it never opens a recreated homonym or newer definition in place of selected evidence.
+Context changes and lost read permission clear the preview and cancel pending reads.
+No generic resource loader, reflection-based family resolver or graph-aware Preview
+base class is introduced.
+
+Canonical current definitions use saved previews. A grouped recorded generation
+also qualifies when the already-authorized represented definition proves the same
+UID, owner, namespace, kind, name and generation; its observed ETag is retained in
+the preview expectation. Older/unproven generations, publications and unsupported
+families render the supplied metadata fallback; no
+current-definition read substitutes for historical evidence. Recentering, exact
+link provenance and expandable technical details remain graph-owned. Previews mount
+only on selection, inside the existing inline/fullscreen drawer. The list-specific
+`ResourceCollectionPreview` and its `#preview/...` navigation are not embedded there.
+Registration Preview offers no enrollment-management action from the graph.
+
+To support another family, add its existing Preview to `ConsoleResourcePreview`
+and honor the neutral optional expectation before showing its Summary. Neither the
+graph component nor resource screens need changing. Preview support is independent
+from automatic Relations-section activation and graph inventory coverage.
 
 ## Automatic resource section
 
-`ConsoleResourceDetailsTemplate` owns the localized `#relations` entry and its
-content. Its central condition checks a covered resource kind, a nonempty saved
+`ConsoleResourceDetailsTemplate` owns the localized `#relations` entry and composes
+`ConsoleResourceRelations` as its content. Its central condition checks a covered resource kind, a nonempty saved
 UID, a known owner and the existing Console navigation actor context. Activation
 belongs only in the layout, not individual resource screens. Screens using a
 different layout must first adopt the common template.
@@ -93,6 +118,10 @@ Counts with a denominator describe the received authorized neighborhood at the
 selected depth, never global inventory. Filters survive refresh, direction/view
 changes and fullscreen; a new actor or resource resets them. Hiding the selected
 resource closes its preview. Exact received metadata remains unmodified.
+
+Connected Service Operation definition nodes expose their governed `Definition.DisplayName`
+with a technical-name fallback. Exact UID/name, generation pins and dependency edges
+remain unchanged; the renderer never guesses labels from operation IDs.
 
 Current Model Profile definitions expose their explicitly declared Model Provider
 reference, and Model Provider definitions expose their referenced Extension
@@ -187,6 +216,11 @@ The Console registers `ISystemGraphStreamClient` through the existing
 localization services. Loading starts after the first interactive render.
 
 ## Host callbacks
+
+- `SelectedResourceContent` accepts a `ResourceRelationsSelection` (node plus metadata
+  fallback). Bare `ResourceRelations` defaults to metadata inspection and requires no
+  family Preview clients. Console hosts use `ConsoleResourceRelations` for standard
+  preview composition; custom hosts can provide their own fragment.
 
 - `SelectedChanged` receives the visible `SystemGraphNode` selected in the diagram
   or accessible list.

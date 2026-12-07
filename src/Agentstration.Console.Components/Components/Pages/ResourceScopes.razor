@@ -104,45 +104,32 @@ else
 
 <ResourceCollectionPreview @ref="preview" ResourceKind="" ResourceKinds="SupportedPreviewKinds" ContextKey="@InspectionContextKey" Enabled="@(contextState?.Current is not null && contextState.Error is null && contextState.HasPermission(AuthorizationPermissions.ResourcesRead))">
     <ChildContent Context="address">
+        @if (ConsoleResourcePreview.SupportsKind(address.Kind))
+        {
+            <ConsoleResourcePreview Address="address" ActorContext="@ResourceScopeRef.Parse(contextState!.Current!.SelectedScopeRef)" OverviewHref="@(InspectionUrl(address) ?? string.Empty)"
+                DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")"
+                RunHref="@InspectionRunUrl(address)" DesignerHref="@InspectionDesignerUrl(address)" />
+        }
+        else
+        {
         @switch (address.Kind)
         {
-            case "Agent": <AgentResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" RunHref="@InspectionRunUrl(address)" /> break;
-            case "Flow": <FlowResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" DesignerHref="@InspectionDesignerUrl(address)" /> break;
             case "Entry": <EntryResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "Parameter": <ParameterResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "Schema": <SchemaResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "Vault": <VaultResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "Secret": <SecretResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "ConnectedService": <ConnectedServiceResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "StorageType": <StorageTypeResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "Storage": <StorageResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "DataSourceProfile": <DataSourceProfileResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "DataSource": <DataSourceResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "KnowledgeSource": <KnowledgeSourceResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "RuntimeProfile": <RuntimeProfileResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "ToolProvider": <ToolProviderResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "Tool": <ToolResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "ToolSet": <ToolSetResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "ToolCategory": <ToolCategoryResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "ToolDefinition": <ToolDefinitionResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "ModelProvider": <ModelProviderResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "ModelProfile": <ModelProfileResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "Model": <ModelResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "SourceProvider": <SourceProviderResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "SourceRegistryRegistration": <SourceRegistryRegistrationResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "Source": <SourceResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "Trigger": <TriggerResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "TransformationFunction": <TransformationFunctionResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "FunctionKind": <FunctionKindResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "InstalledPack": <InstalledPackResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "PackProject": <PackProjectResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "AwpWorkerIdentity": <RuntimeWorkerResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "FlowRunArtifact": <DurableArtifactResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" /> break;
-            case "DataSourceQuery": <DataSourceQueryResourcePreview Address="address" OverviewHref="" DefinitionHref="" /> break;
             case "StagedArtifact": <StagedArtifactResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" /> break;
             case "AepEnrollmentRequest": <AepEnrollmentResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "ExtensionRegistration": <ExtensionResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "ConnectedServiceOperation": <ConnectedServiceOperationResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
+        }
         }
     </ChildContent>
 </ResourceCollectionPreview>

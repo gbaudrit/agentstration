@@ -1,0 +1,129 @@
+@namespace Agentstration.Web.Components
+
+@if (SupportsKind(Address.Kind) && Address.ScopeRef != default && Actor is not null)
+{
+    @switch (Address.Kind)
+    {
+        case "Agent":
+            <AgentResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" RunHref="@EffectiveRunHref" />
+            break;
+        case "Flow":
+            <FlowResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" DesignerHref="@EffectiveDesignerHref" />
+            break;
+        case "ExtensionRegistration":
+            <ExtensionResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "ConnectedService":
+            <ConnectedServiceResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "ConnectedServiceOperation":
+            <ConnectedServiceOperationResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "DataSource":
+            <DataSourceResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "DataSourceProfile":
+            <DataSourceProfileResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "DataSourceQuery":
+            <DataSourceQueryResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "FunctionKind":
+            <FunctionKindResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "KnowledgeSource":
+            <KnowledgeSourceResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "ModelProfile":
+            <ModelProfileResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "ModelProvider":
+            <ModelProviderResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "RuntimeProfile":
+            <RuntimeProfileResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "Schema":
+            <SchemaResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "Storage":
+            <StorageResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "StorageType":
+            <StorageTypeResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "Tool":
+            <ToolResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "ToolDefinition":
+            <ToolDefinitionResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "ToolProvider":
+            <ToolProviderResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "ToolSet":
+            <ToolSetResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "TransformationFunction":
+            <TransformationFunctionResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+        case "Trigger":
+            <TriggerResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
+            break;
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public ScopedResourceAddress Address { get; set; }
+    [Parameter] public ResourcePreviewExpectation? Expectation { get; set; }
+    [Parameter] public ResourceScopeRef? ActorContext { get; set; }
+    [Parameter] public string? OverviewHref { get; set; }
+    [Parameter] public string? DefinitionHref { get; set; }
+    [Parameter] public string? RunHref { get; set; }
+    [Parameter] public string? DesignerHref { get; set; }
+
+    public static bool SupportsKind(string kind) => kind is
+        "Agent" or "Flow" or "ExtensionRegistration" or "ConnectedService"
+        or "ConnectedServiceOperation" or "DataSource" or "DataSourceProfile" or "DataSourceQuery"
+        or "FunctionKind" or "KnowledgeSource" or "ModelProfile" or "ModelProvider"
+        or "RuntimeProfile" or "Schema" or "Storage" or "StorageType"
+        or "Tool" or "ToolDefinition" or "ToolProvider" or "ToolSet"
+        or "TransformationFunction" or "Trigger";
+
+    private ResourceScopeRef? Actor => Expectation?.Context ?? ActorContext;
+    private string EffectiveOverviewHref => OverviewHref ?? DefaultOverviewHref;
+    private string EffectiveDefinitionHref => DefinitionHref ?? (EffectiveOverviewHref.Length == 0 ? "" : EffectiveOverviewHref.Split('#')[0] + "#definition/configuration");
+    private string EffectiveRunHref => RunHref ?? ConsoleResourceUrls.Resource("/agents", Address.Name, Address.Namespace, Address.ScopeRef, Actor).Replace("?", "/run?", StringComparison.Ordinal);
+    private string EffectiveDesignerHref => DesignerHref ?? (Address.Namespace.IsDefault ? "/flows" : $"/namespaces/{Uri.EscapeDataString(Address.Namespace.Value)}/flows")
+        + $"/{Uri.EscapeDataString(Address.Name)}/designer?scopeRef={Uri.EscapeDataString(Address.ScopeRef.Value)}&context={Uri.EscapeDataString(Actor!.Value.Value)}";
+    private string DefaultOverviewHref => Address.Kind switch
+    {
+        "Agent" => ConsoleResourceUrls.Agent(Address.Namespace, Address.Name, Address.ScopeRef, Actor) + "#overview",
+        "Flow" => ConsoleResourceUrls.Flow(new FlowId(Address.Name, Address.Namespace), Address.ScopeRef) + "&context=" + Uri.EscapeDataString(Actor!.Value.Value) + "#overview",
+        "DataSourceQuery" => "", // The family preview builds its destination from the saved query identity.
+        _ => ConsoleResourceUrls.Resource(Collection, Address.Name, Address.Namespace, Address.ScopeRef, Actor) + "#overview"
+    };
+    private string Collection => Address.Kind switch
+    {
+        "ExtensionRegistration" => "/extensions",
+        "ConnectedService" => "/connected-services",
+        "ConnectedServiceOperation" => "/connected-service-operations",
+        "DataSource" => "/data-sources",
+        "DataSourceProfile" => "/data-source-profiles",
+        "FunctionKind" => "/function-kinds",
+        "KnowledgeSource" => "/knowledge-sources",
+        "ModelProfile" => "/modelprofiles",
+        "ModelProvider" => "/modelproviders",
+        "RuntimeProfile" => "/runtimeprofiles",
+        "Schema" => "/schemas",
+        "Storage" => "/storages",
+        "StorageType" => "/storage-types",
+        "Tool" => "/tools",
+        "ToolDefinition" => "/tools/definitions",
+        "ToolProvider" => "/tools/providers",
+        "ToolSet" => "/tools/sets",
+        "TransformationFunction" => "/transformation-functions",
+        "Trigger" => "/triggers",
+        _ => throw new InvalidOperationException("The preview kind has no default route.")
+    };
+}
