@@ -78,11 +78,14 @@ The [Agents Summary POC](agents-summary-poc.md) supplies `OverviewSummary` inste
 Definition, additional sections, Access and YAML mount on first visit and remain mounted while hidden. Definition uses one retained fragment for its child sections so a family can keep a single validated form and `EditContext`. The Console adapter supplies `ResourceAccessPanel` from the saved `Resource` identity and existing ownership permissions. It combines access drafts with definition drafts in one leave guard, preserves policy edits across generation refreshes and rejects callbacks from replaced resource identities. The shared Web component has no dependency on Console clients or permission models. The adapter also supplies `ResourceYamlEditor` inside the shared YAML panel; parsing, authorization and save semantics remain family-owned.
 
 The Console adapter automatically adds **Relations** (`#relations`) for saved
-Agents with an exact UID/owner and a known Console actor context. It owns the
-entry, graph mounting and saved-generation/ETag invalidation; Agent screens add
-no section or fragment. Do not declare another `relations` primary entry. This
-is a central first-rollout restriction; later family activation also belongs in
-the adapter. Other additional sections and form drafts remain unchanged. The
+resource kinds independently inventoried by the graph, with an exact UID/owner
+and a known Console actor context. This includes Data Sources and Knowledge
+Sources, Flows, model/runtime profiles, Tools and ToolSets, connections, Storage,
+Schemas, functions and Triggers. The complete canonical-kind list is documented
+in the embedding contract below. The adapter owns the entry, lazy graph mounting
+and saved-generation/ETag invalidation; resource screens add no section or
+fragment. Do not declare another `relations` primary entry. New family activation
+also belongs in the adapter after its graph coverage exists. Other additional sections and form drafts remain unchanged. The
 shared Web template stays neutral and owns no graph client. See the
 [resource relations contract](../reference/resource-relations.md) for authorized
 context, identity, coverage and deferred UX scenario details.

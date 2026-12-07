@@ -135,7 +135,7 @@ public sealed partial class ModelProviderNavigationTests
             Assert.AreEqual(
                 "/models/ollama-local.qwen3-deadbeef?namespace=shared.models&context=%2Finstance#overview",
                 rendered.Find("[data-testid='open-model-details']").GetAttribute("href"));
-            CollectionAssert.AreEqual(new[] { "overview", "definition/identity", "definition/configuration", "models", "usages", "access", "yaml" }, rendered.FindComponent<ResourceNavigation>().Instance.Items.Where(item => item.Navigable).Select(item => item.Path).ToArray());
+            CollectionAssert.AreEqual(new[] { "overview", "definition/identity", "definition/configuration", "models", "usages", "relations", "access", "yaml" }, rendered.FindComponent<ResourceNavigation>().Instance.Items.Where(item => item.Navigable).Select(item => item.Path).ToArray());
             Assert.IsFalse(rendered.Markup.Contains("data-testid=\"model-provider-form\"", StringComparison.Ordinal));
         });
 

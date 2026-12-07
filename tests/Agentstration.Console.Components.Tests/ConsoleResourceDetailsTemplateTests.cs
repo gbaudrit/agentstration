@@ -176,13 +176,13 @@ public sealed partial class ConsoleResourceDetailsTemplateTests
         public string AddToUri(string uri) => uri;
     }
 
-    private static IRenderedComponent<ConsoleResourceDetailsTemplate> Render(BunitContext context, AgentResource resource) =>
+    private static IRenderedComponent<ConsoleResourceDetailsTemplate> Render(BunitContext context, Resource resource) =>
         context.Render<ConsoleResourceDetailsTemplate>(p => p
             .Add(c => c.Resource, resource).Add(c => c.ResourceIdentity, "example|instance")
-            .Add(c => c.Name, "Example").Add(c => c.ResourceType, "Agent")
+            .Add(c => c.Name, "Example").Add(c => c.ResourceType, resource.Kind)
             .Add(c => c.OverviewConfiguration, "<p>Saved settings</p>")
             .Add(c => c.DefinitionContent, _ => builder => builder.AddContent(0, "Definition"))
-            .Add(c => c.Yaml, "kind: Agent"));
+            .Add(c => c.Yaml, "kind: " + resource.Kind));
 
     private static AgentResource Example() => new()
     {

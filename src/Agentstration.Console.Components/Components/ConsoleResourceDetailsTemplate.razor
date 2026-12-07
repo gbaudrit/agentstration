@@ -112,8 +112,18 @@
     private string? accessIdentity;
     private bool accessDirty;
     private ResourceScopeRef? RelationsContext => ResourceOwnershipContext.TryGetCurrent(Services);
-    private bool HasRelations => Resource is { Kind: AgentResourceKinds.Agent, ScopeRef: not null } saved
-        && saved.Uid != Guid.Empty && RelationsContext is not null;
+    private bool HasRelations => Resource is { ScopeRef: not null } saved
+        && SupportsRelations(saved.Kind) && saved.Uid != Guid.Empty && RelationsContext is not null;
+    // Only independently inventoried resource:<uid> roots. Reference-only identities and
+    // publications addressed through a parent/version are not standalone resource roots.
+    private static bool SupportsRelations(string kind) => kind is
+        "Agent" or "AgentRevision" or "AgentDeployment" or "Flow"
+        or "ModelProfile" or "ModelProvider" or "RuntimeProfile"
+        or "ToolProvider" or "ToolDefinition" or "Tool" or "ToolSet"
+        or "Schema" or "ConnectedServiceType" or "ConnectedServiceOperationType"
+        or "ConnectedService" or "ConnectedServiceOperation" or "StorageType" or "Storage"
+        or "DataSourceProfile" or "DataSource" or "DataSourceQuery" or "KnowledgeSource"
+        or "FunctionKind" or "TransformationFunction" or "Trigger" or "System";
     private IReadOnlyList<ResourceNavigationItem> ComposedSections => HasRelations
         ? [.. AdditionalSections, new("relations", Ui["ResourceSection.Relations"], "hierarchy")]
         : AdditionalSections;
@@ -161,7 +171,7 @@
         if (Resource is null && EffectiveLoadState?.BlocksContent != true)
             throw new InvalidOperationException("A pending resource requires a blocking load state.");
         if (HasRelations && AdditionalSections.Any(section => section.Path == "relations"))
-            throw new ArgumentException("The Console layout supplies the Agent relations section.", nameof(AdditionalSections));
+            throw new ArgumentException("The Console layout supplies the resource relations section.", nameof(AdditionalSections));
         if (AdditionalSections.Count > 0 && AdditionalContent is null)
             throw new ArgumentException("Additional sections require their content.", nameof(AdditionalContent));
         var contextScope = ConsoleContextScope ?? ResourceOwnershipContext.TryGetCurrent(Services)?.Value

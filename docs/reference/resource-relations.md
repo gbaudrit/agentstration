@@ -3,8 +3,9 @@
 `ResourceRelations` is a read-only Console component using the System Explorer
 LikeC4 island, authorized progressive stream, ToolSet access summaries and exact
 provenance. The shared Console resource layout automatically offers it as a
-**Relations** section on saved Agent screens, including namespaced/governed Agent
-details already using that layout. No Agent screen or canonical route changes.
+**Relations** section on saved resources with independently inventoried graph roots,
+including namespaced/governed details already using that layout. Resource screens
+and canonical routes remain unchanged.
 
 ## Selected resource preview
 
@@ -29,17 +30,32 @@ no enrollment-management action from the graph.
 To support another family, add its existing Preview adapter to the centralized
 `ResourceRelationsPreview` dispatch and validate the supplied expectation before
 showing its Summary. No resource-screen changes are needed. Adding a preview does
-not enable that family's Relations section; initial section adoption remains
-restricted centrally to saved Agents.
+not enable that family's Relations section; activation is controlled centrally
+by the layout's supported resource kinds, independently of preview availability.
 
-## Automatic Agent section
+## Automatic resource section
 
 `ConsoleResourceDetailsTemplate` owns the localized `#relations` entry and its
-content. Its central first-rollout condition checks saved kind `Agent`, a nonempty
-UID, a known owner and the existing Console navigation actor context. Other kinds
-remain unchanged; enabling later families belongs in the layout, not their
-screens. Screens using a different layout must first adopt the common template.
-Graph coverage still depends on each family's authorized contributor.
+content. Its central condition checks a covered resource kind, a nonempty saved
+UID, a known owner and the existing Console navigation actor context. Activation
+belongs only in the layout, not individual resource screens. Screens using a
+different layout must first adopt the common template.
+
+Covered canonical roots are `Agent`, `AgentRevision`, `AgentDeployment`, `Flow`,
+`ModelProfile`, `ModelProvider`, `RuntimeProfile`, `ToolProvider`, `ToolDefinition`,
+`Tool`, `ToolSet`, `Schema`, `ConnectedServiceType`, `ConnectedServiceOperationType`,
+`ConnectedService`, `ConnectedServiceOperation`, `StorageType`, `Storage`,
+`DataSourceProfile`, `DataSource`, `DataSourceQuery`, `KnowledgeSource`,
+`FunctionKind`, `TransformationFunction`, `Trigger` and `System`.
+
+The list follows resources independently inventoried as `resource:<uid>` roots
+by the authorized family contributors. DataSpaces, materializations, observed
+Models, Tool categories, Packs, Sources and Entries do not have this coverage yet.
+Parameter/Secret identities and Extension registrations only encountered through
+another resource do not establish independently inventoried roots. Native
+publications addressed by parent/version (for example Schema versions and
+Knowledge Snapshots) remain available inside their parent's graph rather than
+being assigned an invented resource root. Preview support does not widen coverage.
 
 The layout composes family additional sections, preserving the standard
 Overview/Definition/Access/YAML destinations. `relations` is reserved by the
@@ -120,7 +136,7 @@ No Resource/Graph contract, route, Agent screen or write command changes.
                    Root="@SystemGraphIds.Definition(resource.Uid)" />
 ```
 
-For manual embedding outside the automatic Agent section, persisted resource screens follow the [resource-screen authoring guide](../ux/resource-screen-authoring.md)
+For manual embedding in a host outside the automatic Console layout, persisted resource screens follow the [resource-screen authoring guide](../ux/resource-screen-authoring.md)
 and compose `ConsoleResourceDetailsTemplate`. Declare a primary `relations` entry
 in its `AdditionalSections` and render the component from `AdditionalContent` for
 that path. Preserve any existing family sections and fragments. Do not replace
@@ -150,8 +166,8 @@ therefore ordinary Overview visits do not start a graph request. Its existing
 fragment navigation owns `#relations`, keyboard/mobile navigation and draft leave
 protection. This component does not parse or rewrite the resource page URL.
 
-Do not declare this manual section on Agents: their Console layout already owns
-it. The Console adapter owns physical resource identity,
+Do not declare this manual section on covered resources using the Console layout:
+their adapter already owns it. The Console adapter owns physical resource identity,
 while `PresentationScopeRef` is display-only and must not be passed as the actor
 context. Use the screen's current authorized actor context.
 
@@ -232,7 +248,7 @@ context changes, callbacks and fallback. Native renderer tests cover local icons
 rectangles, layout and unchanged graph input. Temporary local browser hosts
 validate the executable component.
 
-The automatic Agent section adds a resource-screen UX journey. Deferred scenario
+The automatic resource section adds resource-screen UX journeys. Deferred scenario
 [#1201](https://github.com/gbaudrit/agentstration/issues/1201) records its exact
 routes, prerequisites and success/failure assertions alongside the existing
 Explorer coverage. Its maintainer UX-validation and merged-PR gates remain in
