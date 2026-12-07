@@ -43,8 +43,12 @@ Align the Web and provider settings when increasing the logical payload budget,
 and leave room for JSON encoding and the MCP envelope in the wire budget.
 Aspire passes `Agentstration:StructuredIngestion` to Web and the PostgreSQL
 extension. When running the processes separately, configure the section on both.
-The smallest effective limit applies. A count refusal identifies the stage,
-the received document count and its effective limit. The document page size
+Knowledge JSONB publication retains the first documents produced by the
+projection up to the configured count limit. A completed publication carries
+an explicit warning with the received, published and omitted counts when the
+limit is exceeded. The retained documents still form one immutable Snapshot.
+Structured acquisition enforces its own count limit before publication.
+The document page size
 remains independently bounded at up to 100. JSON nesting, arrays within a
 document, wire size, logical bytes and execution deadlines have separate limits.
 DataSpace materialization can read a sealed publication in bounded pages when the

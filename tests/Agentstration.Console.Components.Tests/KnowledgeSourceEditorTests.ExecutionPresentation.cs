@@ -149,6 +149,32 @@ public sealed partial class KnowledgeSourceEditorTests
         Assert.Contains("knowledge_output_document_limit", rendered.Find(".contract-failure-body").TextContent);
     }
 
+    [TestMethod]
+    [DataRow("en-US", "Published with warning", "Published 119 of 120")]
+    [DataRow("fr-FR", "Publié avec avertissement", "119 documents publiés sur 120")]
+    public async Task PublicationLimitDisplaysASuccessfulSnapshotWithWarning(string cultureName, string label, string counts)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        var source = ProjectedSource();
+        var client = new KnowledgeClientStub(source);
+        var completed = (await client.StartProjectionAsync(source.Namespace, source.Name, new())).Value;
+        client.Projections[0] = completed with
+        {
+            State = KnowledgeProjectionState.Succeeded,
+            SnapshotName = "snapshot-retained",
+            PublicationWarning = new(120, 119, 119)
+        };
+        await using var context = CreateContext(client);
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/knowledge-sources/" + source.Name + "#projections");
+        var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters.Add(value => value.Name, source.Name));
+        var row = rendered.WaitForElement("[data-testid='knowledge-projection-row']");
+        Assert.Contains(label, row.TextContent);
+        Assert.Contains("snapshot-retained", row.TextContent);
+        await rendered.InvokeAsync(() => rendered.Find("[data-testid='knowledge-projection-row'] button.text-button").ClickAsync(new MouseEventArgs()));
+        rendered.WaitForAssertion(() => Assert.Contains(counts, rendered.Find(".knowledge-projection-provenance .inline-warning").TextContent));
+        Assert.HasCount(0, rendered.FindAll(".contract-failure-title"));
+    }
+
     private static FlowRun PresentationRun(string id, string flow, IReadOnlyList<FlowStepRun> steps) => new()
     {
         Id = id,

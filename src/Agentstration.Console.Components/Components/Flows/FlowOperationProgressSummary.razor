@@ -1,5 +1,6 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedUiStrings> Localizer
 @inject TimeProvider Clock
+@inject Microsoft.Extensions.Localization.IStringLocalizer<Agentstration.Web.Components.Pages.KnowledgeSourcesStrings> Knowledge
 <ExecutionProgress Label="@(PhaseLabel + " · " + Localizer[$"OperationProgress.State.{State}"].Value)" RunUrl="@RunUrl" Active="IsActive" Elapsed="Elapsed">
     <Details>
         @if (ProcessedItems is { } processed && TotalItems is { } total)
@@ -8,6 +9,10 @@
             <span>@Localizer["OperationProgress.Documents", processed, total]</span>
         }
         else { <span>@Localizer["OperationProgress.Attempt", Attempt]</span> }
+        @if (OmittedItems is > 0 and { } omitted && ProcessedItems is { } kept && TotalItems is { } limit)
+        {
+            <span class="inline-warning">@Knowledge["PublicationDocumentLimit", kept, kept + omitted, omitted, limit]</span>
+        }
         @if (StartedAt is { } start) { <span>@Localizer["OperationProgress.Since", start.ToLocalTime().ToString("g")]</span> }
         @if (ErrorCode is { } errorCode)
         {
@@ -24,6 +29,7 @@
     [Parameter] public int Attempt { get; set; }
     [Parameter] public int? ProcessedItems { get; set; }
     [Parameter] public int? TotalItems { get; set; }
+    [Parameter] public int? OmittedItems { get; set; }
     [Parameter] public DateTimeOffset? StartedAt { get; set; }
     [Parameter] public DateTimeOffset? UpdatedAt { get; set; }
     [Parameter] public DateTimeOffset? CompletedAt { get; set; }

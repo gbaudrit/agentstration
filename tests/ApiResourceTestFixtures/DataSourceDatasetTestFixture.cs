@@ -42,13 +42,14 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     private sealed class SealedOutputInterruption(KnowledgeOutputPublisher inner) : IKnowledgeOutputPublisher
     {
         public IReadOnlyList<KnowledgeSnapshotArtifact>? SealedContent { get; private set; }
-        public async Task<IReadOnlyList<KnowledgeSnapshotArtifact>> PublishAsync(KnowledgeSourceResource source,
-            KnowledgeProjectionResource projection, KnowledgeProjectionManifest manifest, CancellationToken cancellationToken)
+        public async Task<KnowledgePublishedOutput> PublishAsync(KnowledgeSourceResource source,
+            KnowledgeProjectionResource projection, KnowledgeProjectionManifest manifest,
+            IProgress<(int Processed, int Total)>? progress, CancellationToken cancellationToken)
         {
-            var result = await inner.PublishAsync(source, projection, manifest, cancellationToken);
+            var result = await inner.PublishAsync(source, projection, manifest, progress, cancellationToken);
             if (SealedContent is null)
             {
-                SealedContent = result;
+                SealedContent = result.Artifacts;
                 throw new KnowledgeProjectionException("knowledge_projection_publication_pending", "Injected interruption after actual output sealing.");
             }
             return result;

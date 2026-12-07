@@ -15,11 +15,16 @@
 <PageTitle>@(run is null ? T("FlowRun") : run.Id) · Agentstration</PageTitle>
 <div data-testid="flow-observability-run-details">
     <ResourceDetailsTemplate Name="@(run?.ProcessOrigin is { } processTitle ? ProcessLabel(processTitle) : T("FlowRun"))" ResourceType="@T("FlowRun")" Domain="flow" IconName="flow-run" CollectionHref="@RunCollectionUrl" CollectionLabel="@T("BackToRuns")" Description="@(run?.Id ?? RunId)"
-                             StatusText="@(run is null ? null : StatusLabel(run.Status))" Status="@(run is null ? UiStatus.Neutral : PlatformDashboardService.ToStatus(run.Status.ToString()))"
+                             StatusText="@(run is null ? null : RunStatusLabel(run))" Status="@(run is null ? UiStatus.Neutral : RunStatusTone(run))"
                              Sections="Sections" DefaultSection="overview" ResourceIdentity="@loadedKey" SelectionChanged="SelectSectionAsync" SectionState="sectionState" LoadState="loadState" OnRefresh="RefreshAsync" OnRetry="RetryAsync" Busy="IsLoading" NavigationLabel="@T("RunViewsAriaLabel")">
         <Actions>@if (run is not null) { @if (!run.Status.IsTerminal() && !run.AuthorityCoordinated) { <button class="button-danger" @onclick="CancelAsync">@T("Cancel")</button> }<a class="button-secondary" href="/tool-governance/flow/@Uri.EscapeDataString(run.Id)?scopeRef=@Uri.EscapeDataString(run.ExecutionScopeRef.Value)">@T("ToolGovernance")</a><a class="button-secondary" href="@ConsoleResourceUrls.Flow(run.FlowId, run.DefinitionScopeRef)">@T("FlowDefinition")</a> }</Actions>
         <Feedback>
     @if (run is not null) {
+    @if (activeTab == RunTab.Summary
+        && FlowRunInspection.PublicationWarning(run) is { ProcessedItems: { } kept, TotalItems: { } limit, OmittedItems: { } omitted })
+    {
+        <p class="inline-warning" role="status">@Knowledge["PublicationDocumentLimit", kept, kept + omitted, omitted, limit]</p>
+    }
     @if (run.Error is not null && activeTab == RunTab.Summary)
     {
         <article class="panel run-error" data-testid="flow-run-error">
@@ -65,7 +70,7 @@
         </Feedback>
         <Content>@if (run is not null) {
         <div hidden="@(activeTab != RunTab.Summary)">
-            <section class="metric-grid"><MetricCard Label="@T("Status")" Value="@StatusLabel(run.Status)" Status="@PlatformDashboardService.ToStatus(run.Status.ToString())" /><MetricCard Label="@T("Duration")" Value="@Duration(run.StartedAt, run.CompletedAt)" Status="UiStatus.Neutral" /></section>
+            <section class="metric-grid"><MetricCard Label="@T("Status")" Value="@RunStatusLabel(run)" Status="@RunStatusTone(run)" /><MetricCard Label="@T("Duration")" Value="@Duration(run.StartedAt, run.CompletedAt)" Status="UiStatus.Neutral" /></section>
             <FormSection Title="@Shared["Identity"]"><dl class="resource-details"><dt>@T("RunIdentifier")</dt><dd><CopyableValue Value="@run.Id" /></dd><dt>@T("FlowAndVersion")</dt><dd><a href="@ConsoleResourceUrls.Flow(run.FlowId, run.DefinitionScopeRef)">@run.FlowId.Namespace/@run.FlowId.Value · @run.FlowVersion</a></dd><dt>@T("CorrelationId")</dt><dd><CopyableValue Value="@run.CorrelationId" /></dd></dl></FormSection>
             <FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary"><CollectionView TItem="SavedSetting" Items="SavedConfiguration" ItemAttributes="SettingAttributes" IdentityLabel="@Shared["Configuration"]" InformationLabels="@(new[] { Shared["Saved"].Value })"><Identity Context="setting"><strong class="configuration-key">@setting.Label</strong></Identity><Information Context="setting"><CollectionValue Label="@Shared["Saved"]"><span class="configuration-value">@setting.Value</span></CollectionValue></Information></CollectionView></FormSection>
     @if (run.ProcessOrigin is { } process)
@@ -130,8 +135,9 @@
                         else
                         {
                             @if (selected.OperationProgress is { } operationProgress)
-                            { <FlowOperationProgressSummary StepName="@selected.StepName" State="@(selected.Status is FlowStepRunStatus.Succeeded or FlowStepRunStatus.Failed or FlowStepRunStatus.Cancelled ? selected.Status.ToString() : operationProgress.State)" Attempt="operationProgress.Attempt" ProcessedItems="operationProgress.ProcessedItems" TotalItems="operationProgress.TotalItems" StartedAt="selected.StartedAt" UpdatedAt="operationProgress.UpdatedAt" CompletedAt="selected.CompletedAt" ErrorCode="@(selected.Error?.Code ?? operationProgress.ErrorCode)" ErrorMessage="@(selected.Error?.Message ?? operationProgress.ErrorMessage)" /> }
-                            <dl class="details-list"><dt>@T("Status")</dt><dd>@StepStatusLabel(selected.Status)</dd><dt>@T("Type")</dt><dd>@selected.StepType</dd><dt>@T("Duration")</dt><dd>@Duration(selected.StartedAt, selected.CompletedAt)</dd><dt>@T("Attempt")</dt><dd>@selected.Attempt</dd><dt>@T("Transition")</dt><dd>@(selected.SelectedTransition ?? "—")</dd><dt>@T("ChildFlowRun")</dt><dd>@{ var childIds = selected.ChildFlowRunIds.Concat(selected.ChildFlowRunId is { } primaryChild ? [primaryChild] : []).Distinct(StringComparer.Ordinal).ToArray(); } @if (childIds.Length > 0) { @foreach (var childId in childIds) { <div><a href="@CausalRunUrl(childId)"><code>@childId</code></a></div> } } else { <span>—</span> }</dd><dt>@T("Agent")</dt><dd>@(selected.AgentResourceId ?? "—")</dd><dt>@T("AgentVersion")</dt><dd>@(selected.AgentVersion?.ToString() ?? "—")</dd><dt>@T("ModelProfile")</dt><dd>@(selected.ModelProfileResourceId ?? "—")</dd><dt>@T("Provider")</dt><dd>@(selected.Provider ?? "—")</dd><dt>@T("Tokens")</dt><dd>@TokenUsage(selected.Usage)</dd><dt>@T("Tools")</dt><dd>@(selected.Tools.Count == 0 ? "—" : string.Join(", ", selected.Tools))</dd></dl>
+                            { <FlowOperationProgressSummary StepName="@selected.StepName" State="@(selected.Status is FlowStepRunStatus.Succeeded or FlowStepRunStatus.Failed or FlowStepRunStatus.Cancelled ? selected.Status.ToString() : operationProgress.State)" Attempt="operationProgress.Attempt" ProcessedItems="operationProgress.ProcessedItems" TotalItems="operationProgress.TotalItems" OmittedItems="operationProgress.OmittedItems" StartedAt="selected.StartedAt" UpdatedAt="operationProgress.UpdatedAt" CompletedAt="selected.CompletedAt" ErrorCode="@(selected.Error?.Code ?? operationProgress.ErrorCode)" ErrorMessage="@(selected.Error?.Message ?? operationProgress.ErrorMessage)" /> }
+                            <dl class="details-list"><dt>@T("Status")</dt><dd>@(selected.Status == FlowStepRunStatus.Succeeded && selected.OperationProgress?.OmittedItems > 0
+                                ? Knowledge["PublicationWithWarning"].Value : StepStatusLabel(selected.Status))</dd><dt>@T("Type")</dt><dd>@selected.StepType</dd><dt>@T("Duration")</dt><dd>@Duration(selected.StartedAt, selected.CompletedAt)</dd><dt>@T("Attempt")</dt><dd>@selected.Attempt</dd><dt>@T("Transition")</dt><dd>@(selected.SelectedTransition ?? "—")</dd><dt>@T("ChildFlowRun")</dt><dd>@{ var childIds = selected.ChildFlowRunIds.Concat(selected.ChildFlowRunId is { } primaryChild ? [primaryChild] : []).Distinct(StringComparer.Ordinal).ToArray(); } @if (childIds.Length > 0) { @foreach (var childId in childIds) { <div><a href="@CausalRunUrl(childId)"><code>@childId</code></a></div> } } else { <span>—</span> }</dd><dt>@T("Agent")</dt><dd>@(selected.AgentResourceId ?? "—")</dd><dt>@T("AgentVersion")</dt><dd>@(selected.AgentVersion?.ToString() ?? "—")</dd><dt>@T("ModelProfile")</dt><dd>@(selected.ModelProfileResourceId ?? "—")</dd><dt>@T("Provider")</dt><dd>@(selected.Provider ?? "—")</dd><dt>@T("Tokens")</dt><dd>@TokenUsage(selected.Usage)</dd><dt>@T("Tools")</dt><dd>@(selected.Tools.Count == 0 ? "—" : string.Join(", ", selected.Tools))</dd></dl>
                             @if (IsContractFailure(selected.Error))
                             { <ContractFailurePanel Details="@selected.Error!.Details" ErrorCode="@selected.Error.Code" Run="run" RelatedRuns="contractOrigins" /> }
                             <details><summary>@T("EffectiveContracts")</summary><p>@T("EffectiveContractsHelp")</p><pre>@Pretty(selected.Contracts is null ? null : JsonSerializer.SerializeToElement(selected.Contracts))</pre>
@@ -311,6 +317,10 @@
     [SupplyParameterFromQuery(Name = "step")] public string? FocusStep { get; set; }
     [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeRef { get; set; }
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
+    private string RunStatusLabel(FlowRun execution) => FlowRunInspection.PublicationWarning(execution) is not null
+        ? Knowledge["PublicationWithWarning"].Value : StatusLabel(execution.Status);
+    private static UiStatus RunStatusTone(FlowRun execution) => FlowRunInspection.PublicationWarning(execution) is not null
+        ? UiStatus.Warning : PlatformDashboardService.ToStatus(execution.Status.ToString());
     private string StatusLabel(FlowRunStatus value) => Localizer[$"Status.{value}"];
     private string TriggerLabel(FlowRunTrigger value) => Localizer[$"Trigger.{value}"];
     private string OriginLabel(FlowInvocationOrigin value) => Localizer[$"Origin.{value}"];

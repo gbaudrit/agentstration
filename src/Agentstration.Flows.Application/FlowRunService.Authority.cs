@@ -81,13 +81,14 @@ public sealed partial class FlowRunService
             catch (FlowConcurrencyException) when (retry < 20) { continue; }
             if (run.StartedAt is null)
                 await EmitAsync(scope.ScopeRef, runId, FlowRunEventType.FlowRunStarted, null, null, token);
-            var eventType = progress is not null ? FlowRunEventType.StepProgressChanged : status switch
+            var eventType = status switch
             {
+                FlowStepRunStatus.Running when progress is not null => FlowRunEventType.StepProgressChanged,
                 FlowStepRunStatus.Running => FlowRunEventType.StepRunStarted,
                 FlowStepRunStatus.Failed => FlowRunEventType.StepRunFailed,
                 _ => FlowRunEventType.StepRunCompleted
             };
-            var payload = progress is not null ? JsonSerializer.SerializeToElement(progress)
+            var payload = eventType == FlowRunEventType.StepProgressChanged ? JsonSerializer.SerializeToElement(progress)
                 : error is not null ? JsonSerializer.SerializeToElement(error) : output;
             await EmitAsync(scope.ScopeRef, runId, eventType, activeStepName, payload, token);
             if (failed || completed)

@@ -139,6 +139,8 @@ public sealed record FlowOperationProgress(string State, int Attempt, DateTimeOf
     public string? ErrorMessage { get; init; }
     public int? ProcessedItems { get; init; }
     public int? TotalItems { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? OmittedItems { get; init; }
 }
 
 public sealed record FlowStepRun

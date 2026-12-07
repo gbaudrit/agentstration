@@ -381,8 +381,16 @@ public sealed class KnowledgeProjectionService(
                     ActorPrincipalId: context.PrincipalId, TenantId: context.TenantId,
                     WorkspaceId: context.WorkspaceId, ReasonCode: projectionId), cancellationToken);
                 await SaveObservedAsync(scopeRef, source.Value, snapshot.Value, cancellationToken);
+                var warning = snapshot.Value.PublicationWarning;
                 await ReportStageAsync(resource, stage, FlowStepRunStatus.Succeeded, cancellationToken,
-                    output: JsonSerializer.SerializeToElement(new { snapshot = snapshot.Value.Name }));
+                    progress: warning is null ? null : new FlowOperationProgress("Succeeded", 1, timeProvider.GetUtcNow())
+                    {
+                        ProcessedItems = warning.PublishedDocuments,
+                        TotalItems = warning.MaximumDocuments,
+                        OmittedItems = warning.OmittedDocuments
+                    },
+                    output: warning is null ? JsonSerializer.SerializeToElement(new { snapshot = snapshot.Value.Name })
+                        : JsonSerializer.SerializeToElement(new { snapshot = snapshot.Value.Name, publicationWarning = warning }, FlowContractJsonOptions));
                 var completed = stored.Value with
                 {
                     Generation = checked(stored.Value.Generation + 1),
@@ -392,6 +400,7 @@ public sealed class KnowledgeProjectionService(
                     CompletedAt = timeProvider.GetUtcNow(),
                     Manifest = prepared.Any(value => value.DirectInput is not null) ? manifest with { Artifacts = manifest.Artifacts.Select(value => value with { ContentBase64 = null }).ToArray() } : manifest,
                     SnapshotName = snapshot.Value.Name,
+                    PublicationWarning = warning,
                     Status = new() { ProvisioningState = ProvisioningState.Succeeded }
                 };
                 var result = await InWorkspaceAsync(() => store.PutExactAsync(scopeRef, completed, stored.ETag, false, cancellationToken));
@@ -752,8 +761,13 @@ public sealed class KnowledgeProjectionService(
                 Provenance = new Dictionary<string, string>(value.Provenance, StringComparer.Ordinal)
             };
         }).ToArray();
+        KnowledgePublicationLimitWarning? warning = null;
         if (projection.Output is not null)
-            normalized = await outputPublisher.PublishWithProgressAsync(source, projection, manifest, progress, cancellationToken);
+        {
+            var publishedOutput = await outputPublisher.PublishAsync(source, projection, manifest, progress, cancellationToken);
+            normalized = publishedOutput.Artifacts;
+            warning = publishedOutput.Warning;
+        }
         else if (manifest.Artifacts.Any(value => value.Kind == KnowledgeArtifactKind.Inline))
             throw Error("knowledge_output_required", "Inline content requires a retained output Storage.");
         var hash = Hash(JsonSerializer.SerializeToElement(new
@@ -790,6 +804,7 @@ public sealed class KnowledgeProjectionService(
             ProjectionFlow = projection.ProjectionFlow,
             ProjectionFlowRunId = projection.ProjectionFlowRunId,
             OrchestrationFlowRunId = projection.OrchestrationFlowRunId,
+            PublicationWarning = warning,
             ProjectionInputs = projection.Inputs.Select(value => value with
             {
                 AcquiredArtifacts = value.AcquiredArtifacts.Select(item => item with { ContentBase64 = null }).ToArray(),

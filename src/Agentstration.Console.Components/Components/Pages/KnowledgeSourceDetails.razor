@@ -463,6 +463,7 @@
             if (started.Value.State == KnowledgeProjectionState.Failed) await ReadProjectionFailureAsync(started.Value, revision);
             if (revision != sourceRevision || disposed) return;
             message = failed ? T("ProjectionFailed", started.Value.ErrorMessage ?? started.Value.ErrorCode ?? T($"ProjectionState.{started.Value.State}"))
+                : started.Value.PublicationWarning is not null ? null
                 : T(started.Value.State == KnowledgeProjectionState.Succeeded ? "ProjectionCompleted" : "ProjectionAccepted");
         }
         catch (Exception) when (disposed || revision != sourceRevision) { }
@@ -544,6 +545,8 @@
         if (failure.Status is ResourceLoadStatus.Forbidden or ResourceLoadStatus.NotFound) { ClearPrivate(); loadState = failure; }
         else { failed = true; message = exception.Message; }
     }
+    private string PublicationWarningText(KnowledgePublicationLimitWarning warning) =>
+        T("PublicationDocumentLimit", warning.PublishedDocuments, warning.ReceivedDocuments, warning.OmittedDocuments, warning.MaximumDocuments);
     private static UiStatus ProjectionTone(KnowledgeProjectionState state) => state switch { KnowledgeProjectionState.Succeeded => UiStatus.Success, KnowledgeProjectionState.Failed or KnowledgeProjectionState.Cancelled or KnowledgeProjectionState.TimedOut => UiStatus.Warning, _ => UiStatus.Info };
     private static string? EmptyToNull(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
     private static string ShortIdentifier(string value) => value.Length > 28 ? $"{value[..28]}…" : value;
@@ -647,7 +650,7 @@
         <Identity Context="item">
 <button class="text-button" type="button" title="@item.Name" @onclick="() => SelectProjectionAsync(item)"><code>@ShortIdentifier(item.Name)</code></button></Identity>
         <State Context="item">
-<StatusBadge Text="@T($"ProjectionState.{item.State}")" Status="@ProjectionTone(item.State)" /></State>
+<StatusBadge Text="@T(item.PublicationWarning is null ? $"ProjectionState.{item.State}" : "PublicationWithWarning")" Status="@(item.PublicationWarning is null ? ProjectionTone(item.State) : UiStatus.Warning)" /></State>
         <Information Context="item">
             <CollectionValue Label="@T("Inputs")">@item.Inputs.Count</CollectionValue>
             <CollectionValue Label="@T("FlowRun")">
@@ -669,6 +672,10 @@
                 {
                     <section class="knowledge-projection-provenance" data-testid="knowledge-projection-provenance">
                         <div><p class="eyebrow">@T("Provenance")</p><h3>@selected.Name</h3><p>@T("ProjectionProvenanceHelp")</p></div>
+                        @if (selected.PublicationWarning is { } warning)
+                        {
+                            <p class="inline-warning" role="status">@PublicationWarningText(warning)</p>
+                        }
                         <CollectionView TItem="KnowledgeProjectionInputEvidence" Items="selected.Inputs" InformationLabels="@(new string[] { T("DataSource"), T("Acquisition"), T("Transformation"), T("Artifacts") })" IdentityLabel="@T("BindingName")">
         <Identity Context="input">
 <strong>@input.BindingName</strong></Identity>
@@ -708,6 +715,10 @@
             {
                 <section class="knowledge-snapshot-details" data-testid="knowledge-snapshot-details">
                     <div><p class="eyebrow">@T("SnapshotDetails")</p><h3>@selectedSnapshotView.Snapshot.Name</h3><p>@T("SnapshotDetailsHelp")</p></div>
+                    @if (selectedSnapshotView.Snapshot.PublicationWarning is { } warning)
+                    {
+                        <p class="inline-warning" role="status">@PublicationWarningText(warning)</p>
+                    }
                     <dl class="resource-details knowledge-snapshot-provenance">
                         <dt>@T("ContentAvailability")</dt><dd data-testid="knowledge-content-availability">@T($"ContentAvailability.{selectedSnapshotView.ContentAvailability}")</dd>
                         <dt>@T("Projection")</dt><dd><code>@selectedSnapshotView.Snapshot.ProjectionId</code></dd>

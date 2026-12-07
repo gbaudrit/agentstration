@@ -62,7 +62,9 @@ Optional keys under `Agentstration:Bootstrap:Parameters` have the following defa
 
 Knowledge publishes both inputs together in one JSONB publication. The default
 limit is 10,000 documents per publication, subject to the applicable byte and
-execution budgets. Configure `Agentstration:StructuredIngestion:MaximumRecordsPerPublication`
+execution budgets. If the combined result exceeds the count limit, the Snapshot
+retains the first documents in the order received. The projection is published
+with a warning that shows how many documents were omitted. Configure `Agentstration:StructuredIngestion:MaximumRecordsPerPublication`
 on the authority and PostgreSQL extension. Under **Projections**, open the
 global Flow as soon as the projection is admitted. It shows new acquisitions,
 transformation, projection and publication. Reused acquisitions appear under

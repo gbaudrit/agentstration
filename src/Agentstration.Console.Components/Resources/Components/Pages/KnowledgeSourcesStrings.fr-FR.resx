@@ -227,4 +227,6 @@
   <data name="ProjectionFailure.Projection" xml:space="preserve"><value>Échec du Flow de projection</value></data>
   <data name="ProjectionFailure.Publication" xml:space="preserve"><value>Échec de la publication du snapshot</value></data>
   <data name="ProjectionDocumentsPrepared" xml:space="preserve"><value>{0} documents préparés sur {1}</value></data>
+  <data name="PublicationWithWarning" xml:space="preserve"><value>Publié avec avertissement</value></data>
+  <data name="PublicationDocumentLimit" xml:space="preserve"><value>{0} documents publiés sur {1}. Le plafond de {3} a laissé de côté un total de {2}.</value></data>
 </root>

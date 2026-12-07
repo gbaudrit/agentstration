@@ -227,4 +227,6 @@
   <data name="ProjectionFailure.Projection" xml:space="preserve"><value>Projection Flow failed</value></data>
   <data name="ProjectionFailure.Publication" xml:space="preserve"><value>Snapshot publication failed</value></data>
   <data name="ProjectionDocumentsPrepared" xml:space="preserve"><value>{0} of {1} documents prepared</value></data>
+  <data name="PublicationWithWarning" xml:space="preserve"><value>Published with warning</value></data>
+  <data name="PublicationDocumentLimit" xml:space="preserve"><value>Published {0} of {1} documents. {2} were omitted at the publication limit of {3}.</value></data>
 </root>
