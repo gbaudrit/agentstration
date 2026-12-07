@@ -1,1 +1,26 @@
-.causal-output{margin-top:14px;min-width:0}.causal-output-toggle{display:inline-flex;align-items:center;gap:7px;border:0;background:transparent;color:var(--primary);padding:6px 0;cursor:pointer;font-size:.85rem}.causal-output-toggle .ui-icon{width:15px;height:15px}.causal-output-toggle[aria-expanded=true] .ui-icon{transform:rotate(90deg)}.causal-output-body{padding-top:8px;min-width:0}.causal-failure-origin{display:flex;align-items:center;gap:7px;flex-wrap:wrap;color:var(--muted);font-size:.85rem}.causal-failure-origin code{font-size:.75rem}
+.causal-output {
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+}
+.causal-output-toggle {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    gap: var(--space-2);
+    border: 0;
+    border-radius: var(--radius-md);
+    padding: var(--space-2) var(--space-3);
+    background: transparent;
+    color: var(--text);
+    text-align: start;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 600;
+}
+.causal-output-toggle:hover { color: var(--primary); }
+.causal-output-toggle[aria-expanded=true] ::deep .causal-output-chevron { transform: rotate(90deg); }
+.causal-output-body { min-width: 0; padding: var(--space-2) var(--space-3); border-top: 1px solid var(--border); }
+.causal-failure-origin { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; color: var(--muted); font-size: .85rem; }
+.causal-failure-origin code { font-size: .75rem; }

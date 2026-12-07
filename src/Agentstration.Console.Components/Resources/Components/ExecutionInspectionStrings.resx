@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="Tokens" xml:space="preserve"><value>Tokens</value></data>
+  <data name="ToolCalls" xml:space="preserve"><value>Tool calls</value></data>
+  <data name="Agent" xml:space="preserve"><value>Agent</value></data>
+  <data name="AllAgents" xml:space="preserve"><value>All agents</value></data>
+  <data name="Step" xml:space="preserve"><value>Step</value></data>
+  <data name="Tool" xml:space="preserve"><value>Tool</value></data>
+  <data name="Status" xml:space="preserve"><value>State</value></data>
+  <data name="Duration" xml:space="preserve"><value>Duration</value></data>
+  <data name="ResultTokens" xml:space="preserve"><value>Estimated result tokens</value></data>
+  <data name="NoToolCalls" xml:space="preserve"><value>No tool calls were recorded.</value></data>
+  <data name="Milliseconds" xml:space="preserve"><value>{0} ms</value></data>
+  <data name="Attempt" xml:space="preserve"><value>Attempt {0}</value></data>
+  <data name="Governance" xml:space="preserve"><value>Inspect governance</value></data>
+  <data name="NoResponse" xml:space="preserve"><value>No response was retained.</value></data>
+  <data name="Arguments" xml:space="preserve"><value>Arguments</value></data>
+  <data name="Response" xml:space="preserve"><value>Raw tool response</value></data>
+  <data name="ResponseSize" xml:space="preserve"><value>{0} of {1} characters retained</value></data>
+  <data name="ResponsePreview" xml:space="preserve"><value>Tool response preview</value></data>
+  <data name="ResponseUnavailable" xml:space="preserve"><value>The captured response could not be loaded or downloaded.</value></data>
+  <data name="CaptureTruncated" xml:space="preserve"><value>The capture was truncated at the host limit.</value></data>
+  <data name="ShowResponse" xml:space="preserve"><value>View raw tool response</value></data>
+  <data name="Download" xml:space="preserve"><value>Download capture</value></data>
+  <data name="Loading" xml:space="preserve"><value>Loading…</value></data>
+  <data name="Scope" xml:space="preserve"><value>Token usage scope</value></data>
+  <data name="ThisFlow" xml:space="preserve"><value>This Flow</value></data>
+  <data name="IncludeChildren" xml:space="preserve"><value>Include child Flows</value></data>
+  <data name="ChildDetailsUnavailable" xml:space="preserve"><value>The child Flow breakdown is unavailable.</value></data>
+  <data name="Input" xml:space="preserve"><value>Input</value></data>
+  <data name="Output" xml:space="preserve"><value>Output</value></data>
+  <data name="Total" xml:space="preserve"><value>Total</value></data>
+  <data name="Timeline" xml:space="preserve"><value>Chronological breakdown</value></data>
+  <data name="StepOrCall" xml:space="preserve"><value>Step or call</value></data>
+  <data name="Cumulative" xml:space="preserve"><value>Cumulative</value></data>
+  <data name="RunTotal" xml:space="preserve"><value>Run total</value></data>
+  <data name="OpenStep" xml:space="preserve"><value>Open step {0} in the graph</value></data>
+  <data name="EstimatedTokens" xml:space="preserve"><value>Result estimate: ≈ {0} tokens</value></data>
+  <data name="Collecting" xml:space="preserve"><value>Usage is being collected.</value></data>
+  <data name="UsageUnavailable" xml:space="preserve"><value>Token usage is unavailable.</value></data>
+  <data name="PartialUsage" xml:space="preserve"><value>Partial coverage. Totals include the counts reported so far.</value></data>
+  <data name="SavedTotalsOnly" xml:space="preserve"><value>Only totals were recorded for this execution.</value></data>
+  <data name="ReportedUsage" xml:space="preserve"><value>Usage reported by the model provider.</value></data>
+  <data name="RunStarted" xml:space="preserve"><value>Receive request</value></data>
+  <data name="RunEnded" xml:space="preserve"><value>Finish execution</value></data>
+  <data name="ModelAfterAndRequestsTool" xml:space="preserve"><value>Model call after tool result, requesting a tool</value></data>
+  <data name="ModelRequestsTool" xml:space="preserve"><value>Model call · tool request</value></data>
+  <data name="ModelAfterTool" xml:space="preserve"><value>Model call · after tool result</value></data>
+  <data name="ModelCall" xml:space="preserve"><value>Model call</value></data>
+  <data name="SavedStepUsage" xml:space="preserve"><value>Recorded step usage</value></data>
+  <data name="Unassigned" xml:space="preserve"><value>Unassigned calls</value></data>
+  <data name="Unavailable" xml:space="preserve"><value>Unavailable</value></data>
+  <data name="Status.Succeeded" xml:space="preserve"><value>Succeeded</value></data>
+  <data name="Status.Failed" xml:space="preserve"><value>Failed</value></data>
+  <data name="Status.Cancelled" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="Status.Denied" xml:space="preserve"><value>Denied</value></data>
+  <data name="Status.Running" xml:space="preserve"><value>Running</value></data>
+  <data name="Status.Skipped" xml:space="preserve"><value>Skipped</value></data>
+  <data name="Status.NotStarted" xml:space="preserve"><value>Not started</value></data>
+  <data name="Status.TimedOut" xml:space="preserve"><value>Timed out</value></data>
+  <data name="Status.Waiting" xml:space="preserve"><value>Waiting</value></data>
+  <data name="ToolResponses" xml:space="preserve"><value>Tool responses</value></data>
+  <data name="CallId" xml:space="preserve"><value>Call ID</value></data>
+  <data name="InvocationId" xml:space="preserve"><value>Invocation ID</value></data>
+  <data name="Provider" xml:space="preserve"><value>Provider</value></data>
+  <data name="ShowToolInput" xml:space="preserve"><value>View tool results sent to the model</value></data>
+  <data name="ModelToolInput" xml:space="preserve"><value>Tool results sent to the model</value></data>
+  <data name="NoModelToolInput" xml:space="preserve"><value>No tool results were retained for this call.</value></data>
+  <data name="ShowCaptureData" xml:space="preserve"><value>View data</value></data>
+  <data name="TechnicalDetails" xml:space="preserve"><value>Technical details</value></data>
+  <data name="CloseCapture" xml:space="preserve"><value>Close response</value></data>
+  <data name="RetryCapture" xml:space="preserve"><value>Retry</value></data>
+  <data name="RawCapture" xml:space="preserve"><value>Raw text</value></data>
+  <data name="CopyCapture" xml:space="preserve"><value>Copy raw text</value></data>
+  <data name="DownloadFailed" xml:space="preserve"><value>The capture could not be downloaded.</value></data>
+  <data name="AttemptCount" xml:space="preserve"><value>{0} attempts</value></data>
+</root>

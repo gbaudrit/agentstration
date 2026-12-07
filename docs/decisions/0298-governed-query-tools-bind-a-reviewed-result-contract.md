@@ -1,4 +1,4 @@
-# ADR-0294 — Governed Query Tools bind a reviewed result contract
+# ADR-0298 — Governed Query Tools bind a reviewed result contract
 
 ## Status
 

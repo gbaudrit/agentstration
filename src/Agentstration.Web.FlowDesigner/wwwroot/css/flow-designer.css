@@ -294,9 +294,14 @@
 
 .flow-designer-page:has(.step-settings-backdrop) .designer-view-controls{visibility:hidden}
 
-.flow-designer-page>.dialog-backdrop:has(.run-dialog){z-index:140}
-.flow-designer-page .run-dialog{display:flex;flex-direction:column;width:min(1100px,calc(100vw - 48px));max-width:1100px;max-height:calc(100dvh - 48px);min-height:min(650px,calc(100dvh - 48px));box-sizing:border-box;overflow:hidden}
-.flow-designer-page .run-dialog .flow-run-input{flex:1;min-height:0;overflow:auto}
-.flow-designer-page .run-dialog textarea{min-height:320px;max-height:60dvh;resize:vertical}
-.flow-designer-page .run-dialog .dialog-actions{flex-shrink:0;flex-wrap:wrap}
-@media(max-width:600px){.flow-designer-page>.dialog-backdrop:has(.run-dialog){padding:10px}.flow-designer-page .run-dialog{width:calc(100vw - 20px);max-height:calc(100dvh - 20px);min-height:0;padding:16px}.flow-designer-page .run-dialog textarea{min-height:240px}.flow-designer-page .run-dialog .dialog-actions button{flex:1}}
+dialog.flow-draft-run-dialog {
+    width: min(1100px, calc(100vw - 48px));
+    max-width: 1100px;
+    max-height: calc(100dvh - 2rem);
+    overflow: auto;
+}
+.flow-draft-run-content { display: grid; gap: var(--space-4); min-width: 0; }
+.flow-draft-run-content h2, .flow-draft-run-content h3 { margin: 0 0 var(--space-2); }
+dialog.flow-draft-run-dialog textarea { min-height: 320px; max-height: 60dvh; resize: vertical; }
+dialog.flow-draft-run-dialog .dialog-actions { flex-wrap: wrap; }
+@media(max-width:600px){dialog.flow-draft-run-dialog{width:calc(100vw - 20px);max-height:calc(100dvh - 20px);padding:16px}dialog.flow-draft-run-dialog textarea{min-height:240px}dialog.flow-draft-run-dialog .dialog-actions button{flex:1}}

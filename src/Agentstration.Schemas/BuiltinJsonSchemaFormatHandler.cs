@@ -143,7 +143,7 @@ public sealed partial class BuiltinJsonSchemaFormatHandler : ISchemaFormatHandle
         ValidateNumber(schema, "exclusiveMaximum", path, issues);
 
         if (schema.TryGetProperty("format", out var format) && format.ValueKind == JsonValueKind.String
-            && format.GetString() is not ("uri" or "date-time"))
+            && format.GetString() is not ("uri" or "date-time" or "uuid"))
             Add(issues, PropertyPath(path, "format"), "json_schema_format_unsupported",
                 $"Format '{format.GetString()}' is not supported by the built-in handler.");
 
@@ -302,6 +302,9 @@ public sealed partial class BuiltinJsonSchemaFormatHandler : ISchemaFormatHandle
         if (string.Equals(Text(schema, "format"), "date-time", StringComparison.Ordinal)
             && !Json.Schema.Formats.DateTime.Validate(JsonSerializer.SerializeToElement(value), out _))
             Add(issues, path, "json_schema_instance_format", "The value must be an RFC 3339 date-time.");
+        if (string.Equals(Text(schema, "format"), "uuid", StringComparison.Ordinal)
+            && !Json.Schema.Formats.Uuid.Validate(JsonSerializer.SerializeToElement(value), out _))
+            Add(issues, path, "json_schema_instance_format", "The value must be a UUID.");
     }
 
     private static void ValidateNumericValue(JsonElement schema, JsonElement value, string path,

@@ -2,7 +2,8 @@
 <root>
   <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader><resheader name="version"><value>2.0</value></resheader><resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader><resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="EditorMode"><value>Schema editor mode</value></data><data name="Visual"><value>Visual</value></data><data name="Source"><value>Source</value></data><data name="Preview"><value>Preview</value></data>
-  <data name="SourceOnly"><value>This definition uses constructs that the visual editor cannot safely modify. Continue in source mode; the document is preserved without transformation.</value></data>
+  <data name="SourceOnly"><value>This definition cannot be edited in the visual editor. Edit it as JSON.</value></data>
+  <data name="SourceOnlyPreview"><value>This definition cannot be edited in the visual editor. Edit it as JSON, then use Preview to enter and validate sample data.</value></data>
   <data name="DefinitionSource"><value>JSON Schema source</value></data><data name="ApplySource"><value>Apply source</value></data><data name="InvalidJson"><value>The source is not valid JSON: {0}</value></data>
   <data name="DefinitionValid"><value>The definition is valid for the selected format and dialect.</value></data><data name="DefinitionInvalid"><value>The definition contains validation issues.</value></data>
   <data name="Properties"><value>Properties</value></data><data name="AddProperty"><value>Add property</value></data><data name="PropertyName"><value>Property name</value></data><data name="Type"><value>Type</value></data><data name="Required"><value>Required</value></data><data name="Description"><value>Description</value></data><data name="Default"><value>Default (JSON)</value></data><data name="Enum"><value>Allowed strings (one per line)</value></data><data name="Minimum"><value>Minimum</value></data><data name="Maximum"><value>Maximum</value></data><data name="MinimumLength"><value>Minimum length</value></data><data name="MaximumLength"><value>Maximum length</value></data><data name="Remove"><value>Remove</value></data>
@@ -17,4 +18,9 @@
   <data name="Issue.transformation_definition_invalid" xml:space="preserve"><value>Provide exact engine and input/output Schema versions, namespace aliases and bounded mapping rules.</value></data>
   <data name="NativeDefinitionSource" xml:space="preserve"><value>Native definition</value></data>
   <data name="LoadingEditor" xml:space="preserve"><value>Loading the source editor…</value></data>
+  <data name="Issue.json_schema_instance_format"><value>The value does not match the declared format.</value></data>
+  <data name="Issue.json_schema_instance_type"><value>Use a value of the declared type.</value></data>
+  <data name="Issue.json_schema_instance_required"><value>This property is required.</value></data>
+  <data name="Issue.json_schema_instance_enum"><value>Select one of the allowed values.</value></data>
+  <data name="Issue.json_schema_instance_oneof"><value>The value must match exactly one alternative.</value></data>
 </root>

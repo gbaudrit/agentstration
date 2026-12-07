@@ -606,11 +606,13 @@ public sealed class ManagedFlowToolExecutor(
                 PrincipalId = request.Scope.PrincipalId,
                 RunId = request.RunId,
                 FlowStepId = request.StepName,
+                ScopeRef = request.Scope.ScopeRef,
+                PersistResponse = request.PersistToolResponses,
                 CorrelationId = request.CorrelationId,
                 SecretInputs = request.SecretInputs,
                 TransientPayloads = request.TransientPayloads,
                 HasSensitiveArguments = request.TransientPayloads || request.SecretInputs.Count > 0,
-                PersistArguments = request.TransientPayloads || request.SecretInputs.Count > 0 ? false : null,
+                PersistArguments = request.TransientPayloads || request.SecretInputs.Count > 0 ? false : request.PersistToolArguments,
                 Arguments = effectiveArguments.Clone()
             }, cancellationToken);
             Agentstration.Schemas.DataContracts.Validate(outputContract, result ?? JsonSerializer.SerializeToElement<object?>(null), "tool-output", request.RunId, request.StepName);

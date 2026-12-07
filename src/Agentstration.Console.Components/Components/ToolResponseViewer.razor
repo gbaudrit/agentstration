@@ -1,0 +1,157 @@
+@using System.Globalization
+@using System.Text
+@using System.Text.Json
+@implements IAsyncDisposable
+@inject IToolGovernanceAuditClient AuditClient
+@inject IJSRuntime JS
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
+
+<div class="tool-response-viewer">
+    <button type="button" class="button-secondary response-trigger" aria-haspopup="dialog" @onclick="OpenAsync">
+        @if (CompactTrigger)
+        {
+            @T("ShowCaptureData")
+        }
+        else
+        {
+            <UiIcon Name="document" />@T(ModelCallId is null ? "ShowResponse" : "ShowToolInput")
+        }
+    </button>
+    <ModalFrame IsOpen="isOpen" TitleId="@titleId" OnClose="Close" Class="tool-response-dialog">
+        <div class="response-window">
+            <header class="response-header">
+                <div>
+                    <h2 id="@titleId">@T(ModelCallId is null ? "Response" : "ModelToolInput")</h2>
+                    @if (Call is { } call) { <code>@call.Name</code> }
+                </div>
+                <button type="button" class="icon-button" autofocus aria-label="@T("CloseCapture")" title="@T("CloseCapture")" @onclick="Close">
+                    <UiIcon Name="close" />
+                </button>
+            </header>
+            @if (loading)
+            {
+                <p class="response-feedback" role="status">@T("Loading")</p>
+            }
+            else if (capture is null)
+            {
+                <div class="response-feedback">
+                    <p role="status">@T("ResponseUnavailable")</p>
+                    <button type="button" class="button-secondary" @onclick="LoadAsync">@T("RetryCapture")</button>
+                </div>
+            }
+            else
+            {
+                <div class="response-toolbar">
+                    <div class="response-info">
+                        <span>@T("ResponseSize", Count(capture.Content.Length), Count(capture.OriginalLength))</span>
+                        @if (capture.IsTruncated) { <p>@T("CaptureTruncated")</p> }
+                    </div>
+                    <div class="response-actions">
+                        @if (formatted is not null)
+                        {
+                            <button type="button" class="button-secondary" aria-pressed="@showRaw.ToString().ToLowerInvariant()" @onclick="() => showRaw = !showRaw">
+                                <TablerIcon Name="code" />@T("RawCapture")
+                            </button>
+                        }
+                        <button type="button" class="button-secondary" @onclick="CopyAsync"><UiIcon Name="copy" />@T("CopyCapture")</button>
+                        <button type="button" class="button-secondary" @onclick="DownloadAsync"><UiIcon Name="download" />@T("Download")</button>
+                    </div>
+                </div>
+                @if (feedback is not null) { <p class="response-feedback" role="status">@feedback</p> }
+                <pre tabindex="0" aria-label="@T(ModelCallId is null ? "ResponsePreview" : "ModelToolInput")">@(showRaw ? capture.Content : formatted ?? capture.Content)</pre>
+            }
+        </div>
+    </ModalFrame>
+</div>
+
+@code {
+    [Parameter] public InspectionToolCall? Call { get; set; }
+    [Parameter] public Guid? ModelCallId { get; set; }
+    [Parameter] public bool CompactTrigger { get; set; }
+    [Parameter, EditorRequired] public ToolExecutionOwnerKind Owner { get; set; }
+    [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
+    [Parameter, EditorRequired] public string RunId { get; set; } = string.Empty;
+
+    private static readonly JsonSerializerOptions FormattedJson = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+    private readonly string titleId = $"tool-response-{Guid.NewGuid():N}";
+    private readonly CancellationTokenSource lifetime = new();
+    private ToolResponseCapture? capture;
+    private string? formatted;
+    private string? feedback;
+    private bool isOpen, loading, showRaw;
+    private IJSObjectReference? module;
+
+    private async Task OpenAsync()
+    {
+        isOpen = true;
+        feedback = null;
+        if (capture is null && !loading) await LoadAsync();
+    }
+
+    private void Close() => isOpen = false;
+
+    private async Task LoadAsync()
+    {
+        loading = true;
+        try
+        {
+            capture = ModelCallId is { } modelCallId
+                ? await AuditClient.GetModelInputAsync(Owner, RunId, Scope, modelCallId, lifetime.Token)
+                : await AuditClient.GetResponseAsync(Owner, RunId, Scope, Call!.CallId, Call.InvocationId, lifetime.Token);
+            formatted = FormatJson(capture);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException) { }
+        finally { loading = false; }
+    }
+
+    private static string? FormatJson(ToolResponseCapture response)
+    {
+        if (response.IsTruncated || response.Content.Length > 65_536) return null;
+        try
+        {
+            using var json = JsonDocument.Parse(response.Content);
+            return json.RootElement.ValueKind is JsonValueKind.Object or JsonValueKind.Array
+                ? JsonSerializer.Serialize(json.RootElement, FormattedJson)
+                : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private Task CopyAsync() => SendCaptureAsync(copy: true);
+    private Task DownloadAsync() => SendCaptureAsync(copy: false);
+
+    private async Task SendCaptureAsync(bool copy)
+    {
+        if (capture is null) return;
+        feedback = null;
+        try
+        {
+            module ??= await JS.InvokeAsync<IJSObjectReference>("import", lifetime.Token,
+                "./_content/Agentstration.Console.Components/execution-inspection.js");
+            using var streamReference = new DotNetStreamReference(new MemoryStream(Encoding.UTF8.GetBytes(capture.Content)));
+            await module.InvokeVoidAsync(copy ? "copyCapture" : "downloadCapture", lifetime.Token, streamReference);
+            if (copy) feedback = Shared["Copied"];
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (JSDisconnectedException) { }
+        catch (JSException) { feedback = copy ? Shared["CopyFailed"] : Localizer["DownloadFailed"]; }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await lifetime.CancelAsync();
+        lifetime.Dispose();
+        if (module is null) return;
+        try { await module.DisposeAsync(); }
+        catch (JSDisconnectedException) { }
+    }
+
+    private static string Count(int length) => length.ToString("N0", CultureInfo.CurrentCulture);
+    private string T(string key, params object[] arguments) => Localizer[key, arguments];
+}

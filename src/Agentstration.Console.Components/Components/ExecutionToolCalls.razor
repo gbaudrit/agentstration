@@ -1,0 +1,92 @@
+@using System.Globalization
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Localizer
+
+<section class="execution-tool-calls @(Embedded ? "execution-tool-calls-embedded" : "panel")" aria-label="@T("ToolCalls")">
+    <div class="tool-call-header">
+        @if (Embedded)
+        {
+            <h3><TablerIcon Name="tools" />@T("ToolCalls")</h3>
+        }
+        else
+        {
+            <h2>@T("ToolCalls")</h2>
+        }
+        @if (Agents.Length > 1)
+        {
+            <FormField Label="@T("Agent")">
+                <ClearableSelect @bind-Value="selectedAgent" AllowClear="false">
+                    <option value="">@T("AllAgents")</option>
+                    @foreach (var agent in Agents)
+                    {
+                        <option value="@agent">@agent</option>
+                    }
+                </ClearableSelect>
+            </FormField>
+        }
+    </div>
+    @if (Calls.Count == 0)
+    {
+        <p class="muted">@T("NoToolCalls")</p>
+    }
+    else
+    {
+        <DataGrid TItem="InspectionToolCall[]" Items="VisibleCalls">
+            <Header>
+                <tr>
+                    <th scope="col">@T("Tool")</th>
+                    <th scope="col">@T("Agent")</th>
+                    @if (Owner == ToolExecutionOwnerKind.FlowRun) { <th scope="col">@T("Step")</th> }
+                    <th scope="col">@T("Status")</th>
+                    <th scope="col">@T("Duration")</th>
+                    <th scope="col">@T("ResultTokens")</th>
+                </tr>
+            </Header>
+            <Row Context="attempts">
+                @{
+                    var first = attempts[0];
+                    var latest = attempts[^1];
+                    var key = (first.CallId, first.InvocationId);
+                    var open = expanded.Contains(key);
+                }
+                <tr @key="key">
+                    <td class="collection-identity-cell">
+                        <ExecutionToolCallSummary Attempts="attempts" Expanded="open" OnToggle="() => Toggle(key)" />
+                    </td>
+                    <td>@(first.Agent ?? "—")</td>
+                    @if (Owner == ToolExecutionOwnerKind.FlowRun) { <td>@(first.Step ?? "—")</td> }
+                    <td><StatusBadge Text="@T(ExecutionInspectionPresentation.StatusKey(latest.Status))" Status="@PlatformDashboardService.ToStatus(latest.Status)" /></td>
+                    <td>@(latest.DurationMilliseconds is { } elapsed ? T("Milliseconds", elapsed.ToString("N0", CultureInfo.CurrentCulture)) : "—")</td>
+                    <td>@(latest.EstimatedResultTokens is { } estimate ? $"≈ {estimate.ToString("N0", CultureInfo.CurrentCulture)}" : "—")</td>
+                </tr>
+                @if (open)
+                {
+                    <tr class="tool-call-detail-row">
+                        <td colspan="@(Owner == ToolExecutionOwnerKind.FlowRun ? 6 : 5)">
+                            @foreach (var attempt in attempts)
+                            {
+                                <ExecutionToolDetail @key="attempt.InvocationId" Call="attempt" ShowEstimate="@(attempts.Length > 1)" Owner="Owner" Scope="Scope" RunId="@RunId" />
+                            }
+                        </td>
+                    </tr>
+                }
+            </Row>
+        </DataGrid>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<InspectionToolCall> Calls { get; set; } = [];
+    [Parameter, EditorRequired] public ToolExecutionOwnerKind Owner { get; set; }
+    [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
+    [Parameter, EditorRequired] public string RunId { get; set; } = string.Empty;
+
+    [Parameter] public bool Embedded { get; set; }
+
+    private readonly HashSet<(string, string)> expanded = [];
+    private string selectedAgent = string.Empty;
+    private string[] Agents => Calls.Select(call => call.Agent).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+    private IReadOnlyList<InspectionToolCall[]> VisibleCalls =>
+        ExecutionInspectionProjection.GroupToolAttempts(Calls.Where(call => selectedAgent.Length == 0 || call.Agent == selectedAgent)).ToArray();
+    private void Toggle((string, string) key) { if (!expanded.Add(key)) expanded.Remove(key); }
+    private string T(string key, params object[] arguments) => Localizer[key, arguments];
+}

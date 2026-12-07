@@ -67,7 +67,7 @@ sequence without weakening either contract.
 
 - Accepted resource JSON gains optional expansion metadata; no relational migration
   or rewrite of immutable publications is required.
-- The unreleased `artifact.explode@1.0.0` descriptor changes. As with ADR-0281,
+- The unreleased `artifact.explode@1.0.0` descriptor changes. As with ADR-0296,
   disposable Development catalogues may be reseeded explicitly; user data and
   accepted versions are never reset automatically.
 - Existing Storage and Artifact authorization, acquisition leases, cancellation,

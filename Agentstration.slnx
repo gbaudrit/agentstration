@@ -30,6 +30,9 @@
     <Project Path="awp/src/Agentstration.Awp.Abstractions/Agentstration.Awp.Abstractions.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/Agentstration.DependencyGraph/Agentstration.DependencyGraph.csproj" />
+    <Project Path="src/Agentstration.ResourceGraph.Contracts/Agentstration.ResourceGraph.Contracts.csproj" />
+    <Project Path="src/Agentstration.ResourceGraph/Agentstration.ResourceGraph.csproj" />
     <Project Path="src/Agentstration.Functions.Abstractions/Agentstration.Functions.Abstractions.csproj" />
     <Project Path="src/Agentstration.Functions.Api/Agentstration.Functions.Api.csproj" />
     <Project Path="src/Agentstration.Functions.Builtins/Agentstration.Functions.Builtins.csproj" />
@@ -210,7 +213,10 @@
     <Project Path="src/Agentstration.Workplace.Api/Agentstration.Workplace.Api.csproj" />
     <Project Path="src/Agentstration.Workplace.Web/Agentstration.Workplace.Web.csproj" />
   </Folder>
-  <Folder Name="/tests/" />
+  <Folder Name="/tests/">
+    <Project Path="tests/Agentstration.DependencyGraph.Tests/Agentstration.DependencyGraph.Tests.csproj" />
+    <Project Path="tests/Agentstration.ResourceGraph.Tests/Agentstration.ResourceGraph.Tests.csproj" />
+  </Folder>
   <Folder Name="/tests/Api/">
     <Project Path="tests/Agentstration.Api.Tests/Agentstration.Api.Tests.csproj" />
     <Project Path="tests/Agentstration.Api.Flows.Tests/Agentstration.Api.Flows.Tests.csproj" />

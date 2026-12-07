@@ -11,7 +11,7 @@ by concrete native function identities. The implementation of #1373 and PR #1453
 already dispatches execution through INativeTransformationFunction, but sequence
 analysis, compilation, XML declaration exposure, preview eligibility and catalog
 provisioning still know particular implementations. This decision refines the
-implementation placement described by ADR-0260, ADR-0281 and ADR-0283 without
+implementation placement described by ADR-0260, ADR-0296 and ADR-0283 without
 rewriting their historical decisions or changing published resource contracts.
 
 ## Decision

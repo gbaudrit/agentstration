@@ -20,11 +20,23 @@ public sealed record RuntimeGovernedModelRequest(
     WorkspaceId WorkspaceId,
     Guid PrincipalId)
 {
+    public string? RunId { get; init; }
+    public string? StepName { get; init; }
+    public Guid? TurnId { get; init; }
+    public bool AllowToolInputCapture { get; init; }
     public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)
         : TenantId != Guid.Empty
             ? ResourceScopeRef.Tenant(TenantId)
             : ResourceScopeRef.Instance;
+}
+
+public sealed record RuntimeModelCall(
+    Guid Id, string AgentName, Guid? TurnId, DateTimeOffset StartedAt, bool Succeeded,
+    bool RequestedTools, bool ReceivedToolResults, AgentExecutionUsage Usage,
+    string? Provider = null, string? Model = null)
+{
+    public bool HasToolInput { get; init; }
 }
 
 public sealed record RuntimeGovernedModelResponse(
@@ -59,6 +71,9 @@ public sealed record RuntimeGovernedToolRequest(
     JsonElement? Arguments,
     bool? PersistArguments)
 {
+    public string? StepName { get; init; }
+    public bool? PersistResponse { get; init; }
+    public bool HasSecretInputs { get; init; }
     public bool TransientPayloads { get; init; }
     public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)

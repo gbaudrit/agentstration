@@ -1,6 +1,11 @@
 export const SupportedTestLocales = ['en-US', 'fr-FR'] as const;
 export type SupportedTestLocale = typeof SupportedTestLocales[number];
 
+export const ExecutionInspectionTextByLocale = {
+  'en-US': { tokens: 'Tokens', runDraft: 'Run draft', retainToolArguments: 'Retain tool arguments', retainToolResponse: 'Retain tool responses' },
+  'fr-FR': { tokens: 'Tokens', runDraft: 'Exécuter le brouillon', retainToolArguments: 'Conserver les arguments des outils', retainToolResponse: 'Conserver les réponses des outils' },
+} satisfies Record<SupportedTestLocale, { tokens: string; runDraft: string; retainToolArguments: string; retainToolResponse: string }>;
+
 export const AgentOverviewMetricsByLocale = {
   'en-US': ['Desired generation', 'Active generation', 'Deployment'],
   'fr-FR': ['Génération souhaitée', 'Génération active', 'Déploiement'],
@@ -111,7 +116,11 @@ export interface ExpectedText {
     workspace: string;
     globalAdministration: string;
     tenantAdministration: string;
+    unavailableTitle: string;
+    resourceList: string;
     confirmDiscard: string;
+    cancel: string;
+    discard: string;
   };
   inheritedResource: {
     title: string;
@@ -195,7 +204,11 @@ export const ExpectedTextByLocale = {
       workspace: 'Workspace',
       globalAdministration: 'Global administration',
       tenantAdministration: 'Tenant administration',
-      confirmDiscard: 'You have unsaved changes. Discard them and change context?',
+      unavailableTitle: 'Resource unavailable in this context',
+      resourceList: 'Go to the resource list',
+      confirmDiscard: 'Your unsaved changes will be lost.',
+      cancel: 'Cancel',
+      discard: 'Discard',
     },
     inheritedResource: {
       title: 'View only',
@@ -277,7 +290,11 @@ export const ExpectedTextByLocale = {
       workspace: 'Workspace',
       globalAdministration: 'Administration globale',
       tenantAdministration: 'Administration du Tenant',
-      confirmDiscard: 'Des modifications ne sont pas enregistrées. Les abandonner et changer de contexte ?',
+      unavailableTitle: 'Ressource indisponible dans ce périmètre',
+      resourceList: 'Allez à la liste des ressources',
+      confirmDiscard: 'Vos modifications non enregistrées seront perdues.',
+      cancel: 'Annuler',
+      discard: 'Abandonner',
     },
     inheritedResource: {
       title: 'Consultation uniquement',

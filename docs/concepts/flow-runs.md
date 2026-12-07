@@ -10,7 +10,15 @@ A Flow is reusable configuration; a FlowRun is execution history. A Runtime Run 
 
 Every Flow Run starts with token usage in the `Collecting` state. When the Run becomes terminal, Agentstration deterministically consolidates provider-neutral usage from its final persisted Agent steps and stores it atomically with the terminal status. `tokenUsage.direct` covers invocations owned by the Run; `tokenUsage.inclusive` adds the final inclusive consolidation of each direct child Flow Run exactly once. The Workspace-scoped detail API returns this stored outcome without traversing the descendant graph.
 
-Each total independently exposes provider-reported input, output, and total tokens together with invocation counts and `Complete`, `Partial`, or `Unavailable` coverage. Missing provider usage remains unknown rather than becoming a measured zero. A partial total includes only reported values and is operational telemetry, not billing data. The Console shows a collecting message for active Runs and both final totals on the Summary tab once execution ends, while Activity retains per-step usage. Live totals are intentionally outside this lifecycle.
+An Agent step accumulates usage from every recorded model round, including requests that call a Tool and requests that send the result back to the model. The Console **Tokens** section shows steps in execution order with expandable model and Tool calls, step subtotals and the cumulative token count. The scope selector includes child Flow Runs using their stored totals and links to their detail.
+
+Each total exposes provider-reported input, output, and total tokens with coverage. For older executions, persisted step aggregates are used when model-call detail is unavailable. A partial total includes only the counts reported by the provider. The Overview continues to show the final Direct and Inclusive usage.
+
+### Tool call details
+
+Activity and Causality show the Agent, owning step, status and duration of Tool attempts. The **Retain tool arguments** and **Retain tool responses** switches are available for manual published and draft runs. Child runs inherit these settings. API callers set `persistToolArguments` and `persistToolResponses` on a Flow submission. The host can set `Agentstration:ToolExecution:PersistResponses` for submissions that leave the option unspecified. Captured text is capped by `Agentstration:ToolExecution:MaximumResponseLength`, which defaults to 65,536 characters.
+
+Open a Tool attempt and select **View raw tool response** to load the retained text. In **Activity** or **Tokens**, a model call can show the Tool results passed to the model client, with their call IDs. For Crawl4AI, `web_crawl` returns the page and corpus references, and a separate `content_read` can return a Base64 chunk of their contents. OllamaSharp serializes the tool result into a `tool` message whose content contains `CallId` and `Result`. The response opens in a scrollable dialog with the full retained text and the host truncation status. Complete JSON responses can be read with indentation when they fit the formatting limit. The dialog offers a raw view, copy, and download for the retained text. The Tool result token estimate is based on serialized UTF-8 size and is excluded from the model usage totals.
 
 ## Durable execution scope
 

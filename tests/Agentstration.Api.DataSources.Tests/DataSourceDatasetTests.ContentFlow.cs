@@ -79,11 +79,14 @@ public sealed partial class DataSourceDatasetTests
         FlowCompositionCall[] calls = [new() { Flow = new(flowId.Value, FlowCallVersionStrategy.Exact, "1.0.0", ResourceNamespace.Default, Owner) }];
         using (var draftResponse = await client.PostAsJsonAsync($"/api/flows/{flowId.Value}/versions/1.0.0/draft?scopeRef=%2Finstance", new { }))
             Assert.AreEqual(HttpStatusCode.OK, draftResponse.StatusCode, await draftResponse.Content.ReadAsStringAsync());
-        using (var draftRunResponse = await client.PostAsJsonAsync($"/api/flows/{flowId.Value}/draft/runs?scopeRef=%2Finstance", new { input = raw.GetProperty("content") }))
+        using (var draftRunResponse = await client.PostAsJsonAsync($"/api/flows/{flowId.Value}/draft/runs?scopeRef=%2Finstance", new { input = raw.GetProperty("content"), persistToolArguments = true, persistToolResponses = true }))
         {
             Assert.AreEqual(HttpStatusCode.Accepted, draftRunResponse.StatusCode, await draftRunResponse.Content.ReadAsStringAsync());
             var draftRun = (await draftRunResponse.Content.ReadFromJsonAsync<FlowRun>())!;
             Assert.AreEqual(JsonValueKind.String, draftRun.Input.ValueKind);
+            Assert.IsTrue(draftRun.PersistToolArguments);
+            Assert.IsTrue(draftRun.PersistToolResponses);
+            Assert.AreEqual(draftRun.DefinitionSnapshot.DefinitionHash, draftRun.DefinitionHash);
             Assert.HasCount(4, draftRun.DefinitionSnapshot.Graph!.Steps.OfType<ToolFlowStepDefinition>().Where(step => step.FunctionBinding is not null));
             Assert.IsNotNull(draftRun.DefinitionSnapshot.SchemaBindings!["$.content.outputs[completed]"].ArtifactContent);
         }

@@ -50,7 +50,7 @@ public sealed class RegistrationContractTests
             [typeof(IPackResourceHandler)] = (12, ServiceLifetime.Singleton),
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
-            [typeof(IToolExecutionEventSink)] = (2, ServiceLifetime.Singleton),
+            [typeof(IToolExecutionEventSink)] = (3, ServiceLifetime.Singleton),
             [typeof(IInternalMcpToolDefinitionProvider)] = (57, ServiceLifetime.Singleton),
             [typeof(IInternalMcpToolHandler)] = (57, ServiceLifetime.Singleton),
             [typeof(IFlowVersionActivationGuard)] = (4, ServiceLifetime.Singleton),

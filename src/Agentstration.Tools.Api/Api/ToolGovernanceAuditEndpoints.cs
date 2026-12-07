@@ -11,7 +11,44 @@ public static class ToolGovernanceAuditEndpoints
     {
         endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}", ListAsync)
             .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}/response", GetResponseAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}/model-calls/{modelCallId:guid}/tool-input", GetModelInputAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         return endpoints;
+    }
+
+    private static Task<IResult> GetResponseAsync(string ownerKind, string runId, string toolCallId,
+        string invocationId, string? scopeRef, HttpResponse response, IToolGovernanceAuditReader reader,
+        ICurrentRequestContext requestContext, CancellationToken cancellationToken) =>
+        ReadCaptureAsync(ownerKind, runId, scopeRef, response, requestContext, query =>
+            reader.GetResponseAsync(query with { ToolCallId = toolCallId, InvocationId = invocationId }, cancellationToken));
+
+    private static Task<IResult> GetModelInputAsync(string ownerKind, string runId, Guid modelCallId,
+        string? scopeRef, HttpResponse response, IToolGovernanceAuditReader reader, ICurrentRequestContext requestContext,
+        CancellationToken cancellationToken) =>
+        ReadCaptureAsync(ownerKind, runId, scopeRef, response, requestContext, query =>
+            reader.GetModelInputAsync(query, modelCallId, cancellationToken));
+
+    private static async Task<IResult> ReadCaptureAsync(string ownerKind, string runId, string? scopeRef, HttpResponse response,
+        ICurrentRequestContext requestContext, Func<ToolGovernanceAuditQuery, Task<ToolResponseCapture?>> read)
+    {
+        response.Headers.CacheControl = "no-store";
+        try
+        {
+            var capture = await read(new ToolGovernanceAuditQuery
+            {
+                OwnerKind = ParseOwnerKind(ownerKind),
+                RunId = runId,
+                ScopeRef = RequestedScope(requestContext, scopeRef)
+            });
+            return capture is null ? Results.NotFound() : Results.Ok(capture);
+        }
+        catch (ToolGovernanceAuditRunNotFoundException) { return Results.NotFound(); }
+        catch (ToolGovernanceAuditValidationException exception)
+        {
+            return Results.Problem(statusCode: 400, title: exception.Code, detail: exception.Message);
+        }
     }
 
     private static async Task<IResult> ListAsync(

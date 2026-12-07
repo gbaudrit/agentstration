@@ -9743,13 +9743,13 @@
     },
     {
       "id": "flow-run-details-tool-invocations",
-      "source": "src/Agentstration.Console.Components/Components/Pages/FlowRunDetails.razor",
+      "source": "src/Agentstration.Console.Components/Components/ExecutionToolCalls.razor",
       "host": "console",
       "routes": [
         "/flow-runs/{RunId}"
       ],
       "renderer": "native-specialized",
-      "adaptation": "Keep execution grouping, correlation and bounded event buffers; existing exact scoped links, business details and common status primitives remain domain-owned.",
+      "adaptation": "The shared Tool table groups attempts by logical call and identifies the Agent, step, outcome and estimated result size.",
       "validation": "source-adopted-and-regression-mapped",
       "verification": {
         "sourceReviewed": true,
@@ -15826,7 +15826,7 @@
     },
     {
       "id": "flow-run-details-tool-attempt-history",
-      "source": "src/Agentstration.Console.Components/Components/Pages/FlowRunDetails.razor",
+      "source": "src/Agentstration.Console.Components/Components/ExecutionToolCalls.razor",
       "host": "console",
       "routes": [
         "/flow-runs/{RunId}"
@@ -16462,14 +16462,14 @@
     },
     {
       "id": "agent-runner-tool-invocation-history",
-      "source": "src/Agentstration.Console.Components/Components/Pages/AgentRunner.razor",
+      "source": "src/Agentstration.Console.Components/Components/ExecutionToolCalls.razor",
       "host": "console",
       "routes": [
         "/agents/{Name}/run",
         "/runs/{RunId}"
       ],
       "renderer": "native-specialized",
-      "adaptation": "Tool invocation diagnostics retain current state, exact governance links and complete input/output evidence.",
+      "adaptation": "The shared Tool table groups attempts by logical call and exposes each outcome, exact governance link and retained arguments or response.",
       "validation": "source-adopted-and-regression-mapped",
       "discoveredDuring": "2026-11-13 compact rollout reconciliation",
       "verification": {
@@ -18219,6 +18219,43 @@
         "implementationPR": 1375,
         "interpretation": "Component tests and desktop/mobile en-US/fr-FR implementation smoke are verified in #1375. Existing route checks do not certify populated preview coverage. The reusable paired-source journey remains gated under #1374."
       }
+    },
+    {
+      "id": "execution-token-chronology",
+      "source": "src/Agentstration.Console.Components/Components/ExecutionTokenDetails.razor",
+      "host": "console",
+      "routes": [
+        "/agents/{Name}/run",
+        "/runs/{RunId}",
+        "/flow-runs/{RunId}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Preserve step grouping, chronological model and Tool calls, running token totals and independently expandable details.",
+      "validation": "implementation-smoke-and-component-tests; reusable-journey-deferred",
+      "verification": {
+        "sourceReviewed": true,
+        "domainSpecifications": [
+          "tests/flow-observability.spec.ts"
+        ],
+        "interpretation": "The browser smoke checks the Tokens table on both execution surfaces. The reusable scenario for independent disclosures and retained data is tracked in #1488."
+      }
+    },
+    {
+      "id": "execution-tool-attempt-technical-details",
+      "source": "src/Agentstration.Console.Components/Components/ExecutionToolDetail.razor",
+      "host": "console",
+      "routes": [
+        "/agents/{Name}/run",
+        "/runs/{RunId}",
+        "/flow-runs/{RunId}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Show the available attempt identifiers, Tool and provider in a read-only configuration table with copy and navigation where applicable.",
+      "validation": "source-reviewed-and-component-tested",
+      "verification": {
+        "sourceReviewed": true,
+        "interpretation": "ExecutionInspectionTests covers the technical table and its disclosure. Reusable browser coverage for retained data is tracked in #1488."
+      }
     }
   ],
   "sourceAudit": [
@@ -18381,6 +18418,21 @@
       "source": "src/Agentstration.Console.Components/Components/FlowRunTimeline.razor",
       "classification": "inventoried",
       "reason": "Functional collections are enumerated in the surface entries, including the compact-rollout reconciliation. Fixed navigation, tabs, enum options and schema-generated form fields remain controls, not extra collections."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/ExecutionTokenDetails.razor",
+      "classification": "inventoried",
+      "reason": "The token chronology and its grouped step details form one execution surface. Embedded Tool attempts reuse the existing attempt details."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/ExecutionToolCalls.razor",
+      "classification": "inventoried",
+      "reason": "Tool calls and attempts are mapped to their Agent and Flow Run usages. The Agent options filter these calls."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/ExecutionToolDetail.razor",
+      "classification": "inventoried",
+      "reason": "The attempt's technical fields form a configuration table shared by the call table and token chronology."
     },
     {
       "source": "src/Agentstration.Console.Components/Components/ModelProfiles/ModelProfilePicker.razor",

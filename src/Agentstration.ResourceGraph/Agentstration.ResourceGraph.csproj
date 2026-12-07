@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Agentstration.DependencyGraph/Agentstration.DependencyGraph.csproj" />
+    <ProjectReference Include="../Agentstration.ResourceGraph.Contracts/Agentstration.ResourceGraph.Contracts.csproj" />
+  </ItemGroup>
+</Project>

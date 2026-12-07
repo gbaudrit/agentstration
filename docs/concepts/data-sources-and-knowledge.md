@@ -413,7 +413,7 @@ prepare its saved sequence result once by sample ID. This supports direct inputs
 publishing production content. Historical Profile inputs without an exact native
 consumption boundary remain unavailable; rendering never starts production acquisition.
 
-See [ADR-0280](../decisions/0280-source-authoring-keeps-contracts-and-raw-samples-separate.md)
+See [ADR-0295](../decisions/0295-source-authoring-keeps-contracts-and-raw-samples-separate.md)
 for lifecycle, compatibility and integration boundaries.
 
 ### Property projection and inactive draft steps
@@ -445,7 +445,7 @@ This unreleased increment changes the `json.project` 1.0.0 descriptor. Reseed di
 Development state before using the new catalogue; retain or back up existing data.
 A fresh `Data:Directory` exercises the normal Development Bootstrap without modifying
 the prior directory. The change does not automatically reset an instance or rewrite
-immutable versions and accepted executions. See [ADR-0281](../decisions/0281-guided-projections-and-disabled-composition-calls.md).
+immutable versions and accepted executions. See [ADR-0296](../decisions/0296-guided-projections-and-disabled-composition-calls.md).
 
 A Data Source can append `artifact.explode` after collection extraction and property
 projection to produce one Artifact per item. Its declared collection root appears
