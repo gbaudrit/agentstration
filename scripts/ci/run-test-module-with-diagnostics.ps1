@@ -11,6 +11,9 @@ param(
     [int] $MinimumExpectedTests,
 
     [ValidateRange(0, [int]::MaxValue)]
+    [int] $MinimumExecutedTests = 0,
+
+    [ValidateRange(0, [int]::MaxValue)]
     [int] $WarningWorkingSetMiB = 0,
 
     [ValidateRange(0, [int]::MaxValue)]
@@ -18,6 +21,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# TRX total includes ignored cases; MTP's minimum counts only executed cases.
+# Keep both requirements so an expected skip cannot hide a missing test.
+$minimumExecuted = if ($MinimumExecutedTests -eq 0) { $MinimumExpectedTests } else { $MinimumExecutedTests }
+if ($minimumExecuted -gt $MinimumExpectedTests) {
+    throw 'MinimumExecutedTests cannot exceed MinimumExpectedTests.'
+}
 $resolvedAssembly = (Resolve-Path -LiteralPath $AssemblyPath).Path
 $resolvedReport = [System.IO.Path]::GetFullPath($ReportPath)
 $reportDirectory = Split-Path -Parent $resolvedReport
@@ -30,7 +39,7 @@ $trxPath = Join-Path $reportDirectory $trxFileName
 $startInfo = [System.Diagnostics.ProcessStartInfo]::new('dotnet')
 $startInfo.ArgumentList.Add($resolvedAssembly)
 $startInfo.ArgumentList.Add('--minimum-expected-tests')
-$startInfo.ArgumentList.Add($MinimumExpectedTests.ToString([System.Globalization.CultureInfo]::InvariantCulture))
+$startInfo.ArgumentList.Add($minimumExecuted.ToString([System.Globalization.CultureInfo]::InvariantCulture))
 $startInfo.ArgumentList.Add('--progress')
 $startInfo.ArgumentList.Add('off')
 $startInfo.ArgumentList.Add('--report-trx')
@@ -115,11 +124,12 @@ $workingSetMiB = [Math]::Round($peakWorkingSetBytes / 1MB, 1)
 $privateMiB = [Math]::Round($peakPrivateBytes / 1MB, 1)
 $aggregateDotnetWorkingSetMiB = [Math]::Round($peakAggregateDotnetWorkingSetBytes / 1MB, 1)
 $moduleName = [System.IO.Path]::GetFileNameWithoutExtension($resolvedAssembly)
+$executedTestCount = $passedTestCount + $failedTestCount
 $failureReasons = @(
     if ($process.ExitCode -ne 0) { 'test-process-exit' }
     if ($testReportStatus -ne 'available') { "test-report-$testReportStatus" }
     # MTP exit code 9 also covers a shortfall after excluding skipped cases.
-    if ($process.ExitCode -eq 9 -or $testCount -lt $MinimumExpectedTests) { 'test-count-below-minimum' }
+    if ($process.ExitCode -eq 9 -or $testCount -lt $MinimumExpectedTests -or $executedTestCount -lt $minimumExecuted) { 'test-count-below-minimum' }
     if ($failedTestCount -gt 0) { 'test-failures' }
     if ($FailureWorkingSetMiB -gt 0 -and $workingSetMiB -ge $FailureWorkingSetMiB) { 'working-set-budget-exceeded' }
 )
@@ -141,7 +151,9 @@ else {
     testCount = $testCount
     passedTestCount = $passedTestCount
     failedTestCount = $failedTestCount
+    executedTestCount = $executedTestCount
     minimumExpectedTests = $MinimumExpectedTests
+    minimumExecutedTests = $minimumExecuted
     durationSeconds = [Math]::Round($stopwatch.Elapsed.TotalSeconds, 3)
     peakWorkingSetMiB = $workingSetMiB
     peakPrivateMemoryMiB = $privateMiB
