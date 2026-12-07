@@ -6,11 +6,42 @@ using Agentstration.Web.Components.Pages;
 using Agentstration.Web.SystemExplorer;
 using Bunit;
 using Bunit.TestDoubles;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Web.Tests;
 
 public sealed partial class SystemExplorerTests
 {
+    [TestMethod]
+    public async Task DockedWorkspaceKeepsTablesOutsideTheStageAndCentersWithoutNavigation()
+    {
+        using var locale = new TestCultureScope("en-US");
+        var client = new StreamClient(); using var context = StreamContext(client);
+        var first = StreamNode(client.Owner, "first"); var second = StreamNode(client.Owner, "second");
+        client.Photo = new([first, second], [new(first.Id, second.Id, "declared-reference")], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
+        var cut = context.Render<Agentstration.Web.Components.Pages.SystemExplorer>();
+        cut.WaitForElement(".explorer-library");
+        Assert.IsTrue(cut.Find(".explorer-library").HasAttribute("hidden"));
+        await cut.Find(".explorer-library-toggle").ClickAsync();
+        Assert.IsFalse(cut.Find(".explorer-library").HasAttribute("hidden"));
+        await cut.Find("[aria-label='Move tables below the diagram']").ClickAsync();
+        Assert.HasCount(1, cut.FindAll(".explorer-bottom-inventory"));
+        Assert.IsEmpty(cut.FindAll(".explorer-stage [data-testid=explorer-resources]"));
+        await cut.FindAll("[data-testid=explorer-node]")[1].QuerySelector("button")!.ClickAsync();
+        Assert.HasCount(1, cut.FindAll(".explorer-stage [data-testid=explorer-selection]"));
+        await cut.Find("[data-selection-maximize]").ClickAsync();
+        var navigation = context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
+        var location = navigation.Uri;
+        await cut.Find("[data-selection-center]").ClickAsync();
+        Assert.AreEqual(location, navigation.Uri);
+        Assert.HasCount(1, cut.FindAll(".explorer-workspace.is-maximized"));
+        var viewport = context.JSInterop.Invocations.Last(call => call.Identifier == "viewport");
+        Assert.AreEqual("node", viewport.Arguments[1]);
+        Assert.AreEqual(second.Id, viewport.Arguments[2]);
+        Assert.HasCount(1, client.Roots);
+        Assert.HasCount(1, cut.FindAll(".explorer-modal-host dialog"));
+    }
+
     [TestMethod]
     public async Task WorkspaceKeepsLocalQueriesAndSelectionAcrossFullscreenWithoutRefetching()
     {

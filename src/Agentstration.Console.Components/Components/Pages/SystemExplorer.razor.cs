@@ -35,7 +35,7 @@ public partial class SystemExplorer
     private bool reloadRequested;
     protected override void OnParametersSet()
     {
-        maximized = false; inspectorOpen = false; inventoryState = new(); showDiagram = RendererQuery != "list"; technicalDiagram = TechnicalQuery; summary = null; visualPage = null; selectedLink = null;
+        maximized = false; inspectorOpen = false; pendingCenter = null; libraryOpen = false; inventoryBelow = false; inventoryState = new(); showDiagram = RendererQuery != "list"; technicalDiagram = TechnicalQuery; summary = null; visualPage = null; selectedLink = null;
         cancellation?.Cancel();
         ++revision;
         loading = true; contextReady = false; page = null; diagramPage = null; selected = null; overlayNotes = null;

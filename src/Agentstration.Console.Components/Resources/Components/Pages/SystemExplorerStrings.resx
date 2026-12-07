@@ -357,4 +357,10 @@
   <data name="RelationsKind.ExternalService" xml:space="preserve"><value>External service</value></data>
   <data name="WorkspaceReceiving" xml:space="preserve"><value>Receiving observation…</value></data>
   <data name="WorkspaceLinks" xml:space="preserve"><value>Links</value></data>
+  <data name="WorkspaceHideLibrary" xml:space="preserve"><value>Hide resource panel</value></data>
+  <data name="WorkspaceShowLibrary" xml:space="preserve"><value>Show resource panel</value></data>
+  <data name="WorkspaceDockLeft" xml:space="preserve"><value>Move lists to the left</value></data>
+  <data name="WorkspaceDockBelow" xml:space="preserve"><value>Move tables below the diagram</value></data>
+  <data name="WorkspaceHideInspector" xml:space="preserve"><value>Hide information panel</value></data>
+  <data name="WorkspaceShowInspector" xml:space="preserve"><value>Show information panel</value></data>
 </root>

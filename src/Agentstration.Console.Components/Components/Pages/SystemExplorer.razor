@@ -118,7 +118,7 @@
     <div class="explorer-observation" role="status"><span class="explorer-status"><TablerIcon Name="info-circle" />@T("WorkspacePartial")</span><span>@Localizer["WorkspaceReceived", page.Nodes.Count, page.Relations.Count]</span>@if (loading) { <span class="explorer-loading">@T("WorkspaceReceiving")</span> }@if (truncated) { <span>@T("LimitReached")</span> }<time datetime="@(page.ObservedAt.ToString("O"))">@(page.ObservedAt.ToLocalTime().ToString("g"))</time></div>
 
     @if (!maximized) { @Workspace }
-    <ModalFrame IsOpen="maximized" TitleId="@workspaceTitleId" Class="explorer-fullscreen-dialog" OnClose="CloseMaximized" OnClosed="RestoreMaximizeFocusAsync">@Workspace</ModalFrame>
+    <div class="explorer-modal-host"><ModalFrame IsOpen="maximized" TitleId="@workspaceTitleId" Class="explorer-fullscreen-dialog" OnClose="CloseMaximized" OnClosed="RestoreMaximizeFocusAsync">@Workspace</ModalFrame></div>
     <details class="explorer-systems"><summary>@T("Systems")</summary>
     <section class="panel" aria-label="@T("Systems")">
         <h2>@T("Systems")</h2><p>@T("SystemsHelp")</p>
@@ -156,29 +156,36 @@
     private RenderFragment Workspace => @<section class="explorer-workspace @(maximized ? "is-maximized" : null)" aria-labelledby="@workspaceTitleId">
             <h2 class="explorer-sr" id="@workspaceTitleId">@T("WorkspaceTitle")</h2>
             <div class="explorer-workspace-toolbar">
+                <button type="button" class="icon-button explorer-library-toggle" aria-label="@T(libraryOpen ? "WorkspaceHideLibrary" : "WorkspaceShowLibrary")" aria-expanded="@libraryOpen" title="@T(libraryOpen ? "WorkspaceHideLibrary" : "WorkspaceShowLibrary")" @onclick="() => libraryOpen = !libraryOpen"><TablerIcon Name="layout-sidebar-right" Class="explorer-left-icon" /></button>
+                <button type="button" class="icon-button" aria-label="@T(inventoryBelow ? "WorkspaceDockLeft" : "WorkspaceDockBelow")" aria-pressed="@inventoryBelow" title="@T(inventoryBelow ? "WorkspaceDockLeft" : "WorkspaceDockBelow")" @onclick="ToggleInventoryDock"><TablerIcon Name="@(inventoryBelow ? "layout-sidebar-right" : "layout-bottombar")" Class="@(inventoryBelow ? "explorer-left-icon" : null)" /></button>
+                <button type="button" class="icon-button" aria-label="@T(inspectorOpen ? "WorkspaceHideInspector" : "WorkspaceShowInspector")" aria-expanded="@inspectorOpen" title="@T(inspectorOpen ? "WorkspaceHideInspector" : "WorkspaceShowInspector")" disabled="@(selected is null && selectedLink is null)" @onclick="() => inspectorOpen = !inspectorOpen"><TablerIcon Name="layout-sidebar-right" /></button>
                 <a class="button-secondary" href="@ExplorerUrl(null)">@T("AllResources")</a>
                 <div class="explorer-window-controls">@if (windowOffset > 0) { <button class="button-secondary" type="button" @onclick="PreviousAsync"><TablerIcon Name="chevron-left" />@T("Previous")</button> }@if (HasNextWindow) { <button class="button-secondary" type="button" @onclick="NextAsync">@T("Next")<TablerIcon Name="chevron-right" /></button> }<span>@Localizer["WindowCount", visualPage?.Nodes.Count ?? 0, page!.Nodes.Count]</span></div>
                 <label><input type="checkbox" @bind="showDiagram" /> @T("Diagram")</label>
                 @if (Perspective != "deployment") { <label><input type="checkbox" checked="@technicalDiagram" @onchange="ChangeTechnical" /> @T("SummaryTechnical")</label> }
                 <button @ref="maximizeButton" type="button" class="button-secondary explorer-maximize" @onclick="ToggleMaximized"><TablerIcon Name="@(maximized ? "arrows-minimize" : "arrows-maximize")" />@T(maximized ? "RelationsRestore" : "RelationsMaximize")</button>
             </div>
-            <div class="explorer-workspace-grid @(inspectorOpen ? "has-selection" : null)">
-                <div class="explorer-workspace-main">
-                    @if (showDiagram && !diagramFailed && page!.Nodes.Count > 0 && (Perspective != "deployment" || configuration is not null && (diagramOptions?.Mode != "observed" || HasPlacement)))
+            <div class="explorer-stage @(inspectorOpen && (selected is not null || selectedLink is not null) ? "has-selection" : null) @(HasCanvas && libraryOpen && !inventoryBelow ? "has-library" : null)">
+                @if (HasCanvas && !inventoryBelow)
+                {
+                    <aside class="explorer-library" hidden="@(!libraryOpen)" aria-label="@T("WorkspaceLists")"><header><strong>@T("WorkspaceLists")</strong><button type="button" class="icon-button" aria-label="@T("WorkspaceHideLibrary")" @onclick="() => libraryOpen = false"><TablerIcon Name="x" /></button></header><div class="explorer-library-content">@Inventory(true)</div></aside>
+                }
+                <div class="explorer-stage-main">
+                    @if (HasCanvas)
                     {
                         <div class="explorer-canvas">
-                            <SystemGraphDiagram @ref="diagram" @key="(revision, windowOffset, Perspective, technicalDiagram, maximized)" Page="visualPage!" FillContainer Options="EffectiveDiagramOptions" RelationshipLabels="RelationshipLabels" OverlayNotes="overlayNotes" Label="@T("DiagramLabel")" Selected="Select" LinkSelected="SelectLink" Failed="DiagramFailed" />
+                            <SystemGraphDiagram @ref="diagram" @key="(revision, windowOffset, Perspective, technicalDiagram, maximized)" Page="visualPage!" FillContainer Options="EffectiveDiagramOptions" LoadingChanged="DiagramLoadingChanged" RelationshipLabels="RelationshipLabels" OverlayNotes="overlayNotes" Label="@T("DiagramLabel")" Selected="Select" LinkSelected="SelectLink" Failed="DiagramFailed" />
                             <div class="explorer-viewport" role="group" aria-label="@T("RelationsViewport")"><button class="icon-button" type="button" title="@T("RelationsZoomIn")" aria-label="@T("RelationsZoomIn")" @onclick="() => diagram?.ZoomInAsync() ?? Task.CompletedTask">+</button><button class="icon-button" type="button" title="@T("RelationsZoomOut")" aria-label="@T("RelationsZoomOut")" @onclick="() => diagram?.ZoomOutAsync() ?? Task.CompletedTask">−</button><button class="icon-button" type="button" title="@T("RelationsFit")" aria-label="@T("RelationsFit")" @onclick="() => diagram?.FitAsync() ?? Task.CompletedTask"><TablerIcon Name="focus-2" /></button></div>
                             <div class="explorer-legend"><span><i></i>@T("WorkspaceManaged")</span><span><TablerIcon Name="cloud" />@T("RelationsKind.ExternalService")</span></div>
                         </div>
                     }
                     @if (diagramFailed) { <p role="status">@T("DiagramUnavailable")</p> }
                     @if (!loading && page!.Nodes.Count == 0) { <EmptyState Title="@T("Empty")" Message="@T("EmptyHelp")" /> }
-                    <SystemExplorerInventory Nodes="page!.Nodes" Links="InventoryLinks" Name="NodeDisplayName" NeighborsHref="NodeExplorerUrl" NodeState="NodeState" RelationKind="RelationKind" LinkTitle="LinkTitle" SelectedNode="@selected?.Id" SelectedLink="@selectedLink?.Id" NodeSelected="Select" LinkSelected="SelectLink" State="inventoryState" StateChanged="value => inventoryState = value" />
+                    @if (!HasCanvas) { <div class="explorer-list-main">@Inventory(false)</div> }
                 </div>
                 @if (inspectorOpen && (selected is not null || selectedLink is not null))
                 {
-                    <SystemExplorerInspector Node="selected" Link="selectedLink" Context="contextScope" Observation="page!.Nodes" RepresentedNodes="SelectedRepresentedNodes" Name="NodeDisplayName" LinkTitle="LinkTitle" RelationKind="RelationKind" DetailsHref="@(selected is null ? null : DetailsUrl(selected))" RecenterHref="@(selected is null ? null : NodeExplorerUrl(selected))" NodeSelected="Select" OnClose="CloseInspector" OnMaximize="ToggleMaximized" Maximized="maximized">
+                    <SystemExplorerInspector Node="selected" Link="selectedLink" Context="contextScope" Observation="page!.Nodes" RepresentedNodes="SelectedRepresentedNodes" Name="NodeDisplayName" LinkTitle="LinkTitle" RelationKind="RelationKind" DetailsHref="@(selected is null ? null : DetailsUrl(selected))" OnRecenter="RecenterSelectedAsync" NodeSelected="Select" OnClose="CloseInspector" OnMaximize="ToggleMaximized" Maximized="maximized">
                         @if (selected is { ExternalService: null })
                         {
                             @if (selected.Identity.Kind is "Agent" or "AgentRevision") { <nav class="explorer-actions"><a class="button-secondary" href="@PerspectiveUrl("definition", selected.Id)">@T("PerspectiveDefinition")</a><a class="button-secondary" href="@PerspectiveUrl("deployment", selected.Id)">@T("PerspectiveDeployment")</a></nav> }
@@ -187,6 +194,8 @@
                     </SystemExplorerInspector>
                 }
             </div>
+            @if (HasCanvas && libraryOpen && inventoryBelow) { <div class="explorer-bottom-inventory">@Inventory(false)</div> }
             <p class="explorer-footnote">@T("WorkspaceSelectionHelp")</p>
         </section>;
+    private RenderFragment Inventory(bool navigator) => @<SystemExplorerInventory Nodes="page!.Nodes" Links="InventoryLinks" Navigator="navigator" Name="NodeDisplayName" NeighborsHref="NodeExplorerUrl" NodeState="NodeState" RelationKind="RelationKind" LinkTitle="LinkTitle" SelectedNode="@selected?.Id" SelectedLink="@selectedLink?.Id" NodeSelected="Select" LinkSelected="SelectLink" State="inventoryState" StateChanged="value => inventoryState = value" />;
 }

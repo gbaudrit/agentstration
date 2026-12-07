@@ -302,6 +302,11 @@ server inventory. The diagram retains its independent bounded window. Exact
 resources/generations remain in the inventory and JSON export; the default
 visual summary groups only presentation.
 
+The inventories open in a collapsible left navigator by default. A dock control
+places the full tables below the diagram, across the complete workspace width.
+The navigator retains search, filters, pagination and the Resources/Links tabs.
+Panels can close independently to maximize the canvas.
+
 Selecting a diagram node or inventory row opens the adjacent inspector. Selecting
 a link shows its readable endpoints, source fields and exact evidence; endpoint
 buttons switch to the corresponding resource preview. `ConsoleGraphResourcePreview`
@@ -309,7 +314,12 @@ adapts the selection into the same neutral `ConsoleResourcePreview` host used by
 resource Relations and inventory previews. Family previews remain independent of
 the graph. Current definitions and proven same-generation groups can load their
 saved Summary; other versions retain received metadata. Fullscreen preserves the
-selection, tab and independent list queries without rereading the stream.
+selection, tab, docking and independent list queries without rereading the stream.
+The native modal fills the complete viewport, with no inherited modal width,
+padding or outer scrolling. Diagram and inspector share the same bounded stage;
+the preview scrolls internally. Centering is a local camera action, preserves the
+URL/fullscreen state and moves the graph window when needed. It does not navigate
+or fetch a different neighborhood.
 
 Connected Services may expose explicitly typed Standard literal HTTP(S) origins
 as auxiliary external-service nodes. They use a cloud icon, neutral browser shape

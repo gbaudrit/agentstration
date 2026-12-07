@@ -7,7 +7,7 @@ import {focusedResourceViewport,resourceViewportAnchor} from './resource-viewpor
 import {DiagramRenderQueue,DiagramRenderInput} from './render-queue';
 import {buildDeploymentModel,DeploymentOptions} from './deployment-model';
 type Callback={invokeMethodAsync(method:string,id:string):Promise<void>};
-type Mount={root:Root; graphviz:GraphvizWasmAdapter; queue:DiagramRenderQueue; revision:number; focusRoot?:string; focusAnchor?:number; viewport?:{zoomIn:()=>unknown;zoomOut:()=>unknown;fit:()=>unknown;focus:()=>unknown;initial:()=>unknown}};
+type Mount={root:Root; graphviz:GraphvizWasmAdapter; queue:DiagramRenderQueue; revision:number; focusRoot?:string; focusAnchor?:number; pendingFocus?:string; viewport?:{zoomIn:()=>unknown;zoomOut:()=>unknown;fit:()=>unknown;focus:(id?:string)=>unknown;initial:()=>unknown}};
 function ThemedDiagram({element,children,revision,fit}:{element:HTMLElement;children:(scheme:'light'|'dark')=>React.ReactNode;revision:object;fit?:()=>void}){
  const shell=element.closest('.app-shell')??document.documentElement;
  const read=()=>shell.classList.contains('theme-dark')?'dark':'light';
@@ -43,15 +43,16 @@ async function apply(element:HTMLElement,mount:Mount,input:DiagramRenderInput,cu
  mount.focusAnchor=input.options?.root?resourceViewportAnchor(input.options.root,input.page.relations):.5;
  mount.root.render(<LikeC4ModelProvider likec4model={layouted}><ThemedDiagram element={element} revision={layouted} fit={fit}>{scheme=><ReactLikeC4 colorScheme={scheme} onInitialized={({xyflow})=>{
   if(!current()||mounts.get(element)!==mount)return;
-  const focus=()=>{
-   if(mounts.get(element)!==mount||!mount.focusRoot)return;
-   const node=xyflow.getNode(mount.focusRoot);if(!node)return;
+  const focus=(id?:string)=>{
+   if(mounts.get(element)!==mount||!(id??mount.focusRoot))return;
+   const target=id??mount.focusRoot!;const node=xyflow.getNode(target);if(!node)return;
+   if(mount.pendingFocus===target)mount.pendingFocus=undefined;
    const bounds=element.getBoundingClientRect();
-   const camera=focusedResourceViewport(bounds.width,bounds.height,xyflow.getNodesBounds([node]),mount.focusAnchor);
+   const camera=focusedResourceViewport(bounds.width,bounds.height,xyflow.getNodesBounds([node]),id ? .5 : mount.focusAnchor);
    if(camera)return xyflow.setViewport(camera,{duration:150});
   };
   mount.viewport={zoomIn:()=>xyflow.zoomIn({duration:150}),zoomOut:()=>xyflow.zoomOut({duration:150}),fit:()=>xyflow.fitView({duration:150}),focus,
-   initial:async()=>{const revision=mount.revision;await xyflow.fitView({duration:0,maxZoom:1});if(mounts.get(element)===mount&&mount.revision===revision&&xyflow.getZoom()<.6)await focus();}};
+   initial:async()=>{const revision=mount.revision;await xyflow.fitView({duration:0,maxZoom:1});if(mounts.get(element)===mount&&mount.revision===revision){if(mount.pendingFocus)await focus(mount.pendingFocus);else if(xyflow.getZoom()<.6)await focus();}}};
  }} viewId="topology" injectFontCss={false} controls={false} enableSearch={false} enableFocusMode={false} enableElementDetails={false} enableRelationshipDetails={false} enableNotations={false} showNavigationButtons={false} nodesSelectable onEdgeClick={(edge)=>{if(!current()||mounts.get(element)!==mount)return;for(const relation of edge.relations){const id=links.get(relation);if(id){input.selectLink?.(id);break;}}}} onNodeClick={(node)=>{const id=ids.get(node.id);if(id&&current()&&mounts.get(element)===mount)input.select(id);}} style={{height:'100%',width:'100%'}} />}</ThemedDiagram></LikeC4ModelProvider>);
  return true;
 }
@@ -69,10 +70,11 @@ export function dispose(element:HTMLElement) {
  if(previous){mounts.delete(element);previous.queue.dispose();previous.root.unmount();previous.graphviz.dispose();element.replaceChildren();}
 }
 
-export function viewport(element:HTMLElement,action:string){
+export function viewport(element:HTMLElement,action:string,nodeId?:string){
  const controls=mounts.get(element)?.viewport;
  if(action==='in')return controls?.zoomIn();
  if(action==='out')return controls?.zoomOut();
  if(action==='fit')return controls?.fit();
  if(action==='focus')return controls?.focus();
+ if(action==='node'&&nodeId){const mount=mounts.get(element);if(mount)mount.pendingFocus=rendererId(nodeId);return controls?.focus(rendererId(nodeId));}
 }
