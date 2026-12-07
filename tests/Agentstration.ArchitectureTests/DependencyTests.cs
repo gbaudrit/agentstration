@@ -1588,7 +1588,7 @@ public sealed class DependencyTests
                 if (include.Replace('\\', '/') is "../ApiResourceTestFixtures/DataSourceDatasetTestFixture.cs"
                         or "../ApiResourceTestFixtures/StructuredStorageFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Api.DataSources.Tests"
-                        or "Agentstration.Api.DataSources.Rss.Tests") continue;
+                        or "Agentstration.Api.DataSources.Rss.Tests" or "Agentstration.Api.Artifacts.Tests") continue;
 
                 // These fixtures belong to the test root and are compiled into
                 // separate processes for the three resource-family test modules.
