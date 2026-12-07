@@ -13,69 +13,102 @@ public sealed partial class ResourceRelationsTests
     [DataRow("Agent")]
     [DataRow("Flow")]
     [DataRow("ExtensionRegistration")]
-    public async Task SelectionUsesTheExistingFamilyPreviewWithExactOwnerAndSeparateActor(string kind)
+    [DataRow("ConnectedService")]
+    [DataRow("ConnectedServiceOperation")]
+    [DataRow("DataSource")]
+    [DataRow("DataSourceProfile")]
+    [DataRow("DataSourceQuery")]
+    [DataRow("FunctionKind")]
+    [DataRow("KnowledgeSource")]
+    [DataRow("ModelProfile")]
+    [DataRow("ModelProvider")]
+    [DataRow("RuntimeProfile")]
+    [DataRow("Schema")]
+    [DataRow("Storage")]
+    [DataRow("StorageType")]
+    [DataRow("Tool")]
+    [DataRow("ToolDefinition")]
+    [DataRow("ToolProvider")]
+    [DataRow("ToolSet")]
+    [DataRow("TransformationFunction")]
+    [DataRow("Trigger")]
+    public async Task ConsoleSelectionSuppliesTheCommonPreviewWithExactOwnerAndSeparateActor(string kind)
     {
         var actor = ResourceScopeRef.Workspace(Guid.NewGuid());
-        var root = Node("resource", ns: "shared") with { Identity = NodeIdentity(kind), Evidence = new(ETag: "observed") };
-        root = root with { Id = SystemGraphIds.Definition(root.Identity.ResourceUid) };
+        var identity = NodeIdentity(kind);
+        var root = new SystemGraphNode(SystemGraphIds.Definition(identity.ResourceUid), identity, "definition", new(3, "observed"));
         var client = new Client([root], []);
         using var context = Context(client);
-        context.ComponentFactories.AddStub<AgentResourcePreview>();
-        context.ComponentFactories.AddStub<FlowResourcePreview>();
-        context.ComponentFactories.AddStub<ExtensionResourcePreview>();
-        var page = Render(context, root, actor);
+        context.ComponentFactories.AddStub<ConsoleResourcePreview>();
+        var page = context.Render<ConsoleResourceRelations>(p => p
+            .Add(c => c.Context, actor).Add(c => c.Namespace, root.Identity.Namespace).Add(c => c.Root, root.Id));
         page.WaitForAssertion(() => Assert.AreEqual("false", page.Find("section.resource-relations").GetAttribute("aria-busy")));
-        Assert.IsEmpty(page.FindComponents<ResourceRelationsPreview>());
+        Assert.IsEmpty(page.FindComponents<Stub<ConsoleResourcePreview>>());
         await page.Find(".relations-view-switch button:nth-child(2)").ClickAsync();
         await page.Find(".relations-resource-row").ClickAsync();
-        var target = ScopedResourceAddress.Create(root.Identity.OwnerScope, root.Identity.Namespace, kind, root.Identity.Name);
-        var expected = new ResourcePreviewExpectation(actor, root.Identity.ResourceUid, ETag: "observed");
-        if (kind == "Agent")
-        {
-            var preview = page.FindComponent<Stub<AgentResourcePreview>>().Instance.Parameters;
-            Assert.AreEqual(target, preview.Get(p => p.Address));
-            Assert.AreEqual(expected, preview.Get(p => p.Expectation));
-            StringAssert.Contains(preview.Get(p => p.OverviewHref), "/namespaces/shared/agents/resource?");
-            StringAssert.Contains(preview.Get(p => p.OverviewHref), "context=" + Uri.EscapeDataString(actor.Value));
-        }
-        else if (kind == "Flow")
-        {
-            var preview = page.FindComponent<Stub<FlowResourcePreview>>().Instance.Parameters;
-            Assert.AreEqual(target, preview.Get(p => p.Address));
-            Assert.AreEqual(expected, preview.Get(p => p.Expectation));
-            StringAssert.Contains(preview.Get(p => p.DesignerHref), "/namespaces/shared/flows/resource/designer?");
-            StringAssert.Contains(preview.Get(p => p.DesignerHref), "context=" + Uri.EscapeDataString(actor.Value));
-        }
-        else
-        {
-            var preview = page.FindComponent<Stub<ExtensionResourcePreview>>().Instance.Parameters;
-            Assert.AreEqual(target, preview.Get(p => p.Address));
-            Assert.AreEqual(expected, preview.Get(p => p.Expectation));
-            Assert.IsFalse(preview.Get(p => p.CanManageEnrollment));
-        }
-        Assert.IsEmpty(page.FindAll(".relations-detail-identity"), "The graph must not duplicate the family identity panel.");
+        var preview = page.FindComponent<Stub<ConsoleResourcePreview>>().Instance.Parameters;
+        Assert.AreEqual(ScopedResourceAddress.Create(identity.OwnerScope, identity.Namespace, kind, identity.Name), preview.Get(p => p.Address));
+        Assert.AreEqual(new ResourcePreviewExpectation(actor, identity.ResourceUid, 3, "observed"), preview.Get(p => p.Expectation));
+        Assert.IsEmpty(page.FindAll(".relations-detail-identity"));
         Assert.HasCount(1, page.FindAll(".relations-technical"));
         Assert.HasCount(1, client.Calls);
     }
 
     [TestMethod]
     [DataRow("publication", "Agent")]
-    [DataRow("recorded-generation", "Agent")]
+    [DataRow("recorded-generation", "KnowledgeSource")]
     [DataRow("publication", "Flow")]
-    [DataRow("definition", "Tool")]
-    public async Task HistoricalStatesAndUnsupportedFamiliesRetainGraphDetailsWithoutReadingCurrentDefinitions(string state, string kind)
+    [DataRow("definition", "System")]
+    public async Task HistoricalStatesAndUnsupportedFamiliesKeepMetadataWithoutReadingCurrentDefinitions(string state, string kind)
     {
         var identity = NodeIdentity(kind);
         var root = new SystemGraphNode(state == "definition" ? SystemGraphIds.Definition(identity.ResourceUid) : SystemGraphIds.Generation(identity.ResourceUid, 2), identity, state, new(2));
+        using var context = Context(new Client([root], []));
+        context.ComponentFactories.AddStub<ConsoleResourcePreview>();
+        var page = context.Render<ConsoleResourceRelations>(p => p.Add(c => c.Context, ResourceScopeRef.Instance)
+            .Add(c => c.Namespace, identity.Namespace).Add(c => c.Root, root.Id));
+        page.WaitForAssertion(() => Assert.AreEqual("false", page.Find("section.resource-relations").GetAttribute("aria-busy")));
+        await page.Find(".relations-view-switch button:nth-child(2)").ClickAsync();
+        await page.Find(".relations-resource-row").ClickAsync();
+        Assert.AreEqual("resource", page.Find("aside h3").TextContent);
+        Assert.IsEmpty(page.FindComponents<Stub<ConsoleResourcePreview>>());
+        Assert.HasCount(1, page.FindAll(".relations-technical"));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task GenerationGroupsUseSavedPreviewsOnlyWhenTheCurrentDefinitionProvesTheSameGeneration(bool current)
+    {
+        var identity = NodeIdentity("ConnectedServiceOperation");
+        var root = new SystemGraphNode(SystemGraphIds.Generation(identity.ResourceUid, 2), identity, "recorded-generation", new(2));
+        var definition = new SystemGraphNode(SystemGraphIds.Definition(identity.ResourceUid), identity, "definition", new(current ? 2 : 3, "saved"));
+        using var context = Context(new Client([root, definition], [new(root.Id, definition.Id, "generation-of")]));
+        context.ComponentFactories.AddStub<ConsoleResourcePreview>();
+        var page = context.Render<ConsoleResourceRelations>(p => p.Add(c => c.Context, ResourceScopeRef.Instance)
+            .Add(c => c.Namespace, identity.Namespace).Add(c => c.Root, root.Id));
+        page.WaitForAssertion(() => Assert.AreEqual("false", page.Find("section.resource-relations").GetAttribute("aria-busy")));
+        await page.Find(".relations-view-switch button:nth-child(2)").ClickAsync();
+        await page.Find(".relations-resource-row").ClickAsync();
+        Assert.AreEqual(current ? 1 : 0, page.FindComponents<Stub<ConsoleResourcePreview>>().Count);
+        if (current)
+            Assert.AreEqual(new ResourcePreviewExpectation(ResourceScopeRef.Instance, identity.ResourceUid, 2, "saved"),
+                page.FindComponent<Stub<ConsoleResourcePreview>>().Instance.Parameters.Get(p => p.Expectation));
+        else Assert.HasCount(1, page.FindAll(".relations-detail-identity"));
+    }
+
+    [TestMethod]
+    public async Task GraphWithoutAHostTemplateNeedsNoFamilyPreviewOrClient()
+    {
+        var root = Node("agent") with { Identity = NodeIdentity("Agent") };
+        root = root with { Id = SystemGraphIds.Definition(root.Identity.ResourceUid) };
         using var context = Context(new Client([root], []));
         var page = Render(context, root, ResourceScopeRef.Instance);
         page.WaitForAssertion(() => Assert.AreEqual("false", page.Find("section.resource-relations").GetAttribute("aria-busy")));
         await page.Find(".relations-view-switch button:nth-child(2)").ClickAsync();
         await page.Find(".relations-resource-row").ClickAsync();
         Assert.AreEqual("resource", page.Find("aside h3").TextContent);
-        Assert.IsEmpty(page.FindComponents<AgentResourcePreview>());
-        Assert.IsEmpty(page.FindComponents<FlowResourcePreview>());
-        Assert.HasCount(1, page.FindAll(".relations-technical"));
+        Assert.IsEmpty(page.FindComponents<ConsoleResourcePreview>());
     }
 
     private static SystemGraphIdentity NodeIdentity(string kind) => new(Guid.NewGuid(), ResourceScopeRef.Instance, new("shared"), kind, "resource");

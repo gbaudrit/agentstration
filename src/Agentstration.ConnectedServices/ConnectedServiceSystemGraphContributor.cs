@@ -53,7 +53,10 @@ public sealed class ConnectedServiceSystemGraphContributor(IResourceStore resour
         {
             var value = stored.Value;
             var builder = new SystemGraphContributionBuilder(ResourceSystemGraph.Node(value) with
-            { Evidence = ResourceSystemGraph.Node(value).Evidence! with { Hash = value.Definition.DefinitionDigest, Enabled = value.Enabled } }, identities);
+            {
+                DisplayName = string.IsNullOrWhiteSpace(value.Definition.DisplayName) ? value.Name : value.Definition.DisplayName,
+                Evidence = ResourceSystemGraph.Node(value).Evidence! with { Hash = value.Definition.DefinitionDigest, Enabled = value.Enabled }
+            }, identities);
             await builder.PinAsync(value.Definition.Service.ServiceUid, "definition.service", ct, value.Definition.Service.Generation);
             await builder.PinAsync(value.Definition.Type.TypeUid, "definition.type", ct, version: value.Definition.Type.Version);
             yield return builder.Build();

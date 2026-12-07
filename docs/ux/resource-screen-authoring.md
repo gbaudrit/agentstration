@@ -86,7 +86,11 @@ in the embedding contract below. The adapter owns the entry, lazy graph mounting
 and saved-generation/ETag invalidation; resource screens add no section or
 fragment. Do not declare another `relations` primary entry. New family activation
 also belongs in the adapter after its graph coverage exists. Other additional sections and form drafts remain unchanged. The
-shared Web template stays neutral and owns no graph client. See the
+shared Web template stays neutral and owns no graph client. The Console layout
+composes the generic graph slot with the common resource Preview host; family
+Preview/Summary components remain independent of graph types and keep their own
+clients and authorization. Add future preview dispatch in `ConsoleResourcePreview`,
+not in the graph or individual resource editor. See the
 [resource relations contract](../reference/resource-relations.md) for authorized
 context, identity, coverage and deferred UX scenario details.
 

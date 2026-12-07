@@ -16,6 +16,7 @@ public partial class ResourceRelations
     [Parameter, EditorRequired] public string Root { get; set; } = string.Empty;
     [Parameter] public SystemGraphDirection InitialDirection { get; set; } = SystemGraphDirection.Dependencies;
     [Parameter] public EventCallback<SystemGraphNode> SelectedChanged { get; set; }
+    [Parameter] public RenderFragment<ResourceRelationsSelection>? SelectedResourceContent { get; set; }
     [Parameter] public EventCallback<SystemGraphNode> OpenResource { get; set; }
     [Parameter] public EventCallback<ResourceRelationsFocus> OpenExplorer { get; set; }
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
