@@ -181,7 +181,7 @@ public sealed partial class SystemGraphQueryService
                 if ((!bindings && node.Id != contribution.BindingOwnerNodeId)
                     || query.Root is null && query.Namespace is { } ns && node.Identity.Namespace != ns) continue;
                 var allowed = await Evaluate(node.Identity);
-                if (!allowed.Discover || (node.State.StartsWith("recorded-", StringComparison.Ordinal) || node.State == "reference-identity") && !allowed.InspectBindings
+                if (!allowed.Discover || (node.State.StartsWith("recorded-", StringComparison.Ordinal) || node.State == "reference-identity" || node.ExternalService is not null) && !allowed.InspectBindings
                     || !await DeploymentVisibleAsync(node, context, ct)) continue;
                 var visible = allowed.InspectBindings ? node : node with { Evidence = null, Deployment = null };
                 if (nodes.TryGetValue(node.Id, out var existing))

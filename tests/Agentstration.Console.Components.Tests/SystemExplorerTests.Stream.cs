@@ -46,15 +46,15 @@ public sealed partial class SystemExplorerTests
             Assert.AreEqual(3, diagram.Nodes.Single(node => node.Id == pin.Id).Evidence!.Generation);
         });
         await page.FindAll("[data-testid=explorer-node]")[0].QuerySelector("button")!.ClickAsync();
-        page.WaitForAssertion(() => Assert.AreEqual("Friendly extension", page.Find("[data-testid=explorer-selection] h2").TextContent));
+        page.WaitForAssertion(() => Assert.Contains("Friendly extension", page.Find("[data-testid=explorer-selection]").TextContent));
         Assert.Contains(pin.Id, page.Find("[data-testid=explorer-selection]").TextContent);
         await client.Push(client.Owner, new(epoch, 4, "complete", DateTimeOffset.UnixEpoch, [], [], []));
         client.For(client.Owner).Writer.TryComplete();
     }
 
     [TestMethod]
-    [DataRow("en-US", "authorized resources received", "Next page")]
-    [DataRow("fr-FR", "ressources autorisées reçues", "Page suivante")]
+    [DataRow("en-US", "Receiving observation…", "Next page")]
+    [DataRow("fr-FR", "Réception en cours…", "Page suivante")]
     public async Task BatchesRenderBeforeTailAndSystemsWithoutRelayoutOutsideTheBoundedWindow(string culture, string progress, string next)
     {
         using var locale = new TestCultureScope(culture);
@@ -74,15 +74,16 @@ public sealed partial class SystemExplorerTests
             var count = batch == 3 ? 19 : 20;
             await Push("append", Enumerable.Range(0, count).Select(index => StreamNode(client.Owner, $"node-{batch}-{index}")).ToArray());
         }
-        page.WaitForAssertion(() => Assert.HasCount(80, page.FindAll("[data-testid=explorer-node]")));
+        page.WaitForAssertion(() => Assert.HasCount(20, page.FindAll("[data-testid=explorer-node]")));
         page.WaitForAssertion(() => Assert.AreEqual(80, ((SystemGraphPage)context.JSInterop.Invocations.Last(call => call.Identifier == "render").Arguments[1]!).Nodes.Count));
         var renders = context.JSInterop.Invocations.Count(call => call.Identifier == "render");
         await Push("append", Enumerable.Range(0, 20).Select(index => StreamNode(client.Owner, $"tail-{index}")).ToArray());
-        page.WaitForAssertion(() => Assert.Contains("100", page.Find(".explorer-loading").TextContent));
+        page.WaitForAssertion(() => Assert.Contains("100", page.Find(".explorer-observation").TextContent));
         Assert.AreEqual(renders, context.JSInterop.Invocations.Count(call => call.Identifier == "render"));
-        await page.FindAll(".explorer-actions button").Single(button => button.TextContent == next).ClickAsync();
+        await page.FindAll(".explorer-window-controls button").Single(button => button.TextContent == next).ClickAsync();
         page.WaitForAssertion(() => Assert.HasCount(20, page.FindAll("[data-testid=explorer-node]")));
-        Assert.Contains("tail-0", page.Markup); Assert.DoesNotContain(">first<", page.Markup, StringComparison.Ordinal);
+        Assert.Contains("first", page.FindAll("[data-testid=explorer-node]")[0].TextContent);
+        page.WaitForAssertion(() => Assert.AreEqual("tail-0", ((SystemGraphPage)context.JSInterop.Invocations.Last(call => call.Identifier == "render").Arguments[1]!).Nodes[0].Identity.Name));
         await Push("complete"); client.For(client.Owner).Writer.TryComplete(); client.Systems.TrySetResult([]);
         page.WaitForAssertion(() => Assert.IsEmpty(page.FindAll(".explorer-loading")));
     }
@@ -134,12 +135,15 @@ public sealed partial class SystemExplorerTests
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("/system-explorer?root=" + Uri.EscapeDataString(root.Id));
         var page = context.Render<Agentstration.Web.Components.Pages.SystemExplorer>();
         await client.Push(client.Owner, new(epoch, 1, "start", DateTimeOffset.UnixEpoch, [], [], []));
+        var neighbours = Enumerable.Range(0, 119).Select(index => StreamNode(client.Owner, "neighbour-" + index)).ToArray();
         await client.Push(client.Owner, new(epoch, 2, "append", DateTimeOffset.UnixEpoch,
-            [root, .. Enumerable.Range(0, 119).Select(index => StreamNode(client.Owner, "neighbour-" + index))], [], []));
-        page.WaitForAssertion(() => Assert.HasCount(80, page.FindAll("[data-testid=explorer-node]")));
-        await page.FindAll(".explorer-actions button").Single(button => button.TextContent == "Next page").ClickAsync();
-        page.WaitForAssertion(() => Assert.HasCount(41, page.FindAll("[data-testid=explorer-node]")));
+            [root, .. neighbours], neighbours.Select(node => new SystemGraphRelation(root.Id, node.Id, "declared-reference")).ToArray(), []));
+        page.WaitForAssertion(() => Assert.HasCount(20, page.FindAll("[data-testid=explorer-node]")));
+        await page.FindAll(".explorer-window-controls button").Single(button => button.TextContent == "Next page").ClickAsync();
+        page.WaitForAssertion(() => Assert.HasCount(41, ((SystemGraphPage)context.JSInterop.Invocations.Last(call => call.Identifier == "render").Arguments[1]!).Nodes));
+        Assert.HasCount(20, page.FindAll("[data-testid=explorer-node]"));
         Assert.Contains("root", page.FindAll("[data-testid=explorer-node]")[0].TextContent);
+        await page.FindAll("[data-testid=explorer-node]")[0].QuerySelector("button")!.ClickAsync();
         Assert.AreEqual(root.Id, page.FindComponent<SystemOperationsPanel>().Instance.Root);
         foreach (var call in context.JSInterop.Invocations.Where(call => call.Identifier == "render"))
             Assert.IsLessThanOrEqualTo(80, ((SystemGraphPage)call.Arguments[1]!).Nodes.Count);
@@ -156,6 +160,7 @@ public sealed partial class SystemExplorerTests
         context.Services.AddSingleton<ISystemOperationsClient>(new OperationsClient());
         context.Services.AddSingleton<IConsoleContextProvider>(new Provider(client.Owner));
         context.Services.AddSingleton<IConsoleNavigationContext>(new Navigation(client.Owner));
+        context.ComponentFactories.AddStub<Agentstration.Web.Components.ConsoleResourcePreview>();
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.JSInterop.SetupModule("./_content/Agentstration.Web.SystemExplorer/system-explorer.js").Setup<bool>("render", _ => true).SetResult(true);
         return context;

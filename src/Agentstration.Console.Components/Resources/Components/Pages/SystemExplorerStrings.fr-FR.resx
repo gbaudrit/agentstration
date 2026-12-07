@@ -326,4 +326,35 @@
   <data name="RelationsKind.SourceRegistry" xml:space="preserve"><value>Registre de sources</value></data>
   <data name="RelationsKind.Model" xml:space="preserve"><value>Modèle</value></data>
   <data name="RelationsKind.ExtensionBundleInstallation" xml:space="preserve"><value>Installation d’extension</value></data>
+  <data name="WorkspaceTitle" xml:space="preserve"><value>Ressources et liaisons</value></data>
+  <data name="WorkspaceLists" xml:space="preserve"><value>Ressources et liaisons observées</value></data>
+  <data name="WorkspaceResourceSearch" xml:space="preserve"><value>Rechercher une ressource reçue…</value></data>
+  <data name="WorkspaceLinkSearch" xml:space="preserve"><value>Rechercher une liaison reçue…</value></data>
+  <data name="WorkspaceInspect" xml:space="preserve"><value>Aperçu</value></data>
+  <data name="WorkspaceSource" xml:space="preserve"><value>Source</value></data>
+  <data name="WorkspaceTarget" xml:space="preserve"><value>Cible</value></data>
+  <data name="WorkspaceReference" xml:space="preserve"><value>Référence</value></data>
+  <data name="WorkspaceResolution" xml:space="preserve"><value>Résolution</value></data>
+  <data name="WorkspaceLinkType" xml:space="preserve"><value>Type de liaison</value></data>
+  <data name="WorkspaceListsHelp" xml:space="preserve"><value>La recherche et la pagination portent sur l’observation autorisée reçue. Le diagramme conserve sa propre fenêtre limitée.</value></data>
+  <data name="WorkspacePreview" xml:space="preserve"><value>Aperçu</value></data>
+  <data name="WorkspaceCloseSelection" xml:space="preserve"><value>Fermer le détail de la sélection</value></data>
+  <data name="WorkspaceExternalOrigin" xml:space="preserve"><value>Origine déclarée</value></data>
+  <data name="WorkspaceDeclaredInput" xml:space="preserve"><value>Entrée déclarée</value></data>
+  <data name="WorkspaceExternalHelp" xml:space="preserve"><value>Cette adresse est déclarée par le service connecté. Elle ne prouve ni connexion réussie ni exécution.</value></data>
+  <data name="WorkspaceDeclaringService" xml:space="preserve"><value>Afficher le service connecté</value></data>
+  <data name="WorkspaceRecordedPin" xml:space="preserve"><value>Référence enregistrée</value></data>
+  <data name="WorkspaceCurrentDeclaration" xml:space="preserve"><value>Déclaration courante</value></data>
+  <data name="WorkspaceReceivedReference" xml:space="preserve"><value>Référence reçue</value></data>
+  <data name="WorkspaceOperations" xml:space="preserve"><value>État opérationnel et analyse</value></data>
+  <data name="WorkspaceExport" xml:space="preserve"><value>Exporter en JSON</value></data>
+  <data name="WorkspacePartial" xml:space="preserve"><value>Observation partielle</value></data>
+  <data name="WorkspaceReceived" xml:space="preserve"><value>{0} éléments reçus · {1} liaisons</value></data>
+  <data name="WorkspaceManaged" xml:space="preserve"><value>Ressource gérée</value></data>
+  <data name="WorkspaceSelectionHelp" xml:space="preserve"><value>Sélectionnez une ressource ou une liaison dans le diagramme ou le tableau pour afficher son détail à côté.</value></data>
+  <data name="WorkspaceExternalState" xml:space="preserve"><value>Adresse externe déclarée</value></data>
+  <data name="ExternalDeclaredRelation" xml:space="preserve"><value>Adresse déclarée courante</value></data>
+  <data name="RelationsKind.ExternalService" xml:space="preserve"><value>Service externe</value></data>
+  <data name="WorkspaceReceiving" xml:space="preserve"><value>Réception en cours…</value></data>
+  <data name="WorkspaceLinks" xml:space="preserve"><value>Liaisons</value></data>
 </root>

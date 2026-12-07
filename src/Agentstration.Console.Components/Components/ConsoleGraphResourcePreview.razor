@@ -1,0 +1,25 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.SystemGraph.Contracts
+
+@if (Definition is { } node)
+{
+    <ConsoleResourcePreview @key="@((Context, node))"
+        Address="@ScopedResourceAddress.Create(node.Identity.OwnerScope, node.Identity.Namespace, node.Identity.Kind, node.Identity.Name)"
+        Expectation="@(new ResourcePreviewExpectation(Context, node.Identity.ResourceUid, node.Evidence?.Generation, node.Evidence?.ETag))" />
+}
+else { @ChildContent }
+
+@code {
+    [Parameter, EditorRequired] public SystemGraphNode Node { get; set; } = null!;
+    [Parameter, EditorRequired] public ResourceScopeRef Context { get; set; }
+    [Parameter] public IReadOnlyList<SystemGraphNode> RepresentedNodes { get; set; } = [];
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private SystemGraphNode? Definition => !ConsoleResourcePreview.SupportsKind(Node.Identity.Kind) || Node.ExternalService is not null ? null
+        : IsDefinition(Node) ? Node
+        : Node.State == "recorded-generation" && Node.Evidence?.Generation is { } generation
+            ? RepresentedNodes.FirstOrDefault(node => IsDefinition(node) && node.Identity == Node.Identity && node.Evidence?.Generation == generation)
+            : null;
+    private static bool IsDefinition(SystemGraphNode node) => node.State == "definition" && node.Identity.ResourceUid != Guid.Empty
+        && node.Id == SystemGraphIds.Definition(node.Identity.ResourceUid);
+}

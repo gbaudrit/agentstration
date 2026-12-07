@@ -39,6 +39,11 @@ left-to-right layout. Host theme updates need no relayout; localized viewport
 controls use native XYFlow. These decorations never change semantic identities or
 invent container/deployment boundaries.
 
+Explicit `externalService` evidence uses a neutral native browser shape with a
+local cloud icon and dashed border. The declaring managed resource remains a
+separate rectangle. The renderer consumes the already-sanitized origin; it never
+scans configuration, resolves values or contacts that host.
+
 Progressive arrivals reuse the current React/Graphviz mount. One active layout and
 one latest pending request bound work; intermediate pending requests are coalesced.
 The previously rendered graph remains until another layout commits. Disposal makes

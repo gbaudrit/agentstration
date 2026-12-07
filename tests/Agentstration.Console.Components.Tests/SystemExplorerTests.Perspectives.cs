@@ -60,6 +60,7 @@ public sealed partial class SystemExplorerTests
         var page = context.Render<Agentstration.Web.Components.Pages.SystemExplorer>();
         page.WaitForAssertion(() => Assert.AreEqual(ns, client.RootNamespaces.Last()));
         page.WaitForAssertion(() => Assert.IsFalse(page.FindAll("button").Single(button => button.TextContent == "Record a new configuration").HasAttribute("disabled")));
+        await page.Find("[data-testid=explorer-node] button").ClickAsync();
         Assert.AreEqual(ns, page.FindComponent<Agentstration.Web.Components.Pages.SystemOperationsPanel>().Instance.Namespace);
         await page.FindAll("button").Single(button => button.TextContent == "Record a new configuration").ClickAsync();
         Assert.AreEqual(ns, client.SavedAssignment!.Namespace); Assert.AreEqual(client.Owner, client.SavedAssignment.ScopeRef);

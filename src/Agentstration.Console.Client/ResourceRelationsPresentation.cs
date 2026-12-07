@@ -39,7 +39,7 @@ public static class ResourceRelationsPresentation
             }
         var nodes = summary.Graph.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
         var totalCount = order.Count;
-        var filtered = order.Where(id => id == root || hiddenKinds?.Contains(nodes[id].Identity.Kind) != true).ToArray();
+        var filtered = order.Where(id => id == root || hiddenKinds?.Contains((nodes[id].ExternalService is null ? nodes[id].Identity.Kind : "ExternalService")) != true).ToArray();
         var limited = filtered.Length > NodeLimit;
         order = filtered.Take(NodeLimit).ToList();
         selected = order.ToHashSet(StringComparer.Ordinal);
@@ -56,7 +56,7 @@ public static class ResourceRelationsPresentation
             RepresentedNodes = summary.RepresentedNodes.Where(pair => selected.Contains(pair.Key)).ToDictionary()
         }, expandable && depth < MaximumDepth && !limited, limited)
         {
-            Kinds = summary.Graph.Nodes.Select(node => node.Identity.Kind).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
+            Kinds = summary.Graph.Nodes.Select(node => node.ExternalService is null ? node.Identity.Kind : "ExternalService").Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
             TotalCount = totalCount,
             HiddenCount = totalCount - filtered.Length
         };
