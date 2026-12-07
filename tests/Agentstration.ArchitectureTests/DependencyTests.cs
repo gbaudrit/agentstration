@@ -1588,7 +1588,7 @@ public sealed class DependencyTests
                 if (include.Replace('\\', '/') is "../ApiResourceTestFixtures/DataSourceDatasetTestFixture.cs"
                         or "../ApiResourceTestFixtures/StructuredStorageFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Api.DataSources.Tests"
-                        or "Agentstration.Api.DataSources.Rss.Tests" or "Agentstration.Api.Artifacts.Tests") continue;
+                        or "Agentstration.Api.DataSources.Rss.Tests") continue;
 
                 // These fixtures belong to the test root and are compiled into
                 // separate processes for the three resource-family test modules.
@@ -1642,6 +1642,13 @@ public sealed class DependencyTests
         }
 
         Assert.IsFalse(File.Exists(Path.Combine(testsRoot, "Agentstration.Work.Api.Tests", "Agentstration.Work.Api.Tests.csproj")));
+
+        var artifactsRoot = Path.Combine(testsRoot, "Agentstration.Api.Artifacts.Tests");
+        Assert.IsEmpty(Directory.GetFiles(artifactsRoot, "DataSourceDatasetTests*.cs"),
+            "Data Source dataset scenarios belong to the DataSources test project.");
+        var artifactsProject = File.ReadAllText(Path.Combine(artifactsRoot, "Agentstration.Api.Artifacts.Tests.csproj"));
+        Assert.DoesNotContain("DataSourceDatasetTestFixture.cs", artifactsProject, StringComparison.Ordinal);
+        Assert.DoesNotContain("StructuredStorageFixture.cs", artifactsProject, StringComparison.Ordinal);
     }
 
     [TestMethod]

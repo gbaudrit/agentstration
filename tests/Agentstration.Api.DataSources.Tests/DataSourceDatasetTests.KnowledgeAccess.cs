@@ -208,4 +208,9 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsNotNull(result.SnapshotId);
         return result;
     }
+    private sealed class NativeAccessClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
 }

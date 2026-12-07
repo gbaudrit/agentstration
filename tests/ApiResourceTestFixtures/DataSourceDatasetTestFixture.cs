@@ -213,10 +213,4 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         using var json = JsonDocument.Parse(Convert.FromBase64String(content.ContentBase64));
         return json.RootElement[0].GetProperty("dataset").GetString();
     }
-
-    private sealed class NativeAccessClock(DateTimeOffset now) : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = now;
-        public override DateTimeOffset GetUtcNow() => Now;
-    }
 }
