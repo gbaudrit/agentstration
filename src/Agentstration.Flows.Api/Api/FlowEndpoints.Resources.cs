@@ -73,11 +73,11 @@ public static partial class FlowEndpoints
         return Results.Ok(ToVersion(stored.Value));
     });
 
-    private static Task<IResult> CreateNamespacedVersionAsync(string @namespace, string id, string? scopeRef, CreateFlowVersionRequest body, HttpResponse response, FlowService service, IResourceScopeOperations scopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
+    private static Task<IResult> CreateNamespacedVersionAsync(string @namespace, string id, string? scopeRef, CreateFlowVersionRequest body, HttpResponse response, FlowService service, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
     {
         var flowId = new FlowId(id, ResourceNamespace.Parse(@namespace));
         var ownerScope = RequestedOwnerScope(scopeRef, requestContext);
-        var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.PublishVersionExactAsync(ownerScope, flowId, body.Version, body.Activate, operationToken), token);
+        var stored = await service.PublishVersionExactAsync(ownerScope, flowId, body.Version, body.Activate, token);
         response.Headers.ETag = stored.ETag;
         response.Headers.Location = $"/api/namespaces/{flowId.Namespace.Value}/flows/{id}/versions/{body.Version}";
         return Results.Json(ToVersion(stored.Value), statusCode: StatusCodes.Status201Created);
@@ -141,13 +141,29 @@ public static partial class FlowEndpoints
         return Results.NoContent();
     });
 
-    private static Task<IResult> CreateVersionAsync(string id, string? scopeRef, CreateFlowVersionRequest body, HttpResponse response, FlowService service, IResourceScopeOperations scopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
+    private static Task<IResult> CreateVersionAsync(string id, string? scopeRef, CreateFlowVersionRequest body, HttpResponse response, FlowService service, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
     {
         var ownerScope = RequestedOwnerScope(scopeRef, requestContext);
-        var stored = await WriteFlowAsync(scopes, ownerScope, operationToken => service.PublishVersionExactAsync(ownerScope, new FlowId(id), body.Version, body.Activate, operationToken), token);
+        var stored = await service.PublishVersionExactAsync(ownerScope, new FlowId(id), body.Version, body.Activate, token);
         response.Headers.ETag = stored.ETag;
         response.Headers.Location = $"/api/flows/{id}/versions/{body.Version}";
         return Results.Json(ToVersion(stored.Value), statusCode: StatusCodes.Status201Created);
+    });
+
+    private static Task<IResult> ActivateVersionAsync(string id, string version, string? scopeRef, HttpResponse response,
+        FlowService service, ICurrentRequestContext requestContext, CancellationToken token) =>
+        ActivateVersionCoreAsync(new FlowId(id), version, scopeRef, response, service, requestContext, token);
+
+    private static Task<IResult> ActivateNamespacedVersionAsync(string @namespace, string id, string version, string? scopeRef, HttpResponse response,
+        FlowService service, ICurrentRequestContext requestContext, CancellationToken token) =>
+        ActivateVersionCoreAsync(new FlowId(id, ResourceNamespace.Parse(@namespace)), version, scopeRef, response, service, requestContext, token);
+
+    private static Task<IResult> ActivateVersionCoreAsync(FlowId id, string version, string? scopeRef, HttpResponse response,
+        FlowService service, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
+    {
+        var stored = await service.ActivateVersionExactAsync(RequestedOwnerScope(scopeRef, requestContext), id, version, token);
+        response.Headers.ETag = stored.ETag;
+        return Results.Ok(ToResponse(stored.Value));
     });
 
     private static Task<IResult> GetVersionAsync(string id, string version, string? scopeRef, HttpResponse response, FlowService service, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>

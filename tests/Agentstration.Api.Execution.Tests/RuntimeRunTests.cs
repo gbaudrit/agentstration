@@ -755,6 +755,7 @@ public sealed class RuntimeRunTests
     private sealed class TestRuntimeRunExecutionScope : IRuntimeRunExecutionScope
     {
         public ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+        public ValueTask ValidateDeleteAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => ValueTask.CompletedTask;
         public IDisposable Enter(RuntimeRunScope scope) => new EmptyScope();
 
         private sealed class EmptyScope : IDisposable
@@ -823,6 +824,8 @@ public sealed class RuntimeRunTests
         public Task InitializeAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<StoredRuntimeRun> CreateAsync(RuntimeRun value, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<StoredRuntimeRun?> GetAsync(Agentstration.Resources.WorkspaceId workspaceId, string runId, CancellationToken cancellationToken) => Task.FromResult<StoredRuntimeRun?>(Current);
+        public Task<RuntimeRunScope?> GetScopeExactAsync(ResourceScopeRef scopeRef, string runId, CancellationToken cancellationToken) =>
+            Task.FromResult(scopeRef == Current.Value.ExecutionScopeRef && runId == Current.Value.Id ? Current.Value.Scope : null);
         public Task<IReadOnlyList<StoredRuntimeRun>> ListAsync(Agentstration.Resources.WorkspaceId workspaceId, string? agentResourceId, int skip, int take, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<RuntimeRunKey>> ListRecoverableAsync(int skip, int take, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task DeleteAsync(Agentstration.Resources.WorkspaceId workspaceId, string runId, string expectedETag, CancellationToken cancellationToken) => throw new NotSupportedException();

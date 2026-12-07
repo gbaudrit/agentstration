@@ -383,3 +383,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 296. [ADR-0296 — Guided projections and disabled composition calls](0296-guided-projections-and-disabled-composition-calls.md)
 
 297. [ADR-0297 — Tenant administration discovers explicitly shared ancestors (proposed)](0297-tenant-administration-discovers-explicitly-shared-ancestors.md)
+
+298. [ADR-0298 — Family permissions authorize exact resource scopes](0298-family-permissions-authorize-exact-resource-scopes.md)

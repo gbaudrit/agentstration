@@ -1,3 +1,4 @@
+using Agentstration.Flows;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
@@ -13,8 +14,43 @@ public sealed class RuntimeObservabilityQueryService(
     IRuntimeWorkerAssignmentStore assignments,
     IRuntimeExecutionMaterialResolver materials,
     RuntimeWorkerLeaseOptions leaseOptions,
-    TimeProvider timeProvider) : IRuntimeObservabilityQueryService
+    TimeProvider timeProvider,
+    IScopedAuthorizationService authorization,
+    ICurrentRequestContext requestContext) : IRuntimeObservabilityQueryService
 {
+    public static ScopedPermissionDefinition ReadRunMetrics { get; } = new("observability-metrics/read-runs",
+        [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace],
+        AuthorizationPermissions.RunsRead, AllowLegacyTokenGrant: false);
+
+    public static ScopedPermissionDefinition ExportMetrics { get; } = new("observability-metrics/export",
+        [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace],
+        AuthorizationPermissions.AuthorizationRead, AllowLegacyTokenGrant: false);
+
+    public async Task<RuntimeAssignmentMetrics> GetAssignmentMetricsAsync(ResourceScopeRef scopeRef, ResourceScopeRef dataScopeRef,
+        bool exporting, CancellationToken cancellationToken)
+    {
+        var current = requestContext.Current;
+        var logical = requestContext.AccessMode switch
+        {
+            ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
+            ControlPlaneAccessMode.Tenant or ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(current.TenantId),
+            ControlPlaneAccessMode.Workspace => ResourceScopeRef.Workspace(current.WorkspaceId),
+            _ => default
+        };
+        var physical = current.WorkspaceId == Guid.Empty ? logical : ResourceScopeRef.Workspace(current.WorkspaceId);
+        if (scopeRef != logical || dataScopeRef != physical)
+            throw new AuthorizationDeniedException(ReadRunMetrics.Name);
+        await authorization.EnsureAsync(ReadRunMetrics.Name, scopeRef, cancellationToken);
+        if (exporting) await authorization.EnsureAsync(ExportMetrics.Name, scopeRef, cancellationToken);
+
+        const int limit = 250;
+        var retained = await assignments.ListRecentStatesAsync(dataScopeRef, limit + 1, cancellationToken);
+        var counts = retained.Take(limit).GroupBy(state => state)
+            .ToDictionary(group => group.Key, group => group.Count());
+        return new(scopeRef, timeProvider.GetUtcNow(), retained.Count > limit,
+            Enum.GetValues<RuntimeAssignmentState>().Select(state => new RuntimeAssignmentMetric(state, counts.GetValueOrDefault(state))).ToArray());
+    }
+
     public async Task<IReadOnlyList<RuntimeWorkerSummaryResponse>> ListWorkersAsync(CancellationToken cancellationToken)
     {
         var enrolled = await identities.ListAsync(cancellationToken);
@@ -86,7 +122,16 @@ public sealed class RuntimeObservabilityQueryService(
             var attempt = assignment.CurrentAttempt;
             if (attempt is not { State: RuntimeAssignmentAttemptState.Active } || attempt.LeaseExpiresAt <= now)
                 continue;
-            var material = await materials.ResolveAsync(assignment, cancellationToken);
+            RuntimeExecutionMaterial material;
+            try { material = await materials.ResolveAsync(assignment, cancellationToken); }
+            catch (RuntimeExecutionMaterialException exception) when (exception.Code == "runtime_run_authorization_denied")
+            {
+                continue;
+            }
+            catch (FlowValidationException exception) when (exception.Code == "flow_run_authorization_denied")
+            {
+                continue;
+            }
             var agents = material switch
             {
                 RuntimeDirectAgentExecutionMaterial direct => new[] { direct.Agent },

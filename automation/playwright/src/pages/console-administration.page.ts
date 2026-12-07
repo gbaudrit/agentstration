@@ -48,6 +48,19 @@ export class ConsoleAdministrationPage {
     return memberId;
   }
 
+  public async openMemberInstanceAdministration(): Promise<void> {
+    const member = this.page.getByTestId(TestIds.consoleAdministration.organizationMemberDetails);
+    const link = member.getByTestId(TestIds.consoleAdministration.organizationMemberOpenInstance);
+    await expect(link).toBeVisible();
+    await expect(member.getByRole('button', { name: /^(Grant|Revoke) platform administrator$/ })).toHaveCount(0);
+    await Promise.all([
+      this.page.waitForURL(url => url.searchParams.get('context') === '/instance' && url.hash === '#administration'),
+      link.click(),
+    ]);
+    await expect(member.getByRole('button', { name: /^(Grant|Revoke) platform administrator$/ })).toBeVisible();
+    await expect(member.getByTestId(TestIds.consoleAdministration.organizationMemberOpenInstance)).toHaveCount(0);
+  }
+
   public async selectTheme(theme: 'system' | 'light' | 'dark'): Promise<void> {
     const option = this.page.locator(`[data-testid="${TestIds.consoleAdministration.profileThemeOption}"][data-theme="${theme}"]`);
     await option.click();
@@ -116,7 +129,7 @@ export class ConsoleAdministrationPage {
     const trigger = row.locator('.collection-actions-menu > summary');
     await trigger.focus();
     await trigger.press('ArrowDown');
-    await expect(row.getByTestId(TestIds.consoleAdministration.patRevoke)).toBeFocused();
+    await expect(row.getByTestId(TestIds.consoleAdministration.patRotate)).toBeFocused();
     await this.page.keyboard.press('Escape');
     await expect(trigger).toBeFocused();
     await revealCollectionAction(row.getByTestId(TestIds.consoleAdministration.patRevoke));

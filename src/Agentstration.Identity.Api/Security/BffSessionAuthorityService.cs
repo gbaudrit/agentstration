@@ -12,6 +12,8 @@ public sealed class BffSessionAuthorityService(
     IIdentityStore identities,
     IPlatformAuthorizationService platformAuthorization,
     Agentstration.Identity.Contracts.IAuthorizationService authorization,
+    IdentityExperienceService experience,
+    IRequestContextScopeFactory requestScopes,
     IAuthenticationAdmissionPolicy? admission = null)
 {
     public async Task<BffLocalSessionAuthorityResult> AuthenticateLocalAsync(
@@ -26,9 +28,12 @@ public sealed class BffSessionAuthorityService(
             || validation.PrincipalId is not { } principalId
             || string.IsNullOrWhiteSpace(validation.AuthenticationVersion))
             return new(validation.Outcome);
+        var principal = await identities.GetPrincipalAsync(principalId, cancellationToken);
+        if (principal is not { Status: PrincipalStatus.Active, Kind: PrincipalKind.Human })
+            return new(LocalLoginOutcome.Failed);
 
         var identity = await ResolveAsync(
-            principalId,
+            principal,
             BffSessionAuthenticationMethods.Local,
             "local",
             validation.AuthenticationVersion,
@@ -52,21 +57,38 @@ public sealed class BffSessionAuthorityService(
                 request.AuthenticationVersion,
                 cancellationToken))
             return new(false, null, "authentication-unavailable");
+        var principal = await identities.GetPrincipalAsync(request.PrincipalId, cancellationToken);
+        if (principal is not { Status: PrincipalStatus.Active, Kind: PrincipalKind.Human })
+            return new(false, null, "authentication-unavailable");
         var identity = await ResolveAsync(
-            request.PrincipalId,
+            principal,
             BffSessionAuthenticationMethods.Local,
             "local",
             request.AuthenticationVersion,
             request.TenantId,
             request.WorkspaceId,
             cancellationToken);
-        return identity is null
-            ? new(false, null, "principal-or-context-unavailable")
-            : new(true, identity);
+        if (identity is null) return new(false, null, BffSessionValidationResponse.ScopeDenied);
+        if (request.RequestedScope is not { } requestedScope) return new(true, identity);
+
+        using var sessionScope = requestScopes.Push(new RequestContext(identity.PrincipalId, identity.TenantId, identity.WorkspaceId));
+        try
+        {
+            var selection = await experience.ValidateConsoleContextSelectionAsync(identity.PrincipalId, requestedScope, cancellationToken);
+            var target = selection.OperationalContext;
+            return new(true, identity with { TenantId = target.TenantId, WorkspaceId = target.WorkspaceId })
+            {
+                ValidatedScope = selection.ScopeRef
+            };
+        }
+        catch (AuthorizationDeniedException)
+        {
+            return new(true, identity, BffSessionValidationResponse.ScopeDenied);
+        }
     }
 
     private async Task<BffSessionIdentityResponse?> ResolveAsync(
-        Guid principalId,
+        Principal principal,
         string authenticationMethod,
         string provider,
         string authenticationVersion,
@@ -74,11 +96,22 @@ public sealed class BffSessionAuthorityService(
         Guid? requestedWorkspaceId,
         CancellationToken cancellationToken)
     {
-        var principal = await identities.GetPrincipalAsync(principalId, cancellationToken);
-        if (principal is not { Status: PrincipalStatus.Active, Kind: PrincipalKind.Human }) return null;
+        var principalId = principal.Id;
+        var isPlatformAdministrator = await platformAuthorization.IsPlatformAdministratorAsync(principalId, cancellationToken);
+        if (requestedWorkspaceId is { } workspaceId)
+        {
+            var workspace = requestedTenantId is { } tenantId
+                ? await identities.GetWorkspaceAsync(tenantId, workspaceId, cancellationToken)
+                : await identities.GetWorkspaceAsync(workspaceId, cancellationToken);
+            if (workspace is not { Status: WorkspaceStatus.Active }
+                || (await identities.GetTenantAsync(workspace.TenantId, cancellationToken))?.Status != TenantStatus.Active
+                || !await CanReadWorkspaceAsync(workspace, principalId, isPlatformAdministrator, cancellationToken))
+                return null;
+            return ForWorkspace(workspace);
+        }
 
         var candidates = new List<Workspace>();
-        if (await platformAuthorization.IsPlatformAdministratorAsync(principalId, cancellationToken))
+        if (isPlatformAdministrator)
         {
             foreach (var tenant in (await identities.ListTenantsAsync(cancellationToken))
                          .Where(value => value.Status == TenantStatus.Active))
@@ -98,33 +131,20 @@ public sealed class BffSessionAuthorityService(
             foreach (var membership in (await identities.ListTenantMembershipsAsync(principalId, cancellationToken))
                          .Where(value => value.Status == MembershipStatus.Active))
             {
-                var workspace = (await identities.ListWorkspacesAsync(membership.TenantId, cancellationToken))
-                    .SingleOrDefault(value => value.Kind == WorkspaceKind.TenantOperations);
+                var workspace = await identities.FindTenantOperationsWorkspaceAsync(membership.TenantId, cancellationToken);
                 if (workspace is { Status: WorkspaceStatus.Active }) candidates.Add(workspace);
             }
         }
 
         var readable = new List<Workspace>();
         foreach (var workspace in candidates.DistinctBy(value => value.Id))
-        {
-            var context = new RequestContext(principalId, workspace.TenantId, workspace.Id);
-            if (await authorization.HasPermissionAsync(context, AuthorizationPermissions.WorkspacesRead, cancellationToken))
+            if (await CanReadWorkspaceAsync(workspace, principalId, isPlatformAdministrator, cancellationToken))
                 readable.Add(workspace);
-        }
         if (readable.Count == 0) return null;
 
-        Workspace? selected = null;
-        if (requestedWorkspaceId is { } workspaceId)
-            selected = readable.SingleOrDefault(value => value.Id == workspaceId
-                && (requestedTenantId is null || value.TenantId == requestedTenantId));
-        if (requestedWorkspaceId is not null && selected is null) return null;
-
-        if (selected is null)
-        {
-            var preferences = await identities.GetPrincipalPreferencesAsync(principalId, cancellationToken);
-            selected = readable.SingleOrDefault(value => value.Id == preferences?.DefaultWorkspaceId
-                && (preferences?.DefaultTenantId is null || value.TenantId == preferences.DefaultTenantId));
-        }
+        var preferences = await identities.GetPrincipalPreferencesAsync(principalId, cancellationToken);
+        var selected = readable.SingleOrDefault(value => value.Id == preferences?.DefaultWorkspaceId
+            && (preferences?.DefaultTenantId is null || value.TenantId == preferences.DefaultTenantId));
         selected ??= readable.Where(value => !OperationalTopologyIdentities.IsOperationalWorkspace(value))
             .OrderBy(value => value.TenantId)
             .ThenBy(value => value.Name, StringComparer.Ordinal)
@@ -133,13 +153,23 @@ public sealed class BffSessionAuthorityService(
             .ThenBy(value => value.Name, StringComparer.Ordinal)
             .First();
 
-        return new(
-            principal.Id,
-            principal.DisplayName,
-            authenticationMethod,
-            provider,
-            selected.TenantId,
-            selected.Id,
-            authenticationVersion);
+        return ForWorkspace(selected);
+
+        BffSessionIdentityResponse ForWorkspace(Workspace workspace) => new(
+            principal.Id, principal.DisplayName, authenticationMethod, provider,
+            workspace.TenantId, workspace.Id, authenticationVersion);
+    }
+
+    private async Task<bool> CanReadWorkspaceAsync(
+        Workspace workspace, Guid principalId, bool isPlatformAdministrator, CancellationToken cancellationToken)
+    {
+        if (isPlatformAdministrator) return true;
+        if (workspace.Kind == WorkspaceKind.InstanceOperations) return false;
+        if (workspace.Kind == WorkspaceKind.TenantOperations
+            && !await authorization.HasPermissionAsync(new(principalId, workspace.TenantId, Guid.Empty),
+                AuthorizationPermissions.TenantsRead, cancellationToken))
+            return false;
+        return await authorization.HasPermissionAsync(new(principalId, workspace.TenantId, workspace.Id),
+            AuthorizationPermissions.WorkspacesRead, cancellationToken);
     }
 }

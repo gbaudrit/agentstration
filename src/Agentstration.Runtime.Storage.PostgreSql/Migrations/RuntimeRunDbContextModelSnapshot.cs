@@ -95,6 +95,9 @@ namespace Agentstration.Runtime.Storage.PostgreSql.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("RunScopePayload")
+                        .HasColumnType("text");
+
                     b.Property<string>("State")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -217,6 +220,8 @@ namespace Agentstration.Runtime.Storage.PostgreSql.Migrations
                         .HasColumnType("bigint");
 
                     b.HasKey("ScopeRef", "AssignmentId");
+
+                    b.HasIndex("ScopeRef", "UpdatedAt", "AssignmentId");
 
                     b.HasIndex("State", "LeaseExpiresAt");
 

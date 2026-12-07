@@ -233,6 +233,7 @@ public sealed class RuntimeWorkerExecutionService(
         if (authorization.Assignment.TransientPayloads)
             throw new RuntimeExecutionMaterialException("direct_intermediate_storage_refused", "Direct content cannot be captured into an intermediate Artifact.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
+        await materials.ValidateDelegationAsync(authorization.Assignment, lease.Token);
         return await operations.StoreArtifactAsync(proof.WorkspaceId, proof.AssignmentId, name, contentType, content, lease.Token);
     }
 
@@ -305,7 +306,8 @@ public sealed class RuntimeWorkerExecutionService(
         Guid artifactId,
         CancellationToken cancellationToken)
     {
-        _ = await assignments.AuthorizeAsync(proof, cancellationToken);
+        var authorization = await assignments.AuthorizeAsync(proof, cancellationToken);
+        await materials.ValidateDelegationAsync(authorization.Assignment, cancellationToken);
         return await operations.GetArtifactAsync(proof.WorkspaceId, proof.AssignmentId, artifactId, cancellationToken);
     }
 

@@ -37,6 +37,7 @@ public sealed class LocalAccountAdministrationService(
 {
     public async Task<IReadOnlyList<LocalAccountView>> ListAsync(CancellationToken cancellationToken)
     {
+        requestContext.EnsureInstanceDelegation();
         await EnsurePlatformAdministratorAsync(cancellationToken);
         var result = new List<LocalAccountView>();
         foreach (var account in await users.Users.AsNoTracking().OrderBy(value => value.UserName).ToArrayAsync(cancellationToken))
@@ -53,6 +54,7 @@ public sealed class LocalAccountAdministrationService(
     public async Task<(LocalAccountView? Account, IReadOnlyList<string> Errors)> CreateAsync(CreateLocalAccountRequest request, CancellationToken cancellationToken)
     {
         await EnsurePlatformAdministratorAsync(cancellationToken);
+        await provisioner.ValidateTargetWorkspaceAsync(request.WorkspaceId, cancellationToken);
         if (string.IsNullOrWhiteSpace(request.UserName) || request.UserName.Trim().Length is < 3 or > 64)
             return (null, ["UserName must contain between 3 and 64 characters."]);
         if (string.IsNullOrWhiteSpace(request.DisplayName) || request.DisplayName.Trim().Length is < 2 or > 120)
@@ -93,6 +95,7 @@ public sealed class LocalAccountAdministrationService(
 
     public async Task<LocalAccountView> SetEnabledAsync(Guid accountId, bool enabled, CancellationToken cancellationToken)
     {
+        requestContext.EnsureInstanceDelegation();
         await EnsurePlatformAdministratorAsync(cancellationToken);
         var account = await users.FindByIdAsync(accountId.ToString("D"))
             ?? throw new ArgumentException("The local account does not exist.", nameof(accountId));
@@ -212,6 +215,25 @@ public sealed class LocalAccountSecurityService(
         (await identityStore.FindLocalIdentityAsync(accountId, cancellationToken))?.PrincipalId;
 }
 
+public sealed class LocalSessionValidator(
+    IDbContextFactory<LocalIdentityDbContext> contextFactory, IIdentityStore identities, TimeProvider timeProvider)
+    : ILocalSessionValidator
+{
+    public async Task<bool> IsCurrentAsync(Guid principalId, string authenticationVersion, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(authenticationVersion)) return false;
+        var link = await identities.FindLocalIdentityByPrincipalAsync(principalId, cancellationToken);
+        if (link is null) return false;
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var account = await db.Users.AsNoTracking().Where(user => user.Id == link.AccountId)
+            .Select(user => new { user.SecurityStamp, user.LockoutEnabled, user.LockoutEnd })
+            .SingleOrDefaultAsync(cancellationToken);
+        return account is not null
+            && (!account.LockoutEnabled || account.LockoutEnd is null || account.LockoutEnd < timeProvider.GetUtcNow())
+            && string.Equals(LocalAuthenticationService.AuthenticationVersion(account.SecurityStamp), authenticationVersion, StringComparison.Ordinal);
+    }
+}
+
 public sealed class LocalAuthenticationService(
     UserManager<LocalIdentityUser> users,
     SignInManager<LocalIdentityUser> signIn,
@@ -297,7 +319,7 @@ public sealed class LocalAuthenticationService(
         await audit.WriteAsync(new(SecurityAuditActions.LocalLogout), cancellationToken);
     }
 
-    private static string? AuthenticationVersion(string? securityStamp) =>
+    internal static string? AuthenticationVersion(string? securityStamp) =>
         string.IsNullOrWhiteSpace(securityStamp)
             ? null
             : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(securityStamp)));

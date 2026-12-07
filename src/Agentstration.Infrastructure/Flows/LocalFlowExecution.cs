@@ -5,6 +5,7 @@ using Agentstration.Agents;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
@@ -21,7 +22,10 @@ public sealed class WorkspaceFlowRunExecutionScope(
     IIdentityStore identities,
     Agentstration.Identity.Contracts.IAuthorizationService authorization,
     IPlatformAuthorizationService platformAuthorization,
-    IRequestContextScopeFactory scopeFactory) : IFlowRunExecutionScope, IWorkExecutionScopeAccessor
+    IRequestContextScopeFactory scopeFactory,
+    IPersonalAccessTokenStore tokens,
+    IScopedAuthorizationService scopedAuthorization,
+    TimeProvider timeProvider) : IFlowRunExecutionScope, IWorkExecutionScopeAccessor
 {
     private readonly AsyncLocal<FlowRunScope?> current = new();
 
@@ -31,6 +35,14 @@ public sealed class WorkspaceFlowRunExecutionScope(
     {
         var principal = await identities.GetPrincipalAsync(scope.PrincipalId, cancellationToken);
         if (principal?.Status != PrincipalStatus.Active) throw Denied();
+        if (scope.DelegatingCredentialId is { } credentialId)
+        {
+            var token = (await tokens.GetCredentialAsync(credentialId, cancellationToken))?.Token;
+            if (token is null || token.PrincipalId != scope.PrincipalId || token.WorkspaceId != scope.WorkspaceId.Value
+                || token.Scope != scope.AccessScopeRef || scope.AccessScopeRef.Kind != ResourceScopeKind.Workspace
+                || !await PersonalAccessTokenService.IsActiveAsync(tokens, scopedAuthorization, token, timeProvider.GetUtcNow(), cancellationToken) || !token.Permissions.Contains(AuthorizationPermissions.RunsExecute, StringComparer.Ordinal))
+                throw Denied();
+        }
         if (scope.AccessScopeRef.Kind == ResourceScopeKind.Instance)
         {
             if (!await platformAuthorization.IsPlatformAdministratorAsync(scope.PrincipalId, cancellationToken)) throw Denied();
@@ -102,6 +114,7 @@ public sealed class CurrentWorkExecutionScopeAccessor(ICurrentRequestContext req
         or ControlPlaneAccessMode.TenantAdministration
         ? new FlowRunScope(requestContext.Current.TenantId, new WorkspaceId(requestContext.Current.WorkspaceId), requestContext.Current.PrincipalId)
         {
+            DelegatingCredentialId = requestContext.Current.Restriction?.PersonalAccessTokenId,
             LogicalScopeRef = requestContext.AccessMode switch
             {
                 ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,

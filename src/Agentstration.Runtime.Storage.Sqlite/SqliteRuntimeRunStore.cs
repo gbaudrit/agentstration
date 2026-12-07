@@ -128,6 +128,8 @@ public sealed class SqliteRuntimeRunStore(IDbContextFactory<RuntimeRunDbContext>
             );
             CREATE UNIQUE INDEX IF NOT EXISTS IX_RuntimeWorkerAssignments_ScopeRef_TargetKind_TargetRunId
                 ON RuntimeWorkerAssignments (ScopeRef, TargetKind, TargetRunId);
+            CREATE INDEX IF NOT EXISTS IX_RuntimeWorkerAssignments_ScopeRef_UpdatedAt_AssignmentId
+                ON RuntimeWorkerAssignments (ScopeRef, UpdatedAt, AssignmentId);
             CREATE INDEX IF NOT EXISTS IX_RuntimeWorkerAssignments_State_RuntimeCapability_CreatedAt
                 ON RuntimeWorkerAssignments (State, RuntimeCapability, CreatedAt);
             CREATE INDEX IF NOT EXISTS IX_RuntimeWorkerAssignments_State_LeaseExpiresAt
@@ -155,6 +157,17 @@ public sealed class SqliteRuntimeRunStore(IDbContextFactory<RuntimeRunDbContext>
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var document = await context.Runs.AsNoTracking().SingleOrDefaultAsync(value => value.ScopeRef == scopeRef.Value && value.RunId == runId, cancellationToken);
         return document is null ? null : Deserialize(document);
+    }
+
+    public async Task<RuntimeRunScope?> GetScopeExactAsync(ResourceScopeRef scopeRef, string runId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var scope = await context.Database.SqlQuery<string?>($"""
+            SELECT json_extract("Payload", '$.scope') AS "Value"
+            FROM "RuntimeRuns"
+            WHERE "ScopeRef" = {scopeRef.Value} AND "RunId" = {runId}
+            """).SingleOrDefaultAsync(cancellationToken);
+        return scope is null ? null : JsonSerializer.Deserialize<RuntimeRunScope>(scope, JsonOptions);
     }
 
     public async Task<IReadOnlyList<StoredRuntimeRun>> ListAsync(WorkspaceId workspaceId, string? agentResourceId, int skip, int take, CancellationToken cancellationToken)

@@ -90,15 +90,16 @@ public sealed class FlowDraftService(IFlowRepository repository, FlowService flo
 
     public async Task<StoredFlowVersion> PublishExactAsync(WorkspaceId workspaceId, ResourceScopeRef ownerScopeRef, FlowId flowId, string version, string? releaseNotes, bool activate, CancellationToken cancellationToken)
     {
+        await flows.EnsurePublicationAllowedAsync(ownerScopeRef, publish: true, activate, cancellationToken);
         var draft = await RequiredExactAsync(workspaceId, ownerScopeRef, flowId, cancellationToken);
         if (await repository.GetVersionExactAsync(ownerScopeRef, flowId, version, cancellationToken) is not null)
             throw new FlowValidationException("flow_version_already_published", $"Flow version '{version}' has already been published. Choose a new version.");
         var validation = await validator.ValidateAsync(draft.Value.Definition, new FlowValidationContext(true, workspaceId, flowId), cancellationToken);
         if (!validation.IsValid) throw new FlowValidationException("flow_validation_failed", "The Flow Draft contains validation errors and cannot be published.");
         var definition = await repository.GetExactAsync(ownerScopeRef, flowId, cancellationToken) ?? throw new FlowNotFoundException(flowId);
-        await flows.UpdateExactAsync(ownerScopeRef, flowId, new UpdateFlowCommand(draft.Value.Description, version, true, FlowDraftSnapshotAdapter.ToPublishedDefinition(draft.Value.Definition), draft.Value.Tags,
+        await flows.UpdateExactAsync(ownerScopeRef, flowId, new UpdateFlowCommand(draft.Value.Description, version, definition.Value.Enabled, FlowDraftSnapshotAdapter.ToPublishedDefinition(draft.Value.Definition), draft.Value.Tags,
             draft.Value.Definition, draft.Value.DisplayName), definition.ETag, cancellationToken);
-        return await flows.PublishVersionExactAsync(ownerScopeRef, flowId, version, activate, cancellationToken, releaseNotes);
+        return await flows.PublishAuthorizedVersionExactAsync(ownerScopeRef, flowId, version, activate, releaseNotes, cancellationToken);
     }
 
     public async Task<StoredFlowDraft> CreateFromVersionAsync(WorkspaceId workspaceId, FlowId flowId, string version, string updatedBy, CancellationToken cancellationToken)

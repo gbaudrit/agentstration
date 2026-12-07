@@ -44,6 +44,38 @@ public sealed class RuntimeExecutionMaterialResolver(
             _ => throw new RuntimeExecutionMaterialException("execution_target_unsupported", "The assignment target is unsupported.")
         };
 
+    public async Task ValidateDelegationAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
+    {
+        try
+        {
+            switch (assignment.TargetKind)
+            {
+                case RuntimeAssignmentTargetKind.RuntimeRun:
+                    var runtime = await runtimeRuns.GetScopeExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
+                        ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Runtime Run was not found.");
+                    if (runtime.DelegatingCredentialId is not null)
+                        await runtimeScopes.ValidateAsync(runtime, cancellationToken);
+                    break;
+                case RuntimeAssignmentTargetKind.FlowRun:
+                    var flow = await flowRuns.GetRunScopeExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
+                        ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Flow Run was not found.");
+                    if (flow.DelegatingCredentialId is not null)
+                        await flowScopes.ValidateAsync(flow, cancellationToken);
+                    break;
+                default:
+                    throw new RuntimeExecutionMaterialException("execution_target_unsupported", "The assignment target is unsupported.");
+            }
+        }
+        catch (RuntimeRunValidationException exception)
+        {
+            throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+        }
+        catch (FlowValidationException exception)
+        {
+            throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+        }
+    }
+
     public async Task<RuntimeFlowStepMaterial> ResolveStepAsync(
         RuntimeWorkerAssignment assignment,
         string flowRunId,
@@ -97,7 +129,11 @@ public sealed class RuntimeExecutionMaterialResolver(
     {
         var stored = await runtimeRuns.GetExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
             ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Runtime Run was not found.");
-        await runtimeScopes.ValidateAsync(stored.Value.Scope, cancellationToken);
+        try { await runtimeScopes.ValidateAsync(stored.Value.Scope, cancellationToken); }
+        catch (RuntimeRunValidationException exception)
+        {
+            throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+        }
         using var scope = runtimeScopes.Enter(stored.Value.Scope);
         var agent = await ResolveAgentAsync("agent", stored.Value.Properties.Agent, cancellationToken);
         var directOutput = FlowDataContracts.AgentOutput(null, agent.ParticipantId, assignment.TargetRunId,

@@ -39,6 +39,24 @@ public sealed partial class RuntimeWorkerAssignmentTests
     private static readonly WorkspaceId Workspace = new(Guid.Parse("9bc73ec9-83b2-44ef-96e4-971d2d2eb85e"));
 
     [TestMethod]
+    public async Task RecentAssignmentStatesUseExactScopeAndBoundedUpdateOrder()
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        await fixture.CreateAssignmentAsync("claimed");
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        await fixture.ClaimRequiredAsync();
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        await fixture.CreateAssignmentAsync("latest");
+
+        var scope = ResourceScopeRef.Workspace(Workspace.Value);
+        CollectionAssert.AreEqual(new[] { RuntimeAssignmentState.Pending },
+            (await fixture.Assignments.ListRecentStatesAsync(scope, 1, default)).ToArray());
+        CollectionAssert.AreEqual(new[] { RuntimeAssignmentState.Pending, RuntimeAssignmentState.Assigned },
+            (await fixture.Assignments.ListRecentStatesAsync(scope, 2, default)).ToArray());
+        Assert.IsEmpty(await fixture.Assignments.ListRecentStatesAsync(ResourceScopeRef.Instance, 2, default));
+    }
+
+    [TestMethod]
     public async Task ConcurrentWorkersCannotOwnTheSameAssignment()
     {
         await using var fixture = await AssignmentFixture.CreateAsync();
@@ -769,6 +787,9 @@ public sealed partial class RuntimeWorkerAssignmentTests
 
         private sealed class UnusedMaterialResolver : IRuntimeExecutionMaterialResolver
         {
+            public Task ValidateDelegationAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken) =>
+                Task.CompletedTask;
+
             public Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken) =>
                 Task.FromException<RuntimeExecutionMaterial>(new AssertFailedException("Material resolution was not expected."));
 

@@ -161,7 +161,15 @@ public sealed partial class FlowTests
         Assert.AreEqual(HttpStatusCode.Created, instanceResponse.StatusCode, await instanceResponse.Content.ReadAsStringAsync());
         var instanceFlow = await instanceResponse.Content.ReadFromJsonAsync<FlowResponse>(JsonOptions);
         Assert.AreEqual(ResourceScopeRef.Instance, instanceFlow?.ScopeRef);
-        await service.PublishVersionExactAsync(ResourceScopeRef.Instance, new FlowId("scoped-collision"), "1.0.0", activate: true, default);
+        using var publishRequest = new HttpRequestMessage(HttpMethod.Post, "/api/flows/scoped-collision/versions")
+        {
+            Content = JsonContent.Create(new CreateFlowVersionRequest("1.0.0", true), options: JsonOptions)
+        };
+        publishRequest.Headers.TryAddWithoutValidation(
+            RequestContextMiddleware.ConsoleContextHeader,
+            ResourceScopeRef.Instance.Value);
+        using var published = await client.SendAsync(publishRequest);
+        Assert.AreEqual(HttpStatusCode.Created, published.StatusCode, await published.Content.ReadAsStringAsync());
         var storedInstanceFlow = await service.GetExactAsync(
             ResourceScopeRef.Instance, new FlowId("scoped-collision"), default);
         Assert.IsNotNull(storedInstanceFlow);
@@ -622,8 +630,11 @@ public sealed partial class FlowTests
         var definition = GraphOnlyDefinition();
         var defaultFlow = await flows.CreateAsync(scope.WorkspaceId, new CreateFlowCommand("paged-default", null, "1.0.0", true, definition), default);
         var namespacedFlow = await flows.CreateAsync(scope.WorkspaceId, new CreateFlowCommand("paged-namespaced", null, "1.0.0", true, definition), new ResourceNamespace("team-a"), default);
-        await flows.PublishVersionAsync(scope.WorkspaceId, defaultFlow.Value.Id, "1.0.0", true, default);
-        await flows.PublishVersionAsync(scope.WorkspaceId, namespacedFlow.Value.Id, "1.0.0", true, default);
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(current))
+        {
+            await flows.PublishVersionAsync(scope.WorkspaceId, defaultFlow.Value.Id, "1.0.0", true, default);
+            await flows.PublishVersionAsync(scope.WorkspaceId, namespacedFlow.Value.Id, "1.0.0", true, default);
+        }
         using var input = JsonDocument.Parse("{}");
         for (var index = 0; index < 3; index++)
         {

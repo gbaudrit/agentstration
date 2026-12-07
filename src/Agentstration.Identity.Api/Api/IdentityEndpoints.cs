@@ -15,8 +15,12 @@ public static class IdentityEndpoints
     public static IEndpointRouteBuilder MapAgentstrationIdentityApi(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/identity").RequireAuthorization(AgentstrationPolicies.Authenticated);
+        group.MapGet("/permissions", ListEffectivePermissionsAsync)
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation).Produces<string[]>()
+            .WithSummary("List effective action permissions for the requested scope");
+        ScopedRoleEndpoints.Map(group);
         group.MapGet("/context", GetConsoleContextAsync)
-            .RequireAuthorization(AgentstrationPolicies.WorkspaceReader);
+            .RequireAuthorization(AgentstrationPolicies.ConsoleContextReader);
         group.MapGet("/administration-capabilities", GetAdministrationCapabilitiesAsync)
             .RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapGet("/preferences", GetPreferencesAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
@@ -24,18 +28,23 @@ public static class IdentityEndpoints
         group.MapPost("/context/workspace", SelectWorkspaceAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapPost("/context/selection", SelectConsoleContextAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapGet("/pat", ListPersonalAccessTokensAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
-        group.MapPost("/pat", CreatePersonalAccessTokenAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
+        group.MapPost("/pat", CreatePersonalAccessTokenAsync).RequireAuthorization(AgentstrationPolicies.ScopedOperation);
+        group.MapPost("/pat/{tokenId:guid}/rotate", RotatePersonalAccessTokenAsync)
+            .RequireAuthorization(AgentstrationPolicies.InteractiveUser)
+            .Produces<CreatedPersonalAccessTokenResponse>(StatusCodes.Status201Created)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .WithSummary("Replace an account-managed personal access token without increasing its grants");
         group.MapDelete("/pat", RevokeAllPersonalAccessTokensAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapDelete("/pat/{tokenId:guid}", RevokePersonalAccessTokenAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapGet("/organization/structure", async (IdentityAdministrationService service, CancellationToken token) =>
             Results.Ok(await service.GetStructureAsync(token))).RequireAuthorization(AgentstrationPolicies.AuthorizationReader);
-        group.MapPost("/tenants", CreateTenantAsync).RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
+        group.MapPost("/tenants", CreateTenantAsync).RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         // The service authorizes the explicit parent in Instance, Tenant and Workspace contexts.
         group.MapPost("/organization/workspaces", CreateTenantWorkspaceAsync).RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         group.MapGet("/organization", async (IdentityAdministrationService service, CancellationToken token) =>
             Results.Ok(ToResponse(await service.GetCurrentAsync(token)))).RequireAuthorization(AgentstrationPolicies.AuthorizationReader);
         group.MapGet("/workspaces", async (IdentityAdministrationService service, CancellationToken token) =>
-            Results.Ok((await service.GetCurrentAsync(token)).Workspaces)).RequireAuthorization(AgentstrationPolicies.AuthorizationReader);
+            Results.Ok(await service.ListWorkspacesAsync(token))).RequireAuthorization(AgentstrationPolicies.AuthorizationReader);
         group.MapGet("/workspaces/{workspaceId:guid}", GetWorkspaceAsync)
             .RequireAuthorization(AgentstrationPolicies.WorkspaceReader);
         group.MapPost("/workspaces", CreateWorkspaceAsync).RequireAuthorization(AgentstrationPolicies.WorkspaceAdmin);
@@ -56,6 +65,12 @@ public static class IdentityEndpoints
             .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
         group.MapDelete("/platform-administrators/{principalId:guid}", RevokePlatformAdministratorAsync)
             .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
+        group.MapGet("/principals/{principalId:guid}/instance-administration", GetInstancePrincipalAdministrationAsync)
+            .RequireAuthorization(AgentstrationPolicies.PlatformAdmin)
+            .WithSummary("Read Instance administration details for a principal")
+            .Produces<InstancePrincipalAdministrationResponse>()
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
         group.MapGet("/principals/{principalId:guid}/external-identities", ListExternalIdentitiesAsync)
             .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
         group.MapPost("/principals/{principalId:guid}/external-identities", LinkExternalIdentityAsync)
@@ -68,14 +83,28 @@ public static class IdentityEndpoints
             .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
         group.MapDelete("/principals/{principalId:guid}/pat/{tokenId:guid}", RevokePrincipalPersonalAccessTokenAsync)
             .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
-        group.MapGet("/audit-events", async (int? limit, SecurityAuditService service, CancellationToken token) =>
-            Results.Ok(await service.ListLatestAsync(limit ?? 100, token)))
-            .RequireAuthorization(AgentstrationPolicies.PlatformAdmin);
+        group.MapGet("/audit-events", ListSecurityAuditAsync).RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         endpoints.MapPost("/bff/identity/context/workspace", SelectWorkspaceAsync)
             .RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         endpoints.MapPost("/bff/identity/context/selection", SelectConsoleContextAsync)
             .RequireAuthorization(AgentstrationPolicies.InteractiveUser);
         return endpoints;
+    }
+
+    private static async Task<IResult> ListEffectivePermissionsAsync(
+        string scopeRef,
+        IScopedAuthorizationService authorization,
+        CancellationToken cancellationToken)
+    {
+        if (!ResourceScopeRef.TryParse(scopeRef, out var scope))
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "invalid_resource_scope");
+        return Results.Ok(await authorization.ListEffectiveAsync(scope, cancellationToken));
+    }
+
+    private static async Task<IResult> ListSecurityAuditAsync(int? limit, SecurityAuditService service, CancellationToken token)
+    {
+        try { return Results.Ok(await service.ListLatestAsync(limit ?? 100, token)); }
+        catch (AuthorizationDeniedException error) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: error.Message); }
     }
 
     private static async Task<IResult> GetConsoleContextAsync(
@@ -114,6 +143,22 @@ public static class IdentityEndpoints
         TimeProvider timeProvider,
         CancellationToken cancellationToken) =>
         Results.Ok((await service.ListCurrentAsync(cancellationToken)).Select(token => ToResponse(token, timeProvider.GetUtcNow())));
+
+    private static async Task<IResult> RotatePersonalAccessTokenAsync(Guid tokenId, PersonalAccessTokenService service,
+        TimeProvider timeProvider, HttpResponse response, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var replacement = await service.RotateCurrentAsync(tokenId, cancellationToken);
+            response.Headers.CacheControl = "no-store";
+            return Results.Created($"/api/identity/pat/{replacement.Metadata.Id:D}",
+                new CreatedPersonalAccessTokenResponse(ToResponse(replacement.Metadata, timeProvider.GetUtcNow()), replacement.Token));
+        }
+        catch (AuthorizationDeniedException error) { return Results.Problem(statusCode: 403, title: "permission_denied", detail: error.Message); }
+        catch (KeyNotFoundException error) { return Results.Problem(statusCode: 404, title: "pat_not_found", detail: error.Message); }
+        catch (ArgumentException error) { return Results.Problem(statusCode: 400, title: "pat_validation_failed", detail: error.Message); }
+        catch (InvalidOperationException error) { return Results.Problem(statusCode: 409, title: "pat_conflict", detail: error.Message); }
+    }
 
     private static Agentstration.Identity.Contracts.IdentityConsoleContextResponse ToResponse(ConsoleContextView view) =>
         new(
@@ -179,13 +224,15 @@ public static class IdentityEndpoints
         CreatePersonalAccessTokenRequest request,
         PersonalAccessTokenService service,
         TimeProvider timeProvider,
+        HttpResponse response,
         CancellationToken cancellationToken)
     {
         try
         {
             var created = await service.CreateAsync(
-                new(request.Name, request.WorkspaceId, request.Permissions, request.ExpiresAt),
+                new(request.Name, request.WorkspaceId, request.Permissions, request.ExpiresAt) { ScopeRef = request.ScopeRef },
                 cancellationToken);
+            response.Headers.CacheControl = "no-store";
             return Results.Created(
                 $"/api/identity/pat/{created.Metadata.Id:D}",
                 new CreatedPersonalAccessTokenResponse(ToResponse(created.Metadata, timeProvider.GetUtcNow()), created.Token));
@@ -248,7 +295,7 @@ public static class IdentityEndpoints
     private static PersonalAccessTokenResponse ToResponse(PersonalAccessToken token, DateTimeOffset now) =>
         new(
             token.Id,
-            token.WorkspaceId,
+            token.Scope.Kind == ResourceScopeKind.Workspace ? token.WorkspaceId : null,
             token.Name,
             token.TokenPrefix,
             token.Permissions,
@@ -256,7 +303,8 @@ public static class IdentityEndpoints
             token.ExpiresAt,
             token.LastUsedAt,
             token.RevokedAt,
-            token.RevokedAt is not null ? "Revoked" : token.ExpiresAt <= now ? "Expired" : "Active");
+            token.RevokedAt is not null ? "Revoked" : token.ExpiresAt <= now ? "Expired" : "Active")
+        { ScopeRef = token.Scope, ParentTokenId = token.ParentTokenId, BootstrapManaged = token.BootstrapManaged };
 
     private static async Task<IResult> GetPreferencesAsync(
         HttpContext context,
@@ -472,6 +520,7 @@ public static class IdentityEndpoints
         CancellationToken cancellationToken)
     {
         try { return Results.Ok(ToResponse(await service.GrantAsync(principalId, cancellationToken))); }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
         catch (ArgumentException exception) { return Results.NotFound(new { error = exception.Message }); }
         catch (InvalidOperationException exception) { return Results.Conflict(new { error = exception.Message }); }
     }
@@ -486,7 +535,18 @@ public static class IdentityEndpoints
             await service.RevokeAsync(principalId, cancellationToken);
             return Results.NoContent();
         }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
         catch (InvalidOperationException exception) { return Results.Conflict(new { error = exception.Message }); }
+    }
+
+    private static async Task<IResult> GetInstancePrincipalAdministrationAsync(
+        Guid principalId,
+        PlatformAdministratorAdministrationService service,
+        CancellationToken cancellationToken)
+    {
+        try { return Results.Ok(await service.GetPrincipalAsync(principalId, cancellationToken)); }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
+        catch (ArgumentException exception) { return Results.Problem(statusCode: 404, title: "principal_not_found", detail: exception.Message); }
     }
 
     private static async Task<IResult> ListExternalIdentitiesAsync(
@@ -509,6 +569,7 @@ public static class IdentityEndpoints
             var identity = await service.LinkAsync(principalId, request.Issuer, request.Subject, cancellationToken);
             return Results.Ok(identity);
         }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
         catch (ArgumentException exception) when (exception.ParamName == "principalId")
         {
             return Results.NotFound(new { error = exception.Message });
@@ -534,6 +595,7 @@ public static class IdentityEndpoints
             await service.UnlinkAsync(principalId, externalIdentityId, cancellationToken);
             return Results.NoContent();
         }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
         catch (Exception exception) when (exception is ArgumentException or KeyNotFoundException)
         {
             return Results.NotFound(new { error = exception.Message });
@@ -554,10 +616,13 @@ public sealed record CreatePersonalAccessTokenRequest(
     string Name,
     Guid WorkspaceId,
     IReadOnlyCollection<string> Permissions,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt)
+{
+    public ResourceScopeRef? ScopeRef { get; init; }
+}
 public sealed record PersonalAccessTokenResponse(
     Guid Id,
-    Guid WorkspaceId,
+    Guid? WorkspaceId,
     string Name,
     string TokenPrefix,
     IReadOnlyCollection<string> Permissions,
@@ -565,5 +630,10 @@ public sealed record PersonalAccessTokenResponse(
     DateTimeOffset ExpiresAt,
     DateTimeOffset? LastUsedAt,
     DateTimeOffset? RevokedAt,
-    string Status);
+    string Status)
+{
+    public ResourceScopeRef? ScopeRef { get; init; }
+    public Guid? ParentTokenId { get; init; }
+    public bool BootstrapManaged { get; init; }
+}
 public sealed record CreatedPersonalAccessTokenResponse(PersonalAccessTokenResponse Metadata, string Token);

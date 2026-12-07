@@ -36,20 +36,20 @@ public sealed class WorkplaceProjectionSink(
                 var activityTitle = snapshot.Metadata.ContainsKey("workplace.continuation") && activityType == WorkTaskActivityType.TaskCompleted ? "New version generated" : Title(activityType.Value);
                 var activity = new WorkTaskActivity(WorkTaskActivityId.New(), workspaceId, taskId, activityType.Value, activityTitle, null, snapshot.UpdatedAt, Actor(activityType.Value), snapshot.Result?.Metadata.GetValueOrDefault("flowRunId"), new Dictionary<string, string> { ["workVersion"] = marker });
                 await repository.AddActivityAsync(activity, cancellationToken);
-                await EmitAsync(new TaskActivityAddedEvent(Id(), workspaceId.Value, Next(), snapshot.UpdatedAt, activity), cancellationToken);
+                await EmitAsync(snapshot.OwnerPrincipalId, new TaskActivityAddedEvent(Id(), workspaceId.Value, Next(), snapshot.UpdatedAt, activity), cancellationToken);
             }
         }
 
-        await EmitAsync(new TaskStatusChangedEvent(Id(), workspaceId.Value, Next(), snapshot.UpdatedAt, taskId.Value, WorkplaceService.ToTaskStatus(snapshot.Status), snapshot.Version), cancellationToken);
+        await EmitAsync(snapshot.OwnerPrincipalId, new TaskStatusChangedEvent(Id(), workspaceId.Value, Next(), snapshot.UpdatedAt, taskId.Value, WorkplaceService.ToTaskStatus(snapshot.Status), snapshot.Version), cancellationToken);
         if (snapshot.Status == WorkItemStatus.Running && !autonomous)
-            await EmitAsync(new FlowRunStartedEvent(Id(), workspaceId.Value, Next(), snapshot.UpdatedAt, interactionId.Value, taskId.Value, snapshot.Metadata.GetValueOrDefault("workplace.parentFlowRunId")), cancellationToken);
+            await EmitAsync(snapshot.OwnerPrincipalId, new FlowRunStartedEvent(Id(), workspaceId.Value, Next(), snapshot.UpdatedAt, interactionId.Value, taskId.Value, snapshot.Metadata.GetValueOrDefault("workplace.parentFlowRunId")), cancellationToken);
         if (snapshot.Status == WorkItemStatus.Completed) await CompleteAsync(snapshot, workspaceId, interactionId, taskId, autonomous, cancellationToken);
         if (snapshot.Status == WorkItemStatus.Failed)
         {
             if (!autonomous)
             {
-                await FailInteractionAsync(workspaceId, interactionId, taskId, snapshot.Error?.Message ?? "Agentstration could not complete the Task.", snapshot.UpdatedAt, cancellationToken);
-                await NotifyAsync(workspaceId, WorkNotificationKind.TaskFailed, "Task failed", snapshot.Error?.Message ?? "Agentstration could not complete the Task.", taskId, snapshot.UpdatedAt, cancellationToken);
+                await FailInteractionAsync(snapshot.OwnerPrincipalId, workspaceId, interactionId, taskId, snapshot.Error?.Message ?? "Agentstration could not complete the Task.", snapshot.UpdatedAt, cancellationToken);
+                await NotifyAsync(snapshot.OwnerPrincipalId, workspaceId, WorkNotificationKind.TaskFailed, "Task failed", snapshot.Error?.Message ?? "Agentstration could not complete the Task.", taskId, snapshot.UpdatedAt, cancellationToken);
             }
         }
     }
@@ -63,7 +63,7 @@ public sealed class WorkplaceProjectionSink(
         var resultSequence = existingResults.Count + 1;
         var resultTitle = resultSequence switch { 1 => "Result", 2 => "Updated result", _ => $"Updated result {resultSequence}" };
         var result = new WorkTaskResult(WorkTaskResultId.New(), workspaceId, taskId, flowRunId, content?.Text is null ? WorkTaskResultKind.Structured : WorkTaskResultKind.Text, resultTitle, structured, snapshot.UpdatedAt, resultSequence);
-        await repository.AddResultAsync(result, token); await EmitAsync(new TaskResultAddedEvent(Id(), workspaceId.Value, Next(), snapshot.UpdatedAt, result), token);
+        await repository.AddResultAsync(result, token); await EmitAsync(snapshot.OwnerPrincipalId, new TaskResultAddedEvent(Id(), workspaceId.Value, Next(), snapshot.UpdatedAt, result), token);
         foreach (var produced in snapshot.Result?.Artifacts ?? [])
         {
             var artifact = new WorkTaskArtifact(
@@ -71,11 +71,11 @@ public sealed class WorkplaceProjectionSink(
                 produced.Name, produced.Content.MediaType ?? "application/octet-stream", produced.Size ?? 0,
                 produced.Content.Uri, snapshot.UpdatedAt, resultSequence);
             await repository.AddArtifactAsync(artifact, token);
-            await EmitAsync(new TaskArtifactAddedEvent(Id(), workspaceId.Value, Next(), snapshot.UpdatedAt, new(artifact.Id.Value, artifact.WorkTaskId.Value, artifact.FlowRunId, artifact.Name, artifact.ContentType, artifact.Length, artifact.CreatedAt, artifact.Sequence)), token);
+            await EmitAsync(snapshot.OwnerPrincipalId, new TaskArtifactAddedEvent(Id(), workspaceId.Value, Next(), snapshot.UpdatedAt, new(artifact.Id.Value, artifact.WorkTaskId.Value, artifact.FlowRunId, artifact.Name, artifact.ContentType, artifact.Length, artifact.CreatedAt, artifact.Sequence)), token);
         }
-        if (flowRunId is not null && !autonomous) await EmitAsync(new FlowRunCompletedEvent(Id(), workspaceId.Value, Next(), snapshot.UpdatedAt, interactionId.Value, taskId.Value, flowRunId), token);
+        if (flowRunId is not null && !autonomous) await EmitAsync(snapshot.OwnerPrincipalId, new FlowRunCompletedEvent(Id(), workspaceId.Value, Next(), snapshot.UpdatedAt, interactionId.Value, taskId.Value, flowRunId), token);
         if (autonomous) return;
-        await CompleteInteractionAsync(workspaceId, interactionId, taskId, flowRunId, resultTitle, ConversationText(content, structured), snapshot.UpdatedAt, token);
+        await CompleteInteractionAsync(snapshot.OwnerPrincipalId, workspaceId, interactionId, taskId, flowRunId, resultTitle, ConversationText(content, structured), snapshot.UpdatedAt, token);
         var artifactCount = snapshot.Result?.Artifacts.Count ?? 0;
         var notification = artifactCount switch
         {
@@ -83,52 +83,51 @@ public sealed class WorkplaceProjectionSink(
             1 => $"{resultTitle} and its deliverable are ready.",
             _ => $"{resultTitle} and {artifactCount} deliverables are ready."
         };
-        await NotifyAsync(workspaceId, WorkNotificationKind.TaskCompleted, resultSequence == 1 ? "Task completed" : "New version ready", notification, taskId, snapshot.UpdatedAt, token);
+        await NotifyAsync(snapshot.OwnerPrincipalId, workspaceId, WorkNotificationKind.TaskCompleted, resultSequence == 1 ? "Task completed" : "New version ready", notification, taskId, snapshot.UpdatedAt, token);
     }
 
-    private async Task CompleteInteractionAsync(WorkspaceId workspaceId, InteractionId interactionId, WorkTaskId taskId, string? flowRunId, string resultTitle, string? conversationText, DateTimeOffset now, CancellationToken token)
+    private async Task CompleteInteractionAsync(Guid ownerPrincipalId, WorkspaceId workspaceId, InteractionId interactionId, WorkTaskId taskId, string? flowRunId, string resultTitle, string? conversationText, DateTimeOffset now, CancellationToken token)
     {
         var interaction = await repository.GetInteractionForProjectionAsync(workspaceId, interactionId, token);
-        if (interaction is null || interaction.Status == InteractionStatus.Closed) return;
+        if (interaction is null || interaction.OwnerPrincipalId != ownerPrincipalId || interaction.Status == InteractionStatus.Closed) return;
         var messageText = string.IsNullOrWhiteSpace(conversationText)
             ? $"{resultTitle} is ready. You can ask for another version or continue with a follow-up."
             : conversationText;
         var message = new ConversationMessage(Guid.NewGuid(), workspaceId, interactionId, taskId, ConversationRole.Agentstration, messageText, now);
         await repository.AddMessageAsync(message, token);
-        await EmitAsync(new MessageAddedEvent(Id(), workspaceId.Value, Next(), now, message), token);
+        await EmitAsync(ownerPrincipalId, new MessageAddedEvent(Id(), workspaceId.Value, Next(), now, message), token);
         var updated = interaction with { Status = InteractionStatus.Idle, LastFlowRunId = flowRunId ?? interaction.LastFlowRunId, LastActivityAt = now, ImmediateResult = new ShowResultAction(resultTitle, conversationText), Messages = [.. interaction.Messages, message], Version = interaction.Version + 1 };
         try
         {
             await repository.SaveInteractionAsync(updated, interaction.Version, token);
-            await EmitAsync(new InteractionUpdatedEvent(Id(), workspaceId.Value, Next(), now, interactionId.Value, InteractionStatus.Idle), token);
+            await EmitAsync(ownerPrincipalId, new InteractionUpdatedEvent(Id(), workspaceId.Value, Next(), now, interactionId.Value, InteractionStatus.Idle), token);
         }
         catch (WorkplaceConcurrencyException) { }
     }
 
-    private async Task FailInteractionAsync(WorkspaceId workspaceId, InteractionId interactionId, WorkTaskId taskId, string error, DateTimeOffset now, CancellationToken token)
+    private async Task FailInteractionAsync(Guid ownerPrincipalId, WorkspaceId workspaceId, InteractionId interactionId, WorkTaskId taskId, string error, DateTimeOffset now, CancellationToken token)
     {
         var interaction = await repository.GetInteractionForProjectionAsync(workspaceId, interactionId, token);
-        if (interaction is null || interaction.Status == InteractionStatus.Closed) return;
+        if (interaction is null || interaction.OwnerPrincipalId != ownerPrincipalId || interaction.Status == InteractionStatus.Closed) return;
         var message = new ConversationMessage(Guid.NewGuid(), workspaceId, interactionId, taskId, ConversationRole.Agentstration, $"I couldn’t complete that update. {error}", now);
         await repository.AddMessageAsync(message, token);
-        await EmitAsync(new MessageAddedEvent(Id(), workspaceId.Value, Next(), now, message), token);
+        await EmitAsync(ownerPrincipalId, new MessageAddedEvent(Id(), workspaceId.Value, Next(), now, message), token);
         var updated = interaction with { Status = InteractionStatus.Failed, LastActivityAt = now, ImmediateResult = new ShowErrorAction("Task failed", error), Messages = [.. interaction.Messages, message], Version = interaction.Version + 1 };
         try
         {
             await repository.SaveInteractionAsync(updated, interaction.Version, token);
-            await EmitAsync(new InteractionUpdatedEvent(Id(), workspaceId.Value, Next(), now, interactionId.Value, InteractionStatus.Failed), token);
+            await EmitAsync(ownerPrincipalId, new InteractionUpdatedEvent(Id(), workspaceId.Value, Next(), now, interactionId.Value, InteractionStatus.Failed), token);
         }
         catch (WorkplaceConcurrencyException) { }
     }
 
-    private async Task NotifyAsync(WorkspaceId workspaceId, WorkNotificationKind kind, string title, string message, WorkTaskId taskId, DateTimeOffset now, CancellationToken token)
+    private async Task NotifyAsync(Guid ownerPrincipalId, WorkspaceId workspaceId, WorkNotificationKind kind, string title, string message, WorkTaskId taskId, DateTimeOffset now, CancellationToken token)
     {
         var notification = new WorkNotification { Id = WorkNotificationId.New(), WorkspaceId = workspaceId, Kind = kind, Title = title, Message = message, CreatedAt = now, WorkTaskId = taskId, ActionUrl = $"/tasks/{taskId}" };
-        await repository.CreateNotificationAsync(notification, token); await EmitAsync(new NotificationCreatedEvent(Id(), workspaceId.Value, Next(), now, notification), token);
-        var unread = (await repository.ListNotificationsAsync(workspaceId, true, token)).Count; await EmitAsync(new UnreadNotificationCountChangedEvent(Id(), workspaceId.Value, Next(), now, unread), token);
+        await repository.CreateNotificationAsync(notification, token); await EmitAsync(ownerPrincipalId, new NotificationCreatedEvent(Id(), workspaceId.Value, Next(), now, notification), token);
     }
 
-    private async Task EmitAsync(WorkplaceEventContract value, CancellationToken token) { foreach (var sink in eventSinks) await sink.PublishAsync(value, token); }
+    private async Task EmitAsync(Guid ownerPrincipalId, WorkplaceEventContract value, CancellationToken token) { foreach (var sink in eventSinks) await sink.PublishAsync(ownerPrincipalId, value, token); }
     private long Next() => Interlocked.Increment(ref sequence);
     private static string Id() => Guid.NewGuid().ToString("N");
     private static bool TryContext(WorkItemSnapshot snapshot, out WorkspaceId workspaceId, out InteractionId interactionId, out WorkTaskId taskId, out bool autonomous)
@@ -137,7 +136,7 @@ public sealed class WorkplaceProjectionSink(
         interactionId = snapshot.Metadata.TryGetValue("workplace.interactionId", out var interactionValue) && Guid.TryParse(interactionValue, out var interactionGuid) ? new(interactionGuid) : default;
         autonomous = snapshot.Metadata.GetValueOrDefault("origin") == "trigger";
         if (autonomous) { workspaceId = snapshot.WorkspaceId; return true; }
-        if (snapshot.Metadata.TryGetValue("workplace.workspaceId", out var value) && Guid.TryParse(value, out var workspaceGuid) && interactionId != default) { workspaceId = new(workspaceGuid); return true; }
+        if (snapshot.Metadata.TryGetValue("workplace.workspaceId", out var value) && Guid.TryParse(value, out var workspaceGuid) && workspaceGuid == snapshot.WorkspaceId.Value && interactionId != default) { workspaceId = snapshot.WorkspaceId; return true; }
         workspaceId = default; return false;
     }
     private static WorkActorKind Actor(WorkTaskActivityType type) => type is WorkTaskActivityType.TaskPaused or WorkTaskActivityType.TaskResumed or WorkTaskActivityType.TaskCancelled ? WorkActorKind.User : WorkActorKind.Agentstration;

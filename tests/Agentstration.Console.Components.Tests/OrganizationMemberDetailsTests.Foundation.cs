@@ -70,18 +70,17 @@ public sealed partial class OrganizationMemberDetailsTests
     }
 
     [TestMethod]
-    public async Task AuthenticationInputsAndRoleDraftSurviveSectionChangesAndRefreshTogether()
+    public async Task InstanceAuthenticationInputsSurviveSectionChangesAndRefresh()
     {
-        using var handler = new MemberHandler { Administrator = true }; using var context = Context(handler);
+        using var handler = new MemberHandler { Administrator = true }; using var context = Context(handler, instance: true);
         var cut = Render(context, handler.First.Id); var frame = cut.FindComponent<ResourceDetailsTemplate>().Instance;
-        Section(context, "membership"); cut.Find("select").Change(BuiltInIdentityRoleNames.Admin);
         Section(context, "authentication"); var inputs = cut.FindAll("input"); Assert.HasCount(2, inputs);
         inputs[0].Change("https://identity.example.invalid/realm"); inputs[1].Change("retained-subject");
         Section(context, "overview"); await cut.InvokeAsync(() => frame.OnRefresh.InvokeAsync());
         Section(context, "authentication"); Assert.AreEqual("retained-subject", cut.FindAll("input")[1].GetAttribute("value"));
-        Section(context, "membership"); Assert.AreEqual(BuiltInIdentityRoleNames.Admin, cut.Find("select").GetAttribute("value"));
         cut.Find(".unsaved-changes-bar button").Click();
-        Assert.AreEqual(BuiltInIdentityRoleNames.Viewer, cut.Find("select").GetAttribute("value")); Assert.IsFalse(cut.FindComponent<UnsavedNavigationGuard>().Instance.IsDirty);
+        Assert.IsTrue(string.IsNullOrEmpty(cut.FindAll("input")[1].GetAttribute("value")));
+        Assert.IsFalse(cut.FindComponent<UnsavedNavigationGuard>().Instance.IsDirty);
     }
     [TestMethod]
     [DataRow("en-US", "Could not confirm the member access change")]
@@ -96,15 +95,13 @@ public sealed partial class OrganizationMemberDetailsTests
         Assert.IsTrue(cut.FindComponent<UnsavedNavigationGuard>().Instance.IsDirty); Assert.IsNull(handler.SavedRole);
     }
     [TestMethod]
-    public void RemovingWorkspaceMembershipReloadsTheSavedViewAndRetainsUnrelatedAuthenticationInputs()
+    public void RemovingWorkspaceMembershipReloadsTheSavedView()
     {
         using var language = new CultureScope("en-US"); using var handler = new MemberHandler { Administrator = true }; using var context = Context(handler);
-        var cut = Render(context, handler.First.Id); Section(context, "authentication");
-        cut.FindAll("input")[0].Change("https://identity.example.invalid/pending"); cut.FindAll("input")[1].Change("retained-after-membership-removal");
+        var cut = Render(context, handler.First.Id);
         Section(context, "membership"); cut.Find("[data-testid=organization-member-remove-membership]").Click();
         cut.WaitForAssertion(() => Assert.IsFalse(handler.MembershipPresent)); Assert.AreEqual(2, handler.OrganizationReads);
         Assert.IsEmpty(cut.FindAll("[data-testid=organization-member-remove-membership]"));
-        Section(context, "authentication"); Assert.AreEqual("retained-after-membership-removal", cut.FindAll("input")[1].GetAttribute("value"));
-        Assert.IsTrue(cut.FindComponent<UnsavedNavigationGuard>().Instance.IsDirty);
+        Assert.IsFalse(cut.FindComponent<UnsavedNavigationGuard>().Instance.IsDirty);
     }
 }
