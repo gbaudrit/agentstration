@@ -13,13 +13,98 @@ namespace Agentstration.Web.Tests;
 public sealed partial class ConsoleResourceDetailsTemplateTests
 {
     [TestMethod]
-    [DataRow("en-US")]
-    [DataRow("fr-FR")]
-    public async Task LayoutAddsAgentRelationsLazilyWithoutChangingTheScreen(string culture)
+    [DataRow("Agent")]
+    [DataRow("AgentRevision")]
+    [DataRow("AgentDeployment")]
+    [DataRow("Flow")]
+    [DataRow("ModelProfile")]
+    [DataRow("ModelProvider")]
+    [DataRow("RuntimeProfile")]
+    [DataRow("ToolProvider")]
+    [DataRow("ToolDefinition")]
+    [DataRow("Tool")]
+    [DataRow("ToolSet")]
+    [DataRow("Schema")]
+    [DataRow("ConnectedServiceType")]
+    [DataRow("ConnectedServiceOperationType")]
+    [DataRow("ConnectedService")]
+    [DataRow("ConnectedServiceOperation")]
+    [DataRow("StorageType")]
+    [DataRow("Storage")]
+    [DataRow("DataSourceProfile")]
+    [DataRow("DataSource")]
+    [DataRow("DataSourceQuery")]
+    [DataRow("KnowledgeSource")]
+    [DataRow("FunctionKind")]
+    [DataRow("TransformationFunction")]
+    [DataRow("Trigger")]
+    [DataRow("System")]
+    public async Task CoveredResourceRelationsMountLazilyWithExactIdentityAndTheCurrentActor(string kind)
+    {
+        using var context = RelationsContext(out var navigation);
+        var resource = new LayoutGraphResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1, Kind = kind, Uid = Guid.NewGuid(),
+            ScopeRef = ResourceScopeRef.Instance, Generation = 3, ETag = "saved-v3",
+            Metadata = new() { Name = "same-name", Namespace = new("related") }
+        };
+        var page = Render(context, resource);
+        Assert.AreEqual("Relations", page.Find("[data-resource-section=relations]").TextContent.Trim());
+        Assert.IsEmpty(page.FindComponents<Stub<RelationsComponent>>(), "Overview must not read the graph for any family.");
+        await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("relations"));
+        var relations = page.FindComponent<Stub<RelationsComponent>>().Instance;
+        Assert.AreEqual(navigation.Actor, relations.Parameters.Get(p => p.Context));
+        Assert.AreNotEqual(resource.ScopeRef, relations.Parameters.Get(p => p.Context));
+        Assert.AreEqual(resource.Namespace, relations.Parameters.Get(p => p.Namespace));
+        Assert.AreEqual(SystemGraphIds.Definition(resource.Uid), relations.Parameters.Get(p => p.Root));
+    }
+
+    [TestMethod]
+    [DataRow("DataSpace")]
+    [DataRow("DataMaterialization")]
+    [DataRow("Model")]
+    [DataRow("ToolCategory")]
+    [DataRow("ExtensionRegistration")]
+    [DataRow("ExtensionInstallation")]
+    [DataRow("Parameter")]
+    [DataRow("Secret")]
+    [DataRow("Vault")]
+    [DataRow("Source")]
+    [DataRow("SourceRegistry")]
+    [DataRow("PackInstallation")]
+    [DataRow("Entry")]
+    [DataRow("SchemaVersion")]
+    [DataRow("ToolDefinitionVersion")]
+    [DataRow("ToolSetVersion")]
+    [DataRow("DataSourceProfileRevision")]
+    [DataRow("DataSourceQueryVersion")]
+    [DataRow("KnowledgeSnapshot")]
+    public void UnsupportedOrNonCanonicalResourcesDoNotExposeAnAutomaticGraph(string kind)
+    {
+        using var context = RelationsContext(out _);
+        var page = Render(context, new LayoutGraphResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1, Kind = kind, Uid = Guid.NewGuid(),
+            ScopeRef = ResourceScopeRef.Instance, Metadata = new() { Name = "example" }
+        });
+        Assert.IsEmpty(page.FindAll("[data-resource-section=relations]"));
+        Assert.IsEmpty(page.FindComponents<Stub<RelationsComponent>>());
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Agent")]
+    [DataRow("fr-FR", "Agent")]
+    [DataRow("en-US", "DataSource")]
+    [DataRow("fr-FR", "DataSource")]
+    [DataRow("en-US", "KnowledgeSource")]
+    [DataRow("fr-FR", "KnowledgeSource")]
+    [DataRow("en-US", "Flow")]
+    [DataRow("fr-FR", "Flow")]
+    public async Task LayoutAddsRelationsLazilyWithoutChangingTheScreen(string culture, string kind)
     {
         using var locale = new TestCultureScope(culture);
         using var context = RelationsContext(out var navigation);
-        var resource = Example() with { ScopeRef = navigation.Actor, Metadata = new() { Name = "example", Namespace = new("shared") } };
+        var resource = Example() with { Kind = kind, ScopeRef = navigation.Actor, Metadata = new() { Name = "example", Namespace = new("shared") } };
         var page = Render(context, resource);
         Assert.AreEqual("Relations", page.Find("[data-resource-section=relations]").TextContent.Trim());
         Assert.IsEmpty(page.FindComponents<Stub<RelationsComponent>>(), "Overview must not mount or load the graph.");
@@ -96,7 +181,7 @@ public sealed partial class ConsoleResourceDetailsTemplateTests
     }
 
     [TestMethod]
-    public void RelationsRequireASavedAgentAndAnActorRatherThanAnOwnerFallback()
+    public void RelationsRequireASavedCoveredResourceAndAnActorRatherThanAnOwnerFallback()
     {
         using var context = Context();
         context.ComponentFactories.AddStub<RelationsComponent>();
@@ -106,18 +191,24 @@ public sealed partial class ConsoleResourceDetailsTemplateTests
         using var ready = RelationsContext(out _);
         var agent = Render(ready, resource with { Uid = Guid.Empty });
         Assert.IsEmpty(agent.FindAll("[data-resource-section=relations]"));
-        agent.Render(p => p.Add(c => c.Resource, resource with { Kind = "ModelProfile" }));
-        Assert.IsEmpty(agent.FindAll("[data-resource-section=relations]"), "The first rollout is restricted centrally to Agents.");
+        agent.Render(p => p.Add(c => c.Resource, resource with { Kind = "DataSpace" }));
+        Assert.IsEmpty(agent.FindAll("[data-resource-section=relations]"), "An unsupported kind must not expose an empty graph entry.");
+        agent.Render(p => p.Add(c => c.Resource, resource with { Kind = "DataSource", ScopeRef = null }));
+        Assert.IsEmpty(agent.FindAll("[data-resource-section=relations]"), "A saved owner is required independently of the actor context.");
         agent.Render(p => p.Add(c => c.Resource, null).Add(c => c.LoadState, new ResourceLoadState(ResourceLoadStatus.Loading)));
         Assert.IsEmpty(agent.FindAll("[data-resource-section=relations]"));
         Assert.IsEmpty(agent.FindComponents<Stub<RelationsComponent>>());
     }
 
     [TestMethod]
-    public async Task LayoutPreservesFamilySectionsAndRejectsARelationsCollision()
+    [DataRow("Agent")]
+    [DataRow("Flow")]
+    [DataRow("DataSource")]
+    [DataRow("KnowledgeSource")]
+    public async Task LayoutPreservesFamilySectionsAndRejectsARelationsCollision(string kind)
     {
         using var context = RelationsContext(out _);
-        var page = Render(context, Example());
+        var page = Render(context, Example() with { Kind = kind });
         page.Render(p => p.Add(c => c.AdditionalSections, new[] { new ResourceNavigationItem("activity", "Activity", "clock") })
             .Add(c => c.AdditionalContent, _ => builder => builder.AddContent(0, "Family activity")));
         await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("activity"));
@@ -147,4 +238,6 @@ public sealed partial class ConsoleResourceDetailsTemplateTests
     {
         public string Name { get; set; } = "Saved input";
     }
+
+    private sealed record LayoutGraphResource : Resource;
 }
