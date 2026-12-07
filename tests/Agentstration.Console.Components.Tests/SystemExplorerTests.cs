@@ -46,7 +46,7 @@ public sealed partial class SystemExplorerTests
         Assert.IsEmpty(page.FindAll("form input[required]"), "Read-only operators cannot author systems.");
         await page.Find("input[type=checkbox]").ChangeAsync(false);
         Assert.HasCount(2, page.FindAll("[data-testid=explorer-node]"));
-        Assert.IsEmpty(page.FindAll("[aria-label*='diagram']"));
+        Assert.IsEmpty(page.FindComponents<Agentstration.Web.SystemExplorer.SystemGraphDiagram>());
     }
 
     private sealed class OperationsClient : ISystemOperationsClient

@@ -11,3 +11,12 @@
 .explorer-inventory ::deep .explorer-type-chip { display:inline-flex; background:var(--primary-soft); border-radius:.4rem; padding:.25rem .5rem; font-size:.78rem; }
 .explorer-inventory ::deep .explorer-reference { font-size:.8rem; overflow-wrap:anywhere; }
 .explorer-inventory-note { margin:0; padding:0 1rem 1rem; color:var(--muted); font-size:.8rem; }
+.is-navigator ::deep .resource-collection-page { padding:.65rem; }
+.is-navigator .explorer-list-tabs { padding:.2rem .4rem 0; gap:0; }
+.is-navigator .explorer-list-tabs button { font-size:.75rem; padding:.6rem .4rem; }
+.is-navigator ::deep .resource-toolbar { gap:.5rem; }
+.is-navigator ::deep .collection-item-actions { gap:.3rem; }
+.is-navigator .explorer-inventory-note { padding:.5rem .65rem; font-size:.7rem; }
+.is-navigator ::deep .collection-actions,.is-navigator ::deep th:last-child,.is-navigator ::deep .collection-view-switch { display:none; }
+.is-navigator ::deep .collection-cards > li { padding:.65rem; gap:.3rem; }
+.is-navigator ::deep .collection-cards dl { margin:.3rem 0 0; }

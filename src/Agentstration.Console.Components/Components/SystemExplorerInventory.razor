@@ -3,7 +3,7 @@
 @using Agentstration.Web.Components.Pages
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SystemExplorerStrings> Localizer
 
-<section class="explorer-inventory" aria-label="@T("WorkspaceLists")">
+<section class="explorer-inventory @(Navigator ? "is-navigator" : null)" aria-label="@T("WorkspaceLists")">
     <div class="explorer-list-tabs" role="tablist" aria-label="@T("WorkspaceLists")" @onkeydown="TabsKeyDown">
         <button @ref="resourcesTab" type="button" role="tab" id="@(id + "-resources")" aria-controls="@(id + "-panel-resources")" aria-selected="@((!State.Links).ToString().ToLowerInvariant())" tabindex="@(State.Links ? -1 : 0)" @onclick="() => ChangeTab(false)">@T("Resources") <span>@Nodes.Count</span></button>
         <button @ref="linksTab" type="button" role="tab" id="@(id + "-links")" aria-controls="@(id + "-panel-links")" aria-selected="@State.Links.ToString().ToLowerInvariant()" tabindex="@(State.Links ? 0 : -1)" @onclick="() => ChangeTab(true)">@T("WorkspaceLinks") <span>@Links.Count</span></button>
@@ -16,7 +16,7 @@
                 IdentityColumn="NodeIdentity" Columns="NodeColumns" Items="ResourceItems" Query="ResourceQuery" QueryChanged="ResourceQueryChanged"
                 Pagination="@Pagination(ResourceQuery, FilteredNodes.Count)" LoadState="Ready" RowTestId="explorer-node" TestId="explorer-resources"
                 ItemAttributes="@(node => new Dictionary<string, object> { ["aria-selected"] = (SelectedNode == node.Id).ToString().ToLowerInvariant() })">
-                <ItemActions Context="node"><button type="button" class="button-secondary" @onclick="() => NodeSelected.InvokeAsync(node.Id)"><TablerIcon Name="eye" />@T("WorkspaceInspect")</button>@if (NeighborsHref is not null) { <a href="@NeighborsHref(node)">@T("Neighbors")</a> }</ItemActions>
+                <ItemActions Context="node"><button type="button" class="button-secondary" @onclick="() => NodeSelected.InvokeAsync(node.Id)"><TablerIcon Name="eye" />@T("WorkspaceInspect")</button>@if (!Navigator && NeighborsHref is not null) { <a href="@NeighborsHref(node)">@T("Neighbors")</a> }</ItemActions>
             </ResourceCollectionTemplate>
         </div>
     }
@@ -36,6 +36,7 @@
 </section>
 
 @code {
+    [Parameter] public bool Navigator { get; set; }
     [Parameter] public IReadOnlyList<SystemGraphNode> Nodes { get; set; } = [];
     [Parameter] public IReadOnlyList<SystemExplorerLink> Links { get; set; } = [];
     [Parameter, EditorRequired] public Func<SystemGraphNode, string> Name { get; set; } = null!;
@@ -82,7 +83,8 @@
         await (links ? linksTab : resourcesTab).FocusAsync(preventScroll: true);
     }
     private CollectionColumn<SystemGraphNode> NodeIdentity => new("name", T("Name"), node => @<div class="explorer-cell-identity"><button type="button" class="text-button" @onclick="() => NodeSelected.InvokeAsync(node.Id)"><TablerIcon Name="@(node.ExternalService is null ? "cube" : "cloud")" /><strong>@Name(node)</strong></button><small>@node.Identity.Namespace.Value · @(node.ExternalService?.Origin ?? node.Identity.Name)</small></div>);
-    private IReadOnlyList<CollectionColumn<SystemGraphNode>> NodeColumns =>
+    private IReadOnlyList<CollectionColumn<SystemGraphNode>> NodeColumns => Navigator ? AllNodeColumns.Take(1).ToArray() : AllNodeColumns;
+    private IReadOnlyList<CollectionColumn<SystemGraphNode>> AllNodeColumns =>
     [
         new("kind", T("Kind"), node => @<span class="explorer-type-chip">@KindLabel(Kind(node))</span>)
         { Filters = [new("kind", T("Kind"), CollectionFilterKind.Choice) { Options = Nodes.Select(Kind).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(kind => new CollectionFilterOption(kind, KindLabel(kind))).ToArray() }] },
@@ -91,7 +93,8 @@
         new("evidence", T("Evidence"), node => @<span>@(node.Evidence?.Publication ?? node.Evidence?.Generation?.ToString() ?? "—")</span>)
     ];
     private CollectionColumn<SystemExplorerLink> LinkIdentity => new("source", T("WorkspaceSource"), link => @<button type="button" class="text-button" @onclick="() => LinkSelected.InvokeAsync(link.Id)"><strong>@Name(link.Source)</strong></button>);
-    private IReadOnlyList<CollectionColumn<SystemExplorerLink>> LinkColumns =>
+    private IReadOnlyList<CollectionColumn<SystemExplorerLink>> LinkColumns => Navigator ? AllLinkColumns.Where(column => column.Key != "reference").ToArray() : AllLinkColumns;
+    private IReadOnlyList<CollectionColumn<SystemExplorerLink>> AllLinkColumns =>
     [
         new("kind", T("WorkspaceLinkType"), link => @<span class="explorer-type-chip">@LinkTitle(link)</span>)
         { Filters = [new("kind", T("WorkspaceLinkType"), CollectionFilterKind.Choice) { Options = Links.SelectMany(link => link.Paths).SelectMany(path => path.Steps).Select(step => step.Kind).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(kind => new CollectionFilterOption(kind, RelationKind(kind))).ToArray() }] },

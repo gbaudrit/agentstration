@@ -55,7 +55,7 @@
                     @if (DetailsHref is not null) { <a class="button-secondary" href="@DetailsHref">@T("OpenDetails")</a> }
                 }
             </ConsoleGraphResourcePreview>
-            <div class="explorer-inspector-actions"><a class="button-primary" href="@RecenterHref"><TablerIcon Name="focus-2" />@T("RelationsRecenter")</a></div>
+            <div class="explorer-inspector-actions"><button type="button" class="button-primary" data-selection-center @onclick="OnRecenter"><TablerIcon Name="focus-2" />@T("RelationsRecenter")</button></div>
             @ChildContent
             <details><summary>@T("RelationsTechnicalDetails")</summary><p><code>@node.Id</code></p><pre>@JsonSerializer.Serialize(RepresentedNodes.Count > 0 ? RepresentedNodes : new[] { node }, JsonOptions)</pre></details>
         }
@@ -72,7 +72,7 @@
     [Parameter, EditorRequired] public Func<SystemExplorerLink, string> LinkTitle { get; set; } = null!;
     [Parameter, EditorRequired] public Func<string, string> RelationKind { get; set; } = null!;
     [Parameter] public string? DetailsHref { get; set; }
-    [Parameter] public string? RecenterHref { get; set; }
+    [Parameter] public EventCallback OnRecenter { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
     [Parameter] public EventCallback OnMaximize { get; set; }
     [Parameter] public bool Maximized { get; set; }

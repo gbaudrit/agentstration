@@ -64,6 +64,13 @@
         catch (JSException) { if (!disposed) await Failed.InvokeAsync(); }
         catch (ObjectDisposedException) when (disposed) { }
     }
+    public async Task FocusNodeAsync(string id)
+    {
+        if (disposed || module is null) return;
+        try { await module.InvokeVoidAsync("viewport", element, "node", id); }
+        catch (JSDisconnectedException) { }
+        catch (JSException) { if (!disposed) await Failed.InvokeAsync(); }
+    }
     public Task ZoomInAsync() => ChangeViewportAsync("in");
     public Task ZoomOutAsync() => ChangeViewportAsync("out");
     public Task FitAsync() => ChangeViewportAsync("fit");
