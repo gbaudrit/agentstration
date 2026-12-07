@@ -27,6 +27,15 @@ public sealed partial class DeclarativeBootstrapTests
 
         var storage = Named("Storage", "rss-2-0-postgresql");
         var knowledge = Named("KnowledgeSource", "nantes-metropole-knowledge");
+        var snapshots = Named("Storage", "nantes-metropole-knowledge-content");
+        foreach (var target in new[] { storage, snapshots })
+            Assert.AreEqual("postgresql.jsonb", target.Definition.GetProperty("type").GetProperty("extensionContribution").GetProperty("contributionId").GetString());
+        var output = knowledge.Definition.GetProperty("output");
+        Assert.AreEqual(snapshots.Metadata.Name, output.GetProperty("storage").GetProperty("resourceRef").GetProperty("name").GetString());
+        var snapshotCollection = snapshots.Definition.GetProperty("collections").EnumerateArray().Single();
+        Assert.AreEqual(snapshotCollection.GetProperty("name").GetString(), output.GetProperty("documentCollection").GetString());
+        Assert.IsTrue(snapshotCollection.GetProperty("policy").GetProperty("publish").GetBoolean());
+        Assert.IsTrue(Array.IndexOf(resources, snapshots) < Array.IndexOf(resources, knowledge));
         var inputs = knowledge.Definition.GetProperty("dataSources").EnumerateArray().ToArray();
         foreach (var (sourceName, spaceName, mappingName, discoveryName, pointer) in new[]
         {

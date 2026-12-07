@@ -125,7 +125,7 @@
   <data name="DatasetCancel" xml:space="preserve"><value>Annuler</value></data>
   <data name="DatasetSections" xml:space="preserve"><value>Sections de la source de données</value></data>
   <data name="DatasetContentTab" xml:space="preserve"><value>Contenu</value></data>
-  <data name="DatasetComposition" xml:space="preserve"><value>Composition du dataset</value></data>
+  <data name="DatasetComposition" xml:space="preserve"><value>Chaîne d’acquisition</value></data>
   <data name="DatasetDataSource" xml:space="preserve"><value>Source de données</value></data>
   <data name="DatasetBytes" xml:space="preserve"><value>{0:N0} octets</value></data>
   <data name="DatasetViewFlowRun" xml:space="preserve"><value>Voir l’exécution du Flow</value></data>
@@ -431,7 +431,8 @@
   <data name="Projection.Type.null" xml:space="preserve"><value>Null</value></data>
   <data name="Projection.Type.unknown" xml:space="preserve"><value>Non déterminé</value></data>
   <data name="Sequence.ContractsRefreshing" xml:space="preserve"><value>Actualisation des contrats…</value></data>
-  <data name="Acquisition.ArtifactCount" xml:space="preserve"><value>{0} Artifacts</value></data>
+  <data name="Acquisition.ArtifactCount" xml:space="preserve"><value>{0} artefacts</value></data>
+  <data name="Acquisition.ArtifactCount.One" xml:space="preserve"><value>1 artefact</value></data>
   <data name="Acquisition.OpenArtifact" xml:space="preserve"><value>Ouvrir l’Artifact</value></data>
   <data name="DatasetIngestionSchemaMismatch" xml:space="preserve"><value>Les données à ingérer ne respectent pas le schéma source déclaré.</value></data>
   <data name="DatasetStorageSection" xml:space="preserve"><value>Stockage</value></data>

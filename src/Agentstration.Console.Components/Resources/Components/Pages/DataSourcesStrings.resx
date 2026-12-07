@@ -125,7 +125,7 @@
   <data name="DatasetCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="DatasetSections" xml:space="preserve"><value>Data Source sections</value></data>
   <data name="DatasetContentTab" xml:space="preserve"><value>Content</value></data>
-  <data name="DatasetComposition" xml:space="preserve"><value>Dataset composition</value></data>
+  <data name="DatasetComposition" xml:space="preserve"><value>Acquisition pipeline</value></data>
   <data name="DatasetDataSource" xml:space="preserve"><value>Data Source</value></data>
   <data name="DatasetBytes" xml:space="preserve"><value>{0:N0} bytes</value></data>
   <data name="DatasetViewFlowRun" xml:space="preserve"><value>View Flow Run</value></data>
@@ -432,6 +432,7 @@
   <data name="Projection.Type.unknown" xml:space="preserve"><value>Undetermined</value></data>
   <data name="Sequence.ContractsRefreshing" xml:space="preserve"><value>Updating contracts…</value></data>
   <data name="Acquisition.ArtifactCount" xml:space="preserve"><value>{0} Artifacts</value></data>
+  <data name="Acquisition.ArtifactCount.One" xml:space="preserve"><value>1 artifact</value></data>
   <data name="Acquisition.OpenArtifact" xml:space="preserve"><value>Open Artifact</value></data>
   <data name="DatasetIngestionSchemaMismatch" xml:space="preserve"><value>The data to ingest does not match the declared source schema.</value></data>
   <data name="DatasetStorageSection" xml:space="preserve"><value>Storage</value></data>

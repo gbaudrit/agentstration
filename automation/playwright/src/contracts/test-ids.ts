@@ -95,7 +95,7 @@ export const TestIds = {
     definitionFields: 'dataset-definition-fields', service: 'dataset-service', operation: 'dataset-operation',
     storage: 'dataset-storage', direct: 'dataset-allow-direct', lifecycle: 'source-lifecycle-editor',
     enable: 'lifecycle-enable', ttl: 'lifecycle-ttl', history: 'lifecycle-history', retention: 'lifecycle-retention',
-    directResult: 'dataset-direct-result', fallbackEvidence: 'knowledge-input-fallback', directEvidence: 'knowledge-input-direct', latestAcquisition: 'dataset-latest-acquisition',
+    directResult: 'dataset-direct-result', fallbackEvidence: 'knowledge-input-fallback', directEvidence: 'knowledge-input-direct',
     definitionTab: 'dataset-definition-tab', acquisitionsTab: 'dataset-acquisitions-tab',
     knowledgeDefinitionFields: 'knowledge-source-definition-fields', fallback: 'knowledge-binding-fallback',
     fallbackAge: 'knowledge-binding-fallback-age', expiredFallback: 'knowledge-expired-fallback',
@@ -286,7 +286,7 @@ export const TestIds = {
   datasetComposition: {
     overviewTab: 'dataset-overview-tab', definitionTab: 'dataset-definition-tab', acquisitionsTab: 'dataset-acquisitions-tab',
     contentTab: 'dataset-content-tab', accessTab: 'dataset-access-tab', yamlTab: 'dataset-yaml-tab',
-    latestAcquisition: 'dataset-latest-acquisition', savedConfiguration: 'dataset-saved-configuration', yaml: 'dataset-yaml',
+    savedConfiguration: 'dataset-saved-configuration', yaml: 'dataset-yaml',
     editor: 'data-source-dataset-editor', fields: 'dataset-definition-fields', storage: 'dataset-storage', prefix: 'dataset-prefix',
     service: 'dataset-service', serviceDiscovery: 'dataset-service-discovery-link', operation: 'dataset-operation', parameters: 'dataset-parameters',
     ineligibleOperation: 'dataset-operation-ineligible', errorCode: 'dataset-error-code', acquisitions: 'dataset-acquisitions', readContent: 'dataset-read-content', content: 'dataset-content',

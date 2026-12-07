@@ -306,7 +306,7 @@ public sealed partial class DataSourceDatasetEditorTests
         using var context = await SetupAsync(http);
         DataSourceScreenTestSupport.Configure(context);
         var rendered = context.Render<DataSourceDatasetEditor>(p => p.Add(c => c.Name, "inventory").Add(c => c.ScopeRef, "/instance"));
-        rendered.WaitForElement("[data-testid=dataset-latest-acquisition]");
+        rendered.WaitForElement("[data-testid=dataset-composition]");
         DataSourceScreenTestSupport.Select(rendered, "acquisitions");
         rendered.WaitForAssertion(() =>
             Assert.Contains(expected, rendered.Find(".resource-details-section:not([hidden]) [data-state=Failed]").TextContent));
@@ -321,8 +321,19 @@ public sealed partial class DataSourceDatasetEditorTests
         DataSourceScreenTestSupport.Configure(context);
         var rendered = context.Render<DataSourceDatasetEditor>(p => p.Add(c => c.Name, "inventory").Add(c => c.ScopeRef, "/instance"));
         rendered.WaitForAssertion(() => Assert.HasCount(3, rendered.FindAll(".resource-overview [data-testid=data-source-acquisition-row]")));
+        var chain = rendered.Find("[data-testid=dataset-composition]");
+        Assert.IsNotNull(chain.QuerySelector("a.resource-name-link[href^='/connected-services/fixture?']"));
+        var operation = chain.QuerySelector("a.resource-name-link[href^='/connected-service-operations/inventory?']");
+        Assert.IsNotNull(operation);
+        Assert.Contains("scopeRef=%2Finstance", operation.GetAttribute("href")!);
+        Assert.IsNotNull(chain.QuerySelector("a.resource-name-link[href$='#definition/storage']"));
+        Assert.IsNotNull(chain.QuerySelector(".collection-name-heading > strong[title='Inventory']"));
         Assert.Contains("flow-3", rendered.FindAll(".resource-overview [data-testid=data-source-acquisition-row]")[0].TextContent);
-        Assert.Contains("flow-3", rendered.Find("[data-testid=dataset-latest-acquisition] a").GetAttribute("href")!);
+        Assert.IsEmpty(rendered.FindAll("[data-testid=dataset-latest-acquisition]"));
+        var panels = rendered.FindAll(".resource-overview [data-testid]").Select(element => element.GetAttribute("data-testid")).ToList();
+        Assert.IsTrue(panels.IndexOf("dataset-composition") < panels.IndexOf("dataset-acquisitions"));
+        Assert.IsTrue(panels.IndexOf("dataset-acquisitions") < panels.IndexOf("dataset-identity-summary"));
+        Assert.IsTrue(panels.IndexOf("dataset-identity-summary") < panels.IndexOf("dataset-configuration-summary"));
         DataSourceScreenTestSupport.Select(rendered, "acquisitions");
         Assert.HasCount(4, rendered.FindAll(".resource-details-section:not([hidden]) [data-testid=data-source-acquisition-row]"));
         await rendered.InvokeAsync(() => rendered.FindComponents<CollectionView<DataSourceAcquisitionResource>>().Last().Instance.SetNarrow(true));

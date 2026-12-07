@@ -6,12 +6,9 @@ definition:
   displayName: Nantes - Alertes et actualités
   description: Alertes Nantes Métropole et actualités Google News issues des deux sources matérialisées.
   output:
+    documentCollection: nantes-snapshots
     rule:
-      read: true
-      prefix: ""
       write: true
-      list: true
-      stat: true
     storage:
       resourceRef:
         name: nantes-metropole-knowledge-content

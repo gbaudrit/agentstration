@@ -9,9 +9,10 @@ Knowledge Source in one application.
 | --- | --- |
 | `rss-2-0-actualites` | Google News RSS. Its XML adapter and materialization write one record per item to `RssItems`. |
 | `nantes-metropole-alertes` | Nantes Métropole OpenAPI. Its materialization writes one record per entry in `results` to `NantesAlerts`. |
-| `nantes-metropole-knowledge` | The Knowledge Source combines the two materialized sources and writes snapshots to `nantes-metropole-knowledge-content`. |
+| `nantes-metropole-knowledge` | The Knowledge Source combines the two materialized sources and writes each snapshot to the `nantes-snapshots` collection in `nantes-metropole-knowledge-content`. |
 
-Both Data Spaces share the profile's PostgreSQL JSONB Storage. Bootstrap
+Both Data Spaces share one PostgreSQL JSONB Storage. The Knowledge collection
+uses a separate PostgreSQL JSONB Storage on the same connection. Bootstrap
 publishes the `get` Query against each adopted model and exposes it as a
 Tool in the source's managed ToolSet. Feed retrieval and Knowledge projection
 run when requested.
@@ -53,12 +54,14 @@ Optional keys under `Agentstration:Bootstrap:Parameters` have the following defa
    **Queries** section and preview `get` on that acquisition. Open the Query's
    Tool and execute it with the default input to read the latest retained
    publication.
-3. Open **Nantes - Alertes et actualités** under **Knowledge Sources** and
-   start a projection. The projection uses recent successful acquisitions from
-   both bindings. When an input is missing or stale, it requests a refresh.
-   Inspect the resulting snapshot and its provenance in the Knowledge Source.
+3. Open **Nantes - Alertes et actualités** under **Knowledge Sources**.
+   **Definition → Storage** shows the JSONB destination and collection. Start a
+   projection under **Projections**, then inspect the snapshot and its provenance
+   under **Snapshots**. The projection uses recent successful acquisitions from
+   both bindings and requests a refresh when an input is missing or stale.
 
-Reapplying the same inputs skips the installed resources and active Query
-exposures. The catalogue key is unchanged, so an installation of the earlier
-RSS-only profile can preview and apply the missing Nantes and Knowledge
-resources under the same profile.
+The Knowledge snapshot's document publication supports up to 100 records from
+both inputs combined. Narrow `RssNewsQuery` or reduce `NantesAlertsLimit` for feeds
+that exceed this limit. Reapplying the same inputs skips installed resources and
+active Query exposures. Use a fresh seed to apply the JSONB Knowledge destination
+if this profile was previously installed with local Knowledge output.

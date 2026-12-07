@@ -98,7 +98,6 @@
     private IReadOnlyList<DataSourceAcquisitionResource> VisibleHistory => (activeTab == DatasetTab.Overview ? OrderedHistory.Take(3) : OrderedHistory).ToArray();
     private IEnumerable<DataSourceAcquisitionResource> ContentAcquisitions => OrderedHistory.Where(item => item.Content is not null && item.ContentRetiredAt is null);
     private DataSourceAcquisitionResource? SelectedContentAcquisition => ContentAcquisitions.FirstOrDefault(item => item.Uid.ToString() == contentAcquisitionKey);
-    private DataSourceAcquisitionResource? LatestAcquisition => OrderedHistory.FirstOrDefault();
     private ConnectedServiceResource? SavedService => connectedServices.FirstOrDefault(item => item.Uid == savedOperation?.Definition.Service.ServiceUid
         && item.ScopeRef == savedOperation.Definition.Service.Service.ScopeRef && item.Address == savedOperation.Definition.Service.Service.Address);
     private string SavedOperationLabel => savedOperation is { } operation && source?.Definition.Dataset?.Acquisition.Operation is { } pin
@@ -643,7 +642,8 @@
         ["definition/treatments"] = new() { ReadOnly = !CanManage, Fields = [nameof(model.Orchestration), nameof(model.CompositionPoints)] },
         ["yaml"] = new() { ReadOnly = true }
     };
-    private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [new("definition/storage", T("DatasetStorageSection"), "database"), new("definition/contracts", T("WizardContracts"), "code"), new("definition/treatments", T("WizardTreatments"), "code")];
+    private ResourceNavigationItem StorageNavigation => new("definition/storage", T("DatasetStorageSection"), "database");
+    private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [StorageNavigation, new("definition/contracts", T("WizardContracts"), "code"), new("definition/treatments", T("WizardTreatments"), "code")];
     private bool SupportsQueries => source?.Definition.Dataset is { Structured: not null } or { Retained: false, Lifecycle.AllowDirect: true };
     private IReadOnlyList<ResourceNavigationItem> BusinessSections => [new("acquisitions", T("Acquisitions"), "download"), new("content", T("DatasetContentTab"), "file"),
         new("queries", T("Queries"), "search") { Visible = SupportsQueries }, new("tools", T("Tools"), "tool") { Visible = SupportsQueries }];
@@ -671,9 +671,11 @@
                                 @if (item.Content is not null && item.ContentRetiredAt is null) { <small>@Localizer["DatasetBytes", item.Content.Length]</small> }
                                 @if (item.Manifest?.Artifacts is { Count: > 0 } artifacts)
                                 {
-                                    <span data-testid="dataset-artifact-count">@Localizer["Acquisition.ArtifactCount", artifacts.Count]</span>
-                                    @if (artifacts.Count == 1)
-                                    { <a class="text-button" data-testid="dataset-artifact-link" href="@($"/artifacts/durable/{Uri.EscapeDataString(artifacts[0].ArtifactId)}")">@T("Acquisition.OpenArtifact")</a> }
+                                    <div class="dataset-artifact-actions">
+                                        <span data-testid="dataset-artifact-count">@Localizer[artifacts.Count == 1 ? "Acquisition.ArtifactCount.One" : "Acquisition.ArtifactCount", artifacts.Count]</span>
+                                        @if (artifacts.Count == 1)
+                                        { <a class="text-button" data-testid="dataset-artifact-link" href="@($"/artifacts/durable/{Uri.EscapeDataString(artifacts[0].ArtifactId)}")">@T("Acquisition.OpenArtifact")</a> }
+                                    </div>
                                 }
                                 @if (item.ErrorCode is not null) { <span role="status">@FailureMessage(item.ErrorCode, item.Progress?.ErrorMessage) <code>@item.ErrorCode</code>
                                     @if (item.ContractFailure is { } failure) { <code>@failure.Boundary · @failure.Path · @failure.Rule</code> }
@@ -708,34 +710,25 @@
                 }
             </section>
 </div>;
-    private RenderFragment OverviewContent => @<div class="resource-editor-view">@AcquisitionsContent                <section class="panel dataset-composition" aria-label="@T("DatasetComposition")">
-                    <div><span>@T("DatasetService")</span>@if (SavedService is { } service) { <a href="@ServiceDiscoveryUrl(service)">@service.Definition.DisplayName</a> } else { <strong>@T("DatasetPinnedUnavailable")</strong> }</div>
-                    <span class="dataset-composition-arrow" aria-hidden="true">→</span>
-                    <div><span>@T("DatasetOperation")</span><strong>@SavedOperationLabel</strong><small>@T("Generation") @source!.Definition.Dataset!.Acquisition.Operation.Generation</small></div>
-                    <span class="dataset-composition-arrow" aria-hidden="true">→</span>
-                    <div><span>@T("DatasetDataSource")</span><strong>@source.Definition.DisplayName</strong></div>
-                    <span class="dataset-composition-arrow" aria-hidden="true">→</span>
-                    <div><span>@T("DatasetStorage")</span><strong>@SavedStorageLabel</strong></div>
-                </section>
-                <div class="dataset-summary-grid">
-                    <section class="panel form-section" data-testid="dataset-latest-acquisition">
-                        <h2>@T("LastAcquisition")</h2>
-                        @if (LatestAcquisition is { } latest)
-                        {
-                            <StatusBadge Text="@T($"AcquisitionState.{latest.State}")" Status="@AcquisitionTone(latest.State)" />
-                            <p>@latest.CreatedAt.ToLocalTime().ToString("g")</p>
-                            @if (latest.DirectResult is not null) { <p>@T("DirectResult")</p> }
-                            @if (latest.Content is { } content) { <p class="dataset-content-size">@Localizer["DatasetBytes", content.Length] · JSON</p> }
-                            <div class="form-actions">
-                                @if (latest.Content is not null) { <button class="button-secondary" type="button" disabled="@(busy || !interactive)" @onclick="() => ReadAsync(latest)">@T("DatasetReadContent")</button> }
-                                <a class="text-button" href="@FlowUrl(latest)">@T("DatasetViewFlowRun") <span aria-hidden="true">↗</span></a>
-                            </div>
-                        }
-                        else { <p class="muted">@T("NoAcquisitions")</p> }
-                    </section>
+    private IReadOnlyList<SourcePipeline.Stage> AcquisitionStages =>
+    [
+        new("plug-connected", T("DatasetService"), SavedService?.Definition.DisplayName ?? T("DatasetPinnedUnavailable"),
+            Href: SavedService is { } service ? ResourceOwnershipContext.Resource(Services, "/connected-services", service.Name, service.Namespace, service.ScopeRef) : null,
+            Domain: "source"),
+        new("puzzle", T("DatasetOperation"), SavedOperationLabel,
+            $"{T("Generation")} {source!.Definition.Dataset!.Acquisition.Operation.Generation}",
+            Href: savedOperation is { } operation ? ResourceOwnershipContext.Resource(Services, "/connected-service-operations", operation.Name, operation.Namespace, operation.ScopeRef) : null,
+            Domain: "tools"),
+        new("database", T("DatasetDataSource"), source.Definition.DisplayName),
+        new(StorageNavigation.Icon, StorageNavigation.Label, SavedStorageLabel,
+            Href: Navigation.Uri.Split('#')[0] + "#" + StorageNavigation.Path)
+    ];
 
-                </div>
-</div>;
+    private RenderFragment OverviewContent => @<div class="resource-editor-view">
+        <SourcePipeline Title="@T("DatasetComposition")" Stages="AcquisitionStages" TestId="dataset-composition" />
+        @AcquisitionsContent
+    </div>;
+
     private Task SetEnabledAsync(bool value)
     {
         if (!CanManage || busy || resourceRefreshing) return Task.CompletedTask;

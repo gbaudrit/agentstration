@@ -6,6 +6,7 @@
 
 <ResourceSummary TestId="knowledge-source-summary">
     @if (QuickActions is not null) { <ResourceQuickActions Title="@Shared["QuickActions"]">@QuickActions</ResourceQuickActions> }
+    @AdditionalContent
     @if (Identity is not null) { @Identity }
     else
     {
@@ -19,7 +20,6 @@
     <FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary" Collapsible InitiallyCollapsed="ConfigurationInitiallyCollapsed" TestId="knowledge-source-configuration-summary">
         <CollectionView TItem="KeyValuePair<string,string>" Items="SavedSettings" IdentityLabel="@T("SettingName")" InformationLabels="@(new[] { T("SettingValue") })" ShowViewSwitch="ShowConfigurationViewSwitch"><Identity Context="row"><strong class="configuration-key">@row.Key</strong></Identity><Information Context="row"><CollectionValue Label="@T("SettingValue")"><span class="configuration-value">@row.Value</span></CollectionValue></Information></CollectionView>
     </FormSection>
-    @AdditionalContent
 </ResourceSummary>
 
 @code {
