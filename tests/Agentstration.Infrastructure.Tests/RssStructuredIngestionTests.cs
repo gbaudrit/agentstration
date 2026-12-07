@@ -20,6 +20,7 @@ namespace Agentstration.Infrastructure.Tests;
 public sealed class RssStructuredIngestionTests
 {
     private const string MediaType = "application/rss+xml";
+    private const string PublicationId = "rss-publication";
     private static readonly DateTimeOffset Now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     [TestMethod]
@@ -28,24 +29,28 @@ public sealed class RssStructuredIngestionTests
     public async Task SelectedFeedItemsReachPublicationWithExactEvidence(int count)
     {
         var fixture = new RssPublication(recordLimit: 2);
+        fixture.AcceptPreparation();
         var original = Feed(count);
         var logical = await AdaptAsync(original);
+
         var first = await fixture.IngestAsync(original, logical);
+        var prepared = fixture.Prepared;
         var replay = await fixture.IngestAsync(original, logical);
 
         Assert.IsNull(first.Error);
         Assert.IsNull(replay.Error);
         Assert.IsNotNull(first.Data);
         Assert.IsNotNull(replay.Data);
+        Assert.AreEqual(PublicationId, first.Data.Publication.Id);
         Assert.AreEqual(count, first.Data.Publication.Count);
         Assert.AreEqual(first.Data.Publication, replay.Data.Publication);
         CollectionAssert.AreEqual(first.Data.Members.ToArray(), replay.Data.Members.ToArray());
         Assert.AreEqual(AscValidation.Digest(original), first.Data.Input.Digest);
         Assert.AreEqual(AscStructuredEvidence.Digest(logical), first.Data.LogicalDigest);
-        Assert.IsNotNull(fixture.Prepared);
+        Assert.IsNotNull(prepared);
         CollectionAssert.AreEqual(Enumerable.Range(0, count).Select(i => "Item " + i).ToArray(),
-            fixture.Prepared.Documents.Select(item => item.Value.GetProperty("title").GetString()).ToArray());
-        Assert.IsTrue(fixture.Prepared.Documents.All(item => !item.Value.TryGetProperty("description", out _)));
+            prepared.Documents.Select(item => item.Value.GetProperty("title").GetString()).ToArray());
+        Assert.IsTrue(prepared.Documents.All(item => !item.Value.TryGetProperty("description", out _)));
     }
 
     [TestMethod]
@@ -54,7 +59,9 @@ public sealed class RssStructuredIngestionTests
         var fixture = new RssPublication(recordLimit: 1);
         var original = Feed(2);
 
-        var reply = await fixture.IngestAsync(original, await AdaptAsync(original));
+        var logical = await AdaptAsync(original);
+
+        var reply = await fixture.IngestAsync(original, logical);
 
         Assert.IsNull(reply.Data);
         Assert.IsNotNull(reply.Error);
@@ -151,27 +158,19 @@ public sealed class RssStructuredIngestionTests
                 "fixture-subject", "grant", policy);
             var limits = new AscStructuredIngestionLimits { MaximumRecordsPerPublication = recordLimit };
             var documentModel = new CsdlDocumentModel(binding, limits);
-            var provider = new Mock<IAscDocumentProvider>();
+            var provider = new Mock<IAscDocumentProvider>(MockBehavior.Loose);
             var materializer = provider.As<IAscStructuredMaterializer>();
             materializer.SetupGet(service => service.StructuredCapabilities).Returns(
                 [new(CsdlDocumentModel.Format, CsdlDocumentModel.Dialect, CsdlDocumentModel.Ingestion, new("odata", "1", "json"), [])]);
-            materializer.Setup(service => service.CheckModelAsync(It.IsAny<AscDocumentContext>(), It.IsAny<CancellationToken>()))
+            materializer.Setup(service => service.CheckModelAsync(It.Is<AscDocumentContext>(candidate => MatchesTarget(candidate)),
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new AscStructuredCheck(binding.Model.Digest, true, []));
-            materializer.Setup(service => service.MaterializeAsync(It.IsAny<AscDocumentContext>(),
-                    It.IsAny<AscStructuredIngest>(), It.IsAny<CancellationToken>()))
+            materializer.Setup(service => service.MaterializeAsync(It.Is<AscDocumentContext>(candidate => MatchesTarget(candidate)),
+                    It.Is<AscStructuredIngest>(request => request.PublicationId == PublicationId), It.IsAny<CancellationToken>()))
                 .Returns((AscDocumentContext requestContext, AscStructuredIngest request, CancellationToken token) =>
                     ValueTask.FromResult(documentModel.Materialize(requestContext, request, token)));
 
             publisher = provider.As<IAscDocumentPublisher>();
-            publisher.Setup(service => service.PrepareAsync(It.IsAny<AscDocumentContext>(),
-                    It.IsAny<AscDocumentPrepare>(), It.IsAny<CancellationToken>()))
-                .Returns((AscDocumentContext _, AscDocumentPrepare request, CancellationToken _) =>
-                {
-                    Prepared = request;
-                    return ValueTask.FromResult(new AscDocumentPublication(request.PublicationId, request.IngestionDigest!,
-                        request.Documents.Count, binding.Model.Digest));
-                });
-
             server = new((_, _, _, _) => ValueTask.FromResult(
                 new AscDocumentBinding(context.Store, policy, provider.Object, (_, _) => ValueTask.FromResult(context)) { ModelBinding = binding }),
                 new FixedClock(), ingestionLimits: limits);
@@ -181,14 +180,25 @@ public sealed class RssStructuredIngestionTests
         private string AdaptationDigest { get; }
         public AscDocumentPrepare? Prepared { get; private set; }
 
+        public void AcceptPreparation() =>
+            publisher.Setup(service => service.PrepareAsync(It.Is<AscDocumentContext>(candidate => MatchesTarget(candidate)),
+                    It.Is<AscDocumentPrepare>(request => request.PublicationId == PublicationId), It.IsAny<CancellationToken>()))
+                .Callback<AscDocumentContext, AscDocumentPrepare, CancellationToken>((_, request, _) =>
+                    Prepared = request with { Documents = request.Documents.ToArray() })
+                .ReturnsAsync((AscDocumentContext _, AscDocumentPrepare request, CancellationToken _) =>
+                    new AscDocumentPublication(request.PublicationId, request.IngestionDigest!,
+                        request.Documents.Count, context.Selection.Target!.ModelDigest));
+
+        private bool MatchesTarget(AscDocumentContext candidate) =>
+            candidate.Store == context.Store && candidate.Selection == context.Selection;
+
         public void VerifyNoPublicationPrepared() =>
             publisher.Verify(service => service.PrepareAsync(It.IsAny<AscDocumentContext>(),
                 It.IsAny<AscDocumentPrepare>(), It.IsAny<CancellationToken>()), Times.Never);
 
         public async Task<AscDocumentReply<AscIngestionReceipt>> IngestAsync(byte[] original, JsonElement logical)
         {
-            const string publicationId = "rss-publication";
-            var input = new AscStructuredIngest("ingest-rss", Now.AddMinutes(1), publicationId, logical,
+            var input = new AscStructuredIngest("ingest-rss", Now.AddMinutes(1), PublicationId, logical,
                 new(MediaType, AscValidation.Digest(original), AdaptationDigest));
             var invocation = new AscDocumentInvocation<AscStructuredIngest>(context.Store, context.Selection, input);
             var arguments = JsonSerializer.SerializeToElement(invocation, AscContract.JsonOptions)

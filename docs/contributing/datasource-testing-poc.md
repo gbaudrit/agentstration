@@ -42,6 +42,46 @@ Les huit cas de `DataSourceDatasetTests.StructuredRss.cs` couvrent un même traj
 
 Les tests utilisent MSTest et ses assertions. Le POC ajoute Moq au seul projet `Agentstration.Infrastructure.Tests` pour simuler la frontière de publication ASC. Les tests de composants exécutent les profils RSS du dépôt, `XmlToJsonFunction`, `JsonSchemaConverter`, `CsdlDocumentModel` et `AscDocumentServer` dans le processus de test. La fixture fournit l'autorisation ASC. Le mock délègue la matérialisation au moteur CSDL réel et intercepte la demande de préparation. Les cas de rejet vérifient avec `Times.Never` qu'aucune préparation ne franchit la frontière de persistance.
 
+### Inventaire Moq et revue de la verticale
+
+Les métriques concernent les **14 cas rapides du POC** découverts par MSTest, avec une ligne par variante paramétrée. Le filtre rapide comprend les nouveaux cas et les trois validations XML relocalisées. Les six cas PostgreSQL conservés continuent de mesurer les garanties d'intégration dans le tableau avant/après.
+
+| Indicateur | Valeur |
+| --- | ---: |
+| Cas utilisant Moq | 4 |
+| Cas sans mock | 10 |
+| Fakes avec état introduits | 0 |
+| Dépendances mockées par cas, moyenne sur les 14 cas | 0,29 (4/14) |
+| Dépendances mockées par cas, moyenne sur les 4 cas Moq | 1 |
+| Dépendances mockées par cas, maximum | 1 |
+| Configurations Moq par cas Moq, moyenne / maximum | 3,5 / 4 |
+
+La dépendance comptée est le provider ASC, matérialisé par un seul proxy par cas. `IAscDocumentProvider` porte le proxy. `IAscStructuredMaterializer` fournit les capacités et l'acceptation de la fixture, puis délègue à `CsdlDocumentModel.Materialize`. `IAscDocumentPublisher` représente la préparation de la publication. Le cas nominal configure cette préparation dans Arrange. Les deux rejets gardent uniquement une vérification d'absence de préparation dans Assert. L'horloge fixe et le grant ASC sont des stubs. Le précédent fake d'enregistrement a été remplacé par le proxy et par la capture d'une copie de la liste des documents.
+
+| Cas Moq dans `RssStructuredIngestionTests` | Résultat et observation de la frontière |
+| --- | --- |
+| `SelectedFeedItemsReachPublicationWithExactEvidence(0)` | Le flux vide donne un reçu de zéro document. Le reçu rejoué conserve la même empreinte de publication. |
+| `SelectedFeedItemsReachPublicationWithExactEvidence(2)` | Le seuil exact est accepté. Le reçu conserve les empreintes et les deux titres sont capturés sans le champ exclu du mapping. La configuration exige la destination ASC et l'identifiant de publication attendus. |
+| `RecordLimitRefusesTheBatchBeforePreparingPublication` | Le serveur réel renvoie le code de dépassement et les quantités. `Times.Never()` vérifie l’absence de préparation, quelle que soit sa destination. |
+| `InvalidLogicalValueReportsItsSchemaPathWithoutPreparingPublication` | La validation réelle renvoie le chemin et la règle sans inclure la valeur d'entrée. `Times.Never()` vérifie l’absence d’écriture. |
+
+La revue a relevé trois points dans la première version Moq du POC (`a8577c1a`). Le comportement loose était implicite, les matchers n'imposaient aucune identité au provider et la préparation nominale était configurée pour les rejets. L'usage explicite de `MockBehavior.Loose`, les matchers sur le store, la sélection DataSpace et l'identité de publication, ainsi que l'Arrange propre au nominal corrigent ces points. Aucun test de cette verticale n'a justifié un refactoring de production supplémentaire. Le découpage initial de `StructuredIngestionInput` concerne la préparation des données et précède le recours à Moq.
+
+Les matchers génériques sur la requête et le contexte dans `Times.Never()` sont intentionnels. Le rejet interdit toute préparation, y compris vers une autre cible. Le jeton de l'appelant devient un jeton lié dans le serveur ASC. Les scénarios Moq portent sur la publication et transmettent ce jeton au moteur réel. Le cas sans mock `OriginalInputReadHonorsCancellation` exerce séparément l'annulation de lecture. Les garanties de tenants et de workspaces restent exercées par les cas API de portée et d'autorisation du POC. Le mock de publication n'implémente pas une transaction ou une persistance idempotente.
+
+### Vérification NuGet
+
+`Moq` **4.21.0** est la version stable déclarée dans `Directory.Packages.props`, avec une référence dans `Agentstration.Infrastructure.Tests`. Sur `net10.0`, NuGet sélectionne les assemblies `net6.0` de Moq et `Castle.Core`. Le projet compile avec ces versions. La chaîne transitive résolue est `Moq 4.21.0` (BSD-3-Clause) → `Castle.Core 5.2.1` (Apache-2.0) → `System.Diagnostics.EventLog 6.0.0` (MIT). Les versions et licences proviennent du fichier `project.assets.json` et des manifestes NuGet installés. [Moq](https://www.nuget.org/packages/Moq/4.21.0) · [Castle.Core](https://www.nuget.org/packages/Castle.Core/5.2.1) · [System.Diagnostics.EventLog](https://www.nuget.org/packages/System.Diagnostics.EventLog/6.0.0).
+
+Le contrôle des avis NuGet du 7 décembre 2026 n'a retourné aucun paquet vulnérable pour le projet de tests, dépendances transitives incluses. Les archives Moq et Castle.Core ne contiennent ni cible de build, ni analyseur, ni outil à exécuter. La recherche de marqueurs de télémétrie et d’API HTTP dans les DLL sélectionnées est revenue vide. La trace d’exécution a observé uniquement le socket Unix de diagnostic .NET, avec zéro appel réseau IP pour ces cas. Les 14 cas ciblés passent également dans le sandbox sans permission réseau ajoutée. Ces observations portent sur les binaires et scénarios du POC.
+
+```bash
+dotnet package list --project tests/Agentstration.Infrastructure.Tests/Agentstration.Infrastructure.Tests.csproj --vulnerable --include-transitive --no-restore
+strace -f -qq -e trace=network -o /tmp/poc-rss-network.trace \
+  dotnet tests/Agentstration.Infrastructure.Tests/bin/Release/net10.0/Agentstration.Infrastructure.Tests.dll \
+  --filter 'FullyQualifiedName~RssStructuredIngestionTests' --minimum-expected-tests 6 --progress off
+```
+
 ## Matrice comportementale
 
 | Garantie | Avant | Après |
@@ -61,7 +101,7 @@ La suppression porte sur deux lignes du seul test paramétré `RssRunsIntoDataSp
 
 ## Résultats avant et après
 
-La comparaison initiale porte sur le sous-ensemble décrit par les deux filtres de mesure. Le passage à Moq a ensuite été validé séparément. Chaque cas est compté une fois. Les suites complètes servent à la vérification de non-régression et sont rapportées séparément.
+La comparaison initiale porte sur le sous-ensemble décrit par les deux filtres de mesure. La colonne Après du tableau reprend les mesures du premier POC (`ec947760`). La première version avec Moq (`a8577c1a`) a obtenu une médiane de 1,124 s pour le filtre rapide sur trois passages après échauffement. Chaque cas est compté une fois. Les suites complètes servent à la vérification de non-régression et sont rapportées séparément.
 
 | Indicateur | Avant | Après | Évolution |
 | --- | ---: | ---: | ---: |
@@ -93,7 +133,7 @@ Le temps des deux variantes hébergées retirées représente environ 5,0 s par 
 
 ### Validation des garanties
 
-- Passage à Moq après le comparatif initial (`ec947760`). Les 205 cas du projet de tests Infrastructure ont réussi. Les 14 cas ciblés ont réussi quatre fois. Leur temps médian est de 1,124 s sur les trois passages retenus (1,184 · 1,124 · 1,026 s).
+- Après revue Moq, les 205 cas du projet de tests Infrastructure passent. Chaque méthode utilisant Moq passe isolément. Les 14 cas ciblés passent avec quatre workers MSTest au niveau des méthodes.
 - Baseline avant tout changement et passage intermédiaire après extraction. Les huit cas RSS avec PostgreSQL ont tous réussi à chaque passage. Le module RSS complet de référence a réussi ses 13 cas.
 - Nouveau filtre rapide. Les 14 cas ont réussi dans le sandbox sans permission réseau ajoutée et sans variable PostgreSQL. Les fixtures d'essai n'ouvrent ni SQL, ni transport HTTP, ni processus Worker. Les entrées, l'horloge ASC et l'état du provider d'essai sont propres à chaque test. Les 14 cas ont aussi réussi avec quatre workers MSTest en parallèle au niveau des méthodes.
 - Contrôles négatifs. Pour les deux règles, remplacer temporairement `>` par `>=` a fait échouer le contrôle d'acceptation à la limite exacte. Les deux sources ont été rétablies et comparées à leur copie avant la compilation finale.
@@ -154,6 +194,36 @@ La couverture ciblée regroupe les lignes instrumentées des sources suivantes. 
 5. Conserver les intégrations qui vérifient le provider réel, les transactions, l'autorisation, les versions et le transport. Une fixture mémoire peut vérifier le contrat applicatif. La preuve SQL exige un moteur relationnel et le provider concernés.
 6. Justifier chaque remplacement en faisant correspondre assertions et scénarios. Vérifier le remplacement avant de réduire le test d'origine. Exécuter un contrôle négatif ciblé lorsque son coût le permet et rétablir les sources avant la validation finale.
 7. Livrer les commandes, les résultats obtenus, les scénarios optionnels et les limites de mesure. Documenter les obstacles d'isolation avec les responsables du code avant d'élargir un refactoring.
+
+### Conventions Moq proposées
+
+- Instancier le système sous test avec ses implémentations métier réelles et ses ports existants. Organiser Arrange, Act, Assert. Utiliser une fixture locale par cas, avec des préconditions visibles et des setups limités au comportement exercé.
+- Déclarer `MockBehavior.Loose` explicitement et configurer les réponses dont dépend le scénario. Choisir `Strict` lorsque les appels imprévus constituent une anomalie fonctionnelle. Réserver les partial mocks, `CallBase` et les mocks récursifs aux cas historiques justifiés. La conception des ports reste guidée par la cohésion et la frontière métier.
+- Utiliser des égalités ou des prédicats courts pour les identités qui comptent. Capturer avec `Callback` les arguments complexes et copier leur état s'il peut changer. Examiner les comportements successifs avec `SetupSequence` ou l'ordre via `MockSequence` uniquement lorsque le protocole ou le retry en dépend.
+- Vérifier d'abord les résultats. Utiliser `Verify` avec une attente explicite pour les effets observables et `Times.Never()` pour une écriture interdite. Réserver `VerifyNoOtherCalls` aux garanties d'exclusivité. Garder les setups de données indépendants des vérifications globales comme `VerifyAll`.
+- Attendre les opérations avec `await` et respecter leur type de retour. Utiliser une horloge contrôlée et la complétion explicite des tâches pour tester l'annulation ou les retries. Vérifier la propagation du jeton lorsque cette garantie est testée. Préférer les mécanismes natifs adaptés comme `HttpMessageHandler`, `TimeProvider`, `NullLogger<T>` et `Options.Create()`.
+- Employer un stub pour une donnée fixe et un fake dédié lorsqu'un état réutilisable simplifie le scénario. Une configuration profonde ou des callbacks riches justifient un examen du couplage. Garder les requêtes `IQueryable`, les contraintes et les transactions à leur frontière relationnelle réelle, sans mock de `DbContext` ou de `DbSet`.
+- Vérifier versions, dépendances, licences, avis et comportement réseau lors d'un changement de version. Réserver la référence Moq aux projets de tests.
+
+Ces conventions complètent les exemples officiels et le choix de stratégie pour EF Core. [Moq Quickstart](https://github.com/devlooped/moq/wiki/Quickstart) · [Stratégies de tests EF Core](https://learn.microsoft.com/en-us/ef/core/testing/choosing-a-testing-strategy).
+
+### Checklist appliquée aux quatre cas Moq
+
+- [x] Le serveur ASC et les moteurs RSS, EDM et CSDL sont des instances réelles.
+- [x] Le proxy représente le provider qui reçoit les écritures ASC.
+- [x] Les règles de validation, mapping et matérialisation s'exécutent dans le code de production.
+- [x] Chaque scénario dispose des seuls setups nécessaires. La préparation est configurée dans les deux cas nominaux.
+- [x] Chaque cas crée son proxy, ses données et sa capture.
+- [x] Les configurations contrôlent le store, la sélection DataSpace et l'identité de publication lorsque ces arguments sont significatifs.
+- [x] Les assertions portent d'abord sur les reçus, les documents et les diagnostics.
+- [x] Les vérifications Moq protègent la frontière d'écriture. Les lectures de capacités et l'ordre interne restent libres.
+- [x] Les cas de dépassement et de schéma invalide vérifient explicitement l'absence de préparation.
+- [x] La valeur exacte des jetons liés et le nombre d'appels de préparation en nominal restent libres. L'annulation de lecture a son propre cas.
+- [x] Les données, l'horloge et la réponse de la frontière sont déterministes.
+- [x] Le filtre rapide passe sans accès réseau ajouté ni base réelle. La trace confirme l'absence d'appel réseau IP dans les cas RSS.
+- [x] Les cas réussissent par méthode isolée et dans une exécution avec quatre workers au niveau des méthodes.
+- [x] Le choix tient compte de l'ancien fake d'enregistrement, remplacé par un proxy simple. Les cas purement déterministes du filtre restent sans mock.
+- [x] Les tests PostgreSQL conservés exercent l'adoption, le scellement, la relecture et la pagination réelle.
 
 ### Checklist de review des tests d'agents
 
