@@ -56,6 +56,9 @@ namespace Agentstration.Flows.Storage.PostgreSql.Migrations
                     b.Property<Guid>("PrincipalId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("RunScopePayload")
+                        .HasColumnType("text");
+
                     b.Property<string>("ScopeRef")
                         .IsRequired()
                         .HasMaxLength(64)

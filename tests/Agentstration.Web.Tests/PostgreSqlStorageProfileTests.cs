@@ -19,6 +19,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using RuntimeRunDbContext = Agentstration.Runtime.Storage.PostgreSql.RuntimeRunDbContext;
 
 namespace Agentstration.Web.Tests;
 
@@ -208,6 +209,7 @@ public sealed class PostgreSqlStorageProfileTests
             DelegatingCredentialId = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd")
         };
         const string runId = "canonical-api-version";
+        const string message = "before\0after";
         if (create)
         {
             var created = await store.CreateAsync(new RuntimeRun
@@ -219,23 +221,41 @@ public sealed class PostgreSqlStorageProfileTests
                 Properties = new()
                 {
                     Agent = new("test-agent", 1),
-                    Input = new() { Messages = [new(RuntimeMessageRole.User, "version test")] },
+                    Input = new() { Messages = [new(RuntimeMessageRole.User, message)] },
                     Execution = new(),
                     Scope = scope
                 },
                 Status = new() { CreatedAt = DateTimeOffset.UtcNow }
             }, default);
             Assert.AreEqual("agentstration.io/v1", created.Value.ApiVersion);
+            Assert.AreEqual(scope, await store.GetScopeExactAsync(scope.ScopeRef, runId, default));
             var updated = await store.UpdateAsync(created.Value with
             {
                 Status = created.Value.Status with { State = RuntimeRunState.Cancelled }
             }, created.ETag, default);
             Assert.AreEqual("agentstration.io/v1", updated.Value.ApiVersion);
+
+            // Existing rows have a null projection after the additive migration.
+            await using var context = await services.GetRequiredService<IDbContextFactory<RuntimeRunDbContext>>().CreateDbContextAsync();
+            await context.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE runtime."RuntimeRuns" SET "RunScopePayload" = NULL
+                WHERE "ScopeRef" = {scope.ScopeRef.Value} AND "RunId" = {runId}
+                """);
+            Assert.AreEqual(scope, await store.GetScopeExactAsync(scope.ScopeRef, runId, default));
+            var projected = await context.Database.SqlQuery<bool>($"""
+                SELECT "RunScopePayload" IS NOT NULL AS "Value" FROM runtime."RuntimeRuns"
+                WHERE "ScopeRef" = {scope.ScopeRef.Value} AND "RunId" = {runId}
+                """).SingleAsync();
+            Assert.IsTrue(projected);
+            var backfilled = await store.GetExactAsync(scope.ScopeRef, runId, default);
+            Assert.AreEqual(updated.ETag, backfilled?.ETag);
+            Assert.AreEqual(updated.UpdatedAt, backfilled?.UpdatedAt);
         }
 
         var restored = await store.GetExactAsync(scope.ScopeRef, runId, default);
         Assert.IsNotNull(restored);
         Assert.AreEqual("agentstration.io/v1", restored.Value.ApiVersion);
+        Assert.AreEqual(message, restored.Value.Properties.Input.Messages.Single().Content);
         Assert.AreEqual(scope, await store.GetScopeExactAsync(scope.ScopeRef, runId, default));
         Assert.IsNull(await store.GetScopeExactAsync(ResourceScopeRef.Workspace(Guid.NewGuid()), runId, default));
         Assert.AreEqual(RuntimeRunState.Cancelled, restored.Value.Status.State);

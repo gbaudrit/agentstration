@@ -69,6 +69,7 @@ internal sealed class RuntimeRunDocument
     public required string RunId { get; set; }
     public required string AgentResourceId { get; set; }
     public required string State { get; set; }
+    public string? RunScopePayload { get; set; }
     public required string Payload { get; set; }
     public required string ETag { get; set; }
     public long CreatedAt { get; set; }
@@ -120,12 +121,24 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
     public async Task<RuntimeRunScope?> GetScopeExactAsync(ResourceScopeRef scopeRef, string runId, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var scope = await context.Database.SqlQuery<string?>($"""
-            SELECT "Payload"::jsonb ->> 'scope' AS "Value"
-            FROM runtime."RuntimeRuns"
-            WHERE "ScopeRef" = {scopeRef.Value} AND "RunId" = {runId}
-            """).SingleOrDefaultAsync(cancellationToken);
-        return scope is null ? null : JsonSerializer.Deserialize<RuntimeRunScope>(scope, JsonOptions);
+        var run = context.Runs.AsNoTracking().Where(value => value.ScopeRef == scopeRef.Value && value.RunId == runId);
+        var stored = await run.Select(value => new { value.RunScopePayload }).SingleOrDefaultAsync(cancellationToken);
+        if (stored is null) return null;
+        if (stored.RunScopePayload is { } scopePayload)
+            return JsonSerializer.Deserialize<RuntimeRunScope>(scopePayload, JsonOptions);
+
+        // Fill the projection on first access to a pre-migration run. PostgreSQL jsonb rejects some valid run inputs.
+        var legacy = await run.Select(value => new { value.Payload, value.ETag }).SingleOrDefaultAsync(cancellationToken);
+        if (legacy is null) return null;
+        using var document = JsonDocument.Parse(legacy.Payload);
+        if (!document.RootElement.TryGetProperty("scope", out var element)) return null;
+        var scope = element.Deserialize<RuntimeRunScope>(JsonOptions);
+        if (scope is null) return null;
+
+        var projected = element.GetRawText();
+        await run.Where(value => value.RunScopePayload == null && value.ETag == legacy.ETag)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(value => value.RunScopePayload, projected), cancellationToken);
+        return scope;
     }
 
     public async Task<IReadOnlyList<StoredRuntimeRun>> ListAsync(WorkspaceId workspaceId, string? agentResourceId, int skip, int take, CancellationToken cancellationToken)
@@ -177,6 +190,7 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
         var versioned = run with { ETag = etag };
         document.State = versioned.Status.State.ToString();
         document.Payload = JsonSerializer.Serialize(versioned, JsonOptions);
+        document.RunScopePayload = JsonSerializer.Serialize(versioned.Scope, JsonOptions);
         document.ETag = etag;
         document.UpdatedAt = now.UtcTicks;
         try { await context.SaveChangesAsync(cancellationToken); }
@@ -245,6 +259,7 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
         RunId = run.Id,
         AgentResourceId = run.Properties.Agent.ResourceId,
         State = run.Status.State.ToString(),
+        RunScopePayload = JsonSerializer.Serialize(run.Scope, JsonOptions),
         Payload = JsonSerializer.Serialize(run, JsonOptions),
         ETag = etag,
         CreatedAt = run.Status.CreatedAt.UtcTicks,

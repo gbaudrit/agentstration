@@ -48,6 +48,7 @@ internal sealed class FlowDocument
     public Guid TenantId { get; set; }
     public Guid PrincipalId { get; set; }
     public FlowRunStatus? Status { get; set; }
+    public string? RunScopePayload { get; set; }
     public required string Payload { get; set; }
     public required string ETag { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -191,6 +192,7 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
         document.TenantId = run.Scope.TenantId;
         document.PrincipalId = run.Scope.PrincipalId;
         document.Status = run.Status;
+        document.RunScopePayload = JsonSerializer.Serialize(run.Scope, JsonOptions);
         context.Documents.Add(document);
         await SaveCreateAsync(context, cancellationToken);
         return new StoredFlowRun(run, document.ETag, now);
@@ -206,12 +208,25 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
     public async Task<FlowRunScope?> GetRunScopeExactAsync(ResourceScopeRef executionScopeRef, string runId, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var scope = await context.Database.SqlQuery<string?>($"""
-            SELECT "Payload"::jsonb ->> 'scope' AS "Value"
-            FROM flow."FlowResources"
-            WHERE "Key" = {RunKey(executionScopeRef, runId)}
-            """).SingleOrDefaultAsync(cancellationToken);
-        return scope is null ? null : JsonSerializer.Deserialize<FlowRunScope>(scope, JsonOptions);
+        var key = RunKey(executionScopeRef, runId);
+        var run = context.Documents.AsNoTracking().Where(value => value.Key == key && value.Kind == RunKind);
+        var stored = await run.Select(value => new { value.RunScopePayload }).SingleOrDefaultAsync(cancellationToken);
+        if (stored is null) return null;
+        if (stored.RunScopePayload is { } scopePayload)
+            return JsonSerializer.Deserialize<FlowRunScope>(scopePayload, JsonOptions);
+
+        // Fill the projection on first access to a pre-migration run. PostgreSQL jsonb rejects some valid run inputs.
+        var legacy = await run.Select(value => new { value.Payload, value.ETag }).SingleOrDefaultAsync(cancellationToken);
+        if (legacy is null) return null;
+        using var document = JsonDocument.Parse(legacy.Payload);
+        if (!document.RootElement.TryGetProperty("scope", out var element)) return null;
+        var scope = element.Deserialize<FlowRunScope>(JsonOptions);
+        if (scope is null) return null;
+
+        var projected = element.GetRawText();
+        await run.Where(value => value.RunScopePayload == null && value.ETag == legacy.ETag)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(value => value.RunScopePayload, projected), cancellationToken);
+        return scope;
     }
 
     public async Task<StoredFlowRun?> GetRunAsync(FlowRunScope scope, string runId, CancellationToken cancellationToken)
@@ -306,6 +321,7 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
             throw new FlowConcurrencyException("The Flow Run execution scope is immutable.");
         var now = timeProvider.GetUtcNow();
         document.Payload = Serialize(run);
+        document.RunScopePayload ??= JsonSerializer.Serialize(run.Scope, JsonOptions);
         document.Status = run.Status;
         document.ETag = NewETag();
         document.UpdatedAt = now;

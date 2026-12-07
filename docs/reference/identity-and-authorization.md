@@ -269,6 +269,8 @@ Supported permissions are `workspaces/read`, `resources/read`, `resources/write`
 
 Interactive sessions can list, rotate, and revoke PATs. A PAT with `pats/issue-self` can issue a child token within its own scope, grants, and expiration. The owner can revoke one or all tokens, and a Platform administrator can list and revoke another Principal's tokens within the scope of the caller's authority. Workers revalidate the recorded PAT before starting delayed runs, invoking a Flow Tool, capturing a step output, writing through artifact processing, or reading or writing a generic AWP assignment artifact. In-flight work may complete, and workers can clean up artifacts already created by the run. PostgreSQL verifies the outcome of an ambiguous bulk-revocation commit so the confirmed revocation count reaches the security audit.
 
+PostgreSQL stores the execution scope of each new Flow and Runtime Run in a separate column for AWP Artifact authorization. An existing run's scope is populated on its first scope lookup or the next run update. The original run document remains available with its original input and messages.
+
 ## Platform administrator lifecycle
 
 `PlatformAdmin` is a persisted instance grant, not a Workspace role. Workspace Owner or Admin never implies Platform administrator. Conversely, a Platform administrator needs no membership or role assignment: the authorization boundary grants the complete permission catalog for every active Tenant and Workspace, subject to narrower credential restrictions such as PAT scope.

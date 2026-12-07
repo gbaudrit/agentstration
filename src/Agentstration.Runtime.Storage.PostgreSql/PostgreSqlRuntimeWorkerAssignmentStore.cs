@@ -783,6 +783,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         document.ETag = etag;
         document.UpdatedAt = now.UtcTicks;
         document.Payload = JsonSerializer.Serialize(run with { Status = status, ETag = etag }, JsonOptions);
+        document.RunScopePayload ??= JsonSerializer.Serialize(run.Scope, JsonOptions);
     }
 
     private static async Task AppendTerminalEventAsync(
