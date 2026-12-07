@@ -77,7 +77,12 @@ read-only APIs are not reconciliation plans or permission grants.
 Query Tool extraction shares invocation publication selection: exact stays exact;
 latest means publication time, including a lower semantic version published later.
 Compatible filter/order changes need no Tool/Flow republication. Incompatible
-latest fails contract comparison without older fallback. Query bodies and literal
+latest fails contract comparison without older fallback for legacy named Tools.
+Managed Query Tools carrying `followCompatible` select the most recently published
+version matching their reviewed contract, using the same metadata selector as invocation
+and the managed contract policy in [ADR-0298](../../decisions/0298-governed-query-tools-bind-a-reviewed-result-contract.md).
+Their graph relation reports `latest-compatible-at`; newer incompatible publications
+do not replace that dependency. Query bodies and literal
 values are omitted. [ADR-0300](../../decisions/0300-system-graph-impact-uses-authorized-family-evidence.md)
 records these rules.
 

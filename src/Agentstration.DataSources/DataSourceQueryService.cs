@@ -179,11 +179,12 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
                 execution.ConsumerScope, ResourceAccessAction.Use, ct);
             if (!decision.Allowed) throw Error("data_source_query_access_denied");
         }
-        return await SelectPublicationAsync(owner, reference.Version, ct);
+        return await SelectPublicationAsync(owner, reference.Version, compatibleContract, ct);
     }
 
     // Shared metadata selection for invocation and family-owned graph extraction. No content access.
-    internal async Task<DataSourceQueryVersionResource> SelectPublicationAsync(DataSourceQueryResource owner, string? selectedVersion, CancellationToken ct)
+    internal async Task<DataSourceQueryVersionResource> SelectPublicationAsync(DataSourceQueryResource owner, string? selectedVersion,
+        string? compatibleContract, CancellationToken ct)
     {
         var scope = owner.ScopeRef!.Value;
         var ns = owner.Namespace;
