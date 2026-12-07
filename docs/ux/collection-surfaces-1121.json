@@ -18950,6 +18950,11 @@
       "reason": "Functional datasets explicitly enumerated above; fixed tabs, enum options and schema-generated input fields retain native control semantics."
     },
     {
+      "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceOperationParametersEditor.razor",
+      "classification": "non-collection-control",
+      "reason": "Schema-declared acquisition parameter fields use the shared value-binding editor; repeated fields are form controls, not a resource collection."
+    },
+    {
       "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceDatasetEditor.razor",
       "classification": "inventoried",
       "reason": "Functional datasets explicitly enumerated above; fixed tabs, enum options and schema-generated input fields retain native control semantics."

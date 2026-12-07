@@ -14,7 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Agentstration.Management.Tests;
 
 [TestClass]
-public sealed class DataSourceAcquisitionValueTests : ResourceManagementApiTestBase
+public sealed class DataSourceAcquisitionValueTests
 {
     private static readonly JsonElement Empty = JsonSerializer.SerializeToElement(new { });
     private static readonly JsonElement Schema = JsonSerializer.Deserialize<JsonElement>(
@@ -23,7 +23,7 @@ public sealed class DataSourceAcquisitionValueTests : ResourceManagementApiTestB
     [TestMethod]
     public async Task TenantAdministrationCanPinAnExplicitlySharedInstanceParameterWithoutReadingItsRawInventory()
     {
-        await using var factory = await ResourceServiceFixture.CreateAsync();
+        await using var factory = await ManagementServiceFixture.CreateAsync();
         var context = factory.Context;
         var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
         var tenant = ResourceScopeRef.Tenant(context.TenantId);
@@ -48,7 +48,7 @@ public sealed class DataSourceAcquisitionValueTests : ResourceManagementApiTestB
     [TestMethod]
     public async Task ParameterValuesAreResolvedAgainForNewAdmissionsAndReplacedIdentitiesAreRefused()
     {
-        await using var factory = await ResourceServiceFixture.CreateAsync();
+        await using var factory = await ManagementServiceFixture.CreateAsync();
         var context = factory.Context;
         using var request = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(context);
         var scope = ResourceScopeRef.Workspace(context.WorkspaceId);
@@ -76,7 +76,7 @@ public sealed class DataSourceAcquisitionValueTests : ResourceManagementApiTestB
     [TestMethod]
     public async Task SecretRotationUsesTheSameDurableReferenceWithoutPersistingTheValue()
     {
-        await using var factory = await ResourceServiceFixture.CreateAsync();
+        await using var factory = await ManagementServiceFixture.CreateAsync();
         var context = factory.Context;
         using var request = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(context);
         var scope = ResourceScopeRef.Workspace(context.WorkspaceId);
@@ -124,7 +124,7 @@ public sealed class DataSourceAcquisitionValueTests : ResourceManagementApiTestB
     [TestMethod]
     public async Task ConflictingLiteralsAndAncestorParametersWithoutUseGrantsAreRejected()
     {
-        await using var factory = await ResourceServiceFixture.CreateAsync();
+        await using var factory = await ManagementServiceFixture.CreateAsync();
         var context = factory.Context;
         var parameters = factory.Services.GetRequiredService<ParameterManagementService>();
         Agentstration.ResourceManagement.StoredResource<ParameterResource> parameter;
