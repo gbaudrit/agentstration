@@ -12,7 +12,7 @@ public sealed class DataSourceSystemGraphContributor(IResourceStore resources, I
     DataSourceQueryService queries) : ISystemGraphContributor
 {
     public string Family => "data-sources-and-queries";
-    public SystemGraphContributorCoverage Coverage => new(Family, ["profile-tool-provider-generations", "dataset-operation-storage-pins", "query-publications-contract-digests", "query-latest-published-at-selection", "composition-flow-function-uids"], ["historical-profile-flows-without-uids", "operational-acquisitions-not-publication-closure"]);
+    public SystemGraphContributorCoverage Coverage => new(Family, ["profile-tool-provider-generations", "dataset-operation-storage-pins", "query-publications-contract-digests", "query-latest-published-at-selection", "query-managed-latest-compatible-at-selection", "composition-flow-function-uids"], ["historical-profile-flows-without-uids", "operational-acquisitions-not-publication-closure"]);
 
     public async IAsyncEnumerable<SystemGraphContribution> ReadAsync(ResourceScopeRef scope, [EnumeratorCancellation] CancellationToken ct)
     {
@@ -81,16 +81,19 @@ public sealed class DataSourceSystemGraphContributor(IResourceStore resources, I
                 || reference.Query.Namespace is not { } ns) continue;
             var owner = await resources.GetExactAsync<DataSourceQueryResource>(new(ownerScope, ns, DataSourceResourceKinds.DataSourceQuery, reference.Query.Name), ct);
             if (owner is null || owner.Value.Uid != reference.QueryUid || !owner.Value.Definition.Enabled) continue;
-            DataSourceQueryVersionResource selected;
-            try { selected = await queries.SelectPublicationAsync(owner.Value, reference.Version, ct); }
-            catch (DataSourceValidationException) { continue; }
             var expected = publication.Definition.Bindings.OfType<LiteralToolArgumentBinding>().FirstOrDefault(binding => binding.Path == "/contract")?.Value;
+            var expectedContract = expected is { ValueKind: JsonValueKind.String } contractValue ? contractValue.GetString() : null;
+            var followCompatible = publication.Definition.Bindings.OfType<LiteralToolArgumentBinding>()
+                .Any(binding => binding.Path == "/followCompatible" && binding.Value.ValueKind == JsonValueKind.True);
+            DataSourceQueryVersionResource selected;
+            try { selected = await queries.SelectPublicationAsync(owner.Value, reference.Version, followCompatible ? expectedContract : null, ct); }
+            catch (DataSourceValidationException) { continue; }
             var compatible = expected is { ValueKind: JsonValueKind.String } contract && contract.GetString() == selected.ContractDigest;
             var builder = new SystemGraphContributionBuilder(ResourceSystemGraph.Publication(publication, publication.DefinitionUid,
                 ToolResourceKinds.ToolDefinition, publication.DefinitionName, publication.Definition.Version, publishedAt: publication.PublishedAt), identities);
             await builder.PinAsync(owner.Value.Uid, "definition.bindings/query", ct, version: selected.Version,
                 kind: reference.Version is null ? "dynamic-dependency" : "exact-dependency",
-                resolution: reference.Version is null ? "latest-published-at" : "exact-publication",
+                resolution: reference.Version is null ? followCompatible ? "latest-compatible-at" : "latest-published-at" : "exact-publication",
                 assessment: compatible ? reference.Version is null ? "compatible-dynamic-no-republication" : "fixed-publication" : "contract-mismatch");
             yield return builder.Build();
         }
