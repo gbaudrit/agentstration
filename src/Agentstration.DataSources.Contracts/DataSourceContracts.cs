@@ -111,7 +111,12 @@ public sealed record DataSourceOperationAcquisitionBinding(
 public sealed record DataSourceParameterBinding(string Name,
     Agentstration.Parameters.ParameterReference? Parameter = null,
     Agentstration.Secrets.Abstractions.SecretReference? Secret = null,
-    Guid? ResourceUid = null);
+    Guid? ResourceUid = null)
+{
+    /// <summary>Exact object-property segments below Name; null retains a top-level binding.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? PropertyPath { get; init; }
+}
 
 /// <summary>A logical dataset rule. Its effective UID partition is assigned by the server, never by a caller.</summary>
 public sealed record DataSourceDatasetProperties(

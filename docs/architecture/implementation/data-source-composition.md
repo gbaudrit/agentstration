@@ -85,6 +85,14 @@ in the accepted composition. A declared adapter schema still takes precedence;
 ordinary transformation Flows must declare their own output contracts. The
 boundary validates its result before the transformation sequence executes.
 
+Nested object properties use the same per-value editor. A binding keeps the root
+input in `name` and lists exact child property names in an optional `propertyPath`
+array (for example `name: query` with `propertyPath: [where]`). Literal siblings
+remain in `parameters`. Dots and slashes in property names are not path separators.
+Duplicate or overlapping targets, literal collisions, undeclared properties and
+non-object ancestors are rejected. The complete prepared input still passes the
+Operation schema validation. Existing top-level bindings remain unchanged.
+
 Standard DataSource orchestration version `1.0.0` accepts arbitrary business JSON inside its transformation sequence. Raw responses retain their separately pinned Operation contract. At the final JSON storage handoff, an object becomes a singleton collection with its root record contract. `json.explode` explicitly selects a non-empty object array and an exact item Schema, retaining one logical Artifact with multiple immutable members. A derived array contract describes whole content; item Schema evidence belongs to the record contract. Document Storage publishes one row per member, and builtin local Storage writes one physical JSON file per member. Plain arrays and scalars require explicit normalization before JSON storage. The canonical collection is bounded to 100 records and 64 KiB, with narrower Storage limits preserved. Prepared Data Source membership and its deadline are persisted before sealing so recovery retains the same publication identity. See [ADR-0235](../../decisions/0235-json-record-projection.md).
 
 The integration baseline includes StorageType administration and scoped generic

@@ -10,16 +10,7 @@
     @if (Properties is { } properties)
     {
         <div class="operation-parameter-fields">
-            @foreach (var property in properties.EnumerateObject())
-            {
-                var name = property.Name; var schema = property.Value;
-                <div class="operation-parameter" data-schema-path="@($"$.{name}")" @key="name">
-                    <ValueBindingRequirementEditor Compact="true" Requirement="@Requirement(name, schema)" AllowedSources="@Sources(schema)"
-                        Selection="@Selection(name)" SelectionChanged="value => ChangeAsync(name, value)" Options="@Options(schema)"
-                        CreationContext="@CreationContext(schema)" ResourceCreated="address => ReloadOptionsAsync(address)" Disabled="Disabled"
-                        ValidationField="ValidationField" TestIdPrefix="@($"dataset-parameter-{name}")" />
-                </div>
-            }
+            @Fields(Schema!.Value, [])
         </div>
         <details class="operation-parameters-advanced"><summary>@Localizer["DatasetLiteralJson"]</summary>
             <JsonSchemaInputEditor Schema="@LiteralSchema" Value="Value" ValueChanged="RawChangedAsync" ValidationChanged="RawValidated" Disabled="Disabled" AllowAnyRoot="true" />
@@ -58,14 +49,53 @@
     private JsonElement? Properties => Schema is { } schema && schema.TryGetProperty("type", out var type)
         && type.ValueKind == JsonValueKind.String && type.GetString() == "object"
         && schema.TryGetProperty("properties", out var properties) && properties.ValueKind == JsonValueKind.Object ? properties : null;
+    private RenderFragment Fields(JsonElement parent, IReadOnlyList<string> prefix) => @<text>
+        @foreach (var property in parent.GetProperty("properties").EnumerateObject())
+        {
+            IReadOnlyList<string> path = [.. prefix, property.Name];
+            var schema = property.Value;
+            @if (path.Count < 17 && Type(schema) == "object" && schema.TryGetProperty("properties", out var children)
+                && children.ValueKind == JsonValueKind.Object && children.EnumerateObject().Any()
+                && !schema.TryGetProperty("oneOf", out _) && !schema.TryGetProperty("anyOf", out _) && !schema.TryGetProperty("allOf", out _))
+            {
+                <div class="operation-parameter-group" @key="Key(path)">
+                    <h4>@property.Name@if (Text(schema, "description") is { Length: > 0 } description) { <HelpTooltip Text="description" /> }</h4>
+                    <FormGrid>@Fields(schema, path)</FormGrid>
+                </div>
+            }
+            else
+            {
+                <div class="operation-parameter" data-schema-path="@("$." + string.Join('.', path))" @key="Key(path)">
+                    <ValueBindingRequirementEditor Compact="true" Requirement="@Requirement(path, parent, schema)" AllowedSources="@Sources(schema)"
+                        Selection="@Selection(path)" SelectionChanged="value => ChangeAsync(path, value)" Options="@Options(schema)"
+                        CreationContext="@CreationContext(schema)" ResourceCreated="address => ReloadOptionsAsync(address)" Disabled="Disabled"
+                        ValidationField="ValidationField" TestIdPrefix="@("dataset-parameter-" + string.Join('-', path.Select(Uri.EscapeDataString)))" />
+                </div>
+            }
+        }
+    </text>;
+    private static string Key(IReadOnlyList<string> path) => JsonSerializer.Serialize(path);
+    private static IReadOnlyList<string> Path(DataSourceParameterBinding binding) => [binding.Name, .. binding.PropertyPath ?? []];
+    private static bool At(JsonElement root, IReadOnlyList<string> path, out JsonElement value)
+    {
+        foreach (var segment in path)
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(segment, out root)) { value = default; return false; }
+        value = root; return true;
+    }
     private JsonElement? LiteralSchema
     {
         get
         {
             if (Schema is not { } schema) return null;
             var node = System.Text.Json.Nodes.JsonNode.Parse(schema.GetRawText())!;
-            if (node["required"] is System.Text.Json.Nodes.JsonArray required)
-                node["required"] = new System.Text.Json.Nodes.JsonArray(required.Where(v => !Bindings.Any(b => b.Name == v?.GetValue<string>())).Select(v => v?.DeepClone()).ToArray());
+            foreach (var binding in Bindings)
+            {
+                var path = Path(binding);
+                var current = node;
+                foreach (var segment in path.Take(path.Count - 1)) current = current?["properties"]?[segment];
+                if (current?["required"] is System.Text.Json.Nodes.JsonArray required)
+                    current["required"] = new System.Text.Json.Nodes.JsonArray(required.Where(v => v?.GetValue<string>() != path[^1]).Select(v => v?.DeepClone()).ToArray());
+            }
             return JsonSerializer.SerializeToElement(node);
         }
     }
@@ -83,21 +113,36 @@
         if (Scope != loadedScope) { loadedScope = Scope; await ReloadOptionsAsync(); }
     }
 
-    private ValueBindingSelection Selection(string name)
+    private ValueBindingSelection Selection(IReadOnlyList<string> path)
     {
+        var name = Key(path);
         if (selections.TryGetValue(name, out var selection)) return selection;
-        var binding = Bindings.FirstOrDefault(b => b.Name == name);
+        var binding = Bindings.FirstOrDefault(b => Path(b).SequenceEqual(path, StringComparer.Ordinal));
         if (binding?.Parameter is { } parameter) return new(ValueBindingSourceKind.Parameter,
             new(parameter.ScopeRef, parameter.Address.Namespace, parameter.Address.Kind, parameter.Address.Name));
         if (binding?.Secret is { ScopeRef: { } owner } secret) return new(ValueBindingSourceKind.Secret,
             new(owner, secret.Address.Namespace, secret.Address.Kind, secret.Address.Name));
-        return new(ValueBindingSourceKind.Literal, Literal: Value.ValueKind == JsonValueKind.Object
-            && Value.TryGetProperty(name, out var literal) ? literal.Clone() : null);
+        return new(ValueBindingSourceKind.Literal, Literal: At(Value, path, out var literal) ? literal.Clone() : null);
     }
-    private ValueBindingRequirement Requirement(string name, JsonElement schema) => new(name,
-        Schema is { } root && root.TryGetProperty("required", out var required) && required.EnumerateArray().Any(v => v.GetString() == name),
+    private ValueBindingRequirement Requirement(IReadOnlyList<string> path, JsonElement parent, JsonElement schema) => new(path[^1],
+        ParentActive(path) && Required(parent, path[^1]),
         Type(schema) ?? "any", Description: Text(schema, "description"), Format: Text(schema, "format"), LiteralSchema: schema)
-        { SingleLineText = SingleLineTextFields.Contains(name, StringComparer.Ordinal) };
+        { SingleLineText = SingleLineTextFields.Contains(path[0], StringComparer.Ordinal) };
+    private static bool Required(JsonElement schema, string name) => schema.TryGetProperty("required", out var required)
+        && required.ValueKind == JsonValueKind.Array && required.EnumerateArray().Any(v => v.GetString() == name);
+    private bool ParentActive(IReadOnlyList<string> path)
+    {
+        var schema = Schema!.Value;
+        var active = true;
+        for (var index = 0; index < path.Count - 1; index++)
+        {
+            var prefix = path.Take(index + 1).ToArray();
+            active = active && Required(schema, path[index]) || At(Value, prefix, out _)
+                || Bindings.Any(binding => Path(binding).Take(prefix.Length).SequenceEqual(prefix, StringComparer.Ordinal));
+            schema = schema.GetProperty("properties").GetProperty(path[index]);
+        }
+        return active;
+    }
     private static string? Type(JsonElement schema) => Text(schema, "type");
     private static string? Text(JsonElement schema, string key) => schema.TryGetProperty(key, out var value)
         && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
@@ -133,19 +178,28 @@
         { if (version == optionsVersion) optionsUnavailable = true; }
     }
 
-    private async Task ChangeAsync(string name, ValueBindingSelection selection)
+    private async Task ChangeAsync(IReadOnlyList<string> path, ValueBindingSelection selection)
     {
         if (Disabled) return;
-        var values = Value.ValueKind == JsonValueKind.Object ? Value.EnumerateObject()
-            .Where(p => p.Name != name).ToDictionary(p => p.Name, p => p.Value.Clone(), StringComparer.Ordinal) : new Dictionary<string, JsonElement>();
-        var bindings = Bindings.Where(b => b.Name != name).ToList();
-        if (selection.Kind == ValueBindingSourceKind.Literal && selection.Literal is { } literal) values[name] = literal.Clone();
+        var name = Key(path);
+        var values = Value.ValueKind == JsonValueKind.Object ? System.Text.Json.Nodes.JsonNode.Parse(Value.GetRawText())!.AsObject() : new System.Text.Json.Nodes.JsonObject();
+        var target = values;
+        foreach (var segment in path.Take(path.Count - 1))
+        {
+            if (target[segment] is not System.Text.Json.Nodes.JsonObject nested) target[segment] = nested = new();
+            target = nested;
+        }
+        target.Remove(path[^1]);
+        var bindings = Bindings.Where(b => !Path(b).SequenceEqual(path, StringComparer.Ordinal)).ToList();
+        if (selection.Kind == ValueBindingSourceKind.Literal && selection.Literal is { } literal)
+            target[path[^1]] = System.Text.Json.Nodes.JsonNode.Parse(literal.GetRawText());
         else if (selection.Resource is { } address)
         {
-            var previous = Bindings.FirstOrDefault(b => b.Name == name);
+            var previous = Bindings.FirstOrDefault(b => Path(b).SequenceEqual(path, StringComparer.Ordinal));
             var next = selection.Kind == ValueBindingSourceKind.Parameter
-                ? new DataSourceParameterBinding(name, Parameter: new(address.Address, address.ScopeRef))
-                : new DataSourceParameterBinding(name, Secret: new(address.Address, address.ScopeRef));
+                ? new DataSourceParameterBinding(path[0], Parameter: new(address.Address, address.ScopeRef))
+                : new DataSourceParameterBinding(path[0], Secret: new(address.Address, address.ScopeRef));
+            next = next with { PropertyPath = path.Count == 1 ? null : path.Skip(1).ToArray() };
             if (next.Parameter == previous?.Parameter && next.Secret == previous?.Secret) next = next with { ResourceUid = previous?.ResourceUid };
             bindings.Add(next);
         }
@@ -161,7 +215,7 @@
     private async Task ReportValidityAsync()
     {
         var valid = rawValid && attached?.GetValidationMessages(ValidationField).Any() != true
-            && (Value.ValueKind != JsonValueKind.Object || !Bindings.Any(b => Value.TryGetProperty(b.Name, out _)))
+            && (Value.ValueKind != JsonValueKind.Object || !Bindings.Any(b => At(Value, Path(b), out _)))
             && selections.Values.All(s => s.Kind == ValueBindingSourceKind.Literal || s.IsConfigured);
         if (valid == lastValidity) return;
         lastValidity = valid; await ValidityChanged.InvokeAsync(valid);

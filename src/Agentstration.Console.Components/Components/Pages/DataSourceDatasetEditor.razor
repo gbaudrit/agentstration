@@ -496,7 +496,7 @@
                 @if (SelectedOperation is not null && !NoConfiguration)
                 {
                     <details class="dataset-review-parameters"><summary>@T("DatasetParametersTitle")</summary><pre>@JsonSerializer.Serialize(model.Parameters, new JsonSerializerOptions { WriteIndented = true })</pre>
-                        @foreach (var binding in model.ParameterBindings) { <div class="dataset-review-binding"><strong>@binding.Name</strong><span>@T(binding.Secret is null ? "DatasetParameterReference" : "DatasetSecretReference")</span><code>@(binding.Parameter?.Address.ToString() ?? binding.Secret?.Address.ToString())</code><ResourceScopeBadge ScopeRef="@(binding.Parameter?.ScopeRef ?? binding.Secret?.ScopeRef)" /></div> }
+                        @foreach (var binding in model.ParameterBindings) { <div class="dataset-review-binding"><strong>@string.Join(" / ", new[] { binding.Name }.Concat(binding.PropertyPath ?? []))</strong><span>@T(binding.Secret is null ? "DatasetParameterReference" : "DatasetSecretReference")</span><code>@(binding.Parameter?.Address.ToString() ?? binding.Secret?.Address.ToString())</code><ResourceScopeBadge ScopeRef="@(binding.Parameter?.ScopeRef ?? binding.Secret?.ScopeRef)" /></div> }
                     </details>
                 }
             </section>

@@ -6,10 +6,31 @@
 <div class="binding-requirement @(Compact ? "binding-requirement-compact" : "panel")" data-testid="@(TestIdPrefix + "-value-requirement")" data-requirement-id="@Requirement.Id">
     @if (Compact)
     {
-        <div class="binding-identity">
-            <div><strong>@Requirement.Id</strong>@if (Requirement.Required) { <span class="field-required" aria-label="@T("Binding.Required")"> *</span> }<HelpTooltip Text="@RequirementHelp" /></div>
-            <span class="binding-type">@Requirement.ValueType</span>
-        </div>
+        @if (selection.Kind == ValueBindingSourceKind.Literal && Sources.Contains(selection.Kind) && Requirement.LiteralSchema is { } compactSchema)
+        {
+            <div class="binding-value-editor" data-testid="@(TestIdPrefix + "-binding-literal")">
+                <JsonSchemaInputEditor Schema="compactSchema" Value="@(selection.Literal ?? default)" AllowAnyRoot="true" Required="Requirement.Required" SingleLineText="Requirement.SingleLineText"
+                    ValueChanged="SchemaLiteralChangedAsync" ValidationChanged="SchemaValidationChanged" Disabled="Disabled" Compact="true" Inline="true" ValueLabel="@Requirement.Id" ValuePrefix="SourceSelector" />
+            </div>
+        }
+        else
+        {
+            <FormField Id="@literalId" Label="@Requirement.Id" Required="Requirement.Required" Tooltip="@RequirementHelp">
+                <div class="binding-inline-value">
+                    @SourceSelector
+                    @if (selection.Kind == ValueBindingSourceKind.Literal && Sources.Contains(selection.Kind))
+                    {
+                        <div class="binding-inline-control">@LiteralControl</div>
+                        <ResourceActionBar><MoreActions><button type="button" class="button-secondary" disabled="@(Disabled || selection.Literal is null && !invalidLiteral)" @onclick="ClearLiteralAsync" data-testid="@(TestIdPrefix + "-binding-literal-clear")">@T("Binding.ClearLiteral")</button></MoreActions></ResourceActionBar>
+                    }
+                    else if (selection.Kind is ValueBindingSourceKind.Parameter or ValueBindingSourceKind.Secret)
+                    {
+                        <div class="binding-inline-control">@ReferenceSelector</div>
+                        <ResourceActionBar><MoreActions><button type="button" class="button-secondary" disabled="@(Disabled || CreationContext is null || !Sources.Contains(selection.Kind))" @onclick="OpenCreator" data-testid="@(TestIdPrefix + "-binding-create")">@T(selection.Kind == ValueBindingSourceKind.Parameter ? "Binding.CreateParameter" : "Binding.CreateSecret")</button></MoreActions></ResourceActionBar>
+                    }
+                </div>
+            </FormField>
+        }
     }
     else
     {
@@ -22,11 +43,10 @@
     </div>
     <p><span>@T("Binding.ExpectedType"):</span> <code>@Requirement.ValueType</code>@if (!string.IsNullOrWhiteSpace(Requirement.Format)) { <span> · @T("Binding.ExpectedFormat"): <code>@Requirement.Format</code></span> }</p>
     }
+    @if (!Compact)
+    {
     <FormGrid>
-        <FormField Label="@T("Binding.ValueSource")" aria-invalid="@InvalidAria(!Sources.Contains(selection.Kind))"><ChildContent><ClearableSelect TValue="string" AllowClear="@(!Compact)" Value="@Convert.ToString(selection.Kind, System.Globalization.CultureInfo.InvariantCulture)" aria-invalid="@InvalidAria(!Sources.Contains(selection.Kind))" disabled="@Disabled" data-testid="@(TestIdPrefix + "-binding-kind")" ValueChanged="changed => SourceChangedAsync(new ChangeEventArgs { Value = changed })">
-                @if (!Sources.Contains(selection.Kind)) { <option value="@selection.Kind" disabled>@T("Binding.SourceUnavailable")</option> }
-                @foreach (var kind in Sources) { <option value="@kind">@T($"Binding.Source.{kind}")</option> }
-            </ClearableSelect>
+        <FormField Id="@(literalId + "-source")" Label="@T("Binding.ValueSource")" aria-invalid="@InvalidAria(!Sources.Contains(selection.Kind))"><ChildContent>@SourceSelector
         </ChildContent></FormField>
         @if (selection.Kind == ValueBindingSourceKind.Literal && Sources.Contains(selection.Kind))
         {
@@ -40,23 +60,7 @@
             else
             {
             <FormField Id="@literalId" Label="@T("Binding.LiteralValue")" Required="@Requirement.Required">
-                @if (Requirement.AllowedValues is { Count: > 0 } allowedValues)
-                {
-                    <ClearableSelect TValue="string" AllowClear="false" Value="@(selection.Literal?.GetRawText() ?? string.Empty)" aria-invalid="@InvalidAria(invalidLiteral || Requirement.Required && !selection.IsConfigured)" ValueChanged="LiteralAllowedChangedAsync" disabled="@Disabled" data-testid="@(TestIdPrefix + "-binding-literal")">
-                        <option value="" disabled>@T("Binding.SelectValue")</option>
-                        @foreach (var value in allowedValues) { <option value="@value.GetRawText()">@(value.ValueKind == JsonValueKind.String && value.GetString() == string.Empty ? value.GetRawText() : DisplayValue(value))</option> }
-                    </ClearableSelect>
-                }
-                else if (Requirement.ValueType == "boolean")
-                {
-                    <ClearableSelect TValue="string" Value="@Convert.ToString(literalText, System.Globalization.CultureInfo.InvariantCulture)" aria-invalid="@InvalidAria(invalidLiteral || Requirement.Required && !selection.IsConfigured)" disabled="@Disabled" data-testid="@(TestIdPrefix + "-binding-literal")" ValueChanged="changed => LiteralChangedAsync(new ChangeEventArgs { Value = changed })">
-                        <option value="">@T("Binding.SelectValue")</option><option value="true">@T("Binding.True")</option><option value="false">@T("Binding.False")</option>
-                    </ClearableSelect>
-                }
-                else
-                {
-                    <input id="@literalId" aria-invalid="@InvalidAria(invalidLiteral || Requirement.Required && !selection.IsConfigured)" value="@literalText" @onchange="LiteralChangedAsync" disabled="@Disabled" data-testid="@(TestIdPrefix + "-binding-literal")" />
-                }
+                @LiteralControl
             </FormField>
             <button type="button" class="button-secondary" disabled="@(Disabled || selection.Literal is null && !invalidLiteral)" @onclick="ClearLiteralAsync" data-testid="@(TestIdPrefix + "-binding-literal-clear")">@T("Binding.ClearLiteral")</button>
             }
@@ -65,18 +69,15 @@
         {
             <div class="contextual-binding-target">
                 <FormField Label="@T("Binding.ExactResource")" Required="@Requirement.Required" aria-invalid="@InvalidAria(ValidationError is not null && Sources.Contains(selection.Kind))">
-                    <ClearableSelect TValue="string" Value="@TargetValue(selection.Resource)" aria-invalid="@InvalidAria(ValidationError is not null && Sources.Contains(selection.Kind))" @key="TargetValue(selection.Resource)" ValueChanged="changed => TargetChangedAsync(new ChangeEventArgs { Value = changed })" disabled="@(Disabled || !Sources.Contains(selection.Kind))" data-testid="@(TestIdPrefix + "-binding-target")">
-                        <option value="" selected="@(!selection.IsConfigured)">@T("Binding.SelectResource")</option>
-                        @if (!Available && selection.Resource is { } missing) { <option value="@TargetValue(missing)" selected disabled>@T("Binding.UnavailableSelection", missing.ScopeRef, missing.Namespace, missing.Name)</option> }
-                        @foreach (var option in CurrentOptions) { <option value="@TargetValue(option.Address)" selected="@(option.Address == selection.Resource)">@option.DisplayName — @option.Address.ScopeRef/@option.Address.Namespace/@option.Address.Name</option> }
-                    </ClearableSelect>
+                    @ReferenceSelector
                 </FormField>
                 <button type="button" class="button-secondary" disabled="@(Disabled || CreationContext is null || !Sources.Contains(selection.Kind))" @onclick="OpenCreator" data-testid="@(TestIdPrefix + "-binding-create")">@T(selection.Kind == ValueBindingSourceKind.Parameter ? "Binding.CreateParameter" : "Binding.CreateSecret")</button>
             </div>
         }
     </FormGrid>
+    }
     @if (ShowValidationMessage && ValidationError is { } message) { <p class="inline-warning @(ValidationField is null ? null : "validation-message")" role="alert">@message</p> }
-    @if (selection.Kind == ValueBindingSourceKind.Secret) { <p class="inline-info">@T("Binding.SecretValueHidden")</p> }
+    @if (!Compact && selection.Kind == ValueBindingSourceKind.Secret) { <p class="inline-info">@T("Binding.SecretValueHidden")</p> }
     @if (selection.Kind == ValueBindingSourceKind.Omitted && Sources.Contains(selection.Kind)) { <p class="inline-info">@T("Binding.OmittedHelp")</p> }
 </div>
 
@@ -119,6 +120,33 @@ else
     private EditContext? attachedContext;
     private ValidationMessageStore? messages;
     private string? previousError;
+    private RenderFragment SourceSelector => @<text><ClearableSelect TValue="string" AllowClear="@(!Compact)" id="@(literalId + "-source")" aria-label="@T("Binding.ValueSource")" Value="@Convert.ToString(selection.Kind, System.Globalization.CultureInfo.InvariantCulture)" aria-invalid="@InvalidAria(!Sources.Contains(selection.Kind))" disabled="@Disabled" data-testid="@(TestIdPrefix + "-binding-kind")" ValueChanged="changed => SourceChangedAsync(new ChangeEventArgs { Value = changed })">
+                @if (!Sources.Contains(selection.Kind)) { <option value="@selection.Kind" disabled>@T("Binding.SourceUnavailable")</option> }
+                @foreach (var kind in Sources) { <option value="@kind">@T($"Binding.Source.{kind}")</option> }
+            </ClearableSelect></text>;
+    private RenderFragment ReferenceSelector => @<text><ClearableSelect TValue="string" Value="@TargetValue(selection.Resource)" title="@SelectedReferenceLabel" aria-invalid="@InvalidAria(ValidationError is not null && Sources.Contains(selection.Kind))" @key="TargetValue(selection.Resource)" ValueChanged="changed => TargetChangedAsync(new ChangeEventArgs { Value = changed })" disabled="@(Disabled || !Sources.Contains(selection.Kind))" data-testid="@(TestIdPrefix + "-binding-target")">
+                        <option value="" selected="@(!selection.IsConfigured)">@T("Binding.SelectResource")</option>
+                        @if (!Available && selection.Resource is { } missing) { <option value="@TargetValue(missing)" selected disabled>@T("Binding.UnavailableSelection", missing.ScopeRef, missing.Namespace, missing.Name)</option> }
+                        @foreach (var option in CurrentOptions) { <option value="@TargetValue(option.Address)" selected="@(option.Address == selection.Resource)">@option.DisplayName — @option.Address.ScopeRef/@option.Address.Namespace/@option.Address.Name</option> }
+                    </ClearableSelect></text>;
+    private RenderFragment LiteralControl => @<text>                @if (Requirement.AllowedValues is { Count: > 0 } allowedValues)
+                {
+                    <ClearableSelect TValue="string" AllowClear="false" Value="@(selection.Literal?.GetRawText() ?? string.Empty)" aria-invalid="@InvalidAria(invalidLiteral || Requirement.Required && !selection.IsConfigured)" ValueChanged="LiteralAllowedChangedAsync" disabled="@Disabled" data-testid="@(TestIdPrefix + "-binding-literal")">
+                        <option value="" disabled>@T("Binding.SelectValue")</option>
+                        @foreach (var value in allowedValues) { <option value="@value.GetRawText()">@(value.ValueKind == JsonValueKind.String && value.GetString() == string.Empty ? value.GetRawText() : DisplayValue(value))</option> }
+                    </ClearableSelect>
+                }
+                else if (Requirement.ValueType == "boolean")
+                {
+                    <ClearableSelect TValue="string" Value="@Convert.ToString(literalText, System.Globalization.CultureInfo.InvariantCulture)" aria-invalid="@InvalidAria(invalidLiteral || Requirement.Required && !selection.IsConfigured)" disabled="@Disabled" data-testid="@(TestIdPrefix + "-binding-literal")" ValueChanged="changed => LiteralChangedAsync(new ChangeEventArgs { Value = changed })">
+                        <option value="">@T("Binding.SelectValue")</option><option value="true">@T("Binding.True")</option><option value="false">@T("Binding.False")</option>
+                    </ClearableSelect>
+                }
+                else
+                {
+                    <input id="@literalId" aria-invalid="@InvalidAria(invalidLiteral || Requirement.Required && !selection.IsConfigured)" value="@literalText" @onchange="LiteralChangedAsync" disabled="@Disabled" data-testid="@(TestIdPrefix + "-binding-literal")" />
+                }
+</text>;
     private RenderFragment CreatorDialogs => @<div>
         <ContextualParameterCreator IsOpen="@(creating && selection.Kind == ValueBindingSourceKind.Parameter)" Context="creatorContext" OnCreated="ValueCreatedAsync" OnCancel="CloseCreatorAsync" />
         <ContextualSecretCreator IsOpen="@(creating && selection.Kind == ValueBindingSourceKind.Secret)" Context="creatorContext" OnCreated="ValueCreatedAsync" OnCancel="CloseCreatorAsync" />
@@ -137,6 +165,11 @@ else
     private IEnumerable<ValueBindingOption> CurrentOptions => Options
         .Concat(createdOption is null || Options.Any(value => value.Address == createdOption.Address && value.Kind == createdOption.Kind) ? [] : new[] { createdOption })
         .Where(value => value.Kind == selection.Kind && Sources.Contains(value.Kind));
+    private string? SelectedReferenceLabel => selection.Resource is { } address
+        ? CurrentOptions.FirstOrDefault(option => option.Address == address) is { } option
+            ? $"{option.DisplayName} — {address.ScopeRef}/{address.Namespace}/{address.Name}"
+            : T("Binding.UnavailableSelection", address.ScopeRef, address.Namespace, address.Name)
+        : null;
     private bool Available => CurrentOptions.Any(value => value.Address == selection.Resource);
     private bool ShowValidationMessage => selection.Kind != ValueBindingSourceKind.Literal || !Sources.Contains(selection.Kind)
         || Requirement.LiteralSchema is null || !schemaLiteralInvalid && selection.Literal is { } literal && Requirement.AllowedValues is { } allowed

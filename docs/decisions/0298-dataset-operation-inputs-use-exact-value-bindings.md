@@ -14,10 +14,12 @@ it in manifests, histories and Worker execution material, contrary to ADR-0203.
 ## Decision
 
 - Keep literal JSON in `dataset.acquisition.parameters`. Add `parameterBindings` for
-  exact references on declared top-level operation inputs. Each binding names one
-  input and exactly one Parameter or Secret, including its namespace, scope and the
+  exact references on declared operation inputs, including nested object properties.
+  Each binding names a root input, an optional array of exact `propertyPath` segments
+  and exactly one Parameter or Secret, including its namespace, scope and the
   resource UID pinned by the server. A field cannot have both a literal and a binding.
-  Object/array inputs retain the existing literal schema editor; Secret inputs must
+  Object properties can independently mix literals and exact references. Arrays and
+  unsupported schemas retain the existing literal schema editor; Secret inputs must
   be strings. Unknown, duplicate, unavailable and incompatible bindings fail closed.
 - Resolve Parameters through `IParameterResolver` at admission and retain that
   accepted value for the acquisition. Later acquisitions resolve the current value.

@@ -4,6 +4,23 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<JsonSchemaInputStrings> Localizer
 
 <div class="schema-field schema-field-@Schema.Kind.ToString().ToLowerInvariant() @(Discriminator is not null ? "schema-discriminated" : IsScalarUnion ? "schema-scalar-union" : null) @(UsesMultilineText ? "schema-field-wide" : null) @(IsLocked ? "schema-field-locked" : null)" data-schema-path="@Schema.Path">
+    @if (Inline)
+    {
+        <FormField Label="@Label" Required="@Schema.Required" Tooltip="@RulesText" Validation="@FieldValidation">
+            <div class="schema-inline-value">
+                @ValuePrefix
+                <div class="schema-inline-control">@ScalarControl</div>
+                <ResourceActionBar><MoreActions>
+                    @if (PreservePresence && !IsPresent && Schema.Kind == JsonSchemaInputKind.NullValue) { <button type="button" class="button-secondary" disabled="@FieldDisabled" @onclick="InitializeValueAsync">@Localizer["SetValue"]</button> }
+                    @if (CanSetEmptyString) { <button type="button" class="button-secondary" disabled="@FieldDisabled" @onclick="SetEmptyStringAsync">@Localizer["UseEmptyString"]</button> }
+                    @if (PreservePresence && IsPresent && ValueRemoved.HasDelegate) { <button type="button" class="button-secondary" disabled="@FieldDisabled" @onclick="RemoveValueAsync">@Localizer["ClearValue"]</button> }
+                    @ValueActions
+                </MoreActions></ResourceActionBar>
+            </div>
+        </FormField>
+    }
+    else
+    {
     @if (PreservePresence && !IsPresent && Schema.Kind != JsonSchemaInputKind.Union && !(Compact && IsEditableScalar))
     {
         <button type="button" class="button-secondary" disabled="@FieldDisabled" aria-label="@Localizer["SetValueFor", Label]" @onclick="InitializeValueAsync">@Localizer["SetValue"]</button>
@@ -11,7 +28,7 @@
     }
     @if (Schema.AllowedValues.Count > 0)
     {
-        <FormField Label="@Label" Required="@Schema.Required" Tooltip="@RulesText" Help="@HelpText" Validation="@FieldValidation"><ClearableSelect TValue="string" AllowClear="@(!Schema.Required && (!PreservePresence || ValueRemoved.HasDelegate))" Value="@Convert.ToString(SerializedValue, System.Globalization.CultureInfo.InvariantCulture)" disabled="@FieldDisabled" ValueChanged="changed => ChangeEnumAsync(new ChangeEventArgs { Value = changed })"><option value="" disabled="@(Schema.Required || PreservePresence && !ValueRemoved.HasDelegate)">@Localizer["NotSet"]</option>@foreach (var option in Schema.AllowedValues) { <option value="@option.GetRawText()">@Display(option)</option> }</ClearableSelect></FormField>
+        <FormField Label="@Label" Required="@Schema.Required" Tooltip="@RulesText" Help="@HelpText" Validation="@FieldValidation">@ScalarControl</FormField>
     }
     else if (Schema.Kind == JsonSchemaInputKind.Union)
     {
@@ -86,20 +103,11 @@
     }
     else if (Schema.Kind == JsonSchemaInputKind.Text)
     {
-        <FormField Label="@Label" Required="@Schema.Required" Tooltip="@RulesText" Help="@HelpText" Validation="@FieldValidation">
-            @if (UsesMultilineText)
-            {
-                <ClearableText Multiline="true" class="@($"schema-long-text {(Compact ? "schema-compact-text" : null)}")" rows="@(Compact || !Schema.Required ? 3 : 6)" Value="@StringValue" Disabled="@FieldDisabled" minlength="@Schema.MinimumLength" maxlength="@Schema.MaximumLength" ValueChanged="changed => ChangeStringAsync(new ChangeEventArgs { Value = changed })"></ClearableText>
-            }
-            else
-            {
-                <ClearableText Type="@(string.Equals(Schema.Format, "uri", StringComparison.OrdinalIgnoreCase) ? "url" : "text")" Value="@StringValue" Disabled="@FieldDisabled" minlength="@Schema.MinimumLength" maxlength="@Schema.MaximumLength" ValueChanged="changed => ChangeStringAsync(new ChangeEventArgs { Value = changed })" />
-            }
-        </FormField>
+        <FormField Label="@Label" Required="@Schema.Required" Tooltip="@RulesText" Help="@HelpText" Validation="@FieldValidation">@ScalarControl</FormField>
     }
     else if (Schema.Kind is JsonSchemaInputKind.WholeNumber or JsonSchemaInputKind.DecimalNumber)
     {
-        <FormField Label="@Label" Required="@Schema.Required" Tooltip="@RulesText" Help="@HelpText" Validation="@FieldValidation"><ClearableText Type="number" Value="@NumberValue" Disabled="@FieldDisabled" step="@(Schema.Kind == JsonSchemaInputKind.WholeNumber ? "1" : "any")" min="@Schema.Minimum" max="@Schema.Maximum" ValueChanged="changed => ChangeNumberAsync(new ChangeEventArgs { Value = changed })" /></FormField>
+        <FormField Label="@Label" Required="@Schema.Required" Tooltip="@RulesText" Help="@HelpText" Validation="@FieldValidation">@ScalarControl</FormField>
     }
     else
     {
@@ -118,6 +126,7 @@
         <button type="button" class="button-secondary schema-presence-action" disabled="@FieldDisabled" aria-label="@Localizer["ClearValueFor", Label]" @onclick="RemoveValueAsync">@Localizer["ClearValue"]</button>
     }
     @if (Schema.AllowedValues.Count == 0 && Schema.Kind is (JsonSchemaInputKind.Map or JsonSchemaInputKind.List or JsonSchemaInputKind.Toggle)) { @FieldValidation }
+    }
 </div>
 
 @code {
@@ -132,7 +141,40 @@
     [Parameter] public EventCallback ValueRemoved { get; set; }
     [Parameter] public bool Compact { get; set; }
     [Parameter] public bool SingleLineText { get; set; }
+    [Parameter] public bool Inline { get; set; }
+    [Parameter] public RenderFragment? ValuePrefix { get; set; }
+    [Parameter] public RenderFragment? ValueActions { get; set; }
     [Parameter] public bool Embedded { get; set; }
+    private RenderFragment ScalarControl => @<text>
+        @if (Schema.AllowedValues.Count > 0)
+        {
+            <ClearableSelect TValue="string" AllowClear="@(!Schema.Required && (!PreservePresence || ValueRemoved.HasDelegate))" Value="@Convert.ToString(SerializedValue, System.Globalization.CultureInfo.InvariantCulture)" disabled="@FieldDisabled" ValueChanged="changed => ChangeEnumAsync(new ChangeEventArgs { Value = changed })"><option value="" disabled="@(Schema.Required || PreservePresence && !ValueRemoved.HasDelegate)">@Localizer["NotSet"]</option>@foreach (var option in Schema.AllowedValues) { <option value="@option.GetRawText()">@Display(option)</option> }</ClearableSelect>
+        }
+        else if (Schema.Kind == JsonSchemaInputKind.Text)
+        {
+
+            @if (UsesMultilineText)
+            {
+                <ClearableText Multiline="true" class="@($"schema-long-text {(Compact ? "schema-compact-text" : null)}")" rows="@(Compact || !Schema.Required ? 3 : 6)" Value="@StringValue" Disabled="@FieldDisabled" minlength="@Schema.MinimumLength" maxlength="@Schema.MaximumLength" ValueChanged="changed => ChangeStringAsync(new ChangeEventArgs { Value = changed })"></ClearableText>
+            }
+            else
+            {
+                <ClearableText Type="@(string.Equals(Schema.Format, "uri", StringComparison.OrdinalIgnoreCase) ? "url" : "text")" Value="@StringValue" Disabled="@FieldDisabled" minlength="@Schema.MinimumLength" maxlength="@Schema.MaximumLength" ValueChanged="changed => ChangeStringAsync(new ChangeEventArgs { Value = changed })" />
+            }
+
+        }
+        else if (Schema.Kind is JsonSchemaInputKind.WholeNumber or JsonSchemaInputKind.DecimalNumber)
+        {
+            <ClearableText Type="number" Value="@NumberValue" Disabled="@FieldDisabled" step="@(Schema.Kind == JsonSchemaInputKind.WholeNumber ? "1" : "any")" min="@Schema.Minimum" max="@Schema.Maximum" ValueChanged="changed => ChangeNumberAsync(new ChangeEventArgs { Value = changed })" />
+        }
+        else if (Schema.Kind == JsonSchemaInputKind.Toggle)
+        {
+            <ClearableSelect TValue="string" Value="@(IsPresent ? BooleanValue.ToString().ToLowerInvariant() : string.Empty)" disabled="@FieldDisabled" ValueChanged="changed => ChangeBooleanSelectionAsync(new ChangeEventArgs { Value = changed })">
+                <option value="">@Localizer["ChooseValue"]</option><option value="true">@Localizer["TrueValue"]</option><option value="false">@Localizer["FalseValue"]</option>
+            </ClearableSelect>
+        }
+        else { <ClearableText Value="@(IsPresent ? "null" : string.Empty)" ReadOnly="true" /> }
+    </text>;
     private bool IsScalarUnion => Schema.Kind == JsonSchemaInputKind.Union && Schema.Variants!.All(variant => variant.Kind is JsonSchemaInputKind.Text or JsonSchemaInputKind.WholeNumber or JsonSchemaInputKind.DecimalNumber or JsonSchemaInputKind.Toggle or JsonSchemaInputKind.NullValue);
     private JsonSchemaInputNode? Discriminator => Schema.Kind != JsonSchemaInputKind.Union ? null
         : Schema.Variants![0].Properties.FirstOrDefault(property => property.Required && property.AllowedValues.Count == 1
