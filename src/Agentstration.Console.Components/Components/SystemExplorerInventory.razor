@@ -1,0 +1,101 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.SystemGraph.Contracts
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SystemExplorerStrings> Localizer
+
+<section class="explorer-inventory" aria-label="@T("WorkspaceLists")">
+    <div class="explorer-list-tabs" role="tablist" aria-label="@T("WorkspaceLists")" @onkeydown="TabsKeyDown">
+        <button @ref="resourcesTab" type="button" role="tab" id="@(id + "-resources")" aria-controls="@(id + "-panel-resources")" aria-selected="@((!State.Links).ToString().ToLowerInvariant())" tabindex="@(State.Links ? -1 : 0)" @onclick="() => ChangeTab(false)">@T("Resources") <span>@Nodes.Count</span></button>
+        <button @ref="linksTab" type="button" role="tab" id="@(id + "-links")" aria-controls="@(id + "-panel-links")" aria-selected="@State.Links.ToString().ToLowerInvariant()" tabindex="@(State.Links ? 0 : -1)" @onclick="() => ChangeTab(true)">@T("WorkspaceLinks") <span>@Links.Count</span></button>
+    </div>
+    @if (!State.Links)
+    {
+        <div role="tabpanel" id="@(id + "-panel-resources")" aria-labelledby="@(id + "-resources")">
+            <ResourceCollectionTemplate TItem="SystemGraphNode" Title="@T("Resources")" ShowHeader="false" Compact SearchEnabled
+                SearchLabel="@T("WorkspaceResourceSearch")" SearchPlaceholder="@T("WorkspaceResourceSearch")"
+                IdentityColumn="NodeIdentity" Columns="NodeColumns" Items="ResourceItems" Query="ResourceQuery" QueryChanged="ResourceQueryChanged"
+                Pagination="@Pagination(ResourceQuery, FilteredNodes.Count)" LoadState="Ready" RowTestId="explorer-node" TestId="explorer-resources"
+                ItemAttributes="@(node => new Dictionary<string, object> { ["aria-selected"] = (SelectedNode == node.Id).ToString().ToLowerInvariant() })">
+                <ItemActions Context="node"><button type="button" class="button-secondary" @onclick="() => NodeSelected.InvokeAsync(node.Id)"><TablerIcon Name="eye" />@T("WorkspaceInspect")</button>@if (NeighborsHref is not null) { <a href="@NeighborsHref(node)">@T("Neighbors")</a> }</ItemActions>
+            </ResourceCollectionTemplate>
+        </div>
+    }
+    else
+    {
+        <div role="tabpanel" id="@(id + "-panel-links")" aria-labelledby="@(id + "-links")">
+            <ResourceCollectionTemplate TItem="SystemExplorerLink" Title="@T("WorkspaceLinks")" ShowHeader="false" Compact SearchEnabled
+                SearchLabel="@T("WorkspaceLinkSearch")" SearchPlaceholder="@T("WorkspaceLinkSearch")"
+                IdentityColumn="LinkIdentity" Columns="LinkColumns" Items="LinkItems" Query="LinkQuery" QueryChanged="LinkQueryChanged"
+                Pagination="@Pagination(LinkQuery, FilteredLinks.Count)" LoadState="Ready" RowTestId="explorer-link" TestId="explorer-links"
+                ItemAttributes="@(link => new Dictionary<string, object> { ["aria-selected"] = (SelectedLink == link.Id).ToString().ToLowerInvariant() })">
+                <ItemActions Context="link"><button type="button" class="button-secondary" @onclick="() => LinkSelected.InvokeAsync(link.Id)"><TablerIcon Name="eye" />@T("WorkspaceInspect")</button></ItemActions>
+            </ResourceCollectionTemplate>
+        </div>
+    }
+    <p class="explorer-inventory-note">@T("WorkspaceListsHelp")</p>
+</section>
+
+@code {
+    [Parameter] public IReadOnlyList<SystemGraphNode> Nodes { get; set; } = [];
+    [Parameter] public IReadOnlyList<SystemExplorerLink> Links { get; set; } = [];
+    [Parameter, EditorRequired] public Func<SystemGraphNode, string> Name { get; set; } = null!;
+    [Parameter, EditorRequired] public Func<string, string> NodeState { get; set; } = null!;
+    [Parameter, EditorRequired] public Func<string, string> RelationKind { get; set; } = null!;
+    [Parameter, EditorRequired] public Func<SystemExplorerLink, string> LinkTitle { get; set; } = null!;
+    [Parameter] public Func<SystemGraphNode, string>? NeighborsHref { get; set; }
+    [Parameter] public string? SelectedNode { get; set; }
+    [Parameter] public string? SelectedLink { get; set; }
+    [Parameter] public EventCallback<string> NodeSelected { get; set; }
+    [Parameter] public EventCallback<string> LinkSelected { get; set; }
+    [Parameter, EditorRequired] public SystemExplorerInventoryState State { get; set; } = new();
+    [Parameter] public EventCallback<SystemExplorerInventoryState> StateChanged { get; set; }
+    private readonly string id = "explorer-lists-" + Guid.NewGuid().ToString("N");
+    private ElementReference resourcesTab, linksTab;
+    private static readonly ResourceLoadState Ready = new(ResourceLoadStatus.Ready);
+    private string T(string key) => Localizer[key];
+    private string Kind(SystemGraphNode node) => node.ExternalService is null ? node.Identity.Kind : "ExternalService";
+    private string KindLabel(string kind) { var label = Localizer["RelationsKind." + kind]; return label.ResourceNotFound ? kind : label.Value; }
+    private static bool Contains(string? value, string search) => value?.Contains(search, StringComparison.OrdinalIgnoreCase) == true;
+    private IReadOnlyList<SystemGraphNode> FilteredNodes => Nodes.Where(node =>
+        (!State.Resources.Filter("kind").IsActive || Kind(node) == State.Resources.Filter("kind").Value)
+        && (string.IsNullOrWhiteSpace(State.Resources.Search) || new[] { Name(node), node.Identity.Name, node.Identity.Namespace.Value, node.Id, node.ExternalService?.Origin }
+            .Any(value => Contains(value, State.Resources.Search)))).ToArray();
+    private IReadOnlyList<SystemExplorerLink> FilteredLinks => Links.Where(link =>
+        (!State.Relations.Filter("kind").IsActive || link.Paths.SelectMany(path => path.Steps).Any(step => step.Kind == State.Relations.Filter("kind").Value))
+        && (string.IsNullOrWhiteSpace(State.Relations.Search) || new[] { Name(link.Source), Name(link.Target), LinkTitle(link) }
+            .Concat(link.Paths.SelectMany(path => path.Steps).SelectMany(step => new[] { step.SourceField, step.Resolution }))
+            .Any(value => Contains(value, State.Relations.Search)))).ToArray();
+    private static CollectionQuery Clamp(CollectionQuery query, int count) => query with { Page = Math.Clamp(query.Page, 1, Math.Max(1, (count + query.PageSize - 1) / query.PageSize)) };
+    private CollectionQuery ResourceQuery => Clamp(State.Resources, FilteredNodes.Count);
+    private CollectionQuery LinkQuery => Clamp(State.Relations, FilteredLinks.Count);
+    private IReadOnlyList<SystemGraphNode> ResourceItems => FilteredNodes.Skip((ResourceQuery.Page - 1) * ResourceQuery.PageSize).Take(ResourceQuery.PageSize).ToArray();
+    private IReadOnlyList<SystemExplorerLink> LinkItems => FilteredLinks.Skip((LinkQuery.Page - 1) * LinkQuery.PageSize).Take(LinkQuery.PageSize).ToArray();
+    private static CollectionPagination Pagination(CollectionQuery query, int count) => new(query.Page, query.PageSize, query.Page * query.PageSize < count) { Total = count, SupportsDirectNavigation = true };
+    private Task ResourceQueryChanged(CollectionQuery query) => StateChanged.InvokeAsync(State with { Resources = query });
+    private Task LinkQueryChanged(CollectionQuery query) => StateChanged.InvokeAsync(State with { Relations = query });
+    private Task ChangeTab(bool links) => StateChanged.InvokeAsync(State with { Links = links });
+    private async Task TabsKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key is not ("ArrowLeft" or "ArrowRight" or "Home" or "End")) return;
+        var links = args.Key == "End" || args.Key != "Home" && !State.Links;
+        await ChangeTab(links);
+        await (links ? linksTab : resourcesTab).FocusAsync(preventScroll: true);
+    }
+    private CollectionColumn<SystemGraphNode> NodeIdentity => new("name", T("Name"), node => @<div class="explorer-cell-identity"><button type="button" class="text-button" @onclick="() => NodeSelected.InvokeAsync(node.Id)"><TablerIcon Name="@(node.ExternalService is null ? "cube" : "cloud")" /><strong>@Name(node)</strong></button><small>@node.Identity.Namespace.Value · @(node.ExternalService?.Origin ?? node.Identity.Name)</small></div>);
+    private IReadOnlyList<CollectionColumn<SystemGraphNode>> NodeColumns =>
+    [
+        new("kind", T("Kind"), node => @<span class="explorer-type-chip">@KindLabel(Kind(node))</span>)
+        { Filters = [new("kind", T("Kind"), CollectionFilterKind.Choice) { Options = Nodes.Select(Kind).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(kind => new CollectionFilterOption(kind, KindLabel(kind))).ToArray() }] },
+        new("owner", T("Owner"), node => @<ResourceScopeBadge ScopeRef="node.Identity.OwnerScope" />),
+        new("state", T("State"), node => @<span>@NodeState(node.State)</span>),
+        new("evidence", T("Evidence"), node => @<span>@(node.Evidence?.Publication ?? node.Evidence?.Generation?.ToString() ?? "—")</span>)
+    ];
+    private CollectionColumn<SystemExplorerLink> LinkIdentity => new("source", T("WorkspaceSource"), link => @<button type="button" class="text-button" @onclick="() => LinkSelected.InvokeAsync(link.Id)"><strong>@Name(link.Source)</strong></button>);
+    private IReadOnlyList<CollectionColumn<SystemExplorerLink>> LinkColumns =>
+    [
+        new("kind", T("WorkspaceLinkType"), link => @<span class="explorer-type-chip">@LinkTitle(link)</span>)
+        { Filters = [new("kind", T("WorkspaceLinkType"), CollectionFilterKind.Choice) { Options = Links.SelectMany(link => link.Paths).SelectMany(path => path.Steps).Select(step => step.Kind).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(kind => new CollectionFilterOption(kind, RelationKind(kind))).ToArray() }] },
+        new("target", T("WorkspaceTarget"), link => @<button type="button" class="text-button" @onclick="() => LinkSelected.InvokeAsync(link.Id)">@Name(link.Target)</button>),
+        new("reference", T("WorkspaceReference"), link => @<span class="explorer-reference">@string.Join(", ", link.Paths.SelectMany(path => path.Steps).Select(step => step.SourceField).Where(referenceField => !string.IsNullOrWhiteSpace(referenceField)).Distinct())</span>)
+    ];
+}

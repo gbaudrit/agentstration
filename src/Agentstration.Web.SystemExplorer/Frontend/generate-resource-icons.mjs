@@ -1,7 +1,7 @@
 // Reuse the product's bundled Tabler symbols without shipping the entire sprite.
 import fs from 'node:fs';
 const sprite=fs.readFileSync('../../Agentstration.Web.Components/wwwroot/tabler/tabler-sprite.svg','utf8');
-const names=['robot','tool','book','database','plug-connected','cpu','schema','file-text','cube','server','package','puzzle','key','clock','route','building','search'];
+const names=['cloud','robot','tool','book','database','plug-connected','cpu','schema','file-text','cube','server','package','puzzle','key','clock','route','building','search'];
 const icons={};
 for(const name of names){
  const symbol=sprite.match(new RegExp('<symbol[^>]*id="tabler-'+name+'"[^>]*>([\\s\\S]*?)</symbol>'));

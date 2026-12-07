@@ -16,6 +16,17 @@ public sealed record SystemExplorerSummary(SystemGraphPage Graph, IReadOnlyList<
 /// <summary>A presentation of already authorized metadata; never computes permissions or execution material.</summary>
 public static class SystemExplorerSummaries
 {
+    public static SystemExplorerSummary CreateTechnical(SystemGraphPage page)
+    {
+        var nodes = page.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
+        var links = page.Relations.Where(edge => nodes.ContainsKey(edge.Source) && nodes.ContainsKey(edge.Target))
+            .Select(edge => new SystemExplorerLink("summary:technical:" + Convert.ToHexStringLower(SHA256.HashData(
+                Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(edge)))), nodes[edge.Source], nodes[edge.Target],
+                [new("technical", null, [edge])])).ToArray();
+        return new(page with { Relations = links.Select(link => new SystemGraphRelation(link.Source.Id, link.Target.Id, link.Id)).ToArray() },
+            links, page.Nodes.ToDictionary(node => node.Id, node => (IReadOnlyList<SystemGraphNode>)new[] { node }, StringComparer.Ordinal));
+    }
+
     public static SystemExplorerSummary Create(SystemGraphPage observation, SystemGraphPage window, string? root, bool restrictAgentAccess = true)
     {
         var all = observation.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
@@ -23,7 +34,7 @@ public static class SystemExplorerSummaries
         var representatives = new Dictionary<string, string>(StringComparer.Ordinal);
         var represented = new Dictionary<string, IReadOnlyList<SystemGraphNode>>(StringComparer.Ordinal);
         static bool Intermediate(SystemGraphNode node) => node.Identity.Kind is "ToolSet" or "ToolDefinition";
-        static string GroupKey(SystemGraphNode node) => node.Deployment is not null || node.State == "publication" ? node.Id : node.Identity.ResourceUid.ToString("D");
+        static string GroupKey(SystemGraphNode node) => node.Deployment is not null || node.ExternalService is not null || node.State == "publication" ? node.Id : node.Identity.ResourceUid.ToString("D");
         var completeGroups = observation.Nodes.ToLookup(GroupKey);
         foreach (var group in window.Nodes.GroupBy(GroupKey))
         {

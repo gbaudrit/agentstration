@@ -10,6 +10,23 @@ public sealed class SystemExplorerSummaryTests
 {
     private static SystemGraphNode Node(string kind, string name) { var uid = Guid.NewGuid(); return new(SystemGraphIds.Definition(uid), new(uid, ResourceScopeRef.Instance, ResourceNamespace.Default, kind, name), "definition", new(1)); }
     [TestMethod]
+    public void ExternalDeclarationsRemainDistinctFromTheirManagedOwnerAndTechnicalLinksStayStable()
+    {
+        var service = Node("ConnectedService", "remote");
+        var endpoint = service with { Id = "external-service:public", State = "declared-external-service", ExternalService = new("https://public.invalid", "baseUrl") };
+        SystemGraphRelation[] edges = [new(service.Id, endpoint.Id, "declared-external-service", "definition.bindings[baseUrl]", "current-declaration")];
+        var page = new SystemGraphPage([service, endpoint], edges, "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
+        var summary = SystemExplorerSummaries.Create(page, page, null);
+        Assert.HasCount(2, summary.Graph.Nodes);
+        Assert.AreEqual(endpoint.Id, summary.Links.Single().Target.Id);
+        Assert.HasCount(1, summary.RepresentedNodes[service.Id]);
+        Assert.AreEqual(edges[0], summary.Links.Single().Paths.Single().Steps.Single());
+        var technical = SystemExplorerSummaries.CreateTechnical(page);
+        Assert.AreEqual(technical.Links.Single().Id, SystemExplorerSummaries.CreateTechnical(page with { Nodes = [endpoint, service] }).Links.Single().Id);
+        Assert.AreEqual(edges[0], technical.Links.Single().Paths.Single().Steps.Single());
+        Assert.AreEqual(edges[0], page.Relations.Single());
+    }
+    [TestMethod]
     public void SummaryKeepsSelectedGrantsAndExactProvenanceWithoutPromotingUnselectedMembers()
     {
         var agent = Node("Agent", "Agent"); var tool = Node("Tool", "Read"); var other = Node("Tool", "Read");

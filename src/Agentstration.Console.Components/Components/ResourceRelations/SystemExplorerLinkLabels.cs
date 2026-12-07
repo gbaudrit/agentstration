@@ -17,6 +17,7 @@ internal static class SystemExplorerLinkLabels
         if (link.Paths.Any(path => path.Kind == "definition-path")) return localizer["SummaryDefinitionPath"];
         return string.Join(" · ", link.Paths.SelectMany(path => path.Steps).Select(edge => localizer[edge.Kind switch
         {
+            "declared-external-service" => "ExternalDeclaredRelation",
             "system-membership" => "Membership",
             "exact-dependency" => "Dependency",
             "dynamic-dependency" => "DynamicDependency",

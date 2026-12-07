@@ -36,7 +36,11 @@ public sealed record SystemGraphNode(
 {
     public string? DisplayName { get; init; }
     public SystemGraphDeployment? Deployment { get; init; }
+    public SystemGraphExternalService? ExternalService { get; init; }
 }
+/// <summary>A public HTTP origin declared by a managed resource, not another managed resource.</summary>
+public sealed record SystemGraphExternalService(string Origin, string InputId);
+
 public sealed record SystemGraphDeployment(Guid DeploymentUid, Guid ConfigurationId, Guid AgentUid, Guid RevisionUid,
     ResourceScopeRef RevisionOwner, ResourceNamespace RevisionNamespace, string RevisionName, long AgentVersion,
     string DefinitionHash, string Environment, string TargetId, string TargetName, string TargetKind, string Runtime,

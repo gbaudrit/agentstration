@@ -410,3 +410,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 305. [ADR-0305 — Agent deployments record exact durable assignments](0305-agent-deployments-record-exact-durable-assignments.md)
 
 306. [ADR-0306 — Tool access summaries preserve authorized provenance](0306-tool-access-summaries-preserve-authorized-provenance.md)
+
+307. [ADR-0307 — System Explorer projects declared external service origins](0307-system-explorer-projects-declared-external-service-origins.md)

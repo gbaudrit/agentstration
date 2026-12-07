@@ -49,14 +49,15 @@ public partial class ResourceRelations
         ?? node.Identity.Name;
     private static string Serialize(object value) => JsonSerializer.Serialize(value, JsonOptions);
 
-    private string KindLabel(SystemGraphNode node) => KindLabel(node.Identity.Kind);
+    private string KindLabel(SystemGraphNode node) => KindLabel(node.ExternalService is null ? node.Identity.Kind : "ExternalService");
     private string KindLabel(string kind)
     {
         var label = Localizer["RelationsKind." + kind];
         return label.ResourceNotFound ? kind : label.Value;
     }
-    private static string KindIcon(SystemGraphNode node) => node.Identity.Kind switch
+    private static string KindIcon(SystemGraphNode node) => (node.ExternalService is null ? node.Identity.Kind : "ExternalService") switch
     {
+        "ExternalService" => "cloud",
         "Agent" or "AgentRevision" => "robot",
         "Tool" or "ToolDefinition" => "tool",
         "ToolSet" => "package",
@@ -163,7 +164,7 @@ public partial class ResourceRelations
         if (observation is null) { view = null; return; }
         var next = ResourceRelationsPresentation.Create(observation, focusRoot, direction, depth, hiddenKinds);
         var labels = next.Summary.Links.ToDictionary(link => link.Id, LinkTitle, StringComparer.Ordinal);
-        foreach (var node in next.Summary.Graph.Nodes) labels["kind:" + node.Identity.Kind] = KindLabel(node);
+        foreach (var node in next.Summary.Graph.Nodes) labels["kind:" + (node.ExternalService is null ? node.Identity.Kind : "ExternalService")] = KindLabel(node);
         // Heartbeats and arrivals outside the displayed neighborhood never restart layout.
         if (view is null || !view.Summary.Graph.Nodes.SequenceEqual(next.Summary.Graph.Nodes)
             || !view.Summary.Graph.Relations.SequenceEqual(next.Summary.Graph.Relations)

@@ -15,10 +15,14 @@ public partial class SystemExplorer
     private void RefreshSummary()
     {
         if (page is null || diagramPage is null) { summary = null; visualPage = null; selectedLink = null; return; }
-        if (technicalDiagram || Perspective == "deployment")
+        if (Perspective == "deployment")
         { summary = null; visualPage = diagramPage; selectedLink = null; summaryLabels = new Dictionary<string, string>(); return; }
-        var next = SystemExplorerSummaries.Create(page, diagramPage, ActiveRoot);
-        var nodes = next.Graph.Nodes.Select(node =>
+        var next = technicalDiagram ? SystemExplorerSummaries.CreateTechnical(page) : SystemExplorerSummaries.Create(page, page, ActiveRoot);
+        var window = diagramPage.Nodes.Select(node => node.Id).ToHashSet(StringComparer.Ordinal);
+        var displayed = next.Graph.Nodes.Where(node => next.RepresentedNodes[node.Id].Any(member => window.Contains(member.Id))).ToArray();
+        var displayedIds = displayed.Select(node => node.Id).ToHashSet(StringComparer.Ordinal);
+        var visibleRelations = next.Graph.Relations.Where(edge => displayedIds.Contains(edge.Source) && displayedIds.Contains(edge.Target)).ToArray();
+        var nodes = displayed.Select(node =>
         {
             var versions = next.RepresentedNodes[node.Id];
             var generations = versions.Where(value => value.State == "recorded-generation").Select(value => value.Evidence?.Generation)
@@ -29,11 +33,11 @@ public partial class SystemExplorer
             if (current is not null && generations.Any(value => value != current)) badges.Add(T("CurrentGeneration") + " " + current);
             return badges.Count == 0 ? node : node with { DisplayName = (node.DisplayName ?? node.Identity.Name) + " · " + string.Join(" · ", badges) };
         }).ToArray();
-        var labels = next.Links.ToDictionary(link => link.Id, LinkTitle, StringComparer.Ordinal);
+        var labels = next.Links.Where(link => displayedIds.Contains(link.Source.Id) && displayedIds.Contains(link.Target.Id)).ToDictionary(link => link.Id, LinkTitle, StringComparer.Ordinal);
         // Unrelated arrivals beyond the window must not restart a layout.
-        if (visualPage is null || !visualPage.Nodes.SequenceEqual(nodes) || !visualPage.Relations.SequenceEqual(next.Graph.Relations)
+        if (visualPage is null || !visualPage.Nodes.SequenceEqual(nodes) || !visualPage.Relations.SequenceEqual(visibleRelations)
             || labels.Count != summaryLabels.Count || labels.Any(pair => !summaryLabels.TryGetValue(pair.Key, out var value) || value != pair.Value))
-            visualPage = next.Graph with { Nodes = nodes };
+            visualPage = next.Graph with { Nodes = nodes, Relations = visibleRelations };
         summary = next; summaryLabels = labels;
         if (selectedLink is not null) selectedLink = summary.Links.FirstOrDefault(link => link.Id == selectedLink.Id);
     }
@@ -41,11 +45,12 @@ public partial class SystemExplorer
         Agentstration.Web.Components.ResourceRelations.SystemExplorerLinkLabels.Title(link, Localizer, NodeDisplayName);
     private void ChangeTechnical(ChangeEventArgs args)
     {
-        technicalDiagram = args.Value is true; selectedLink = null; diagramFailed = false;
+        technicalDiagram = args.Value is true; selectedLink = null; inspectorOpen = false; diagramFailed = false;
         RefreshSummary();
     }
     private void SelectLink(string id)
     {
-        selectedLink = summary?.Links.FirstOrDefault(link => link.Id == id);
+        selectedLink = InventoryLinks.FirstOrDefault(link => link.Id == id);
+        if (selectedLink is not null) { selected = null; overlayNotes = null; inspectorOpen = true; }
     }
 }

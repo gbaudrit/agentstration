@@ -54,3 +54,17 @@ test('summary links retain a safe callback identity independent of hostile label
  try {const layout=await layoutLikeC4Model(model,{graphviz});const edge=layout.view('topology').$view.edges[0]!;assert.ok(edge.relations.some(id=>links.get(id)==='summary:abc'));} finally {graphviz.dispose();}
  assert.equal(buildModel({nodes:input.nodes,relations:[{source:'agent',target:'tool',kind:'exact-dependency'}]}).links.size,0);
 });
+
+test('external declarations use distinct native browser shapes and dashed borders without becoming managed resources',async()=>{
+ const service=node('resource:service','API');
+ const endpoint={...service,id:'external-service:service:baseUrl',state:'declared-external-service',externalService:{origin:'https://public.invalid',inputId:'baseUrl'}};
+ const input:GraphPage={nodes:[service,endpoint],relations:[{source:service.id,target:endpoint.id,kind:'declared-external-service'}]};
+ const before=JSON.stringify(input);const result=buildModel(input,{'kind:Agent':'Agent','kind:ExternalService':'Service externe'}, {},{mode:'resource',root:service.id});
+ const external=result.model.view('topology').$view.nodes.find(item=>item.id===rendererId(endpoint.id))!;
+ assert.equal(external.shape,'browser');assert.equal(external.style.border,'dashed');
+ assert.match(external.description?.txt??'',/Service externe\nhttps:\/\/public.invalid/);
+ assert.notEqual(external.color,result.model.view('topology').$view.nodes.find(item=>item.id===rendererId(service.id))!.color);
+ assert.equal(JSON.stringify(input),before);
+ const graphviz=new GraphvizWasmAdapter();
+ try{const layout=await layoutLikeC4Model(result.model,{graphviz});assert.equal(layout.view('topology').$view.edges.length,1);}finally{graphviz.dispose();}
+});

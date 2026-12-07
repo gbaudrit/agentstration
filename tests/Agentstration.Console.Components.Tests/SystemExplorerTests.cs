@@ -34,13 +34,13 @@ public sealed partial class SystemExplorerTests
         Assert.Contains(title, page.Markup);
         Assert.HasCount(2, page.FindAll("[data-testid=explorer-node]"));
         Assert.IsEmpty(page.FindAll("img[src=x]"));
-        await page.FindAll("[data-testid=explorer-node] button")[0].ClickAsync();
+        await page.FindAll("[data-testid=explorer-node]")[0].QuerySelector("button")!.ClickAsync();
         Assert.AreEqual(page.Find("[data-testid=explorer-selection] p code").TextContent, page.FindComponent<SystemOperationsPanel>().Instance.Root);
         var first = page.Find("[data-testid=explorer-selection] a").GetAttribute("href")!;
         Assert.Contains("scopeRef=%2Finstance", first);
         Assert.Contains("context=%2Fworkspaces%2F", first);
         Assert.Contains(details, page.Find("[data-testid=explorer-selection] a").TextContent);
-        await page.FindAll("[data-testid=explorer-node] button")[1].ClickAsync();
+        await page.FindAll("[data-testid=explorer-node]")[1].QuerySelector("button")!.ClickAsync();
         var second = page.Find("[data-testid=explorer-selection] a").GetAttribute("href")!;
         Assert.AreNotEqual(first, second);
         Assert.IsEmpty(page.FindAll("form input[required]"), "Read-only operators cannot author systems.");

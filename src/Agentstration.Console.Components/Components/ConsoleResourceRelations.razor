@@ -4,13 +4,9 @@
 
 <ResourceRelations Context="Context" Namespace="Namespace" Root="@Root">
     <SelectedResourceContent Context="selection">
-        @if (PreviewDefinition(selection) is { } node)
-        {
-            <ConsoleResourcePreview @key="@((Context, node))"
-                Address="@ScopedResourceAddress.Create(node.Identity.OwnerScope, node.Identity.Namespace, node.Identity.Kind, node.Identity.Name)"
-                Expectation="@(new ResourcePreviewExpectation(Context, node.Identity.ResourceUid, node.Evidence?.Generation, node.Evidence?.ETag))" />
-        }
-        else { @selection.Metadata }
+        <ConsoleGraphResourcePreview Node="selection.Node" Context="Context" RepresentedNodes="selection.RepresentedNodes">
+            @selection.Metadata
+        </ConsoleGraphResourcePreview>
     </SelectedResourceContent>
 </ResourceRelations>
 
@@ -19,19 +15,4 @@
     [Parameter, EditorRequired] public ResourceNamespace Namespace { get; set; } = ResourceNamespace.Default;
     [Parameter, EditorRequired] public string Root { get; set; } = string.Empty;
 
-    // A generation group may use a saved preview only when the observed current
-    // definition proves the same UID and generation. Older snapshots never read latest.
-    private static SystemGraphNode? PreviewDefinition(ResourceRelationsSelection selection)
-    {
-        var selected = selection.Node;
-        if (!ConsoleResourcePreview.SupportsKind(selected.Identity.Kind)) return null;
-        if (IsDefinition(selected)) return selected;
-        if (selected.State != "recorded-generation" || selected.Evidence?.Generation is not { } generation) return null;
-        return selection.RepresentedNodes.FirstOrDefault(node => IsDefinition(node)
-            && node.Identity == selected.Identity && node.Evidence?.Generation == generation);
-    }
-
-    private static bool IsDefinition(SystemGraphNode node) => node.State == "definition"
-        && node.Identity.ResourceUid != Guid.Empty
-        && node.Id == SystemGraphIds.Definition(node.Identity.ResourceUid);
 }

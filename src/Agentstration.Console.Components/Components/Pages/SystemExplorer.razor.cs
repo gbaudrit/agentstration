@@ -35,7 +35,7 @@ public partial class SystemExplorer
     private bool reloadRequested;
     protected override void OnParametersSet()
     {
-        showDiagram = RendererQuery != "list"; technicalDiagram = TechnicalQuery; summary = null; visualPage = null; selectedLink = null;
+        maximized = false; inspectorOpen = false; inventoryState = new(); showDiagram = RendererQuery != "list"; technicalDiagram = TechnicalQuery; summary = null; visualPage = null; selectedLink = null;
         cancellation?.Cancel();
         ++revision;
         loading = true; contextReady = false; page = null; diagramPage = null; selected = null; overlayNotes = null;
@@ -95,7 +95,7 @@ public partial class SystemExplorer
         var pending = cancellation = new();
         var current = ++revision;
         var selectedSystem = system?.Uid;
-        loading = true; overlayNotes = null; page = null; diagramPage = null; windowOffset = 0; truncated = false;
+        loading = true; inspectorOpen = false; overlayNotes = null; page = null; diagramPage = null; windowOffset = 0; truncated = false;
         selected = null; system = null; systems = []; error = null; actionError = null; diagramFailed = false;
         Task groups = Task.CompletedTask;
         var buffer = new SystemGraphStreamBuffer();
@@ -169,7 +169,7 @@ public partial class SystemExplorer
         catch (Exception) { if (current == revision && error is null) actionError = T("SystemsLoadFailed"); }
         finally { if (current == revision) { systemsLoading = false; await InvokeAsync(StateHasChanged); } }
     }
-    private Task Select(string id) { if (selected?.Id != id) overlayNotes = null; selected = page?.Nodes.FirstOrDefault(node => node.Id == id); return Task.CompletedTask; }
+    private Task Select(string id) { if (selected?.Id != id) overlayNotes = null; selected = page?.Nodes.FirstOrDefault(node => node.Id == id); selectedLink = null; inspectorOpen = selected is not null; return Task.CompletedTask; }
     private void OperationalChanged(Agentstration.SystemOperations.Contracts.SystemOperationalFacts? facts)
     {
         if (facts is null) { overlayNotes = null; return; }
@@ -231,6 +231,7 @@ public partial class SystemExplorer
     }
     private string? DetailsUrl(SystemGraphNode node, bool designer = false)
     {
+        if (node.ExternalService is not null) return null;
         var identity = node.Identity;
         if (identity.Kind == "AgentRevision")
         {
@@ -254,6 +255,10 @@ public partial class SystemExplorer
             "DataSourceProfile" => "/data-source-profiles/",
             "KnowledgeSource" => "/knowledge-sources/",
             "ConnectedService" => "/connected-services/",
+            "ConnectedServiceOperation" => "/connected-service-operations/",
+            "ModelProvider" => "/modelproviders/",
+            "RuntimeProfile" => "/runtimeprofiles/",
+            "FunctionKind" => "/function-kinds/",
             "TransformationFunction" => "/transformation-functions/",
             "Trigger" => "/triggers/",
             "Flow" => identity.Namespace.IsDefault ? "/flows/" : $"/namespaces/{Uri.EscapeDataString(identity.Namespace.Value)}/flows/",
@@ -273,17 +278,23 @@ public partial class SystemExplorer
     {
         get
         {
-            var labels = new[] { "system-membership", "exact-dependency", "dynamic-dependency", "generation-of", "publication", "relationship", "deployment-configuration", "deployed-revision", "toolset-access" }.ToDictionary(kind => kind, RelationKind);
+            var labels = new[] { "system-membership", "exact-dependency", "dynamic-dependency", "generation-of", "publication", "relationship", "deployment-configuration", "deployed-revision", "toolset-access", "declared-external-service" }.ToDictionary(kind => kind, RelationKind);
             labels["runtime-awp-worker"] = T("DeploymentRuntime_awp-worker");
             labels["runtime-agentstration-server"] = T("DeploymentRuntime_agentstration-server");
             labels["runtime-remote-runtime"] = T("DeploymentRuntime_remote-runtime");
             labels["deployment-environment"] = T("C4Environment"); labels["deployment-desired"] = T("DeploymentDesired");
             labels["worker"] = T("C4Worker"); labels["recorded-generations"] = T("RecordedGenerations"); labels["current-generation"] = T("CurrentGeneration");
+            foreach (var kind in page?.Nodes.Select(node => node.Identity.Kind).Distinct(StringComparer.Ordinal) ?? [])
+            {
+                var label = Localizer["RelationsKind." + kind];
+                labels["kind:" + kind] = label.ResourceNotFound ? kind : label.Value;
+            }
+            labels["kind:ExternalService"] = T("RelationsKind.ExternalService");
             foreach (var pair in summaryLabels) labels[pair.Key] = pair.Value;
             return labels;
         }
     }
-    private string NodeState(string value) => T(value switch { "draft" => "Draft", "definition" => "Definition", "publication" => "Published", "published" => "Published", "recorded-generation" => "RecordedGeneration", "reference-identity" => "ReferenceIdentity", "recorded-deployment-configuration" => "DeploymentConfigurationState", _ => "Metadata" });
-    private string RelationKind(string value) => T(value switch { "system-membership" => "Membership", "exact-dependency" => "Dependency", "dynamic-dependency" => "DynamicDependency", "generation-of" => "GenerationOf", "publication" => "Publication", "deployment-configuration" => "DeploymentConfigurationRelation", "deployed-revision" => "DeployedRevisionRelation", "toolset-access" => "SummaryToolSetAccess", _ => "Relation" });
+    private string NodeState(string value) => T(value switch { "draft" => "Draft", "definition" => "Definition", "publication" => "Published", "published" => "Published", "recorded-generation" => "RecordedGeneration", "reference-identity" => "ReferenceIdentity", "recorded-deployment-configuration" => "DeploymentConfigurationState", "declared-external-service" => "WorkspaceExternalState", _ => "Metadata" });
+    private string RelationKind(string value) => T(value switch { "system-membership" => "Membership", "exact-dependency" => "Dependency", "dynamic-dependency" => "DynamicDependency", "generation-of" => "GenerationOf", "publication" => "Publication", "deployment-configuration" => "DeploymentConfigurationRelation", "deployed-revision" => "DeployedRevisionRelation", "toolset-access" => "SummaryToolSetAccess", "declared-external-service" => "ExternalDeclaredRelation", _ => "Relation" });
     public void Dispose() { ++revision; cancellation?.Cancel(); cancellation?.Dispose(); GC.SuppressFinalize(this); }
 }

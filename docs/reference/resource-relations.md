@@ -292,3 +292,32 @@ are required in the implementation; no reusable Playwright journey starts here.
 Focused traversal does not expand through a non-root ToolSet. Selected-member
 `toolset-access` evidence connects Agents to Tools; ordinary membership cannot
 create access to an unselected Tool or an unrelated ToolSet consumer.
+
+## System Explorer inventory and selection
+
+`/system-explorer` uses the common collection template with Resources and Links
+tabs, local search, declared type filters and pagination over the received
+observation. These totals describe local authorized metadata, not a complete
+server inventory. The diagram retains its independent bounded window. Exact
+resources/generations remain in the inventory and JSON export; the default
+visual summary groups only presentation.
+
+Selecting a diagram node or inventory row opens the adjacent inspector. Selecting
+a link shows its readable endpoints, source fields and exact evidence; endpoint
+buttons switch to the corresponding resource preview. `ConsoleGraphResourcePreview`
+adapts the selection into the same neutral `ConsoleResourcePreview` host used by
+resource Relations and inventory previews. Family previews remain independent of
+the graph. Current definitions and proven same-generation groups can load their
+saved Summary; other versions retain received metadata. Fullscreen preserves the
+selection, tab and independent list queries without rereading the stream.
+
+Connected Services may expose explicitly typed Standard literal HTTP(S) origins
+as auxiliary external-service nodes. They use a cloud icon, neutral browser shape
+and dashed border, separate from managed resources. Exact type publication and
+both service/type binding-inspection permissions are required. No opaque option,
+Parameter or Secret is resolved. Paths, queries and fragments are stripped and
+userinfo is rejected before any graph, list or export output. The edge describes
+a **current declaration**, not a historical pin, run, reachable endpoint or
+provisioned deployment. External nodes have metadata inspection and a link back
+to the declaring service; they have no managed-resource commands. See
+[ADR-0307](../decisions/0307-system-explorer-projects-declared-external-service-origins.md).
