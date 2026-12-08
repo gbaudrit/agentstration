@@ -129,7 +129,14 @@
             }
         }
     }
-    @if (error is not null) { <p class="form-alert form-alert-danger" role="alert" data-testid="dataset-queries-error">@T("Queries.Failed") @if (error is AgentstrationApiException api) { <code>@api.ProblemTitle · @api.ErrorId</code> }</p> }
+    @if (error is not null)
+    {
+        var api = error as AgentstrationApiException;
+        <div role="alert" data-testid="dataset-queries-error">
+            <ContractFailurePanel Title="@T("Queries.ErrorTitle")" Message="@T("Queries.Failed")"
+                ErrorCode="@api?.ProblemTitle" ErrorId="@api?.ErrorId" Collapsible="true" />
+        </div>
+    }
     <PageNotification Message="@(notice ? T("Queries.Done") : null)" OnDismiss="() => notice = false" />
 </div>
 </FormSection>
@@ -155,8 +162,7 @@
     private IReadOnlyList<DataSourceQueryVersionResource> versions = [];
     private ResourceSnapshot<DataSourceQueryResource>? selected;
     private DataSourceQueryExecutionResult? result;
-    private Guid loaded;
-    private string loadedScope = "", selectedUid = "", selectedVersion = "", name = "", displayName = "", payload = "{}", publishVersion = "1.0.0";
+    private string loadedSourceKey = "", selectedUid = "", selectedVersion = "", name = "", displayName = "", payload = "{}", publishVersion = "1.0.0";
     private string toolName = "", toolDisplayName = "", toolVersion = "1.0.0", acquisitionMode = "latest", acquisitionUid = "";
     private bool loading, busy, enabled, approval, notice, showAccess;
     private Exception? error;
@@ -182,12 +188,13 @@
         && (selected is null || a.LogicalScopeRef == selected.Value.Definition.Selection.AcquisitionScope));
     protected override async Task OnParametersSetAsync()
     {
-        var next = $"{Source.Uid}|{Owner}|{RequestedQuery}|{RequestedQueryNamespace}|{RequestedQueryOwner}|{RequestedQueryView}";
+        var sourceKey = $"{Source.Uid}|{Owner}|{Source.Definition.Enabled}";
+        var next = $"{sourceKey}|{RequestedQuery}|{RequestedQueryNamespace}|{RequestedQueryOwner}|{RequestedQueryView}";
         if (requestedQueryKey == next) return;
         requestedQueryKey = next;
-        if (loaded != Source.Uid || loadedScope != Owner.Value)
+        if (loadedSourceKey != sourceKey)
         {
-            loaded = Source.Uid; loadedScope = Owner.Value; loading = true;
+            loadedSourceKey = sourceKey; loading = true; error = null;
             selected = null; versions = []; queries = []; tools = []; toolSet = null; result = null; selectedUid = "";
             try { await LoadAsync(); } catch (Exception e) { error = e; } finally { loading = false; }
         }
@@ -205,7 +212,7 @@
     }
     private async Task LoadAsync()
     {
-        if (!ShowTools && CanWrite && UsesQueryAuthoring)
+        if (!ShowTools && CanWrite && UsesQueryAuthoring && Source.Definition.Enabled)
         {
             try { await Client.EnsureDefaultQueryAsync(Source, Owner, cancellation.Token); }
             catch (AgentstrationApiException exception) { error = exception; }
