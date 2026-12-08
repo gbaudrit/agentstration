@@ -25,8 +25,12 @@ public static class PostgreSqlStorageTypes
             maximumPageSize = new { type = "integer", minimum = 1, maximum = 100 },
             maximumDocumentBytes = new { type = "integer", minimum = 1, maximum = 65536 },
             maximumResultBytes = new { type = "integer", minimum = 65536, maximum = 196608 },
-            writeModes = new { type = "array", maxItems = 6,
-                items = new { type = "string", @enum = AscDataSpaceWriteModes.All } },
+            writeModes = new
+            {
+                type = "array",
+                maxItems = 6,
+                items = new { type = "string", @enum = AscDataSpaceWriteModes.All }
+            },
             queryProfiles = new { type = "array", minItems = 1, maxItems = 8, items = new { type = "string", maxLength = 128 } }
         }
     });

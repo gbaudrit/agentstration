@@ -20,8 +20,11 @@ internal static class PostgreSqlDocumentFailure
                 Diagnostic("backend_permission_denied", "The PostgreSQL role lacks privileges for the ASC JSONB schema or provisioning."),
             PostgresException { SqlState: PostgresErrorCodes.UndefinedColumn } =>
                 Diagnostic("backend_schema_column_missing", "A required column is missing from the PostgreSQL ASC JSONB schema (SQLSTATE 42703). Reprovision the schema in the selected database."),
-            PostgresException { SqlState: PostgresErrorCodes.InvalidSchemaName or PostgresErrorCodes.UndefinedTable
-                or PostgresErrorCodes.UndefinedFunction } =>
+            PostgresException
+            {
+                SqlState: PostgresErrorCodes.InvalidSchemaName or PostgresErrorCodes.UndefinedTable
+                or PostgresErrorCodes.UndefinedFunction
+            } =>
                 Diagnostic("backend_schema_unavailable", "The PostgreSQL ASC JSONB schema or one of its objects is unavailable. Check provisioning and the selected database."),
             _ => TransportFailure(error)
         };

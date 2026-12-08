@@ -174,12 +174,16 @@ public sealed partial class DataSourceDatasetAcquisitionService
                     var publication = await ingestion.RetainAsync(plan, sealedReceipt, ct);
                     var recordContract = DataContracts.Declared(JsonSerializer.SerializeToElement(new { type = "object" }),
                         $"dataspace:{plan.Destination.Uid:N}/{plan.Destination.ModelRevisionUid:N}/{plan.EntitySetUid:N}", "application/json")!
-                        with { Validated = true };
+                        with
+                    { Validated = true };
                     var manifest = await RegisterPublicationArtifactsAsync(acquisition, publication, recordContract, "publication-register", ct);
                     acquisition = acquisition with
                     {
-                        Generation = checked(acquisition.Generation + 1), Publication = publication, RecordContract = recordContract,
-                        Content = new(publication.Key, publication.Version, publication.Length, publication.Sha256, string.Empty), Manifest = manifest
+                        Generation = checked(acquisition.Generation + 1),
+                        Publication = publication,
+                        RecordContract = recordContract,
+                        Content = new(publication.Key, publication.Version, publication.Length, publication.Sha256, string.Empty),
+                        Manifest = manifest
                     };
                     break;
                 default:

@@ -17,7 +17,7 @@ public sealed class AscStructuredIngestionLimits
     public AscException PublicationCountExceeded(int received, string step) => new(
         "structured_ingestion_records_limit", FormattableString.Invariant(
             $"{step}: received {received} documents; the effective publication limit is {MaximumRecordsPerPublication}."))
-        { ProviderFailure = AscProviderFailureKind.Rejected };
+    { ProviderFailure = AscProviderFailureKind.Rejected };
 
     public void Validate()
     {

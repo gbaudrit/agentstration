@@ -65,13 +65,25 @@ public sealed partial class FlowRunService
                 OutputName = completed ? next.ToStep : null,
                 OutputOutcome = completed ? FlowOutputOutcome.Success : failed ? FlowOutputOutcome.Error : null,
                 Steps = run.Steps.Select(value => value.StepName == activeStepName
-                    ? value with { Status = status, StartedAt = value.StartedAt ?? now,
-                        CompletedAt = status == FlowStepRunStatus.Running ? null : now, Attempt = 1,
+                    ? value with
+                    {
+                        Status = status,
+                        StartedAt = value.StartedAt ?? now,
+                        CompletedAt = status == FlowStepRunStatus.Running ? null : now,
+                        Attempt = 1,
                         SelectedTransition = status == FlowStepRunStatus.Succeeded ? next.Id : null,
-                        OperationProgress = progress ?? value.OperationProgress, Error = error, Output = output }
+                        OperationProgress = progress ?? value.OperationProgress,
+                        Error = error,
+                        Output = output
+                    }
                     : value.StepName == graph.EntryStep && value.Status == FlowStepRunStatus.NotStarted
-                        ? value with { Status = FlowStepRunStatus.Succeeded, StartedAt = now, CompletedAt = now,
-                            SelectedTransition = graph.Transitions.Single(edge => edge.FromStep == graph.EntryStep).Id }
+                        ? value with
+                        {
+                            Status = FlowStepRunStatus.Succeeded,
+                            StartedAt = now,
+                            CompletedAt = now,
+                            SelectedTransition = graph.Transitions.Single(edge => edge.FromStep == graph.EntryStep).Id
+                        }
                         : completed && value.StepName == next.ToStep
                             ? value with { Status = FlowStepRunStatus.Succeeded, StartedAt = now, CompletedAt = now, Output = output }
                             : failed && value.Status == FlowStepRunStatus.NotStarted

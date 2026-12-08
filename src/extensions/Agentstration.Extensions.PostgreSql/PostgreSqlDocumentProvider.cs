@@ -1,4 +1,3 @@
-using Microsoft.OData.Edm;
 using System.Data;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -7,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Agentstration.Asc.Abstractions;
 using Agentstration.Asc.OData;
+using Microsoft.OData.Edm;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -445,7 +445,9 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
     {
         var bytes = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            context.Store, DataSpace = context.Selection.Target?.DataSpaceId, context.Selection.Collection
+            context.Store,
+            DataSpace = context.Selection.Target?.DataSpaceId,
+            context.Selection.Collection
         }, AscContract.JsonOptions));
         await using var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(@key); DELETE FROM asc_jsonb.receipts WHERE (authority,request_id) IN (SELECT authority,request_id FROM asc_jsonb.receipts WHERE expires_at < now() ORDER BY expires_at LIMIT 256)", connection, transaction) { CommandTimeout = 10 };
         command.Parameters.AddWithValue("key", BitConverter.ToInt64(bytes)); await command.ExecuteNonQueryAsync(ct);

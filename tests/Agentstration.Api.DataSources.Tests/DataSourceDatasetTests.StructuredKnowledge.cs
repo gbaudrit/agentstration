@@ -23,9 +23,11 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    [DataRow(4)]
-    [DataRow(6)]
-    public async Task StructuredSnapshotKeepsArrivingDocumentsUpToThePublicationLimit(int limit)
+    [DataRow(4, false)]
+    [DataRow(6, false)]
+    [DataRow(4, true)]
+    [DataRow(6, true)]
+    public async Task StructuredSnapshotKeepsArrivingDocumentsUpToThePublicationLimit(int limit, bool postgres)
     {
         await using var factory = Factory().WithWebHostBuilder(builder =>
         {
@@ -39,7 +41,11 @@ public sealed partial class DataSourceDatasetTests
         using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(inputs.Context);
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
-        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, false);
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, postgres,
+            extensionSettings: new Dictionary<string, string?>
+            {
+                [$"{AscStructuredIngestionLimits.SectionName}:MaximumRecordsPerPublication"] = limit.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            });
         var input = await factory.Services.GetRequiredService<DataSourceManagementService>()
             .CreateAsync(Source("capped-input", inputs, JsonSerializer.SerializeToElement(new { dataset = "capped" })), default);
         var recordContract = DataContracts.Declared(StructuredStorageFixture.Json(

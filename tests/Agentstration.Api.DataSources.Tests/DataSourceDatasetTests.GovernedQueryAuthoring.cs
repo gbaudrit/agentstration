@@ -60,8 +60,11 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual("title", preview.EffectiveQuery.GetProperty("$select").GetString());
         var draft = await queries.CreateAsync(new()
         {
-            ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = Owner, Kind = DataSourceResourceKinds.DataSourceQuery,
-            Metadata = new() { Name = "only-titles" }, Definition = definition
+            ApiVersion = ResourceApiVersions.CoreV1,
+            ScopeRef = Owner,
+            Kind = DataSourceResourceKinds.DataSourceQuery,
+            Metadata = new() { Name = "only-titles" },
+            Definition = definition
         }, default);
         await queries.PublishAsync(Owner, draft.Value.Namespace, draft.Value.Name, "1.0.0", draft.ETag, default);
         var reference = new DataSourceQueryReference { Query = new("only-titles", Owner, draft.Value.Namespace), QueryUid = draft.Value.Uid };

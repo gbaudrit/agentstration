@@ -83,23 +83,29 @@ public sealed partial class DataSourceDatasetTests
         }
         var definition = Document(DataMaterializationKinds.DataMaterialization, "rss-mapping", new
         {
-            displayName = "RSS items mapping", version = "1.0.0",
+            displayName = "RSS items mapping",
+            version = "1.0.0",
             draft = new { source = new { reference = new { name = "rss-2-0-json", version = "1.0.0" } }, entityType = "Entry", entitySet = "Entries" }
         });
         var destination = Document(DataSpaceResourceKinds.DataSpace, "rss-space", new
         {
-            displayName = "RSS entries", storage = new { name = storage.Reference.Storage.Name }, modelVersion = "1.0.0",
+            displayName = "RSS entries",
+            storage = new { name = storage.Reference.Storage.Name },
+            modelVersion = "1.0.0",
             materialization = new { name = definition.Metadata.Name, version = "1.0.0" }
         });
         var desired = Source("rss-materialized", fixture, JsonSerializer.SerializeToElement(new { dataset = "rss" }));
         var producer = Document("DataSource", desired.Name, new
         {
-            displayName = "RSS producer", configuration = new { },
+            displayName = "RSS producer",
+            configuration = new { },
             dataset = new { rule = new StorageContentPolicy(), acquisition = desired.Definition.Dataset!.Acquisition },
             materializationBinding = new
             {
-                materialization = new { name = definition.Metadata.Name, version = "1.0.0" }, dataSpace = new { name = destination.Metadata.Name },
-                modelVersion = "1.0.0", technicalAdaptation = new { name = "rss-2-0-mapping", version = "1.0.0", scopeRef = "/instance" }
+                materialization = new { name = definition.Metadata.Name, version = "1.0.0" },
+                dataSpace = new { name = destination.Metadata.Name },
+                modelVersion = "1.0.0",
+                technicalAdaptation = new { name = "rss-2-0-mapping", version = "1.0.0", scopeRef = "/instance" }
             }
         });
         var declarations = new[] { definition, destination, producer };
@@ -129,7 +135,8 @@ public sealed partial class DataSourceDatasetTests
     private static BootstrapResourceDocument Document(string kind, string name, object definition) =>
         new()
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = kind,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = kind,
             Metadata = new() { Name = name, Namespace = ResourceNamespace.Default },
             Definition = JsonSerializer.SerializeToElement(definition, JsonSerializerOptions.Web)
         };

@@ -29,18 +29,26 @@ public sealed partial class DataSourceQueryService
 
             var definition = new DataSourceQueryProperties
             {
-                DisplayName = "get", Selection = description.Selection, Query = JsonSerializer.SerializeToElement(new { })
+                DisplayName = "get",
+                Selection = description.Selection,
+                Query = JsonSerializer.SerializeToElement(new { })
             };
             var shape = DescribeShape(definition, description.Documents);
             if (shape is null) return existing?.Value;
-            definition = Normalize(definition with { Fields = shape.AvailableFields.Select(field =>
-                new DataSourceQueryField(field.Name, Filter: field.FilterOperators.Count > 0, Sort: field.CanSort)).ToArray() });
+            definition = Normalize(definition with
+            {
+                Fields = shape.AvailableFields.Select(field =>
+                new DataSourceQueryField(field.Name, Filter: field.FilterOperators.Count > 0, Sort: field.CanSort)).ToArray()
+            });
             if (existing is not null && existing.Value.Definition.Selection.SourceUid != sourceUid)
                 throw Error("data_source_query_source_immutable");
             var saved = existing is null ? await CreateAsync(new()
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = DataSourceResourceKinds.DataSourceQuery,
-                Metadata = new() { Name = name, Namespace = ns }, ScopeRef = scope, Definition = definition
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = DataSourceResourceKinds.DataSourceQuery,
+                Metadata = new() { Name = name, Namespace = ns },
+                ScopeRef = scope,
+                Definition = definition
             }, managed: true, ct)
             : Digest(existing.Value.Definition) == Digest(definition) ? existing
                 : await UpdateAsync(scope, ns, name, definition, existing.ETag, true, ct);

@@ -601,8 +601,14 @@ public sealed class KnowledgePlatformResourceProvisioner(
         const string name = KnowledgeProjectionService.OrchestrationFlowName;
         await CreateAndPublishFlowAsync(scope, name, "Knowledge Snapshot orchestration · Built-in",
             "knowledge.snapshot.orchestration/v1", null, KnowledgeProjectionService.OrchestrationVersion,
-            new FlowGraphDefinition { EntryStep = "input", InputSchema = value, OutputSchema = value, Steps = steps,
-                Transitions = steps.Zip(steps.Skip(1), (left, right) => new FlowTransitionDefinition(left.Name + "-next", left.Name, "completed", right.Name)).ToArray() }, token);
+            new FlowGraphDefinition
+            {
+                EntryStep = "input",
+                InputSchema = value,
+                OutputSchema = value,
+                Steps = steps,
+                Transitions = steps.Zip(steps.Skip(1), (left, right) => new FlowTransitionDefinition(left.Name + "-next", left.Name, "completed", right.Name)).ToArray()
+            }, token);
         await EnsureCompositionFlowAccessAsync(scope, tenant, name, token);
     }
 

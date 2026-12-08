@@ -88,7 +88,12 @@ internal sealed class StructuredModelAuthoring(
 
     private static object Reference(SchemaBindingSnapshot value) => new
     {
-        value.Format, value.Dialect, value.Source, value.SchemaUid, value.SchemaGeneration,
-        value.DefinitionHash, value.ParentDefinitionHash
+        value.Format,
+        value.Dialect,
+        value.Source,
+        value.SchemaUid,
+        value.SchemaGeneration,
+        value.DefinitionHash,
+        value.ParentDefinitionHash
     };
 }

@@ -83,8 +83,11 @@ internal sealed class StructuredDataSpaceStorage(
                     data.Source, data.Mapping, data.Profile, data.Adaptation);
             if (related is not null) accepted = accepted with { RelatedSet = related };
             if (publishedModel is not null)
-                accepted = accepted with { PublishedModel = new(publishedModel.Model.Format, publishedModel.Model.Dialect!, publishedModel.Version,
-                    AscStructuredEvidence.Digest(publishedModel.Model.Content), publishedModel.Model.Content) };
+                accepted = accepted with
+                {
+                    PublishedModel = new(publishedModel.Model.Format, publishedModel.Model.Dialect!, publishedModel.Version,
+                    AscStructuredEvidence.Digest(publishedModel.Model.Content), publishedModel.Model.Content)
+                };
             if (writeMode is not null && !matching.Any(capability =>
                     capability.SupportedConstructs.Contains("write-" + writeMode, StringComparer.Ordinal)))
                 throw new DataSpaceException("data_space_write_unsupported", "The provider does not declare the requested write operation.");

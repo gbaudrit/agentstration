@@ -25,7 +25,8 @@ internal static class DirectDataSourceRecords
             throw new ArgumentException("Direct collections must contain records conforming to their declared object schema.");
         return new()
         {
-            Value = output.Clone(), SelectionPath = "",
+            Value = output.Clone(),
+            SelectionPath = "",
             RecordContract = DataContracts.Declared(schema, rootContract.Origin, rootContract.MediaType)! with { Validated = true }
         };
     }

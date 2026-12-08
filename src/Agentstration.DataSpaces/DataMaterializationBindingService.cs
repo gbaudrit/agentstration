@@ -78,7 +78,8 @@ public sealed class DataMaterializationBindingService(DataMaterializationService
                 version.Target, version.Mapping.TargetEntitySet, ct);
         }
         return new(new(new(target.Space.ScopeRef!.Value, target.Space.Namespace, target.Space.Kind, target.Space.Name), target.Space.Uid, target.Revision.Uid), target.EntitySet.Uid,
-            TechnicalAdaptation: request.TechnicalAdaptation) { Materialization = request.Materialization };
+            TechnicalAdaptation: request.TechnicalAdaptation)
+        { Materialization = request.Materialization };
     }
 
     private async Task<DataSpaceModelTarget> ResolveTargetAsync(DataSpaceReference reference, Guid entitySet,
@@ -105,8 +106,13 @@ public sealed class DataMaterializationBindingService(DataMaterializationService
                     Kind = SchemaResourceKinds.Schema,
                     ScopeRef = scope,
                     Metadata = new() { Name = request.Name, Namespace = ns },
-                    Definition = new() { DisplayName = request.DisplayName, Format = version.Target.Format,
-                        Dialect = version.Target.Dialect, Content = version.Target.Content }
+                    Definition = new()
+                    {
+                        DisplayName = request.DisplayName,
+                        Format = version.Target.Format,
+                        Dialect = version.Target.Dialect,
+                        Content = version.Target.Content
+                    }
                 }, ct);
             }
             catch (ResourceConcurrencyException)

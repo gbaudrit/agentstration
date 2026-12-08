@@ -340,13 +340,26 @@ public sealed class DataSourceQueryViewsTests
             var target = new StorageContentRequest(storage, new(scope, Source.Address), new());
             return new()
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = DataSourceResourceKinds.DataSourceAcquisition,
-                Metadata = new() { Name = "successful" }, Uid = uid, ScopeRef = ResourceScopeRef.Workspace(workspace),
-                DataSourceName = Source.Name, DataSourceUid = Source.Uid, DataSourceNamespace = ns, DataSourceScopeRef = scope,
-                DataSourceGeneration = 1, LogicalScopeRef = scope, State = DataSourceAcquisitionState.Succeeded,
-                FlowRunId = "fixture-run", CorrelationId = "fixture", RequestHash = "fixture",
-                TenantId = Guid.NewGuid(), WorkspaceId = workspace, CreatedBy = Guid.NewGuid(),
-                CreatedAt = DateTimeOffset.UnixEpoch, CompletedAt = DateTimeOffset.UnixEpoch,
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = DataSourceResourceKinds.DataSourceAcquisition,
+                Metadata = new() { Name = "successful" },
+                Uid = uid,
+                ScopeRef = ResourceScopeRef.Workspace(workspace),
+                DataSourceName = Source.Name,
+                DataSourceUid = Source.Uid,
+                DataSourceNamespace = ns,
+                DataSourceScopeRef = scope,
+                DataSourceGeneration = 1,
+                LogicalScopeRef = scope,
+                State = DataSourceAcquisitionState.Succeeded,
+                FlowRunId = "fixture-run",
+                CorrelationId = "fixture",
+                RequestHash = "fixture",
+                TenantId = Guid.NewGuid(),
+                WorkspaceId = workspace,
+                CreatedBy = Guid.NewGuid(),
+                CreatedAt = DateTimeOffset.UnixEpoch,
+                CompletedAt = DateTimeOffset.UnixEpoch,
                 Publication = new(target, "publication", "version", 1, "digest")
                 {
                     DataSpace = new(new(scope, ns, "DataSpace", "fixture"), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
@@ -416,7 +429,8 @@ public sealed class DataSourceQueryViewsTests
                 }
                 var effective = preview.Execution?.Filters?.Count == 2 ? JsonSerializer.SerializeToElement(new Dictionary<string, string>
                 {
-                    ["$select"] = "title", ["$filter"] = $"(title eq 'A & B') and (Id eq {preview.Execution.Filters[1].Value.GetString()})",
+                    ["$select"] = "title",
+                    ["$filter"] = $"(title eq 'A & B') and (Id eq {preview.Execution.Filters[1].Value.GetString()})",
                     ["$orderby"] = "subtitle asc,title desc"
                 }) : preview.Definition.Query;
                 body = new DataSourceQueryPreview(Shape(preview.Definition.Query), result, effective);

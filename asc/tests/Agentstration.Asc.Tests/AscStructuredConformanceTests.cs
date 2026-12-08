@@ -97,7 +97,8 @@ public sealed class AscStructuredConformanceTests
     private static Task<AscDocumentClient> RetainedAsync(McpClient client, AscIngestionReceipt receipt) =>
         AscDocumentClient.ConnectAsync(client, "ascdoc", Store, Target with
         {
-            Publication = receipt.Publication.Id, PublicationDigest = receipt.Publication.Digest
+            Publication = receipt.Publication.Id,
+            PublicationDigest = receipt.Publication.Digest
         });
 
     private static AscStructuredIngest Input(string id, string json)

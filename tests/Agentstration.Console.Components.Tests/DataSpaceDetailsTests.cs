@@ -223,16 +223,24 @@ public sealed class DataSpaceDetailsTests
         private DataSpaceModelRevision LatestRevision { get; } = Revision("2.0.0", Csdl(true));
         public SchemaResource Schema { get; } = new()
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = SchemaResourceKinds.Schema, Uid = Guid.NewGuid(), ScopeRef = ResourceScopeRef.Instance,
-            Metadata = new() { Name = "articles" }, Generation = 1,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = SchemaResourceKinds.Schema,
+            Uid = Guid.NewGuid(),
+            ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "articles" },
+            Generation = 1,
             Definition = new() { DisplayName = "Articles", Format = SchemaFormatIds.CsdlJson, Dialect = "4.01", Content = Csdl(true) }
         };
         public List<int> Offsets { get; } = [];
         public CreateDataSpaceRequest? Created { get; private set; }
         public StorageResource Storage { get; } = new()
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = StorageResourceKinds.Storage, Uid = Guid.NewGuid(), ScopeRef = ResourceScopeRef.Instance,
-            Metadata = new() { Name = "postgresql" }, Generation = 1,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = StorageResourceKinds.Storage,
+            Uid = Guid.NewGuid(),
+            ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "postgresql" },
+            Generation = 1,
             Definition = new() { DisplayName = "PostgreSQL", Type = null!, Configuration = Empty, Envelope = Empty }
         };
 
@@ -245,14 +253,17 @@ public sealed class DataSpaceDetailsTests
                     CatalogReads++;
                     return RejectCatalog ? new(HttpStatusCode.ServiceUnavailable) : Reply(new { value = new[] { Schema } });
                 case "/api/schemas/articles/versions":
-                    return Reply(new { value = new[] { new SchemaVersionResource
+                    return Reply(new
+                    {
+                        value = new[] { new SchemaVersionResource
                     {
                         ApiVersion = ResourceApiVersions.CoreV1, Kind = SchemaResourceKinds.SchemaVersion, Uid = Guid.NewGuid(),
                         ScopeRef = ResourceScopeRef.Instance, Metadata = new() { Name = "articles-2026" },
                         SchemaUid = Schema.Uid, SchemaName = Schema.Name, SchemaNamespace = ResourceNamespace.Default,
                         SchemaGeneration = Schema.Generation, Version = "2026.1", Format = SchemaFormatIds.CsdlJson,
                         Dialect = "4.01", Content = Csdl(true), DefinitionHash = "fixture-schema-digest", PublishedAt = DateTimeOffset.UnixEpoch
-                    } } });
+                    } }
+                    });
                 case "/api/data-spaces" when request.Method == HttpMethod.Get:
                     var offset = int.Parse(QueryHelpers.ParseQuery(request.RequestUri.Query)["skip"].ToString(), System.Globalization.CultureInfo.InvariantCulture);
                     Offsets.Add(offset);
@@ -271,14 +282,15 @@ public sealed class DataSpaceDetailsTests
                     AdoptionETag = request.Headers.IfMatch.Single().Tag;
                     Adopted = await request.Content!.ReadFromJsonAsync<AdoptDataSpaceModelRequest>(cancellationToken);
                     var current = Existing();
-                    return Reply(current with { ModelRevisions = [..current.ModelRevisions, Revision(Adopted!.Version, Csdl(true))] });
+                    return Reply(current with { ModelRevisions = [.. current.ModelRevisions, Revision(Adopted!.Version, Csdl(true))] });
                 default: return new(HttpStatusCode.NotFound);
             }
         }
 
         private DataSpaceResource Existing() => Resource(new("existing", new("Existing DataSpace", new(new(ResourceScopeRef.Instance,
             Storage.Namespace, Storage.Kind, Storage.Name), Storage.Uid, Storage.Generation, "digest")), ResourceScopeRef.Instance))
-            with { ModelRevisions = [FirstRevision, LatestRevision] };
+            with
+        { ModelRevisions = [FirstRevision, LatestRevision] };
 
         private static DataSpaceModelRevision Revision(string version, JsonElement schema) => new(Guid.NewGuid(), version,
             new("/model", SchemaFormatIds.CsdlJson, "4.01", schema, "fixture-schema-digest",
@@ -303,14 +315,19 @@ public sealed class DataSpaceDetailsTests
 
         private static DataSpaceResource Resource(CreateDataSpaceRequest request) => new()
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = DataSpaceResourceKinds.DataSpace, Uid = new("02825fe6-fa15-40c1-bc1a-79560c58054a"),
-            ScopeRef = request.ScopeRef, Metadata = new() { Name = request.Name, Namespace = request.Namespace ?? ResourceNamespace.Default },
-            Generation = 1, Definition = request.Definition
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = DataSpaceResourceKinds.DataSpace,
+            Uid = new("02825fe6-fa15-40c1-bc1a-79560c58054a"),
+            ScopeRef = request.ScopeRef,
+            Metadata = new() { Name = request.Name, Namespace = request.Namespace ?? ResourceNamespace.Default },
+            Generation = 1,
+            Definition = request.Definition
         };
 
         private static HttpResponseMessage Reply<T>(T value) => new(HttpStatusCode.OK)
         {
-            Content = JsonContent.Create(value), Headers = { ETag = new("\"1\"") }
+            Content = JsonContent.Create(value),
+            Headers = { ETag = new("\"1\"") }
         };
     }
 }

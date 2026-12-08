@@ -92,7 +92,8 @@ public sealed class StructuredPostgreSqlTests
             "\"rank\":{\"$Type\":\"Edm.Int64\",\"$DefaultValue\":7},\"title\":{\"$Type\":\"Edm.String\"}", StringComparison.Ordinal));
         var model = Native(CsdlDocumentModel.Format, CsdlDocumentModel.Dialect, content);
         var newer = new AscModelBinding(binding.Target with { AdoptionId = "updated", ModelDigest = model.Digest },
-            binding.EntitySetName, model, null, null, null) { PublishedModel = binding.Model };
+            binding.EntitySetName, model, null, null, null)
+        { PublishedModel = binding.Model };
         var evolved = new PostgreSqlDocumentProvider(connection, newer);
         var historical = context with { Selection = context.Selection with { Target = newer.Target }, ModelBinding = newer };
         var profile = evolved.QueryProfiles.Single().Reference;
@@ -180,13 +181,16 @@ public sealed class StructuredPostgreSqlTests
         static AscModelDefinition Mapping(string set, string pointer, params string[] properties) =>
             Native("structural-selection", "1", JsonSerializer.SerializeToElement(new
             {
-                sourcePointer = pointer, targetEntitySet = set, key = new { targetName = "id", sourceName = "id", kind = 0 },
+                sourcePointer = pointer,
+                targetEntitySet = set,
+                key = new { targetName = "id", sourceName = "id", kind = 0 },
                 properties = properties.Select(name => new { sourceName = name, targetName = name, children = Array.Empty<string>() })
             }));
         var target = new AscDataSpaceTarget(Guid.NewGuid().ToString("N"), "children", "adoption", model.Digest);
         var parent = new AscRelatedSetBinding("parents", "Parents", Mapping("Parents", "/parents", "id", "label", "hidden"), "parent");
         var binding = new AscModelBinding(target, "Children", model, source,
-            Mapping("Children", "/children", "id", "parentId"), CsdlDocumentModel.Ingestion) { RelatedSet = parent };
+            Mapping("Children", "/children", "id", "parentId"), CsdlDocumentModel.Ingestion)
+        { RelatedSet = parent };
         var provider = new PostgreSqlDocumentProvider(connection, binding);
         await provider.InitializeAsync(default);
         var context = Context(binding);

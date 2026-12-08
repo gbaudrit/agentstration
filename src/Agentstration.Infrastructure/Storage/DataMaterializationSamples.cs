@@ -45,7 +45,8 @@ internal sealed class DataMaterializationSamples(ISourceAuthoringSamples samples
             var target = new AscDataSpaceTarget("sample", "sample", "sample", model.Digest);
             var binding = new AscModelBinding(target, review.Mapping.TargetEntitySet, model, source, mapping, CsdlDocumentModel.Ingestion);
             var context = new AscDocumentContext(new("sample", "sample", "sample"), new("sample") { Target = target },
-                "sample", "sample", new("sample")) { ModelBinding = binding };
+                "sample", "sample", new("sample"))
+            { ModelBinding = binding };
             var input = new AscStructuredIngest("sample", sample.ExpiresAt, "sample", logical,
                 new("application/json", AscStructuredEvidence.Digest(logical)));
             if (clock.GetUtcNow() >= sample.ExpiresAt)

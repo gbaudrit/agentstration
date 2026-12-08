@@ -22,11 +22,20 @@ public sealed partial class PostgreSqlDocumentProvider
         var relation = model.RequiredReference(related.Navigation);
         AscValidation.Require(relation.ParentSet == related.EntitySetName, "invalid_mapping", "The related set differs from the model's navigation target.");
         var parentTarget = binding.Target with { EntitySetId = related.EntitySetId };
-        var parentBinding = binding with { Target = parentTarget, EntitySetName = related.EntitySetName,
-            Mapping = related.Mapping, RelatedSet = null };
+        var parentBinding = binding with
+        {
+            Target = parentTarget,
+            EntitySetName = related.EntitySetName,
+            Mapping = related.Mapping,
+            RelatedSet = null
+        };
         var parent = new CsdlDocumentModel(parentBinding, limits);
-        var parentContext = context with { Selection = new(parentTarget.EntitySetId) { Target = parentTarget },
-            ModelBinding = parentBinding, Policy = context.Policy with { Collection = parentTarget.EntitySetId } };
+        var parentContext = context with
+        {
+            Selection = new(parentTarget.EntitySetId) { Target = parentTarget },
+            ModelBinding = parentBinding,
+            Policy = context.Policy with { Collection = parentTarget.EntitySetId }
+        };
         var children = model.Materialize(context, request, ct);
         var parents = parent.Materialize(parentContext, request, ct);
         var parentIds = parents.Select(row => row.Id).ToHashSet(StringComparer.Ordinal);
@@ -36,9 +45,16 @@ public sealed partial class PostgreSqlDocumentProvider
         foreach (var record in children.Concat(parents)) AscDocumentValidation.Document(record.Value, context.Policy.MaximumDocumentBytes);
         var digest = AscStructuredEvidence.Digest(JsonSerializer.SerializeToElement(new
         {
-            context.Store, binding.Target, Related = parentTarget, Model = binding.Model.Digest,
-            Source = binding.Source!.Digest, ChildMapping = binding.Mapping!.Digest, ParentMapping = related.Mapping.Digest,
-            request.Input, Logical = AscStructuredEvidence.Digest(request.LogicalData), request.PublicationId
+            context.Store,
+            binding.Target,
+            Related = parentTarget,
+            Model = binding.Model.Digest,
+            Source = binding.Source!.Digest,
+            ChildMapping = binding.Mapping!.Digest,
+            ParentMapping = related.Mapping.Digest,
+            request.Input,
+            Logical = AscStructuredEvidence.Digest(request.LogicalData),
+            request.PublicationId
         }, AscContract.JsonOptions));
         return MutateAsync(context, "ingest_related", request.RequestId, request.NotAfter, request with { NotAfter = default },
             async (connection, transaction) =>
@@ -71,15 +87,23 @@ public sealed partial class PostgreSqlDocumentProvider
         var relation = model.RequiredReference(related.Navigation);
         AscValidation.Require(relation.ParentSet == related.EntitySetName, "forbidden", "The configured related set is outside the model.");
         var parentTarget = binding.Target with { EntitySetId = related.EntitySetId };
-        var parentModel = new CsdlDocumentModel(binding with { Target = parentTarget, EntitySetName = related.EntitySetName,
-            Mapping = related.Mapping, RelatedSet = null });
+        var parentModel = new CsdlDocumentModel(binding with
+        {
+            Target = parentTarget,
+            EntitySetName = related.EntitySetName,
+            Mapping = related.Mapping,
+            RelatedSet = null
+        });
         var fields = related.ParentReadProperties!;
         AscValidation.Require(fields.All(field => parentModel.EntitySet.EntityType.FindProperty(field) is IEdmStructuralProperty),
             "forbidden", "A projected property is outside the authorized related set.");
         var child = await GetAsync(context with { Policy = context.Policy with { Get = true } }, new(request.RequestId, request.RecordId), ct);
         AscValidation.Require(child.Value.TryGetProperty(relation.ForeignKey, out var key), "invalid_relation", "The exact child reference is unavailable.");
-        var parentSelection = context with { Selection = new(parentTarget.EntitySetId, context.Selection.Publication)
-            { Target = parentTarget, PublicationDigest = context.Selection.PublicationDigest } };
+        var parentSelection = context with
+        {
+            Selection = new(parentTarget.EntitySetId, context.Selection.Publication)
+            { Target = parentTarget, PublicationDigest = context.Selection.PublicationDigest }
+        };
         await using var connection = await OpenAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         await EnsurePublishedAsync(connection, transaction, parentSelection, ct);

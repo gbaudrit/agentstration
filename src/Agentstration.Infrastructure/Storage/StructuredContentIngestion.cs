@@ -173,7 +173,8 @@ internal sealed class StructuredContentIngestion(
         var owner = Consumer(plan);
         var bytes = await materializations.CollectAsync(target, owner, reference, ct);
         return new(new(target.Space.Definition.Storage, owner, new(List: false, Stat: false, Read: true)), receipt.PublicationId,
-            receipt.Digest, bytes.Length, StorageRecordSets.Digest(bytes)) { DataSpace = reference };
+            receipt.Digest, bytes.Length, StorageRecordSets.Digest(bytes))
+        { DataSpace = reference };
     }
 
     private async Task<StructuredIngestionReceipt> PrepareBytesAsync(AcceptedStructuredIngestion plan,

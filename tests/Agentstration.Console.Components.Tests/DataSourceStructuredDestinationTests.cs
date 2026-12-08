@@ -128,8 +128,12 @@ public sealed class DataSourceStructuredDestinationTests
         private static readonly JsonElement Empty = JsonSerializer.SerializeToElement(new { });
         public StorageResource Storage { get; } = new()
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = StorageResourceKinds.Storage, Uid = Guid.NewGuid(), ScopeRef = ResourceScopeRef.Instance,
-            Metadata = new() { Name = "postgresql" }, Generation = 1,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = StorageResourceKinds.Storage,
+            Uid = Guid.NewGuid(),
+            ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "postgresql" },
+            Generation = 1,
             Definition = new() { DisplayName = "PostgreSQL", Type = null!, Configuration = Empty, Envelope = Empty }
         };
         public List<string> Writes { get; } = [];
@@ -139,12 +143,19 @@ public sealed class DataSourceStructuredDestinationTests
         public ConfirmDataMaterializationRequest? Confirmation { get; private set; }
         public DataSpaceResource Space { get; } = new()
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = DataSpaceResourceKinds.DataSpace, Uid = Guid.NewGuid(), ScopeRef = ResourceScopeRef.Instance,
-            Metadata = new() { Name = "feed" }, Definition = new("Feed", null!)
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = DataSpaceResourceKinds.DataSpace,
+            Uid = Guid.NewGuid(),
+            ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "feed" },
+            Definition = new("Feed", null!)
         };
         private static readonly SchemaVersionReference Reference = new()
         {
-            Name = "feed-model", Version = "1.0.0", Namespace = ResourceNamespace.Default, ScopeRef = ResourceScopeRef.Instance
+            Name = "feed-model",
+            Version = "1.0.0",
+            Namespace = ResourceNamespace.Default,
+            ScopeRef = ResourceScopeRef.Instance
         };
         public DataSpaceModelRevision Revision { get; } = new(Guid.NewGuid(), "1.0.0",
             new("", SchemaFormatIds.CsdlJson, "4.01", Empty, "hash", Reference), [new(Guid.NewGuid(), "Records")], DateTimeOffset.UnixEpoch);
@@ -164,9 +175,13 @@ public sealed class DataSourceStructuredDestinationTests
             }
             pinned = new()
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = DataMaterializationKinds.DataMaterialization,
-                Uid = Guid.NewGuid(), ScopeRef = ResourceScopeRef.Instance, Metadata = new() { Name = "records" },
-                DisplayName = "Records", Versions = [Version("2.0.0", "LatestRecords"), Version("1.0.0", "SavedRecords")]
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = DataMaterializationKinds.DataMaterialization,
+                Uid = Guid.NewGuid(),
+                ScopeRef = ResourceScopeRef.Instance,
+                Metadata = new() { Name = "records" },
+                DisplayName = "Records",
+                Versions = [Version("2.0.0", "LatestRecords"), Version("1.0.0", "SavedRecords")]
             };
             return new(new(new(ResourceScopeRef.Instance, Space.Namespace, Space.Kind, Space.Name), Space.Uid, Revision.Uid),
                 Revision.EntitySets.Single().Uid)
@@ -199,9 +214,12 @@ public sealed class DataSourceStructuredDestinationTests
                 var preview = PreviousPreview!;
                 pinned = new()
                 {
-                    ApiVersion = ResourceApiVersions.CoreV1, Kind = DataMaterializationKinds.DataMaterialization,
-                    Uid = Guid.NewGuid(), ScopeRef = ResourceScopeRef.Instance,
-                    Metadata = new() { Name = publication.Name }, DisplayName = publication.DisplayName,
+                    ApiVersion = ResourceApiVersions.CoreV1,
+                    Kind = DataMaterializationKinds.DataMaterialization,
+                    Uid = Guid.NewGuid(),
+                    ScopeRef = ResourceScopeRef.Instance,
+                    Metadata = new() { Name = publication.Name },
+                    DisplayName = publication.DisplayName,
                     Versions = [new(publication.Version, publication.ExpectedFingerprint, preview.Source, preview.Target!,
                         preview.Selection!, preview.Mapping!, "1", "test", preview.ConverterVersion, preview.Options,
                         preview.Diagnostics, DateTimeOffset.UnixEpoch, "digest")]
@@ -227,7 +245,8 @@ public sealed class DataSourceStructuredDestinationTests
 
         private static HttpResponseMessage Reply<T>(T value) => new(HttpStatusCode.OK)
         {
-            Content = JsonContent.Create(value), Headers = { ETag = new("\"1\"") }
+            Content = JsonContent.Create(value),
+            Headers = { ETag = new("\"1\"") }
         };
     }
 }

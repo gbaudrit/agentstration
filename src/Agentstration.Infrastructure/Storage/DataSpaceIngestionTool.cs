@@ -65,8 +65,16 @@ internal sealed class DataSpaceIngestionTool(IStructuredIngestion ingestion, ICu
                 throw Invalid("data_space_tool_binding_changed");
             var data = invocation.Arguments.GetProperty("data");
             DataContracts.Validate(DataContracts.Declared(plan.LogicalSource.Content, "dataspace-tool-input"), data, "dataspace-tool-input");
-            var origin = new { invocation.TenantId, WorkspaceId = invocation.WorkspaceId.Value, invocation.PrincipalId,
-                invocation.CallerKind, invocation.CallerId, invocation.RunId, invocation.FlowStepId };
+            var origin = new
+            {
+                invocation.TenantId,
+                WorkspaceId = invocation.WorkspaceId.Value,
+                invocation.PrincipalId,
+                invocation.CallerKind,
+                invocation.CallerId,
+                invocation.RunId,
+                invocation.FlowStepId
+            };
             var identity = AscStructuredEvidence.Digest(JsonSerializer.SerializeToElement(new
             {
                 Origin = origin,
@@ -81,8 +89,11 @@ internal sealed class DataSpaceIngestionTool(IStructuredIngestion ingestion, ICu
             await ingestion.SealAsync(plan, receipt, ct);
             return JsonSerializer.SerializeToElement(new
             {
-                dataSpaceUid = plan.Destination.Uid, modelRevisionUid = plan.Destination.ModelRevisionUid,
-                plan.EntitySetUid, producer = origin, receipt
+                dataSpaceUid = plan.Destination.Uid,
+                modelRevisionUid = plan.Destination.ModelRevisionUid,
+                plan.EntitySetUid,
+                producer = origin,
+                receipt
             }, Json);
         }
         catch (DataSpaceException exception) { throw Invalid(exception.Code); }
@@ -153,8 +164,14 @@ internal sealed class DataSpaceIngestionToolPublisher(
                 Publish = true,
                 Version = request.Version,
                 RequiresApproval = request.RequiresApproval,
-                Target = new() { Name = nativeName, ScopeRef = scope, Namespace = ResourceNamespace.Default,
-                    Uid = nativeTool.Uid, Generation = nativeTool.Generation },
+                Target = new()
+                {
+                    Name = nativeName,
+                    ScopeRef = scope,
+                    Namespace = ResourceNamespace.Default,
+                    Uid = nativeTool.Uid,
+                    Generation = nativeTool.Generation
+                },
                 Bindings = [new LiteralToolArgumentBinding { Path = "/exposure", Value = JsonSerializer.SerializeToElement(encoded) }]
             }
         }, null, true, ct);

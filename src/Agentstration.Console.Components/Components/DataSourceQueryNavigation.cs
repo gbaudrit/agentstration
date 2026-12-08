@@ -26,8 +26,12 @@ internal static class DataSourceQueryNavigation
         var path = ResourceOwnershipContext.PreserveNavigation("/data-source-queries/new", services);
         return QueryHelpers.AddQueryString(path, new Dictionary<string, string?>
         {
-            ["source"] = source.Name, ["sourceScope"] = source.ScopeRef?.Value, ["sourceNamespace"] = source.Namespace?.Value,
-            ["scopeRef"] = scope.Value, ["acquisition"] = sample, ["duplicate"] = duplicate
+            ["source"] = source.Name,
+            ["sourceScope"] = source.ScopeRef?.Value,
+            ["sourceNamespace"] = source.Namespace?.Value,
+            ["scopeRef"] = scope.Value,
+            ["acquisition"] = sample,
+            ["duplicate"] = duplicate
         });
     }
 }

@@ -1,6 +1,6 @@
-using Microsoft.OData.Edm;
 using System.Text.Json;
 using Agentstration.Asc.Abstractions;
+using Microsoft.OData.Edm;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -88,14 +88,22 @@ public sealed partial class PostgreSqlDocumentProvider
                 || !values.ContainsKey(record.Id), "conflict", "A record with this key already exists.");
             var revision = AscStructuredEvidence.Digest(JsonSerializer.SerializeToElement(new
             {
-                record.Id, record.Value, previousDigest, request.RequestId
+                record.Id,
+                record.Value,
+                previousDigest,
+                request.RequestId
             }, AscContract.JsonOptions));
             values[record.Id] = new(record.Id, revision, record.Value);
         }
         AscValidation.Require(values.Count <= 100 && affected.Count <= 100, "limit_exceeded", "The write exceeds the reference provider's capacity.");
         var digest = AscStructuredEvidence.Digest(JsonSerializer.SerializeToElement(new
         {
-            context.Store, context.Selection.Target, context.Subject, request.Mode, request.RequestId, Previous = previousDigest,
+            context.Store,
+            context.Selection.Target,
+            context.Subject,
+            request.Mode,
+            request.RequestId,
+            Previous = previousDigest,
             Records = values.Values.Select(record => new { record.Id, record.Revision }).ToArray()
         }, AscContract.JsonOptions));
         var publication = new AscDocumentPublication("write-" + digest, digest, values.Count, context.Selection.Target!.ModelDigest);

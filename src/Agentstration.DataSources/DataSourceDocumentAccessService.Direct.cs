@@ -17,11 +17,14 @@ public sealed partial class DataSourceDocumentAccessService
     {
         var selection = new DataSourceDocumentSelection
         {
-            Source = source, SourceUid = sourceUid, AcquisitionScope = scope, Contract = new(new("", "", "", ""))
+            Source = source,
+            SourceUid = sourceUid,
+            AcquisitionScope = scope,
+            Contract = new(new("", "", "", ""))
         };
         var (resource, workspace) = await AuthorizeAsync(selection, false, ct);
         if (acquisitionId is null && resource.Definition.Dataset is
-            { Retained: false, Lifecycle.AllowDirect: true } or { Structured: not null })
+        { Retained: false, Lifecycle.AllowDirect: true } or { Structured: not null })
             return await DescribeSourceModelAsync(resource, selection, ct);
 
         var acquisition = await ResolveAcquisitionAsync(selection, acquisitionId, workspace, ct);
@@ -37,7 +40,10 @@ public sealed partial class DataSourceDocumentAccessService
     {
         var selection = new DataSourceDocumentSelection
         {
-            Source = source, SourceUid = sourceUid, AcquisitionScope = scope, Contract = new(new("", "", "", ""))
+            Source = source,
+            SourceUid = sourceUid,
+            AcquisitionScope = scope,
+            Contract = new(new("", "", "", ""))
         };
         var (resource, _) = await AuthorizeAsync(selection, false, ct);
         return await DescribeSourceModelAsync(resource, selection, ct);
@@ -81,8 +87,11 @@ public sealed partial class DataSourceDocumentAccessService
             throw Error("data_source_direct_query_schema_required");
         var digest = DataSourceQueryService.Digest(new
         {
-            schema, SourceUid = source.Uid, OperationUid = dataset.Operation.Uid,
-            dataset.Operation.Definition.DefinitionDigest, dataset.OutputSchema
+            schema,
+            SourceUid = source.Uid,
+            OperationUid = dataset.Operation.Uid,
+            dataset.Operation.Definition.DefinitionDigest,
+            dataset.OutputSchema
         });
         var profile = new StorageQueryProfilePin("odata/4.01", "1.0", "odata-options+json", digest);
         var contract = new DataSourceDocumentContractPin(profile, DefinitionHash: digest);

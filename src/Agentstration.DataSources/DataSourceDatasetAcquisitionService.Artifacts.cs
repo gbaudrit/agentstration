@@ -92,7 +92,8 @@ public sealed partial class DataSourceDatasetAcquisitionService
                         minItems = retained.Members.Count,
                         maxItems = retained.Members.Count,
                         items = recordContract.Schema
-                    }), "data-space/materialization", "application/json")! with { Validated = true }
+                    }), "data-space/materialization", "application/json")! with
+                    { Validated = true }
                     : JsonRecordProjection.Collection(recordContract);
             var materialization = new ArtifactStorageMaterialization(new(acquisition.WorkspaceId), member.Target,
                 member.Key, member.Version, member.Length, member.Sha256, member)

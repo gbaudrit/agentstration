@@ -396,9 +396,13 @@ public sealed partial class ToolDefinitionService(
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ToolResourceKinds.Tool,
-            Metadata = new ResourceMetadata { Name = name, Namespace = definition.Namespace,
+            Metadata = new ResourceMetadata
+            {
+                Name = name,
+                Namespace = definition.Namespace,
                 Annotations = definition.Metadata.Annotations.Where(pair => pair.Key is ResourceAccessPolicyLink.SourceUid
-                    or ResourceAccessPolicyLink.SourceKind).ToDictionary(StringComparer.Ordinal) },
+                    or ResourceAccessPolicyLink.SourceKind).ToDictionary(StringComparer.Ordinal)
+            },
             ScopeRef = definition.ScopeRef,
             Uid = existing?.Value.Uid ?? Guid.Empty,
             Generation = existing is null ? 1 : checked(existing.Value.Generation + 1),

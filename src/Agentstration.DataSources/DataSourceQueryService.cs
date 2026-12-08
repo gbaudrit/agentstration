@@ -210,7 +210,9 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
         var description = await documents.DescribeSourceModelAsync(source, sourceUid, scope, ct);
         var definition = new DataSourceQueryProperties
         {
-            DisplayName = source.Name, Selection = description.Selection, Query = JsonSerializer.SerializeToElement(new { })
+            DisplayName = source.Name,
+            Selection = description.Selection,
+            Query = JsonSerializer.SerializeToElement(new { })
         };
         return (DescribeShape(definition, description.Documents) ?? throw Error("data_source_query_invalid")).MaterializedSchema;
     }
@@ -222,8 +224,12 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
         if (request.Execution?.AcquisitionId is { } acquisitionId && !selection.Direct)
         {
             var sample = await documents.AuthoringSourceAsync(selection.Source, selection.SourceUid, selection.AcquisitionScope, acquisitionId, ct);
-            selection = selection with { Mode = DataSourceDocumentSelectionModes.Exact,
-                AcquisitionId = sample.AcquisitionId, AcquisitionUid = sample.AcquisitionUid };
+            selection = selection with
+            {
+                Mode = DataSourceDocumentSelectionModes.Exact,
+                AcquisitionId = sample.AcquisitionId,
+                AcquisitionUid = sample.AcquisitionUid
+            };
         }
         var description = await documents.ResolveAsync(selection, ct);
         var shape = DescribeShape(definition, description.Documents) ?? throw Error("data_source_query_invalid");
@@ -232,7 +238,9 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
         var effective = profile.Apply(definition, shape, request.Execution);
         var result = await documents.QueryAsync(selection, new()
         {
-            Query = effective, Profile = selection.Contract.Profile, PageSize = request.Execution.PageSize
+            Query = effective,
+            Profile = selection.Contract.Profile,
+            PageSize = request.Execution.PageSize
         }, ct);
         return new(shape, result with { NextCursor = null }, effective);
     }
@@ -287,7 +295,8 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
             referenceHash, exact, version.Uid, version.DefinitionDigest, result.NextCursor, effective), Json));
         await AuditAsync(SecurityAuditActions.DataSourceQueryExecuted, execution.ConsumerScope, ct);
         return new(exact, version.Uid, version.DefinitionDigest, version.ContractDigest,
-            result with { NextCursor = null }, next) { EffectiveQuery = effective };
+            result with { NextCursor = null }, next)
+        { EffectiveQuery = effective };
     }
 
     private Task WritePermissionAsync(CancellationToken ct) => authorization.EnsurePermissionAsync(execution.RequireContext("data_source_context_required"), AuthorizationPermissions.ResourcesWrite, ct);
@@ -306,7 +315,9 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
             Query = value.Query.Clone(),
             Selection = value.Selection with
             {
-                Mode = DataSourceDocumentSelectionModes.Latest, AcquisitionId = null, AcquisitionUid = null,
+                Mode = DataSourceDocumentSelectionModes.Latest,
+                AcquisitionId = null,
+                AcquisitionUid = null,
                 PreferCompatibleModel = (value.Selection.PreferCompatibleModel || value.Fields is not null) && !value.Selection.Direct
             }
         };
@@ -319,8 +330,15 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
             .OrderBy(p => p.Name, StringComparer.Ordinal).ToDictionary(p => p.Name, p => p.Value);
         var contract = new { value.Selection.Source, value.Selection.SourceUid, value.Selection.AcquisitionScope, value.Selection.Contract, shape };
         if (value.Fields is not null || value.Selection.Direct || value.Selection.PreferCompatibleModel)
-            return Digest(new { contract, value.Fields, value.Selection.Direct, value.Selection.PreferCompatibleModel,
-                value.Selection.DataSpacePublication, value.Selection.ReadModelRevisionUid });
+            return Digest(new
+            {
+                contract,
+                value.Fields,
+                value.Selection.Direct,
+                value.Selection.PreferCompatibleModel,
+                value.Selection.DataSpacePublication,
+                value.Selection.ReadModelRevisionUid
+            });
         if (value.Selection.DataSpacePublication is { } standalone)
             return Digest(new { Contract = contract, standalone, value.Selection.ReadModelRevisionUid });
         return value.Selection.ReadModelRevisionUid is { } readModel

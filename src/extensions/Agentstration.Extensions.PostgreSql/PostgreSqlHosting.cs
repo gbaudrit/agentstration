@@ -113,7 +113,8 @@ public sealed class PostgreSqlBindingFactory(IOptionsMonitor<PostgreSqlOptions> 
             AscValidation.Require(options.CurrentValue.Authorizes(call.User) && call.User!.FindFirstValue(ClaimTypes.NameIdentifier) == subject,
                 "forbidden", "The caller is no longer authorized.");
             return ValueTask.FromResult(new AscDocumentContext(store, selection, subject, "postgresql-grant-v1", policy));
-        }) { ModelBinding = model };
+        })
+        { ModelBinding = model };
     }
 }
 

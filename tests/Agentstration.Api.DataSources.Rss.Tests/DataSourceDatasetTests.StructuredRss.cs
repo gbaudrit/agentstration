@@ -134,10 +134,16 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(HttpStatusCode.Created, sealedSchema.StatusCode, await sealedSchema.Content.ReadAsStringAsync());
         var shared = await sealedSchema.Content.ReadFromJsonAsync<Agentstration.Schemas.SchemaVersionResource>();
         Assert.IsNotNull(shared);
-        var sharedBinding = new SchemaBinding { Reference = new()
+        var sharedBinding = new SchemaBinding
         {
-            Name = shared.SchemaName, Version = shared.Version, Namespace = shared.SchemaNamespace, ScopeRef = shared.ScopeRef
-        } };
+            Reference = new()
+            {
+                Name = shared.SchemaName,
+                Version = shared.Version,
+                Namespace = shared.SchemaNamespace,
+                ScopeRef = shared.ScopeRef
+            }
+        };
         var spaces = services.GetRequiredService<DataSpaceService>();
         var space = await spaces.CreateAsync(new("rss-entries", new("RSS entries", storage.Reference), Owner), default);
         var adoption = new AdoptDataSpaceModelRequest("1.0.0", preview.Format, sharedBinding, shared.DefinitionHash);

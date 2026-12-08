@@ -9,7 +9,10 @@ public sealed record StructuredModelSchemaSelection(SchemaVersionResource Schema
     {
         Reference = new()
         {
-            Name = Schema.SchemaName, Version = Schema.Version, Namespace = Schema.SchemaNamespace, ScopeRef = Schema.ScopeRef
+            Name = Schema.SchemaName,
+            Version = Schema.Version,
+            Namespace = Schema.SchemaNamespace,
+            ScopeRef = Schema.ScopeRef
         }
     };
 }

@@ -214,9 +214,15 @@ public sealed partial class AscDocumentServer(
                     "limit_exceeded", "The page size exceeds its effective bound.");
                 var authority = AscStructuredEvidence.Digest(JsonSerializer.SerializeToElement(new
                 {
-                    context.Store, context.Selection, context.Subject, context.AuthorizationRevision, context.Policy,
+                    context.Store,
+                    context.Selection,
+                    context.Subject,
+                    context.AuthorizationRevision,
+                    context.Policy,
                     PublishedModel = context.ModelBinding?.PublishedModel?.Digest,
-                    query.Profile, query.Query, query.PageSize
+                    query.Profile,
+                    query.Query,
+                    query.PageSize
                 }, AscContract.JsonOptions));
                 var position = query.Cursor is null ? null : Open(query.Cursor, authority);
                 await VerifyPublicationAsync(provider, context, ct);

@@ -106,8 +106,12 @@ public sealed class CsdlDocumentModel
             var reference = property.Type.IsCollection() ? property.Type.AsCollection().ElementType() : property.Type;
             if (reference.IsComplex())
             {
-                result.Add(property.Name, new { fields = DefaultShape(reference.AsComplex().ComplexDefinition()),
-                    array = property.Type.IsCollection(), missing = property.Type.IsNullable });
+                result.Add(property.Name, new
+                {
+                    fields = DefaultShape(reference.AsComplex().ComplexDefinition()),
+                    array = property.Type.IsCollection(),
+                    missing = property.Type.IsNullable
+                });
             }
             else if (property.DefaultValueString is { } literal)
             {
@@ -187,8 +191,11 @@ public sealed class CsdlDocumentModel
             {
                 var bytes = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
                 {
-                    context.Store, context.Selection.Target!.DataSpaceId, context.Selection.Target.EntitySetId,
-                    input.PublicationId, Ordinal = result.Count
+                    context.Store,
+                    context.Selection.Target!.DataSpaceId,
+                    context.Selection.Target.EntitySetId,
+                    input.PublicationId,
+                    Ordinal = result.Count
                 }, AscContract.JsonOptions));
                 bytes[6] = (byte)((bytes[6] & 15) | 0x80);
                 bytes[8] = (byte)((bytes[8] & 63) | 0x80);

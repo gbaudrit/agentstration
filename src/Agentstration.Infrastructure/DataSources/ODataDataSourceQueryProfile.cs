@@ -212,11 +212,27 @@ internal sealed class ODataDataSourceQueryProfile : IDataSourceQueryProfile
     private static object ResultSchema(JsonObject rows, JsonObject? groups) => new
     {
         type = "object",
-        properties = new { result = new { type = "object", properties = new { page = new { type = "object", properties = new
+        properties = new
         {
-            documents = new { type = "array", items = new { type = "object", properties = new { id = new { type = "string" }, revision = new { type = "string" }, value = rows }, required = new[] { "id", "revision", "value" } } },
-            groups = new { type = "array", items = groups ?? EmptyObject() }
-        }, required = new[] { "documents", "groups" } } }, required = new[] { "page" } } },
+            result = new
+            {
+                type = "object",
+                properties = new
+                {
+                    page = new
+                    {
+                        type = "object",
+                        properties = new
+                        {
+                            documents = new { type = "array", items = new { type = "object", properties = new { id = new { type = "string" }, revision = new { type = "string" }, value = rows }, required = new[] { "id", "revision", "value" } } },
+                            groups = new { type = "array", items = groups ?? EmptyObject() }
+                        },
+                        required = new[] { "documents", "groups" }
+                    }
+                },
+                required = new[] { "page" }
+            }
+        },
         required = new[] { "result" }
     };
 
@@ -232,19 +248,34 @@ internal sealed class ODataDataSourceQueryProfile : IDataSourceQueryProfile
         var sort = available.Where(field => fields?.Any(option => option.Name == field.Name && option.Sort) == true).ToArray();
         if (filters.Length > 0) properties["filters"] = JsonSerializer.SerializeToNode(new
         {
-            type = "array", maxItems = 16, items = new { oneOf = filters.Select(field => new
+            type = "array",
+            maxItems = 16,
+            items = new
             {
-                type = "object", additionalProperties = false, required = new[] { "field", "operator", "value" },
-                properties = new { field = new { type = "string", @enum = new[] { field.Name } }, @operator = new { type = "string", @enum = field.FilterOperators }, value = field.Schema }
-            }).ToArray() }
+                oneOf = filters.Select(field => new
+                {
+                    type = "object",
+                    additionalProperties = false,
+                    required = new[] { "field", "operator", "value" },
+                    properties = new { field = new { type = "string", @enum = new[] { field.Name } }, @operator = new { type = "string", @enum = field.FilterOperators }, value = field.Schema }
+                }).ToArray()
+            }
         }, Json);
         if (sort.Length > 0) properties["orderby"] = JsonSerializer.SerializeToNode(new
         {
-            type = "array", maxItems = 4, items = new { type = "object", additionalProperties = false, required = new[] { "field" }, properties = new
+            type = "array",
+            maxItems = 4,
+            items = new
             {
-                field = new { type = "string", @enum = sort.Select(value => value.Name).ToArray() },
-                direction = new { type = "string", @enum = new[] { "asc", "desc" } }
-            } }
+                type = "object",
+                additionalProperties = false,
+                required = new[] { "field" },
+                properties = new
+                {
+                    field = new { type = "string", @enum = sort.Select(value => value.Name).ToArray() },
+                    direction = new { type = "string", @enum = new[] { "asc", "desc" } }
+                }
+            }
         }, Json);
         return schema;
     }

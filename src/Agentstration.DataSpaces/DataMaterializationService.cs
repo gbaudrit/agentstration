@@ -233,8 +233,17 @@ public sealed class DataMaterializationService(
     private static string Fingerprint(SchemaBindingSnapshot source, SchemaBindingSnapshot target,
         StructuralSelection selection, StructuralMapping mapping, ConversionOptions options, string converterVersion)
     {
-        var content = JsonSerializer.SerializeToElement(new { Source = source, Target = target, Selection = selection,
-            Mapping = mapping, Version = MappingVersion, Profile = JsonSchemaConverter.Profile, Options = options, Converter = converterVersion },
+        var content = JsonSerializer.SerializeToElement(new
+        {
+            Source = source,
+            Target = target,
+            Selection = selection,
+            Mapping = mapping,
+            Version = MappingVersion,
+            Profile = JsonSchemaConverter.Profile,
+            Options = options,
+            Converter = converterVersion
+        },
             JsonSerializerOptions.Web);
         return JsonSchemaSelection.DefinitionHash("data-materialization", MappingVersion, content);
     }
