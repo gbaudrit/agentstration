@@ -6,7 +6,7 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SystemExplorerStrings> Localizer
 
 <aside @ref="element" class="explorer-inspector" data-testid="explorer-selection" aria-label="@T(Link is null ? "Selection" : "SummaryLinkDetails")" tabindex="-1">
-    <header><h2>@T(Link is null ? "WorkspacePreview" : "SummaryLinkDetails")</h2><div class="explorer-inspector-controls">@if (OnMaximize.HasDelegate) { <button type="button" class="icon-button" data-selection-maximize aria-label="@T(Maximized ? "RelationsRestore" : "RelationsMaximize")" title="@T(Maximized ? "RelationsRestore" : "RelationsMaximize")" @onclick="OnMaximize"><TablerIcon Name="@(Maximized ? "arrows-minimize" : "arrows-maximize")" /></button> }<button type="button" class="icon-button" data-selection-close aria-label="@T("WorkspaceCloseSelection")" @onclick="OnClose"><TablerIcon Name="x" /></button></div></header>
+    <header><h2><TablerIcon Name="@(Link is null ? "info-circle" : "link")" />@T(Link is null ? "WorkspacePreview" : "SummaryLinkDetails")</h2><div class="explorer-inspector-controls">@if (Node is not null) { <button type="button" class="icon-button" data-selection-center aria-label="@T("RelationsRecenter")" title="@T("RelationsRecenter")" @onclick="OnRecenter"><TablerIcon Name="focus-2" /></button> }<button type="button" class="icon-button" data-selection-close aria-label="@T("WorkspaceCloseSelection")" title="@T("WorkspaceCloseSelection")" @onclick="OnClose"><TablerIcon Name="x" /></button></div></header>
     <div class="explorer-inspector-content">
         @if (Link is { } link)
         {
@@ -55,7 +55,6 @@
                     @if (DetailsHref is not null) { <a class="button-secondary" href="@DetailsHref">@T("OpenDetails")</a> }
                 }
             </ConsoleGraphResourcePreview>
-            <div class="explorer-inspector-actions"><button type="button" class="button-primary" data-selection-center @onclick="OnRecenter"><TablerIcon Name="focus-2" />@T("RelationsRecenter")</button></div>
             @ChildContent
             <details><summary>@T("RelationsTechnicalDetails")</summary><p><code>@node.Id</code></p><pre>@JsonSerializer.Serialize(RepresentedNodes.Count > 0 ? RepresentedNodes : new[] { node }, JsonOptions)</pre></details>
         }
@@ -74,8 +73,6 @@
     [Parameter] public string? DetailsHref { get; set; }
     [Parameter] public EventCallback OnRecenter { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
-    [Parameter] public EventCallback OnMaximize { get; set; }
-    [Parameter] public bool Maximized { get; set; }
     [Parameter] public EventCallback<string> NodeSelected { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };

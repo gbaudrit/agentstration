@@ -35,7 +35,7 @@ public partial class SystemExplorer
     private bool reloadRequested;
     protected override void OnParametersSet()
     {
-        maximized = false; inspectorOpen = false; pendingCenter = null; libraryOpen = false; inventoryBelow = false; inventoryState = new(); showDiagram = RendererQuery != "list"; technicalDiagram = TechnicalQuery; summary = null; visualPage = null; selectedLink = null;
+        localExploration = false; explorationRoot = null; explorationNamespace = null; maximized = false; inspectorOpen = false; pendingCenter = null; libraryOpen = false; inventoryBelow = false; inventoryState = new(); showDiagram = RendererQuery != "list"; technicalDiagram = TechnicalQuery; summary = null; visualPage = null; selectedLink = null;
         cancellation?.Cancel();
         ++revision;
         loading = true; contextReady = false; page = null; diagramPage = null; selected = null; overlayNotes = null;
@@ -89,13 +89,13 @@ public partial class SystemExplorer
         !string.IsNullOrWhiteSpace(node.DisplayName) ? node.DisplayName
         : page?.Nodes.FirstOrDefault(candidate => candidate.Id == SystemGraphIds.Definition(node.Identity.ResourceUid))?.DisplayName
             is { Length: > 0 } label ? label : node.Identity.Name;
-    private async Task LoadAsync()
+    private async Task LoadAsync(bool preserveWorkspace = false)
     {
         cancellation?.Cancel(); cancellation?.Dispose();
         var pending = cancellation = new();
         var current = ++revision;
         var selectedSystem = system?.Uid;
-        loading = true; inspectorOpen = false; overlayNotes = null; page = null; diagramPage = null; windowOffset = 0; truncated = false;
+        loading = true; inspectorOpen = false; overlayNotes = null; page = preserveWorkspace && page is { } previous ? previous with { Nodes = [], Relations = [], Scopes = [] } : null; diagramPage = null; windowOffset = 0; truncated = false;
         selected = null; system = null; systems = []; error = null; actionError = null; diagramFailed = false;
         Task groups = Task.CompletedTask;
         var buffer = new SystemGraphStreamBuffer();
@@ -108,7 +108,7 @@ public partial class SystemExplorer
             if (current != revision) return;
             contextScope = actor; ownerScope = owner; contextReady = true;
             deploymentWorkspaces = context.Contexts.Where(value => value.Kind == Agentstration.Web.Components.State.ConsoleContextKind.Workspace).ToArray();
-            namespaceInput = NamespaceQuery ?? ResourceNamespace.DefaultValue;
+            namespaceInput = (localExploration ? explorationNamespace?.Value : NamespaceQuery) ?? ResourceNamespace.DefaultValue;
             var ns = ResourceNamespace.Parse(namespaceInput);
             resourceNamespace = ns;
             canWrite = context.Permissions.Contains("resources/write"); canDelete = context.Permissions.Contains("resources/delete");
@@ -143,7 +143,8 @@ public partial class SystemExplorer
         {
             if (current == revision)
             {
-                buffer.Clear(); page = null; diagramPage = null; selected = null; overlayNotes = null;
+                buffer.Clear(); page = preserveWorkspace && page is { } failedPage ? failedPage with { Nodes = [], Relations = [], Scopes = [] } : null; diagramPage = null; selected = null; overlayNotes = null;
+                summary = null; visualPage = null; selectedLink = null; inspectorOpen = false;
                 system = null; systems = []; ResetPerspectiveState(); error = T("LoadFailed");
             }
         }

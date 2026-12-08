@@ -44,7 +44,7 @@ public sealed partial class SystemExplorerTests
         var second = page.Find("[data-testid=explorer-selection] a").GetAttribute("href")!;
         Assert.AreNotEqual(first, second);
         Assert.IsEmpty(page.FindAll("form input[required]"), "Read-only operators cannot author systems.");
-        await page.Find("input[type=checkbox]").ChangeAsync(false);
+        await page.FindAll(".explorer-display-controls button")[1].ClickAsync();
         Assert.HasCount(2, page.FindAll("[data-testid=explorer-node]"));
         Assert.IsEmpty(page.FindComponents<Agentstration.Web.SystemExplorer.SystemGraphDiagram>());
     }

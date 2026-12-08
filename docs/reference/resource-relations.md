@@ -303,9 +303,19 @@ resources/generations remain in the inventory and JSON export; the default
 visual summary groups only presentation.
 
 The inventories open in a collapsible left navigator by default. A dock control
-places the full tables below the diagram, across the complete workspace width.
+in the inventory header places the full tables below the diagram, across the complete workspace width.
 The navigator retains search, filters, pagination and the Resources/Links tabs.
-Panels can close independently to maximize the canvas.
+Panels can close independently to maximize the canvas. The centered designer-style
+toolbar only toggles the two panes, switches Graph/List presentation, and exposes
+one fullscreen control. Moving the inventory remains a separate action in its
+own header, with the destination indicated by its icon and accessible label.
+
+Drag the visible separators to resize either side pane or the lower inventory.
+Arrow keys adjust a focused separator by 10 pixels; Home/End reach its bounds.
+Side-pane bounds reserve room for the canvas; compact workspaces use overlay
+panes instead. Sizes remain local to the workspace across docking and fullscreen.
+The right header contains a compact Center control and Close action; shared family
+previews and operational sections scroll within the stage height.
 
 Selecting a diagram node or inventory row opens the adjacent inspector. Selecting
 a link shows its readable endpoints, source fields and exact evidence; endpoint
@@ -319,7 +329,12 @@ The native modal fills the complete viewport, with no inherited modal width,
 padding or outer scrolling. Diagram and inspector share the same bounded stage;
 the preview scrolls internally. Centering is a local camera action, preserves the
 URL/fullscreen state and moves the graph window when needed. It does not navigate
-or fetch a different neighborhood.
+or fetch a different neighborhood. **Explore dependencies** is a distinct inventory
+action: it streams the exact selected root and its namespace inside the same
+workspace, using the existing actor context. It preserves fullscreen, panel sizes
+and local list state without URL navigation. Failed exploration clears previous
+metadata while keeping the modal and its error visible. **All resources** returns
+to the namespace inventory through the same internal loading path.
 
 Connected Services may expose explicitly typed Standard literal HTTP(S) origins
 as auxiliary external-service nodes. They use a cloud icon, neutral browser shape

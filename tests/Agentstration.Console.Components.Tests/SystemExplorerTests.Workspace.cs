@@ -13,6 +13,69 @@ namespace Agentstration.Web.Tests;
 public sealed partial class SystemExplorerTests
 {
     [TestMethod]
+    public async Task FailedInternalExplorationKeepsTheModalAndClearsThePreviousObservation()
+    {
+        using var locale = new TestCultureScope("en-US");
+        var client = new StreamClient(); using var context = StreamContext(client);
+        var node = StreamNode(client.Owner, "previous-private-observation"); var epoch = Guid.NewGuid();
+        var cut = context.Render<Agentstration.Web.Components.Pages.SystemExplorer>();
+        await client.Push(client.Owner, new(epoch,1,"start",DateTimeOffset.UnixEpoch,[],[],[]));
+        await client.Push(client.Owner, new(epoch,2,"append",DateTimeOffset.UnixEpoch,[node],[],[]));
+        await client.Push(client.Owner, new(epoch,3,"complete",DateTimeOffset.UnixEpoch,[],[],[]));
+        client.For(client.Owner).Writer.TryComplete();
+        cut.WaitForAssertion(() => Assert.AreEqual("false", cut.Find(".explorer-workspace").GetAttribute("aria-busy")));
+        await cut.Find(".explorer-library-toggle").ClickAsync();
+        await cut.Find("[data-inventory-dock]").ClickAsync();
+        await cut.Find(".explorer-maximize").ClickAsync();
+        await cut.Find(".explorer-explore").ClickAsync();
+        cut.WaitForAssertion(() => { Assert.HasCount(2, client.Roots); Assert.IsEmpty(cut.FindAll("[data-testid=explorer-node]")); });
+        Assert.HasCount(1, cut.FindAll(".is-maximized"));
+        Assert.DoesNotContain("previous-private-observation", cut.Markup, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task ExplorationAndPanelSizingPreserveFullscreenActorAndExactNamespace()
+    {
+        using var locale = new TestCultureScope("en-US");
+        var client = new StreamClient(); using var context = StreamContext(client);
+        var node = StreamNode(ResourceScopeRef.Instance, "same-name");
+        node = node with { Identity = node.Identity with { Namespace = new("qualified") } };
+        client.Photo = new([node], [], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
+        var cut = context.Render<Agentstration.Web.Components.Pages.SystemExplorer>();
+        cut.WaitForElement("[data-testid=explorer-node]");
+        await cut.Find(".explorer-library-toggle").ClickAsync();
+        await cut.Find("[data-inventory-dock]").ClickAsync();
+        await cut.Find(".explorer-maximize").ClickAsync();
+        var url = context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri;
+        await cut.Find(".explorer-explore").ClickAsync();
+        cut.WaitForAssertion(() => { Assert.HasCount(2, client.Roots); Assert.AreEqual("false", cut.Find(".explorer-workspace").GetAttribute("aria-busy")); });
+        Assert.AreEqual(node.Id, client.Roots[^1]);
+        Assert.AreEqual(node.Identity.Namespace, client.RootNamespaces[^1]);
+        Assert.AreEqual(url, context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri);
+        Assert.HasCount(1, cut.FindAll(".is-maximized"));
+        Assert.HasCount(1, cut.FindAll(".explorer-maximize"));
+        Assert.IsEmpty(cut.FindAll(".explorer-workspace-toolbar [data-inventory-dock]"));
+        var behavior = cut.FindComponent<SystemExplorerWorkspaceBehavior>();
+        await behavior.InvokeAsync(() => behavior.Instance.ResizePane("inspector", 430));
+        Assert.Contains("--explorer-inspector-width:430px", cut.Find(".explorer-workspace").GetAttribute("style")!);
+        await cut.Find(".explorer-maximize").ClickAsync();
+        Assert.Contains("--explorer-inspector-width:430px", cut.Find(".explorer-workspace").GetAttribute("style")!);
+        await cut.Find(".explorer-all").ClickAsync();
+        cut.WaitForAssertion(() => Assert.HasCount(3, client.Roots));
+        Assert.IsNull(client.Roots[^1]);
+    }
+
+    [TestMethod]
+    public void PaneSizingBoundsAreIndependentAndUnknownHandlesDoNotChangeLayout()
+    {
+        var sizes = new SystemExplorerPaneSizes();
+        Assert.AreEqual(new SystemExplorerPaneSizes(520,352,288), sizes.Resize("library", int.MaxValue));
+        Assert.AreEqual(new SystemExplorerPaneSizes(272,280,288), sizes.Resize("inspector", int.MinValue));
+        Assert.AreEqual(new SystemExplorerPaneSizes(272,352,600), sizes.Resize("bottom", 10000));
+        Assert.AreSame(sizes, sizes.Resize("arbitrary", 450));
+    }
+
+    [TestMethod]
     public async Task DockedWorkspaceKeepsTablesOutsideTheStageAndCentersWithoutNavigation()
     {
         using var locale = new TestCultureScope("en-US");
@@ -29,7 +92,7 @@ public sealed partial class SystemExplorerTests
         Assert.IsEmpty(cut.FindAll(".explorer-stage [data-testid=explorer-resources]"));
         await cut.FindAll("[data-testid=explorer-node]")[1].QuerySelector("button")!.ClickAsync();
         Assert.HasCount(1, cut.FindAll(".explorer-stage [data-testid=explorer-selection]"));
-        await cut.Find("[data-selection-maximize]").ClickAsync();
+        await cut.Find(".explorer-maximize").ClickAsync();
         var navigation = context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
         var location = navigation.Uri;
         await cut.Find("[data-selection-center]").ClickAsync();
@@ -61,7 +124,7 @@ public sealed partial class SystemExplorerTests
         var preview = cut.FindComponent<Stub<ConsoleResourcePreview>>().Instance.Parameters;
         Assert.AreEqual(ScopedResourceAddress.Create(owner, ResourceNamespace.Default, "Agent", "resource-40"), preview.Get(p => p.Address));
         Assert.AreEqual(new ResourcePreviewExpectation(client.Owner, nodes[40].Identity.ResourceUid, 3, "saved"), preview.Get(p => p.Expectation));
-        await cut.Find("[data-selection-maximize]").ClickAsync();
+        await cut.Find(".explorer-maximize").ClickAsync();
         cut.WaitForElement(".explorer-workspace.is-maximized");
         Assert.HasCount(5, cut.FindAll("[data-testid=explorer-node]"));
         Assert.HasCount(1, cut.FindAll("[data-testid=explorer-selection]"));

@@ -328,8 +328,8 @@
   <data name="RelationsKind.ExtensionBundleInstallation" xml:space="preserve"><value>Extension installation</value></data>
   <data name="WorkspaceTitle" xml:space="preserve"><value>Resources and links</value></data>
   <data name="WorkspaceLists" xml:space="preserve"><value>Observed resources and links</value></data>
-  <data name="WorkspaceResourceSearch" xml:space="preserve"><value>Search received resources…</value></data>
-  <data name="WorkspaceLinkSearch" xml:space="preserve"><value>Search received links…</value></data>
+  <data name="WorkspaceResourceSearch" xml:space="preserve"><value>Search resources…</value></data>
+  <data name="WorkspaceLinkSearch" xml:space="preserve"><value>Search links…</value></data>
   <data name="WorkspaceInspect" xml:space="preserve"><value>Preview</value></data>
   <data name="WorkspaceSource" xml:space="preserve"><value>Source</value></data>
   <data name="WorkspaceTarget" xml:space="preserve"><value>Target</value></data>
@@ -363,4 +363,12 @@
   <data name="WorkspaceDockBelow" xml:space="preserve"><value>Move tables below the diagram</value></data>
   <data name="WorkspaceHideInspector" xml:space="preserve"><value>Hide information panel</value></data>
   <data name="WorkspaceShowInspector" xml:space="preserve"><value>Show information panel</value></data>
+  <data name="WorkspaceControls" xml:space="preserve"><value>Diagram controls</value></data>
+  <data name="WorkspacePanels" xml:space="preserve"><value>Panels</value></data>
+  <data name="WorkspaceDisplay" xml:space="preserve"><value>Display</value></data>
+  <data name="WorkspaceLibraryTitle" xml:space="preserve"><value>Inventory</value></data>
+  <data name="WorkspaceResizeLibrary" xml:space="preserve"><value>Resize the resource panel</value></data>
+  <data name="WorkspaceResizeInspector" xml:space="preserve"><value>Resize the information panel</value></data>
+  <data name="WorkspaceResizeBottom" xml:space="preserve"><value>Resize the lower inventory</value></data>
+  <data name="WorkspaceList" xml:space="preserve"><value>List</value></data>
 </root>

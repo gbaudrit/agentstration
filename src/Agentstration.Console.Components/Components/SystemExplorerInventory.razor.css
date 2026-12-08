@@ -20,3 +20,9 @@
 .is-navigator ::deep .collection-actions,.is-navigator ::deep th:last-child,.is-navigator ::deep .collection-view-switch { display:none; }
 .is-navigator ::deep .collection-cards > li { padding:.65rem; gap:.3rem; }
 .is-navigator ::deep .collection-cards dl { margin:.3rem 0 0; }
+
+.explorer-inventory ::deep .collection-primary-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
+.explorer-inventory ::deep .collection-primary-actions button { display:inline-flex; align-items:center; justify-content:center; gap:.35rem; white-space:nowrap; padding:.45rem .65rem; font-size:.75rem; }
+.explorer-inventory ::deep .collection-primary-actions svg { width:1rem; height:1rem; flex-shrink:0; }
+.explorer-inventory ::deep .collection-actions { min-width:11rem; }
+.explorer-inventory ::deep .collection-reference { overflow-wrap:anywhere; }

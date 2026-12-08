@@ -14,9 +14,9 @@
             <ResourceCollectionTemplate TItem="SystemGraphNode" Title="@T("Resources")" ShowHeader="false" Compact SearchEnabled
                 SearchLabel="@T("WorkspaceResourceSearch")" SearchPlaceholder="@T("WorkspaceResourceSearch")"
                 IdentityColumn="NodeIdentity" Columns="NodeColumns" Items="ResourceItems" Query="ResourceQuery" QueryChanged="ResourceQueryChanged"
-                Pagination="@Pagination(ResourceQuery, FilteredNodes.Count)" LoadState="Ready" RowTestId="explorer-node" TestId="explorer-resources"
+                Pagination="@Pagination(ResourceQuery, FilteredNodes.Count)" LoadState="InventoryLoadState" RowTestId="explorer-node" TestId="explorer-resources"
                 ItemAttributes="@(node => new Dictionary<string, object> { ["aria-selected"] = (SelectedNode == node.Id).ToString().ToLowerInvariant() })">
-                <ItemActions Context="node"><button type="button" class="button-secondary" @onclick="() => NodeSelected.InvokeAsync(node.Id)"><TablerIcon Name="eye" />@T("WorkspaceInspect")</button>@if (!Navigator && NeighborsHref is not null) { <a href="@NeighborsHref(node)">@T("Neighbors")</a> }</ItemActions>
+                <ItemActions Context="node"><CollectionActions ResourceName="@Name(node)"><Primary><button type="button" class="button-secondary" @onclick="() => NodeSelected.InvokeAsync(node.Id)"><TablerIcon Name="eye" />@T("WorkspaceInspect")</button>@if (!Navigator && ExploreRequested.HasDelegate) { <button type="button" class="button-secondary explorer-explore" disabled="@Loading" @onclick="() => ExploreRequested.InvokeAsync(node.Id)"><TablerIcon Name="hierarchy" />@T("Neighbors")</button> }</Primary></CollectionActions></ItemActions>
             </ResourceCollectionTemplate>
         </div>
     }
@@ -26,7 +26,7 @@
             <ResourceCollectionTemplate TItem="SystemExplorerLink" Title="@T("WorkspaceLinks")" ShowHeader="false" Compact SearchEnabled
                 SearchLabel="@T("WorkspaceLinkSearch")" SearchPlaceholder="@T("WorkspaceLinkSearch")"
                 IdentityColumn="LinkIdentity" Columns="LinkColumns" Items="LinkItems" Query="LinkQuery" QueryChanged="LinkQueryChanged"
-                Pagination="@Pagination(LinkQuery, FilteredLinks.Count)" LoadState="Ready" RowTestId="explorer-link" TestId="explorer-links"
+                Pagination="@Pagination(LinkQuery, FilteredLinks.Count)" LoadState="InventoryLoadState" RowTestId="explorer-link" TestId="explorer-links"
                 ItemAttributes="@(link => new Dictionary<string, object> { ["aria-selected"] = (SelectedLink == link.Id).ToString().ToLowerInvariant() })">
                 <ItemActions Context="link"><button type="button" class="button-secondary" @onclick="() => LinkSelected.InvokeAsync(link.Id)"><TablerIcon Name="eye" />@T("WorkspaceInspect")</button></ItemActions>
             </ResourceCollectionTemplate>
@@ -43,7 +43,8 @@
     [Parameter, EditorRequired] public Func<string, string> NodeState { get; set; } = null!;
     [Parameter, EditorRequired] public Func<string, string> RelationKind { get; set; } = null!;
     [Parameter, EditorRequired] public Func<SystemExplorerLink, string> LinkTitle { get; set; } = null!;
-    [Parameter] public Func<SystemGraphNode, string>? NeighborsHref { get; set; }
+    [Parameter] public EventCallback<string> ExploreRequested { get; set; }
+    [Parameter] public bool Loading { get; set; }
     [Parameter] public string? SelectedNode { get; set; }
     [Parameter] public string? SelectedLink { get; set; }
     [Parameter] public EventCallback<string> NodeSelected { get; set; }
@@ -52,7 +53,7 @@
     [Parameter] public EventCallback<SystemExplorerInventoryState> StateChanged { get; set; }
     private readonly string id = "explorer-lists-" + Guid.NewGuid().ToString("N");
     private ElementReference resourcesTab, linksTab;
-    private static readonly ResourceLoadState Ready = new(ResourceLoadStatus.Ready);
+    private ResourceLoadState InventoryLoadState => new(Loading && Nodes.Count == 0 ? ResourceLoadStatus.Loading : ResourceLoadStatus.Ready);
     private string T(string key) => Localizer[key];
     private string Kind(SystemGraphNode node) => node.ExternalService is null ? node.Identity.Kind : "ExternalService";
     private string KindLabel(string kind) { var label = Localizer["RelationsKind." + kind]; return label.ResourceNotFound ? kind : label.Value; }

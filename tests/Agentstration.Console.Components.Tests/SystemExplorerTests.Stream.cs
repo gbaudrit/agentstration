@@ -36,9 +36,10 @@ public sealed partial class SystemExplorerTests
         await client.Push(client.Owner, new(epoch, 3, "append", DateTimeOffset.UnixEpoch, [provider], [], []));
         page.WaitForAssertion(() => Assert.AreEqual("Friendly extension", page.FindAll("[data-testid=explorer-node]")[0].QuerySelector("button")!.TextContent));
         Assert.AreEqual("Other extension", page.FindAll("[data-testid=explorer-node]")[1].QuerySelector("button")!.TextContent);
+        await page.Find(".explorer-library-toggle").ClickAsync();
         await page.Find("button[aria-label='" + (culture == "fr-FR" ? "Placer les tableaux sous le diagramme" : "Move tables below the diagram") + "']").ClickAsync();
-        Assert.AreEqual(explore, page.FindAll("[data-testid=explorer-node]")[0].QuerySelector("a")!.TextContent);
-        Assert.Contains("namespace=other", page.FindAll("[data-testid=explorer-node]")[1].QuerySelector("a")!.GetAttribute("href")!);
+        Assert.AreEqual(explore, page.FindAll("[data-testid=explorer-node]")[0].QuerySelector(".explorer-explore")!.TextContent);
+        Assert.HasCount(2, page.FindComponents<Agentstration.Web.Components.SystemExplorerInventory>().Single().Instance.Nodes.Select(node => node.Identity.Namespace).Distinct());
         page.WaitForAssertion(() =>
         {
             var diagram = (SystemGraphPage)context.JSInterop.Invocations.Last(call => call.Identifier == "render").Arguments[1]!;
