@@ -16,7 +16,7 @@ public partial class SystemExplorer
     [SupplyParameterFromQuery(Name = "compare")] public string? CompareQuery { get; set; }
     [SupplyParameterFromQuery(Name = "deployment")] public Guid? DeploymentQuery { get; set; }
     [SupplyParameterFromQuery(Name = "configuration")] public Guid? ConfigurationQuery { get; set; }
-    private string Perspective => ViewQuery is "definition" or "deployment" ? ViewQuery : "resources";
+    private string Perspective => localExploration ? "resources" : ViewQuery is "definition" or "deployment" ? ViewQuery : "resources";
     private AgentDefinitionCatalog? catalog;
     private IReadOnlyList<AgentDeploymentView> assignments = [];
     private AgentDeploymentView? assignment;
@@ -31,7 +31,7 @@ public partial class SystemExplorer
     private IReadOnlyList<ConsoleContextOption> deploymentWorkspaces = [];
     private string deploymentName = "", deploymentEnvironment = "production", deploymentTargetId = "", deploymentTargetName = "";
     private string deploymentTargetKind = "worker-pool", deploymentRuntime = "awp-worker", deploymentRevision = "";
-    private string ActiveRoot => graphRoot ?? RootQuery ?? "";
+    private string ActiveRoot => graphRoot ?? (localExploration ? explorationRoot : RootQuery) ?? "";
     private bool HasPlacement => diagramOptions?.Placements?.Count > 0;
     private bool CanAssign => canWrite && contextScope.Kind == ResourceScopeKind.Workspace && catalog?.Revisions.Count > 0 && !loading && !busy;
     private bool CanReassign => CanAssign && assignment?.ScopeRef == contextScope;
@@ -48,8 +48,8 @@ public partial class SystemExplorer
     {
         catalog = null; assignments = []; assignment = null; configuration = null; definitionRoots = [];
         diagramOptions = null; deploymentObservation = null; perspectiveError = null; observing = false;
-        graphRoot = RootQuery;
-        if (Perspective == "resources") return [RootQuery];
+        graphRoot = localExploration ? explorationRoot : RootQuery;
+        if (Perspective == "resources") return [graphRoot];
         if (RootQuery?.StartsWith("resource:", StringComparison.Ordinal) == true && Guid.TryParse(RootQuery[9..], out var uid))
         {
             var definitions = await Client.DefinitionsAsync(actor, uid, ct);

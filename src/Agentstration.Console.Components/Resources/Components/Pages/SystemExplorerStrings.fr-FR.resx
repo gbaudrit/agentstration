@@ -328,8 +328,8 @@
   <data name="RelationsKind.ExtensionBundleInstallation" xml:space="preserve"><value>Installation d’extension</value></data>
   <data name="WorkspaceTitle" xml:space="preserve"><value>Ressources et liaisons</value></data>
   <data name="WorkspaceLists" xml:space="preserve"><value>Ressources et liaisons observées</value></data>
-  <data name="WorkspaceResourceSearch" xml:space="preserve"><value>Rechercher une ressource reçue…</value></data>
-  <data name="WorkspaceLinkSearch" xml:space="preserve"><value>Rechercher une liaison reçue…</value></data>
+  <data name="WorkspaceResourceSearch" xml:space="preserve"><value>Rechercher une ressource…</value></data>
+  <data name="WorkspaceLinkSearch" xml:space="preserve"><value>Rechercher une liaison…</value></data>
   <data name="WorkspaceInspect" xml:space="preserve"><value>Aperçu</value></data>
   <data name="WorkspaceSource" xml:space="preserve"><value>Source</value></data>
   <data name="WorkspaceTarget" xml:space="preserve"><value>Cible</value></data>
@@ -363,4 +363,12 @@
   <data name="WorkspaceDockBelow" xml:space="preserve"><value>Placer les tableaux sous le diagramme</value></data>
   <data name="WorkspaceHideInspector" xml:space="preserve"><value>Masquer le panneau d’informations</value></data>
   <data name="WorkspaceShowInspector" xml:space="preserve"><value>Afficher le panneau d’informations</value></data>
+  <data name="WorkspaceControls" xml:space="preserve"><value>Commandes du diagramme</value></data>
+  <data name="WorkspacePanels" xml:space="preserve"><value>Panneaux</value></data>
+  <data name="WorkspaceDisplay" xml:space="preserve"><value>Affichage</value></data>
+  <data name="WorkspaceLibraryTitle" xml:space="preserve"><value>Inventaire</value></data>
+  <data name="WorkspaceResizeLibrary" xml:space="preserve"><value>Redimensionner le panneau des ressources</value></data>
+  <data name="WorkspaceResizeInspector" xml:space="preserve"><value>Redimensionner le panneau d’informations</value></data>
+  <data name="WorkspaceResizeBottom" xml:space="preserve"><value>Redimensionner l’inventaire inférieur</value></data>
+  <data name="WorkspaceList" xml:space="preserve"><value>Liste</value></data>
 </root>

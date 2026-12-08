@@ -1,4 +1,5 @@
 using Agentstration.SystemGraph.Contracts;
+using Agentstration.Resources;
 using Agentstration.Web.Console;
 using Agentstration.Web.SystemExplorer;
 using Microsoft.AspNetCore.Components;
@@ -10,6 +11,24 @@ public partial class SystemExplorer
 {
     private bool inspectorOpen, maximized, libraryOpen, inventoryBelow;
     private string? pendingCenter;
+    private bool localExploration;
+    private string? explorationRoot;
+    private ResourceNamespace? explorationNamespace;
+    private SystemExplorerPaneSizes paneSizes = new();
+    private async Task ExploreNodeAsync(string id)
+    {
+        var node = page?.Nodes.FirstOrDefault(value => value.Id == id);
+        if (node is null || loading) return;
+        localExploration = true; explorationRoot = node.Id; explorationNamespace = node.Identity.Namespace;
+        showDiagram = true; pendingCenter = node.Id;
+        await LoadAsync(preserveWorkspace: true);
+    }
+    private async Task ExploreAllAsync()
+    {
+        if (loading) return;
+        localExploration = true; explorationRoot = null; explorationNamespace = resourceNamespace;
+        await LoadAsync(preserveWorkspace: true);
+    }
     private bool HasCanvas => showDiagram && !diagramFailed && page?.Nodes.Count > 0
         && (Perspective != "deployment" || configuration is not null && (diagramOptions?.Mode != "observed" || HasPlacement));
     private readonly string workspaceTitleId = "explorer-workspace-" + Guid.NewGuid().ToString("N");

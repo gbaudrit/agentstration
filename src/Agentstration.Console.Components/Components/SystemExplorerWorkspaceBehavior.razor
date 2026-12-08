@@ -1,0 +1,36 @@
+@namespace Agentstration.Web.Components
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@code {
+    [Parameter, EditorRequired] public string RootId { get; set; } = "";
+    [Parameter, EditorRequired] public SystemExplorerPaneSizes Sizes { get; set; } = new();
+    [Parameter] public EventCallback<SystemExplorerPaneSizes> SizesChanged { get; set; }
+    private IJSObjectReference? module, observer;
+    private DotNetObjectReference<SystemExplorerWorkspaceBehavior>? reference;
+    private bool disposed;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || disposed) return;
+        module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Agentstration.Console.Components/system-explorer-workspace.js");
+        if (disposed) { await module.DisposeAsync(); return; }
+        reference = DotNetObjectReference.Create(this);
+        observer = await module.InvokeAsync<IJSObjectReference>("observeWorkspace", RootId, reference);
+        if (disposed && observer is not null) await observer.InvokeVoidAsync("dispose");
+    }
+    [JSInvokable]
+    public Task ResizePane(string pane, int value) => disposed ? Task.CompletedTask : SizesChanged.InvokeAsync(Sizes.Resize(pane, value));
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        try
+        {
+            if (observer is not null) { await observer.InvokeVoidAsync("dispose"); await observer.DisposeAsync(); }
+            if (module is not null) await module.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+        catch (OperationCanceledException) { }
+        reference?.Dispose();
+        GC.SuppressFinalize(this);
+    }
+}

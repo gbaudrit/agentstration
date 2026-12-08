@@ -37,7 +37,7 @@ public sealed partial class SystemExplorerTests
         await page.InvokeAsync(() => instance.SelectLink(id));
         page.WaitForAssertion(() => Assert.Contains("Relay", page.Find("section[aria-label='" + details + "']").TextContent));
         Assert.Contains(set.Id, page.Find("section[aria-label='" + details + "']").TextContent);
-        await page.FindAll("label").Single(label => label.TextContent.Contains(technical, StringComparison.Ordinal)).QuerySelector("input")!.ChangeAsync(true);
+        await page.Find("button[aria-label='" + technical + "']").ClickAsync(new());
         page.WaitForAssertion(() => Assert.HasCount(5, page.FindComponent<SystemGraphDiagram>().Instance.Page.Nodes));
         Assert.IsEmpty(page.FindAll("section[aria-label='" + details + "']"));
         await page.InvokeAsync(() => instance.SelectLink(id));
