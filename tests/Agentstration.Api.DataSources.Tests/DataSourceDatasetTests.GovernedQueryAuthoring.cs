@@ -58,6 +58,16 @@ public sealed partial class DataSourceDatasetTests
         var projected = preview.Shape.RowSchema.GetProperty("properties").EnumerateObject().Select(value => value.Name);
         CollectionAssert.AreEqual(new[] { "title" }, projected.ToArray());
         Assert.AreEqual("title", preview.EffectiveQuery.GetProperty("$select").GetString());
+
+        var contextScopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        using (contextScopes.PushInstance(fixture.Context with
+        {
+            Restriction = new(Guid.NewGuid(), fixture.Context.WorkspaceId, new HashSet<string> { AuthorizationPermissions.RunsRead })
+        }))
+        {
+            await queries.PreviewAsync(new(definition), default);
+            await Assert.ThrowsAsync<AuthorizationDeniedException>(() => queries.PreviewAsync(new(definition, new()), default));
+        }
         var draft = await queries.CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,

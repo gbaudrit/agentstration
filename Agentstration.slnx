@@ -29,6 +29,9 @@
   <Folder Name="/awp/">
     <Project Path="awp/src/Agentstration.Awp.Abstractions/Agentstration.Awp.Abstractions.csproj" />
   </Folder>
+  <Folder Name="/json-schema-to-edm/">
+    <Project Path="json-schema-to-edm/src/Agentstration.JsonSchemaToEdm/Agentstration.JsonSchemaToEdm.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/Agentstration.DependencyGraph/Agentstration.DependencyGraph.csproj" />
     <Project Path="src/Agentstration.ResourceGraph.Contracts/Agentstration.ResourceGraph.Contracts.csproj" />

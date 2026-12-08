@@ -22,7 +22,7 @@ public sealed partial class DataSourceDocumentAccessService
             AcquisitionScope = scope,
             Contract = new(new("", "", "", ""))
         };
-        var (resource, workspace) = await AuthorizeAsync(selection, false, ct);
+        var (resource, workspace) = await AuthorizeAsync(selection, ct);
         if (acquisitionId is null && resource.Definition.Dataset is
         { Retained: false, Lifecycle.AllowDirect: true } or { Structured: not null })
             return await DescribeSourceModelAsync(resource, selection, ct);
@@ -45,7 +45,7 @@ public sealed partial class DataSourceDocumentAccessService
             AcquisitionScope = scope,
             Contract = new(new("", "", "", ""))
         };
-        var (resource, _) = await AuthorizeAsync(selection, false, ct);
+        var (resource, _) = await AuthorizeAsync(selection, ct);
         return await DescribeSourceModelAsync(resource, selection, ct);
     }
 
@@ -66,9 +66,9 @@ public sealed partial class DataSourceDocumentAccessService
         catch (DataSpaceException exception) { throw Error(exception.Code); }
     }
 
-    private async Task<DataSourceDocumentDescription> ResolveDirectAsync(DataSourceDocumentSelection selection, CancellationToken ct)
+    private async Task<DataSourceDocumentDescription> ResolveDirectAsync(DataSourceResource source,
+        DataSourceDocumentSelection selection, CancellationToken ct)
     {
-        var (source, _) = await AuthorizeAsync(selection, false, ct);
         var description = await DescribeDirectAsync(source, selection, ct);
         if (selection.Contract != description.Selection.Contract) throw Error("data_source_document_contract_mismatch");
         return description;
@@ -101,13 +101,11 @@ public sealed partial class DataSourceDocumentAccessService
         return new(selection with { Contract = contract }, "", Guid.Empty, "", description);
     }
 
-    private async Task<DataSourceDocumentQueryResult> QueryDirectAsync(DataSourceDocumentSelection selection,
-        DataSourceDocumentQueryRequest request, CancellationToken ct)
+    private async Task<DataSourceDocumentQueryResult> QueryDirectAsync(DataSourceResource source,
+        DataSourceDocumentSelection selection, DataSourceDocumentQueryRequest request, RequestContext caller, CancellationToken ct)
     {
         if (queryProfile is null || datasets is null || request.AcquisitionId is not null)
             throw Error("data_source_query_acquisition_not_applicable");
-        var (source, _) = await AuthorizeAsync(selection, true, ct);
-        var caller = execution.RequireContext("data_source_context_required");
         var description = await DescribeDirectAsync(source, selection, ct);
         if (selection.Contract != description.Selection.Contract || request.Profile is not null && request.Profile != selection.Contract.Profile)
             throw Error("data_source_document_contract_mismatch");

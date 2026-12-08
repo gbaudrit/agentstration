@@ -15,7 +15,7 @@ public sealed partial class DataSourceDocumentAccessService
     private async Task<DataSourceDocumentDescription> DescribeStandaloneAsync(
         DataSourceDocumentSelection selection, DataSpaceMaterializationReference publication, CancellationToken ct)
     {
-        var consumer = await AuthorizeStandaloneAsync(selection, publication, ct);
+        var consumer = ValidateStandaloneSelection(selection, publication);
         try
         {
             var capabilities = await structured!.DescribeAsync(publication, consumer, ct, selection.ReadModelRevisionUid);
@@ -26,11 +26,9 @@ public sealed partial class DataSourceDocumentAccessService
     }
 
     private async Task<DataSourceDocumentQueryResult> QueryStandaloneAsync(DataSourceDocumentSelection selection,
-        DataSpaceMaterializationReference publication, DataSourceDocumentQueryRequest request, CancellationToken ct)
+        DataSpaceMaterializationReference publication, DataSourceDocumentQueryRequest request, RequestContext caller, CancellationToken ct)
     {
-        var consumer = await AuthorizeStandaloneAsync(selection, publication, ct);
-        var caller = execution.RequireContext("data_source_context_required");
-        await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, ct);
+        var consumer = ValidateStandaloneSelection(selection, publication);
         if (request.AcquisitionId is not null || request.Profile != selection.Contract.Profile)
             throw Error("data_source_document_query_invalid");
         var hash = Hash(selection);
@@ -79,11 +77,9 @@ public sealed partial class DataSourceDocumentAccessService
         catch (DataSpaceException exception) { throw Error(exception.Code); }
     }
 
-    private async Task<StorageResolutionContext> AuthorizeStandaloneAsync(DataSourceDocumentSelection selection,
-        DataSpaceMaterializationReference publication, CancellationToken ct)
+    private StorageResolutionContext ValidateStandaloneSelection(DataSourceDocumentSelection selection,
+        DataSpaceMaterializationReference publication)
     {
-        var context = execution.RequireContext("data_source_context_required");
-        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsRead, ct);
         if (structured is null || selection.Source is null || selection.Contract?.Profile is null
             || publication.Address.Kind != DataSpaceResourceKinds.DataSpace || publication.Address.Name != selection.Source.Name
             || publication.Address.ScopeRef != selection.Source.ScopeRef || publication.Address.Namespace != selection.Source.Namespace

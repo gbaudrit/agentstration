@@ -220,26 +220,15 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
     public async Task<DataSourceQueryPreview> PreviewAsync(DataSourceQueryPreviewRequest request, CancellationToken ct)
     {
         var definition = Normalize(request.Definition);
-        var selection = definition.Selection;
-        if (request.Execution?.AcquisitionId is { } acquisitionId && !selection.Direct)
-        {
-            var sample = await documents.AuthoringSourceAsync(selection.Source, selection.SourceUid, selection.AcquisitionScope, acquisitionId, ct);
-            selection = selection with
-            {
-                Mode = DataSourceDocumentSelectionModes.Exact,
-                AcquisitionId = sample.AcquisitionId,
-                AcquisitionUid = sample.AcquisitionUid
-            };
-        }
-        var description = await documents.ResolveAsync(selection, ct);
+        var description = await documents.ResolveAsync(definition.Selection, request.Execution?.AcquisitionId, ct);
         var shape = DescribeShape(definition, description.Documents) ?? throw Error("data_source_query_invalid");
         if (request.Execution is null) return new(shape, null, shape.Query);
         if (request.Execution.Cursor is not null) throw Error("data_source_query_cursor_invalid");
         var effective = profile.Apply(definition, shape, request.Execution);
-        var result = await documents.QueryAsync(selection, new()
+        var result = await documents.QueryAsync(description.Selection, new()
         {
             Query = effective,
-            Profile = selection.Contract.Profile,
+            Profile = description.Selection.Contract.Profile,
             PageSize = request.Execution.PageSize
         }, ct);
         return new(shape, result with { NextCursor = null }, effective);

@@ -35,7 +35,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         var description = await StructuredDescriptionAsync(acquisition, retained, ct);
         var profile = description.QueryProfiles.FirstOrDefault() ?? throw Error("data_source_document_contract_mismatch");
         var selection = Selection(acquisition, StructuredContract(description, profile));
-        _ = await AuthorizeAsync(selection, false, ct);
+        _ = await AuthorizeAsync(selection, ct);
         return new(selection, acquisition.Name, acquisition.Uid, retained.PublicationId, description);
     }
 
@@ -43,16 +43,31 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         DataSourceDocumentQueryRequest request, CancellationToken ct) =>
         await QueryAsync((await DescribeAsync(ns, id, ct)).Selection, request, ct);
 
-    public async Task<DataSourceDocumentDescription> ResolveAsync(DataSourceDocumentSelection selection, CancellationToken ct)
+    public Task<DataSourceDocumentDescription> ResolveAsync(DataSourceDocumentSelection selection, CancellationToken ct) =>
+        ResolveAsync(selection, null, ct);
+
+    internal async Task<DataSourceDocumentDescription> ResolveAsync(DataSourceDocumentSelection selection,
+        string? previewAcquisitionId, CancellationToken ct)
     {
-        if (selection.Direct) return await ResolveDirectAsync(selection, ct);
+        var caller = await RequireReadAsync(ct);
         if (selection.DataSpacePublication is { } standalone)
+        {
+            if (selection.Direct || previewAcquisitionId is not null) throw Error("data_source_query_acquisition_not_applicable");
             return await DescribeStandaloneAsync(selection, standalone, ct);
-        var (source, workspace) = await AuthorizeAsync(selection, false, ct);
+        }
+        var (source, workspace) = await AuthorizeSourceAsync(selection, caller, ct);
+        if (selection.Direct) return await ResolveDirectAsync(source, selection, ct);
+
+        var acquisitionSelection = previewAcquisitionId is null ? selection : selection with
+        {
+            Mode = DataSourceDocumentSelectionModes.Latest,
+            AcquisitionId = null,
+            AcquisitionUid = null
+        };
         DataSourceAcquisitionResource acquisition;
-        try { acquisition = await ResolveAcquisitionAsync(selection, null, workspace, ct); }
+        try { acquisition = await ResolveAcquisitionAsync(acquisitionSelection, previewAcquisitionId, workspace, ct); }
         catch (DataSourceValidationException exception) when (exception.Code == "data_source_document_acquisition_unavailable"
-            && selection.Mode == DataSourceDocumentSelectionModes.Latest && selection.PreferCompatibleModel
+            && previewAcquisitionId is null && selection.Mode == DataSourceDocumentSelectionModes.Latest && selection.PreferCompatibleModel
             && source.Definition.Dataset?.Structured is not null)
         {
             var model = await DescribeSourceModelAsync(source, selection, ct);
@@ -62,17 +77,23 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         var retained = StructuredPublication(acquisition);
         var capabilities = await StructuredDescriptionAsync(acquisition, retained, ct, selection.ReadModelRevisionUid);
         EnsureStructuredContract(selection, capabilities);
+        if (previewAcquisitionId is not null)
+            selection = selection with { Mode = DataSourceDocumentSelectionModes.Exact, AcquisitionId = acquisition.Name, AcquisitionUid = acquisition.Uid };
         return new(selection, acquisition.Name, acquisition.Uid, retained.PublicationId, capabilities);
     }
 
     public async Task<DataSourceDocumentQueryResult> QueryAsync(DataSourceDocumentSelection selection,
         DataSourceDocumentQueryRequest request, CancellationToken ct)
     {
-        if (selection.Direct) return await QueryDirectAsync(selection, request, ct);
+        var caller = await RequireReadAsync(ct);
+        await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, ct);
         if (selection.DataSpacePublication is { } standalone)
-            return await QueryStandaloneAsync(selection, standalone, request, ct);
-        var (_, workspace) = await AuthorizeAsync(selection, true, ct);
-        var caller = execution.RequireContext("data_source_context_required");
+        {
+            if (selection.Direct) throw Error("data_space_query_selection_invalid");
+            return await QueryStandaloneAsync(selection, standalone, request, caller, ct);
+        }
+        var (source, workspace) = await AuthorizeSourceAsync(selection, caller, ct);
+        if (selection.Direct) return await QueryDirectAsync(source, selection, request, caller, ct);
         CursorState session;
         DataSourceAcquisitionResource acquisition;
         if (request.Cursor is { } cursor)
@@ -135,13 +156,21 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
     }
 
     public async Task EnsureSourceUseAsync(DataSourceDocumentSelection selection, CancellationToken ct) =>
-        _ = await AuthorizeAsync(selection, false, ct);
+        _ = await AuthorizeAsync(selection, ct);
 
-    private async Task<(DataSourceResource Source, Stream Workspace)> AuthorizeAsync(DataSourceDocumentSelection selection, bool execute, CancellationToken ct)
+    private async Task<RequestContext> RequireReadAsync(CancellationToken ct)
     {
         var context = execution.RequireContext("data_source_context_required");
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsRead, ct);
-        if (execute) await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsExecute, ct);
+        return context;
+    }
+
+    private async Task<(DataSourceResource Source, Stream Workspace)> AuthorizeAsync(DataSourceDocumentSelection selection, CancellationToken ct) =>
+        await AuthorizeSourceAsync(selection, await RequireReadAsync(ct), ct);
+
+    private async Task<(DataSourceResource Source, Stream Workspace)> AuthorizeSourceAsync(DataSourceDocumentSelection selection,
+        RequestContext context, CancellationToken ct)
+    {
         if (selection.Source?.ScopeRef is not { } owner || selection.Source.Namespace is null || selection.SourceUid == Guid.Empty
             || selection.Contract?.Profile is null || selection.Mode is not (DataSourceDocumentSelectionModes.Latest or DataSourceDocumentSelectionModes.Exact)
             || selection.Mode == DataSourceDocumentSelectionModes.Exact && (selection.AcquisitionId is not { Length: > 0 and <= 128 } || !selection.AcquisitionUid.HasValue || selection.AcquisitionUid.Value == Guid.Empty))
