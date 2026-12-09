@@ -76,20 +76,20 @@ public sealed class SystemGraphStreamApiTests : ModelManagementApiTestBase
         var current = await GetBootstrapContextAsync(factory);
         using var client = factory.CreateClient();
         SelectConsoleContext(client, ResourceScopeRef.Workspace(current.WorkspaceId));
-        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        client.Timeout = TimeSpan.FromSeconds(20);
         const string queryNamespace = "stream-validation";
-        using var invalid = await client.GetAsync("/api/system-graph/stream?namespace=" + queryNamespace + "&maximumNodes=0", lifetime.Token);
+        using var invalid = await client.GetAsync("/api/system-graph/stream?namespace=" + queryNamespace + "&maximumNodes=0");
         Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
         foreach (var query in new[] { "direction=usages", "direction=invalid&root=root", "direction=99&root=root" })
         {
-            using var invalidDirection = await client.GetAsync("/api/system-graph/stream?namespace=" + queryNamespace + "&" + query, lifetime.Token);
+            using var invalidDirection = await client.GetAsync("/api/system-graph/stream?namespace=" + queryNamespace + "&" + query);
             Assert.AreEqual(HttpStatusCode.BadRequest, invalidDirection.StatusCode);
         }
         foreach (var direction in new[] { "context", "dependencies", "usages", "Usages" })
         {
-            using var focused = await client.GetAsync("/api/system-graph/stream?namespace=" + queryNamespace + "&direction=" + direction + "&root=missing", lifetime.Token);
+            using var focused = await client.GetAsync("/api/system-graph/stream?namespace=" + queryNamespace + "&direction=" + direction + "&root=missing");
             Assert.AreEqual(HttpStatusCode.OK, focused.StatusCode);
-            var emptyFrames = (await focused.Content.ReadAsStringAsync(lifetime.Token)).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            var emptyFrames = (await focused.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries)
                 .Select(line => JsonSerializer.Deserialize<SystemGraphStreamFrame>(line, JsonSerializerOptions.Web)!).ToArray();
             Assert.AreEqual("complete", emptyFrames[^1].Kind); Assert.IsEmpty(emptyFrames.SelectMany(frame => frame.Nodes));
         }
