@@ -1,0 +1,138 @@
+using System.Text.Json;
+using Agentstration.Flows;
+using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Flows.Storage.Sqlite;
+using Agentstration.Infrastructure.Runtime;
+using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Agentstration.Runtime.Tests;
+
+public sealed partial class RuntimeWorkerAssignmentTests
+{
+    [TestMethod]
+    public async Task RequiredToolBlocksDirectAgentCompletionUntilAGovernedCallSucceeds()
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        await fixture.CreateAssignmentAsync();
+        var claim = await fixture.ClaimRequiredAsync();
+        var agent = new RuntimeExecutionAgentMaterial("agent-material", "agent", Guid.NewGuid(), "agent", 1,
+            "revision", "definition", "prompt-agent", "Agent", "", "", "model", ResourceNamespace.Default, [])
+        {
+            ToolCallPolicies = new Dictionary<string, bool> { ["verification"] = true, ["optional"] = false }
+        };
+        var runtimeRun = (await fixture.Runs.GetAsync(Workspace, fixture.RunId, default))!.Value;
+        var material = new RuntimeDirectAgentExecutionMaterial("material", "1.0", "sha256:test", Workspace,
+            runtimeRun.Scope.TenantId, runtimeRun.Scope.PrincipalId, fixture.RunId, runtimeRun.Properties.Input,
+            runtimeRun.Properties.Execution, agent);
+        var operations = new RuntimeWorkerOperationGateway(null!, null!, null!, null!, null!, null!, null!,
+            null!, null!, fixture.Clock, null!, NullLogger<RuntimeWorkerOperationGateway>.Instance,
+            runtimeRuns: fixture.Runs);
+        var service = new RuntimeWorkerExecutionService(fixture.Service, new DirectMaterialResolver(material), operations,
+            new RuntimeWorkerLeaseOptions(), fixture.LeaseGuards);
+        var turn = await service.OpenTurnAsync(claim.Ownership, Guid.NewGuid(), fixture.RunId, null, "agent", default);
+        var eventToAppend = new RuntimeAssignmentExecutionEvent
+        {
+            EventId = Guid.NewGuid(),
+            AttemptEventSequence = 1,
+            OccurredAt = fixture.Clock.GetUtcNow(),
+            Kind = "TurnCompleted",
+            RunId = fixture.RunId,
+            TurnId = turn.Id,
+            TurnAttemptId = turn.AttemptId
+        };
+        var absent = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
+            service.AppendEventsAsync(claim.Ownership, [eventToAppend], default));
+        Assert.AreEqual("required_tool_not_called", absent.Code);
+        StringAssert.Contains(absent.Message, "verification");
+
+        await fixture.Runs.AppendEventAsync(new RuntimeRunEvent
+        {
+            EventId = Guid.NewGuid(),
+            ScopeRef = runtimeRun.ExecutionScopeRef,
+            RunId = fixture.RunId,
+            Timestamp = fixture.Clock.GetUtcNow(),
+            Kind = RuntimeRunEventKind.ToolCallCompleted,
+            ToolCall = new RuntimeToolCall
+            {
+                Id = "actual-call",
+                InvocationId = $"awp:{turn.AttemptId:D}:{Guid.NewGuid():D}",
+                ToolId = "verification",
+                Name = "verification",
+                State = RuntimeRunState.Succeeded
+            }
+        }, default);
+
+        var accepted = await service.AppendEventsAsync(claim.Ownership, [eventToAppend], default);
+        Assert.AreEqual(1, accepted.AcceptedThroughSequence);
+        var replay = await service.AppendEventsAsync(claim.Ownership, [eventToAppend], default);
+        CollectionAssert.Contains(replay.DuplicateEventIds.ToArray(), eventToAppend.EventId);
+    }
+
+    [TestMethod]
+    public async Task RequiredFlowToolEvidenceBelongsToTheLogicalStepAndAgentRevision()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"agentstration-required-tool-{Guid.NewGuid():N}.db");
+        try
+        {
+            var services = new ServiceCollection().AddSingleton(TimeProvider.System);
+            services.AddSqliteFlowStorage($"Data Source={path};Pooling=False");
+            await using var provider = services.BuildServiceProvider();
+            var journal = provider.GetRequiredService<IFlowRepository>();
+            await journal.InitializeAsync(default);
+            var gateway = new RuntimeWorkerOperationGateway(null!, null!, null!, null!, journal, null!, null!,
+                null!, null!, TimeProvider.System, null!, NullLogger<RuntimeWorkerOperationGateway>.Instance);
+            var scope = ResourceScopeRef.Workspace(Workspace.Value);
+            var otherScope = ResourceScopeRef.Workspace(Guid.NewGuid());
+            const string runId = "flowrun-required";
+            const string revision = "agent-revision";
+            const string step = "review";
+            const string tool = "verification";
+            var resumedExecution = Guid.NewGuid();
+            var resumedTurn = Guid.NewGuid();
+            Task Append(ResourceScopeRef owner, string run, string node, string agent, FlowRunEventType outcome) =>
+                journal.AppendRunEventAsync(new(owner, run, 0, outcome, node, JsonSerializer.SerializeToElement(new
+                {
+                    ToolId = tool,
+                    AgentRevisionId = agent,
+                    InvocationId = $"awp:{Guid.NewGuid():D}:{Guid.NewGuid():D}",
+                    ErrorCode = outcome == FlowRunEventType.ToolCallFailed ? "tool_denied" : null
+                }), DateTimeOffset.UtcNow), default);
+            Task Validate() => gateway.ValidateRequiredToolCallsAsync(scope, runId, resumedExecution, step,
+                revision, [resumedTurn], [tool], default);
+
+            await Append(otherScope, runId, step, revision, FlowRunEventType.ToolCallCompleted);
+            await Append(scope, "another-run", step, revision, FlowRunEventType.ToolCallCompleted);
+            await Append(scope, runId, "another-step", revision, FlowRunEventType.ToolCallCompleted);
+            await Append(scope, runId, step, "another-revision", FlowRunEventType.ToolCallCompleted);
+            var missing = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(Validate);
+            Assert.AreEqual("required_tool_not_called", missing.Code);
+
+            await Append(scope, runId, step, revision, FlowRunEventType.ToolCallStarted);
+            await Append(scope, runId, step, revision, FlowRunEventType.ToolCallFailed);
+            var failed = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(Validate);
+            Assert.AreEqual("required_tool_call_failed", failed.Code);
+            StringAssert.Contains(failed.Message, "tool_denied");
+
+            await Append(scope, runId, step, revision, FlowRunEventType.ToolCallCompleted);
+            await Validate();
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    private sealed class DirectMaterialResolver(RuntimeDirectAgentExecutionMaterial material) : IRuntimeExecutionMaterialResolver
+    {
+        public Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken) =>
+            Task.FromResult<RuntimeExecutionMaterial>(material);
+
+        public Task<RuntimeFlowStepMaterial> ResolveStepAsync(RuntimeWorkerAssignment assignment, string flowRunId,
+            string flowVersion, string flowDefinitionHash, string stepDefinitionId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+}

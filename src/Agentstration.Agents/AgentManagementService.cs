@@ -480,8 +480,10 @@ public sealed class AgentManagementService(
         await modelProfiles.ValidateAsync(resource.Definition.ModelProfile, resource.Namespace, scopeRef, cancellationToken);
         _ = await ResolveDependencyAsync(resource.Definition.RuntimeProfile, resource.Namespace,
             RuntimeProfileResourceKinds.RuntimeProfile, scopeRef, cancellationToken);
-        _ = await ResolveToolPinsAsync(resource, scopeRef, cancellationToken);
-        _ = await ResolveToolSetAssignmentsAsync(resource with { ScopeRef = scopeRef }, cancellationToken);
+        var directTools = await ResolveToolPinsAsync(resource, scopeRef, cancellationToken);
+        var (_, _, toolSetTools) = await ResolveToolSetAssignmentsAsync(resource with { ScopeRef = scopeRef }, cancellationToken);
+        AgentDefinitionCompiler.ValidateToolCallPolicies(resource.Definition.ToolCallPolicies,
+            directTools.Concat(toolSetTools).Select(tool => ToolResourceIdentity.CatalogId(tool.Namespace, tool.Name)));
     }
 
     private async Task<ResolvedResourceDependency> ResolveDependencyAsync(ResourceReference reference,

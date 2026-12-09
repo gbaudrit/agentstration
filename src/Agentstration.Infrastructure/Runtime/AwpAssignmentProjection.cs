@@ -88,7 +88,10 @@ public sealed class AwpAssignmentProjection(
                 : SafeAssignmentFailureMessage(errorCode, result.ErrorMessage),
                 functionalFailure ? StringProperty(terminalPayload, "errorDetails")
                     : stored.Value.Steps.LastOrDefault(value => value.Error?.Details is not null)?.Error?.Details ?? assignment.CurrentAttempt?.ErrorDetails)
-            { Origin = stored.Value.Steps.LastOrDefault(value => value.Error is not null)?.Error?.Origin },
+            { Origin = stored.Value.Steps.LastOrDefault(value => value.Error is not null)?.Error?.Origin
+                ?? (errorCode is "required_tool_not_called" or "required_tool_call_failed"
+                    && stored.Value.Steps.LastOrDefault(value => value.Status == FlowStepRunStatus.Running) is { } active
+                    ? new(runId, active.StepName, stored.Value.ProcessOrigin?.UnitKey) : null) },
             CompletedAt = now,
             ExecutionLeaseId = null,
             ExecutionLeaseExpiresAt = null,
@@ -440,7 +443,7 @@ public sealed class AwpAssignmentProjection(
             && string.Equals(value.RunId, runId, StringComparison.Ordinal))?.Payload;
 
     private static string SafeAssignmentFailureMessage(string errorCode, string? errorMessage) =>
-        (errorCode == "agent_model_profile_unavailable" || errorCode.StartsWith("data_contract_", StringComparison.Ordinal)
+        (errorCode is "required_tool_not_called" or "required_tool_call_failed" or "agent_model_profile_unavailable" || errorCode.StartsWith("data_contract_", StringComparison.Ordinal)
             || errorCode.StartsWith("flow_input_", StringComparison.Ordinal) || errorCode.StartsWith("flow_composition_", StringComparison.Ordinal))
             && !string.IsNullOrWhiteSpace(errorMessage)
             ? errorMessage

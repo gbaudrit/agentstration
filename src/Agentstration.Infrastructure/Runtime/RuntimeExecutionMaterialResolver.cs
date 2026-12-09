@@ -235,6 +235,9 @@ public sealed class RuntimeExecutionMaterialResolver(
             ProcessOrigin = run.ProcessOrigin is null ? null : JsonSerializer.SerializeToElement(run.ProcessOrigin, JsonOptions),
             ContractContext = run.ContractContext,
             UpstreamAgentInstructions = UpstreamAgentInstructions(run.DefinitionSnapshot.Graph),
+            StepRequiredToolCalls = (run.DefinitionSnapshot.Graph?.Steps.OfType<AgentFlowStepDefinition>() ?? [])
+                .Where(step => step.RequiredToolCalls is { Count: > 0 })
+                .ToDictionary(step => step.Name, step => step.RequiredToolCalls!, StringComparer.Ordinal),
             PersistToolArguments = run.PersistToolArguments,
             PersistToolResponses = run.PersistToolResponses,
             HasSecretInputs = run.SecretInputs.Count > 0
@@ -437,6 +440,7 @@ public sealed class RuntimeExecutionMaterialResolver(
             InputSchema = resolved.Definition.InputSchema,
             OutputSchema = resolved.Definition.OutputSchema,
             OutputContract = resolved.Definition.OutputContract,
+            ToolCallPolicies = resolved.Definition.ToolCallPolicies,
             RuntimeProfileName = resolved.RuntimeProfileName,
             RuntimeProfileNamespace = resolved.RuntimeProfileNamespace
         };

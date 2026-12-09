@@ -223,6 +223,56 @@ public sealed class RuntimeWorkerOperationGateway(
     private static int? AddCount(int? current, int? next) => current is null ? next : next is null ? current
         : (int)Math.Min(int.MaxValue, (long)current.Value + next.Value);
 
+    public async Task ValidateRequiredToolCallsAsync(ResourceScopeRef scopeRef, string runId, Guid? stepExecutionId,
+        string? stepName, string agentRevisionId, IReadOnlyCollection<Guid> turnAttempts,
+        IReadOnlyList<string> toolIds, CancellationToken cancellationToken)
+    {
+        var prefixes = turnAttempts.Select(id => $"awp:{id:D}:").ToArray();
+        bool IsTurnAttempt(string? invocationId) =>
+            prefixes.Any(prefix => invocationId?.StartsWith(prefix, StringComparison.Ordinal) == true);
+
+        if (stepExecutionId is { } stepId)
+        {
+            var events = await flowRunRepository.ListRunEventsExactAsync(scopeRef, runId, 0, cancellationToken);
+            var calls = events.Where(value => value.Type is FlowRunEventType.ToolCallCompleted or FlowRunEventType.ToolCallFailed
+                && ToolEventProperty(value, "AgentRevisionId") == agentRevisionId
+                && (value.StepId == stepName
+                    || value.StepId == stepId.ToString("D") && IsTurnAttempt(ToolEventProperty(value, "InvocationId")))).ToArray();
+            foreach (var id in toolIds)
+            {
+                var matching = calls.Where(value => ToolEventProperty(value, "ToolId") == id);
+                if (matching.Any(value => value.Type == FlowRunEventType.ToolCallCompleted)) continue;
+                var failure = matching.LastOrDefault();
+                throw RequiredToolFailure(id, failure is not null, failure is null ? null : ToolEventProperty(failure, "ErrorCode"));
+            }
+            return;
+        }
+
+        var runtimeEvents = await (runtimeRuns ?? throw new RuntimeGovernedOperationException("required_tool_evidence_unavailable",
+            "Required Tool calls could not be verified.")).ListEventsExactAsync(scopeRef, runId, 0, cancellationToken);
+        var runtimeCalls = runtimeEvents.Where(value => value.Kind is RuntimeRunEventKind.ToolCallCompleted or RuntimeRunEventKind.ToolCallFailed)
+            .Select(value => value.ToolCall).OfType<RuntimeToolCall>().Where(call => IsTurnAttempt(call.InvocationId)).ToArray();
+        foreach (var id in toolIds)
+        {
+            var matching = runtimeCalls.Where(call => call.ToolId == id);
+            if (matching.Any(call => call.State == RuntimeRunState.Succeeded)) continue;
+            var failure = matching.LastOrDefault();
+            throw RequiredToolFailure(id, failure is not null, failure?.ErrorCode);
+        }
+    }
+
+    private static string? ToolEventProperty(FlowRunEvent executionEvent, string name) =>
+        executionEvent.Payload is { ValueKind: JsonValueKind.Object } payload
+        && payload.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.String
+            ? property.GetString() : null;
+
+    private static RuntimeGovernedOperationException RequiredToolFailure(string id, bool attempted, string? cause) =>
+        attempted
+            ? new("required_tool_call_failed", cause is null
+                ? $"Required Tool '{id}' did not complete successfully."
+                : $"Required Tool '{id}' did not complete successfully ({cause}).")
+            : new("required_tool_not_called", $"Required Tool '{id}' was not called.");
+
     public async Task<JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken)
     {
         using var requestScope = request.ExecutionScopeRef.Kind == ResourceScopeKind.Workspace

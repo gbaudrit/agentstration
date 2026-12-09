@@ -63,7 +63,9 @@ public sealed class FlowAgentReferenceResolver(
             DefinitionHash = revision.Value.DefinitionHash,
             InputSchema = revision.Value.Definition.InputSchema,
             OutputSchema = revision.Value.Definition.OutputSchema,
-            OutputContract = revision.Value.Definition.OutputContract
+            OutputContract = revision.Value.Definition.OutputContract,
+            AuthorizedToolIds = revision.Value.Definition.EffectiveToolNames,
+            ToolCallPolicies = revision.Value.Definition.ToolCallPolicies
         };
     }
 }

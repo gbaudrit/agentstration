@@ -140,4 +140,8 @@
   <data name="RefreshDraftConflict" xml:space="preserve"><value>A newer definition is available. Your draft and its original version are preserved. Discard changes to load the newer definition.</value></data>
 <data name="QuickActions" xml:space="preserve"><value>Quick actions</value></data>
   <data name="Settings" xml:space="preserve"><value>Settings</value></data>
+  <data name="ToolCallPolicies" xml:space="preserve"><value>Tool call policies</value></data>
+  <data name="ToolCallPolicy.Unspecified" xml:space="preserve"><value>Unspecified</value></data>
+  <data name="ToolCallPolicy.Optional" xml:space="preserve"><value>Optional</value></data>
+  <data name="ToolCallPolicy.Required" xml:space="preserve"><value>Required</value></data>
 </root>

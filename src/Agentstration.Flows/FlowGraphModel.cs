@@ -22,6 +22,8 @@ public sealed record FlowResourceReference(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public JsonElement? InputSchema { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public JsonElement? OutputSchema { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DataContractDefinition? OutputContract { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyCollection<string>? AuthorizedToolIds { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; init; }
 }
 public sealed record FlowNodePosition(double X, double Y);
 public sealed record FlowViewportMetadata(double X, double Y, double Zoom = 1);
@@ -121,6 +123,7 @@ public sealed record AgentFlowStepDefinition : FlowStepDefinition
     public JsonElement? InputMapping { get; init; }
     public FlowResourceReference? ModelProfileOverride { get; init; }
     public string? AdditionalInstructions { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<string>? RequiredToolCalls { get; init; }
     public int? TimeoutSeconds { get; init; }
 }
 

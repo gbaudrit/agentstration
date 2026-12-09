@@ -21,6 +21,42 @@ public interface IToolSetsClient
         throw new NotSupportedException("Exact-scope ToolSet deletion is not implemented by this client.");
 }
 
+public static class AgentToolCatalogChoices
+{
+    public static async Task<IReadOnlyList<ToolSetVersionResource>> LoadToolSetVersionsAsync(
+        IToolSetsClient? toolSets, IReadOnlyList<AgentSummary> agents, CancellationToken cancellationToken)
+    {
+        if (toolSets is null || !agents.Any(agent => agent.ToolSets.Count > 0)) return [];
+        var references = agents.SelectMany(agent => agent.ToolSets.Select(selection =>
+            (Scope: selection.ToolSet.ScopeRef, Namespace: selection.ToolSet.Namespace ?? agent.Namespace, selection.ToolSet.Name))).ToHashSet();
+        var visible = await toolSets.GetToolSetsAsync(cancellationToken);
+        var publications = await Task.WhenAll(visible.Where(toolSet => toolSet.ScopeRef is { } scope
+                && (references.Contains((scope, toolSet.Namespace, toolSet.Name))
+                    || references.Contains((null, toolSet.Namespace, toolSet.Name))))
+            .Select(toolSet => toolSets.GetVersionsAsync(toolSet.ScopeRef!.Value, toolSet.Namespace, toolSet.Name, cancellationToken)));
+        return publications.SelectMany(versions => versions).ToArray();
+    }
+
+    public static IReadOnlyCollection<string> AuthorizedIds(AgentSummary agent, IReadOnlyList<ToolSetVersionResource> versions)
+    {
+        var ids = agent.DirectToolIds.ToHashSet(StringComparer.Ordinal);
+        foreach (var selection in agent.ToolSets)
+        {
+            var @namespace = selection.ToolSet.Namespace ?? agent.Namespace;
+            var version = versions.Where(value => value.Namespace == @namespace && value.ToolSetName == selection.ToolSet.Name
+                    && value.Version == selection.Version
+                    && (selection.ToolSet.ScopeRef is null || value.ScopeRef == selection.ToolSet.ScopeRef))
+                .OrderByDescending(value => value.ScopeRef == agent.ScopeRef)
+                .ThenByDescending(value => value.ScopeRef?.Kind).FirstOrDefault();
+            if (version is null) continue;
+            foreach (var member in version.Members.Where(member => selection.Members.Count == 0
+                || selection.Members.Contains(member.ToolName, StringComparer.Ordinal)))
+                ids.Add(ToolResourceIdentity.CatalogId(member.ToolNamespace, member.ToolName));
+        }
+        return ids.Order(StringComparer.Ordinal).ToArray();
+    }
+}
+
 public sealed class ToolSetsApiClient(HttpClient httpClient) : IToolSetsClient
 {
     public async Task DeleteAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name,

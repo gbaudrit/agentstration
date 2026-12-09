@@ -25,6 +25,7 @@ public sealed class AgentEditorModel
     public ResourceScopeRef? RuntimeProfileScopeRef { get; set; }
     public string ToolNames { get; set; } = string.Empty;
     public IReadOnlyList<AgentToolSetSelection> ToolSets { get; set; } = [];
+    public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; set; }
     public string Tags { get; set; } = string.Empty;
     public string Annotations { get; set; } = string.Empty;
     public AgentProperties? SourceDefinition { get; set; }
@@ -49,7 +50,8 @@ public sealed class AgentEditorModel
 
     public AgentResourceRequest ToRequest()
     {
-        var tools = Lines(ToolNames).Select(value => new ResourceReference(value)).ToArray();
+        var tools = Lines(ToolNames).Select(value => SourceDefinition?.Tools.FirstOrDefault(tool => tool.Name == value)
+            ?? new ResourceReference(value)).ToArray();
         if (tools.Select(tool => tool.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != tools.Length)
             throw new ArgumentException("Tool names cannot be duplicated.");
         return new AgentResourceRequest
@@ -72,6 +74,7 @@ public sealed class AgentEditorModel
                 RuntimeProfile = new ResourceReference(RuntimeProfileName.Trim(), RuntimeProfileScopeRef, ResourceNamespace.Parse(RuntimeProfileNamespace)),
                 Tools = tools,
                 ToolSets = ToolSets,
+                ToolCallPolicies = ToolCallPolicies,
                 InputSchema = InputSchema?.Clone(),
                 InputSchemaBinding = InputSchemaBinding,
                 OutputContract = OutputContract,
@@ -97,6 +100,7 @@ public sealed class AgentEditorModel
         RuntimeProfileScopeRef = resource.Definition.RuntimeProfile.ScopeRef,
         ToolNames = string.Join(Environment.NewLine, resource.Definition.Tools.Select(tool => tool.Name)),
         ToolSets = resource.Definition.ToolSets,
+        ToolCallPolicies = resource.Definition.ToolCallPolicies,
         InputSchema = resource.Definition.InputSchema?.Clone(),
         InputSchemaBinding = resource.Definition.InputSchemaBinding,
         OutputContract = resource.Definition.OutputContract,
@@ -123,6 +127,7 @@ public sealed class AgentEditorModel
         RuntimeProfileScopeRef = request.Definition.RuntimeProfile.ScopeRef,
         ToolNames = string.Join(Environment.NewLine, request.Definition.Tools.Select(tool => tool.Name)),
         ToolSets = request.Definition.ToolSets,
+        ToolCallPolicies = request.Definition.ToolCallPolicies,
         InputSchema = request.Definition.InputSchema?.Clone(),
         InputSchemaBinding = request.Definition.InputSchemaBinding,
         OutputContract = request.Definition.OutputContract,
