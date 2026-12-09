@@ -1,8 +1,8 @@
 using Agentstration.Resources;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Web.Components;
-using Agentstration.Web.Console;
 using Agentstration.Web.Components.Pages;
+using Agentstration.Web.Console;
 using Agentstration.Web.SystemExplorer;
 using Bunit;
 using Bunit.TestDoubles;
@@ -19,9 +19,9 @@ public sealed partial class SystemExplorerTests
         var client = new StreamClient(); using var context = StreamContext(client);
         var node = StreamNode(client.Owner, "previous-private-observation"); var epoch = Guid.NewGuid();
         var cut = context.Render<Agentstration.Web.Components.Pages.SystemExplorer>();
-        await client.Push(client.Owner, new(epoch,1,"start",DateTimeOffset.UnixEpoch,[],[],[]));
-        await client.Push(client.Owner, new(epoch,2,"append",DateTimeOffset.UnixEpoch,[node],[],[]));
-        await client.Push(client.Owner, new(epoch,3,"complete",DateTimeOffset.UnixEpoch,[],[],[]));
+        await client.Push(client.Owner, new(epoch, 1, "start", DateTimeOffset.UnixEpoch, [], [], []));
+        await client.Push(client.Owner, new(epoch, 2, "append", DateTimeOffset.UnixEpoch, [node], [], []));
+        await client.Push(client.Owner, new(epoch, 3, "complete", DateTimeOffset.UnixEpoch, [], [], []));
         client.For(client.Owner).Writer.TryComplete();
         cut.WaitForAssertion(() => Assert.AreEqual("false", cut.Find(".explorer-workspace").GetAttribute("aria-busy")));
         await cut.Find(".explorer-library-toggle").ClickAsync();
@@ -69,9 +69,9 @@ public sealed partial class SystemExplorerTests
     public void PaneSizingBoundsAreIndependentAndUnknownHandlesDoNotChangeLayout()
     {
         var sizes = new SystemExplorerPaneSizes();
-        Assert.AreEqual(new SystemExplorerPaneSizes(520,352,288), sizes.Resize("library", int.MaxValue));
-        Assert.AreEqual(new SystemExplorerPaneSizes(272,280,288), sizes.Resize("inspector", int.MinValue));
-        Assert.AreEqual(new SystemExplorerPaneSizes(272,352,600), sizes.Resize("bottom", 10000));
+        Assert.AreEqual(new SystemExplorerPaneSizes(520, 352, 288), sizes.Resize("library", int.MaxValue));
+        Assert.AreEqual(new SystemExplorerPaneSizes(272, 280, 288), sizes.Resize("inspector", int.MinValue));
+        Assert.AreEqual(new SystemExplorerPaneSizes(272, 352, 600), sizes.Resize("bottom", 10000));
         Assert.AreSame(sizes, sizes.Resize("arbitrary", 450));
     }
 

@@ -2,9 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
-using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.SystemGraph.Contracts;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,19 +41,29 @@ public sealed class SystemGraphExternalServiceApiTests : ModelManagementApiTestB
         {
             var type = (await store.PutExactAsync(ResourceScopeRef.Instance, new ConnectedServiceTypeResource
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = ConnectedServiceResourceKinds.ConnectedServiceType,
-                ScopeRef = ResourceScopeRef.Instance, Metadata = new() { Name = "uri-type", Namespace = scenario == "implicit-namespace" ? ns : new("external-types") },
-                Definition = new() { DisplayName = "HTTP type", PreferredVersion = "1.0.0", Versions =
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ConnectedServiceResourceKinds.ConnectedServiceType,
+                ScopeRef = ResourceScopeRef.Instance,
+                Metadata = new() { Name = "uri-type", Namespace = scenario == "implicit-namespace" ? ns : new("external-types") },
+                Definition = new()
+                {
+                    DisplayName = "HTTP type",
+                    PreferredVersion = "1.0.0",
+                    Versions =
                 [new("1.0.0", "fixture-schema", JsonSerializer.SerializeToElement(new { type = "object" }),
-                    [new("endpoint", true, ConnectedServiceValueType.Text, scenario == "secured" ? ConnectedServiceValueProtection.Secured : ConnectedServiceValueProtection.Standard, "uri")], [])] }
+                    [new("endpoint", true, ConnectedServiceValueType.Text, scenario == "secured" ? ConnectedServiceValueProtection.Secured : ConnectedServiceValueProtection.Standard, "uri")], [])]
+                }
             }, null, true, default)).Value;
             service = (await store.PutExactAsync(ResourceScopeRef.Instance, new ConnectedServiceResource
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = ConnectedServiceResourceKinds.ConnectedService,
-                ScopeRef = ResourceScopeRef.Instance, Metadata = new() { Name = "remote-api", Namespace = ns },
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ConnectedServiceResourceKinds.ConnectedService,
+                ScopeRef = ResourceScopeRef.Instance,
+                Metadata = new() { Name = "remote-api", Namespace = ns },
                 Definition = new()
                 {
-                    DisplayName = "Remote API", Options = JsonSerializer.SerializeToElement(new { endpoint = uri }),
+                    DisplayName = "Remote API",
+                    Options = JsonSerializer.SerializeToElement(new { endpoint = uri }),
                     Type = new() { Type = new(type.Name, type.ScopeRef, scenario == "implicit-namespace" ? null : type.Namespace), TypeUid = type.Uid, Version = "1.0.0", SchemaDigest = "fixture-schema" },
                     Bindings = scenario == "opaque" ? [] : [new() { InputId = "endpoint", Kind = scenario == "dynamic" ? ConnectedServiceBindingKind.Parameter : ConnectedServiceBindingKind.Literal, Literal = JsonSerializer.SerializeToElement(uri) }]
                 }

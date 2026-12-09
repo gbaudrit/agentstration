@@ -95,8 +95,14 @@ public sealed class ConnectedServiceSystemGraphContributor(IResourceStore resour
             var origin = uri.GetLeftPart(UriPartial.Authority);
             var source = ResourceSystemGraph.Node(service);
             var id = $"external-service:{service.Uid:D}:{Uri.EscapeDataString(input.Id)}";
-            var endpoint = source with { Id = id, State = "declared-external-service", DisplayName = uri.Authority,
-                Evidence = null, ExternalService = new(origin, input.Id) };
+            var endpoint = source with
+            {
+                Id = id,
+                State = "declared-external-service",
+                DisplayName = uri.Authority,
+                Evidence = null,
+                ExternalService = new(origin, input.Id)
+            };
             yield return new([endpoint], [new(source.Id, id, "declared-external-service", $"definition.bindings[{input.Id}]", "current-declaration")])
             {
                 // The public URI classification and the declaring service both require binding inspection.

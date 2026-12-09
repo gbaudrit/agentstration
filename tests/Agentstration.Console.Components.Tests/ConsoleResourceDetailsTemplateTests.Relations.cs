@@ -44,8 +44,12 @@ public sealed partial class ConsoleResourceDetailsTemplateTests
         using var context = RelationsContext(out var navigation);
         var resource = new LayoutGraphResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = kind, Uid = Guid.NewGuid(),
-            ScopeRef = ResourceScopeRef.Instance, Generation = 3, ETag = "saved-v3",
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = kind,
+            Uid = Guid.NewGuid(),
+            ScopeRef = ResourceScopeRef.Instance,
+            Generation = 3,
+            ETag = "saved-v3",
             Metadata = new() { Name = "same-name", Namespace = new("related") }
         };
         var page = Render(context, resource);
@@ -84,8 +88,11 @@ public sealed partial class ConsoleResourceDetailsTemplateTests
         using var context = RelationsContext(out _);
         var page = Render(context, new LayoutGraphResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = kind, Uid = Guid.NewGuid(),
-            ScopeRef = ResourceScopeRef.Instance, Metadata = new() { Name = "example" }
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = kind,
+            Uid = Guid.NewGuid(),
+            ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "example" }
         });
         Assert.IsEmpty(page.FindAll("[data-resource-section=relations]"));
         Assert.IsEmpty(page.FindComponents<Stub<RelationsComponent>>());
