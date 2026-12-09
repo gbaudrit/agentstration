@@ -298,9 +298,7 @@ public sealed class RuntimeExecutionMaterialResolver(
                 FlowTargetKind.Agent, target.ResourceId,
                 target.Version?.ToString(System.Globalization.CultureInfo.InvariantCulture), target.Namespace, target.ScopeRef,
                 target.ResourceUid, target.RevisionUid, target.DefinitionHash)));
-        return staticAgents.Concat(routedAgents)
-            .GroupBy(value => new { value.Item2.Id, value.Item2.Version, value.Item2.Namespace, value.Item2.ScopeRef })
-            .Select(group => group.First());
+        return staticAgents.Concat(routedAgents);
     }
 
     private static IReadOnlyList<(string Name, string DisplayName, string Type)> ExecutionSteps(FlowVersion version)

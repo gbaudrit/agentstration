@@ -321,6 +321,7 @@ internal sealed partial class AwpAssignmentExecutor(
                             var agentResourceId = await ResolveStringAsync(agentStep.Agent.ResourceId,
                                 context, cancellationToken);
                             executedAgent = material.Agents.SingleOrDefault(value => value.ParticipantId == agentStep.Name)
+                                ?? material.Agents.SingleOrDefault(value => value.ParticipantId == $"Agent:{agentResourceId}")
                                 ?? material.Agents.SingleOrDefault(value => value.AgentName == agentResourceId)
                                 ?? throw new AwpExecutionNotSupportedException("flow_agent_material_missing", $"Agent for step '{agentStep.Name}' is absent from the execution material.");
                             var agentInput = agentStep.InputMapping is null
