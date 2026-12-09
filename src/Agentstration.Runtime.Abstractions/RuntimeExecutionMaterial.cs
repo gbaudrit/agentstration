@@ -71,6 +71,7 @@ public sealed record RuntimeExecutionAgentMaterial(
     public JsonElement? InputSchema { get; init; }
     public JsonElement? OutputSchema { get; init; }
     public DataContractDefinition? OutputContract { get; init; }
+    public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; init; }
     public string RuntimeProfileName { get; init; } = string.Empty;
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyDictionary<string, string>? RoutedStepInstructions { get; init; }
@@ -147,6 +148,8 @@ public sealed record RuntimeRootFlowExecutionMaterial(
         = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
     public IReadOnlyDictionary<string, string> UpstreamAgentInstructions { get; init; }
         = new Dictionary<string, string>(StringComparer.Ordinal);
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> StepRequiredToolCalls { get; init; }
+        = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
     public string? FlowScopeRef { get; init; }
     public RuntimeDeferredToolResume? DeferredResume { get; init; }
     public DateTimeOffset? DeferredWorkflowDeadline { get; init; }

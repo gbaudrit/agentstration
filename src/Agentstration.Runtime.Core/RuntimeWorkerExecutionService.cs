@@ -121,7 +121,7 @@ public sealed partial class RuntimeWorkerExecutionService(
         IReadOnlyList<RuntimeAssignmentExecutionEvent> events,
         CancellationToken cancellationToken)
     {
-        if (events.Any(value => value.Kind == "StepCompleted"))
+        if (events.Any(value => value.Kind is "StepCompleted" or "TurnCompleted"))
         {
             var owner = await assignments.AuthorizeAsync(proof, cancellationToken);
             if (RuntimeExecutionMaterialVersions.SupportsAgentConstraints(owner.Assignment.ExecutionMaterialVersion))
@@ -138,6 +138,8 @@ public sealed partial class RuntimeWorkerExecutionService(
                         throw new RuntimeGovernedOperationException(review.ErrorCode ?? "agent_constraint_review_required",
                             "The Agent step cannot complete until its constraints have been accepted.");
                 }
+            foreach (var completion in events)
+                await ValidateRequiredToolCallsAsync(owner.Assignment, completion, cancellationToken);
         }
         return await assignments.AppendEventsAsync(proof, events, cancellationToken);
     }
@@ -153,6 +155,59 @@ public sealed partial class RuntimeWorkerExecutionService(
         return await operations.ReviewAgentConstraintsAsync(proof.ExecutionScopeRef, step.FlowRunId, step.StepDefinitionId,
             reviewId, candidate, session, lease.Token)
             ?? throw new RuntimeExecutionMaterialException("agent_constraint_step_invalid", "The assigned step does not declare Agent constraints.");
+    }
+
+    private async Task ValidateRequiredToolCallsAsync(RuntimeWorkerAssignment assignment,
+        RuntimeAssignmentExecutionEvent completion, CancellationToken cancellationToken)
+    {
+        if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
+        {
+            if (completion.Kind != "TurnCompleted" || completion.RunId != assignment.TargetRunId
+                || !assignment.Turns.Any(turn => turn.Id == completion.TurnId && turn.AttemptId == completion.TurnAttemptId))
+                return;
+            var direct = (RuntimeDirectAgentExecutionMaterial)await materials.ResolveAsync(assignment, cancellationToken);
+            var required = RequiredToolCalls(direct, direct.Agent, null);
+            if (required.Length > 0)
+                await operations.ValidateRequiredToolCallsAsync(direct.ScopeRef, direct.RunId, null,
+                    null, direct.Agent.RevisionId, [completion.TurnAttemptId!.Value], required, cancellationToken);
+            return;
+        }
+
+        if (completion.Kind != "StepCompleted" || completion.StepExecutionId is not { } stepId) return;
+        var step = assignment.StepExecutions.SingleOrDefault(value => value.Id == stepId && value.FlowRunId == completion.RunId);
+        if (step?.StepType != "agent") return;
+        var turns = assignment.Turns.Where(turn => turn.StepExecutionId == stepId && turn.RunId == step.FlowRunId).ToArray();
+        var participantId = turns.LastOrDefault()?.ParticipantId ?? step.StepDefinitionId;
+        var flow = await materials.ResolveFlowRunAsync(assignment, step.FlowRunId, cancellationToken);
+        var agent = flow.Agents.SingleOrDefault(value => value.ParticipantId == step.StepDefinitionId)
+            ?? flow.Agents.SingleOrDefault(value => value.ParticipantId == participantId);
+        if (agent is null) return;
+        var flowRequired = RequiredToolCalls(flow, agent, step.StepDefinitionId);
+        if (flowRequired.Length > 0)
+            await operations.ValidateRequiredToolCallsAsync(flow.ScopeRef, flow.RunId, stepId,
+                step.StepDefinitionId, agent.RevisionId, turns.Where(turn => turn.ParticipantId == agent.ParticipantId).Select(turn => turn.AttemptId).ToArray(),
+                flowRequired, cancellationToken);
+    }
+
+    private static string[] RequiredToolCalls(RuntimeExecutionMaterial material, RuntimeExecutionAgentMaterial agent, string? stepName)
+    {
+        var flowRequired = material is RuntimeRootFlowExecutionMaterial flow && stepName is not null
+            ? flow.StepRequiredToolCalls.GetValueOrDefault(stepName) : null;
+        return (agent.ToolCallPolicies?.Where(policy => policy.Value).Select(policy => policy.Key) ?? [])
+            .Concat(flowRequired ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+    }
+
+    private static RuntimeExecutionAgentMaterial WithToolInstructions(
+        RuntimeExecutionMaterial material, RuntimeExecutionAgentMaterial agent, string? stepName)
+    {
+        var required = RequiredToolCalls(material, agent, stepName);
+        if (required.Length == 0) return agent;
+        var names = required.Select(id => agent.Tools.SingleOrDefault(tool => tool.Id == id)?.Name ?? id);
+        return agent with
+        {
+            Instructions = agent.Instructions + "\n\nBefore returning your final answer, successfully call each required Tool: "
+                + string.Join(", ", names) + "."
+        };
     }
 
     public async Task<RuntimeAssignmentCheckpoint> StoreCheckpointAsync(
@@ -213,7 +268,8 @@ public sealed partial class RuntimeWorkerExecutionService(
             ? direct.Execution
             : FlowModelOptions(material as RuntimeRootFlowExecutionMaterial);
         return await operations.InvokeModelAsync(new RuntimeGovernedModelRequest(
-            agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
+            WithToolInstructions(material, agent, StepName(authorization.Assignment, turn.StepExecutionId)),
+            messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
         {
             ExecutionScopeRef = material.ScopeRef,
             Delegation = material.VerifiedOrigin?.Delegation,
@@ -251,7 +307,8 @@ public sealed partial class RuntimeWorkerExecutionService(
                 ? direct.Execution
                 : FlowModelOptions(material as RuntimeRootFlowExecutionMaterial);
             var stream = operations.StreamModelAsync(new RuntimeGovernedModelRequest(
-                agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
+                WithToolInstructions(material, agent, StepName(authorization.Assignment, turn.StepExecutionId)),
+                messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
             {
                 ExecutionScopeRef = material.ScopeRef,
                 Delegation = material.VerifiedOrigin?.Delegation,

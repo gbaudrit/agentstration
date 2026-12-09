@@ -225,4 +225,8 @@
   <data name="Access.ViaSet" xml:space="preserve"><value>Via ToolSet</value></data>
   <data name="Access.Unselected" xml:space="preserve"><value>Not selected</value></data>
   <data name="Access.Conflict" xml:space="preserve"><value>A tool with this name is already selected.</value></data>
+  <data name="ToolCallPolicies" xml:space="preserve"><value>Tool call policies</value></data>
+  <data name="ToolCallPolicy.Unspecified" xml:space="preserve"><value>Unspecified</value></data>
+  <data name="ToolCallPolicy.Optional" xml:space="preserve"><value>Optional</value></data>
+  <data name="ToolCallPolicy.Required" xml:space="preserve"><value>Required</value></data>
 </root>

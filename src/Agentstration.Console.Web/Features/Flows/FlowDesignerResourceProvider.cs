@@ -14,7 +14,7 @@ public sealed class FlowDesignerResourceProvider(
     IToolsClient toolsClient,
     IToolDefinitionsClient toolDefinitionsClient,
     ISchemasClient schemasClient,
-    ITransformationFunctionsClient? functionsClient = null) : IFlowDesignerResourceProvider
+    ITransformationFunctionsClient? functionsClient = null, IToolSetsClient? toolSetsClient = null) : IFlowDesignerResourceProvider
 {
     public Task<IReadOnlyList<FlowAgentConstraintTool>> GetAgentConstraintToolsAsync(FlowResourceReference agent, ResourceNamespace ns, CancellationToken ct) =>
         flowClient.GetAgentConstraintToolsAsync(agent, ns, ct);
@@ -28,16 +28,22 @@ public sealed class FlowDesignerResourceProvider(
     public async Task<IReadOnlyList<FlowDesignerFunction>> GetFunctionsAsync(ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
         functionsClient is null ? [] : (await functionsClient.ChoicesAsync(contextScope, cancellationToken)).Select(choice => new FlowDesignerFunction(choice.DisplayName, choice.Function) { Description = choice.Description, IsBuiltIn = choice.IsBuiltIn }).ToArray();
 
-    public async Task<IReadOnlyList<FlowDesignerAgent>> GetAgentsAsync(ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
-        (await client.GetAgentsAsync(contextScope, cancellationToken)).Where(agent => agent.ScopeRef is not null)
+    public async Task<IReadOnlyList<FlowDesignerAgent>> GetAgentsAsync(ResourceScopeRef contextScope, CancellationToken cancellationToken)
+    {
+        var agents = await client.GetAgentsAsync(contextScope, cancellationToken);
+        var versions = await AgentToolCatalogChoices.LoadToolSetVersionsAsync(toolSetsClient, agents, cancellationToken);
+        return agents.Where(agent => agent.ScopeRef is not null)
             .Select(agent => new FlowDesignerAgent(agent.Id, agent.Name, agent.ScopeRef!.Value)
             {
                 Namespace = agent.Namespace,
+                AuthorizedToolIds = AgentToolCatalogChoices.AuthorizedIds(agent, versions),
+                ToolCallPolicies = agent.ToolCallPolicies,
                 OutputContract = agent.OutputContract,
                 InputSchema = agent.InputSchema?.Clone(),
                 OutputSchema = agent.OutputSchema?.Clone(),
                 InputSchemaReference = agent.InputSchemaReference
             }).ToArray();
+    }
 
     public async Task<IReadOnlyList<FlowDesignerFlow>> GetFlowsAsync(ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
         (await flowClient.GetFlowsAsync(contextScope, cancellationToken)).Where(flow => flow.ScopeRef is not null)

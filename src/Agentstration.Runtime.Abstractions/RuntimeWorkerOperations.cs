@@ -194,6 +194,12 @@ public interface IRuntimeWorkerOperationGateway
         string? candidate, JsonElement? session, CancellationToken ct) =>
         throw new RuntimeGovernedOperationException("agent_constraint_unavailable", "Agent constraints are unavailable.");
 
+    Task ValidateRequiredToolCallsAsync(ResourceScopeRef scopeRef, string runId, Guid? stepExecutionId,
+        string? stepName, string agentRevisionId, IReadOnlyCollection<Guid> turnAttempts,
+        IReadOnlyList<string> toolIds, CancellationToken cancellationToken) =>
+        Task.FromException(new RuntimeGovernedOperationException("required_tool_evidence_unavailable",
+            "Required Tool calls could not be verified."));
+
     Task<JsonElement> ProcessArtifactAsync(ResourceScopeRef executionScopeRef, WorkspaceId workspaceId,
         string flowRunId, string stepDefinitionId, int index, string action, JsonElement arguments,
         CancellationToken cancellationToken) => Task.FromException<JsonElement>(

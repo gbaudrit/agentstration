@@ -32,6 +32,7 @@ public sealed class AgentEditorModel
     public IReadOnlyList<AgentToolSetSelection> ToolSets { get; set; } = [];
     public IReadOnlyList<Agentstration.Runtime.Abstractions.RuntimeKnowledgeRequirement> Knowledge { get; set; } = [];
     public IReadOnlyList<AgentPrivateStoreRequirement> PrivateStores { get; set; } = [];
+    public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; set; }
     public string Tags { get; set; } = string.Empty;
     public string Annotations { get; set; } = string.Empty;
     public AgentProperties? SourceDefinition { get; set; }
@@ -81,6 +82,7 @@ public sealed class AgentEditorModel
                 ToolSets = ToolSets,
                 Knowledge = Knowledge,
                 PrivateStores = PrivateStores,
+                ToolCallPolicies = ToolCallPolicies,
                 InputSchema = InputSchema?.Clone(),
                 InputSchemaBinding = InputSchemaBinding,
                 OutputContract = OutputContract,
@@ -108,6 +110,7 @@ public sealed class AgentEditorModel
         ToolSets = resource.Definition.ToolSets,
         Knowledge = resource.Definition.Knowledge,
         PrivateStores = resource.Definition.PrivateStores,
+        ToolCallPolicies = resource.Definition.ToolCallPolicies,
         InputSchema = resource.Definition.InputSchema?.Clone(),
         InputSchemaBinding = resource.Definition.InputSchemaBinding,
         OutputContract = resource.Definition.OutputContract,
@@ -136,6 +139,7 @@ public sealed class AgentEditorModel
         ToolSets = request.Definition.ToolSets,
         Knowledge = request.Definition.Knowledge,
         PrivateStores = request.Definition.PrivateStores,
+        ToolCallPolicies = request.Definition.ToolCallPolicies,
         InputSchema = request.Definition.InputSchema?.Clone(),
         InputSchemaBinding = request.Definition.InputSchemaBinding,
         OutputContract = request.Definition.OutputContract,
