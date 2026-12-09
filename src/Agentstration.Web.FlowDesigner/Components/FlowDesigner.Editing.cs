@@ -107,10 +107,11 @@ public partial class FlowDesigner
         if (SelectedStep is not AgentFlowStepDefinition step) return Task.CompletedTask;
         var value = Text(e);
         if (value == "${steps.route-request.output.selectedAgent}")
-            return UpdateSelectedAsync(step with { Agent = new(value) });
+            return UpdateSelectedAsync(step with { Agent = new(value), RequiredToolCalls = null });
         if (!TryParseFlowKey(value, out var target)) return Task.CompletedTask;
         var selected = agents.FirstOrDefault(agent => ResourceKey(agent.ScopeRef, agent.Namespace, agent.Name) == ResourceKey(target.ScopeRef, target.Namespace, target.Name));
-        return selected is null ? Task.CompletedTask : UpdateSelectedAsync(step with { Agent = AgentReference(selected) });
+        return selected is null || AgentSelectionValue(step.Agent) == value ? Task.CompletedTask
+            : UpdateSelectedAsync(step with { Agent = AgentReference(selected), RequiredToolCalls = null });
     }
     private async Task UpdateFlowTargetAsync(ChangeEventArgs e)
     {

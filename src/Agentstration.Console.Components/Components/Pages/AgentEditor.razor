@@ -147,7 +147,26 @@ else
                 <FormField Required="true" Label="@T("RuntimeProfile")" Class="form-span-2"><ChildContent><ClearableSelect TValue="string" Value="@RuntimeProfileValue" ValueChanged="value => RuntimeProfileChanged(new ChangeEventArgs { Value = value })" ValueExpression="() => model.RuntimeProfileName" data-testid="agent-runtime-profile"><option value="">@Shared["NoSelection"]</option>@foreach (var profile in runtimeProfiles) { <option value="@RuntimeProfileValueFor(profile)">@profile.Properties.DisplayName — @(profile.ScopeRef?.Value ?? "?") · @profile.Namespace/@profile.Name</option> }</ClearableSelect><small>@T("RuntimeProfileHelp")</small></ChildContent><Validation><ValidationMessage For="() => model.RuntimeProfileName" /></Validation></FormField>
         </FormSection></div>; } }
     private RenderFragment ToolsFields { get { return @<div class="resource-editor-view">            <AgentToolSetConfiguration Versions="VisibleToolSetVersions" Selected="SelectedToolSets" SelectedChanged="UpdateSelectedToolSets" />
-            <AgentToolConfiguration Tools="VisibleTools" Providers="VisibleProviders" Categories="VisibleCategories" SelectedToolIds="SelectedToolIds" ToolSetGrantedTools="ToolSetGrantedTools" SelectedToolIdsChanged="UpdateSelectedTools" /></div>; } }
+            <AgentToolConfiguration Tools="VisibleTools" Providers="VisibleProviders" Categories="VisibleCategories" SelectedToolIds="SelectedToolIds" ToolSetGrantedTools="ToolSetGrantedTools" SelectedToolIdsChanged="UpdateSelectedTools" />
+            @if (ToolPolicyIds is { Count: > 0 } ids)
+            {
+                <FormSection Title="@T("ToolCallPolicies")">
+                    <FormGrid>
+                        @foreach (var id in ids)
+                        {
+                            <FormField Label="@id">
+                                <ClearableSelect TValue="string" AllowClear="false" Value="@ToolPolicyValue(id)"
+                                    ValueChanged="value => UpdateToolPolicy(id, value)" data-testid="agent-tool-call-policy">
+                                    <option value="">@T("ToolCallPolicy.Unspecified")</option>
+                                    <option value="optional">@T("ToolCallPolicy.Optional")</option>
+                                    <option value="required">@T("ToolCallPolicy.Required")</option>
+                                </ClearableSelect>
+                            </FormField>
+                        }
+                    </FormGrid>
+                </FormSection>
+            }
+        </div>; } }
     private RenderFragment ContractsFields { get { var model = this.model!; return @<div class="resource-editor-view">            <FormSection Title="@T("InvocationContracts")" Eyebrow="@T("Contracts")" Description="@T("InvocationContractsHelp")" TestId="agent-contracts-section"><ChildContent>
                 <ContractDirectionTabs Label="@T("InvocationContracts")" InputLabel="@T("InputContract")"
                     OutputLabel="@T("OutputContract")" TestId="agent-contract">
@@ -696,14 +715,16 @@ else
         return resources.Where(resource => resource.ScopeRef is { } ownerScope
             && (ownerScope == consumerScope || ownerScope.Kind < consumerScope.Kind)).ToArray();
     }
-    private IReadOnlyDictionary<string, IReadOnlyList<string>> ToolSetGrantedTools
+    private IReadOnlyDictionary<string, IReadOnlyList<string>> ToolSetGrantedTools => SelectedSetMembers()
+        .GroupBy(item => item.Member.ToolName, StringComparer.Ordinal).ToDictionary(group => group.Key,
+            group => (IReadOnlyList<string>)group.Select(item => item.Source).Distinct(StringComparer.Ordinal).ToArray(),
+            StringComparer.Ordinal);
+
+    private IEnumerable<(PublishedToolSetMember Member, string Source)> SelectedSetMembers()
     {
-        get
+        foreach (var selection in SelectedToolSets)
         {
-            var grants = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-            foreach (var selection in SelectedToolSets)
-            {
-                var selectedNamespace = selection.ToolSet.Namespace ?? ResourceNamespace.Default;
+                var selectedNamespace = selection.ToolSet.Namespace ?? CurrentAgentNamespace;
                 var matchingVersions = catalogToolSetVersions.Where(value =>
                     value.Namespace == selectedNamespace
                     && string.Equals(value.ToolSetName, selection.ToolSet.Name, StringComparison.Ordinal)
@@ -717,30 +738,54 @@ else
                 var selectedMembers = selection.Members.Count == 0
                     ? version.Members
                     : version.Members.Where(value => selection.Members.Contains(value.ToolName, StringComparer.Ordinal)).ToArray();
-                var source = $"{version.ToolSetName}@{version.Version}";
-                foreach (var member in selectedMembers)
-                {
-                    if (!grants.TryGetValue(member.ToolName, out var sources))
-                    {
-                        sources = [];
-                        grants.Add(member.ToolName, sources);
-                    }
-                    if (!sources.Contains(source, StringComparer.Ordinal)) sources.Add(source);
-                }
-            }
-
-            return grants.ToDictionary(
-                pair => pair.Key,
-                pair => (IReadOnlyList<string>)pair.Value,
-                StringComparer.Ordinal);
+            foreach (var member in selectedMembers)
+                yield return (member, $"{version.ToolSetName}@{version.Version}");
         }
     }
+
+    private IReadOnlyList<string> ToolPolicyIds => SelectedToolIds
+        .Select(id => model?.SourceDefinition?.Tools.FirstOrDefault(tool => tool.Name == id) is { } reference
+            ? ToolResourceIdentity.CatalogId(reference.Namespace ?? CurrentAgentNamespace, id)
+            : ToolResourceIdentity.CatalogId(CurrentAgentNamespace, id))
+        .Concat(SelectedSetMembers().Select(item => ToolResourceIdentity.CatalogId(item.Member.ToolNamespace, item.Member.ToolName)))
+        .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+
+    private ResourceNamespace CurrentAgentNamespace
+    {
+        get
+        {
+            try { return ResourceNamespace.Parse(model?.Namespace); }
+            catch (ArgumentException) { return savedResource?.Namespace ?? ResourceNamespace.Default; }
+        }
+    }
+
+    private string ToolPolicyValue(string id) =>
+        model?.ToolCallPolicies?.TryGetValue(id, out var required) == true
+            ? required ? "required" : "optional" : string.Empty;
+
+    private void UpdateToolPolicy(string id, string value)
+    {
+        if (model is null) return;
+        var policies = model.ToolCallPolicies?.ToDictionary(StringComparer.Ordinal) ?? new(StringComparer.Ordinal);
+        if (value.Length == 0) policies.Remove(id);
+        else policies[id] = value == "required";
+        model.ToolCallPolicies = policies.Count == 0 ? null : policies;
+    }
+
+    private void PruneToolPolicies()
+    {
+        if (model?.ToolCallPolicies is not { } policies) return;
+        var authorized = ToolPolicyIds.ToHashSet(StringComparer.Ordinal);
+        var retained = policies.Where(pair => authorized.Contains(pair.Key)).ToDictionary(StringComparer.Ordinal);
+        model.ToolCallPolicies = retained.Count == 0 ? null : retained;
+    }
+
     private Task UpdateSelectedTools(IReadOnlyList<string> values)
     {
         if (model is not null)
         {
             model.ToolNames = string.Join(Environment.NewLine, values);
-
+            PruneToolPolicies();
         }
         return Task.CompletedTask;
     }
@@ -749,6 +794,7 @@ else
         if (model is not null)
         {
             model.ToolSets = values;
+            PruneToolPolicies();
 
         }
         return Task.CompletedTask;

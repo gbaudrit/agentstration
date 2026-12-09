@@ -276,4 +276,8 @@
   <data name="CustomizeUpstreamAgentInstructions" xml:space="preserve"><value>Customize instructions</value></data>
   <data name="RestoreUpstreamAgentInstructions" xml:space="preserve"><value>Restore Tool instructions</value></data>
   <data name="ContractSource.NextTool" xml:space="preserve"><value>Inherited from the input of {0}</value></data>
+  <data name="AgentToolCallPolicies" xml:space="preserve"><value>Required Tool calls</value></data>
+  <data name="ToolCallRequiredByAgent" xml:space="preserve"><value>Required by the Agent</value></data>
+  <data name="ToolCallOptionalByAgent" xml:space="preserve"><value>Optional on the Agent</value></data>
+  <data name="RequireToolCall" xml:space="preserve"><value>Require a successful call to {0}</value></data>
 </root>

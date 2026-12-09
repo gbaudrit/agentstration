@@ -371,12 +371,15 @@ public sealed class FlowService(
                 throw new FlowValidationException("flow_tool_upstream_instructions_too_long", "Upstream Agent instructions exceed the maximum length.");
 
         foreach (var agent in graph.Steps.OfType<AgentFlowStepDefinition>())
+        {
+            ValidateToolCallRequirements(agent);
             if ((agent.Agent.OutputSchema ?? agent.Agent.OutputContract?.Schema) is { } output
                 && FlowDataContracts.UnconditionalSuccessTarget(graph, agent.Name) is ToolFlowStepDefinition tool
                 && FlowDataContracts.ToolHandoffInput(tool, agent.Name, tool.Tool.InputSchema) is { } input
                 && FlowDataContracts.ToolHandoffIsIncompatible(output, input))
                 throw new FlowValidationException("flow_agent_tool_contract_incompatible",
                     $"The declared output contract for Agent step '{agent.Name}' does not guarantee the input contract for Tool step '{tool.Name}'.");
+        }
 
         var content = graph.Steps.OfType<TransformFlowStepDefinition>().Any(step => step.Mode == "Content")
             ? await new FlowContentContractService(this, schemaBindingResolver).AnalyzeAsync(new(scopeRef, id.Namespace, graph), cancellationToken)
@@ -419,6 +422,21 @@ public sealed class FlowService(
             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
 
         return (graph, schemaBindings);
+    }
+
+    internal static void ValidateToolCallRequirements(AgentFlowStepDefinition step)
+    {
+        if (step.RequiredToolCalls is not { Count: > 0 } required) return;
+        if (step.Agent.ResourceId.StartsWith("${", StringComparison.Ordinal))
+            throw new FlowValidationException("flow_required_tool_dynamic_agent", "Required Tool calls need an exact Agent target.");
+        var authorized = step.Agent.AuthorizedToolIds?.ToHashSet(StringComparer.Ordinal);
+        foreach (var id in required)
+        {
+            if (authorized?.Contains(id) != true)
+                throw new FlowValidationException("flow_required_tool_unauthorized", $"Tool '{id}' is not authorized for Agent step '{step.Name}'.");
+            if (step.Agent.ToolCallPolicies?.ContainsKey(id) == true)
+                throw new FlowValidationException("flow_required_tool_policy_fixed", $"Agent step '{step.Name}' already declares a policy for Tool '{id}'.");
+        }
     }
 
     private async Task<FlowDefinition> PinAgentsAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
@@ -473,7 +491,9 @@ public sealed class FlowService(
                 DefinitionHash = resolved.DefinitionHash,
                 InputSchema = resolved.InputSchema,
                 OutputSchema = resolved.OutputSchema,
-                OutputContract = resolved.OutputContract
+                OutputContract = resolved.OutputContract,
+                AuthorizedToolIds = resolved.AuthorizedToolIds,
+                ToolCallPolicies = resolved.ToolCallPolicies
             };
         }
         async Task<FlowCallReference> ResolveCall(FlowCallReference reference)

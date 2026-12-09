@@ -20,6 +20,9 @@ public sealed record AgentSummary(string Id, string Name, string Type, string Ve
     public JsonElement? OutputSchema { get; init; }
     public JsonElement? InputSchema { get; init; }
     public SchemaVersionReference? InputSchemaReference { get; init; }
+    public IReadOnlyCollection<string> DirectToolIds { get; init; } = [];
+    public IReadOnlyList<Agentstration.Agents.AgentToolSetSelection> ToolSets { get; init; } = [];
+    public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; init; }
     public ResourceAddress ModelProfileAddress => ResourceAddress.Create(ModelProfileNamespace, ModelResourceKinds.ModelProfile, ModelProfile);
     public string? DeploymentUrl => DeploymentId is null ? null : ConsoleResourceUrls.Deployment(Namespace, DeploymentId);
     public string DetailsUrl => ConsoleResourceUrls.Agent(Namespace, Id, ScopeRef);

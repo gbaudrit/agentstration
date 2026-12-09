@@ -221,6 +221,13 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
             case AgentFlowStepDefinition agent:
                 await ValidateResourceAsync(agent.Agent, step.Name, "agent.resourceId", context, issues, token);
                 ValidateJsonExpressions(agent.InputMapping, issues, step.Name, "inputMapping");
+                if (agent.RequiredToolCalls is { Count: > 0 }
+                    && (agent.Agent.AuthorizedToolIds is not null || agent.Agent.ResourceId.StartsWith("${", StringComparison.Ordinal)))
+                {
+                    try { FlowService.ValidateToolCallRequirements(agent); }
+                    catch (FlowValidationException exception)
+                    { issues.Add(Error(exception.Code, exception.Message, step.Name, property: "requiredToolCalls")); }
+                }
                 break;
             case RouterFlowStepDefinition router:
                 if (router.Candidates.Count == 0) issues.Add(Error("router_candidates_required", "A Router requires at least one candidate.", step.Name));

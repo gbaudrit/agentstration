@@ -54,6 +54,7 @@ public sealed record RuntimeExecutionAgentMaterial(
     public JsonElement? InputSchema { get; init; }
     public JsonElement? OutputSchema { get; init; }
     public DataContractDefinition? OutputContract { get; init; }
+    public IReadOnlyDictionary<string, bool>? ToolCallPolicies { get; init; }
     public string RuntimeProfileName { get; init; } = string.Empty;
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
 }
@@ -113,6 +114,8 @@ public sealed record RuntimeRootFlowExecutionMaterial(
     public JsonElement? CompletedGraphSteps { get; init; }
     public IReadOnlyDictionary<string, string> UpstreamAgentInstructions { get; init; }
         = new Dictionary<string, string>(StringComparer.Ordinal);
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> StepRequiredToolCalls { get; init; }
+        = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
     public string? FlowScopeRef { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }

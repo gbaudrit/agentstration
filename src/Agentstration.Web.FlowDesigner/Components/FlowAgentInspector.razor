@@ -30,6 +30,27 @@
             <p class="inspector-resource-id">@T("AgentId") <code>@referencedAgent.Name</code></p>
         }
     </div>
+    @if (AuthorizedToolIds.Count > 0)
+    {
+        <fieldset class="inspector-details-group">
+            <legend>@T("AgentToolCallPolicies")</legend>
+            @foreach (var id in AuthorizedToolIds)
+            {
+                @if (ToolCallPolicies?.TryGetValue(id, out var required) == true)
+                {
+                    <p><code>@id</code> · @T(required ? "ToolCallRequiredByAgent" : "ToolCallOptionalByAgent")</p>
+                }
+                else
+                {
+                    <label class="flow-checkbox-field">
+                        <FormCheckbox Value="@(Step.RequiredToolCalls?.Contains(id, StringComparer.Ordinal) == true)"
+                            ValueChanged="value => SetRequiredToolAsync(id, value)" disabled="@ReadOnly" data-testid="flow-agent-required-tool" />
+                        @T("RequireToolCall", id)
+                    </label>
+                }
+            }
+        </fieldset>
+    }
 }
 
 
@@ -72,5 +93,19 @@
     private JsonElement? EffectiveOutput => Step.Agent.OutputSchema ?? Step.Agent.OutputContract?.Schema
         ?? (ReadOnly ? null : SelectedAgent?.OutputSchema ?? SelectedAgent?.OutputContract?.Schema) ?? InheritedOutput?.Schema;
     [Parameter] public IReadOnlyList<FlowMappingOption> MappingOptions { get; set; } = [];
+    private IReadOnlyCollection<string> AuthorizedToolIds => Step.Agent.AuthorizedToolIds ?? SelectedAgent?.AuthorizedToolIds ?? [];
+    private IReadOnlyDictionary<string, bool>? ToolCallPolicies => Step.Agent.AuthorizedToolIds is not null
+        ? Step.Agent.ToolCallPolicies : SelectedAgent?.ToolCallPolicies;
+
+    private Task SetRequiredToolAsync(string id, bool required)
+    {
+        if (ReadOnly || ToolCallPolicies?.ContainsKey(id) == true || !AuthorizedToolIds.Contains(id, StringComparer.Ordinal))
+            return Task.CompletedTask;
+        var tools = (Step.RequiredToolCalls ?? []).ToHashSet(StringComparer.Ordinal);
+        if (required) tools.Add(id);
+        else tools.Remove(id);
+        return Changed.InvokeAsync(Step with { RequiredToolCalls = tools.Count == 0 ? null : tools.Order(StringComparer.Ordinal).ToArray() });
+    }
+
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
 }

@@ -30,6 +30,35 @@ namespace Agentstration.Web.FlowDesigner.Tests;
 public sealed partial class FlowDesignerReadOnlyTests
 {
     [TestMethod]
+    public void AgentToolPoliciesAllowOnlyUnspecifiedToolsToBeRequiredByTheFlow()
+    {
+        using var culture = new CultureScope("en-US");
+        using var context = CreateContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        FlowStepDefinition? changed = null;
+        var step = new AgentFlowStepDefinition
+        {
+            Name = "agent",
+            Agent = new("assistant")
+            {
+                AuthorizedToolIds = ["agent-required", "agent-optional", "flow-choice"],
+                ToolCallPolicies = new Dictionary<string, bool> { ["agent-required"] = true, ["agent-optional"] = false }
+            }
+        };
+        var rendered = context.Render<FlowAgentInspector>(parameters => parameters
+            .Add(component => component.Step, step)
+            .Add(component => component.ActiveTab, FlowStepSettingsTab.Configuration)
+            .Add(component => component.Changed, (FlowStepDefinition value) => changed = value));
+
+        StringAssert.Contains(rendered.Markup, "Required by the Agent");
+        StringAssert.Contains(rendered.Markup, "Optional on the Agent");
+        var checkbox = rendered.Find("[data-testid='flow-agent-required-tool']");
+        checkbox.Change(true);
+        var updated = Assert.IsInstanceOfType<AgentFlowStepDefinition>(changed);
+        CollectionAssert.AreEqual(new[] { "flow-choice" }, updated.RequiredToolCalls!.ToArray());
+    }
+
+    [TestMethod]
     public async Task OutputInspectorShowsCanonicalMappingAndInheritedSchemaAndEditsErrorDetails()
     {
         using var culture = new CultureScope("en-US");
