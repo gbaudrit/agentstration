@@ -44,9 +44,17 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
         }, ct);
     public Task<StorageDocumentPublicationReference> PrepareAsync(StorageDocumentTarget target, string publicationId,
         IReadOnlyList<StorageDocumentValue> documents, string requestId, DateTimeOffset notAfter, CancellationToken ct) =>
+        PrepareCoreAsync(target, publicationId, documents, requestId, notAfter, null, ct);
+    public Task<StorageDocumentPublicationReference> PrepareWithProgressAsync(StorageDocumentTarget target, string publicationId,
+        IReadOnlyList<StorageDocumentValue> documents, string requestId, DateTimeOffset notAfter,
+        IProgress<(int Processed, int Total)> progress, CancellationToken ct) =>
+        PrepareCoreAsync(target, publicationId, documents, requestId, notAfter, new DocumentProgress(progress, documents.Count), ct);
+    private Task<StorageDocumentPublicationReference> PrepareCoreAsync(StorageDocumentTarget target, string publicationId,
+        IReadOnlyList<StorageDocumentValue> documents, string requestId, DateTimeOffset notAfter,
+        IProgress<ModelContextProtocol.ProgressNotificationValue>? progress, CancellationToken ct) =>
         ExecuteAsync(target, "prepare", async (client, token) =>
         {
-            var publication = await client.PrepareAsync(new(requestId, notAfter, publicationId, documents.Select(d => new AscDocumentInput(d.Id, d.Value)).ToArray()), token);
+            var publication = await client.PrepareAsync(new(requestId, notAfter, publicationId, documents.Select(d => new AscDocumentInput(d.Id, d.Value)).ToArray()), progress, token);
             var profile = client.Description.QueryProfiles.FirstOrDefault()
                 ?? throw new AscException("unsupported_capability", "Structured publication needs an implemented query profile.");
             return new StorageDocumentPublicationReference(target with { Publication = publication.Id }, new(publication.Id, publication.Digest, publication.Count, publication.SchemaDigest),
@@ -100,13 +108,19 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
         }
         catch (AscException ex)
         {
-            throw new StorageException("storage_documents_" + ex.Code, "The governed document operation was refused or could not complete.", ex.Code switch
+            var isPublic = AscValidation.IsProviderDiagnostic(ex.ProviderFailure, ex.Code, ex.Message);
+            var status = ex.Code switch
             {
                 "forbidden" => 403,
-                "backend_timeout" => 504,
-                "backend_connection_refused" or "backend_unavailable" or "provider_unavailable" => 503,
+                "provider_timeout" => 504,
+                "provider_unavailable" => 503,
+                _ when isPublic && ex.ProviderFailure == AscProviderFailureKind.Timeout => 504,
+                _ when isPublic && ex.ProviderFailure == AscProviderFailureKind.Unavailable => 503,
+                _ when isPublic => 422,
                 _ => ex.Code.Contains("conflict", StringComparison.Ordinal) ? 409 : 422
-            });
+            };
+            var message = isPublic ? ex.Message : "The governed document operation was refused or could not complete.";
+            throw new StorageException("storage_documents_" + ex.Code, message, status) { IsPublicDiagnostic = isPublic };
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new StorageException("storage_documents_timeout", "The document operation timed out.", 504); }
         catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException)
@@ -150,8 +164,19 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
         };
         return (context, collection, policy);
     }
+    private sealed class DocumentProgress(IProgress<(int Processed, int Total)> progress, int total)
+        : IProgress<ModelContextProtocol.ProgressNotificationValue>
+    {
+        public void Report(ModelContextProtocol.ProgressNotificationValue value)
+        {
+            if (value.Total == total && value.Progress >= 0 && value.Progress <= total && value.Progress == Math.Truncate(value.Progress))
+                progress.Report(((int)value.Progress, total));
+        }
+    }
+
     internal static AscDocumentPolicy Map(StorageDocumentPolicy p, string id) => new(id, p.Get, p.Put, p.Delete, p.Query, p.Publish,
-        p.MaximumPageSize, p.MaximumDocumentBytes, p.MaximumResultBytes, p.QueryProfiles ?? []);
+        p.MaximumPageSize, p.MaximumDocumentBytes, p.MaximumResultBytes, p.QueryProfiles ?? [])
+    { WriteModes = p.WriteModes };
     internal static StorageDocumentPolicy From(AscDocumentPolicy p) => new(p.Get, p.Put, p.Delete, p.Query, p.Publish,
         p.MaximumPageSize, p.MaximumDocumentBytes, p.MaximumResultBytes, p.QueryProfiles);
     private static StorageDocumentValue Value(AscDocument d) => new(d.Id, d.Revision, d.Value);

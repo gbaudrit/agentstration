@@ -993,6 +993,27 @@ Vault, Secret and Schema handlers compose with Storage, DataSource and Knowledge
 A Schema may declare `definition.publishVersion`; publication delegates to the normal
 immutable Schema service.
 
+The [Nantes RSS, OpenAPI and Knowledge profile](https://github.com/gbaudrit/agentstration/blob/main/deploy/bootstrap/profiles/rss-2-0-complete/README.md)
+materializes both sources in separate Data Spaces backed by PostgreSQL JSONB and
+projects their acquisitions into one Knowledge Source.
+
+A `DataSourceQueryExposure` declares the initial exposure of the default `get`
+Query as a Tool. Its metadata name and namespace identify the Data Source in
+the application target. Declare it after the enabled, queryable Data Source.
+
+```yaml
+apiVersion: agentstration.io/v1
+kind: DataSourceQueryExposure
+metadata:
+  name: nantes-metropole-alertes
+definition: {}
+```
+
+Bootstrap uses the source's adopted contract to create and publish the default
+Query if needed. It exposes the published Query through the normal Tool service,
+which manages the source's ToolSet. An enabled exposure in the published
+ToolSet is skipped on subsequent applications.
+
 `resourceRef` is accepted only at typed Bootstrap revision fields:
 
 ```yaml

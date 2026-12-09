@@ -83,6 +83,18 @@ public sealed partial class DataSourceDatasetAcquisitionService
         {
             var member = members[index];
             var output = outputs?[index];
+            var artifactContract = output?.DataContract;
+            if (output is null)
+                artifactContract = member.DataSpace is { } retained
+                    ? DataContracts.Declared(JsonSerializer.SerializeToElement(new
+                    {
+                        type = "array",
+                        minItems = retained.Members.Count,
+                        maxItems = retained.Members.Count,
+                        items = recordContract.Schema
+                    }), "data-space/materialization", "application/json")! with
+                    { Validated = true }
+                    : JsonRecordProjection.Collection(recordContract);
             var materialization = new ArtifactStorageMaterialization(new(acquisition.WorkspaceId), member.Target,
                 member.Key, member.Version, member.Length, member.Sha256, member)
             { RecordContract = outputs is null ? recordContract : null };
@@ -90,7 +102,7 @@ public sealed partial class DataSourceDatasetAcquisitionService
                 "dataset:" + acquisition.Uid.ToString("N") + (output is null ? "" : ":member:" + index.ToString(System.Globalization.CultureInfo.InvariantCulture)), acquisition.FlowRunId,
                 new(acquisition.DataSourceScopeRef, acquisition.DataSourceNamespace, DataSourceResourceKinds.DataSource, acquisition.DataSourceName),
                 acquisition.Name, "application/json", materialization, ProducerFlowStepId: step, ProducerUid: acquisition.DataSourceUid,
-                ProducerGeneration: acquisition.DataSourceGeneration, DataContract: output is null ? JsonRecordProjection.Collection(recordContract) : output.DataContract,
+                ProducerGeneration: acquisition.DataSourceGeneration, DataContract: artifactContract,
                 Provenance: output?.Provenance), ct));
             result.Add(new()
             {

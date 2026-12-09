@@ -11,10 +11,14 @@ public static class DataSourceDatasetContent
     {
         if (acquisition.ExpandedArtifacts is not { } expanded)
         {
-            var bytes = StorageRecordSets.Encode(records.EnumerateArray().ToArray());
+            var count = acquisition.Publication?.DataSpace?.Members.Count;
+            if (count is not null && records.GetArrayLength() != count)
+                throw new ArgumentException("Consumed record count differs from the accepted publication.", nameof(records));
+            var maximumRecords = count ?? StorageRecordSets.MaximumRecords;
+            var bytes = StorageRecordSets.Encode(records.EnumerateArray().ToArray(), maximumRecords);
             return [new(acquisition.Manifest?.Artifacts.SingleOrDefault()?.ArtifactId ?? "direct-" + acquisition.Uid.ToString("N"),
                 StorageRecordSets.Digest(bytes), Convert.ToBase64String(bytes),
-                acquisition.RecordContract is { } contract ? JsonRecordProjection.Collection(contract) : null, acquisition.RecordContract)];
+                acquisition.RecordContract is { } contract ? JsonRecordProjection.Collection(contract, maximumRecords: maximumRecords) : null, acquisition.RecordContract)];
         }
         if (records.ValueKind != JsonValueKind.Array || records.GetArrayLength() != expanded.Count
             || acquisition.Manifest is { } manifest && manifest.Artifacts.Count != expanded.Count)

@@ -6309,21 +6309,21 @@
     },
     {
       "id": "tool-details-configuration-summary",
-      "source": "src/Agentstration.Console.Components/Components/ToolResourceSummary.razor",
-      "line": 40,
+      "source": "src/Agentstration.Console.Components/Components/ToolConfigurationSummary.razor",
+      "line": 6,
       "host": "console",
       "routes": [
         "/tools/{Name}",
         "/tools"
       ],
       "renderer": "CollectionView",
-      "itemType": "ConfigurationEntry",
-      "identityLabel": "ConfigurationEntry",
+      "itemType": "Setting",
+      "identityLabel": "Configuration",
       "scope": false,
       "state": false,
       "actions": false,
       "informationKeys": [
-        "ConfigurationValue"
+        "Saved"
       ],
       "validation": "source-adopted-current-validation-pending",
       "verification": {
@@ -7501,6 +7501,123 @@
         "decision": "shared-frame-business-contract",
         "domainSemantics": "Saved Parameter type and public configuration value. These are settings without resource identity, state, owner or row commands.",
         "evidenceStatus": "Current source and component checks; historical captures do not certify the new layout."
+      }
+    },
+    {
+      "id": "data-source-query-configuration-summary",
+      "source": "src/Agentstration.Console.Components/Components/DataSourceQueryConfigurationSummary.razor",
+      "line": 6,
+      "host": "console",
+      "routes": [
+        "/data-source-queries/{Name}",
+        "/data-source-queries/new"
+      ],
+      "renderer": "CollectionView",
+      "itemType": "Setting",
+      "scope": false,
+      "state": false,
+      "actions": false,
+      "informationKeys": [
+        "Saved"
+      ],
+      "validation": "source-adopted-current-validation-pending",
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / collection-ui.test.ts",
+        "routeEvidence": [],
+        "interpretation": "Saved source, published version and projection are Query configuration values."
+      }
+    },
+    {
+      "id": "data-materializations-collection",
+      "source": "src/Agentstration.Console.Components/Components/Materializations/DataMaterializationList.razor",
+      "line": 11,
+      "host": "console",
+      "routes": [
+        "/data-materializations"
+      ],
+      "renderer": "ResourceCollectionTemplate",
+      "itemType": "DataMaterializationResource",
+      "scope": true,
+      "state": true,
+      "actions": true,
+      "informationKeys": [],
+      "validation": "source-adopted-current-validation-pending",
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / collection-ui.test.ts",
+        "routeEvidence": [],
+        "interpretation": "Lists scoped materialization definitions and their exact references."
+      }
+    },
+    {
+      "id": "data-space-configuration-summary",
+      "source": "src/Agentstration.Console.Components/Components/Pages/DataSpaceDetails.razor",
+      "line": 118,
+      "host": "console",
+      "routes": [
+        "/data-spaces/{Name}",
+        "/data-spaces/new"
+      ],
+      "renderer": "CollectionView",
+      "itemType": "(string Label, string Value)",
+      "scope": false,
+      "state": false,
+      "actions": false,
+      "informationKeys": [],
+      "validation": "source-adopted-current-validation-pending",
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / collection-ui.test.ts",
+        "routeEvidence": [],
+        "interpretation": "Saved DataSpace properties retain their meaning in the standard details layout."
+      }
+    },
+    {
+      "id": "data-space-model-properties",
+      "source": "src/Agentstration.Console.Components/Components/Pages/DataSpaceModelSchema.razor",
+      "line": 13,
+      "host": "console",
+      "routes": [
+        "/data-spaces/{Name}",
+        "/data-spaces/new",
+        "/data-materializations/{Name}",
+        "/data-materializations/new"
+      ],
+      "renderer": "CollectionView",
+      "itemType": "PropertyRow",
+      "scope": false,
+      "state": false,
+      "actions": false,
+      "informationKeys": [],
+      "validation": "source-adopted-current-validation-pending",
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / collection-ui.test.ts",
+        "routeEvidence": [],
+        "interpretation": "Displays modeled properties under their actual entity set without assigning resource identities to individual properties."
+      }
+    },
+    {
+      "id": "data-spaces-collection",
+      "source": "src/Agentstration.Console.Components/Components/Pages/DataSpaces.razor",
+      "line": 11,
+      "host": "console",
+      "routes": [
+        "/data-spaces"
+      ],
+      "renderer": "ResourceCollectionTemplate",
+      "itemType": "DataSpaceResource",
+      "scope": true,
+      "state": true,
+      "actions": true,
+      "informationKeys": [],
+      "validation": "source-adopted-current-validation-pending",
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / collection-ui.test.ts",
+        "routeEvidence": [],
+        "interpretation": "Lists scoped DataSpaces and links to their canonical definitions."
       }
     }
   ],
@@ -16847,54 +16964,6 @@
       }
     },
     {
-      "id": "storage-documents-collection-choices",
-      "source": "src/Agentstration.Console.Components/Components/Pages/StorageDocuments.razor",
-      "host": "console",
-      "routes": [
-        "/storages/{Name}"
-      ],
-      "renderer": "native-specialized",
-      "adaptation": "Only enabled document collections are selectable by exact UID; no invented resource namespace or detail link.",
-      "validation": "source-reviewed-current-validation-pending",
-      "discoveredDuring": "2026-11-18 main synchronization #1174",
-      "verification": {
-        "sourceReviewed": true,
-        "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
-        "routeEvidence": [],
-        "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
-      },
-      "compactAdoption": {
-        "decision": "native-domain-presentation",
-        "implementationPR": 1174,
-        "domainSemantics": "Only enabled document collections are selectable by exact UID; no invented resource namespace or detail link.",
-        "evidenceStatus": "Fresh validation pending final merged source."
-      }
-    },
-    {
-      "id": "storage-documents-published-tools",
-      "source": "src/Agentstration.Console.Components/Components/Pages/StorageDocuments.razor",
-      "host": "console",
-      "routes": [
-        "/storages/{Name}"
-      ],
-      "renderer": "native-specialized",
-      "adaptation": "Published tool references expose full exact qualified identity and authorized owner scope; their detail URL uses the known resource owner/navigation context. No managed or inherited lock is inferred without governance evidence.",
-      "validation": "source-reviewed-current-validation-pending",
-      "discoveredDuring": "2026-11-18 main synchronization #1174",
-      "verification": {
-        "sourceReviewed": true,
-        "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
-        "routeEvidence": [],
-        "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
-      },
-      "compactAdoption": {
-        "decision": "native-domain-presentation",
-        "implementationPR": 1174,
-        "domainSemantics": "Published tool references expose full exact qualified identity and authorized owner scope; their detail URL uses the known resource owner/navigation context. No managed or inherited lock is inferred without governance evidence.",
-        "evidenceStatus": "Fresh validation pending final merged source."
-      }
-    },
-    {
       "id": "storage-editor-type-version-choices",
       "source": "src/Agentstration.Console.Components/Components/Pages/StorageEditor.razor",
       "host": "console",
@@ -17949,31 +18018,6 @@
       }
     },
     {
-      "id": "storage-collection-definition-rows",
-      "source": "src/Agentstration.Console.Components/Components/Pages/StorageCollectionsEditor.razor",
-      "host": "console",
-      "routes": [
-        "/storages/new",
-        "/storages/{Name}/edit"
-      ],
-      "renderer": "native-specialized",
-      "adaptation": "Ordered editable document collection definitions preserve real UIDs, names, schema/query contracts, direct add/remove commands and existing validation; these are embedded collection forms, not independent owned resources.",
-      "validation": "source-reviewed-current-validation-pending",
-      "discoveredDuring": "2026-11-18 main synchronization #1174",
-      "verification": {
-        "sourceReviewed": true,
-        "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
-        "routeEvidence": [],
-        "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
-      },
-      "compactAdoption": {
-        "decision": "native-domain-presentation",
-        "implementationPR": 1174,
-        "domainSemantics": "Ordered editable document collection definitions preserve real UIDs, names, schema/query contracts, direct add/remove commands and existing validation; these are embedded collection forms, not independent owned resources.",
-        "evidenceStatus": "Fresh validation pending final merged source."
-      }
-    },
-    {
       "id": "structured-document-query-profile-choices",
       "source": "src/Agentstration.Console.Components/Components/StructuredDocumentQueryEditor.razor",
       "host": "console",
@@ -18019,30 +18063,6 @@
         "decision": "native-domain-presentation",
         "implementationPR": 1174,
         "domainSemantics": "Structured document result pages retain the exact acquisition, typed record envelope and actual next cursor. JSON is the appropriate bounded technical renderer.",
-        "evidenceStatus": "Fresh validation pending final merged source."
-      }
-    },
-    {
-      "id": "storage-document-query-results",
-      "source": "src/Agentstration.Console.Components/Components/Pages/StorageDocuments.razor",
-      "host": "console",
-      "routes": [
-        "/storages/{Name}"
-      ],
-      "renderer": "native-specialized",
-      "adaptation": "Bounded Storage document query pages retain complete JSON result envelopes and real continuation; the format is domain evidence rather than a governed resource list.",
-      "validation": "source-reviewed-current-validation-pending",
-      "discoveredDuring": "2026-11-18 main synchronization #1174",
-      "verification": {
-        "sourceReviewed": true,
-        "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
-        "routeEvidence": [],
-        "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
-      },
-      "compactAdoption": {
-        "decision": "native-domain-presentation",
-        "implementationPR": 1174,
-        "domainSemantics": "Bounded Storage document query pages retain complete JSON result envelopes and real continuation; the format is domain evidence rather than a governed resource list.",
         "evidenceStatus": "Fresh validation pending final merged source."
       }
     },
@@ -18256,6 +18276,56 @@
         "sourceReviewed": true,
         "interpretation": "ExecutionInspectionTests covers the technical table and its disclosure. Reusable browser coverage for retained data is tracked in #1488."
       }
+    },
+    {
+      "id": "data-source-query-preview-results",
+      "source": "src/Agentstration.Console.Components/Components/DataSourceQueryResultTable.razor",
+      "host": "console",
+      "routes": [
+        "/data-source-queries/{Name}",
+        "/data-source-queries/new"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Shows bounded result pages with projected columns and local horizontal scroll in the shared grid.",
+      "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "source-overview-pipeline",
+      "source": "src/Agentstration.Console.Components/Components/SourcePipeline.razor",
+      "host": "console",
+      "routes": [
+        "/data-sources/{Name}",
+        "/knowledge-sources/{Name}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Shows configured acquisition or projection stages and links to their exact related resources.",
+      "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "data-space-model-revisions",
+      "source": "src/Agentstration.Console.Components/Components/Pages/DataSpaceDetails.razor",
+      "host": "console",
+      "routes": [
+        "/data-spaces/{Name}",
+        "/data-spaces/new"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Lists immutable model revisions and entity sets with exact active revision context.",
+      "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "materialization-diagnostic-results",
+      "source": "src/Agentstration.Console.Components/Components/Materializations/MaterializationDiagnostics.razor",
+      "host": "console",
+      "routes": [
+        "/data-materializations/{Name}",
+        "/data-materializations/new",
+        "/data-sources/{Name}",
+        "/data-sources/new"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Shows scoped conversion diagnostics with the original code and schema pointer.",
+      "validation": "source-reviewed-current-validation-pending"
     }
   ],
   "sourceAudit": [
@@ -18890,11 +18960,6 @@
       "reason": "Functional datasets explicitly enumerated above; fixed tabs, enum options and schema-generated input fields retain native control semantics."
     },
     {
-      "source": "src/Agentstration.Console.Components/Components/Pages/StorageDocuments.razor",
-      "classification": "inventoried",
-      "reason": "Functional datasets explicitly enumerated above; fixed tabs, enum options and schema-generated input fields retain native control semantics."
-    },
-    {
       "source": "src/Agentstration.Console.Components/Components/Pages/TransformationFunctions.razor",
       "classification": "inventoried",
       "reason": "Functional datasets explicitly enumerated above; fixed tabs, enum options and schema-generated input fields retain native control semantics."
@@ -18983,11 +19048,6 @@
       "source": "src/Agentstration.Web/Pages/Account/Pat.cshtml",
       "classification": "inventoried",
       "reason": "Functional datasets explicitly enumerated above; fixed tabs, enum options and schema-generated input fields retain native control semantics."
-    },
-    {
-      "source": "src/Agentstration.Console.Components/Components/Pages/StorageCollectionsEditor.razor",
-      "classification": "inventoried",
-      "reason": "Functional indexed-loop dataset explicitly inventoried; count dataset once across shared hosts, not raw loop instances."
     },
     {
       "source": "src/Agentstration.Console.Components/Components/StructuredDocumentQueryEditor.razor",
@@ -19308,6 +19368,66 @@
       "source": "src/Agentstration.Web.FlowDesigner/Components/Functions/JsonProjectPropertyPicker.razor",
       "classification": "non-collection-control",
       "reason": "Recursive schema-property checkboxes configure one bounded projection parameter; they are form controls rather than a resource collection."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/DataSourceQueryAuthoring.razor",
+      "classification": "non-collection-control",
+      "reason": "Acquisition, version and publication options configure the current Query and preview."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/DataSourceQueryParameters.razor",
+      "classification": "non-collection-control",
+      "reason": "Bounded filter and ordered sort rows edit one preview or execution request."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/KnowledgeSourceStorageSection.razor",
+      "classification": "non-collection-control",
+      "reason": "Storage and collection choices configure one Snapshot destination."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Materializations/DataSourceStorageSection.razor",
+      "classification": "non-collection-control",
+      "reason": "Storage choices configure one Data Source destination."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Materializations/MaterializationTargetTree.razor",
+      "classification": "non-collection-control",
+      "reason": "Target properties are the recursive field controls for one mapping."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Materializations/DataMaterializationResourceScreen.razor",
+      "classification": "non-collection-control",
+      "reason": "Versions are selection controls on the owning materialization definition."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Materializations/MaterializationSourceTree.razor",
+      "classification": "non-collection-control",
+      "reason": "Source properties form the selection tree for one mapping."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Materializations/MaterializationPropertyMappings.razor",
+      "classification": "non-collection-control",
+      "reason": "Field mapping rows edit a single materialization contract."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/StructuredModelAuthoringPanel.razor",
+      "classification": "non-collection-control",
+      "reason": "Conversion diagnostics are feedback for the schema authoring form."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/StructuredSelectionPicker.razor",
+      "classification": "non-collection-control",
+      "reason": "Recursive controls select the fields and collection within one schema."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceStructuredDestination.razor",
+      "classification": "non-collection-control",
+      "reason": "Destination, adapter and contract choices configure one structured Data Source."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/StructuredModelSchemaPicker.razor",
+      "classification": "non-collection-control",
+      "reason": "Options select one exact published Schema, version and entity set."
     }
   ],
   "reconciliation": {
@@ -19559,6 +19679,115 @@
           "evidenceStatus": "Source inventory checked by collection-surface-catalog.spec.ts; browser campaign results reported separately for the exact PR head."
         },
         "discoveredDuring": "2026-11-20 PR #1238 resource-screen CI reconciliation"
+      }
+    },
+    {
+      "reason": "Structured storage configuration and document consultation moved to DataSpaces and source-specific screens.",
+      "surface": {
+        "id": "storage-documents-collection-choices",
+        "source": "src/Agentstration.Console.Components/Components/Pages/StorageDocuments.razor",
+        "host": "console",
+        "routes": [
+          "/storages/{Name}"
+        ],
+        "renderer": "native-specialized",
+        "adaptation": "Only enabled document collections are selectable by exact UID; no invented resource namespace or detail link.",
+        "validation": "source-reviewed-current-validation-pending",
+        "discoveredDuring": "2026-11-18 main synchronization #1174",
+        "verification": {
+          "sourceReviewed": true,
+          "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
+          "routeEvidence": [],
+          "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
+        },
+        "compactAdoption": {
+          "decision": "native-domain-presentation",
+          "implementationPR": 1174,
+          "domainSemantics": "Only enabled document collections are selectable by exact UID; no invented resource namespace or detail link.",
+          "evidenceStatus": "Fresh validation pending final merged source."
+        }
+      }
+    },
+    {
+      "reason": "Structured storage configuration and document consultation moved to DataSpaces and source-specific screens.",
+      "surface": {
+        "id": "storage-documents-published-tools",
+        "source": "src/Agentstration.Console.Components/Components/Pages/StorageDocuments.razor",
+        "host": "console",
+        "routes": [
+          "/storages/{Name}"
+        ],
+        "renderer": "native-specialized",
+        "adaptation": "Published tool references expose full exact qualified identity and authorized owner scope; their detail URL uses the known resource owner/navigation context. No managed or inherited lock is inferred without governance evidence.",
+        "validation": "source-reviewed-current-validation-pending",
+        "discoveredDuring": "2026-11-18 main synchronization #1174",
+        "verification": {
+          "sourceReviewed": true,
+          "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
+          "routeEvidence": [],
+          "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
+        },
+        "compactAdoption": {
+          "decision": "native-domain-presentation",
+          "implementationPR": 1174,
+          "domainSemantics": "Published tool references expose full exact qualified identity and authorized owner scope; their detail URL uses the known resource owner/navigation context. No managed or inherited lock is inferred without governance evidence.",
+          "evidenceStatus": "Fresh validation pending final merged source."
+        }
+      }
+    },
+    {
+      "reason": "Structured storage configuration and document consultation moved to DataSpaces and source-specific screens.",
+      "surface": {
+        "id": "storage-collection-definition-rows",
+        "source": "src/Agentstration.Console.Components/Components/Pages/StorageCollectionsEditor.razor",
+        "host": "console",
+        "routes": [
+          "/storages/new",
+          "/storages/{Name}/edit"
+        ],
+        "renderer": "native-specialized",
+        "adaptation": "Ordered editable document collection definitions preserve real UIDs, names, schema/query contracts, direct add/remove commands and existing validation; these are embedded collection forms, not independent owned resources.",
+        "validation": "source-reviewed-current-validation-pending",
+        "discoveredDuring": "2026-11-18 main synchronization #1174",
+        "verification": {
+          "sourceReviewed": true,
+          "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
+          "routeEvidence": [],
+          "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
+        },
+        "compactAdoption": {
+          "decision": "native-domain-presentation",
+          "implementationPR": 1174,
+          "domainSemantics": "Ordered editable document collection definitions preserve real UIDs, names, schema/query contracts, direct add/remove commands and existing validation; these are embedded collection forms, not independent owned resources.",
+          "evidenceStatus": "Fresh validation pending final merged source."
+        }
+      }
+    },
+    {
+      "reason": "Structured storage configuration and document consultation moved to DataSpaces and source-specific screens.",
+      "surface": {
+        "id": "storage-document-query-results",
+        "source": "src/Agentstration.Console.Components/Components/Pages/StorageDocuments.razor",
+        "host": "console",
+        "routes": [
+          "/storages/{Name}"
+        ],
+        "renderer": "native-specialized",
+        "adaptation": "Bounded Storage document query pages retain complete JSON result envelopes and real continuation; the format is domain evidence rather than a governed resource list.",
+        "validation": "source-reviewed-current-validation-pending",
+        "discoveredDuring": "2026-11-18 main synchronization #1174",
+        "verification": {
+          "sourceReviewed": true,
+          "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
+          "routeEvidence": [],
+          "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
+        },
+        "compactAdoption": {
+          "decision": "native-domain-presentation",
+          "implementationPR": 1174,
+          "domainSemantics": "Bounded Storage document query pages retain complete JSON result envelopes and real continuation; the format is domain evidence rather than a governed resource list.",
+          "evidenceStatus": "Fresh validation pending final merged source."
+        }
       }
     }
   ]

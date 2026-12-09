@@ -11,7 +11,7 @@ namespace Agentstration.Infrastructure.Storage;
 /// <summary>Retains the established Artifact publication boundary while selecting the actual representation explicitly.</summary>
 public sealed class StoragePublicationGateway(LocalStoragePublicationGateway local, IStorageDocumentGateway documents,
     IStorageResolver storages, ICurrentRequestContext current, TimeProvider? clock = null,
-    StorageContentOptions? options = null) : IStoragePublicationGateway
+    StorageContentOptions? options = null, IStorageStructuredMaterialization? structured = null) : IStoragePublicationGateway
 {
     private readonly StorageContentOptions limits = options ?? new();
     public async Task ValidateAsync(StorageContentRequest target, CancellationToken ct)
@@ -69,6 +69,12 @@ public sealed class StoragePublicationGateway(LocalStoragePublicationGateway loc
     }
     public async Task<ReadOnlyMemory<byte>> ReadAsync(StoragePublicationReference reference, long offset, int length, CancellationToken ct)
     {
+        if (reference.DataSpace is not null)
+        {
+            if (structured is null)
+                throw new StorageException("storage_structured_materialization_unavailable", "Structured materialization is unavailable.");
+            return await structured.ReadAsync(reference, offset, length, ct);
+        }
         if (reference.Records is not null)
         {
             if (reference.Length > limits.MaximumObjectBytes || offset < 0 || offset > reference.Length
@@ -76,22 +82,26 @@ public sealed class StoragePublicationGateway(LocalStoragePublicationGateway loc
                 throw new StorageException("storage_publication_range_invalid", "The record read exceeds its bounds.");
             var members = RecordMembers(reference);
             using var aggregate = new MemoryStream();
-            aggregate.WriteByte((byte)'[');
-            foreach (var member in members)
+            if (reference.Records.DocumentPublication is not { } batch || members.Count < 2
+                || !await ReadDocumentRecordSetAsync(aggregate, batch, reference.Records.Members, ct))
             {
-                if (aggregate.Length > 1) aggregate.WriteByte((byte)',');
-                long position = 0;
-                do
+                aggregate.WriteByte((byte)'[');
+                foreach (var member in members)
                 {
-                    var chunk = await ReadAsync(member, position, (int)Math.Min(member.Length - position,
-                        Math.Min(limits.TransferChunkBytes, Math.Min(limits.MaximumReadBytes, member.Target.Policy.MaximumReadBytes))), ct);
-                    if (chunk.Length == 0 || chunk.Length > member.Length - position)
-                        throw new StorageException("storage_record_integrity", "The record member is incomplete.");
-                    await aggregate.WriteAsync(chunk, ct);
-                    position += chunk.Length;
-                } while (position < member.Length);
+                    if (aggregate.Length > 1) aggregate.WriteByte((byte)',');
+                    long position = 0;
+                    do
+                    {
+                        var chunk = await ReadAsync(member, position, (int)Math.Min(member.Length - position,
+                            Math.Min(limits.TransferChunkBytes, Math.Min(limits.MaximumReadBytes, member.Target.Policy.MaximumReadBytes))), ct);
+                        if (chunk.Length == 0 || chunk.Length > member.Length - position)
+                            throw new StorageException("storage_record_integrity", "The record member is incomplete.");
+                        await aggregate.WriteAsync(chunk, ct);
+                        position += chunk.Length;
+                    } while (position < member.Length);
+                }
+                aggregate.WriteByte((byte)']');
             }
-            aggregate.WriteByte((byte)']');
             var aggregateBytes = aggregate.ToArray();
             if (aggregateBytes.Length != reference.Length || StorageRecordSets.Digest(aggregateBytes) != reference.Sha256)
                 throw new StorageException("storage_record_integrity", "The logical record collection differs from its evidence.");
@@ -110,8 +120,75 @@ public sealed class StoragePublicationGateway(LocalStoragePublicationGateway loc
             throw new StorageException("storage_document_integrity", "The structured document differs from its Artifact evidence.");
         return bytes.AsMemory((int)offset, (int)Math.Min(length, bytes.Length - offset));
     }
+    private async Task<bool> ReadDocumentRecordSetAsync(MemoryStream aggregate, StorageDocumentPublicationReference batch,
+        IReadOnlyList<StorageRecordMember> members, CancellationToken ct)
+    {
+        var target = ReadTarget(batch.Target);
+        if (target.DocumentIds is not null || batch.QueryProfile.Encoding != "odata-options+json") return false;
+        var description = await documents.DescribeAsync(target, ct);
+        if (!description.Capabilities.DocumentSelection || !description.Policy.Get || !description.Policy.Query
+            || !description.QueryProfiles.Any(profile => profile.Id == batch.QueryProfile.Id
+                && profile.Version == batch.QueryProfile.Version && profile.Encoding == batch.QueryProfile.Encoding)) return false;
+
+        await documents.ValidatePublicationAsync(batch with { Target = target }, ct);
+        var query = JsonSerializer.SerializeToElement(new { });
+        var maximumPageSize = description.Policy.MaximumPageSize;
+        aggregate.WriteByte((byte)'[');
+        // Keep each authorized read subset bounded and never include a sibling record set.
+        foreach (var chunk in members.Chunk(maximumPageSize))
+        {
+            var subset = target with { DocumentIds = chunk.Select(member => member.Id).ToArray() };
+            var expected = chunk.ToDictionary(member => member.Id, StringComparer.Ordinal);
+            var contents = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            string? cursor = null;
+            var pageSize = chunk.Length;
+            while (true)
+            {
+                StorageDocumentPage page;
+                try
+                {
+                    page = await documents.QueryAsync(subset, new(Guid.NewGuid().ToString("N"), batch.QueryProfile, query, pageSize, cursor), ct);
+                }
+                catch (StorageException exception) when (exception.Code == "storage_documents_limit_exceeded" && pageSize > 1)
+                {
+                    pageSize = Math.Max(1, pageSize / 2);
+                    continue;
+                }
+                if (page.Groups.Count != 0) throw RecordIntegrity();
+                foreach (var document in page.Documents)
+                {
+                    if (!expected.TryGetValue(document.Id, out var member) || document.Revision != batch.Publication.Digest)
+                        throw RecordIntegrity();
+                    var bytes = StorageDocumentEncoding.Encode(document.Value);
+                    if (bytes.Length != member.Length || StorageRecordSets.Digest(bytes) != member.Sha256
+                        || !contents.TryAdd(member.Id, bytes)) throw RecordIntegrity();
+                }
+                if (page.Cursor is null) break;
+                if (page.Documents.Count == 0 || contents.Count == chunk.Length) throw RecordIntegrity();
+                cursor = page.Cursor;
+            }
+            if (contents.Count != chunk.Length) throw RecordIntegrity();
+            foreach (var member in chunk)
+            {
+                if (aggregate.Length > 1) aggregate.WriteByte((byte)',');
+                await aggregate.WriteAsync(contents[member.Id], ct);
+            }
+        }
+        aggregate.WriteByte((byte)']');
+        return true;
+    }
+
+    private static StorageException RecordIntegrity() =>
+        new("storage_record_integrity", "The logical record collection differs from its evidence.");
+
     public async Task<bool> RetireAsync(StoragePublicationReference reference, CancellationToken ct)
     {
+        if (reference.DataSpace is not null)
+        {
+            if (structured is null)
+                throw new StorageException("storage_structured_materialization_unavailable", "Structured materialization is unavailable.");
+            return await structured.RetireAsync(reference, ct);
+        }
         if (reference.Records is not null)
         {
             var members = RecordMembers(reference);

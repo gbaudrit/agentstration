@@ -22,23 +22,23 @@ public sealed partial class StorageAscRemoteAdapter
         var reference = context.Type.Type;
         var type = (await resources.GetExactAsync<StorageTypeResource>(new(reference.ScopeRef!.Value,
             reference.Namespace ?? ResourceNamespace.Default, StorageResourceKinds.StorageType, reference.Name), ct))?.Value
-            ?? throw new AscException("provider_unavailable", "The exact document implementation is unavailable.");
+            ?? throw new AscException("provider_stale", "The exact document implementation is unavailable.");
         var version = type.Definition.Versions.Single(v => v.Version == context.Type.Version);
         if (version.Contribution is not { } proof || version.Asc is not { Profile: AscDocuments.Profile } mapping)
             throw new AscException("unsupported_capability", "This Storage has no document implementation.");
         ExtensionRegistrationResource registration;
         using (requestScopes.PushSystem()) registration = (await resources.GetExactAsync<ExtensionRegistrationResource>(proof.Provider, ct))?.Value
-            ?? throw new AscException("provider_unavailable", "The exact extension registration is unavailable.");
+            ?? throw new AscException("provider_stale", "The exact extension registration is unavailable.");
         AscValidation.Require(registration.Uid == proof.ProviderUid && registration.Generation == proof.ProviderGeneration
             && registration.Definition.Enabled && registration.Definition.ExpectedExtensionId == type.Governance.Origin.Reference,
-            "provider_unavailable", "The document extension registration changed.");
+            "provider_stale", "The document extension registration changed.");
         var extension = new ResolvedAepExtension(registration, AepExtensionCredentials.Create(registration, secrets));
         var manifest = await transport.DiscoverAsync(extension, registration.Definition.ExpectedExtensionId, ct);
         var declared = manifest.Contributions.StorageTypes?.SingleOrDefault(c => c.Id == proof.ContributionId)?.Versions.SingleOrDefault(v => v.Version == proof.Version);
         AscValidation.Require(declared?.Documents is not null && AepStorageProtocol.Digest(declared) == proof.Digest,
             "provider_stale", "The exact document contribution changed.");
         var server = manifest.Mcp?.Servers.SingleOrDefault(s => s.Id == mapping.McpServer)
-            ?? throw new AscException("provider_unavailable", "The declared document MCP server is unavailable.");
+            ?? throw new AscException("provider_stale", "The declared document MCP server is unavailable.");
         var handles = new List<SecretCapabilityHandle>(); McpClient? connection = null;
         try
         {
@@ -54,7 +54,10 @@ public sealed partial class StorageAscRemoteAdapter
                 AscValidation.Digest(JsonSerializer.SerializeToUtf8Bytes(new { effective.Subject, effective.AuthorizationRevision }, AscContract.JsonOptions)),
                 clock.GetUtcNow().AddSeconds(30))
             {
-                DocumentCollections = JsonSerializer.SerializeToElement(declarations, AscContract.JsonOptions),
+                DocumentCollections = effective.ModelBinding is null
+                    ? JsonSerializer.SerializeToElement(declarations, AscContract.JsonOptions) : null,
+                ModelBinding = effective.ModelBinding is { } model
+                    ? JsonSerializer.SerializeToElement(model, AscContract.JsonOptions) : null,
                 DocumentSelection = JsonSerializer.SerializeToElement(effective.Selection, AscContract.JsonOptions)
             };
             using var http = transport.CreateConfigurationClient(extension);
@@ -71,7 +74,9 @@ public sealed partial class StorageAscRemoteAdapter
             var client = await AscDocumentClient.ConnectAsync(connection, mapping.ToolPrefix, effective.Store, effective.Selection, ct);
             AscValidation.Require(client.Description.ProviderId == mapping.ProviderId && client.Description.ProviderVersion == mapping.ProviderVersion
                 && StorageDigests.Schema(client.Description.ConfigurationSchema) == version.SchemaDigest
-                && client.Description.SchemaDigest == AscDocumentValidation.Digest(declarations.Single().Schema)
+                && (effective.ModelBinding is { } adopted
+                    ? client.Description.Structured?.Target == adopted.Target
+                    : client.Description.SchemaDigest == AscDocumentValidation.Digest(declarations.Single().Schema))
                 && AscDocumentValidation.IsNarrower(client.Description.Policy, effective.Policy), "invalid_result", "The document provider changed identity/schema or widened policy.");
             return await execute(client, ct);
         }
@@ -88,7 +93,7 @@ public sealed partial class StorageAscRemoteAdapter
         var code = response.StatusCode switch
         {
             HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "forbidden",
-            HttpStatusCode.RequestTimeout or HttpStatusCode.GatewayTimeout => "backend_timeout",
+            HttpStatusCode.RequestTimeout or HttpStatusCode.GatewayTimeout => "provider_timeout",
             _ when (int)response.StatusCode >= 500 => "provider_unavailable",
             _ => "binding_refused"
         };
@@ -101,8 +106,14 @@ public sealed partial class StorageAscRemoteAdapter
                     new JsonDocumentOptions { MaxDepth = 8 }, ct);
                 if (body.RootElement.ValueKind == JsonValueKind.Object
                     && body.RootElement.TryGetProperty("code", out var value) && value.ValueKind == JsonValueKind.String
-                    && value.GetString() is "backend_connection_refused" or "backend_unavailable" or "backend_timeout")
-                    code = value.GetString()!;
+                    && body.RootElement.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.String
+                    && body.RootElement.TryGetProperty("providerFailure", out var category)
+                    && category.Deserialize<AscProviderFailureKind?>(AscContract.JsonOptions) is { } failure
+                    && AscValidation.IsProviderDiagnostic(failure, value.GetString(), title.GetString())
+                    && (failure, response.StatusCode) is (AscProviderFailureKind.Rejected, HttpStatusCode.UnprocessableEntity)
+                        or (AscProviderFailureKind.Unavailable, HttpStatusCode.ServiceUnavailable)
+                        or (AscProviderFailureKind.Timeout, HttpStatusCode.GatewayTimeout))
+                    throw new AscException(value.GetString()!, title.GetString()!) { ProviderFailure = failure };
             }
             catch (Exception exception) when (exception is JsonException or HttpRequestException or IOException)
             { /* A malformed or oversized error body never replaces the bounded status classification. */ }

@@ -1,0 +1,12 @@
+apiVersion: agentstration.io/v1
+kind: DataSpace
+metadata:
+  name: rss-2-0-articles
+definition:
+  displayName: RSS 2.0 articles
+  storage:
+    name: rss-2-0-postgresql
+  materialization:
+    name: rss-items-mapping
+    version: 1.0.0
+  modelVersion: 1.0.0

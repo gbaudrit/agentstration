@@ -15,17 +15,36 @@ public sealed class ODataDocumentProfile
     public const string Id = "odata/4.01";
     public const string Version = "1.0";
     public const string Encoding = "odata-options+json";
-    private readonly EdmModel model = new();
-    private readonly EdmComplexType root;
+    private readonly IEdmModel model;
+    private readonly IEdmStructuredType root;
+    private readonly IEdmNavigationSource? source;
     public JsonElement Schema { get; }
+    public IEdmStructuredType RootType => root;
     public AscQueryProfileDescriptor Descriptor { get; }
 
     public ODataDocumentProfile(JsonElement schema)
     {
         DocumentModel.ValidateSchema(schema);
         Schema = schema.Clone();
-        root = BuildType(DocumentSchema.Normalize(schema), "Document", 0);
-        Descriptor = new(new(Id, Version, Encoding, AscDocumentValidation.Digest(schema)),
+        var legacy = new EdmModel();
+        model = legacy;
+        root = BuildType(legacy, DocumentSchema.Normalize(schema), "Document", 0);
+        Descriptor = Describe(AscDocumentValidation.Digest(schema));
+    }
+
+    public ODataDocumentProfile(JsonElement csdl, IEdmModel model, IEdmEntitySet entitySet)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(entitySet);
+        Schema = csdl.Clone();
+        this.model = model;
+        root = entitySet.EntityType;
+        source = entitySet;
+        Descriptor = Describe(AscStructuredEvidence.Digest(csdl));
+    }
+
+    private static AscQueryProfileDescriptor Describe(string modelDigest) =>
+        new(new(Id, Version, Encoding, modelDigest),
             "OData 4.01 URL conventions; Data Aggregation 4.0",
             ["filter", "orderby", "select", "any", "all", "in", "count", "sum", "min", "max", "groupby", "unicode-codepoint-order"],
             JsonSerializer.SerializeToElement(new
@@ -40,7 +59,6 @@ public sealed class ODataDocumentProfile
                     ["$apply"] = new { type = "string", maxLength = 2048 }
                 }
             }));
-    }
 
     public ODataDocumentQuery Parse(JsonElement value)
     {
@@ -57,7 +75,7 @@ public sealed class ODataDocumentProfile
         }
         try
         {
-            var parser = new ODataQueryOptionParser(model, root, null, options);
+            var parser = new ODataQueryOptionParser(model, root, source, options);
             parser.Settings.MaximumExpansionDepth = 0;
             parser.Settings.MaximumExpansionCount = 0;
             var filter = parser.ParseFilter()?.Expression;
@@ -118,7 +136,7 @@ public sealed class ODataDocumentProfile
         else groups.Add(new(path, node.Expression));
     }
 
-    private EdmComplexType BuildType(JsonElement schema, string name, int depth)
+    private static EdmComplexType BuildType(EdmModel model, JsonElement schema, string name, int depth)
     {
         AscValidation.Require(depth <= 8 && schema.ValueKind == JsonValueKind.Object, "invalid_schema", "The query schema exceeds its supported shape.");
         var type = new EdmComplexType("Asc", name, null, false, true); model.AddElement(type);
@@ -132,18 +150,18 @@ public sealed class ODataDocumentProfile
                     && (char.IsAsciiLetter(property.Name[0]) || property.Name[0] == '_')
                     && property.Name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'),
                     "invalid_schema", "OData declared property names must be identifiers.");
-                type.AddStructuralProperty(property.Name, TypeReference(property.Value, name + "_" + property.Name, depth + 1));
+                type.AddStructuralProperty(property.Name, TypeReference(model, property.Value, name + "_" + property.Name, depth + 1));
             }
         }
         return type;
     }
-    private IEdmTypeReference TypeReference(JsonElement schema, string name, int depth)
+    private static IEdmTypeReference TypeReference(EdmModel model, JsonElement schema, string name, int depth)
     {
         var kind = DocumentModel.Type(schema);
         return kind switch
         {
-            "object" => new EdmComplexTypeReference(BuildType(schema, name, depth), true),
-            "array" when schema.TryGetProperty("items", out var item) => new EdmCollectionTypeReference(new EdmCollectionType(TypeReference(item, name + "Item", depth + 1))),
+            "object" => new EdmComplexTypeReference(BuildType(model, schema, name, depth), true),
+            "array" when schema.TryGetProperty("items", out var item) => new EdmCollectionTypeReference(new EdmCollectionType(TypeReference(model, item, name + "Item", depth + 1))),
             "number" or "integer" => EdmCoreModel.Instance.GetDecimal(true),
             "boolean" => EdmCoreModel.Instance.GetBoolean(true),
             "string" => EdmCoreModel.Instance.GetString(true),
@@ -172,7 +190,8 @@ public sealed record ODataDocumentQuery(SingleValueNode? Filter, IReadOnlyList<O
             switch (node)
             {
                 case ConstantNode constant:
-                    AscValidation.Require(constant.Value is null or string or bool or decimal or int or long or double or float,
+                    AscValidation.Require(constant.Value is null or string or bool or decimal or int or long or double or float or Guid or DateTimeOffset
+                        || constant.TypeReference?.PrimitiveKind() == EdmPrimitiveTypeKind.Date,
                         "unsupported_query", "Unsupported literal type."); break;
                 case ConvertNode convert:
                     AscValidation.Require(convert.TypeReference.IsPrimitive(), "unsupported_query", "Unsupported conversion.");
@@ -214,15 +233,18 @@ public sealed record ODataDocumentQuery(SingleValueNode? Filter, IReadOnlyList<O
         }
         if (Filter is not null) Visit(Filter, 0);
         static bool ScalarType(SingleValueNode node) => node.TypeReference?.IsPrimitive() == true
-            && node.TypeReference.PrimitiveKind() is EdmPrimitiveTypeKind.String or EdmPrimitiveTypeKind.Decimal or EdmPrimitiveTypeKind.Boolean;
+            && node.TypeReference.PrimitiveKind() is EdmPrimitiveTypeKind.String or EdmPrimitiveTypeKind.Decimal or EdmPrimitiveTypeKind.Boolean
+                or EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Int64 or EdmPrimitiveTypeKind.Guid or EdmPrimitiveTypeKind.Date
+                or EdmPrimitiveTypeKind.DateTimeOffset;
         foreach (var sort in Sort) { Visit(sort.Expression, 0); _ = Path(sort.Expression); AscValidation.Require(ScalarType(sort.Expression), "unsupported_query", "Sorting requires a declared scalar field."); }
         foreach (var group in GroupBy) { Visit(group.Expression, 0); _ = Path(group.Expression); AscValidation.Require(ScalarType(group.Expression), "unsupported_query", "Grouping requires a declared scalar field."); }
         foreach (var aggregate in Aggregates)
             if (aggregate.Method != nameof(AggregationMethod.VirtualPropertyCount))
             {
                 Visit(aggregate.Expression, 0); _ = Path(aggregate.Expression);
-                AscValidation.Require(ScalarType(aggregate.Expression) && (aggregate.Method != nameof(AggregationMethod.Sum)
-                    || aggregate.Expression.TypeReference.PrimitiveKind() == EdmPrimitiveTypeKind.Decimal), "unsupported_query", "Aggregates require a declared scalar; sum requires a number.");
+                AscValidation.Require(ScalarType(aggregate.Expression) && aggregate.Expression.TypeReference.PrimitiveKind() != EdmPrimitiveTypeKind.Guid
+                    && (aggregate.Method != nameof(AggregationMethod.Sum)
+                    || aggregate.Expression.TypeReference.PrimitiveKind() is EdmPrimitiveTypeKind.Decimal or EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Int64), "unsupported_query", "Aggregates require a declared scalar; sum requires a number.");
             }
         AscValidation.Require(!GroupBy.Any(g => Aggregates.Any(a => a.Alias == g.Path[0])), "invalid_query", "Aggregate aliases must not collide with group roots.");
         AscValidation.Require(GroupBy.Select(g => string.Join('/', g.Path)).Concat(Aggregates.Select(a => a.Alias)).Distinct(StringComparer.Ordinal).Count()

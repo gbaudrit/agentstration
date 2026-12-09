@@ -16,7 +16,11 @@ internal sealed class AgentstrationCompositionContext
         ArgumentNullException.ThrowIfNull(options.StorageContent);
         ArgumentNullException.ThrowIfNull(options.DataSourceContent);
         options.StorageContent.Validate();
+        ArgumentNullException.ThrowIfNull(options.StructuredIngestion);
+        options.StructuredIngestion.Validate();
         options.DataSourceContent.Validate();
+        if (options.DataSourceContent.PublicationWriteTimeout > Agentstration.Asc.Abstractions.AscValidation.MaximumRequestValidity)
+            throw new InvalidOperationException("Agentstration:DataSourceContent:PublicationWriteTimeout exceeds the ASC request validity window.");
         ArgumentNullException.ThrowIfNull(options.FunctionContent);
         options.FunctionContent.Validate();
         ArgumentNullException.ThrowIfNull(options.XmlContent);

@@ -42,13 +42,14 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     private sealed class SealedOutputInterruption(KnowledgeOutputPublisher inner) : IKnowledgeOutputPublisher
     {
         public IReadOnlyList<KnowledgeSnapshotArtifact>? SealedContent { get; private set; }
-        public async Task<IReadOnlyList<KnowledgeSnapshotArtifact>> PublishAsync(KnowledgeSourceResource source,
-            KnowledgeProjectionResource projection, KnowledgeProjectionManifest manifest, CancellationToken cancellationToken)
+        public async Task<KnowledgePublishedOutput> PublishAsync(KnowledgeSourceResource source,
+            KnowledgeProjectionResource projection, KnowledgeProjectionManifest manifest,
+            IProgress<(int Processed, int Total)>? progress, CancellationToken cancellationToken)
         {
-            var result = await inner.PublishAsync(source, projection, manifest, cancellationToken);
+            var result = await inner.PublishAsync(source, projection, manifest, progress, cancellationToken);
             if (SealedContent is null)
             {
-                SealedContent = result;
+                SealedContent = result.Artifacts;
                 throw new KnowledgeProjectionException("knowledge_projection_publication_pending", "Injected interruption after actual output sealing.");
             }
             return result;
@@ -195,13 +196,18 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         return await WaitAsync(client, (await response.Content.ReadFromJsonAsync<DataSourceAcquisitionResource>())!.Name);
     }
 
-    private static async Task<DataSourceAcquisitionResource> WaitAsync(HttpClient client, string name)
+    private static async Task<DataSourceAcquisitionResource> WaitAsync(HttpClient client, string name,
+        DataSourceAcquisitionState expected = DataSourceAcquisitionState.Succeeded)
     {
         for (var attempt = 0; attempt < 300; attempt++)
         {
             var value = (await client.GetFromJsonAsync<DataSourceAcquisitionResource>($"/api/datasourceacquisitions/{name}"))!;
-            if (value.State == DataSourceAcquisitionState.Succeeded) return value;
-            Assert.IsNull(value.ErrorCode, value.ErrorMessage);
+            if (value.State == expected) return value;
+            if (value.State is DataSourceAcquisitionState.Succeeded or DataSourceAcquisitionState.Failed
+                or DataSourceAcquisitionState.Cancelled or DataSourceAcquisitionState.TimedOut)
+                Assert.Fail($"Expected acquisition state {expected}, received {value.State} with {value.ErrorCode}. {value.ErrorMessage}");
+            if (expected == DataSourceAcquisitionState.Succeeded)
+                Assert.IsNull(value.ErrorCode, value.ErrorMessage);
             await Task.Delay(20);
         }
         throw new AssertFailedException("The offline acquisition did not complete.");

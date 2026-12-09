@@ -23,7 +23,7 @@ public static class DocumentModel
         {
             AscValidation.Require(property.Name is "type" or "properties" or "required" or "additionalProperties" or "items"
                 or "minimum" or "maximum" or "minLength" or "maxLength" or "minItems" or "maxItems" or "enum"
-                or "title" or "description" or "$schema" or "format", "unsupported_schema", "Unsupported document schema keyword.");
+                or "title" or "description" or "default" or "$schema" or "format", "unsupported_schema", "Unsupported document schema keyword.");
             if (property.Name == "properties")
             {
                 AscValidation.Require(property.Value.ValueKind == JsonValueKind.Object && property.Value.EnumerateObject().Count() <= 64,
@@ -49,7 +49,7 @@ public static class DocumentModel
                 "invalid_schema", "Schema annotations must be bounded strings.");
             if (property.Name == "items") ValidateSchema(property.Value, depth + 1);
             if (property.Name == "additionalProperties") AscValidation.Require(property.Value.ValueKind is JsonValueKind.True or JsonValueKind.False, "unsupported_schema", "Only boolean additionalProperties is supported.");
-            if (property.Name == "$schema") AscValidation.Require(property.Value.ValueKind == JsonValueKind.String && property.Value.GetString() == "https://json-schema.org/draft/2020-12/schema", "unsupported_schema", "Unsupported schema dialect.");
+            if (property.Name == "$schema") AscValidation.Require(property.Value.ValueKind == JsonValueKind.String && property.Value.GetString() is "https://json-schema.org/draft/2020-12/schema" or "http://json-schema.org/draft-07/schema#", "unsupported_schema", "Unsupported schema dialect.");
         }
         foreach (var (min, max) in new[] { ("minimum", "maximum"), ("minLength", "maxLength"), ("minItems", "maxItems") })
             if (schema.TryGetProperty(min, out var low) && schema.TryGetProperty(max, out var high))
@@ -70,10 +70,36 @@ public static class DocumentModel
         {
             var compiled = JsonSchema.Build(normalized, new BuildOptions
             { SchemaRegistry = new SchemaRegistry { Fetch = (_, _) => throw new AscException("unsupported_schema", "Remote schema resolution is forbidden.") } });
-            var result = compiled.Evaluate(value, new EvaluationOptions { RequireFormatValidation = true });
-            AscValidation.Require(result.IsValid, "schema_validation", "The document does not satisfy its declared schema.");
+            var result = compiled.Evaluate(value, new EvaluationOptions
+            {
+                RequireFormatValidation = true,
+                OutputFormat = OutputFormat.Hierarchical
+            });
+            if (!result.IsValid)
+                throw new AscException("schema_validation", "The document does not satisfy its declared schema.")
+                { SchemaViolation = FirstViolation(result) };
         }
         catch (JsonSchemaException)
         { throw new AscException("invalid_schema", "The document schema cannot be evaluated."); }
+    }
+
+    private static AscSchemaViolation? FirstViolation(EvaluationResults result)
+    {
+        if (result.IsValid)
+            return null;
+        if (result.Errors is { } errors)
+        {
+            foreach (var keyword in errors.Keys)
+            {
+                var violation = new AscSchemaViolation(result.InstanceLocation.ToString(), keyword);
+                if (violation.IsValid()) return violation;
+            }
+        }
+        if (result.Details is not { } details) return null;
+        foreach (var child in details)
+        {
+            if (FirstViolation(child) is { } violation) return violation;
+        }
+        return null;
     }
 }

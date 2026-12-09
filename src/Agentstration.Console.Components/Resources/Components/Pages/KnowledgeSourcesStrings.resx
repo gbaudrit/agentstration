@@ -217,4 +217,16 @@
   <data name="Preview.PreparedStale" xml:space="preserve"><value>The prepared input is stale. Prepare it again after changing bindings, policies or composition.</value></data>
   <data name="Preview.PrepareAggregate" xml:space="preserve"><value>Prepare aggregate preview input</value></data>
   <data name="Preview.AggregateUnavailable" xml:space="preserve"><value>Aggregate preview unavailable. Required compatible inputs must be prepared. Custom projections and composition points without a governed preview boundary are unavailable.</value></data>
+  <data name="Tab.Storage" xml:space="preserve"><value>Storage</value></data>
+  <data name="SnapshotDestination" xml:space="preserve"><value>Snapshot destination</value></data>
+  <data name="KnowledgeComposition" xml:space="preserve"><value>Knowledge pipeline</value></data>
+  <data name="InputCount" xml:space="preserve"><value>{0} data sources</value></data>
+  <data name="InputCount.One" xml:space="preserve"><value>1 data source</value></data>
+  <data name="ProjectionFailure.Acquisition" xml:space="preserve"><value>Acquisition failed</value></data>
+  <data name="ProjectionFailure.Transformation" xml:space="preserve"><value>Transformation failed</value></data>
+  <data name="ProjectionFailure.Projection" xml:space="preserve"><value>Projection Flow failed</value></data>
+  <data name="ProjectionFailure.Publication" xml:space="preserve"><value>Snapshot publication failed</value></data>
+  <data name="ProjectionDocumentsPrepared" xml:space="preserve"><value>{0} of {1} documents prepared</value></data>
+  <data name="PublicationWithWarning" xml:space="preserve"><value>Published with warning</value></data>
+  <data name="PublicationDocumentLimit" xml:space="preserve"><value>Published {0} of {1} documents. {2} were omitted at the publication limit of {3}.</value></data>
 </root>

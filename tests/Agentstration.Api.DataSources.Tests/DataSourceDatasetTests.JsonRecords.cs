@@ -65,8 +65,6 @@ public sealed partial class DataSourceDatasetTests
             {
                 Dataset = desired.Definition.Dataset! with
                 {
-                    Storage = point == "data-source" ? storage : fixture.Storage,
-                    DocumentCollectionUid = point == "data-source" ? structured?.Collection : null,
                     Transformations = point == "data-source" ? [explode] : []
                 }
             }

@@ -1,0 +1,14 @@
+apiVersion: agentstration.io/v1
+kind: ConnectedServiceOperationDiscovery
+metadata:
+  name: rss-2-0-google-news-operations
+definition:
+  connectedService:
+    resourceRef:
+      name: rss-2-0-google-news
+  operations:
+    - name: rss
+      selector:
+        method: GET
+        endpoint: https://news.google.com/rss/search
+      enabled: true

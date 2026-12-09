@@ -1,0 +1,92 @@
+@using Agentstration.Storage.Contracts
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Localizer
+
+<div data-testid="knowledge-storage-section">
+    <FormSection Title="@T("SnapshotDestination")">
+        <FormGrid>
+            @if (HasNativeDatasetInput && SavedOutput is null && string.IsNullOrEmpty(Model.OutputStorageKey))
+            {
+                <p class="form-alert form-alert-info form-span-2" role="status">@T("NativeDatasetDraftHelp")</p>
+            }
+            <FormField Label="@T("OutputStorage")" Help="@T("OutputStorageHelp")" Class="form-span-2">
+                <ClearableSelect TValue="string" Value="@Model.OutputStorageKey" ValueExpression="@(() => Model.OutputStorageKey)"
+                                 ValueChanged="ChangeOutputStorage" data-testid="knowledge-output-storage">
+                    <option value="">@T("ArtifactOutputDefault")</option>
+                    @foreach (var storage in Storages)
+                    {
+                        <option value="@StorageKey(storage)">@storage.Definition.DisplayName · @storage.ScopeRef</option>
+                    }
+                    @if (SavedOutput is not null && SelectedOutputStorage is null && !string.IsNullOrEmpty(Model.OutputStorageKey))
+                    {
+                        <option value="@Model.OutputStorageKey">@SavedOutput.Storage.Storage.Name · @T("PinnedOutputStorage")</option>
+                    }
+                </ClearableSelect>
+            </FormField>
+            @if (SelectedOutputStorage is { } storageWithCollections && (RequiresOutputCollection || storageWithCollections.Definition.Collections.Count > 0))
+            {
+                <FormField Label="@T("StructuredOutputCollection")" Help="@T("StructuredOutputHelp")" Class="form-span-2">
+                    <ClearableSelect TValue="Guid" AllowClear="false" @bind-Value="Model.OutputCollectionUid" @bind-Value:after="NotifyChangedAsync" data-testid="knowledge-output-collection">
+                        <option value="@Guid.Empty">@T(RequiresOutputCollection ? "StructuredOutputSelect" : "StructuredOutputNone")</option>
+                        @foreach (var collection in storageWithCollections.Definition.Collections.Where(CanPublish))
+                        {
+                            <option value="@collection.Uid">@collection.DisplayName · @collection.Name</option>
+                        }
+                    </ClearableSelect>
+                </FormField>
+                @if (!OutputCollectionValid)
+                {
+                    <p class="form-alert form-alert-warning form-span-2" role="alert" data-testid="knowledge-output-collection-required">
+                        @T("StructuredOutputRequired") <a href="@(StorageLinks.Details(storageWithCollections) + "#definition/configuration")">@T("ConfigureOutputStorage")</a>
+                    </p>
+                }
+            }
+            @if (!RequiresOutputCollection && Model.OutputCollectionUid == Guid.Empty)
+            {
+                <FormField Label="@T("OutputPrefix")" Help="@T("OutputPrefixHelp")" Class="form-span-2">
+                    <ClearableText UpdateOnInput="false" @bind-Value="Model.OutputPrefix" @bind-Value:after="NotifyChangedAsync" data-testid="knowledge-output-prefix" />
+                </FormField>
+            }
+        </FormGrid>
+    </FormSection>
+    <SourceLifecycleEditor Title="@T("LifecycleTitle")"
+                           @bind-Enabled="Model.LifecycleEnabled" @bind-Enabled:after="NotifyChangedAsync"
+                           @bind-TimeToLiveText="Model.ProjectionTtl" @bind-TimeToLiveText:after="NotifyChangedAsync"
+                           @bind-KeepHistory="Model.KeepHistory" @bind-KeepHistory:after="NotifyChangedAsync"
+                           @bind-HistoryRetentionText="Model.HistoryRetention" @bind-HistoryRetentionText:after="NotifyChangedAsync" />
+    @if (Model.LifecycleEnabled)
+    {
+        <label class="resource-enabled-toggle">
+            <FormCheckbox role="switch" @bind-Value="Model.AllowExpiredFallback" @bind-Value:after="NotifyChangedAsync" data-testid="knowledge-expired-fallback" />
+            <span>@T("AllowExpiredFallback")</span>
+        </label>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public KnowledgeSourceEditorModel Model { get; set; } = null!;
+    [Parameter] public IReadOnlyList<StorageResource> Storages { get; set; } = [];
+    [Parameter] public KnowledgeOutputStorage? SavedOutput { get; set; }
+    [Parameter] public StorageResource? SelectedOutputStorage { get; set; }
+    [Parameter] public bool RequiresOutputCollection { get; set; }
+    [Parameter] public bool OutputCollectionValid { get; set; }
+    [Parameter] public bool HasNativeDatasetInput { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    internal static bool CanPublish(StorageDocumentCollection collection) =>
+        collection.Enabled && collection.Policy.Get && collection.Policy.Query && collection.Policy.Publish;
+
+    internal static string StorageKey(StorageResource storage) =>
+        $"{storage.Uid}:{storage.Generation}:{StorageDigests.Binding(storage.Definition)}";
+
+    private string T(string key) => Localizer[key];
+
+    private Task ChangeOutputStorage(string value)
+    {
+        Model.OutputStorageKey = value;
+        Model.OutputCollectionUid = Guid.Empty;
+        return NotifyChangedAsync();
+    }
+
+    private Task NotifyChangedAsync() => OnChanged.InvokeAsync();
+}

@@ -366,6 +366,12 @@
   <data name="ContractXml.Actual.syntax" xml:space="preserve"><value>Unreadable XML or prohibited construct</value></data>
   <data name="ContractXml.Actual.definition" xml:space="preserve"><value>Invalid or unsupported XSD definition</value></data>
   <data name="ContractXml.LineOnly" xml:space="preserve"><value>Line {0}</value></data>
+  <data name="ContractSummary.IngestionSchema" xml:space="preserve"><value>The data to ingest does not match the declared source schema.</value></data>
+  <data name="ContractSummary.IngestionRule" xml:space="preserve"><value>JSON path {0}. Failed rule: {1}.</value></data>
+  <data name="ContractAdvice.IngestionSchema" xml:space="preserve"><value>Check this property in the incoming data and in the source schema pinned to the Data Source.</value></data>
+  <data name="ContractValue.IngestionSchema" xml:space="preserve"><value>Value matching the declared source schema</value></data>
+  <data name="ContractValue.InvalidIngestionValue" xml:space="preserve"><value>Invalid value</value></data>
+  <data name="ContractLevel.IngestionInput" xml:space="preserve"><value>Ingestion input</value></data>
   <data name="EventType.ModelCallCompleted" xml:space="preserve"><value>Model call completed</value></data>
   <data name="Event.ModelCallCompleted" xml:space="preserve"><value>{0} · Model call completed</value></data>
   <data name="CausalRunCount.One"><value>{0} Flow run</value></data>

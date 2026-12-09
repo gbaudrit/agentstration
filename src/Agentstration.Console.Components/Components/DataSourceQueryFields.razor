@@ -1,0 +1,82 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
+
+@if (Shape.AvailableFields.Count > 0)
+{
+    <div class="query-field-grid" data-testid="query-fields">
+        <DataGrid TItem="DataSourceQueryableField" Items="Shape.AvailableFields">
+            <Header>
+                <tr>
+                    <th scope="col">@L("Queries.Field")</th>
+                    <th scope="col">@L("Queries.Return")</th>
+                    <th scope="col">@L("Queries.Filter")</th>
+                    <th scope="col">@L("Queries.Sort")</th>
+                </tr>
+            </Header>
+            <Row Context="field">
+                @{ var setting = Get(field); }
+                <tr @key="field.Name">
+                    <th scope="row">
+                        <code>@field.Name</code>
+                        <small class="muted">@TypeLabel(field.Schema)</small>
+                    </th>
+                    <td>@Operation(setting.Return, "Queries.Return", field, value => ChangeAsync(setting with { Return = value }), setting.Return && ReturnedCount == 1)</td>
+                    <td>
+                        @if (field.FilterOperators.Count > 0)
+                        {
+                            @Operation(setting.Filter, "Queries.Filter", field, value => ChangeAsync(setting with { Filter = value }))
+                        }
+                        else { <span class="muted" title="@L("Queries.UnsupportedOperation")">—</span> }
+                    </td>
+                    <td>
+                        @if (field.CanSort)
+                        {
+                            @Operation(setting.Sort, "Queries.Sort", field, value => ChangeAsync(setting with { Sort = value }))
+                        }
+                        else { <span class="muted" title="@L("Queries.UnsupportedOperation")">—</span> }
+                    </td>
+                </tr>
+            </Row>
+        </DataGrid>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public DataSourceQueryShape Shape { get; set; } = null!;
+    [Parameter] public IReadOnlyList<DataSourceQueryField>? Value { get; set; }
+    [Parameter] public EventCallback<IReadOnlyList<DataSourceQueryField>> ValueChanged { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+
+    private RenderFragment Operation(bool enabled, string label, DataSourceQueryableField field, Func<bool, Task> changed, bool disabled = false) => @<text>
+        @if (ReadOnly)
+        {
+            var status = L(enabled ? "Enabled" : "Disabled");
+            <span class="query-field-state @(enabled ? null : "muted")" title="@status">
+                <UiIcon Name="@(enabled ? "check" : "minus")" />
+                <span class="sr-only">@status</span>
+            </span>
+        }
+        else
+        {
+            <ResourceActivationToggle Enabled="enabled" ShowLabel="false" Disabled="disabled"
+                AccessibleLabel="@($"{L(label)} · {field.Name}")" EnabledChanged="changed" />
+        }
+    </text>;
+
+    private int ReturnedCount => Shape.AvailableFields.Count(option => Get(option).Return);
+    private string L(string key) => Localizer[key].Value;
+    private DataSourceQueryField Get(DataSourceQueryableField field) =>
+        Value?.FirstOrDefault(option => option.Name == field.Name) ?? new(field.Name,
+            Shape.RowSchema.TryGetProperty("properties", out var properties) && properties.TryGetProperty(field.Name, out _));
+
+    private Task ChangeAsync(DataSourceQueryField value) => ValueChanged.InvokeAsync(
+        Shape.AvailableFields.Select(field => field.Name == value.Name ? value : Get(field)).ToArray());
+
+    private static string TypeLabel(JsonElement schema)
+    {
+        if (schema.TryGetProperty("format", out var format)) return format.GetString() ?? "";
+        if (!schema.TryGetProperty("type", out var type)) return "";
+        return type.ValueKind == JsonValueKind.Array ? string.Join(" / ", type.EnumerateArray().Select(value => value.GetString())) : type.GetString() ?? "";
+    }
+}

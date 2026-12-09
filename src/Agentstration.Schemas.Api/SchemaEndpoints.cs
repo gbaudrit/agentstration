@@ -17,6 +17,10 @@ internal static class SchemaEndpoints
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         schemas.MapPost("/formats/validate-instance", ValidateInstanceAsync)
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        schemas.MapPost("/structured-model/preview", PreviewStructuredModelAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        schemas.MapPost("/structured-model/schema", CreateStructuredModelSchemaAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         schemas.MapGet("/{name}", GetAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         schemas.MapPost("/", CreateAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         schemas.MapPut("/{name}", PutAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
@@ -52,6 +56,14 @@ internal static class SchemaEndpoints
             body.Provider, token);
         return Results.Ok(await handler.ValidateInstanceAsync(body.Definition, body.Instance, body.Dialect, token));
     });
+
+    private static Task<IResult> PreviewStructuredModelAsync(StructuredModelPreviewRequest body,
+        IStructuredModelAuthoring authoring, CancellationToken token) => ExecuteAsync(async () =>
+            Results.Ok(await authoring.PreviewAsync(body, token)));
+
+    private static Task<IResult> CreateStructuredModelSchemaAsync(CreateStructuredModelSchemaRequest body,
+        HttpResponse response, IStructuredModelAuthoring authoring, CancellationToken token) => ExecuteAsync(async () =>
+            Resource(await authoring.CreateSchemaAsync(body, token), response, StatusCodes.Status201Created));
 
     private static Task<IResult> GetAsync(string name, string? resourceNamespace, string scopeRef,
         HttpResponse response, SchemaManagementService service, CancellationToken token) => ExecuteAsync(async () =>
@@ -100,7 +112,7 @@ internal static class SchemaEndpoints
     private static Task<IResult> PublishAsync(string name, string? resourceNamespace, string scopeRef,
         PublishSchemaVersionRequest body, HttpResponse response, SchemaManagementService service,
         CancellationToken token) => ExecuteAsync(async () => Resource(await service.PublishAsync(
-            ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name, body.Version, token),
+            ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name, body.Version, token, body.ExpectedSchemaUid, body.ExpectedGeneration),
             response, StatusCodes.Status201Created));
 
     private static IResult Resource<T>(StoredResource<T> stored, HttpResponse response, int status) where T : Resource
@@ -130,6 +142,12 @@ internal static class SchemaEndpoints
                 : StatusCodes.Status502BadGateway;
             return Results.Problem(statusCode: status, title: "Schema format provider failed",
                 detail: exception.Message,
+                extensions: new Dictionary<string, object?> { ["code"] = exception.Code });
+        }
+        catch (SchemaBindingResolutionException exception)
+        {
+            var status = exception.Code == "schema_reference_forbidden" ? StatusCodes.Status403Forbidden : StatusCodes.Status422UnprocessableEntity;
+            return Results.Problem(statusCode: status, title: "Schema binding unavailable", detail: exception.Message,
                 extensions: new Dictionary<string, object?> { ["code"] = exception.Code });
         }
         catch (SchemaValidationException exception)

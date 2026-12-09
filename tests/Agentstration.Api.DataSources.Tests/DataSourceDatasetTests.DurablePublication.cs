@@ -118,6 +118,49 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
+    [DataRow("data_space_provider_sample.layout", 422, 1, true, "The sample provider requires a new layout.")]
+    [DataRow("data_space_provider_sample.busy", 503, 3, true, "The sample provider is busy.")]
+    [DataRow("data_space_provider_sample.internal", 422, 1, false, "Storage publication failed.")]
+    public async Task PublicationReportsSafeCauseAndRetriesOnlyWithinItsConfiguredBudget(string code, int status, int attempts, bool isPublic, string diagnostic)
+    {
+        PublicationBarrier? publication = null;
+        await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<DataSourceContentOptions>();
+            services.AddSingleton(new DataSourceContentOptions
+            {
+                MaximumPublicationAttempts = 3,
+                PublicationRetryInitialDelay = TimeSpan.FromMilliseconds(10),
+                PublicationRetryMaximumDelay = TimeSpan.FromMilliseconds(20)
+            });
+            services.AddSingleton<StoragePublicationGateway>();
+            services.RemoveAll<IStoragePublicationGateway>();
+            services.AddSingleton<IStoragePublicationGateway>(provider => publication = new(
+                provider.GetRequiredService<StoragePublicationGateway>(), prepareError: new StorageException(code, isPublic ? diagnostic : "PRIVATE", status)
+                { IsPublicDiagnostic = isPublic }));
+        }));
+        await using var worker = await AwpTestWorker.StartAsync(factory);
+        var fixture = await PrepareAsync(factory.Services);
+        using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+        var source = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(
+            Source("publication-diagnostic", fixture, JsonSerializer.SerializeToElement(new { dataset = "test" })), default);
+        using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
+        using var accepted = await client.PostAsJsonAsync($"/api/datasources/{source.Value.Name}/acquisitions?scopeRef=/instance", new StartDataSourceAcquisitionRequest());
+        Assert.AreEqual(HttpStatusCode.Accepted, accepted.StatusCode, await accepted.Content.ReadAsStringAsync());
+        var initial = (await accepted.Content.ReadFromJsonAsync<DataSourceAcquisitionResource>())!;
+        var failed = await WaitAsync(client, initial.Name, DataSourceAcquisitionState.Failed);
+
+        Assert.AreEqual(DataSourceAcquisitionState.Failed, failed.State);
+        Assert.AreEqual(code, failed.ErrorCode);
+        Assert.Contains(diagnostic, failed.ErrorMessage ?? string.Empty);
+        Assert.AreEqual(diagnostic, failed.Progress?.ErrorMessage);
+        Assert.DoesNotContain("PRIVATE", failed.ErrorMessage ?? string.Empty);
+        Assert.AreEqual(attempts, publication?.Prepares);
+        Assert.AreEqual(attempts, failed.Progress?.Attempt);
+        Assert.IsNull(failed.Publication);
+    }
+
+    [TestMethod]
     public async Task PublicationRechecksRevocationAndRejectsForeignOrForgedExecutionIdentities()
     {
         PublicationBarrier? publication = null;
@@ -231,7 +274,8 @@ public sealed partial class DataSourceDatasetTests
         }
     }
 
-    private sealed class PublicationBarrier(IStoragePublicationGateway inner, bool pause = false, string? interrupt = null) : IStoragePublicationGateway
+    private sealed class PublicationBarrier(IStoragePublicationGateway inner, bool pause = false, string? interrupt = null,
+        StorageException? prepareError = null) : IStoragePublicationGateway
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -244,6 +288,7 @@ public sealed partial class DataSourceDatasetTests
         public async Task<StoragePublicationReference> PrepareRecordsAsync(StorageContentRequest target, string id, IReadOnlyList<JsonElement> records, CancellationToken token, DateTimeOffset? notAfter = null)
         {
             Prepares++;
+            if (prepareError is not null) throw prepareError;
             var result = await inner.PrepareRecordsAsync(target, id, records, token, notAfter);
             if (interrupt == "prepare" && Prepares == 1) throw new StorageException("storage_publication_unavailable", "Injected lost acknowledgement.", 503);
             return result;

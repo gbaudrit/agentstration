@@ -92,6 +92,7 @@ var openApiEnabled = bool.TryParse(openApiEnabledSetting, out var configuredOpen
 var openDalEnabledSetting = builder.Configuration["OpenDal:Enabled"] ?? "false";
 if (!bool.TryParse(openDalEnabledSetting, out var openDalEnabled))
     throw new InvalidOperationException("OpenDal:Enabled must be true or false.");
+var structuredIngestionSettings = builder.Configuration.GetSection("Agentstration:StructuredIngestion").GetChildren();
 var postgreSqlDocumentsEnabledSetting = builder.Configuration["PostgreSqlDocuments:Enabled"] ?? "false";
 if (!bool.TryParse(postgreSqlDocumentsEnabledSetting, out var postgreSqlDocumentsEnabled))
     throw new InvalidOperationException("PostgreSqlDocuments:Enabled must be true or false.");
@@ -282,6 +283,9 @@ if (postgreSqlDocumentsEnabled)
         extension.WithEnvironment("Aep__SharedKeyFile__ClientId", clientId)
             .WithEnvironment("PostgreSqlDocuments__AllowedClients__0", clientId);
     }
+    foreach (var setting in structuredIngestionSettings)
+        if (setting.Value is { } value)
+            extension.WithEnvironment($"Agentstration__StructuredIngestion__{setting.Key}", value);
     developmentExtensions.Add(new DevelopmentAepExtension("agentstration.extensions.postgresql", "postgresql-documents-extension", extension));
 }
 if (crawl4AiEnabled)
@@ -377,9 +381,13 @@ var console = builder.AddProject<Projects.Agentstration_Web>("agentstration-cons
     .WithEnvironment("Agentstration__BffWorkloadTrust__Credentials__0__SharedKeyFile", bffWorkloadCredential)
     .WithEnvironment("Agentstration__AwpWorkerTrust__Enabled", "true")
     .WithEnvironment("Agentstration__AwpWorkerTrust__InstanceId", instanceId)
-    .WithEnvironment("Agentstration__AwpWorkerTrust__MaximumBodyBytes", "2097152")
     .WithHttpHealthCheck("/health")
     .WithDynamicHostPorts(dynamicApplicationPorts);
+if (builder.Configuration["Agentstration:AwpWorkerTrust:MaximumBodyBytes"] is { } maximumWorkerBodyBytes)
+    console.WithEnvironment("Agentstration__AwpWorkerTrust__MaximumBodyBytes", maximumWorkerBodyBytes);
+foreach (var setting in structuredIngestionSettings)
+    if (setting.Value is { } value)
+        console.WithEnvironment($"Agentstration__StructuredIngestion__{setting.Key}", value);
 foreach (var setting in BootstrapEnrollmentConfiguration.CreateEnvironment(builder.Configuration))
     console.WithEnvironment(setting.Key, setting.Value);
 foreach (var setting in BootstrapEnrollmentConfiguration.SecretEnvironment(builder.Configuration))

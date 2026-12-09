@@ -19,8 +19,18 @@
     <Feedback>@if (commandError is not null) { <p class="error-panel" role="alert">@commandError</p> }@if (InputContractChanged) { <div class="form-alert form-alert-warning" role="status">@T("InputContractChanged")</div> }</Feedback>
     <OverviewMetrics>@if (tool?.Definition.Discovery is { } observed) { <MetricCard Label="@T("LastSeen")" Value="@observed.LastSeenAt.ToString("g")" /> }</OverviewMetrics>
     <OverviewSummary Context="identity">@if (tool is not null) { <ToolResourceSummary Resource="tool" Identity="identity" Provider="provider" ManagingExtension="managingExtension" /> }</OverviewSummary>
-    <DefinitionContent Context="path"><ResourceDefinitionForm @key="model" EditContext="FormContext" FieldLabels="FieldLabels" Id="tool-inspection-form" FormName="tool-inspection"
-        SectionState="sectionState" Sections="presentations" SectionContent="DefinitionSection" ReadOnly="true" /></DefinitionContent>
+    <DefinitionContent Context="path">
+        @if (sectionState.HasVisited("definition/identity"))
+        {
+            <div hidden="@(path != "definition/identity")">
+                <ResourceDefinitionForm @key="model" EditContext="FormContext" FieldLabels="FieldLabels" Id="tool-inspection-form" FormName="tool-inspection"
+                    SectionState="sectionState" Sections="presentations" ReadOnly="true">
+                    @Identity
+                </ResourceDefinitionForm>
+            </div>
+        }
+        @if (path == "definition/configuration") { @Configuration }
+    </DefinitionContent>
     <AdditionalContent Context="path">@Execution</AdditionalContent>
 </ConsoleResourceDetailsTemplate>
 
@@ -28,12 +38,9 @@
     private RenderFragment Identity => @<ResourceIdentityEditor ResourceKind="@ToolResourceKinds.Tool" DisplayName="@model.DisplayName" DisplayNameExpression="@(() => model.DisplayName)"
         TechnicalName="@model.Name" TechnicalNameExpression="@(() => model.Name)" Namespace="@model.Namespace" NamespaceExpression="@(() => model.Namespace)" ScopeRef="model.ScopeRef"
         Description="@model.Description" DescriptionExpression="@(() => model.Description)" Labels="@model.Tags" LabelsExpression="@(() => model.Tags)" ReadOnly="true" TestId="tool-identity-editor" />;
-    private RenderFragment DefinitionSection(string path) => path switch
-    {
-        "definition/identity" => Identity,
-        "definition/configuration" => @<ToolResourceSummary Resource="tool!" ShowIdentity="false" ShowSpecificContent="false" ConfigurationInitiallyCollapsed="false" />,
-        _ => throw new ArgumentOutOfRangeException(nameof(path))
-    };
+    private RenderFragment Configuration => @<FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary" TestId="tool-definition-configuration">
+        <ToolConfigurationSummary Resource="tool!" />
+    </FormSection>;
     private RenderFragment Execution => @<div>@if (tool is not null) {
             <section class="panel tool-runner" aria-labelledby="tool-runner-heading" data-testid="tool-runner">
                 <div class="panel-header"><div><h2 id="tool-runner-heading">@T("RunTool")</h2><p class="muted">@T("RunToolHelp")</p></div></div>

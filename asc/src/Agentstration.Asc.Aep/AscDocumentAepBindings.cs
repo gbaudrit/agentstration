@@ -22,11 +22,13 @@ public interface IAscDocumentAepBindingFactory
 
 /// <summary>The existing protected configuration exchange, specialized for the independent document profile.</summary>
 public sealed class AscDocumentAepBindings(IAscDocumentAepBindingFactory factory, IHttpContextAccessor http,
-    Func<ClaimsPrincipal, bool> canConfigure, TimeProvider clock)
+    Func<ClaimsPrincipal, bool> canConfigure, TimeProvider clock, AscStructuredIngestionLimits? ingestionLimits = null)
 {
+    private readonly AscStructuredIngestionLimits limits = ingestionLimits ?? new();
     private sealed record Lease(string Subject, DateTimeOffset Expires, string Revision, AscDocumentSelection Selection, AscDocumentBinding Binding);
     private readonly Dictionary<string, Lease> leases = new(StringComparer.Ordinal);
     private readonly object gate = new();
+    internal int MaximumRequestBytes => limits.MaximumRequestBytes;
     public async Task<AepStorageBindingLease> ConfigureAsync(AepStorageBindingRequest request, ClaimsPrincipal caller, CancellationToken ct)
     {
         var subject = Subject(caller);
@@ -36,17 +38,45 @@ public sealed class AscDocumentAepBindings(IAscDocumentAepBindingFactory factory
             && AepStorageProtocol.Digest(version) == request.Digest, "incompatible_provider", "The exact document contribution is unavailable.");
         AscValidation.Require(request.ExpiresAt > clock.GetUtcNow() && request.ExpiresAt <= clock.GetUtcNow().AddSeconds(30)
             && request.AuthorizationRevision is { Length: 64 } && request.AuthorizationRevision.All(char.IsAsciiHexDigit)
-            && request.DocumentCollections is { ValueKind: JsonValueKind.Array } collections && collections.GetArrayLength() is > 0 and <= 32
-            && request.Connection.Count <= 64 && JsonSerializer.SerializeToUtf8Bytes(request, AepProtocol.JsonOptions).Length <= 100000,
+            && (request.ModelBinding is null
+                ? request.DocumentCollections is { ValueKind: JsonValueKind.Array } collections && collections.GetArrayLength() is > 0 and <= 32
+                : request.DocumentCollections is null && request.DocumentSelection is not null)
+            && request.Connection.Count <= 64 && JsonSerializer.SerializeToUtf8Bytes(request, AepProtocol.JsonOptions).Length <= limits.MaximumRequestBytes,
             "invalid_request", "The document binding exceeds its limits.");
-        AscDocumentValidation.ValidateJson(JsonSerializer.SerializeToElement(request, AepProtocol.JsonOptions));
+        AscDocumentValidation.ValidateJson(JsonSerializer.SerializeToElement(request, AepProtocol.JsonOptions), limits);
         var requirements = version.Requirements.Select(r => new AepValueRequirement(AepStorageProtocol.ContributionKind,
             request.ContributionId, r.Id, r.Required, r.Type, r.Protection, r.Format)).ToArray();
         AscValidation.Require(AepBoundValueValidator.Validate(request.Connection, requirements, AepStorageProtocol.ContributionKind,
             request.ContributionId, requireAll: true).Count == 0, "invalid_request", "Invalid document connection requirements.");
         var store = AscValidation.Parse<AscStoreRef>(request.Store); AscValidation.Store(store);
         var rule = AscValidation.Parse<AscDocumentPolicy>(request.DatasetRule); AscDocumentValidation.Policy(rule);
+        var selection = request.DocumentSelection is { } fixedSelection ? AscValidation.Parse<AscDocumentSelection>(fixedSelection) : new(rule.Collection);
+        AscStructuredEvidence.ValidateSelection(selection);
+        AscModelBinding? model = null;
+        if (request.ModelBinding is { } effective)
+        {
+            model = AscValidation.Parse<AscModelBinding>(effective);
+            AscStructuredEvidence.ValidateBinding(model, selection, limits);
+            var ingress = model.IngestionProfile;
+            AscValidation.Require(version.Documents.Structured is { } capabilities && capabilities.Any(c =>
+                    c.ModelFormat == model.Model.Format && c.ModelDialect == model.Model.Dialect
+                    && (ingress is null || c.Ingestion == new AepStorageQueryProfile(ingress.Id, ingress.Version, ingress.Encoding))),
+                "unsupported_capability", "The provider does not advertise the adopted model or exact ingestion profile.");
+        }
+        else AscValidation.Require(selection.Target is null, "invalid_model", "An adopted target needs protected model evidence.");
         var binding = await factory.CreateAsync(request, caller, ct);
+        if (model is not null)
+        {
+            AscValidation.Require(binding.Provider is IAscStructuredMaterializer structured
+                && structured.StructuredCapabilities is { Count: > 0 and <= 32 }
+                && structured.StructuredCapabilities.All(capability => version.Documents.Structured!.Any(declared =>
+                    declared.ModelFormat == capability.ModelFormat && declared.ModelDialect == capability.ModelDialect
+                    && declared.Ingestion == new AepStorageQueryProfile(capability.Ingestion.Id, capability.Ingestion.Version, capability.Ingestion.Encoding)
+                    && declared.Query == new AepStorageQueryProfile(capability.Query.Id, capability.Query.Version, capability.Query.Encoding)
+                    && capability.SupportedConstructs.All(construct => declared.SupportedConstructs.Contains(construct, StringComparer.Ordinal)))),
+                "incompatible_provider", "The running model capabilities differ from discovery.");
+            binding = binding with { ModelBinding = model };
+        }
         AscValidation.Require(binding.Store == store && AscDocumentValidation.IsNarrower(binding.Policy, rule),
             "invalid_policy", "The provider widened the requested target/policy.");
         AscValidation.Require(binding.Provider.ProviderId == version.Asc.ProviderId && binding.Provider.ProviderVersion == version.Asc.ProviderVersion
@@ -63,7 +93,6 @@ public sealed class AscDocumentAepBindings(IAscDocumentAepBindingFactory factory
         {
             foreach (var key in leases.Where(v => v.Value.Expires <= clock.GetUtcNow()).Select(v => v.Key).ToArray()) leases.Remove(key);
             AscValidation.Require(leases.Count < 1024, "capacity_exceeded", "Document binding capacity reached.");
-            var selection = request.DocumentSelection is { } fixedSelection ? AscValidation.Parse<AscDocumentSelection>(fixedSelection) : new(rule.Collection);
             AscValidation.Require(selection.Collection == binding.Policy.Collection, "invalid_policy", "The selected publication target changed.");
             leases.Add(token, new(subject, request.ExpiresAt, request.AuthorizationRevision, selection, binding));
         }
@@ -107,22 +136,25 @@ public static class AscDocumentAepEndpoints
             http.Response.Headers.CacheControl = "no-store";
             try
             {
-                var request = await AscAepBindingEndpoints.ReadAsync(http.Request, ct);
+                var request = await AscAepBindingEndpoints.ReadAsync(http.Request, ct, bindings.MaximumRequestBytes);
                 return Results.Json(await bindings.ConfigureAsync(request, http.User, ct), AepProtocol.JsonOptions);
             }
             catch (AscException ex)
             {
-                var code = ex.Code is "backend_connection_refused" or "backend_unavailable" or "backend_timeout" or "forbidden"
-                    ? ex.Code : "binding_refused";
-                var status = code switch
+                if (ex.Code == "forbidden")
+                    return Results.Problem(statusCode: 403, title: "The protected document binding could not be established.",
+                        extensions: new Dictionary<string, object?> { ["code"] = "forbidden" });
+                if (!AscValidation.IsProviderDiagnostic(ex.ProviderFailure, ex.Code, ex.Message))
+                    return Results.Problem(statusCode: 422, title: "The protected document binding could not be established.",
+                        extensions: new Dictionary<string, object?> { ["code"] = "binding_refused" });
+                var status = ex.ProviderFailure switch
                 {
-                    "forbidden" => 403,
-                    "backend_timeout" => 504,
-                    "backend_connection_refused" or "backend_unavailable" => 503,
+                    AscProviderFailureKind.Timeout => 504,
+                    AscProviderFailureKind.Unavailable => 503,
                     _ => 422
                 };
-                return Results.Problem(statusCode: status, title: "The protected document binding could not be established.",
-                    extensions: new Dictionary<string, object?> { ["code"] = code });
+                return Results.Problem(statusCode: status, title: ex.Message,
+                    extensions: new Dictionary<string, object?> { ["code"] = ex.Code, ["providerFailure"] = ex.ProviderFailure });
             }
         }).RequireAuthorization(AepAuthenticationDefaults.Policy);
 }
