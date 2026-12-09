@@ -60,7 +60,7 @@ public sealed partial class KnowledgeMetadataTests
     }
 
     [TestMethod]
-    public async Task StructuredContributionPushesExactDocumentSelectionToGatewayAndRetainsItAcrossPages()
+    public async Task StructuredContributionQueriesOnlyItsExactPublicationAcrossPages()
     {
         var f = new Fixture(artifacts: 3, structured: true);
         using var scope = f.Push();
@@ -78,11 +78,11 @@ public sealed partial class KnowledgeMetadataTests
             Query = JsonSerializer.SerializeToElement(new { })
         }, default);
         Assert.AreEqual(a, first.Contribution);
-        CollectionAssert.AreEqual(new[] { "document-1" }, f.Documents.Queries.Single().DocumentIds!.ToArray());
+        CollectionAssert.AreEqual(new[] { "document-1" }, f.Documents.Queries.Single().Members.Select(member => member.Id).ToArray());
         Assert.IsNotNull(first.NextCursor);
         await Assert.ThrowsAsync<KnowledgeAccessException>(() => f.Access.QueryDocumentsAsync(f.Id, new() { Cursor = first.NextCursor }, default));
         _ = await f.Access.QueryDocumentsAsync(f.Id, new() { Cursor = first.NextCursor, Contribution = a }, default);
-        Assert.IsTrue(f.Documents.Queries.All(q => q.DocumentIds!.SequenceEqual(["document-1"])));
+        Assert.IsTrue(f.Documents.Queries.All(q => q.PublicationId == "publication-1" && q.Members.Select(member => member.Id).SequenceEqual(["document-1"])));
         Assert.AreEqual(0, f.Publications.Reads.Count);
     }
 
@@ -209,11 +209,6 @@ public sealed partial class KnowledgeMetadataTests
                     scopeRef = f.Source.ScopeRef!.Value.Value, uid = f.Source.Uid
                 })
             } };
-            if (operation != "describe") bindings.Add(new LiteralToolArgumentBinding
-            {
-                Path = "/request/profile",
-                Value = JsonSerializer.SerializeToElement(profile, JsonSerializerOptions.Web)
-            });
             f.Store.Add(new ToolDefinitionVersionResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -224,7 +219,8 @@ public sealed partial class KnowledgeMetadataTests
                     Annotations = new Dictionary<string, string>
                     {
                         ["agentstration.io/knowledge-source-uid"] = f.Source.Uid.ToString("D"),
-                        ["agentstration.io/knowledge-operation"] = operation
+                        ["agentstration.io/knowledge-operation"] = operation,
+                        [KnowledgeToolMetadataService.ProfileAnnotation] = JsonSerializer.Serialize(operation == "describe" ? null : profile, JsonSerializerOptions.Web)
                     }
                 },
                 ScopeRef = f.Source.ScopeRef,

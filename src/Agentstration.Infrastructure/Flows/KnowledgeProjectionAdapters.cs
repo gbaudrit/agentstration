@@ -61,7 +61,9 @@ public sealed class KnowledgeProjectionInputResolver(
                 DataSourceName = source.Value.Name,
                 DataSourceUid = source.Value.Uid,
                 DataSourceGeneration = source.Value.Generation,
-                DatasetDependencyHash = DatasetHash(source.Value)
+                DatasetDependencyHash = DatasetHash(source.Value),
+                DataSpace = source.Value.Definition.Dataset.Structured?.Destination,
+                EntitySetUid = source.Value.Definition.Dataset.Structured?.EntitySetUid
             };
         var readiness = await dataSources.GetReadinessAsync(source.Value.Namespace, source.Value.Name,
             sourceScope, cancellationToken);
@@ -351,6 +353,20 @@ public sealed class KnowledgeProjectionInputResolver(
             return ConsumedArtifacts(acquisition, value);
         }
         await datasets.AcquireProjectionLeaseAsync(acquisition, requestId, cancellationToken);
+        if (acquisition.Publication?.DataSpace is not null)
+            return acquisition.Manifest?.Artifacts.Where(artifact => artifact is
+                { Kind: DataSourceArtifactKind.Durable, Disposition: DataSourceArtifactDisposition.Publishable })
+                .Select(artifact => new KnowledgeProjectionArtifact
+                {
+                    ArtifactId = artifact.ArtifactId,
+                    Kind = KnowledgeArtifactKind.Durable,
+                    Disposition = KnowledgeArtifactDisposition.Publishable,
+                    Name = artifact.Name,
+                    MediaType = artifact.MediaType,
+                    Digest = artifact.Digest,
+                    RecordContract = acquisition.RecordContract
+                }).ToArray() ?? [];
+
         var item = acquisition.Content ?? throw Error("knowledge_projection_acquisition_empty", "The acquisition has no content.");
         if (item.Length > (options ?? new()).MaximumObjectBytes) throw Error("knowledge_projection_input_too_large", "The native input exceeds the inline Flow limit.");
         using var buffer = new MemoryStream();

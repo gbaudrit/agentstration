@@ -31,6 +31,7 @@ public sealed record KnowledgeRegexRequest
 
 public sealed record KnowledgeDocumentQueryRequest
 {
+    public string? PublicationId { get; init; }
     public KnowledgeContributionSelection? Contribution { get; init; }
     public string? SnapshotId { get; init; }
     public string? Cursor { get; init; }

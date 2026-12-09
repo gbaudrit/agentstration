@@ -137,9 +137,10 @@ public sealed record RuntimeGovernedChildFlow(
 public sealed record RuntimeProcessUnit(string Key, int Ordinal, string? Descriptor = null, int? TotalUnits = null);
 
 public sealed class RuntimeGovernedOperationException(string code, string message, Exception? innerException = null)
-    : Exception(message, innerException)
+    : Exception(message, innerException), IPublicToolDiagnostic
 {
     public string Code { get; } = code;
+    public bool IsPublicDiagnostic { get; init; }
     public DataContractFailure? ContractFailure { get; init; }
 }
 

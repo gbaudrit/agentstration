@@ -738,7 +738,7 @@
             }
         }
         </section> }</div>;
-    private RenderFragment RetrievalContent => @<div class="resource-editor-view">@if (source is not null && readiness is not null) {         <KnowledgeContentAccess SourceName="@Name" OwnerScopeRef="source!.ScopeRef" SourceNamespace="SourceNamespace" Snapshots="snapshots" SupportsStructured="@(source?.Definition.Output?.DocumentCollectionUid is not null || snapshots.Any(s => s.Snapshot.Artifacts.Any(a => a.Content?.Records?.DocumentPublication is not null)))" /> }</div>;
+    private RenderFragment RetrievalContent => @<div class="resource-editor-view">@if (source is not null && readiness is not null) {         <KnowledgeContentAccess SourceName="@Name" OwnerScopeRef="source!.ScopeRef" SourceNamespace="SourceNamespace" Snapshots="snapshots" Source="source" SupportsStructured="@(source?.Definition.StructuredOutput is not null || source?.Composition?.DataSources.Any(i => i.DataSpace is not null) == true || snapshots.Any(s => s.Snapshot.Artifacts.Any(a => a.Content?.DataSpace is not null)))" /> }</div>;
     private RenderFragment ToolsContent => @<div class="resource-editor-view">@if (source is not null && readiness is not null) {         <FormSection Title="@T("ToolExposure")" Eyebrow="@T("Governance")" Description="@T("ExposureExplanation")" TestId="knowledge-source-tool-exposure"><Actions>@if (exposure is not null) { <a class="button-secondary" href="@ToolSetUrl">@T("OpenToolSet")</a> }</Actions><ChildContent>
         @if (exposure is not null)
         {

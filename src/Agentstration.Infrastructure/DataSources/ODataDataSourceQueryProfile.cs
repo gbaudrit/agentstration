@@ -24,10 +24,10 @@ internal sealed class ODataDataSourceQueryProfile : IDataSourceQueryProfile
             if (definition.Selection.Contract.Profile.Id != ODataDocumentProfile.Id) throw Invalid();
             var profile = Profile(model);
             var storedSchema = model.SchemaSnapshot?.Format == SchemaFormatIds.CsdlJson
-                ? ObjectSchema(profile.RootType) : JsonNode.Parse(DocumentSchema.Normalize(model.Schema).GetRawText())!.AsObject();
+                ? ODataRecordSchema.ObjectSchema(profile.RootType) : JsonNode.Parse(DocumentSchema.Normalize(model.Schema).GetRawText())!.AsObject();
             var available = profile.RootType.StructuralProperties().Select(property =>
             {
-                var schema = storedSchema["properties"]?[property.Name] ?? PropertySchema(property.Type);
+                var schema = storedSchema["properties"]?[property.Name] ?? ODataRecordSchema.PropertySchema(property.Type);
                 var kind = property.Type.IsPrimitive() ? property.Type.PrimitiveKind() : EdmPrimitiveTypeKind.None;
                 var sort = kind is EdmPrimitiveTypeKind.String or EdmPrimitiveTypeKind.Date or EdmPrimitiveTypeKind.DateTimeOffset
                     or EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Int64 or EdmPrimitiveTypeKind.Decimal or EdmPrimitiveTypeKind.Boolean;
@@ -128,45 +128,9 @@ internal sealed class ODataDataSourceQueryProfile : IDataSourceQueryProfile
     private static ODataDocumentProfile Profile(StorageDocumentDescription model)
     {
         if (model.SchemaSnapshot?.Format != SchemaFormatIds.CsdlJson) return new(model.Schema);
-        var report = BuiltinCsdlJsonFormatHandler.Parse(model.Schema, model.SchemaSnapshot.Dialect, CancellationToken.None, out var edm);
+        var report = BuiltinCsdlJsonFormatHandler.Parse(model.SchemaSnapshot.Content, model.SchemaSnapshot.Dialect, CancellationToken.None, out var edm);
         var set = model.EntitySet is { } name ? edm?.EntityContainer?.FindEntitySet(name) : edm?.EntityContainer?.EntitySets().SingleOrDefault();
-        return report.IsValid && edm is not null && set is not null ? new(model.Schema, edm, set) : throw Invalid();
-    }
-
-    private static JsonObject ObjectSchema(IEdmStructuredType type)
-    {
-        var properties = new JsonObject();
-        var required = new JsonArray();
-        foreach (var property in type.StructuralProperties())
-        {
-            properties[property.Name] = PropertySchema(property.Type);
-            if (!property.Type.IsNullable && !property.Type.IsCollection()) required.Add(property.Name);
-        }
-        return new() { ["type"] = "object", ["properties"] = properties, ["required"] = required, ["additionalProperties"] = false };
-    }
-
-    private static JsonObject PropertySchema(IEdmTypeReference type)
-    {
-        JsonObject schema;
-        if (type.IsCollection()) return new() { ["type"] = "array", ["items"] = PropertySchema(type.AsCollection().ElementType()) };
-        if (type.Definition is IEdmStructuredType structure) schema = ObjectSchema(structure);
-        else
-        {
-            var (name, format) = type.PrimitiveKind() switch
-            {
-                EdmPrimitiveTypeKind.Boolean => ("boolean", (string?)null),
-                EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Int64 => ("integer", null),
-                EdmPrimitiveTypeKind.Decimal => ("number", null),
-                EdmPrimitiveTypeKind.Guid => ("string", "uuid"),
-                EdmPrimitiveTypeKind.Date => ("string", "date"),
-                EdmPrimitiveTypeKind.DateTimeOffset => ("string", "date-time"),
-                _ => ("string", null)
-            };
-            schema = new() { ["type"] = name };
-            if (format is not null) schema["format"] = format;
-        }
-        if (type.IsNullable) schema["type"] = new JsonArray(schema["type"]!.DeepClone(), JsonValue.Create("null"));
-        return schema;
+        return report.IsValid && edm is not null && set is not null ? new(model.SchemaSnapshot.Content, edm, set) : throw Invalid();
     }
 
     private static JsonObject EmptyObject() => new() { ["type"] = "object", ["properties"] = new JsonObject(), ["additionalProperties"] = false };
@@ -200,12 +164,12 @@ internal sealed class ODataDataSourceQueryProfile : IDataSourceQueryProfile
                 current[segment] ??= EmptyObject();
                 current = current[segment]!["properties"]!.AsObject();
             }
-            current[grouping.Path[^1]] = PropertySchema(grouping.Expression.TypeReference!);
+            current[grouping.Path[^1]] = ODataRecordSchema.PropertySchema(grouping.Expression.TypeReference!);
         }
         foreach (var aggregate in parsed.Aggregates)
             properties[aggregate.Alias] = aggregate.Method == "VirtualPropertyCount" ? new JsonObject { ["type"] = "integer" }
                 : aggregate.Method == "Sum" ? new JsonObject { ["type"] = new JsonArray("number", "null") }
-                : PropertySchema(aggregate.Expression.TypeReference!);
+                : ODataRecordSchema.PropertySchema(aggregate.Expression.TypeReference!);
         return schema;
     }
 

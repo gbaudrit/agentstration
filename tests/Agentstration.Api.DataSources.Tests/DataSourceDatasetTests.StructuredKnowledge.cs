@@ -1,3 +1,5 @@
+using Agentstration.DataSpaces;
+using System.Text.Json.Nodes;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -23,11 +25,9 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    [DataRow(4, false)]
-    [DataRow(6, false)]
-    [DataRow(4, true)]
-    [DataRow(6, true)]
-    public async Task StructuredSnapshotKeepsArrivingDocumentsUpToThePublicationLimit(int limit, bool postgres)
+    [DataRow(4)]
+    [DataRow(6)]
+    public async Task StructuredSnapshotKeepsArrivingDocumentsUpToThePublicationLimit(int limit)
     {
         await using var factory = Factory().WithWebHostBuilder(builder =>
         {
@@ -41,11 +41,13 @@ public sealed partial class DataSourceDatasetTests
         using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(inputs.Context);
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
-        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, postgres,
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false,
             extensionSettings: new Dictionary<string, string?>
             {
                 [$"{AscStructuredIngestionLimits.SectionName}:MaximumRecordsPerPublication"] = limit.ToString(System.Globalization.CultureInfo.InvariantCulture)
             });
+        var design = await storage.AdoptAsync(factory.Services, Owner, "capped-space", StructuredStorageFixture.InlineSchema(
+            StructuredStorageFixture.Json("""{"type":"array","items":{"type":"object","properties":{"value":{"type":"number"}},"required":["value"]}}""")), ["value"]);
         var input = await factory.Services.GetRequiredService<DataSourceManagementService>()
             .CreateAsync(Source("capped-input", inputs, JsonSerializer.SerializeToElement(new { dataset = "capped" })), default);
         var recordContract = DataContracts.Declared(StructuredStorageFixture.Json(
@@ -75,7 +77,7 @@ public sealed partial class DataSourceDatasetTests
             Definition = new()
             {
                 DisplayName = "Capped knowledge",
-                Output = new(storage.Reference, new(Write: true)) { DocumentCollectionUid = storage.Collection },
+                StructuredOutput = design,
                 ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
                 DataSources = [new()
                 {
@@ -116,9 +118,7 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task AcquiredJsonProjectsToImmutableStructuredKnowledgeWithGovernedToolsAndHistoricalQueries(bool postgres)
+    public async Task AcquiredJsonProjectsToImmutableStructuredKnowledgeWithGovernedToolsAndHistoricalQueries()
     {
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
@@ -126,25 +126,22 @@ public sealed partial class DataSourceDatasetTests
         var inputs = await PrepareAsync(factory.Services);
         using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(inputs.Context);
         using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
-        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, postgres);
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
         var inputDraft = Source("structured-json-input", inputs, JsonSerializer.SerializeToElement(new { dataset = "structured" }));
         var input = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(inputDraft, default);
-        var contentContract = DataContracts.Declared(StructuredStorageFixture.Json("""
-            {"type":"object","required":["status","value"],"properties":{"status":{"type":"string"},"value":{"type":"number"}}}
-            """), "structured-projection", "application/json")!;
+        var schema = StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""
+            {"type":"array","items":{"type":"object","required":["status","value"],"properties":{"status":{"type":"string"},"value":{"type":"number"}}}}
+            """));
+        var design = await storage.AdoptAsync(factory.Services, Owner, "projection-space", schema, ["status", "value"]);
         async Task<Agentstration.ConnectedServices.Contracts.ConnectedServiceDiscoveryFlowReference> Normalize(string name, int value) =>
             await PublishAsync(factory.Services, name, KnowledgeFlowContracts.ArtifactTransformation, JsonSerializer.SerializeToElement(new
             {
-                artifacts = new[] { "a", "b" }.Select(id => new
+                artifacts = new[] { new
                 {
-                    artifactId = id,
-                    kind = "inline",
-                    disposition = "publishable",
-                    mediaType = "application/json",
-                    dataContract = contentContract,
-                    contentBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(
-                        JsonSerializer.Serialize(new { status = "degraded", value })))
-                }).ToArray()
+                    artifactId = "batch", kind = "inline", disposition = "publishable", mediaType = "application/json",
+                    contentBase64 = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(
+                        new[] { new { status = "degraded", value }, new { status = "degraded", value } }))
+                } }
             }));
         var firstFlow = await Normalize("normalize-structured-a", 42);
         var sources = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
@@ -157,7 +154,7 @@ public sealed partial class DataSourceDatasetTests
             Definition = new()
             {
                 DisplayName = "Structured knowledge",
-                Output = new(storage.Reference, new(Write: true)) { DocumentCollectionUid = storage.Collection },
+                StructuredOutput = design,
                 ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
                 DataSources = [new() { Name = "json", DataSource = new(input.Value.Name, Owner), RefreshIfNecessary = true, MaximumAge = TimeSpan.FromHours(1),
                     TransformationFlow = new() { Name = firstFlow.Flow.Name, ScopeRef = Owner, Version = firstFlow.Version, UseActiveVersion = false } }]
@@ -189,15 +186,31 @@ public sealed partial class DataSourceDatasetTests
         var toolResult = (await toolCall.Content.ReadFromJsonAsync<RunToolResponse>())!;
         Assert.AreEqual("completed", toolResult.Status, JsonSerializer.Serialize(toolResult));
         Assert.AreEqual(a, toolResult.Output!.Value.GetProperty("snapshotId").GetString());
+        var spaces = factory.Services.GetRequiredService<DataSpaceService>();
+        var old = design.Destination;
+        var space = await spaces.GetAsync(old.Address.ScopeRef, old.Address.Namespace, old.Address.Name, default);
+        var model = space.Value.ModelRevisions.Single();
+        var evolved = JsonNode.Parse(model.Model.Content.GetRawText())!.AsObject();
+        var entity = evolved.Where(entry => !entry.Key.StartsWith('$'))
+            .SelectMany(entry => entry.Value!.AsObject()).Single(entry => entry.Key == "Record").Value!.AsObject();
+        entity["newLabel"] = new JsonObject { ["$Nullable"] = true };
+        var adoption = await spaces.AdoptAsync(old.Address.ScopeRef, old.Address.Namespace, old.Address.Name,
+            new("2.0.0", model.Model.Format, StructuredStorageFixture.InlineSchema(JsonSerializer.SerializeToElement(evolved), model.Model.Format, model.Model.Dialect)),
+            space.ETag, default);
+        var newer = adoption.Value.ModelRevisions.Last();
+        var newerDesign = design with { Destination = old with { ModelRevisionUid = newer.Uid }, EntitySetUid = newer.EntitySets.Single().Uid };
         var secondFlow = await Normalize("normalize-structured-b", 99);
         var binding = source.Value.Definition.DataSources.Single();
         await sources.PutAsync(id, source.Value.Definition with
         {
+            StructuredOutput = newerDesign,
             DataSources = [binding with
             { TransformationFlow = new() { Name = secondFlow.Flow.Name, ScopeRef = Owner, Version = secondFlow.Version, UseActiveVersion = false } }]
         }, source.ETag, default);
-        var second = await AwaitNativeAsync(await access.QueryDocumentsAsync(id, query, default),
-            pending => access.QueryDocumentsAsync(id, query with { PreparationId = pending.PreparationId }, default));
+        var currentQuery = query with { Profile = null };
+        var second = await AwaitNativeAsync(await access.QueryDocumentsAsync(id, currentQuery, default),
+            pending => access.QueryDocumentsAsync(id, currentQuery with { PreparationId = pending.PreparationId }, default));
+        Assert.AreNotEqual(first.QueryProfile!.ModelDigest, second.QueryProfile!.ModelDigest);
         Assert.AreNotEqual(a, second.SnapshotId);
         Assert.AreEqual(99, second.DocumentPage!.Documents.Single().Value.GetProperty("value").GetInt32());
         var continued = await access.QueryDocumentsAsync(id, new() { Cursor = first.NextCursor }, default);
@@ -216,14 +229,99 @@ public sealed partial class DataSourceDatasetTests
         var snapshots = await factory.Services.GetRequiredService<KnowledgeSnapshotService>().ListAsync(id, default);
         Assert.HasCount(2, snapshots);
         Assert.IsTrue(snapshots.All(s => s.Snapshot.Artifacts.All(artifact =>
-            artifact.RecordContract is { MediaType: "application/json" } contract && contract.Digest == contentContract.Digest
+            artifact.RecordContract is { MediaType: "application/json", Schema: { } schema } && schema.GetProperty("properties").TryGetProperty("value", out _)
                 && artifact.DataContract?.Schema?.GetProperty("type").GetString() == "array")));
 
-        Assert.IsTrue(snapshots.All(s => s.Snapshot.Artifacts.All(artifact => artifact.Content?.Records?.DocumentPublication is not null)));
+        Assert.IsTrue(snapshots.All(s => s.Snapshot.Artifacts.All(artifact => artifact.Content?.DataSpace is not null)));
         Assert.HasCount(1, await factory.Services.GetRequiredService<DataSourceAcquisitionService>().ListAsync(input.Value.Namespace, input.Value.Name, Owner, default));
         var acquisition = (await factory.Services.GetRequiredService<DataSourceAcquisitionService>().ListAsync(input.Value.Namespace, input.Value.Name, Owner, default)).Single();
         Assert.IsNotNull(acquisition.Publication?.Records, "The original acquisition remains available through its exact content publication.");
         var acquired = await factory.Services.GetRequiredService<DataSourceDatasetAcquisitionService>().ReadAsync(acquisition, 0, 65536, default);
         Assert.AreEqual(acquisition.Content!.Sha256, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Convert.FromBase64String(acquired.ContentBase64))));
     }
+    [TestMethod]
+    public async Task KnowledgePreparationRetriesKeepTheirRequestAndPublicationFailurePreservesTheActiveSnapshot()
+    {
+        await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
+            configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
+        await using var worker = await AwpTestWorker.StartAsync(factory);
+        var fixture = await PrepareAsync(factory.Services);
+        using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, Owner);
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
+        var design = await storage.AdoptAsync(factory.Services, Owner, "atomic-space", StructuredStorageFixture.InlineSchema(
+            StructuredStorageFixture.Json("""{"type":"object","required":["value"],"properties":{"value":{"type":"integer"}}}""")), ["value"]);
+        var input = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(
+            Source("atomic-input", fixture, JsonSerializer.SerializeToElement(new { dataset = "atomic" })), default);
+
+        async Task<KnowledgeFlowTarget> TransformAsync(string name, params string[] bodies)
+        {
+            var flow = await PublishAsync(factory.Services, name, KnowledgeFlowContracts.ArtifactTransformation,
+                JsonSerializer.SerializeToElement(new { artifacts = bodies.Select((body, index) => new
+                {
+                    artifactId = name + "-" + index, kind = "inline", disposition = "publishable",
+                    mediaType = "application/json", contentBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(body))
+                }) }));
+            return new() { Name = flow.Flow.Name, ScopeRef = Owner, Version = flow.Version, UseActiveVersion = false };
+        }
+
+        var sources = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
+        var source = await sources.CreateAsync(new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Metadata = new() { Name = "atomic-knowledge" },
+            ScopeRef = Owner,
+            Definition = new()
+            {
+                DisplayName = "Atomic Knowledge",
+                StructuredOutput = design,
+                ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
+                DataSources = [new() { Name = "input", DataSource = new(input.Value.Name, Owner),
+                    TransformationFlow = await TransformAsync("atomic-valid", """{"value":1}""") }]
+            }
+        }, default);
+        var id = new KnowledgeSourceId(source.Value.Name, ScopeRef: Owner);
+        var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
+        var snapshots = factory.Services.GetRequiredService<KnowledgeSnapshotService>();
+        var query = new KnowledgeDocumentQueryRequest { Query = Empty };
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        storage.Bindings.BeforeBindAsync = (request, ct) => request.ModelBinding is { } model
+            && model.TryGetProperty("mapping", out var mapping) && mapping.ValueKind == JsonValueKind.Object
+            ? release.Task.WaitAsync(ct) : Task.CompletedTask;
+        KnowledgeAccessResult preparing;
+        try
+        {
+            preparing = await access.QueryDocumentsAsync(id, query, default);
+            Assert.AreEqual("preparing", preparing.State);
+            Assert.IsNotNull(preparing.PreparationId);
+            Assert.IsNotNull(preparing.RetryAfterMilliseconds);
+            Assert.IsNull(preparing.SnapshotId);
+            var changed = await Assert.ThrowsAsync<KnowledgeAccessException>(() => access.QueryDocumentsAsync(id, query with
+            { PreparationId = preparing.PreparationId, PageSize = 1 }, default));
+            Assert.AreEqual("knowledge_documents_preparation_parameters", changed.Code);
+        }
+        finally { release.TrySetResult(); }
+
+        var ready = await AwaitNativeAsync(preparing, pending => access.QueryDocumentsAsync(id, query with { PreparationId = pending.PreparationId }, default));
+        Assert.AreEqual(1, ready.DocumentPage!.Documents.Single().Value.GetProperty("value").GetInt32());
+        var failedTransform = await TransformAsync("atomic-invalid", """{"value":2}""", """{"value":"invalid"}""");
+        await sources.PutAsync(id, source.Value.Definition with
+        { DataSources = [source.Value.Definition.DataSources.Single() with { TransformationFlow = failedTransform }] }, source.ETag, default);
+        var failed = await access.QueryDocumentsAsync(id, query, default);
+        for (var attempt = 0; failed.State == "preparing" && attempt < 100; attempt++)
+        {
+            await Task.Delay(failed.RetryAfterMilliseconds ?? 50);
+            failed = await access.QueryDocumentsAsync(id, query with { PreparationId = failed.PreparationId }, default);
+        }
+        Assert.AreEqual("failed", failed.State);
+        Assert.IsNotNull(failed.ErrorCode);
+        Assert.IsNull(failed.SnapshotId);
+        Assert.HasCount(1, await snapshots.ListAsync(id, default));
+        Assert.AreEqual(ready.SnapshotId, (await snapshots.GetActiveAsync(id, default))!.Snapshot.Name);
+        var historical = await access.QueryDocumentsAsync(id, query with { SnapshotId = ready.SnapshotId }, default);
+        Assert.AreEqual(1, historical.DocumentPage!.Documents.Single().Value.GetProperty("value").GetInt32());
+    }
+
 }

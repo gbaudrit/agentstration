@@ -1,10 +1,10 @@
+using Agentstration.DataSpaces;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
-using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
 
 namespace Agentstration.Knowledge;
@@ -17,18 +17,6 @@ public sealed partial class KnowledgeSourceToolExposureService
         var source = (await sources.ResolveForUseAsync(id, scope, ct)).Value;
         var readiness = await sources.GetReadinessForUseAsync(id, scope, ct);
         var previous = (await GetAsync(id, ct))?.Value;
-        StorageDocumentDescription? description = null;
-        string? capabilityIssue = null;
-        if (source.Definition.Output is { DocumentCollectionUid: { } collection } output)
-        {
-            try
-            {
-                description = documents is null ? null : await documents.DescribeAsync(new(output.Storage,
-                    new(scope, source.Address), collection, new(QueryProfiles: null)), ct);
-                if (description is null) capabilityIssue = "knowledge_documents_unavailable";
-            }
-            catch (StorageException e) { capabilityIssue = e.Code; }
-        }
         KnowledgeSnapshotView? active = null;
         try { if (snapshots is not null) active = await snapshots.GetActiveAsync(id, ct); }
         catch (Agentstration.Identity.Contracts.AuthorizationDeniedException) { /* Configuration remains inspectable without Snapshot metadata permission. */ }
@@ -41,12 +29,12 @@ public sealed partial class KnowledgeSourceToolExposureService
             var pin = source.Composition?.DataSources.SingleOrDefault(b => b.BindingName == binding.Name);
             var selection = new KnowledgeContributionSelection(binding.Name, pin?.DataSourceUid ?? Guid.Empty);
             var business = metadata is null ? binding.Description : (await metadata.DescriptionAsync(source, selection, binding.Description, ct)).Description;
-            AddAccess(selection, binding.Name, business,
+            await AddAccessAsync(selection, binding.Name, business,
                 pin is null ? "knowledge_contribution_unresolved" : readiness.DataSources?.SingleOrDefault(b => b.Name == binding.Name)?.Issue);
         }
         // A post-aggregation transformation may create a new ensemble rather than preserving input identities.
         if (source.Definition.Transformations.Count > 0 || source.Definition.ProjectionFlow is { Name: not "knowledge-projection-builtin" })
-            AddAccess(new("derived", source.Uid), source.Definition.DisplayName, source.Definition.Description, null);
+            await AddAccessAsync(new("derived", source.Uid), source.Definition.DisplayName, source.Definition.Description, null);
         var issues = readiness.Issues.ToList();
         var existingSet = await toolSets.GetExactAsync(scope, source.Namespace, source.Name + ".access", ct);
         if (existingSet is not null && !IsOwnedBy(existingSet.Value.Metadata, source.Uid))
@@ -99,14 +87,21 @@ public sealed partial class KnowledgeSourceToolExposureService
             Digest = digest,
             ToolSetName = source.Name + ".access",
             PublishedVersion = previous?.ToolSetVersion,
-            Ready = readiness.Ready && capabilityIssue is null && issues.Count == 0,
+            Ready = readiness.Ready && issues.Count == 0,
             Issues = issues,
             Tools = tools
         };
 
-        void AddAccess(KnowledgeContributionSelection selection, string name, string? businessDescription, string? issue)
+        async Task AddAccessAsync(KnowledgeContributionSelection selection, string name, string? businessDescription, string? issue)
         {
-            Add(KnowledgeSourceOperation.Describe, selection, name, businessDescription, issue);
+            StorageDocumentDescription? description = null;
+            string? capabilityIssue = null;
+            if (structured is not null && KnowledgeAccessService.ContributionModel(source, selection) is { } model)
+            {
+                try { description = await structured.DescribeModelAsync(model.Space, model.Set, new(scope, source.Address), ct); }
+                catch (DataSpaceException error) { capabilityIssue = error.Code; }
+            }
+            Add(KnowledgeSourceOperation.Describe, selection, name, businessDescription, issue, description);
             var members = currentSnapshot?.Artifacts.Where(a => KnowledgeContributions.FromSnapshot(currentSnapshot, a) == selection).ToArray();
             if (currentSnapshot?.Artifacts.Any(a => KnowledgeContributions.FromSnapshot(currentSnapshot, a) is null) == true)
                 issue ??= "knowledge_contribution_evidence_unavailable";
@@ -115,16 +110,16 @@ public sealed partial class KnowledgeSourceToolExposureService
             var hasText = members is not { Length: > 0 } || members.Any(a => a.MediaType.StartsWith("text/", StringComparison.OrdinalIgnoreCase)
                 || a.MediaType.Contains("json", StringComparison.OrdinalIgnoreCase) || a.MediaType.Contains("xml", StringComparison.OrdinalIgnoreCase)
                 || a.MediaType.Contains("yaml", StringComparison.OrdinalIgnoreCase));
-            var readIssue = issue ?? (!hasText ? "knowledge_contribution_text_unsupported" : null) ?? capabilityIssue
-                ?? (source.Definition.Output?.Rule.Read == false ? "knowledge_read_unsupported" : null) ?? (description is { Policy.Get: false } ? "knowledge_read_unsupported" : null);
+            var readIssue = issue ?? (!hasText ? "knowledge_contribution_text_unsupported" : null)
+                ?? (source.Definition.Output?.Rule.Read == false ? "knowledge_read_unsupported" : null);
             Add(KnowledgeSourceOperation.Read, selection, name, businessDescription, readIssue);
             Add(KnowledgeSourceOperation.SearchRegex, selection, name, businessDescription, readIssue);
-            if (source.Definition.Output?.DocumentCollectionUid is not null)
+            if (description is not null || capabilityIssue is not null)
                 Add(KnowledgeSourceOperation.StructuredQuery, selection, name, businessDescription,
-                    issue ?? capabilityIssue ?? (description is not { Policy.Query: true, Capabilities.ImmutablePublications: true, Capabilities.DocumentSelection: true }
-                        || description.QueryProfiles.Count == 0 ? "knowledge_contribution_query_unsupported" : null));
+                    issue ?? capabilityIssue ?? (description is not { Policy.Query: true, Capabilities.ImmutablePublications: true }
+                        || description.QueryProfiles.Count == 0 ? "knowledge_contribution_query_unsupported" : null), description);
         }
-        void Add(KnowledgeSourceOperation operation, KnowledgeContributionSelection? selection, string name, string? businessDescription, string? issue)
+        void Add(KnowledgeSourceOperation operation, KnowledgeContributionSelection? selection, string name, string? businessDescription, string? issue, StorageDocumentDescription? description = null)
         {
             var route = selection is null ? KnowledgeAccessSchemas.Route(operation)
                 : ContributionRoute(selection) + "." + KnowledgeAccessSchemas.Route(operation);
@@ -136,10 +131,10 @@ public sealed partial class KnowledgeSourceToolExposureService
                 KnowledgeSourceOperation.GetStatus => "Inspect recorded Snapshot status and input freshness without reading content or starting preparation. Accepts {}.",
                 KnowledgeSourceOperation.Read => "Read bounded Unicode chunks of text-readable content in this contribution only. Binary documents require a configured text transformation. Reuse the snapshotId, documentId and readRange from its search. Without snapshotId, prepare current data if needed. Continue with cursor only.",
                 KnowledgeSourceOperation.SearchRegex => "Search text-readable content in this contribution only with a bounded .NET non-backtracking regular expression (no lookarounds/backreferences). Returns exact snapshotId, documentId and ranges for read. Continue with cursor only.",
-                _ => "Query this contribution's immutable structured records only using the fixed profile/model. Initial request supplies query; continuations supply cursor only. Filtering, ordering, selection and aggregates depend on the supported profile. No SQL, writes or destination selection."
+                _ => "Query this contribution's immutable structured records only using the profile of the exact adopted model. Start with query. If preparing, wait for the stated delay and retry with preparationId and the original arguments. If a page supplies nextCursor, send cursor only. Ready and empty both refer to an exact snapshot."
             };
             if (profile is { Id: "odata/4.01" })
-                help += " Query encoding: odata-options+json, e.g. query: {}. Supports the reviewed $filter/$select/$orderby and simple $apply aggregate/groupby subset on declared fields. Use pageSize for pages; $top/$skip, joins and expansion are unsupported.";
+                help += " Query encoding: odata-options+json, e.g. query: {}. Supports the reviewed $filter/$select/$orderby and simple $apply aggregate/groupby subset on declared fields. Use pageSize for pages. Omit unused options. Compare with field eq value. For recent records, order by a declared date field desc. $top, $skip, joins and expansion are unsupported.";
             var input = JsonNode.Parse(KnowledgeAccessSchemas.Input(operation).GetRawText())!.AsObject();
             var properties = input["properties"]!.AsObject();
             properties.Remove("contribution"); properties.Remove("profile"); properties.Remove("exposure"); properties.Remove("exposureScope");
@@ -156,8 +151,8 @@ public sealed partial class KnowledgeSourceToolExposureService
                 BusinessDescription = businessDescription,
                 Usage = help,
                 InputSchema = schema,
-                OutputSchema = JsonSerializer.SerializeToElement(new { type = "object" }),
-                DataSchema = description?.Schema,
+                OutputSchema = KnowledgeAccessSchemas.Output(operation),
+                DataSchema = null,
                 ContentEvidence = currentSnapshot is not null ? "published_metadata" : description is null ? "not_checked" : "declared_json",
                 Profile = profile,
                 Issue = issue,

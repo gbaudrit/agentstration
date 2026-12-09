@@ -28,6 +28,38 @@ public static class KnowledgeAccessSchemas
         KnowledgeSourceOperation.GetStatus => StatusTool,
         _ => throw new ArgumentOutOfRangeException(nameof(operation))
     };
+    public static JsonElement Output(KnowledgeSourceOperation operation) => operation switch
+    {
+        KnowledgeSourceOperation.StructuredQuery or KnowledgeSourceOperation.Read or KnowledgeSourceOperation.SearchRegex =>
+            JsonNode.Parse("""
+            {
+              "type": "object",
+              "required": ["state", "sourceUid"],
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "enum": ["preparing", "ready", "empty", "failed"],
+                  "description": "Preparing carries a preparationId to retry. Ready and empty identify an exact Snapshot. Failed carries an errorCode."
+                },
+                "sourceUid": { "type": "string", "format": "uuid" },
+                "snapshotId": { "type": ["string", "null"] },
+                "preparationId": { "type": ["string", "null"] },
+                "retryAfterMilliseconds": { "type": ["integer", "null"], "minimum": 0 },
+                "nextCursor": { "type": ["string", "null"] },
+                "errorCode": { "type": ["string", "null"] },
+                "documentPage": {
+                  "type": ["object", "null"],
+                  "properties": {
+                    "documents": { "type": "array" },
+                    "groups": { "type": "array" }
+                  }
+                }
+              }
+            }
+            """)!.Deserialize<JsonElement>(),
+        _ => JsonSerializer.SerializeToElement(new { type = "object" })
+    };
+
     public static JsonElement Input(KnowledgeSourceOperation operation)
     {
         var properties = new JsonObject
@@ -82,9 +114,9 @@ public static class KnowledgeAccessSchemas
         if (operation == KnowledgeSourceOperation.StructuredQuery)
         {
             properties["query"] = new JsonObject();
+            properties["publicationId"] = new JsonObject { ["type"] = "string", ["maxLength"] = 200 };
             properties["pageSize"] = Integer(1, 100);
             properties["pageSize"]!["type"] = new JsonArray("integer", "null");
-            properties["profile"] = JsonNode.Parse("""{"type":"object","properties":{"id":{"type":"string"},"version":{"type":"string"},"encoding":{"type":"string"},"modelDigest":{"type":"string"}},"required":["id","version","encoding","modelDigest"],"additionalProperties":false}""");
         }
         return JsonSerializer.SerializeToElement(new JsonObject
         {

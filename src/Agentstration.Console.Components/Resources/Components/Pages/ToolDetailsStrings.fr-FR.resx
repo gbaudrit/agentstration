@@ -92,4 +92,9 @@
   <data name="InspectionOnly"><value>Cet écran présente la définition du catalogue. L’activation se contrôle dans le bandeau ; l’exécution et les accès conservent leurs propres droits.</value></data>
   <data name="InputContractChanged"><value>Le contrat enregistré de l’outil a changé. Vos paramètres sont conservés. Réinitialisez-les explicitement pour utiliser le nouveau contrat avant l’exécution.</value></data>
   <data name="ResetRunInput"><value>Réinitialiser les paramètres</value></data>
+  <data name="RunStatus.preparing"><value>Préparation en cours</value></data>
+  <data name="RunStatus.ready"><value>Résultat disponible</value></data>
+  <data name="RunStatus.empty"><value>Aucun résultat</value></data>
+  <data name="RunStatus.failed"><value>Échec de la consultation</value></data>
+  <data name="RunPreparingHelp"><value>Réessayez après le délai indiqué avec la même requête et le preparationId retourné.</value></data>
 </root>

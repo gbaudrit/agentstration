@@ -16,8 +16,8 @@ has the following consumer inventory.
 |---|---|
 | Data Source configuration, execution, retained reads and Query selection | Structured acquisitions use DataSpace receipts. The Data Source contract rejects collection fields. |
 | Storage Console, direct document endpoints and collection Tool relays | Removed. Governed DataSpace writes and direct ingestion Tools are tracked in [#1468](https://github.com/gbaudrit/agentstration/issues/1468) and [#1469](https://github.com/gbaudrit/agentstration/issues/1469). |
-| PostgreSQL preview and Nantes fixtures | The Storage definitions contain infrastructure bindings. The Nantes sample Data Sources retain original content until configured with a DataSpace. |
-| Structured Knowledge output and Snapshot queries | Still rely on the previous immutable collection path. Their DataSpace publication and selector cutover belongs to [#1461](https://github.com/gbaudrit/agentstration/issues/1461). Removing the remaining Storage declarations and provider binding follows that cutover. |
+| PostgreSQL preview and Nantes fixtures | The Nantes Data Sources materialize into separate entity sets in two DataSpaces, sharing one PostgreSQL JSONB Storage binding. |
+| Structured Knowledge output and Snapshot queries | Preserve exact DataSpace publications or use a declared DataSpace ingestion design. Storage collection declarations no longer configure Knowledge. |
 
 ## Structured ingestion limits
 
@@ -285,25 +285,42 @@ textual `content`); consumers must use the actual operation's output shape.
 
 ## Structured Knowledge
 
-Select `documentCollectionUid` in the Knowledge output Storage. A projection
-prepares one immutable collection publication, seals it, registers canonical JSON
-Artifact materializations and then publishes the Snapshot. Hashes refer to
-canonical JSON bytes, not the original lexical JSON. Input acquisition and Flow
-provenance remain recorded.
+A projection can retain the sealed DataSpace references of its input Artifacts.
+The Snapshot records the contribution, DataSpace, model revision, entity set,
+publication digest, mapping digest, member identities and record contract.
+Different contributions can reference different entity sets. A query selects
+one exact publication. If a contribution contains several publications, select
+the desired `publicationId` along with its `snapshotId`.
 
-Native `read`, `search_regex` and `get_status` remain available where supported.
-The new `query_documents` Tool is published only when the actual output Storage,
-collection policy and profile permit it; it fixes source identity and profile.
-There is no consumer Knowledge put/delete capability. Exact historical queries
-use the Storage, publication and model in the Snapshot evidence. A new active
-publication never redirects an old Snapshot or cursor.
+Configure `definition.structuredOutput` to publish new structured projection
+output. Choose a DataSpace, an adopted model revision, an entity-set identity and
+a published materialization or an explicit source schema and mapping. The
+Console reuses the DataSpace destination and mapping editor. Projection admission
+pins that design. The projection prepares each output with a deterministic
+publication identity, seals every prepared output and registers the Artifacts
+before an immutable Snapshot becomes active. A failed stage leaves the previous
+active Snapshot in place. Structured JSON outputs are admitted in arrival order
+up to the configured publication limit. The Snapshot records a warning when data
+is omitted. A file output remains available for projected file content.
 
-Use `POST /api/knowledgesources/{name}/content/query-documents` for native query
-and `GET .../content/document-capabilities` for metadata discovery. Initial query
-can prepare current data using the existing freshness/coalescing mechanism.
-Continuation supplies only the protected cursor. Historical selection supplies
-`snapshotId` and its matching profile. Existing read/query leases protect retained
-content from retirement, subject to current authorization on every request.
+Use `POST /api/knowledgesources/{name}/content/query-documents` to query a
+contribution. The service validates OData syntax and model binding before
+starting automatic preparation. A historical Snapshot uses its own adopted model
+and reauthorizes access. The API accepts an optional exact profile constraint.
+A query returns one of these states.
+
+- `preparing` supplies `preparationId` and `retryAfterMilliseconds`. Retry after
+  the interval with the same contribution, query, page size and optional profile.
+- `ready` returns the exact `snapshotId`, page and optional `nextCursor`. Continue
+  with that cursor and the same contribution. Published Tools bind the contribution.
+- `empty` identifies the Snapshot whose query returned no matches.
+- `failed` reports a terminal preparation failure. A rejected request returns a
+  problem response with a stable diagnostic. An Agent receives a bounded
+  `{state:"failed", error:{code,message}}` result for correctable Tool errors.
+
+Omit unused options. Use field predicates such as `status eq 'active'` and select
+or sort by fields on the exact entity set. Use `publishedAt desc` for Nantes news
+and `debut desc` for its alerts. `eq(true)` and Boolean `$filter` options are invalid.
 
 ## Deterministic validation
 
@@ -335,7 +352,7 @@ and [0225](../decisions/0225-structured-storage-does-not-define-memory-policy.md
 ### Knowledge Tool proposals and contribution selection
 
 `GET /api/knowledgesources/{name}/tool-proposal` calculates proposed access Tools
-from the saved source and metadata. It returns a `digest`, source identity and
+from the saved source and metadata. Detailed describe exposes the record schema and exact per-publication profile, options, capabilities and limits independently of Tool argument and response schemas. It returns a `digest`, source identity and
 generation, readiness/issues, and per-Tool route, description, contracts,
 contribution/profile selection and comparison state. It does not publish or read
 content. Existing namespace/scope/context conventions apply.
@@ -382,7 +399,7 @@ argument repair or model-only schema flattening is involved.
 For `odata/4.01`, `query` uses dollar-prefixed option names and OData
 expressions, such as `"$filter": "status eq 'open'"`, using fields from discovery.
 `filter` and SQL-style `==` are not supported. Query guidance uses shape-only
-examples and requires actual field paths from the Tool's `dataSchema` and values
+examples and requires actual field paths from the contribution's `recordSchemas` and values
 from the request or observed data. Fields declared under an array's `items` are
 not root-level columns. For an envelope model, `any`/`all` select whole matching
 documents without trimming or sorting their nested arrays; use record extraction

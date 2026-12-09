@@ -748,7 +748,7 @@ public sealed partial class KnowledgeSourceEditorTests
     [DataRow("fr-FR", false)]
     [DataRow("en-US", true)]
     [DataRow("fr-FR", true)]
-    public async Task DocumentKnowledgeRequiresAnExplicitPublishableCollection(string cultureName, bool hasCollection)
+    public async Task KnowledgeStorageOnlyOffersContentDestinations(string cultureName, bool hasCollection)
     {
         using var culture = new TestCultureScope(cultureName);
         using var documents = new StructuredStorageUiFixture(hasCollection);
@@ -759,19 +759,21 @@ public sealed partial class KnowledgeSourceEditorTests
         context.Services.AddSingleton<IStoragesClient>(new StoragesApiClient(http));
         var page = context.Render<KnowledgeSourceEditor>();
         page.Find("[data-wizard-step=configuration]").Click();
-        page.WaitForElement("[data-testid=knowledge-output-storage]");
+        page.WaitForElement("[data-testid=knowledge-output-mode]");
         await page.Find("[data-testid=knowledge-source-display-name]").ChangeAsync("Alerts");
         await page.Find("[data-testid=knowledge-source-data-source-bindings] select").ChangeAsync($"{DataSourceScope.Value}|default|documentation");
-        var storageKey = page.Find("[data-testid=knowledge-output-storage] option:last-child").GetAttribute("value");
-        await page.Find("[data-testid=knowledge-output-storage]").ChangeAsync(storageKey);
+        await page.Find("[data-testid=knowledge-output-mode]").ChangeAsync("content");
+        Assert.HasCount(1, page.FindAll("[data-testid=knowledge-output-storage] option"));
         Assert.IsTrue(page.Find("[data-testid=knowledge-source-save]").HasAttribute("disabled"));
-        Assert.IsNotNull(page.Find("[data-testid=knowledge-output-collection-required] a[href$='#definition/configuration']"));
-        Assert.IsNull(client.CreatedRequest);
-        if (!hasCollection) return;
-        await page.Find("[data-testid=knowledge-output-collection]").ChangeAsync(documents.Collection.ToString());
+        await page.Find("[data-testid=knowledge-output-mode]").ChangeAsync("retain");
+        Assert.IsEmpty(page.FindAll("[data-testid=knowledge-output-collection]"));
         Assert.IsFalse(page.Find("[data-testid=knowledge-source-save]").HasAttribute("disabled"));
         await page.Find("form").SubmitAsync();
-        page.WaitForAssertion(() => Assert.AreEqual(documents.Collection, client.CreatedRequest?.Properties.Output?.DocumentCollectionUid));
+        page.WaitForAssertion(() =>
+        {
+            Assert.IsNotNull(client.CreatedRequest);
+            Assert.IsNull(client.CreatedRequest.Properties.Output);
+        });
     }
 
     private static BunitContext CreateContext(IKnowledgeSourcesClient knowledge, IDataSourcesClient? dataSourcesClient = null, IFlowApiClient? flows = null)
@@ -1042,6 +1044,9 @@ public sealed partial class KnowledgeSourceEditorTests
         public Task<IReadOnlyList<KnowledgeSnapshotView>> GetSnapshotsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default) => Task.FromResult(Snapshots);
         public Task<KnowledgeSnapshotView> SelectActiveSnapshotAsync(ResourceNamespace @namespace, string name, string snapshotName, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public string? NativeSourceName { get; private set; }
+        public Func<KnowledgeDocumentQueryRequest, Task<KnowledgeAccessResult>>? DocumentQuery { get; init; }
+        public Task<KnowledgeAccessResult> QueryDocumentsAsync(ResourceNamespace ns, string name, KnowledgeDocumentQueryRequest request, CancellationToken ct = default) =>
+            DocumentQuery?.Invoke(request) ?? throw new NotSupportedException();
         public KnowledgeAccessStatus? ContentStatus { get; init; }
         public Task<KnowledgeAccessStatus> GetContentStatusAsync(ResourceNamespace @namespace, string name, KnowledgeStatusRequest request, CancellationToken cancellationToken = default) =>
             ContentStatus is null ? throw new NotSupportedException() : Task.FromResult(ContentStatus);

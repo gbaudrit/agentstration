@@ -111,7 +111,7 @@ public abstract class KnowledgeAccessMcpTool(KnowledgeAccessService access, Know
             ? "Recorded Knowledge Snapshot status only. Does not check physical content availability, read content or start preparation. Source identity is fixed by its published relay Tool."
             : "Native governed Knowledge Snapshot access. Source identity is fixed by its published relay Tool.",
         KnowledgeAccessSchemas.Envelope(Operation),
-        OutputSchema: JsonSerializer.SerializeToElement(new { type = "object" }),
+        OutputSchema: KnowledgeAccessSchemas.Output(Operation),
         InitialCategory: KnowledgeBuiltinSchemas.Category, ExposeThroughMcp: false);
     private sealed record Source(string Name, string Namespace, string ScopeRef, Guid Uid);
     public async Task<JsonElement?> ExecuteAsync(InternalMcpToolInvocation invocation, CancellationToken cancellationToken)
@@ -144,7 +144,11 @@ public abstract class KnowledgeAccessMcpTool(KnowledgeAccessService access, Know
             };
             return JsonSerializer.SerializeToElement(result, result.GetType(), Json);
         }
-        catch (KnowledgeAccessException exception) { throw new ToolDefinitionInvocationException(exception.Code, exception.Message); }
+        catch (KnowledgeAccessException exception)
+        {
+            throw new ToolDefinitionInvocationException(exception.Code, exception.Message, exception)
+            { IsPublicDiagnostic = exception.IsPublicDiagnostic };
+        }
         catch (KnowledgeSourceNotFoundException) { throw new ToolDefinitionInvocationException("knowledge_access_source_not_found", "The Knowledge source is unavailable."); }
         catch (KnowledgeSourceValidationException exception) { throw new ToolDefinitionInvocationException(exception.Code, "The Knowledge source is unavailable."); }
         catch (KnowledgeSnapshotException exception) { throw new ToolDefinitionInvocationException(exception.Code, "The Knowledge Snapshot is unavailable."); }

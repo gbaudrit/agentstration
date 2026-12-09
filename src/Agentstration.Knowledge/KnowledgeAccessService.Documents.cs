@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Agentstration.DataSpaces;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Storage.Contracts;
 
@@ -5,106 +7,135 @@ namespace Agentstration.Knowledge;
 
 public sealed partial class KnowledgeAccessService
 {
-    public async Task<StorageDocumentDescription> DescribeDocumentsAsync(KnowledgeSourceId id, string? snapshotId, CancellationToken ct)
+    public async Task<StorageDocumentDescription> DescribeDocumentsAsync(KnowledgeSourceId id, string? snapshotId,
+        CancellationToken ct, KnowledgeContributionSelection? contribution = null, string? publicationId = null)
     {
-        if (documents is null) throw Error("knowledge_documents_unavailable");
         var source = await SourceAsync(id, false, ct);
-        StorageDocumentTarget target;
-        if (snapshotId is not null)
+        var snapshot = await DocumentSnapshotAsync(source, snapshotId, ct);
+        if (snapshot is not null)
         {
-            KnowledgeSnapshotResource snapshot;
-            try { snapshot = (await snapshots.GetAsync(new(snapshotId, source.Namespace), ct)).Snapshot; }
-            catch (KnowledgeSnapshotException exception) { throw Error(exception.Code); }
-            if (snapshot.KnowledgeSourceUid != source.Uid
-                || snapshot.KnowledgeSourceScopeRef is { } pinnedScope && pinnedScope != source.ScopeRef)
-                throw Error("knowledge_snapshot_source_mismatch");
-            var publication = snapshot.Artifacts.FirstOrDefault()?.Content?.Records?.DocumentPublication;
-            publication = publication
-                ?? throw Error("knowledge_snapshot_documents_unsupported");
-            target = publication.Target;
+            var (_, retained) = DocumentPublication(snapshot, contribution, publicationId);
+            return await DescribeRetainedModelAsync(retained, source, ct);
         }
-        else if (source.Definition.Output is { DocumentCollectionUid: { } collection } output)
-            target = new(output.Storage, new(Consumer(), source.Address), collection, new(QueryProfiles: null));
-        else throw Error("knowledge_snapshot_documents_unsupported");
-        target = target with
-        {
-            Consumer = target.Consumer with { ConsumerScopeRef = Consumer() },
-            Policy = target.Policy with { Put = false, Delete = false, Publish = false }
-        };
-        return await documents.DescribeAsync(target, ct);
+        var (space, set) = DeclaredDocumentModel(source, contribution);
+        return await DescribeModelAsync(space, set, source, ct);
+    }
+
+    private async Task<KnowledgeSnapshotResource?> DocumentSnapshotAsync(KnowledgeSourceResource source, string? snapshotId, CancellationToken ct)
+    {
+        var view = snapshotId is null ? await snapshots.GetActiveAsync(Id(source), ct)
+            : (await snapshots.ListAsync(Id(source), ct)).SingleOrDefault(candidate => candidate.Snapshot.Name == snapshotId)
+                ?? throw Error("knowledge_access_snapshot_not_found");
+        return view?.Snapshot;
+    }
+
+    private async Task<StorageDocumentDescription> DescribeModelAsync(DataSpaceReference space, Guid set,
+        KnowledgeSourceResource source, CancellationToken ct)
+    {
+        try { return await DocumentGateway().DescribeModelAsync(space, set, new(Consumer(), source.Address), ct); }
+        catch (DataSpaceException error) { throw DocumentDiagnostic(error); }
+    }
+
+    private async Task<StorageDocumentDescription> DescribeRetainedModelAsync(DataSpaceMaterializationReference retained,
+        KnowledgeSourceResource source, CancellationToken ct)
+    {
+        try { return await DocumentGateway().DescribeRetainedModelAsync(retained, new(Consumer(), source.Address), ct); }
+        catch (DataSpaceException error) { throw DocumentDiagnostic(error); }
     }
 
     public async Task<KnowledgeAccessResult> QueryDocumentsAsync(KnowledgeSourceId id,
         KnowledgeDocumentQueryRequest request, CancellationToken ct)
     {
-        if (documents is null) throw Error("knowledge_documents_unavailable");
         var source = await SourceAsync(id, true, ct);
+        var gateway = DocumentGateway();
         AccessToken token;
         KnowledgeSnapshotResource snapshot;
         StorageDocumentQuery query;
+        string? publicationId;
         if (request.Cursor is { } cursor)
         {
-            if (request.SnapshotId is not null || request.PreparationId is not null || request.Query is not null || request.PageSize is not null)
+            if (request.SnapshotId is not null || request.PreparationId is not null || request.Query is not null
+                || request.PageSize is not null || request.PublicationId is not null)
                 throw Error("knowledge_access_cursor_parameters");
             token = Open(cursor, "documents", source);
             ContinueContribution(token, request.Contribution);
             query = token.DocumentQuery ?? throw Error("knowledge_access_cursor_invalid");
+            publicationId = token.PublicationId;
             if (request.Profile is not null && request.Profile != query.Profile)
                 throw Error("knowledge_access_cursor_parameters");
             snapshot = await ContinueAsync(source, token, ct);
         }
         else
         {
-            if (request.Profile is null || request.Query is null || request.PageSize is < 1 or > 100)
+            if (request.Query is null || request.PageSize is < 1 or > 100)
                 throw Error("knowledge_documents_query_invalid");
+            publicationId = request.PublicationId;
+            if (publicationId is { Length: < 1 or > 200 } || publicationId is not null && request.SnapshotId is null)
+                throw new KnowledgeAccessException("knowledge_documents_publication_requires_snapshot", "Select an exact snapshotId when supplying publicationId.");
+            var modelSnapshot = await DocumentSnapshotAsync(source, request.SnapshotId, ct);
+            DataSpaceReference space;
+            Guid set;
+            if (modelSnapshot is not null && (request.SnapshotId is not null || !NeedsPreparation(source, modelSnapshot)))
+            {
+                var (_, retained) = DocumentPublication(modelSnapshot, request.Contribution, publicationId);
+                space = new(retained.Address, retained.DataSpaceUid, retained.ModelRevisionUid);
+                set = retained.EntitySetUid;
+            }
+            else (space, set) = DeclaredDocumentModel(source, request.Contribution);
+
+            var profile = await ValidateDocumentQueryAsync(space, set, request.Query.Value, request.Profile, ct);
+            var description = await DescribeModelAsync(space, set, source, ct);
+            if (!description.Policy.Query || !description.QueryProfiles.Contains(profile))
+                throw Error("knowledge_snapshot_query_profile_mismatch");
+            var pageSize = request.PageSize ?? Math.Min(50, description.Policy.MaximumPageSize);
+            if (pageSize > description.Policy.MaximumPageSize)
+                throw new KnowledgeAccessException("invalid_query", $"pageSize exceeds this entity set's limit of {description.Policy.MaximumPageSize}.") { IsPublicDiagnostic = true };
+            query = new(Guid.NewGuid().ToString("N"), profile, request.Query.Value, pageSize);
+            var fingerprint = Hash(JsonSerializer.Serialize(new { request.Profile, request.Query, request.PageSize, request.Contribution }, Json));
+            if (request.PreparationId is { } preparation
+                && Open(preparation, "preparation", source).PreparationQueryHash != fingerprint)
+                throw new KnowledgeAccessException("knowledge_documents_preparation_parameters", "Retry preparation with the same contribution, profile, query and page size.");
+
             var selection = await SelectAsync(source, request.SnapshotId, request.PreparationId, ct);
-            if (selection.Pending is not null) return selection.Pending;
+            if (selection.Pending is { } pending)
+            {
+                return pending.State == "preparing" && pending.PreparationId is { } preparationId
+                    ? pending with { PreparationId = Seal(Open(preparationId, "preparation", source) with { PreparationQueryHash = fingerprint }) }
+                    : pending;
+            }
             snapshot = selection.Snapshot!;
-            _ = SelectContribution(snapshot, request.Contribution);
             token = (await SessionAsync(source, snapshot, "documents", ct)) with { Contribution = request.Contribution };
-            // A provider cursor is shorter lived than the general Knowledge read lease.
             var cursorExpiry = clock.GetUtcNow().AddMinutes(4);
             token = token with { Expires = token.Expires < cursorExpiry ? token.Expires : cursorExpiry };
-            query = new(Guid.NewGuid().ToString("N"), request.Profile, request.Query.Value, request.PageSize ?? 50);
         }
-        var members = snapshot.Artifacts.SelectMany(a => a.Content is { } content ? StorageRecordSets.Members(content) : []).ToArray();
-        var references = members.Select(content => content.Document?.Publication).ToArray();
-        if (snapshot.Artifacts.Any(a => a.Content?.Records?.DocumentPublication is null)) throw Error("knowledge_snapshot_documents_unsupported");
-        if (references.Length == 0 || references.Any(r => r is null)) throw Error("knowledge_snapshot_documents_unsupported");
-        var publication = references[0]!;
-        if (publication.Publication.Count != members.Length
-            || members.Select(content => content.Document!.DocumentId).Distinct(StringComparer.Ordinal).Count() != members.Length
-            || references.Any(r => r!.QueryProfile != publication.QueryProfile || r.Publication != publication.Publication || r.Target.Storage != publication.Target.Storage
-            || r.Target.CollectionUid != publication.Target.CollectionUid || r.Target.Publication != publication.Target.Publication))
-            throw Error("knowledge_snapshot_documents_inconsistent");
-        // This comes from the exact Snapshot evidence, never from the source's current output Storage.
-        if (publication.QueryProfile != query.Profile) throw Error("knowledge_snapshot_query_profile_mismatch");
-        var target = publication.Target with
+
+        var (artifact, publication) = DocumentPublication(snapshot, request.Contribution, publicationId);
+        StorageDocumentPage page;
+        try
         {
-            Consumer = publication.Target.Consumer with { ConsumerScopeRef = Consumer() },
-            Policy = publication.Target.Policy with { Put = false, Delete = false, Publish = false }
-        };
-        await documents.ValidatePublicationAsync(publication with { Target = target }, ct);
-        var selectedSnapshot = SelectContribution(snapshot, request.Contribution);
-        if (request.Contribution is not null)
-            target = target with
-            {
-                DocumentIds = selectedSnapshot.Artifacts.SelectMany(a => StorageRecordSets.Members(a.Content!))
-                .Select(member => member.Document!.DocumentId).ToArray()
-            };
-        var page = await documents.QueryAsync(target, query with { RequestId = Guid.NewGuid().ToString("N") }, ct);
-        var lineage = selectedSnapshot.Artifacts.SelectMany(artifact => StorageRecordSets.Members(artifact.Content!)
-            .Select((member, index) => new KnowledgeDocumentRecord(member.Document!.DocumentId, artifact.ArtifactId, index)))
+            var reference = artifact.Content!;
+            var consumer = reference.Target.Consumer with { ConsumerScopeRef = Consumer() };
+            // Recheck the exact adopted model and access, including for cursor continuations.
+            await ValidateDocumentQueryAsync(new(publication.Address, publication.DataSpaceUid, publication.ModelRevisionUid),
+                publication.EntitySetUid, query.Query, query.Profile, ct);
+            page = await gateway.QueryAsync(publication, consumer, query with { RequestId = Guid.NewGuid().ToString("N") }, ct);
+        }
+        catch (DataSpaceException error) { throw DocumentDiagnostic(error); }
+        var lineage = publication.Members.Select((member, index) => new KnowledgeDocumentRecord(member.Id, artifact.ArtifactId, index))
             .ToDictionary(member => member.DocumentId, StringComparer.Ordinal);
         if (page.Documents.Any(document => !lineage.ContainsKey(document.Id)))
             throw Error("knowledge_snapshot_documents_outside");
-        var next = page.Cursor is null ? null : Seal(token with { DocumentQuery = query with { Cursor = page.Cursor } });
+        var next = page.Cursor is null ? null : Seal(token with
+        {
+            PublicationId = publication.PublicationId,
+            DocumentQuery = query with { Cursor = page.Cursor }
+        });
         if (next is { Length: > 16384 }) throw Error("knowledge_access_cursor_limit");
         return new()
         {
             Contribution = request.Contribution,
-            DocumentArtifacts = page.Documents.ToDictionary(d => d.Id, d => lineage[d.Id].ArtifactId),
-            State = "ready",
+            DocumentArtifacts = page.Documents.ToDictionary(d => d.Id, _ => artifact.ArtifactId),
+            State = page.Documents.Count == 0 && page.Groups.Count == 0 && next is null ? "empty" : "ready",
             SourceUid = source.Uid,
             SnapshotId = snapshot.Name,
             PublishedAt = snapshot.PublishedAt,
@@ -116,4 +147,54 @@ public sealed partial class KnowledgeAccessService
             EndOfSelection = next is null
         };
     }
+
+    private async Task<StorageQueryProfilePin> ValidateDocumentQueryAsync(DataSpaceReference reference, Guid set, JsonElement query, StorageQueryProfilePin? profile, CancellationToken ct)
+    {
+        try { return await DocumentGateway().ValidateQueryAsync(reference, set, query, profile, ct); }
+        catch (DataSpaceException error) { throw DocumentDiagnostic(error); }
+    }
+
+    private static (KnowledgeSnapshotArtifact Artifact, DataSpaceMaterializationReference Publication) DocumentPublication(
+        KnowledgeSnapshotResource snapshot, KnowledgeContributionSelection? contribution, string? publicationId)
+    {
+        var selected = SelectContribution(snapshot, contribution);
+        var publications = selected.Artifacts.Where(artifact => artifact.Content?.DataSpace is { } publication
+            && (publicationId is null || publication.PublicationId == publicationId)).ToArray();
+        if (publications.Length > 1)
+            throw new KnowledgeAccessException("knowledge_documents_selection_required", "Select one contribution or supply the publicationId reported by describe.");
+        if (publications.Length == 0) throw Error("knowledge_snapshot_documents_unsupported");
+        return (publications[0], publications[0].Content!.DataSpace!);
+    }
+
+    internal static (DataSpaceReference Space, Guid Set)? ContributionModel(KnowledgeSourceResource source,
+        KnowledgeContributionSelection selection)
+    {
+        var pin = source.Composition?.DataSources.SingleOrDefault(binding =>
+            binding.BindingName == selection.BindingName && binding.DataSourceUid == selection.DataSourceUid);
+        var design = source.Definition.StructuredOutput;
+        var binding = source.Definition.DataSources.SingleOrDefault(input => input.Name == selection.BindingName);
+        var transforms = binding is { TransformationFlow: not null } or { Transformations.Count: > 0 }
+            || source.Definition.Transformations.Count > 0 || source.Definition.Compositions.Count > 0
+            || source.Definition.ProjectionFlow is { Name: not "knowledge-projection-builtin" };
+        if (pin is { DataSpace: { } reference, EntitySetUid: { } set } && (design is null || !transforms))
+            return (reference, set);
+        return design is null ? null : (design.Destination, design.EntitySetUid);
+    }
+
+    private static (DataSpaceReference Space, Guid Set) DeclaredDocumentModel(KnowledgeSourceResource source,
+        KnowledgeContributionSelection? selection)
+    {
+        if (selection is not null && ContributionModel(source, selection) is { } model) return model;
+        if (selection is null && source.Composition?.DataSources is [var input]
+            && ContributionModel(source, new(input.BindingName, input.DataSourceUid)) is { } only) return only;
+        throw new KnowledgeAccessException("knowledge_documents_selection_required", "Select a structured contribution before executing a query.");
+    }
+
+    private IDataSpacePublicationQuery DocumentGateway() =>
+        structuredDocuments ?? throw Error("knowledge_documents_unavailable");
+
+    private static KnowledgeAccessException DocumentDiagnostic(DataSpaceException error) =>
+        error.IsPublicDiagnostic || error.Code == "knowledge_snapshot_query_profile_mismatch"
+            ? new(error.Code, error.Message) { IsPublicDiagnostic = true }
+            : Error(error.Code);
 }

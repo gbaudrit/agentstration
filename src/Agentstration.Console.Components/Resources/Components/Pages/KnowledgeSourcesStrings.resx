@@ -70,13 +70,12 @@
   <data name="Tab.Access" xml:space="preserve"><value>Access</value></data>
   <data name="AcquisitionTargetsLoadFailed" xml:space="preserve"><value>Acquisition targets could not be loaded. Check access to the Data Source, then select it again to retry.</value></data>
   <data name="NativeDatasetProjectionUnavailable" xml:space="preserve"><value>Native dataset projection requires a compatible output Storage. Select one or save the configuration disabled.</value></data>
-  <data name="NativeDatasetDraftHelp" xml:space="preserve"><value>Select an output Storage before enabling native dataset projection. You can also save a disabled configuration.</value></data>
   <data name="DisabledDraftNotReady" xml:space="preserve"><value>Saved as a disabled draft. A supported definition is required before activation and projection.</value></data>
   <data name="ResolvedFlowsHelp" xml:space="preserve"><value>Available Flows depend on the validated composition of this source.</value></data>
   <data name="OutputStorage" xml:space="preserve"><value>Snapshot output Storage</value></data>
   <data name="ArtifactOutputDefault" xml:space="preserve"><value>Existing Artifact publication</value></data>
   <data name="PinnedOutputStorage" xml:space="preserve"><value>Saved exact Storage revision</value></data>
-  <data name="OutputStorageHelp" xml:space="preserve"><value>Select a Storage supporting retained Snapshots. Document storage also requires a collection allowing read, query and publication.</value></data>
+  <data name="OutputStorageHelp" xml:space="preserve"><value>Choose a content Storage for files produced by the projection.</value></data>
   <data name="OutputPrefix" xml:space="preserve"><value>Output prefix</value></data>
   <data name="OutputPrefixHelp" xml:space="preserve"><value>A relative prefix within the selected Storage envelope. End directory prefixes with /.</value></data>
   <data name="RefreshIfNecessary" xml:space="preserve"><value>Refresh acquisitions if necessary</value></data>
@@ -135,9 +134,6 @@
   <data name="DirectInput" xml:space="preserve"><value>Direct input</value></data>
   <data name="InputFallbackUsed" xml:space="preserve"><value>Older acquisition used</value></data>
   <data name="InputRefreshFailed" xml:space="preserve"><value>Refresh failed:</value></data>
-  <data name="StructuredOutputCollection" xml:space="preserve"><value>Structured output collection</value></data>
-  <data name="StructuredOutputNone" xml:space="preserve"><value>Content output (no structured collection)</value></data>
-  <data name="StructuredOutputHelp" xml:space="preserve"><value>Select a collection allowing immutable publication. Each projected JSON object becomes a canonical document in an exact retained Snapshot.</value></data>
   <data name="Operation.StructuredQuery" xml:space="preserve"><value>Query structured documents</value></data>
   <data name="StructuredQueryPayload" xml:space="preserve"><value>Structured query (JSON)</value></data>
   <data name="StructuredQueryHelp" xml:space="preserve"><value>Requires a compatible document Storage and query profile. For OData, use options such as {"$filter":"status eq 'degraded'"}. Historical Snapshots retain their original Storage and model.</value></data>
@@ -152,9 +148,6 @@
   <data name="ProjectionFailed" xml:space="preserve"><value>Projection did not succeed: {0}</value></data>
   <data name="ProjectionAccepted" xml:space="preserve"><value>Projection accepted. Progress will refresh automatically.</value></data>
   <data name="FlowRunNewTab" xml:space="preserve"><value>Open Flow Run {0} in a new tab.</value></data>
-  <data name="StructuredOutputSelect" xml:space="preserve"><value>Select a collection</value></data>
-  <data name="StructuredOutputRequired" xml:space="preserve"><value>This document Storage requires an enabled collection allowing read, query and immutable publication. Configure one on the Storage, then select it here.</value></data>
-  <data name="ConfigureOutputStorage" xml:space="preserve"><value>Configure Storage collections</value></data>
   <data name="PublishedExposureVersion" xml:space="preserve"><value>Published version: {0}</value></data>
   <data name="RepublishExposureHelp" xml:space="preserve"><value>Description edits are live and do not require republication. Publish a new version for access or contract changes, then select it explicitly in your Agents. Earlier versions remain available.</value></data>
   <data name="PublishNewExposureVersion" xml:space="preserve"><value>Publish a new Tool version</value></data>
@@ -229,4 +222,13 @@
   <data name="ProjectionDocumentsPrepared" xml:space="preserve"><value>{0} of {1} documents prepared</value></data>
   <data name="PublicationWithWarning" xml:space="preserve"><value>Published with warning</value></data>
   <data name="PublicationDocumentLimit" xml:space="preserve"><value>Published {0} of {1} documents. {2} were omitted at the publication limit of {3}.</value></data>
+  <data name="RetainedDataSpaceHelp" xml:space="preserve"><value>Structured publications retain their original DataSpace, model revision and entity set.</value></data>
+  <data name="StructuredOutputDataSpace" xml:space="preserve"><value>Output DataSpace</value></data>
+  <data name="StructuredOutputModel" xml:space="preserve"><value>Model revision</value></data>
+  <data name="StructuredOutputEntitySet" xml:space="preserve"><value>Entity set</value></data>
+  <data name="StructuredContribution" xml:space="preserve"><value>Contribution to query</value></data>
+  <data name="StructuredPublication" xml:space="preserve"><value>Publication to query</value></data>
+  <data name="NativeState.empty" xml:space="preserve"><value>No results match this query</value></data>
+  <data name="StructuredQueryInvalid" xml:space="preserve"><value>The OData query was rejected. {0}</value></data>
+  <data name="StructuredQueryJsonInvalid" xml:space="preserve"><value>Enter a valid JSON object containing the OData options.</value></data>
 </root>

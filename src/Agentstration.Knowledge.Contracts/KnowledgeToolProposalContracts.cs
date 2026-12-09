@@ -66,7 +66,11 @@ public sealed record KnowledgeContributionDescription(KnowledgeContributionSelec
     public string DescriptionSource { get; init; } = "published";
     public IReadOnlyList<string> MediaTypes { get; init; } = [];
     public IReadOnlyList<JsonElement> RecordSchemas { get; init; } = [];
+    public IReadOnlyList<KnowledgeQueryablePublication> Publications { get; init; } = [];
 }
+public sealed record KnowledgeQueryablePublication(Guid DataSpaceUid, Guid ModelRevisionUid, Guid EntitySetUid,
+    string? PublicationId, string? PublicationDigest, string? MappingDigest, int? MemberCount,
+    StorageDocumentDescription Contract);
 public sealed record KnowledgeToolSummary(string Route, KnowledgeSourceOperation Operation, string DisplayName,
     string? Description, KnowledgeContributionSelection? Contribution);
 public sealed record KnowledgeStructureDescription(string DisplayName, string? Description, string ExposureVersion,

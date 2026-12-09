@@ -64,13 +64,25 @@ public sealed class ODataDocumentProfile
     {
         AscValidation.Require(value.ValueKind == JsonValueKind.Object && value.GetRawText().Length <= 8192,
             "invalid_query", "OData options must be a bounded object.");
-        AscDocumentValidation.ValidateJson(value);
+        try { AscDocumentValidation.ValidateJson(value); }
+        catch (AscException error) when (error.Code is "invalid_request" or "unsupported_value")
+        {
+            throw new AscException("invalid_query", "OData options must be unique names with supported string values.");
+        }
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var property in value.EnumerateObject())
         {
-            AscValidation.Require(property.Name is "$filter" or "$orderby" or "$select" or "$apply"
-                && property.Value.ValueKind == JsonValueKind.String && property.Value.GetString()!.Length <= 4096,
-                "unsupported_query", "The requested OData option is unsupported.");
+            var maximum = property.Name switch
+            {
+                "$filter" => 4096,
+                "$orderby" or "$select" => 1024,
+                "$apply" => 2048,
+                _ => throw new AscException("unsupported_query", "Supported OData options are $filter, $orderby, $select and $apply.")
+            };
+            AscValidation.Require(property.Value.ValueKind == JsonValueKind.String,
+                "invalid_query", $"{property.Name} must be a string. Omit an unused option.");
+            AscValidation.Require(property.Value.GetString()!.Length is > 0 && property.Value.GetString()!.Length <= maximum,
+                "invalid_query", $"{property.Name} must be a non-empty expression within its size limit.");
             options.Add(property.Name, property.Value.GetString()!);
         }
         try
@@ -78,15 +90,15 @@ public sealed class ODataDocumentProfile
             var parser = new ODataQueryOptionParser(model, root, source, options);
             parser.Settings.MaximumExpansionDepth = 0;
             parser.Settings.MaximumExpansionCount = 0;
-            var filter = parser.ParseFilter()?.Expression;
+            var filter = ParseOption("$filter", parser.ParseFilter)?.Expression;
             var sort = new List<ODataSort>();
-            for (var order = parser.ParseOrderBy(); order is not null; order = order.ThenBy)
+            for (var order = ParseOption("$orderby", parser.ParseOrderBy); order is not null; order = order.ThenBy)
             {
                 AscValidation.Require(sort.Count < 4, "limit_exceeded", "At most four sort keys are supported.");
                 sort.Add(new(order.Expression, order.Direction == OrderByDirection.Descending));
             }
             var selected = new List<string[]>();
-            var select = parser.ParseSelectAndExpand();
+            var select = ParseOption("$select", parser.ParseSelectAndExpand);
             if (select is not null)
                 foreach (var item in select.SelectedItems)
                 {
@@ -96,7 +108,7 @@ public sealed class ODataDocumentProfile
                     selected.Add(path);
                 }
             var groups = new List<ODataGroup>(); var aggregates = new List<ODataAggregate>();
-            var apply = parser.ParseApply();
+            var apply = ParseOption("$apply", parser.ParseApply);
             if (apply is not null)
             {
                 AscValidation.Require(sort.Count == 0 && selected.Count == 0, "unsupported_query", "Aggregate ordering/selection is not implemented.");
@@ -126,6 +138,18 @@ public sealed class ODataDocumentProfile
             return result;
         }
         catch (ODataException) { throw new AscException("invalid_query", "The query is invalid for the declared OData model/profile."); }
+    }
+
+    private static T ParseOption<T>(string option, Func<T> parse)
+    {
+        try { return parse(); }
+        catch (ODataException)
+        {
+            var help = option == "$filter"
+                ? "Use a Boolean expression on declared fields, for example field eq value. Omit an unused filter."
+                : "Use the declared fields and operations of the selected entity set.";
+            throw new AscException("invalid_query", $"{option} is invalid for the adopted OData model. {help}");
+        }
     }
 
     private static void AddGroups(GroupByPropertyNode node, string[] parent, List<ODataGroup> groups)

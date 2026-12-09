@@ -14,6 +14,30 @@
         }
         @if (operation == "query_documents")
         {
+            @if (Contributions.Count > 0)
+            {
+                <FormField Label="@T("StructuredContribution")">
+                    <ClearableSelect TValue="string" AllowClear="false" Value="@SelectedContributionName" ValueChanged="ChangeContribution"
+                                     ValueExpression="@(() => SelectedContributionName)" data-testid="knowledge-query-contribution">
+                        @foreach (var input in Contributions)
+                        {
+                            <option value="@input.BindingName">@input.BindingName</option>
+                        }
+                    </ClearableSelect>
+                </FormField>
+            }
+            @if (Publications.Count > 1)
+            {
+                <FormField Label="@T("StructuredPublication")">
+                    <ClearableSelect TValue="string" AllowClear="false" Value="@SelectedPublication" ValueChanged="ChangePublication"
+                                     ValueExpression="@(() => SelectedPublication)" data-testid="knowledge-query-publication">
+                        @foreach (var publication in Publications)
+                        {
+                            <option value="@publication">@publication</option>
+                        }
+                    </ClearableSelect>
+                </FormField>
+            }
             <FormField Label="@T("StructuredQueryPayload")" Class="form-span-2" Help="@T("StructuredQueryHelp")"><ClearableText UpdateOnInput="false" Multiline="true" class="form-code-editor" rows="8" @bind-Value="queryPayload" @bind-Value:after="Reset" maxlength="8192" /></FormField>
         }
         @if (operation == "read") { <FormField Label="@T("NativeChunkSize")"><ClearableNumber TValue="int" min="1" max="32768" @bind-Value="maxCharacters" data-testid="knowledge-read-size" /></FormField> }
@@ -22,13 +46,16 @@
         @if (result?.NextCursor is not null) { <button class="button-secondary" type="button" disabled="@busy" data-testid="knowledge-read-next" @onclick="NextAsync">@T("NativeNextPage")</button> }
     </div>
     </fieldset>
-    @if (error) { <p class="form-alert form-alert-danger" role="alert">@T("NativeError")</p> }
+    @if (errorCode is not null || result is { State: "failed" })
+    {
+        <ContractFailurePanel Title="@T("NativeError")" ErrorCode="@(errorCode ?? result?.ErrorCode)"
+                              Message="@(diagnostic ?? T("NativeState.failed"))" Compact="true" Collapsible="true" />
+    }
     @if (result is not null)
     {
         <section role="status" data-testid="knowledge-retrieval-result">
             <p>@T($"NativeState.{result.State}") @if (result.SnapshotId is not null) { <code>@result.SnapshotId</code> }</p>
             @if (result.State == "preparing") { <p>@T("NativePreparingHelp")</p> }
-            @if (result.ErrorCode is not null) { <code>@result.ErrorCode</code> }
             @if (result.Chunks.Count > 0)
             {
             <ul class="collection-cards">
@@ -81,13 +108,32 @@
     [Parameter] public ResourceScopeRef? OwnerScopeRef { get; set; }
     private IKnowledgeSourcesClient ScopedClient => Client.WithOwner(OwnerScopeRef);
     [Parameter] public bool SupportsStructured { get; set; }
+    [Parameter] public KnowledgeSourceResource? Source { get; set; }
     [Parameter] public ResourceNamespace SourceNamespace { get; set; } = ResourceNamespace.Default;
     [Parameter] public IReadOnlyList<KnowledgeSnapshotView> Snapshots { get; set; } = [];
     private readonly CancellationTokenSource cancellation = new();
     private string operation = "read", snapshotId = string.Empty, pattern = string.Empty;
     private string queryPayload = "{}";
     private int maxCharacters = 4000, limit = 20;
-    private bool busy, error, interactive;
+    private bool busy, interactive;
+    private string? errorCode, diagnostic, contributionName, publicationId;
+    private IReadOnlyList<KnowledgeContributionSelection> Contributions => SelectedSnapshotEvidence is { } snapshot
+        ? snapshot.Artifacts.Where(artifact => artifact.Content?.DataSpace is not null)
+            .Select(artifact => artifact.Contribution).OfType<KnowledgeContributionSelection>().Distinct().ToArray()
+        : Source?.Composition?.DataSources.Where(input => input.DataSpace is not null || Source?.Definition.StructuredOutput is not null)
+            .Select(input => new KnowledgeContributionSelection(input.BindingName, input.DataSourceUid)).ToArray() ?? [];
+    private KnowledgeSnapshotResource? SelectedSnapshotEvidence => Snapshots
+        .FirstOrDefault(view => SelectedSnapshot is not null ? view.Snapshot.Name == SelectedSnapshot
+            : view.LifecycleState == KnowledgeSnapshotLifecycleState.Active)?.Snapshot;
+    private string SelectedContributionName => SelectedContribution?.BindingName ?? string.Empty;
+    private KnowledgeContributionSelection? SelectedContribution =>
+        Contributions.FirstOrDefault(input => input.BindingName == contributionName) ?? Contributions.FirstOrDefault();
+    private IReadOnlyList<string> Publications => SelectedSnapshotEvidence?.Artifacts
+        .Where(artifact => artifact.Contribution == SelectedContribution && artifact.Content?.DataSpace is not null)
+        .Select(artifact => artifact.Content!.DataSpace!.PublicationId).ToArray() ?? [];
+    private string SelectedPublication => Publications.Contains(publicationId) ? publicationId! : Publications.FirstOrDefault() ?? string.Empty;
+    private void ChangeContribution(string value) { contributionName = value; publicationId = null; Reset(); }
+    private void ChangePublication(string value) { publicationId = value; Reset(); }
     protected override Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender) { interactive = true; StateHasChanged(); }
@@ -98,7 +144,7 @@
     private string? selectedDocument;
     private KnowledgeCharacterRange? selectedRange;
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
-    private void Reset() { result = null; status = null; selectedDocument = null; selectedRange = null; error = false; }
+    private void Reset() { result = null; status = null; selectedDocument = null; selectedRange = null; errorCode = diagnostic = null; }
     private string? SelectedSnapshot => string.IsNullOrWhiteSpace(snapshotId) ? null : snapshotId;
     private Task RunAsync() => ExecuteAsync(async () =>
     {
@@ -109,11 +155,16 @@
         }
         else if (operation == "query_documents")
         {
-            var description = await ScopedClient.DescribeDocumentsAsync(SourceNamespace, SourceName, SelectedSnapshot, cancellation.Token);
-            var profile = description.QueryProfiles.FirstOrDefault() ?? throw new InvalidOperationException();
             using var query = JsonDocument.Parse(queryPayload);
-            result = await ScopedClient.QueryDocumentsAsync(SourceNamespace, SourceName, new() { SnapshotId = SelectedSnapshot,
-                PreparationId = result?.PreparationId, Profile = profile, Query = query.RootElement.Clone(), PageSize = Math.Min(50, description.Policy.MaximumPageSize) }, cancellation.Token);
+            var explicitlySelected = Publications.Count > 1;
+            result = await ScopedClient.QueryDocumentsAsync(SourceNamespace, SourceName, new()
+            {
+                SnapshotId = explicitlySelected ? SelectedSnapshotEvidence?.Name : SelectedSnapshot,
+                PublicationId = explicitlySelected ? SelectedPublication : null,
+                Contribution = SelectedContribution,
+                PreparationId = result?.PreparationId,
+                Query = query.RootElement.Clone()
+            }, cancellation.Token);
         }
         else if (operation == "read")
             result = await ScopedClient.ReadContentAsync(SourceNamespace, SourceName, new() { SnapshotId = SelectedSnapshot,
@@ -122,7 +173,7 @@
             SnapshotId = SelectedSnapshot, PreparationId = result?.PreparationId, Limit = limit }, cancellation.Token);
     });
     private Task NextAsync() => ExecuteAsync(async () => result = operation == "query_documents"
-        ? await ScopedClient.QueryDocumentsAsync(SourceNamespace, SourceName, new() { Cursor = result!.NextCursor }, cancellation.Token)
+        ? await ScopedClient.QueryDocumentsAsync(SourceNamespace, SourceName, new() { Cursor = result!.NextCursor, Contribution = result.Contribution }, cancellation.Token)
         : operation == "read"
         ? await ScopedClient.ReadContentAsync(SourceNamespace, SourceName, new() { Cursor = result!.NextCursor, MaxCharacters = maxCharacters }, cancellation.Token)
         : await ScopedClient.SearchRegexAsync(SourceNamespace, SourceName, new() { Cursor = result!.NextCursor, Limit = limit }, cancellation.Token));
@@ -135,10 +186,20 @@
     private async Task ExecuteAsync(Func<Task> action)
     {
         if (busy) return;
-        busy = true; error = false;
+        busy = true; errorCode = diagnostic = null;
         try { await action(); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception) { error = true; }
+        catch (AgentstrationApiException exception)
+        {
+            errorCode = exception.ProblemType?.Split('/').LastOrDefault() ?? "knowledge_access_failed";
+            diagnostic = errorCode switch
+            {
+                "invalid_query" or "unsupported_query" or "limit_exceeded" => T("StructuredQueryInvalid", exception.Message),
+                _ => exception.Message
+            };
+        }
+        catch (JsonException) { errorCode = "invalid_query"; diagnostic = T("StructuredQueryJsonInvalid"); }
+        catch (Exception) { errorCode = "knowledge_access_failed"; }
         finally { busy = false; }
     }
     public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); GC.SuppressFinalize(this); }

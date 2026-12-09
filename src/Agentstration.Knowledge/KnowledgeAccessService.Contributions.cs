@@ -38,7 +38,7 @@ public sealed partial class KnowledgeAccessService
         var address = new ScopedResourceAddress(request.ExposureScope is null ? Consumer() : ResourceScopeRef.Parse(request.ExposureScope), source.Namespace, KnowledgeResourceKinds.KnowledgeToolExposureVersion, request.Exposure);
         var exposure = (await resources.GetExactAsync<KnowledgeToolExposureVersion>(address, ct))?.Value;
         if (exposure is null || exposure.SourceUid != source.Uid) throw Error("knowledge_exposure_not_found");
-        // Retained metadata only. No preparation, lease, provider inspection or content read.
+        // Model metadata only. No preparation, lease, publication inspection or content read.
         var view = request.SnapshotId is null
             ? await snapshots.GetActiveAsync(Id(source), ct)
             : (await snapshots.ListAsync(Id(source), ct)).SingleOrDefault(v => v.Snapshot.Name == request.SnapshotId) ?? throw Error("knowledge_access_snapshot_not_found");
@@ -77,6 +77,21 @@ public sealed partial class KnowledgeAccessService
             var business = metadata is null ? new KnowledgeBusinessDescription(candidate.BusinessDescription, "published")
                 : await metadata.DescriptionAsync(source, selection, candidate.BusinessDescription, ct);
             var inputDescribe = operations.FirstOrDefault(o => o.Operation == KnowledgeSourceOperation.Describe && o.Proposal?.Contribution == selection);
+            var publications = new List<KnowledgeQueryablePublication>();
+            if (detailed && structuredDocuments is not null)
+            {
+                foreach (var retained in artifacts.Select(artifact => artifact.Content?.DataSpace).OfType<Agentstration.Storage.Contracts.DataSpaceMaterializationReference>())
+                {
+                    var model = await DescribeRetainedModelAsync(retained, source, ct);
+                    publications.Add(new(retained.DataSpaceUid, retained.ModelRevisionUid, retained.EntitySetUid,
+                        retained.PublicationId, retained.PublicationDigest, retained.MappingDigest, retained.Members.Count, model));
+                }
+                if (view is null && ContributionModel(source, selection) is { } declared)
+                {
+                    var model = await DescribeModelAsync(declared.Space, declared.Set, source, ct);
+                    publications.Add(new(declared.Space.Uid, declared.Space.ModelRevisionUid, declared.Set, null, null, null, null, model));
+                }
+            }
             contributions.Add(new(selection, view is null ? "not_published" : artifacts.Length == 0 ? "no_matching_evidence" : "published",
                 detailed ? artifacts.Select(a => a.ArtifactId).ToArray() : [],
                 detailed ? artifacts.Where(a => a.DataContract?.Schema is not null).Select(a => a.DataContract!.Schema!.Value).DistinctBy(schema => schema.GetRawText()).ToArray() : [],
@@ -86,8 +101,10 @@ public sealed partial class KnowledgeAccessService
                 DescribeTool = inputDescribe?.CallableName ?? operations.FirstOrDefault(o => o.Operation == KnowledgeSourceOperation.Describe && o.Proposal?.Contribution is null)?.CallableName,
                 InputFixed = inputDescribe is not null,
                 FlatArguments = KnowledgeToolMetadataService.UsesFlatArguments(candidate.InputSchema),
-                RecordSchemas = detailed ? artifacts.Where(a => a.RecordContract?.Schema is not null)
-                    .Select(a => a.RecordContract!.Schema!.Value).DistinctBy(schema => schema.GetRawText()).ToArray() : [],
+                RecordSchemas = detailed ? publications.Select(publication => publication.Contract.Schema)
+                    .Concat(artifacts.Where(a => a.Content?.DataSpace is null && a.RecordContract?.Schema is not null)
+                        .Select(a => a.RecordContract!.Schema!.Value)).DistinctBy(schema => schema.GetRawText()).ToArray() : [],
+                Publications = publications,
                 Description = business.Description,
                 DescriptionSource = business.Origin,
                 MediaTypes = artifacts.Select(a => a.MediaType).Distinct(StringComparer.Ordinal).ToArray()

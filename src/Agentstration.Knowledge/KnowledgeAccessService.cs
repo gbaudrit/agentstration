@@ -1,3 +1,4 @@
+using Agentstration.DataSpaces;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
@@ -14,6 +15,7 @@ namespace Agentstration.Knowledge;
 public sealed class KnowledgeAccessException(string code, string message) : Exception(message)
 {
     public string Code { get; } = code;
+    public bool IsPublicDiagnostic { get; init; }
 }
 
 public interface IKnowledgeAccessTokenProtector
@@ -36,9 +38,10 @@ public sealed partial class KnowledgeAccessService(
     KnowledgeSourceManagementService sources, KnowledgeSnapshotService snapshots, KnowledgeProjectionService projections,
     IResourceStore resources, ICurrentRequestContext current, IRequestContextScopeFactory scopes,
     IAuthorizationService authorization, IKnowledgeSnapshotContentReader content,
-    IKnowledgeAccessTokenProtector protector, TimeProvider clock, IKnowledgeAccessLifetime? lifetime = null, ISecurityAuditWriter? audit = null, IStorageDocumentGateway? documents = null,
-    KnowledgeToolMetadataService? metadata = null)
+    IKnowledgeAccessTokenProtector protector, TimeProvider clock, IKnowledgeAccessLifetime? lifetime = null, ISecurityAuditWriter? audit = null,
+    KnowledgeToolMetadataService? metadata = null, IDataSpacePublicationQuery? structured = null)
 {
+    private readonly IDataSpacePublicationQuery? structuredDocuments = structured;
     public const string SessionKind = "KnowledgeReadSession";
     public const int MaximumCharacters = 32_768;
     public const int MaximumDocumentBytes = 1_048_576;
@@ -73,6 +76,8 @@ public sealed partial class KnowledgeAccessService(
         public long SourceGeneration { get; init; }
         public KnowledgeContributionSelection? Contribution { get; init; }
         public StorageDocumentQuery? DocumentQuery { get; init; }
+        public string? PublicationId { get; init; }
+        public string? PreparationQueryHash { get; init; }
     }
 
     private RequestContext Context() => KnowledgeOperationalRead.AdministrativeContext(current)

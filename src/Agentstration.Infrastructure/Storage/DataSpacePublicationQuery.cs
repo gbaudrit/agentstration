@@ -1,3 +1,6 @@
+using System.Text.Json;
+using Agentstration.Asc.OData;
+using Agentstration.Schemas;
 using Agentstration.Asc.Abstractions;
 using Agentstration.DataSpaces;
 using Agentstration.Storage.Contracts;
@@ -28,6 +31,20 @@ internal sealed class DataSpacePublicationQuery(DataSpaceService spaces, Structu
             (client, _) => Task.FromResult(Describe(client.Description, target)), ct);
     }
 
+    public async Task<StorageDocumentDescription> DescribeRetainedModelAsync(DataSpaceMaterializationReference publication,
+        StorageResolutionContext consumer, CancellationToken ct)
+    {
+        var (target, _) = await ResolveAsync(publication, null, ct);
+        return await storage.ExecuteAsync(target, consumer, null, Proof(publication), false,
+            (client, _) => Task.FromResult(Describe(client.Description, target)), ct);
+    }
+
+    public async Task<JsonElement> DescribeRecordSchemaAsync(DataSpaceReference reference, Guid entitySetUid, CancellationToken ct)
+    {
+        var target = await spaces.ResolveAsync(reference, entitySetUid, ct);
+        return JsonSerializer.SerializeToElement(ODataRecordSchema.ObjectSchema(Profile(target).RootType));
+    }
+
     private static StorageDocumentDescription Describe(AscDocumentDescription description, DataSpaceModelTarget target)
     {
         var policy = description.Policy;
@@ -37,8 +54,39 @@ internal sealed class DataSpacePublicationQuery(DataSpaceService spaces, Structu
             profiles.Select(profile => new StorageQueryProfile(profile.Id, profile.Version, profile.Encoding)).ToArray());
         return new(capabilities,
             new(policy.Get, false, false, policy.Query, false, policy.MaximumPageSize, policy.MaximumDocumentBytes,
-                policy.MaximumResultBytes, policy.QueryProfiles), profiles, description.DocumentSchema, description.SchemaDigest)
-        { SchemaSnapshot = target.Revision.Model, EntitySet = target.EntitySet.Name };
+                policy.MaximumResultBytes, policy.QueryProfiles), profiles, JsonSerializer.SerializeToElement(ODataRecordSchema.ObjectSchema(Profile(target).RootType)), description.SchemaDigest)
+        {
+            SchemaSnapshot = target.Revision.Model,
+            EntitySet = target.EntitySet.Name,
+            QueryOptions = description.QueryProfiles.FirstOrDefault(profile => profile.Reference.Id == ODataDocumentProfile.Id)?.InputSchema,
+            QueryOperations = description.QueryProfiles.Where(profile => profile.Reference.Id == ODataDocumentProfile.Id)
+                .SelectMany(profile => profile.Features).Distinct(StringComparer.Ordinal).ToArray()
+        };
+    }
+
+    public async Task<StorageQueryProfilePin> ValidateQueryAsync(DataSpaceReference reference, Guid entitySetUid,
+        JsonElement query, StorageQueryProfilePin? requestedProfile, CancellationToken ct)
+    {
+        var target = await spaces.ResolveAsync(reference, entitySetUid, ct);
+        var profile = Profile(target);
+        var accepted = profile.Descriptor.Reference;
+        var pin = new StorageQueryProfilePin(accepted.Id, accepted.Version, accepted.Encoding, accepted.ModelDigest);
+        if (requestedProfile is not null && requestedProfile != pin)
+            throw new DataSpaceException("knowledge_snapshot_query_profile_mismatch", "The query profile differs from the exact adopted model.");
+        try { _ = profile.Parse(query); }
+        catch (AscException ex) when (ex.Code is "invalid_query" or "unsupported_query" or "limit_exceeded")
+        { throw new DataSpaceException(ex.Code, ex.Message) { IsPublicDiagnostic = true }; }
+        return pin;
+    }
+
+    private static ODataDocumentProfile Profile(DataSpaceModelTarget target)
+    {
+        var model = target.Revision.Model;
+        var report = BuiltinCsdlJsonFormatHandler.Parse(model.Content, model.Dialect, CancellationToken.None, out var edm);
+        var set = edm?.EntityContainer?.FindEntitySet(target.EntitySet.Name);
+        return report.IsValid && edm is not null && set is not null
+            ? new(model.Content, edm, set)
+            : throw Invalid();
     }
 
     public async Task<StorageDocumentPage> QueryAsync(DataSpaceMaterializationReference publication,

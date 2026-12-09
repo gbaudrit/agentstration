@@ -172,7 +172,10 @@ public sealed partial class DataSourceDatasetAcquisitionService
                     if (acquisition.PublicationSealedAt is null || acquisition.StructuredReceipt is not { } sealedReceipt)
                         throw Invalid("data_source_publication_not_sealed", "Artifact registration requires confirmed sealing.");
                     var publication = await ingestion.RetainAsync(plan, sealedReceipt, ct);
-                    var recordContract = DataContracts.Declared(JsonSerializer.SerializeToElement(new { type = "object" }),
+                    var schema = await (dataSpaceQueries ?? throw Invalid("data_source_structured_storage_unavailable",
+                        "Structured query contracts are unavailable.")).DescribeRecordSchemaAsync(
+                            plan.Destination, plan.EntitySetUid, ct);
+                    var recordContract = DataContracts.Declared(schema,
                         $"dataspace:{plan.Destination.Uid:N}/{plan.Destination.ModelRevisionUid:N}/{plan.EntitySetUid:N}", "application/json")!
                         with
                     { Validated = true };
