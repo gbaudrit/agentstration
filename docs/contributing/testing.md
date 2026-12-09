@@ -26,6 +26,8 @@ The #1044 reconciliation moves the 12 ToolDefinition and 5 relay API cases into 
 
 By PR #1273, Management API had grown to 164 cases and again exceeded the same ceiling despite all tests passing. Its [CI investigation](ci-memory-1273.md) moves the 40 Model/Profile/Provider cases to `Agentstration.Management.Models.Api.Tests`, leaving 124 in Management API. Both compile the test-root `ManagementApiTestFixtures`, retain private per-test state and one class worker, and run separately with unchanged 1920/2560 MiB limits. Both participate in Integration and coverage shard A; the existing Management API diagnostic runner executes them sequentially. Minimum counts require the complete 124 + 40 inventory. The global module concurrency remains unchanged.
 
+The System Explorer synchronization onto main after #1511 adds 41 API cases to the former 124-case Management process. [The hosted diagnostic](https://github.com/gbaudrit/agentstration/actions/runs/48422584846/job/148730874087) measured 3045.2 MiB against its unchanged 2560 MiB ceiling and reported one failed test; that test result remains separate from the memory observation. The Explorer, System, deployment, reconciliation and operations cases now run in `Agentstration.SystemGraph.Api.Tests`, preserving their source, names, data rows and assertions. Management API retains 124 cases. Separating stream transport assertions from independent limit/direction validation adds one isolated test: the new process requires all 42, without removing any assertion. The stream retains its 20-second budget; empty-root validation uses an explicit empty namespace instead of traversing unrelated bootstrap metadata. Both keep one class worker and the existing 1920/2560 MiB limits, share only the test-root host/Worker fixtures, and participate in Integration, coverage shard A and sequential hosted diagnostics. This bounds process workloads; it does not claim a product memory fix. Post-split measurements and complete validation are recorded in PR #1205.
+
 ### Local Storage link rejection on Windows
 
 `LocalStorageContentTests.LinksAtStorageDirectoryAndContentFileAreRejected` creates real directory and file symbolic links before checking that Storage rejects them. The Windows test session must have permission to create those links. A privilege failure during setup is an environment limitation, not a successful Storage validation: report it explicitly and run the case in an environment with that capability. Keep the rejection assertions enabled; do not replace this check with a passing stub or silently skip it.
@@ -89,6 +91,7 @@ The Management budgets below use Release runs on Windows 11 10.0.26200 with .NET
 | `Agentstration.Api.Artifacts.Tests` | Pending after resource-family split | 2048 | 2432 | 39 |
 | `Agentstration.Management.Api.Tests` | Historical consolidated baseline: 1784.1 | 1920 | 2560 | 124 |
 | `Agentstration.Management.Models.Api.Tests` | Pending CI baseline after split | 1920 | 2560 | 40 |
+| `Agentstration.SystemGraph.Api.Tests` | Pending CI baseline after Explorer split | 1920 | 2560 | 42 |
 | `Agentstration.Management.Bootstrap.Tests` | 355.3 | 500 | 700 | 31 |
 | `Agentstration.Management.Bootstrap.Scenarios.Tests` | Pending CI baseline after split | 500 | 700 | 10 |
 | `Agentstration.Management.Bootstrap.Plans.Tests` | Pending CI baseline after split | 500 | 700 | 6 |
@@ -127,6 +130,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Api.Artifacts.Tests` | Integration | Artifact APIs, processing and storage-backed content |
 | `Agentstration.Management.Api.Tests` | Integration | Hosted Management API tests using the API-only test profile |
 | `Agentstration.Management.Models.Api.Tests` | Integration | Hosted Model/Profile/Provider API and exact-read tests using the same API-only test profile |
+| `Agentstration.SystemGraph.Api.Tests` | Integration | Authorized Explorer, System, deployment, reconciliation and operations API tests using the same API-only profile |
 | `Agentstration.Management.Bootstrap.Tests` | Integration | Bootstrap framework, catalog, enrollment and startup contracts using the API-only test profile |
 | `Agentstration.Management.Bootstrap.Scenarios.Tests` | Integration | Durable profile application/progress and versioned Assistant/documentation profile scenarios |
 | `Agentstration.Management.Bootstrap.Plans.Tests` | Integration | Ordered multi-target plans, future targets, producer bindings, cancellation and deferred validation |
