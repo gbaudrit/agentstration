@@ -144,6 +144,8 @@ public sealed record RuntimeRootFlowExecutionMaterial(
     public JsonElement? CompletedGraphSteps { get; init; }
     public IReadOnlyDictionary<string, IReadOnlyList<string>> ContextParticipants { get; init; }
         = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+    public IReadOnlyDictionary<string, string> UpstreamAgentInstructions { get; init; }
+        = new Dictionary<string, string>(StringComparer.Ordinal);
     public string? FlowScopeRef { get; init; }
     public RuntimeDeferredToolResume? DeferredResume { get; init; }
     public DateTimeOffset? DeferredWorkflowDeadline { get; init; }

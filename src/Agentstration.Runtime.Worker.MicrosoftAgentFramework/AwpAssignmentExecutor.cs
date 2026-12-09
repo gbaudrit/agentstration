@@ -391,11 +391,8 @@ internal sealed partial class AwpAssignmentExecutor(
                             try
                             {
                                 var expected = ExpectedAgentOutput(graph, agentStep, material, executedAgent);
-                                var instructions = executedAgent.ParticipantId == agentStep.Name ? executedAgent.Instructions
-                                    : FlowDataContracts.AgentInstructions(executedAgent.Instructions, executedAgent.InputSchema, expected, null);
-                                executedAgentResult = await ExecuteFlowAgentAsync(session, material,
-                                    executedAgent with { Instructions = FlowDataContracts.AppendUpstreamAgentInstructions(instructions, graph, agentStep.Name) },
-                                    step, agentInput, cancellationToken, expected, reviewConstraints: agentStep.Constraints is { Count: > 0 });
+                                executedAgentResult = await ExecuteFlowAgentAsync(session, material, executedAgent, step,
+                                    agentInput, cancellationToken, expected, reviewConstraints: agentStep.Constraints is { Count: > 0 });
                                 output = AgentResultValue(executedAgent, executedAgentResult.Output, expected, material.RunId, stepDefinition.Name);
                                 eventName = "success";
                             }
@@ -1055,7 +1052,10 @@ internal sealed partial class AwpAssignmentExecutor(
         var factory = new AgentFrameworkRuntimeFactory(new AwpChatClientResolver(chatClient), loggerFactory,
             new GenAiObservabilityOptions { Enabled = true });
         DataContracts.Validate(DataContracts.Declared(agent.InputSchema, $"agent:{agent.AgentName}@{agent.Generation}/input"), input, "agent-input", material.RunId, agent.ParticipantId);
-        var runtime = await factory.CreateAsync(ToDefinition(agent), agent.RevisionId,
+        var contracts = Contracts(material);
+        var responseContract = expected ?? AgentDeclaredOutput(agent, contracts);
+        var instructions = agent.Instructions;
+        var runtime = await factory.CreateAsync(ToDefinition(agent) with { EffectiveInstructions = instructions }, agent.RevisionId,
             new AgentRuntimeContext(new AwpToolCatalog(agent.Tools), toolPipeline), cancellationToken);
         var result = await runtime.ExecuteAsync(new AgentExecutionRequest(input.GetRawText(), material.RunId,
             Execution: new AgentExecutionOptions { Streaming = RuntimeStreamingMode.Disabled },

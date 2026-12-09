@@ -31,6 +31,7 @@ public sealed record RuntimeGovernedModelRequest(
     public IReadOnlyList<string> PreparedContext { get; init; } = [];
     public string? RunId { get; init; }
     public string? StepName { get; init; }
+    public string? UpstreamAgentInstructions { get; init; }
     public Guid? TurnId { get; init; }
     public Guid? TurnAttemptId { get; init; }
     public Guid? StepExecutionId { get; init; }

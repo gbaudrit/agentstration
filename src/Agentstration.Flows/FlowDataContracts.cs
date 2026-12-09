@@ -25,13 +25,9 @@ public static class FlowDataContracts
         FlowSchemaCompatibility.IsSupported(producer) && FlowSchemaCompatibility.IsSupported(consumer)
         && !FlowSchemaCompatibility.IsAssignable(producer, consumer);
 
-    public static string AppendUpstreamAgentInstructions(string instructions, FlowGraphDefinition graph, string agentStep)
-    {
-        if (UnconditionalSuccessTarget(graph, agentStep) is not ToolFlowStepDefinition tool) return instructions;
-        var guidance = tool.UpstreamAgentInstructionsOverride ?? tool.Tool.UpstreamAgentInstructions;
-        return string.IsNullOrWhiteSpace(guidance) ? instructions
-            : instructions + "\n\nInstructions for preparing the next Flow Tool's input:\n" + guidance;
-    }
+    public static string? UpstreamAgentInstructions(FlowGraphDefinition graph, string agentStep) =>
+        UnconditionalSuccessTarget(graph, agentStep) is ToolFlowStepDefinition tool
+            ? tool.UpstreamAgentInstructionsOverride ?? tool.Tool.UpstreamAgentInstructions : null;
 
     public static ResolvedDataContract? AgentOutput(FlowGraphDefinition? graph, string stepName, string runId,
         string agentOrigin, JsonElement? declaredSchema, DataContractDefinition? declaration, InvocationDataContracts? context, JsonElement? inputSchema = null)
