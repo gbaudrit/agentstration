@@ -78,4 +78,7 @@
   <data name="CopyCapture" xml:space="preserve"><value>Copy raw text</value></data>
   <data name="DownloadFailed" xml:space="preserve"><value>The capture could not be downloaded.</value></data>
   <data name="AttemptCount" xml:space="preserve"><value>{0} attempts</value></data>
+  <data name="ModelPrompt" xml:space="preserve"><value>Prompt sent to the model</value></data>
+  <data name="NoModelPrompt" xml:space="preserve"><value>No prompt was retained for this model call.</value></data>
+  <data name="ShowPrompt" xml:space="preserve"><value>View prompt</value></data>
 </root>

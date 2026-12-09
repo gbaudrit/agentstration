@@ -36,6 +36,7 @@ th ::deep .ui-icon { width: 1rem; height: 1rem; flex: none; }
     border-radius: var(--radius-md);
     background: var(--surface);
 }
+.token-model-detail + .token-model-detail { margin-top: var(--space-2); }
 .token-model-detail h4 { margin: 0; }
 .token-model-detail p { margin-top: var(--space-1); }
 @media (max-width: 540px) {

@@ -27,7 +27,7 @@ public sealed record InspectionTokenRow(
     string Key, string Label, DateTimeOffset At, InspectionTokens Tokens = default,
     string? Agent = null, string? Status = null, string? Link = null,
     IReadOnlyList<InspectionToolCall>? ToolAttempts = null, IReadOnlyList<InspectionTokenRow>? Children = null,
-    bool LocalizeLabel = false, bool ExpectsUsage = false, string? Model = null, Guid? ModelToolInput = null)
+    bool LocalizeLabel = false, bool ExpectsUsage = false, string? Model = null, Guid? ModelToolInput = null, Guid? ModelPrompt = null)
 {
     public long? Cumulative { get; init; }
 }
@@ -91,7 +91,7 @@ public static class ExecutionInspectionProjection
             {
                 var call = entry.ModelCall!;
                 return ModelRow(call.Id, entry.Timestamp, call.AgentName, call.RequestedTools, call.ReceivedToolResults,
-                    call.Succeeded, new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput);
+                    call.Succeeded, new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput, call.HasPrompt);
             }).Concat(GroupToolAttempts(tools).Select(ToolRow)).ToList();
         rows.Add(new("start", "RunStarted", run.Status.StartedAt ?? run.Status.CreatedAt, LocalizeLabel: true));
         if (run.Status.CompletedAt is { } completed)
@@ -110,7 +110,7 @@ public static class ExecutionInspectionProjection
                 var call = item.Call!;
                 return (Step: item.Entry.StepId ?? string.Empty, Row: ModelRow(call.Id, item.Entry.Timestamp, call.AgentName,
                     call.RequestedTools, call.ReceivedToolResults, call.Succeeded,
-                    new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput));
+                    new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput, call.HasPrompt));
             });
         var details = calls.Concat(GroupToolAttempts(tools).Select(attempts => (attempts[0].Step ?? string.Empty, ToolRow(attempts))))
             .Concat(children.Where(child => child.ParentFlowRunId == run.Id).DistinctBy(child => child.FlowRunId).Select(child =>
@@ -168,6 +168,40 @@ public static class ExecutionInspectionProjection
         }).ToArray();
     }
 
+    public static IReadOnlyList<FlowRunEvent> RuntimeActivity(RuntimeRun run, IReadOnlyList<RuntimeRunEvent> events) => events
+        .Select(entry => RuntimeActivityEvent(run, entry)).OfType<FlowRunEvent>().ToArray();
+
+    private static readonly JsonSerializerOptions ActivityJson = new(JsonSerializerDefaults.Web);
+
+    private static FlowRunEvent? RuntimeActivityEvent(RuntimeRun run, RuntimeRunEvent entry)
+    {
+        var type = entry.Kind switch
+        {
+            RuntimeRunEventKind.RunCreated => FlowRunEventType.FlowRunCreated,
+            RuntimeRunEventKind.StatusChanged when entry.State == RuntimeRunState.Running => FlowRunEventType.FlowRunStarted,
+            RuntimeRunEventKind.StepStarted => FlowRunEventType.StepRunStarted,
+            RuntimeRunEventKind.StepCompleted => FlowRunEventType.StepRunCompleted,
+            RuntimeRunEventKind.ResponseDelta => FlowRunEventType.StepOutputDelta,
+            RuntimeRunEventKind.ToolCallStarted when entry.ToolCall is not null => FlowRunEventType.ToolCallStarted,
+            RuntimeRunEventKind.ToolCallGovernanceEvaluated when entry.ToolCall is not null => FlowRunEventType.ToolCallGovernanceEvaluated,
+            RuntimeRunEventKind.ToolCallCompleted when entry.ToolCall is not null => FlowRunEventType.ToolCallCompleted,
+            RuntimeRunEventKind.ToolCallFailed when entry.ToolCall is not null => FlowRunEventType.ToolCallFailed,
+            RuntimeRunEventKind.ModelCallCompleted => FlowRunEventType.ModelCallCompleted,
+            RuntimeRunEventKind.RunCompleted when entry.State == RuntimeRunState.Failed => FlowRunEventType.FlowRunFailed,
+            RuntimeRunEventKind.RunCompleted when entry.State == RuntimeRunState.Cancelled => FlowRunEventType.FlowRunCancelled,
+            RuntimeRunEventKind.RunCompleted when entry.State == RuntimeRunState.TimedOut => FlowRunEventType.FlowRunTimedOut,
+            RuntimeRunEventKind.RunCompleted => FlowRunEventType.FlowRunCompleted,
+            _ => (FlowRunEventType?)null
+        };
+        if (type is null) return null;
+        JsonElement? payload = null;
+        if (entry.ModelCall is { } model) payload = JsonSerializer.SerializeToElement(model, ActivityJson);
+        else if (entry.ToolCall is { } tool) payload = JsonSerializer.SerializeToElement(new { ToolName = tool.Name, tool.AgentName });
+        else if ((entry.Content ?? (entry.Kind == RuntimeRunEventKind.RunCompleted ? run.Status.Error : null)) is { } content)
+            payload = JsonSerializer.SerializeToElement(content);
+        return new FlowRunEvent(entry.ScopeRef, entry.RunId, entry.Sequence, type.Value, run.Properties.Agent.ResourceId, payload, entry.Timestamp);
+    }
+
     private static InspectionTokenRow ToolRow(InspectionToolCall[] attempts)
     {
         var first = attempts[0];
@@ -175,13 +209,13 @@ public static class ExecutionInspectionProjection
     }
 
     private static InspectionTokenRow ModelRow(Guid id, DateTimeOffset completedAt, string agent, bool requested, bool received,
-        bool succeeded, InspectionTokens counts, string? model, bool hasToolInput) => new($"model-{id}", (requested, received) switch
+        bool succeeded, InspectionTokens counts, string? model, bool hasToolInput, bool hasPrompt) => new($"model-{id}", (requested, received) switch
         {
             (true, true) => "ModelAfterAndRequestsTool",
             (true, false) => "ModelRequestsTool",
             (false, true) => "ModelAfterTool",
             _ => "ModelCall"
-        }, completedAt, counts, agent, succeeded ? "Succeeded" : "Failed", LocalizeLabel: true, ExpectsUsage: true, Model: model, ModelToolInput: hasToolInput ? id : null);
+        }, completedAt, counts, agent, succeeded ? "Succeeded" : "Failed", LocalizeLabel: true, ExpectsUsage: true, Model: model, ModelToolInput: hasToolInput ? id : null, ModelPrompt: hasPrompt ? id : null);
 
     private static JsonElement? Property(JsonElement? element, string name) =>
         element is { ValueKind: JsonValueKind.Object } payload && payload.TryGetProperty(name, out var value) ? value : null;

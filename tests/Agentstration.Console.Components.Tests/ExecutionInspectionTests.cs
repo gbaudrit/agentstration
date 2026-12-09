@@ -28,7 +28,7 @@ public sealed class ExecutionInspectionTests
             Status = new() { State = RuntimeRunState.Succeeded, CreatedAt = now, CompletedAt = now.AddSeconds(3) }
         };
         var first = new RuntimeModelCall(Guid.NewGuid(), "collector", Guid.NewGuid(), now, true, true, false, new(12, 4, 16));
-        var second = first with { Id = Guid.NewGuid(), RequestedTools = false, ReceivedToolResults = true, Usage = new(24, 6, 30), HasToolInput = true };
+        var second = first with { Id = Guid.NewGuid(), RequestedTools = false, ReceivedToolResults = true, Usage = new(24, 6, 30), HasToolInput = true, HasPrompt = true };
         var body = """[{"callId":"call-1","result":{"corpus":{"reference":"fixture:corpus"}}}]""";
         var audit = new CaptureClient(new(body, body.Length));
         context.Services.AddSingleton<IToolGovernanceAuditClient>(audit);
@@ -86,12 +86,13 @@ public sealed class ExecutionInspectionTests
         Assert.HasCount(3, rendered.FindAll(".execution-call-disclosure > svg.execution-call-chevron"));
         Assert.HasCount(3, rendered.FindAll(".execution-call-disclosure > svg"));
         Assert.HasCount(3, rendered.FindAll(".token-call-detail-row"));
-        StringAssert.Contains(rendered.Find(".token-model-detail").TextContent, "No tool results were retained");
+        Assert.IsTrue(rendered.FindAll(".token-model-detail").Any(detail => detail.TextContent.Contains("No tool results were retained", StringComparison.Ordinal)));
+        Assert.IsTrue(rendered.FindAll(".token-model-detail").Any(detail => detail.TextContent.Contains("No prompt was retained", StringComparison.Ordinal)));
         rendered.FindAll(".execution-call-disclosure")[0].Click();
         Assert.HasCount(2, rendered.FindAll(".execution-call-disclosure[aria-expanded=true]"));
         Assert.HasCount(2, rendered.FindAll(".token-call-detail-row"));
         Assert.AreEqual(0, audit.Reads);
-        var button = rendered.Find(".tool-response-viewer button");
+        var button = rendered.FindAll(".tool-response-viewer button")[1];
         Assert.AreEqual("View data", button.TextContent.Trim());
         button.Click();
         Assert.AreEqual((scope, run.Id, second.Id), audit.ModelRequest);
@@ -99,6 +100,10 @@ public sealed class ExecutionInspectionTests
         Assert.AreNotEqual(body, rendered.Find("dialog pre").TextContent);
         rendered.Find("dialog button[aria-pressed]").Click();
         Assert.AreEqual(body, rendered.Find("dialog pre").TextContent);
+        rendered.Find("dialog header button").Click();
+        rendered.FindAll(".tool-response-viewer button")[0].Click();
+        Assert.AreEqual((scope, run.Id, second.Id), audit.PromptRequest);
+        Assert.Contains("Prompt sent to the model", rendered.Find("dialog h2").TextContent);
     }
 
     [TestMethod]
@@ -150,6 +155,16 @@ public sealed class ExecutionInspectionTests
         {
             Reads++;
             ModelRequest = (scopeRef, runId, modelCallId);
+            return Task.FromResult(capture);
+        }
+
+        public (ResourceScopeRef Scope, string Run, Guid Call) PromptRequest { get; private set; }
+
+        public Task<ToolResponseCapture> GetModelPromptAsync(ToolExecutionOwnerKind ownerKind, string runId,
+            ResourceScopeRef scopeRef, Guid modelCallId, CancellationToken cancellationToken)
+        {
+            Reads++;
+            PromptRequest = (scopeRef, runId, modelCallId);
             return Task.FromResult(capture);
         }
 

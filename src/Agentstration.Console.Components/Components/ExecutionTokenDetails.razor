@@ -126,6 +126,19 @@
                     {
                         <div class="token-model-detail">
                             <div>
+                                <h4>@T("ModelPrompt")</h4>
+                                @if (row.ModelPrompt is null)
+                                {
+                                    <p class="muted">@T("NoModelPrompt")</p>
+                                }
+                            </div>
+                            @if (row.ModelPrompt is { } promptId)
+                            {
+                                <ToolResponseViewer ModelCallId="promptId" ShowPrompt="true" CompactTrigger="true" Owner="Owner" Scope="Scope" RunId="@RunId" />
+                            }
+                        </div>
+                        <div class="token-model-detail">
+                            <div>
                                 <h4>@T("ModelToolInput")</h4>
                                 @if (row.ModelToolInput is null)
                                 {

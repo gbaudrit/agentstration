@@ -6,7 +6,5 @@
 .runner-details { grid-template-columns: minmax(0, 12rem) minmax(0, 1fr); }
 .runner-details dd { min-width: 0; overflow-wrap: anywhere; }
 .runner-details code { white-space: normal; overflow-wrap: anywhere; }
-.runner-trace li { grid-template-columns: auto minmax(0, 1fr); }
-.runner-trace li > span, .runner-trace li ::deep .tool-response-viewer { grid-column: 1 / -1; overflow-wrap: anywhere; }
 @media (max-width: 720px) { .runner-details { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 620px) { .runner-metrics { grid-template-columns: minmax(0, 1fr); } }

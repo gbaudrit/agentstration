@@ -22,14 +22,24 @@ public sealed class ToolGovernanceAuditReader(
         return captures is null ? null : await captures.ReadAsync(query, cancellationToken);
     }
 
-    public async Task<ToolResponseCapture?> GetModelInputAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
-        CancellationToken cancellationToken = default)
+    public Task<ToolResponseCapture?> GetModelInputAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
+        CancellationToken cancellationToken = default) =>
+        ReadModelCaptureAsync(query, modelCallId, prompt: false, cancellationToken);
+
+    public Task<ToolResponseCapture?> GetModelPromptAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
+        CancellationToken cancellationToken = default) =>
+        ReadModelCaptureAsync(query, modelCallId, prompt: true, cancellationToken);
+
+    private async Task<ToolResponseCapture?> ReadModelCaptureAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
+        bool prompt, CancellationToken cancellationToken)
     {
         Validate(query);
         if (modelCallId == Guid.Empty)
             throw new ToolGovernanceAuditValidationException("model_call_required", "A model call is required.");
         query = await AuthorizeCaptureAsync(query, cancellationToken);
-        return captures is null ? null : await captures.ReadModelInputAsync(query, modelCallId, cancellationToken);
+        if (captures is null) return null;
+        return prompt ? await captures.ReadModelPromptAsync(query, modelCallId, cancellationToken)
+            : await captures.ReadModelInputAsync(query, modelCallId, cancellationToken);
     }
 
     private async Task<ToolGovernanceAuditQuery> AuthorizeCaptureAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken)

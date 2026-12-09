@@ -20,6 +20,14 @@ Activity and Causality show the Agent, owning step, status and duration of Tool 
 
 Open a Tool attempt and select **View raw tool response** to load the retained text. In **Activity** or **Tokens**, a model call can show the Tool results passed to the model client, with their call IDs. For Crawl4AI, `web_crawl` returns the page and corpus references, and a separate `content_read` can return a Base64 chunk of their contents. OllamaSharp serializes the tool result into a `tool` message whose content contains `CallId` and `Result`. The response opens in a scrollable dialog with the full retained text and the host truncation status. Complete JSON responses can be read with indentation when they fit the formatting limit. The dialog offers a raw view, copy, and download for the retained text. The Tool result token estimate is based on serialized UTF-8 size and is excluded from the model usage totals.
 
+### Model prompts
+
+Enable **Retain model prompts** when running an Agent, a published Flow, or a Flow draft. The switch is off by default. Published and draft Flow runs pass the choice down to their child runs. In **Activity** or **Tokens**, open a model call to inspect the effective instructions and ordered text messages supplied to the model client. Tool results have their own retention switch and viewer. The host response capture limit also applies to prompts. Runs with transient payloads or Flow secret inputs skip capture.
+
+API clients set `persistModelPrompt` on a Flow submission or `execution.persistModelPrompt` on a Runtime Run submission. `hasPrompt` in a model-call event indicates whether the capture is available. The capture is retrieved separately through `GET /api/tool-governance/{ownerKind}/{runId}/model-calls/{modelCallId}/prompt` in the same execution context, and is deleted with the run.
+
+Direct Agent runs also have **Activity** and **Causality**. Activity groups streamed output alongside model and Tool events. Causality shows the run origin, the previous execution for a retry, and the Tool attempts linked to model calls when the runtime recorded those relationships.
+
 ## Durable execution scope
 
 A newly submitted Run stores the canonical Management `TenantId`, `WorkspaceId`, and `PrincipalId` resolved by the server. These values are not accepted from the request body or from Pack metadata, and the persisted scope cannot be changed after creation. The queue is only a delivery mechanism; the persisted Run remains authoritative.

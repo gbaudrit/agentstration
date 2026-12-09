@@ -121,7 +121,7 @@ public sealed class RuntimeWorkerExecutionService(
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
         var options = material is RuntimeDirectAgentExecutionMaterial direct
             ? direct.Execution
-            : new RuntimeExecutionOptions { PersistToolResponses = (material as RuntimeRootFlowExecutionMaterial)?.PersistToolResponses };
+            : FlowModelOptions(material as RuntimeRootFlowExecutionMaterial);
         return await operations.InvokeModelAsync(new RuntimeGovernedModelRequest(
             agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
         {
@@ -154,7 +154,7 @@ public sealed class RuntimeWorkerExecutionService(
         {
             var options = material is RuntimeDirectAgentExecutionMaterial direct
                 ? direct.Execution
-                : new RuntimeExecutionOptions { PersistToolResponses = (material as RuntimeRootFlowExecutionMaterial)?.PersistToolResponses };
+                : FlowModelOptions(material as RuntimeRootFlowExecutionMaterial);
             var stream = operations.StreamModelAsync(new RuntimeGovernedModelRequest(
                 agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
             {
@@ -218,6 +218,12 @@ public sealed class RuntimeWorkerExecutionService(
 
     private static bool AllowToolInputCapture(RuntimeExecutionMaterial material, RuntimeWorkerAssignment assignment) =>
         !assignment.TransientPayloads && material is not RuntimeRootFlowExecutionMaterial { HasSecretInputs: true };
+
+    private static RuntimeExecutionOptions FlowModelOptions(RuntimeRootFlowExecutionMaterial? flow) => new()
+    {
+        PersistToolResponses = flow?.PersistToolResponses,
+        PersistModelPrompt = flow?.PersistModelPrompt == true
+    };
 
     private static string? StepName(RuntimeWorkerAssignment assignment, Guid? stepId) =>
         stepId is { } id ? assignment.StepExecutions.Single(step => step.Id == id).StepDefinitionId : null;

@@ -114,7 +114,7 @@ export class FlowObservabilityPage {
   }
 
   public async exerciseToolCaptureSwitches(dialog: Locator): Promise<void> {
-    for (const key of ['retainToolArguments', 'retainToolResponse'] as const) {
+    for (const key of ['retainToolArguments', 'retainToolResponse', 'retainModelPrompt'] as const) {
       const field = dialog.getByRole('switch', { name: ExecutionInspectionTextByLocale['en-US'][key], exact: true })
         .or(dialog.getByRole('switch', { name: ExecutionInspectionTextByLocale['fr-FR'][key], exact: true }));
       await expect(field).not.toBeChecked();
