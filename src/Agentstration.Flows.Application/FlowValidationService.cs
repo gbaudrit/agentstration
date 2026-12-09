@@ -418,6 +418,9 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
         }
 
         ValidateJsonExpressions(step.ArgumentsMapping, issues, step.Name, "argumentsMapping");
+        if (step.UpstreamAgentInstructionsOverride?.Length > FlowDataContracts.MaximumUpstreamAgentInstructionsLength)
+            issues.Add(Error("flow_tool_upstream_instructions_too_long", "Upstream Agent instructions exceed the maximum length.",
+                step.Name, property: "upstreamAgentInstructionsOverride"));
         if (!context.ResolveResources || context.WorkspaceId is null || context.OwnerFlowId is null) return;
 
         var target = await resources.ResolveToolAsync(context.WorkspaceId.Value, context.OwnerFlowId.Value.Namespace, step.Tool, token);
@@ -435,8 +438,9 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
             issues.Add(Error("tool_input_schema_invalid", "The selected Tool has an invalid or unsupported input schema.", step.Name, property: "tool.inputSchema"));
             return;
         }
-        ValidateMappingAgainstSchema(step.Name, "argumentsMapping", step.ArgumentsMapping, target.InputSchema, "tool_argument", issues,
-            allowCompleteObjectReference: true);
+        if (step.ArgumentsMapping is not null || FlowDataContracts.ToolHandoffInput(step, string.Empty, target.InputSchema) is null)
+            ValidateMappingAgainstSchema(step.Name, "argumentsMapping", step.ArgumentsMapping, target.InputSchema, "tool_argument", issues,
+                allowCompleteObjectReference: true);
     }
 
     private async Task ValidateFlowCallAsync(

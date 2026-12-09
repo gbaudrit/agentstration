@@ -173,4 +173,6 @@
   <data name="DefinitionYamlHelp" xml:space="preserve"><value>Export en lecture seule de la ToolDefinition enregistrée. Modifiez les champs pris en charge de sa définition.</value></data>
   <data name="DefinitionGeneration" xml:space="preserve"><value>Génération</value></data>
   <data name="DefinitionRefreshDraftConflict" xml:space="preserve"><value>Une définition enregistrée plus récente est disponible. Vos saisies en cours sont conservées jusqu’à leur abandon explicite.</value></data>
+  <data name="UpstreamAgentInstructions" xml:space="preserve"><value>Instructions pour l’Agent précédent</value></data>
+  <data name="UpstreamAgentInstructionsHelp" xml:space="preserve"><value>Un Flow peut reprendre ou personnaliser ces instructions lorsqu’un Agent alimente directement ce Tool.</value></data>
 </root>

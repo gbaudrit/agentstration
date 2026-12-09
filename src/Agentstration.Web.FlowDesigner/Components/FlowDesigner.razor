@@ -191,7 +191,7 @@ else
                                         else if (SelectedStep is AgentFlowStepDefinition agent)
                                         {
                                             <FlowAgentInspector Step="agent" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" SelectedAgent="SelectedAgent" Changed="UpdateSelectedAsync" MappingOptions="MappingOptions()"
-                                                Agents="agents" SelectionValue="@AgentSelectionValue(agent.Agent)" Namespace="Namespace" UpdateAgentAsync="UpdateAgentAsync" />
+                                                InheritedOutput="@InheritedToolHandoffOutput(agent)" Agents="agents" SelectionValue="@AgentSelectionValue(agent.Agent)" Namespace="Namespace" UpdateAgentAsync="UpdateAgentAsync" />
                                         }
                                         else if (SelectedStep is FlowCallStepDefinition flowCall)
                                         {
@@ -205,7 +205,7 @@ else
                                         else if (SelectedStep is ToolFlowStepDefinition toolStep)
                                         {
                                             <FlowToolInspector Step="toolStep" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" SelectedTool="SelectedTool" VisibleTools="VisibleTools"
-                                                SelectionValue="@ToolKey(toolStep.Tool)" @bind-ToolSearch="toolSearch" ToolPickerRevision="toolPickerRevision"
+                                                Changed="UpdateSelectedAsync" SelectionValue="@ToolKey(toolStep.Tool)" @bind-ToolSearch="toolSearch" ToolPickerRevision="toolPickerRevision"
                                                 HandleToolPickerKeyDown="HandleToolPickerKeyDown" SelectToolAsync="SelectToolAsync"
                                                 UpdateToolTransitionPassthroughAsync="UpdateToolTransitionPassthroughAsync" UpdateToolMappingAsync="UpdateToolMappingAsync" />
                                         }

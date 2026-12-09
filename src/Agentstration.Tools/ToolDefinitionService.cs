@@ -273,6 +273,8 @@ public sealed partial class ToolDefinitionService(
         ValidateBinding(resource.Definition.OutputSchemaBinding, "output");
         if (resource.Definition.FixedArguments is { ValueKind: not JsonValueKind.Object })
             throw new ToolDefinitionValidationException("tool_definition_fixed_arguments_invalid", "ToolDefinition fixed arguments must be a JSON object.");
+        if (resource.Definition.UpstreamAgentInstructions?.Length > ToolDefinitionProperties.MaximumUpstreamAgentInstructionsLength)
+            throw new ToolDefinitionValidationException("tool_definition_upstream_instructions_too_long", "Upstream Agent instructions exceed the maximum length.");
         if (resource.Definition.InvocationTimeoutSeconds is < 1 or > 900)
             throw new ToolDefinitionValidationException("tool_definition_timeout_invalid", "Tool invocation timeout must be between 1 and 900 seconds.");
         ValidateVersion(resource.Definition.Version);
@@ -391,6 +393,7 @@ public sealed partial class ToolDefinitionService(
                 Version = definition.Definition.Version,
                 DisplayName = definition.Definition.DisplayName,
                 Description = definition.Definition.Description,
+                UpstreamAgentInstructions = definition.Definition.UpstreamAgentInstructions,
                 Enabled = definition.Definition.Enabled,
                 RequiresApproval = definition.Definition.RequiresApproval,
                 Provider = new ResourceReference(AgentstrationToolProvider.Name, definition.ScopeRef, definition.Namespace),

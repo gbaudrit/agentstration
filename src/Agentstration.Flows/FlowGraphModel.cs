@@ -221,6 +221,8 @@ public sealed record FlowToolReference(
     public JsonElement? InputSchema { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? OutputSchema { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UpstreamAgentInstructions { get; init; }
     public ResourceNamespace ResolveNamespace(ResourceNamespace ownerNamespace) => Namespace ?? ownerNamespace;
 }
 
@@ -228,6 +230,8 @@ public sealed record ToolFlowStepDefinition : FlowStepDefinition
 {
     public required FlowToolReference Tool { get; init; }
     public JsonElement? ArgumentsMapping { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UpstreamAgentInstructionsOverride { get; init; }
     public Agentstration.Functions.Contracts.ResolvedTransformationFunction? FunctionBinding { get; init; }
     public JsonElement? FunctionParameters { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

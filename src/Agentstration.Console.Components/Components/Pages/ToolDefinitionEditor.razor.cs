@@ -51,13 +51,14 @@ public partial class ToolDefinitionEditor
     private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>(StringComparer.Ordinal)
     {
         ["definition/identity"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Name), nameof(model.DisplayName), nameof(model.Namespace), nameof(model.Description), nameof(model.Tags)] },
-        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.RequiresApproval), nameof(model.TimeoutSeconds), nameof(model.PublicationVersion), nameof(model.Publish), nameof(model.Enabled)] },
+        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.RequiresApproval), nameof(model.TimeoutSeconds), nameof(model.PublicationVersion), nameof(model.Publish), nameof(model.Enabled), nameof(model.UpstreamAgentInstructions)] },
         ["definition/implementation"] = new() { ReadOnly = !CanMutate, HasRequiredFields = acquisitionDefinition is null, Fields = [nameof(model.SelectedFlow), nameof(model.FlowVersion), nameof(model.UseActiveVersion)] },
         ["yaml"] = new() { ReadOnly = true, ReadOnlyMessage = T("DefinitionYamlHelp") }
     };
     private IReadOnlyDictionary<string, string> FieldLabels => new Dictionary<string, string>(StringComparer.Ordinal)
     {
         [nameof(model.DisplayName)] = T("DisplayName"),
+        [nameof(model.UpstreamAgentInstructions)] = T("UpstreamAgentInstructions"),
         [nameof(model.TimeoutSeconds)] = T("TimeoutSeconds"),
         [nameof(model.PublicationVersion)] = T("RelayVersion")
     };
@@ -200,7 +201,7 @@ public partial class ToolDefinitionEditor
                     Flow = new() { Name = flow.Id, Namespace = flow.Namespace, ScopeRef = flow.ScopeRef, UseActiveVersion = model.UseActiveVersion, Version = model.UseActiveVersion ? null : model.FlowVersion }
                 };
             }
-            properties = properties with { DisplayName = model.DisplayName, Description = string.IsNullOrWhiteSpace(model.Description) ? null : model.Description, Enabled = original.Definition.Enabled, RequiresApproval = model.RequiresApproval, InvocationTimeoutSeconds = model.TimeoutSeconds!.Value, Version = model.PublicationVersion, Publish = model.Publish };
+            properties = properties with { DisplayName = model.DisplayName, Description = string.IsNullOrWhiteSpace(model.Description) ? null : model.Description, UpstreamAgentInstructions = string.IsNullOrWhiteSpace(model.UpstreamAgentInstructions) ? null : model.UpstreamAgentInstructions, Enabled = original.Definition.Enabled, RequiresApproval = model.RequiresApproval, InvocationTimeoutSeconds = model.TimeoutSeconds!.Value, Version = model.PublicationVersion, Publish = model.Publish };
             var saved = await Client.UpdateAsync(original.Name, original.Namespace, new(properties), snapshot.ETag, cancellation.Token);
             if (!Current(request, key)) return;
             if (!Matches(saved.Value, original.Name, original.Namespace, original.ScopeRef, original.Uid)) { ClearResource(); loadState = new(ResourceLoadStatus.NotFound); return; }

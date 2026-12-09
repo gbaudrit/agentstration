@@ -264,4 +264,11 @@
   <data name="InputTextInvalid" xml:space="preserve"><value>Le texte ne respecte pas les contraintes d’entrée déclarées.</value></data>
   <data name="InputTextCallHelp" xml:space="preserve"><value>Un objet JSON entrant est sérialisé en texte JSON. Sélectionnez explicitement une propriété texte pour transmettre seulement son contenu.</value></data>
   <data name="InputValue" xml:space="preserve"><value>Entrée</value></data>
+  <data name="UpstreamAgentInstructions" xml:space="preserve"><value>Instructions pour l’Agent précédent</value></data>
+  <data name="InheritedUpstreamAgentInstructions" xml:space="preserve"><value>Héritées du Tool</value></data>
+  <data name="CustomUpstreamAgentInstructions" xml:space="preserve"><value>Instructions pour cette étape</value></data>
+  <data name="NoUpstreamAgentInstructions" xml:space="preserve"><value>Aucune instruction configurée.</value></data>
+  <data name="CustomizeUpstreamAgentInstructions" xml:space="preserve"><value>Personnaliser les instructions</value></data>
+  <data name="RestoreUpstreamAgentInstructions" xml:space="preserve"><value>Rétablir les instructions du Tool</value></data>
+  <data name="ContractSource.NextTool" xml:space="preserve"><value>Hérité de l’entrée de {0}</value></data>
 </root>

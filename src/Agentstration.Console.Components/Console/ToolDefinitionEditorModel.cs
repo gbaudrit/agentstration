@@ -9,6 +9,8 @@ public sealed class ToolDefinitionEditorModel
     public string Namespace { get; set; } = "default";
     [Required] public string DisplayName { get; set; } = string.Empty;
     public string? Description { get; set; }
+    [StringLength(ToolDefinitionProperties.MaximumUpstreamAgentInstructionsLength)]
+    public string? UpstreamAgentInstructions { get; set; }
     public string Tags { get; set; } = string.Empty;
     public bool Enabled { get; set; }
     public bool RequiresApproval { get; set; }
@@ -26,6 +28,7 @@ public sealed class ToolDefinitionEditorModel
         Namespace = resource.Namespace.Value,
         DisplayName = resource.Definition.DisplayName,
         Description = resource.Definition.Description,
+        UpstreamAgentInstructions = resource.Definition.UpstreamAgentInstructions,
         Tags = string.Join(Environment.NewLine, resource.Metadata.Tags.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key}={pair.Value}")),
         Enabled = resource.Definition.Enabled,
         RequiresApproval = resource.Definition.RequiresApproval,

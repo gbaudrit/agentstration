@@ -84,6 +84,11 @@ else { @CreatorOutlets }
             }
             @if (CreationIdentity is not null) { <label class="resource-enabled-toggle"><FormCheckbox role="switch" @bind-Value="model.Enabled" disabled="@(!CanMutate)" /><span>@T("Enabled")</span></label> }
             <label class="resource-enabled-toggle"><FormCheckbox role="switch" @bind-Value="model.RequiresApproval" disabled="@(!CanMutate || selected?.Definition.RequiresApproval == true)" /><span>@T("RequiresApproval")</span></label>
+            <FormField Class="form-span-2" Label="@T("UpstreamAgentInstructions")" Help="@T("UpstreamAgentInstructionsHelp")">
+                <ChildContent><ClearableText Multiline="true" rows="4" maxlength="@ToolDefinitionProperties.MaximumUpstreamAgentInstructionsLength"
+                    UpdateOnInput="false" @bind-Value="model.UpstreamAgentInstructions" Disabled="@(!CanMutate)" data-testid="relay-upstream-instructions" /></ChildContent>
+                <Validation>@if (CreationIdentity is null || EnclosingEditContext is not null) { <ValidationMessage For="() => model.UpstreamAgentInstructions" /> }</Validation>
+            </FormField>
             <FormField Required Label="@T("TimeoutSeconds")"><ChildContent><ClearableNumber TValue="int" min="1" max="900" @bind-Value="model.Timeout" disabled="@(!CanMutate)" /></ChildContent><Validation>@if (CreationIdentity is null || EnclosingEditContext is not null) { <ValidationMessage For="() => model.Timeout" /> }</Validation></FormField>
             @if (CreationIdentity is null)
             {
@@ -232,14 +237,14 @@ else { @CreatorOutlets }
     private ResourceScopeRef? OwnerScope => CreationIdentity?.ScopeRef ?? snapshot?.Value.ScopeRef;
     private bool CanManage => OwnerScope is { } scope && (CreationIdentity is not null || ResourceOwnershipContext.CanManage(scope, NavigationContext));
     private bool CanMutate => !disposed && CanManage && HasPermission("resources/write") && snapshot?.Value.Governance.IsManaged != true && (contextKey is null || contextKey == NavigationContext.ScopeRef);
-    private string Fingerprint => JsonSerializer.Serialize(new { model.Name, model.Namespace, model.DisplayName, model.Description, model.Version, model.InputEnvelope, state = CreationIdentity is null ? PersistentConfigFingerprint : CreationFingerprint });
+    private string Fingerprint => JsonSerializer.Serialize(new { model.Name, model.Namespace, model.DisplayName, model.Description, model.UpstreamAgentInstructions, model.Version, model.InputEnvelope, state = CreationIdentity is null ? PersistentConfigFingerprint : CreationFingerprint });
     private bool IsDirty => CreationIdentity is null && !loading && snapshot is not null && savedFingerprint.Length > 0 && (savedFingerprint != Fingerprint || HasInvalidBindings || invalidInput);
 
     private void RestoreSavedFields()
     {
         if (snapshot?.Value.Definition is not RelayToolDefinitionProperties relay) return;
         model.Tags = string.Join(Environment.NewLine, snapshot.Value.Metadata.Tags.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key}={pair.Value}"));
-        draftBase = relay; model.Name = snapshot.Value.Name; model.Namespace = snapshot.Value.Namespace.Value; model.DisplayName = relay.DisplayName; model.Description = relay.Description ?? ""; model.Version = relay.Version;
+        draftBase = relay; model.Name = snapshot.Value.Name; model.Namespace = snapshot.Value.Namespace.Value; model.DisplayName = relay.DisplayName; model.Description = relay.Description ?? ""; model.UpstreamAgentInstructions = relay.UpstreamAgentInstructions; model.Version = relay.Version;
         model.Enabled = relay.Enabled; model.RequiresApproval = relay.RequiresApproval; model.Timeout = relay.InvocationTimeoutSeconds; model.InputEnvelope = relay.InputEnvelope;
         selected = tools.FirstOrDefault(t => t.Uid == relay.Target.Uid && t.Generation == relay.Target.Generation) ?? versions.Select(v => v.Source?.Tool).FirstOrDefault(t => t?.Uid == relay.Target.Uid && t.Generation == relay.Target.Generation);
         model.SourceKey = SelectedKey; BuildRows(relay.Bindings); savedFingerprint = Fingerprint; invalidInput = false;
@@ -386,6 +391,7 @@ else { @CreatorOutlets }
         model.InputEnvelope = (version.Definition as RelayToolDefinitionProperties)?.InputEnvelope;
         sourceUpdateRequested = false;
         model.DisplayName = version.Definition.DisplayName; model.Description = version.Definition.Description ?? "";
+        model.UpstreamAgentInstructions = version.Definition.UpstreamAgentInstructions;
         model.RequiresApproval = version.Definition.RequiresApproval; model.Timeout = version.Definition.InvocationTimeoutSeconds;
         selected = version.Source?.Tool; model.SourceKey = SelectedKey;
         var parts = version.Definition.Version.Split('.');

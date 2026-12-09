@@ -55,6 +55,11 @@ else
         <FormField Required="true" Label="@T("RelayVersion")"><Validation><ValidationMessage For="() => model.PublicationVersion" /></Validation><ChildContent><ClearableText @bind-Value="model.PublicationVersion" /></ChildContent></FormField>
         <label class="resource-enabled-toggle"><FormCheckbox role="switch" @bind-Value="model.Publish" /> <span>@T("PublishVersion")</span></label>
         <FormField Required="true" Label="@T("TimeoutSeconds")"><Validation><ValidationMessage For="() => model.TimeoutSeconds" /></Validation><ChildContent><ClearableNumber @bind-Value="model.TimeoutSeconds" min="1" max="900" /></ChildContent></FormField>
+        <FormField Class="form-span-2" Label="@T("UpstreamAgentInstructions")" Help="@T("UpstreamAgentInstructionsHelp")">
+            <ChildContent><ClearableText Multiline="true" rows="4" maxlength="@ToolDefinitionProperties.MaximumUpstreamAgentInstructionsLength"
+                UpdateOnInput="false" @bind-Value="model.UpstreamAgentInstructions" data-testid="tool-definition-upstream-instructions" /></ChildContent>
+            <Validation><ValidationMessage For="() => model.UpstreamAgentInstructions" /></Validation>
+        </FormField>
     </FormGrid></FormSection>;
     private RenderFragment ImplementationFields => @<div>
     @if (acquisitionDefinition?.Acquisition is { } acquisition)
