@@ -1,4 +1,4 @@
-# ADR-0307: System Explorer projects declared external service origins
+# ADR-0308: System Explorer projects declared external service origins
 
 ## Status
 

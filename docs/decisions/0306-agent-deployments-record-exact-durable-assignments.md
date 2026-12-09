@@ -1,4 +1,4 @@
-# ADR-0305: Agent deployments record exact durable assignments
+# ADR-0306: Agent deployments record exact durable assignments
 
 ## Status
 

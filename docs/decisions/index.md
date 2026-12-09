@@ -395,20 +395,21 @@ Use **Proposed** when implementation or repository evidence does not establish a
 298. [ADR-0298 — Governed Query Tools bind a reviewed result contract](0298-governed-query-tools-bind-a-reviewed-result-contract.md)
 
 299. [ADR-0299 — Knowledge Snapshot orchestration records authority-owned phases](0299-knowledge-snapshot-orchestration-records-authority-owned-phases.md)
-299. [ADR-0299 — SystemGraph is an authorized rebuildable semantic projection](0299-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
 
-300. [ADR-0300 — SystemGraph impact uses authorized family evidence](0300-system-graph-impact-uses-authorized-family-evidence.md)
+300. [ADR-0300 — SystemGraph is an authorized rebuildable semantic projection](0300-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
 
-301. [ADR-0301 — Authored systems and replaceable Explorer rendering](0301-authored-systems-and-replaceable-explorer-rendering.md)
+301. [ADR-0301 — SystemGraph impact uses authorized family evidence](0301-system-graph-impact-uses-authorized-family-evidence.md)
 
-302. [ADR-0302 — Reconciliation preview reviews selected authorized evidence](0302-reconciliation-preview-reviews-selected-authorized-evidence.md)
+302. [ADR-0302 — Authored systems and replaceable Explorer rendering](0302-authored-systems-and-replaceable-explorer-rendering.md)
 
-303. [ADR-0303 — System operations is a separate authorized volatile overlay](0303-system-operations-is-a-separate-authorized-volatile-overlay.md)
+303. [ADR-0303 — Reconciliation preview reviews selected authorized evidence](0303-reconciliation-preview-reviews-selected-authorized-evidence.md)
 
-304. [ADR-0304 — System Explorer streams provisional authorized observations](0304-system-explorer-streams-provisional-authorized-observations.md)
+304. [ADR-0304 — System operations is a separate authorized volatile overlay](0304-system-operations-is-a-separate-authorized-volatile-overlay.md)
 
-305. [ADR-0305 — Agent deployments record exact durable assignments](0305-agent-deployments-record-exact-durable-assignments.md)
+305. [ADR-0305 — System Explorer streams provisional authorized observations](0305-system-explorer-streams-provisional-authorized-observations.md)
 
-306. [ADR-0306 — Tool access summaries preserve authorized provenance](0306-tool-access-summaries-preserve-authorized-provenance.md)
+306. [ADR-0306 — Agent deployments record exact durable assignments](0306-agent-deployments-record-exact-durable-assignments.md)
 
-307. [ADR-0307 — System Explorer projects declared external service origins](0307-system-explorer-projects-declared-external-service-origins.md)
+307. [ADR-0307 — Tool access summaries preserve authorized provenance](0307-tool-access-summaries-preserve-authorized-provenance.md)
+
+308. [ADR-0308 — System Explorer projects declared external service origins](0308-system-explorer-projects-declared-external-service-origins.md)
