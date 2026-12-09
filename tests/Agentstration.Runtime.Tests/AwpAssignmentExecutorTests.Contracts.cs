@@ -8,10 +8,9 @@ namespace Agentstration.Runtime.Tests;
 public sealed partial class AwpAssignmentExecutorTests
 {
     [TestMethod]
-    [DataRow(true, false)]
-    [DataRow(true, true)]
-    [DataRow(false, true)]
-    public async Task DirectToolHandoffAppliesItsInputAndUpstreamInstructions(bool validResponse, bool personalize)
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task DirectToolHandoffValidatesAgentOutputBeforeInvocation(bool validResponse)
     {
         var schema = JsonSerializer.SerializeToElement(new
         {
@@ -29,8 +28,7 @@ public sealed partial class AwpAssignmentExecutorTests
                 {
                     Name = "publish",
                     Tool = new("publish") { InputSchema = schema, UpstreamAgentInstructions = "Use sentence case." },
-                    ArgumentsMapping = JsonSerializer.SerializeToElement("${transition.output}"),
-                    UpstreamAgentInstructionsOverride = personalize ? "Keep the original capitalization." : null
+                    ArgumentsMapping = JsonSerializer.SerializeToElement("${transition.output}")
                 },
                 new OutputFlowStepDefinition { Name = "done", Outcome = FlowOutputOutcome.Success },
                 new OutputFlowStepDefinition { Name = "failure", Outcome = FlowOutputOutcome.Error }
@@ -47,11 +45,6 @@ public sealed partial class AwpAssignmentExecutorTests
             new GraphHandler(TestNow) { ModelOutput = validResponse ? """{"title":"A document"}""" : """{"title":4}""" },
             agentMaterial: agent);
 
-        var prompt = string.Join("\n", handler.ModelRequests.Single().Messages
-            .SelectMany(message => message.Contents).OfType<AwpModelTextContent>().Select(content => content.Text));
-        StringAssert.Contains(prompt, "Output data contract for this invocation");
-        StringAssert.Contains(prompt, personalize ? "Keep the original capitalization." : "Use sentence case.");
-        if (personalize) Assert.DoesNotContain("Use sentence case.", prompt);
         Assert.AreEqual(validResponse ? "success" : "error", result.Outcome);
         if (validResponse)
             Assert.AreEqual("A document", handler.FlowToolRequests.Single().Arguments.GetProperty("title").GetString());

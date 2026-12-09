@@ -47,6 +47,55 @@ public sealed class RuntimeWorkerOperationGatewayTests
     }
 
     [TestMethod]
+    [DataRow(null, "Tool default", false)]
+    [DataRow("Flow custom text", "Flow custom text", false)]
+    [DataRow("Flow custom text", null, true)]
+    public async Task DirectToolHandoffSuppliesEffectiveInstructionsToTheModel(string? personalization, string? expected, bool conditional)
+    {
+        var tenant = Guid.NewGuid();
+        var workspace = new WorkspaceId(Guid.NewGuid());
+        var principal = Guid.NewGuid();
+        var scopes = new RecordingRequestContextScopes();
+        var resolver = new ContextAssertingChatClientResolver(scopes, tenant, workspace.Value, principal);
+        var gateway = new RuntimeWorkerOperationGateway(resolver, null!, null!, null!, null!, null!, null!, null!, null!,
+            TimeProvider.System, scopes, NullLogger<RuntimeWorkerOperationGateway>.Instance);
+        var schema = JsonSerializer.SerializeToElement(new { type = "object" });
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "agent",
+            Steps =
+            [
+                new AgentFlowStepDefinition { Name = "agent", Agent = new("agent") },
+                new ToolFlowStepDefinition
+                {
+                    Name = "tool",
+                    Tool = new("tool") { InputSchema = schema, UpstreamAgentInstructions = "Tool default" },
+                    ArgumentsMapping = JsonSerializer.SerializeToElement("${transition.output}"),
+                    UpstreamAgentInstructionsOverride = personalization
+                }
+            ],
+            Transitions = [new("handoff", "agent", "success", "tool", conditional ? "true" : null)]
+        };
+        var contract = FlowDataContracts.AgentOutput(graph, "agent", "run", "agent:fixture", null, null, null);
+        var instructions = RuntimeExecutionMaterialResolver.UpstreamAgentInstructions(graph);
+        await gateway.InvokeModelAsync(new(Agent() with
+            { Instructions = FlowDataContracts.AgentInstructions("Prepare a title.", null, contract, null) },
+            [new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("Hello")])], [],
+            new RuntimeExecutionOptions(), tenant, workspace, principal)
+        { UpstreamAgentInstructions = instructions.GetValueOrDefault("agent") }, default);
+
+        var prompt = resolver.LastOptions?.Instructions ?? string.Empty;
+        if (expected is not null)
+        {
+            StringAssert.Contains(prompt, expected);
+            StringAssert.Contains(prompt, "Output data contract for this invocation");
+        }
+        else
+            Assert.DoesNotContain("Instructions for preparing the next Flow Tool's input", prompt);
+        if (personalization is not null) Assert.DoesNotContain("Tool default", prompt);
+    }
+
+    [TestMethod]
     public async Task ModelStreamingKeepsAssignedWorkspaceContextUntilEnumerationCompletes()
     {
         var tenantId = Guid.NewGuid();

@@ -234,11 +234,18 @@ public sealed class RuntimeExecutionMaterialResolver(
             FlowScopeRef = (run.DefinitionScopeRef ?? run.DefinitionSnapshot.ScopeRef).Value,
             ProcessOrigin = run.ProcessOrigin is null ? null : JsonSerializer.SerializeToElement(run.ProcessOrigin, JsonOptions),
             ContractContext = run.ContractContext,
+            UpstreamAgentInstructions = UpstreamAgentInstructions(run.DefinitionSnapshot.Graph),
             PersistToolArguments = run.PersistToolArguments,
             PersistToolResponses = run.PersistToolResponses,
             HasSecretInputs = run.SecretInputs.Count > 0
         };
     }
+
+    internal static IReadOnlyDictionary<string, string> UpstreamAgentInstructions(FlowGraphDefinition? graph) =>
+        graph is null ? new Dictionary<string, string>(StringComparer.Ordinal) : graph.Steps.OfType<AgentFlowStepDefinition>()
+            .Select(step => (step.Name, Instructions: FlowDataContracts.UpstreamAgentInstructions(graph, step.Name)))
+            .Where(item => !string.IsNullOrWhiteSpace(item.Instructions))
+            .ToDictionary(item => item.Name, item => item.Instructions!, StringComparer.Ordinal);
 
     private static bool BelongsToAssignment(RuntimeWorkerAssignment assignment, FlowRun run) =>
         string.Equals(run.Id, assignment.TargetRunId, StringComparison.Ordinal)

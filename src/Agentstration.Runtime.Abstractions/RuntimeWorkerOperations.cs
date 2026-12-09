@@ -22,6 +22,7 @@ public sealed record RuntimeGovernedModelRequest(
 {
     public string? RunId { get; init; }
     public string? StepName { get; init; }
+    public string? UpstreamAgentInstructions { get; init; }
     public Guid? TurnId { get; init; }
     public bool AllowToolInputCapture { get; init; }
     public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty

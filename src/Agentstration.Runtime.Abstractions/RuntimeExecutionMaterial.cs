@@ -111,6 +111,8 @@ public sealed record RuntimeRootFlowExecutionMaterial(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? CompletedGraphSteps { get; init; }
+    public IReadOnlyDictionary<string, string> UpstreamAgentInstructions { get; init; }
+        = new Dictionary<string, string>(StringComparer.Ordinal);
     public string? FlowScopeRef { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
