@@ -29,11 +29,13 @@ For a process environment override, use keys such as `Agentstration__StructuredI
 |---|---:|---|
 | `MaximumInputBytes` | 10 MiB | Original content before adaptation, including retained objects. |
 | `MaximumLogicalBytes` | 10 MiB | Logical JSON sent to ASC, including properties later excluded by the mapping. |
-| `MaximumJsonDepth` / `MaximumJsonArrayItems` | 16 / 1024 | JSON nesting and array sizes in ingestion and protected binding requests. |
+| `MaximumJsonDepth` / `MaximumJsonArrayItems` | 16 / 1024 | JSON nesting and non-record arrays in single-set ingestion. The mapped record collection has its own limit. |
 | `MaximumRecordsPerPublication` | 10,000 | New records per entity set or per Knowledge JSONB snapshot publication. |
 | `MaximumDefinitionBytes` | 64 KiB | An effective model, logical source schema, mapping or adaptation definition. |
 | `MaximumRequestBytes` | 100,000 bytes | Protected binding requests and ordinary document operations. |
 | `MaximumIngestionRequestBytes` | 11 MiB | Full MCP request budget for ingestion and document publication, including protocol overhead. |
+
+An ordinary query response keeps its page byte budget. Single-set ingestion receipts have a separate 4 MiB wire bound for exact member evidence.
 
 HTTP acquisition and XML adaptation also enforce their own configured
 `DataSourceContent`, `FunctionContent` and `XmlContent` budgets. Retained

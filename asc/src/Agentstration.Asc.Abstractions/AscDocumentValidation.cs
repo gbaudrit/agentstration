@@ -122,8 +122,24 @@ public static class AscDocumentValidation
     public static void ValidatePublicationInvocation(JsonElement value, AscStructuredIngestionLimits limits) =>
         ValidateJson(value, 0, limits, publicationInvocation: true);
 
+    public static void ValidateIngestionInvocation(JsonElement value, AscStructuredIngestionLimits limits) =>
+        ValidateJson(value, 0, limits, ingestionInvocation: true);
+
+    public static void ValidateIngestionInput(JsonElement value, string sourcePointer, AscStructuredIngestionLimits limits)
+    {
+        var records = value;
+        foreach (var segment in sourcePointer.Split('/').Skip(1))
+        {
+            var key = segment.Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal);
+            AscValidation.Require(records.ValueKind == JsonValueKind.Object && records.TryGetProperty(key, out records),
+                "invalid_input", "The mapped source value is unavailable.");
+        }
+        ValidateJson(value, 0, limits, ingestionRecords: records);
+    }
+
     private static void ValidateJson(JsonElement value, int depth, AscStructuredIngestionLimits limits,
-        bool publicationInvocation = false, bool publicationArguments = false, bool publicationDocuments = false)
+        bool publicationInvocation = false, bool publicationArguments = false, bool publicationDocuments = false,
+        bool ingestionInvocation = false, bool ingestionArguments = false, JsonElement ingestionRecords = default)
     {
         AscValidation.Require(depth <= limits.MaximumJsonDepth, "limit_exceeded", "JSON nesting exceeds its limit.");
         if (value.ValueKind == JsonValueKind.Object)
@@ -132,19 +148,23 @@ public static class AscDocumentValidation
             foreach (var property in value.EnumerateObject())
             {
                 AscValidation.Require(names.Add(property.Name) && !property.Name.Contains('\0'), "invalid_request", "Invalid or duplicate JSON property.");
+                // Ingestion validates logical data against the admitted mapping after authorization.
+                if (ingestionArguments && property.NameEquals("logicalData")) continue;
                 ValidateJson(property.Value, depth + 1, limits,
                     publicationArguments: publicationInvocation && property.NameEquals("arguments"),
-                    publicationDocuments: publicationArguments && property.NameEquals("documents"));
+                    publicationDocuments: publicationArguments && property.NameEquals("documents"),
+                    ingestionArguments: ingestionInvocation && property.NameEquals("arguments"), ingestionRecords: ingestionRecords);
             }
         }
         else if (value.ValueKind == JsonValueKind.Array)
         {
             var count = value.GetArrayLength();
-            if (publicationDocuments && count > limits.MaximumRecordsPerPublication)
-                throw limits.PublicationCountExceeded(count, "ASC prepare");
-            if (!publicationDocuments)
+            var selected = ingestionRecords.ValueKind == JsonValueKind.Array && value.Equals(ingestionRecords);
+            if ((publicationDocuments || selected) && count > limits.MaximumRecordsPerPublication)
+                throw limits.PublicationCountExceeded(count, selected ? "ASC structured ingestion" : "ASC prepare");
+            if (!publicationDocuments && !selected)
                 AscValidation.Require(count <= limits.MaximumJsonArrayItems, "limit_exceeded", "The array exceeds its limit.");
-            foreach (var item in value.EnumerateArray()) ValidateJson(item, depth + 1, limits);
+            foreach (var item in value.EnumerateArray()) ValidateJson(item, depth + 1, limits, ingestionRecords: ingestionRecords);
         }
         else if (value.ValueKind == JsonValueKind.String)
             AscValidation.Require(!value.GetString()!.Contains('\0'), "invalid_request", "NUL is not supported in document strings.");

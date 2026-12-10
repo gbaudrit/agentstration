@@ -1,7 +1,8 @@
-# ADR 0300 – Knowledge retains exact DataSpace publications
+# ADR-0300 — Knowledge retains exact DataSpace publications
 
-- Status: Accepted
-- Date: 2026-12-10
+## Status
+
+Proposed
 
 ## Context
 

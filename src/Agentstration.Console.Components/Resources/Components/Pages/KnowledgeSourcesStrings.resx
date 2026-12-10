@@ -136,7 +136,7 @@
   <data name="InputRefreshFailed" xml:space="preserve"><value>Refresh failed:</value></data>
   <data name="Operation.StructuredQuery" xml:space="preserve"><value>Query structured documents</value></data>
   <data name="StructuredQueryPayload" xml:space="preserve"><value>Structured query (JSON)</value></data>
-  <data name="StructuredQueryHelp" xml:space="preserve"><value>Requires a compatible document Storage and query profile. For OData, use options such as {"$filter":"status eq 'degraded'"}. Historical Snapshots retain their original Storage and model.</value></data>
+  <data name="StructuredQueryHelp" xml:space="preserve"><value>Use fields from the selected contribution’s entity set. OData example {"$filter":"status eq 'degraded'"}.</value></data>
   <data name="ProjectionStarting" xml:space="preserve"><value>Starting projection…</value></data>
   <data name="ProjectionRunning" xml:space="preserve"><value>Projection in progress…</value></data>
   <data name="ProjectionAcquiring" xml:space="preserve"><value>Acquiring Data Sources…</value></data>
@@ -231,4 +231,5 @@
   <data name="NativeState.empty" xml:space="preserve"><value>No results match this query</value></data>
   <data name="StructuredQueryInvalid" xml:space="preserve"><value>The OData query was rejected. {0}</value></data>
   <data name="StructuredQueryJsonInvalid" xml:space="preserve"><value>Enter a valid JSON object containing the OData options.</value></data>
+  <data name="SnapshotOutputMode" xml:space="preserve"><value>Storage mode</value></data>
 </root>

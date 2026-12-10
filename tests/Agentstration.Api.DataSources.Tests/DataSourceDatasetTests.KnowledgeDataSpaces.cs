@@ -1,11 +1,11 @@
-using Agentstration.DataSources.Contracts;
-using System.Net;
 using System.Net.Http.Json;
+using System.Net;
 using System.Text.Json;
+using Agentstration.DataSources.Contracts;
 using Agentstration.DataSources;
 using Agentstration.Identity.Contracts;
-using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
+using Agentstration.Knowledge;
 using Agentstration.Resources;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -130,8 +130,12 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual("date-time", schema.GetProperty(date).GetProperty("format").GetString());
             Assert.AreEqual(acquisition.Publication.DataSpace.EntitySetUid, input.GetProperty("publications")[0].GetProperty("entitySetUid").GetGuid());
 
-            var ordered = request with { Contribution = opened, SnapshotId = snapshot.Name,
-                Query = JsonSerializer.SerializeToElement(new Dictionary<string, string> { ["$select"] = label, ["$orderby"] = date + " desc" }) };
+            var ordered = request with
+            {
+                Contribution = opened,
+                SnapshotId = snapshot.Name,
+                Query = JsonSerializer.SerializeToElement(new Dictionary<string, string> { ["$select"] = label, ["$orderby"] = date + " desc" })
+            };
             var first = await access.QueryDocumentsAsync(id, ordered, default);
             Assert.AreEqual("A latest", first.DocumentPage!.Documents.Single().Value.GetProperty(label).GetString());
             var next = await access.QueryDocumentsAsync(id, new() { Cursor = first.NextCursor, Contribution = opened }, default);
@@ -145,4 +149,30 @@ public sealed partial class DataSourceDatasetTests
             StringAssert.Contains(unknown.Message, "$select");
         }
     }
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(1_200)]
+    public async Task StructuredDataSpaceReceiptRetainsZeroOrManyMembers(int count)
+    {
+        await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
+            configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
+        await using var worker = await AwpTestWorker.StartAsync(factory);
+        var fixture = await PrepareAsync(factory.Services);
+        using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, Owner);
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
+        var design = await storage.AdoptAsync(factory.Services, Owner, "large-knowledge-space", StructuredStorageFixture.InlineSchema(
+            StructuredStorageFixture.Json("""{"type":"array","items":{"type":"object","required":["value"],"properties":{"value":{"type":"integer"}}}}""")), ["value"]);
+        var ingestion = factory.Services.GetRequiredService<Agentstration.DataSpaces.IStructuredIngestion>();
+        var plan = await ingestion.AdmitAsync(design, new(Owner, ResourceNamespace.Default, "KnowledgeSource", "large"), default);
+        using var input = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(Enumerable.Range(0, count).Select(value => new { value })));
+        var receipt = await ingestion.PrepareAsync(plan, "large-" + Guid.NewGuid().ToString("N"), "application/json", input,
+            DateTimeOffset.UtcNow.AddMinutes(2), default);
+        Assert.HasCount(count, receipt.Members);
+        await ingestion.SealAsync(plan, receipt, default);
+        var retained = await ingestion.RetainAsync(plan, receipt, default);
+        Assert.HasCount(count, retained.DataSpace!.Members);
+    }
+
 }

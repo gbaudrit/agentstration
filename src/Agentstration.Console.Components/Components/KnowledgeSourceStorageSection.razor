@@ -5,7 +5,7 @@
 <div data-testid="knowledge-storage-section">
     <FormSection Title="@T("SnapshotDestination")">
         <FormGrid>
-            <FormField Label="@T("SnapshotDestination")" Class="form-span-2">
+            <FormField Label="@T("SnapshotOutputMode")" Class="form-span-2">
                 <ClearableSelect TValue="string" AllowClear="false" Value="@Model.OutputMode"
                     ValueExpression="@(() => Model.OutputMode)" ValueChanged="ChangeOutputMode" data-testid="knowledge-output-mode">
                     <option value="retain">@T("ArtifactOutputDefault")</option>

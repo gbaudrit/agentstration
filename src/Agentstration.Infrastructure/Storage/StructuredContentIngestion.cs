@@ -1,5 +1,5 @@
-using System.Text;
 using System.Text.Json;
+using System.Text;
 using Agentstration.Asc.Abstractions;
 using Agentstration.Asc.OData;
 using Agentstration.DataSpaces;
@@ -8,10 +8,10 @@ using Agentstration.Identity.Contracts;
 using Agentstration.JsonSchemaToEdm;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
-using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
-using Agentstration.Storage;
+using Agentstration.Schemas;
 using Agentstration.Storage.Contracts;
+using Agentstration.Storage;
 using Microsoft.OData.Edm;
 
 namespace Agentstration.Infrastructure.Storage;
@@ -106,8 +106,18 @@ internal sealed class StructuredContentIngestion(
         return new(field.SourceName, field.Children.Select(ToSelection).ToArray(), field.TargetName);
     }
 
-    public async Task<StructuredIngestionReceipt> PrepareAsync(AcceptedStructuredIngestion plan, string publicationId,
-        string mediaType, Stream data, DateTimeOffset notAfter, CancellationToken ct)
+    public Task<StructuredIngestionReceipt> PrepareAsync(AcceptedStructuredIngestion plan, string publicationId,
+        string mediaType, Stream data, DateTimeOffset notAfter, CancellationToken ct) =>
+        PrepareCoreAsync(plan, publicationId, mediaType, data, notAfter, null, ct);
+
+    public Task<StructuredIngestionReceipt> PrepareWithProgressAsync(AcceptedStructuredIngestion plan, string publicationId,
+        string mediaType, Stream data, DateTimeOffset notAfter, IProgress<(int Processed, int Total)> progress, CancellationToken ct) =>
+        PrepareCoreAsync(plan, publicationId, mediaType, data, notAfter,
+            new StorageDocumentGateway.DocumentProgress(progress, limits.MaximumRecordsPerPublication, requireExactTotal: false), ct);
+
+    private async Task<StructuredIngestionReceipt> PrepareCoreAsync(AcceptedStructuredIngestion plan, string publicationId,
+        string mediaType, Stream data, DateTimeOffset notAfter, IProgress<ModelContextProtocol.ProgressNotificationValue>? progress,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(data);
         await RequireWriteAsync(ct);
@@ -121,7 +131,7 @@ internal sealed class StructuredContentIngestion(
                 throw InputLimit();
             await buffer.WriteAsync(block.AsMemory(0, read), ct);
         }
-        return await PrepareBytesAsync(plan, publicationId, mediaType, buffer.ToArray(), notAfter, ct);
+        return await PrepareBytesAsync(plan, publicationId, mediaType, buffer.ToArray(), notAfter, progress, ct);
     }
 
     public async Task<StructuredIngestionReceipt> PrepareRetainedAsync(AcceptedStructuredIngestion plan, string publicationId,
@@ -150,7 +160,7 @@ internal sealed class StructuredContentIngestion(
         var original = buffer.ToArray();
         if (AscValidation.Digest(original) != input.ExpectedSha256)
             throw Error("reference_changed", "The retained input digest changed.");
-        return await PrepareBytesAsync(plan, publicationId, input.MediaType, original, notAfter, ct);
+        return await PrepareBytesAsync(plan, publicationId, input.MediaType, original, notAfter, null, ct);
     }
 
     public async Task SealAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct)
@@ -178,7 +188,8 @@ internal sealed class StructuredContentIngestion(
     }
 
     private async Task<StructuredIngestionReceipt> PrepareBytesAsync(AcceptedStructuredIngestion plan,
-        string publicationId, string mediaType, byte[] original, DateTimeOffset notAfter, CancellationToken ct)
+        string publicationId, string mediaType, byte[] original, DateTimeOffset notAfter,
+        IProgress<ModelContextProtocol.ProgressNotificationValue>? progress, CancellationToken ct)
     {
         var target = await spaces.ResolveAsync(plan.Destination, plan.EntitySetUid, ct);
         var normalized = mediaType.Split(';', 2)[0].Trim().ToLowerInvariant();
@@ -219,7 +230,7 @@ internal sealed class StructuredContentIngestion(
         var receipt = await storage.ExecuteAsync(target, Consumer(plan), binding, null, true,
             async (client, token) =>
             {
-                try { return await client.IngestAsync(request, token); }
+                try { return await client.IngestAsync(request, progress, token); }
                 catch (AscException error) when (error.Code == "schema_validation")
                 {
                     var path = error.SchemaViolation?.Path;

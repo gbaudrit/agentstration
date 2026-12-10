@@ -1,5 +1,5 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json;
 using Agentstration.Schemas.Contracts;
 
 namespace Agentstration.Storage.Contracts;
@@ -64,6 +64,8 @@ public sealed record StorageDocumentDescription(StorageDocumentCapabilities Capa
     public SchemaBindingSnapshot? SchemaSnapshot { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? EntitySet { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ModelVersion { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? QueryOptions { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

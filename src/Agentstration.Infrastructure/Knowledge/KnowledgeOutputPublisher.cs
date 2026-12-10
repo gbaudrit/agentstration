@@ -1,18 +1,18 @@
-using Agentstration.DataSpaces;
 using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json;
+using System.Text;
 using Agentstration.Artifacts.Contracts;
 using Agentstration.Asc.Abstractions;
+using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
-using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
+using Agentstration.Knowledge;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Schemas;
-using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Storage;
 
 namespace Agentstration.Infrastructure.Knowledge;
 
@@ -97,8 +97,11 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 var deadline = (clock ?? TimeProvider.System).GetUtcNow().AddMinutes(4);
                 try
                 {
-                    var receipt = await ingestion!.PrepareAsync(plan, $"knowledge-{projection.Uid:N}-{identity}",
-                        mediaType, stream, deadline, cancellationToken);
+                    var publicationId = $"knowledge-{projection.Uid:N}-{identity}";
+                    var receipt = progress is null
+                        ? await ingestion!.PrepareAsync(plan, publicationId, mediaType, stream, deadline, cancellationToken)
+                        : await ingestion!.PrepareWithProgressAsync(plan, publicationId, mediaType, stream, deadline,
+                            new PublicationProgress(progress, accepted), cancellationToken);
                     accepted = checked(accepted + receipt.Count);
                     if (plan.Adaptation is not null)
                     {
@@ -166,9 +169,9 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
             {
                 var schema = await queries!.DescribeRecordSchemaAsync(plan.Destination, plan.EntitySetUid, cancellationToken);
                 var record = DataContracts.Declared(schema, $"dataspace:{plan.Destination.Uid:N}/{plan.Destination.ModelRevisionUid:N}/{plan.EntitySetUid:N}", "application/json")!
-                    with { Validated = true };
+                    with
+                { Validated = true };
                 var total = prepared.Sum(item => item.Receipt.Count);
-                var processed = 0;
                 foreach (var (item, receipt) in prepared)
                 {
                     await ingestion!.SealAsync(plan, receipt, cancellationToken);
@@ -188,9 +191,8 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                         StorageFlowRunId = string.Empty,
                         Provenance = new Dictionary<string, string>(item.Provenance) { ["publication"] = projection.Name }
                     });
-                    processed += receipt.Count;
-                    progress?.Report((processed, total));
                 }
+                progress?.Report((total, total));
             }
             catch (DataSpaceException exception) { throw PublicationError(exception); }
         }
@@ -225,7 +227,13 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                         { RecordContract = item.RecordContract },
                         ProducerUid: source.Uid, ProducerGeneration: source.Generation, DataContract: item.DataContract,
                         Provenance: item.Provenance), cancellationToken);
-                catalogued.Add(item with { ArtifactId = artifact.ArtifactId.ToString() });
+                catalogued.Add(item with
+                {
+                    ArtifactId = artifact.ArtifactId.ToString(),
+                    ProducerFlowRunId = artifact.ProducerFlowRunId,
+                    ProducerFlowStepId = artifact.ProducerFlowStepId,
+                    StorageFlowRunId = artifact.Receipt.StorageFlowRunId
+                });
             }
         }
         catch (ArtifactValidationException exception)
@@ -240,6 +248,13 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
         }
         var warning = received > accepted ? new KnowledgePublicationLimitWarning(received, accepted, structuredLimit) : null;
         return new(catalogued, warning);
+    }
+
+    private sealed class PublicationProgress(IProgress<(int Processed, int Total)> progress, int completed)
+        : IProgress<(int Processed, int Total)>
+    {
+        public void Report((int Processed, int Total) value) =>
+            progress.Report((completed + value.Processed, completed + value.Total));
     }
 
     private static (int Count, ReadOnlyMemory<byte>? Content) LimitJsonInput(

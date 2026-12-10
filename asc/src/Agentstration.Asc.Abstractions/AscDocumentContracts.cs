@@ -10,6 +10,7 @@ public static class AscDocuments
     public const string PublicationContract = "asc.document-publication/1";
     public const int MaximumDocumentBytes = 65_536;
     public const int MaximumResultBytes = 196_608;
+    public const int MaximumIngestionReceiptBytes = 4 * 1024 * 1024;
 }
 
 public sealed record AscQueryProfileReference(string Id, string Version, string Encoding, string ModelDigest);

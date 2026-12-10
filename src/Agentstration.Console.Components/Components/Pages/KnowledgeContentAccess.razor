@@ -143,7 +143,7 @@
     private KnowledgeAccessStatus? status;
     private string? selectedDocument;
     private KnowledgeCharacterRange? selectedRange;
-    private string T(string key, params object[] arguments) => Localizer[key, arguments];
+    private string T(string key, params object[] arguments) => arguments.Length == 0 ? Localizer[key] : Localizer[key, arguments];
     private void Reset() { result = null; status = null; selectedDocument = null; selectedRange = null; errorCode = diagnostic = null; }
     private string? SelectedSnapshot => string.IsNullOrWhiteSpace(snapshotId) ? null : snapshotId;
     private Task RunAsync() => ExecuteAsync(async () =>

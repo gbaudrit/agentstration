@@ -1,8 +1,8 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
-using Agentstration.Flows;
 using Agentstration.Flows.Contracts;
+using Agentstration.Flows;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
 using Agentstration.Web.Components.Models;
@@ -10,9 +10,9 @@ using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
 using Bunit;
-using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -431,7 +431,7 @@ public sealed partial class KnowledgeSourceEditorTests
         });
 
         DataSourceScreenTestSupport.Select(rendered, "definition/storage");
-        rendered.WaitForElement(".resource-details-section:not([hidden]) [data-testid=knowledge-output-storage]");
+        rendered.WaitForElement(".resource-details-section:not([hidden]) [data-testid=knowledge-output-mode]");
         Assert.AreEqual("page", rendered.Find("[data-resource-section='definition/storage']").GetAttribute("aria-current"));
 
         rendered.Find("[data-testid='knowledge-source-delete']").Click();

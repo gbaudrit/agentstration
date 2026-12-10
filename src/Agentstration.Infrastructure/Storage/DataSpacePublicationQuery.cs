@@ -1,8 +1,8 @@
 using System.Text.Json;
-using Agentstration.Asc.OData;
-using Agentstration.Schemas;
 using Agentstration.Asc.Abstractions;
+using Agentstration.Asc.OData;
 using Agentstration.DataSpaces;
+using Agentstration.Schemas;
 using Agentstration.Storage.Contracts;
 
 namespace Agentstration.Infrastructure.Storage;
@@ -58,6 +58,7 @@ internal sealed class DataSpacePublicationQuery(DataSpaceService spaces, Structu
         {
             SchemaSnapshot = target.Revision.Model,
             EntitySet = target.EntitySet.Name,
+            ModelVersion = target.Revision.Version,
             QueryOptions = description.QueryProfiles.FirstOrDefault(profile => profile.Reference.Id == ODataDocumentProfile.Id)?.InputSchema,
             QueryOperations = description.QueryProfiles.Where(profile => profile.Reference.Id == ODataDocumentProfile.Id)
                 .SelectMany(profile => profile.Features).Distinct(StringComparer.Ordinal).ToArray()

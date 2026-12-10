@@ -4,8 +4,8 @@ using Agentstration.Asc.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Security.Contracts;
-using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Storage;
 
 namespace Agentstration.Infrastructure.Storage;
 
@@ -164,13 +164,15 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
         };
         return (context, collection, policy);
     }
-    private sealed class DocumentProgress(IProgress<(int Processed, int Total)> progress, int total)
+    internal sealed class DocumentProgress(IProgress<(int Processed, int Total)> progress, int maximum, bool requireExactTotal = true)
         : IProgress<ModelContextProtocol.ProgressNotificationValue>
     {
         public void Report(ModelContextProtocol.ProgressNotificationValue value)
         {
-            if (value.Total == total && value.Progress >= 0 && value.Progress <= total && value.Progress == Math.Truncate(value.Progress))
-                progress.Report(((int)value.Progress, total));
+            if (value.Total is { } total && total >= 0 && total <= maximum && total == Math.Truncate(total)
+                && (!requireExactTotal || total == maximum)
+                && value.Progress >= 0 && value.Progress <= total && value.Progress == Math.Truncate(value.Progress))
+                progress.Report(((int)value.Progress, (int)total));
         }
     }
 

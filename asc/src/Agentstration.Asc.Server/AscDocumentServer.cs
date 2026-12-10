@@ -48,7 +48,8 @@ public sealed partial class AscDocumentServer(
                 ?? throw new AscException("invalid_request", "A request identity is required.");
             AscValidation.RequestId(requestId);
             id = requestId;
-            var isIngestion = parameters.Name == prefix + "_ingest" || parameters.Name == prefix + "_ingest_related";
+            var isSingleIngestion = parameters.Name == prefix + "_ingest";
+            var isIngestion = isSingleIngestion || parameters.Name == prefix + "_ingest_related";
             var isPrepare = parameters.Name == prefix + "_prepare";
             var maximumRequestBytes = isIngestion || isPrepare ? limits.MaximumIngestionRequestBytes : limits.MaximumRequestBytes;
             AscValidation.Require(System.Text.Encoding.UTF8.GetByteCount(wire.GetRawText()) <= maximumRequestBytes,
@@ -58,6 +59,7 @@ public sealed partial class AscDocumentServer(
             AscDocumentValidation.Identity(call.Selection.Collection);
             if (call.Selection.Publication is { } publication) AscDocumentValidation.Identity(publication);
             if (isPrepare) AscDocumentValidation.ValidatePublicationInvocation(wire, limits);
+            else if (isSingleIngestion) AscDocumentValidation.ValidateIngestionInvocation(wire, limits);
             else if (isIngestion) AscDocumentValidation.ValidateJson(wire, limits);
             else AscDocumentValidation.ValidateJson(wire);
             AscValidation.Require(parameters.Name.StartsWith(prefix + "_", StringComparison.Ordinal), "unsupported_operation", "Unknown mapping.");
@@ -73,7 +75,7 @@ public sealed partial class AscDocumentServer(
             {
                 Policy = AscDocumentValidation.Intersect(binding.Policy, grant.Policy),
                 ModelBinding = binding.ModelBinding,
-                ReportPublicationProgress = isPrepare && parameters.ProgressToken is { } progressToken
+                ReportPublicationProgress = (isPrepare || isSingleIngestion) && parameters.ProgressToken is { } progressToken
                     ? (processed, total, token) => request.Server.NotifyProgressAsync(new()
                     { ProgressToken = progressToken, Progress = new() { Progress = processed, Total = total } }, token) : null
             };
@@ -86,8 +88,9 @@ public sealed partial class AscDocumentServer(
                 "unsupported_capability", "The provider does not implement governed document subsets.");
             var result = await ExecuteAsync(binding.Provider, context, operation, call.Arguments, timeout.Token);
             var reply = Reply(id, result);
-            AscValidation.Require(JsonSerializer.SerializeToUtf8Bytes(reply.StructuredContent).Length <= context.Policy.MaximumResultBytes,
-                "limit_exceeded", "Result exceeds its byte bound; request a smaller page.");
+            var maximumReplyBytes = isSingleIngestion ? AscDocuments.MaximumIngestionReceiptBytes : context.Policy.MaximumResultBytes;
+            AscValidation.Require(JsonSerializer.SerializeToUtf8Bytes(reply.StructuredContent).Length <= maximumReplyBytes,
+                "limit_exceeded", isSingleIngestion ? "The structured ingestion receipt exceeds its byte limit." : "Result exceeds its byte bound; request a smaller page.");
             return reply;
         }
         catch (AscException ex)

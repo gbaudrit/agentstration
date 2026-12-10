@@ -1,13 +1,13 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
-using Agentstration.Flows;
+using Agentstration.DataSources;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Flows;
 using Agentstration.Identity.Contracts;
-using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
+using Agentstration.Knowledge;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Storage;
@@ -355,7 +355,7 @@ public sealed class KnowledgeProjectionInputResolver(
         await datasets.AcquireProjectionLeaseAsync(acquisition, requestId, cancellationToken);
         if (acquisition.Publication?.DataSpace is not null)
             return acquisition.Manifest?.Artifacts.Where(artifact => artifact is
-                { Kind: DataSourceArtifactKind.Durable, Disposition: DataSourceArtifactDisposition.Publishable })
+            { Kind: DataSourceArtifactKind.Durable, Disposition: DataSourceArtifactDisposition.Publishable })
                 .Select(artifact => new KnowledgeProjectionArtifact
                 {
                     ArtifactId = artifact.ArtifactId,

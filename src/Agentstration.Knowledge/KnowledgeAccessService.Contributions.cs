@@ -84,12 +84,16 @@ public sealed partial class KnowledgeAccessService
                 {
                     var model = await DescribeRetainedModelAsync(retained, source, ct);
                     publications.Add(new(retained.DataSpaceUid, retained.ModelRevisionUid, retained.EntitySetUid,
-                        retained.PublicationId, retained.PublicationDigest, retained.MappingDigest, retained.Members.Count, model));
+                        retained.PublicationId, retained.PublicationDigest, retained.MappingDigest, retained.Members.Count,
+                        model with { SchemaSnapshot = null })
+                    { SchemaDefinitionHash = model.SchemaSnapshot?.DefinitionHash });
                 }
                 if (view is null && ContributionModel(source, selection) is { } declared)
                 {
                     var model = await DescribeModelAsync(declared.Space, declared.Set, source, ct);
-                    publications.Add(new(declared.Space.Uid, declared.Space.ModelRevisionUid, declared.Set, null, null, null, null, model));
+                    publications.Add(new(declared.Space.Uid, declared.Space.ModelRevisionUid, declared.Set, null, null, null, null,
+                        model with { SchemaSnapshot = null })
+                    { SchemaDefinitionHash = model.SchemaSnapshot?.DefinitionHash });
                 }
             }
             contributions.Add(new(selection, view is null ? "not_published" : artifacts.Length == 0 ? "no_matching_evidence" : "published",

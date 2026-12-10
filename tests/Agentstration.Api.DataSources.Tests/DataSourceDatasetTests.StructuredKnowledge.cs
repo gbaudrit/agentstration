@@ -1,15 +1,15 @@
-using Agentstration.DataSpaces;
-using System.Text.Json.Nodes;
 using System.Net.Http.Json;
-using System.Text;
+using System.Text.Json.Nodes;
 using System.Text.Json;
+using System.Text;
 using Agentstration.Asc.Abstractions;
 using Agentstration.DataSources;
-using Agentstration.Flows;
+using Agentstration.DataSpaces;
 using Agentstration.Flows.Application;
+using Agentstration.Flows;
 using Agentstration.Identity.Contracts;
-using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
+using Agentstration.Knowledge;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Schemas;
@@ -17,8 +17,8 @@ using Agentstration.Storage.Contracts;
 using Agentstration.Tools.Contracts;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Management.Tests;
 
@@ -258,11 +258,17 @@ public sealed partial class DataSourceDatasetTests
         async Task<KnowledgeFlowTarget> TransformAsync(string name, params string[] bodies)
         {
             var flow = await PublishAsync(factory.Services, name, KnowledgeFlowContracts.ArtifactTransformation,
-                JsonSerializer.SerializeToElement(new { artifacts = bodies.Select((body, index) => new
+                JsonSerializer.SerializeToElement(new
                 {
-                    artifactId = name + "-" + index, kind = "inline", disposition = "publishable",
-                    mediaType = "application/json", contentBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(body))
-                }) }));
+                    artifacts = bodies.Select((body, index) => new
+                    {
+                        artifactId = name + "-" + index,
+                        kind = "inline",
+                        disposition = "publishable",
+                        mediaType = "application/json",
+                        contentBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(body))
+                    })
+                }));
             return new() { Name = flow.Flow.Name, ScopeRef = Owner, Version = flow.Version, UseActiveVersion = false };
         }
 
@@ -278,7 +284,7 @@ public sealed partial class DataSourceDatasetTests
                 DisplayName = "Atomic Knowledge",
                 StructuredOutput = design,
                 ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
-                DataSources = [new() { Name = "input", DataSource = new(input.Value.Name, Owner),
+                DataSources = [new() { Name = "input", DataSource = new(input.Value.Name, Owner), RefreshIfNecessary = true,
                     TransformationFlow = await TransformAsync("atomic-valid", """{"value":1}""") }]
             }
         }, default);

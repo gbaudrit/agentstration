@@ -396,4 +396,4 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 299. [ADR-0299 — Knowledge Snapshot orchestration records authority-owned phases](0299-knowledge-snapshot-orchestration-records-authority-owned-phases.md)
 
-300. [ADR-0300 — Knowledge retains exact DataSpace publications](0300-knowledge-retains-dataspace-publications.md)
+300. [ADR-0300 — Knowledge retains exact DataSpace publications (proposed)](0300-knowledge-retains-dataspace-publications.md)

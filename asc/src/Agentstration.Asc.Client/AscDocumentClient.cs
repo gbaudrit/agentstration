@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Agentstration.Asc.Abstractions;
-using ModelContextProtocol;
 using ModelContextProtocol.Client;
+using ModelContextProtocol;
 
 namespace Agentstration.Asc.Client;
 
@@ -102,9 +102,12 @@ public sealed class AscDocumentClient
         return result;
     }
 
-    public async Task<AscIngestionReceipt> IngestAsync(AscStructuredIngest request, CancellationToken ct = default)
+    public Task<AscIngestionReceipt> IngestAsync(AscStructuredIngest request, CancellationToken ct = default) =>
+        IngestAsync(request, null, ct);
+    public async Task<AscIngestionReceipt> IngestAsync(AscStructuredIngest request, IProgress<ProgressNotificationValue>? progress,
+        CancellationToken ct)
     {
-        var receipt = await CallAsync<AscIngestionReceipt>("ingest", request, ct);
+        var receipt = await CallAsync<AscIngestionReceipt>("ingest", request, ct, progress);
         AscValidation.Require(receipt.Target == Description.Selection.Target && receipt.Input == request.Input
             && receipt.LogicalDigest == AscStructuredEvidence.Digest(request.LogicalData)
             && AscStructuredEvidence.IsDigest(receipt.SourceDigest) && AscStructuredEvidence.IsDigest(receipt.MappingDigest)
@@ -173,7 +176,8 @@ public sealed class AscDocumentClient
             wire.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value), progress, cancellationToken: timeout.Token);
         AscValidation.Require(result.StructuredContent is { ValueKind: JsonValueKind.Object }, "invalid_result", "Structured document results are required.");
         var raw = result.StructuredContent.Value;
-        AscValidation.Require(raw.GetRawText().Length <= AscDocuments.MaximumResultBytes, "invalid_result", "Oversized document result.");
+        var maximumReplyBytes = operation == "ingest" ? AscDocuments.MaximumIngestionReceiptBytes : AscDocuments.MaximumResultBytes;
+        AscValidation.Require(System.Text.Encoding.UTF8.GetByteCount(raw.GetRawText()) <= maximumReplyBytes, "invalid_result", "Oversized document result.");
         var reply = AscValidation.Parse<AscDocumentReply<T>>(raw);
         AscValidation.Require(reply.AscVersion == AscContract.Version && reply.RequestId == args.GetProperty("requestId").GetString()
             && (reply.Error is not null) == (result.IsError == true)

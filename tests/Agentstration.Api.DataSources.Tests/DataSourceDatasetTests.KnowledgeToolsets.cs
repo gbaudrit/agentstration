@@ -1,23 +1,23 @@
-using System.Net;
 using System.Net.Http.Json;
-using System.Text;
+using System.Net;
 using System.Text.Json;
+using System.Text;
 using Agentstration.Agents;
 using Agentstration.DataSources;
-using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Contracts;
+using Agentstration.Flows;
 using Agentstration.Identity.Contracts;
-using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
+using Agentstration.Knowledge;
 using Agentstration.ModelProviders;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Tools.Contracts;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Management.Tests;
 
@@ -164,7 +164,7 @@ public sealed partial class DataSourceDatasetTests
         var aggregate = await Run(selected.Tool, new { snapshotId = a, query = new Dictionary<string, string> { ["$apply"] = "aggregate($count as Count,value with sum as Total)" } });
         Assert.AreEqual(2, aggregate.GetProperty("documentPage").GetProperty("groups")[0].GetProperty("Count").GetInt32());
         Assert.AreEqual(30, aggregate.GetProperty("documentPage").GetProperty("groups")[0].GetProperty("Total").GetInt32());
-        var records = await Run(selected.Tool, new { snapshotId = a, query = new { }, pageSize = 1 });
+        var records = await Run(selected.Tool, new { snapshotId = a, query = new Dictionary<string, string> { ["$orderby"] = "value asc" }, pageSize = 1 });
         var member = records.GetProperty("records").EnumerateArray().Single();
         Assert.AreEqual(0, member.GetProperty("memberOrdinal").GetInt32());
         Assert.AreEqual(member.GetProperty("artifactId").GetString(), records.GetProperty("documentArtifacts").EnumerateObject().Single().Value.GetString());
