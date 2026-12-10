@@ -1,5 +1,5 @@
-using System.Text.Json;
 using System.Text;
+using System.Text.Json;
 using Agentstration.Asc.Abstractions;
 using Agentstration.Asc.OData;
 using Agentstration.DataSpaces;
@@ -8,10 +8,10 @@ using Agentstration.Identity.Contracts;
 using Agentstration.JsonSchemaToEdm;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
-using Agentstration.Schemas.Contracts;
 using Agentstration.Schemas;
-using Agentstration.Storage.Contracts;
+using Agentstration.Schemas.Contracts;
 using Agentstration.Storage;
+using Agentstration.Storage.Contracts;
 using Microsoft.OData.Edm;
 
 namespace Agentstration.Infrastructure.Storage;
@@ -230,7 +230,11 @@ internal sealed class StructuredContentIngestion(
         var receipt = await storage.ExecuteAsync(target, Consumer(plan), binding, null, true,
             async (client, token) =>
             {
-                try { return await client.IngestAsync(request, progress, token); }
+                try
+                {
+                    var logicalDigest = AscStructuredEvidence.IngestionInputDigest(logical, plan.Mapping.GetProperty("sourcePointer").GetString()!, limits);
+                    return await client.IngestAsync(request, logicalDigest, progress, token);
+                }
                 catch (AscException error) when (error.Code == "schema_validation")
                 {
                     var path = error.SchemaViolation?.Path;

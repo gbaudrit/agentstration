@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Agentstration.Asc.Abstractions;
-using ModelContextProtocol.Client;
 using ModelContextProtocol;
+using ModelContextProtocol.Client;
 
 namespace Agentstration.Asc.Client;
 
@@ -103,13 +103,13 @@ public sealed class AscDocumentClient
     }
 
     public Task<AscIngestionReceipt> IngestAsync(AscStructuredIngest request, CancellationToken ct = default) =>
-        IngestAsync(request, null, ct);
-    public async Task<AscIngestionReceipt> IngestAsync(AscStructuredIngest request, IProgress<ProgressNotificationValue>? progress,
-        CancellationToken ct)
+        IngestAsync(request, null, null, ct);
+    public async Task<AscIngestionReceipt> IngestAsync(AscStructuredIngest request, string? expectedLogicalDigest,
+        IProgress<ProgressNotificationValue>? progress, CancellationToken ct)
     {
         var receipt = await CallAsync<AscIngestionReceipt>("ingest", request, ct, progress);
         AscValidation.Require(receipt.Target == Description.Selection.Target && receipt.Input == request.Input
-            && receipt.LogicalDigest == AscStructuredEvidence.Digest(request.LogicalData)
+            && receipt.LogicalDigest == (expectedLogicalDigest ?? AscStructuredEvidence.Digest(request.LogicalData))
             && AscStructuredEvidence.IsDigest(receipt.SourceDigest) && AscStructuredEvidence.IsDigest(receipt.MappingDigest)
             && receipt.Publication is { } publication && publication.Id == request.PublicationId
             && publication.SchemaDigest == receipt.Target.ModelDigest && AscStructuredEvidence.IsDigest(publication.Digest)

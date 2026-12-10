@@ -68,9 +68,12 @@ public static class AscStructuredEvidence
         return CanonicalDigest(data);
     }
 
-    public static string IngestionInputDigest(JsonElement data, string sourcePointer, AscStructuredIngestionLimits limits)
+    public static string IngestionInputDigest(JsonElement data, string? sourcePointer, AscStructuredIngestionLimits limits)
     {
-        AscDocumentValidation.ValidateIngestionInput(data, sourcePointer, limits);
+        if (sourcePointer is null)
+            AscDocumentValidation.ValidateJson(data, limits);
+        else
+            AscDocumentValidation.ValidateIngestionInput(data, sourcePointer, limits);
         return CanonicalDigest(data);
     }
 
