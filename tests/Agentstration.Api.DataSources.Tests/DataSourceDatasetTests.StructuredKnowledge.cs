@@ -12,6 +12,7 @@ using Agentstration.Knowledge.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Schemas.Contracts;
 using Agentstration.Schemas;
 using Agentstration.Storage.Contracts;
 using Agentstration.Tools.Contracts;
@@ -194,9 +195,11 @@ public sealed partial class DataSourceDatasetTests
         var entity = evolved.Where(entry => !entry.Key.StartsWith('$'))
             .SelectMany(entry => entry.Value!.AsObject()).Single(entry => entry.Key == "Record").Value!.AsObject();
         entity["newLabel"] = new JsonObject { ["$Nullable"] = true };
+        var evolvedBinding = StructuredStorageFixture.InlineSchema(JsonSerializer.SerializeToElement(evolved), model.Model.Format, model.Model.Dialect);
+        var reviewed = await factory.Services.GetRequiredService<ISchemaBindingResolver>().ResolveAsync("/model", evolvedBinding,
+            new(old.Address.ScopeRef, old.Address.Namespace, model.Model.Format), default);
         var adoption = await spaces.AdoptAsync(old.Address.ScopeRef, old.Address.Namespace, old.Address.Name,
-            new("2.0.0", model.Model.Format, StructuredStorageFixture.InlineSchema(JsonSerializer.SerializeToElement(evolved), model.Model.Format, model.Model.Dialect)),
-            space.ETag, default);
+            new("2.0.0", model.Model.Format, evolvedBinding, reviewed.DefinitionHash), space.ETag, default);
         var newer = adoption.Value.ModelRevisions.Last();
         var newerDesign = design with { Destination = old with { ModelRevisionUid = newer.Uid }, EntitySetUid = newer.EntitySets.Single().Uid };
         var secondFlow = await Normalize("normalize-structured-b", 99);

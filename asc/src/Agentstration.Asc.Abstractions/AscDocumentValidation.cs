@@ -122,6 +122,9 @@ public static class AscDocumentValidation
     public static void ValidatePublicationInvocation(JsonElement value, AscStructuredIngestionLimits limits) =>
         ValidateJson(value, 0, limits, publicationInvocation: true);
 
+    internal static void ValidatePublicationEvidence(JsonElement value, AscStructuredIngestionLimits limits) =>
+        ValidateJson(value, 0, limits, publicationArguments: true);
+
     public static void ValidateIngestionInvocation(JsonElement value, AscStructuredIngestionLimits limits) =>
         ValidateJson(value, 0, limits, ingestionInvocation: true);
 

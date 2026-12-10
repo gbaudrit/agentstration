@@ -28,8 +28,7 @@ public sealed partial class AscDocumentServer
             "unsupported_capability", "The provider does not implement the exact model and mapping combination.");
         AscValidation.Require(binding.Mapping.Content.TryGetProperty("sourcePointer", out var pointer)
             && pointer.ValueKind == JsonValueKind.String, "invalid_mapping", "A source pointer is required.");
-        AscDocumentValidation.ValidateIngestionInput(input.LogicalData, pointer.GetString()!, limits);
-        var logicalDigest = AscStructuredEvidence.Digest(input.LogicalData);
+        var logicalDigest = AscStructuredEvidence.IngestionInputDigest(input.LogicalData, pointer.GetString()!, limits);
         var accepted = await mapper.CheckModelAsync(context, ct);
         AscValidation.Require(accepted is not null && accepted.ModelDigest == binding.Model.Digest && accepted.Accepted,
             "incompatible_model", "The provider could not adopt the declared model and mapping.");

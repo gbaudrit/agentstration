@@ -287,7 +287,7 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
                 throw limits.PublicationCountExceeded(request.Documents.Count, "PostgreSQL prepare");
             AscValidation.Require(request.Documents.Select(d => d.Id).Distinct(StringComparer.Ordinal).Count() == request.Documents.Count,
                 "invalid_request", "Publication document identities must be unique.");
-            var digest = AscStructuredEvidence.PublicationDigest(request);
+            var digest = AscStructuredEvidence.PublicationDigest(request, limits);
             var selection = context with { Selection = context.Selection with { Publication = request.PublicationId } };
             await using var existing = Command(connection, transaction, selection,
                 "SELECT digest,count,model_digest FROM asc_jsonb.publications d WHERE " + PublicationPartition);

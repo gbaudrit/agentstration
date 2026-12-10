@@ -152,6 +152,7 @@ public sealed partial class DataSourceDatasetTests
     [TestMethod]
     [DataRow(0)]
     [DataRow(1_200)]
+    [DataRow(10_000)]
     public async Task StructuredDataSpaceReceiptRetainsZeroOrManyMembers(int count)
     {
         await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
