@@ -94,13 +94,16 @@ public sealed class SystemOperationsApiTests : ModelManagementApiTestBase
                 options.HttpMessageHandlerFactory = _ => factory.Server.CreateHandler();
                 options.Headers["X-Agentstration-Context"] = owner.Value;
             }).Build();
+        // Bound connection setup and each frame independently of earlier metadata reads.
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await connection.StartAsync(deadline.Token);
         await using var stream = connection.StreamAsync<SystemOperationsFrame>("WatchAsync", new SystemOperationsQuery(root, ns), deadline.Token).GetAsyncEnumerator(deadline.Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
         Assert.IsTrue(await stream.MoveNextAsync());
         var first = stream.Current;
         Assert.AreEqual("snapshot", first.Kind); Assert.AreEqual(1L, first.Sequence);
         Assert.AreEqual(root, first.Upsert!.NodeId);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
         using (scopes.PushSystem())
             await resources.DeleteExactAsync(new(owner, ns, AgentResourceKinds.Agent, "same-name"), agent.ETag, default);
         Assert.IsTrue(await stream.MoveNextAsync());
