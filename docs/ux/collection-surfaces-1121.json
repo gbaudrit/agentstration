@@ -18241,6 +18241,24 @@
       }
     },
     {
+      "id": "agent-run-causality",
+      "source": "src/Agentstration.Console.Components/Components/AgentRunCausality.razor",
+      "host": "console",
+      "routes": [
+        "/agents/{Name}/run",
+        "/runs/{RunId}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Preserve model-call order, correlated Tool attempts and exact navigation to the source run of a retry.",
+      "validation": "implementation-smoke; reusable-journey-deferred",
+      "verification": {
+        "sourceReviewed": true,
+        "trackingIssue": 1520,
+        "implementationPR": 1522,
+        "interpretation": "The implementation smoke verified Agent causality and retry navigation. The reusable scenario with Tool relationships is tracked in #1520."
+      }
+    },
+    {
       "id": "execution-token-chronology",
       "source": "src/Agentstration.Console.Components/Components/ExecutionTokenDetails.razor",
       "host": "console",
@@ -18488,6 +18506,11 @@
       "source": "src/Agentstration.Console.Components/Components/FlowRunTimeline.razor",
       "classification": "inventoried",
       "reason": "Functional collections are enumerated in the surface entries, including the compact-rollout reconciliation. Fixed navigation, tabs, enum options and schema-generated form fields remain controls, not extra collections."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/AgentRunCausality.razor",
+      "classification": "inventoried",
+      "reason": "The ordered model calls and their Tool relationships form one Agent execution diagnostics surface. Tool attempts reuse the shared attempt table."
     },
     {
       "source": "src/Agentstration.Console.Components/Components/ExecutionTokenDetails.razor",
