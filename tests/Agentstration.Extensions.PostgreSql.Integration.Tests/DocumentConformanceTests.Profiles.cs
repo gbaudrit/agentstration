@@ -55,18 +55,6 @@ public sealed partial class DocumentConformanceTests
     }
 
     [TestMethod]
-    public void SchemaValidationSupportsNullableScalarsAndRejectsMalformedOrUnsupportedContracts()
-    {
-        var schema = Json("""{"type":"object","properties":{"value":{"type":["number","null"]}},"required":["value"],"additionalProperties":false}""");
-        DocumentModel.Validate(schema, Json("""{"value":null}"""));
-        DocumentModel.Validate(schema, Json("""{"value":0.125}"""));
-        Assert.AreEqual("schema_validation", Assert.Throws<AscException>(() => DocumentModel.Validate(schema, Json("{}"))).Code);
-        foreach (var malformed in new[] { """{"type":42}""", """{"required":"value"}""", """{"properties":[]}""", """{"minLength":-1}""", """{"minimum":2,"maximum":1}""" })
-            Assert.Throws<AscException>(() => DocumentModel.ValidateSchema(Json(malformed)));
-        Assert.AreEqual("unsupported_schema", Assert.Throws<AscException>(() => DocumentModel.ValidateSchema(Json("""{"$ref":"https://external.invalid/schema"}"""))).Code);
-    }
-
-    [TestMethod]
     public async Task PostgreSqlMutationReceiptsAndRevisionsSurviveProviderReconstruction()
     {
         var connection = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");

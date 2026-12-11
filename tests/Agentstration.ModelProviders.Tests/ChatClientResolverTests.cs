@@ -17,6 +17,7 @@ public sealed class ChatClientResolverTests
     private const string ProviderId = "ollama-local";
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ResolverTraversesProfileDeploymentProviderAndTechnicalImplementation()
     {
         using var chatClient = new StubChatClient();
@@ -56,6 +57,7 @@ public sealed class ChatClientResolverTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ResolverPreservesProfileAndProviderNamespaces()
     {
         var profileNamespace = new ResourceNamespace("agentstration.sample-pack");
@@ -81,6 +83,7 @@ public sealed class ChatClientResolverTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ScopedResolverPreservesProfileOwnerAndAuthorizesProviderForThatOwner()
     {
         var tenantScope = ResourceScopeRef.Tenant(Guid.NewGuid());
@@ -108,6 +111,7 @@ public sealed class ChatClientResolverTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ResolverUsesGovernedEffectiveModelSpecificationForRuntimeCapabilities()
     {
         using var chatClient = new StubChatClient();
@@ -139,51 +143,56 @@ public sealed class ChatClientResolverTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public async Task UnknownProfileIsExplicit()
     {
-        var store = new StubProfileStore(configured: false);
-        await Assert.ThrowsExactlyAsync<ModelProfileNotFoundException>(async () => await store.GetRequiredAsync("missing"));
+        var resolver = CreateResolver(profiles: new StubProfileStore(configured: false));
+
+        await Assert.ThrowsExactlyAsync<ModelProfileNotFoundException>(async () => await resolver.ResolveAsync(ProfileId));
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public async Task UnknownDeploymentIsExplicit()
     {
-        var store = new StubDeploymentStore(configured: false);
-        await Assert.ThrowsExactlyAsync<ModelDeploymentNotFoundException>(async () => await store.GetRequiredAsync("missing"));
+        var resolver = CreateResolver(deployments: new StubDeploymentStore(configured: false));
+
+        await Assert.ThrowsExactlyAsync<ModelDeploymentNotFoundException>(async () => await resolver.ResolveAsync(ProfileId));
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public async Task UnknownProviderConfigurationIsExplicit()
     {
-        var store = new StubProviderStore(configured: false);
-        await Assert.ThrowsExactlyAsync<ModelProviderConfigurationNotFoundException>(async () => await store.GetRequiredAsync("missing"));
+        var resolver = CreateResolver(providers: new StubProviderStore(configured: false));
+
+        await Assert.ThrowsExactlyAsync<ModelProviderConfigurationNotFoundException>(async () => await resolver.ResolveAsync(ProfileId));
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task MissingTechnicalProviderImplementationIsExplicit()
     {
-        var resolver = new ChatClientResolver(
-            new StubProfileStore(),
-            new StubDeploymentStore(),
-            new StubProviderStore(),
-            new ModelProviderResolver([]),
-            new GenAiObservabilityOptions { Enabled = false },
-            NullLoggerFactory.Instance,
-            NullLogger<ChatClientResolver>.Instance);
+        var resolver = CreateResolver();
 
         await Assert.ThrowsExactlyAsync<ModelProviderNotFoundException>(async () => await resolver.ResolveAsync(ProfileId));
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ResolverEmitsChatTelemetryWithoutMessageContent()
     {
         const string secretPrompt = "secret-provider-prompt";
+        using var parent = new Activity("resolved-chat-test").SetIdFormat(ActivityIdFormat.W3C).Start();
         var stopped = new ConcurrentQueue<Activity>();
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == GenAiObservabilityOptions.ChatClientSourceName,
             Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = stopped.Enqueue
+            ActivityStopped = activity =>
+            {
+                if (activity.TraceId == parent.TraceId) stopped.Enqueue(activity);
+            }
         };
         ActivitySource.AddActivityListener(listener);
         using var chatClient = new StubChatClient();
@@ -203,6 +212,16 @@ public sealed class ChatClientResolverTests
         var emittedData = string.Join(' ', stopped.SelectMany(ActivityData));
         Assert.IsFalse(emittedData.Contains(secretPrompt, StringComparison.Ordinal));
     }
+
+    private static ChatClientResolver CreateResolver(IModelProfileStore? profiles = null,
+        IModelDeploymentStore? deployments = null, IModelProviderConfigurationStore? providers = null) =>
+        new(profiles ?? new StubProfileStore(),
+            deployments ?? new StubDeploymentStore(),
+            providers ?? new StubProviderStore(),
+            new ModelProviderResolver([]),
+            new GenAiObservabilityOptions { Enabled = false },
+            NullLoggerFactory.Instance,
+            NullLogger<ChatClientResolver>.Instance);
 
     private static IEnumerable<string> ActivityData(Activity activity) =>
         activity.TagObjects.Select(tag => $"{tag.Key}={tag.Value}")

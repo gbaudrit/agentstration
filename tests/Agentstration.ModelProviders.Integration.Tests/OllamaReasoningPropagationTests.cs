@@ -22,6 +22,7 @@ using ReasoningEffort = Agentstration.Models.ReasoningEffort;
 namespace Agentstration.ModelProviders.Tests;
 
 [TestClass]
+[TestCategory("Integration")]
 public sealed class OllamaReasoningPropagationTests
 {
     [TestMethod]

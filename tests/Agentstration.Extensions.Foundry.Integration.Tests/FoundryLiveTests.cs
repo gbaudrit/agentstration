@@ -6,6 +6,7 @@ using Agentstration.Extensions.Foundry;
 namespace Agentstration.ModelProviders.Tests;
 
 [TestClass]
+[TestCategory("Integration")]
 [DoNotParallelize]
 public sealed class FoundryLiveTests
 {

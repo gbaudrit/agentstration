@@ -10,6 +10,7 @@ using OllamaSharp;
 namespace Agentstration.ModelProviders.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 public sealed class AepVerticalTests
 {
     [TestMethod]

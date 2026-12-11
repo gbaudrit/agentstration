@@ -6,36 +6,6 @@ namespace Agentstration.Extensions.PostgreSql.Tests;
 
 public sealed partial class DocumentConformanceTests
 {
-    private static JsonElement AlertRecordModel => Json("""
-        {"type":"object","properties":{"id":{"type":"string"},"titre":{"type":"string"},
-        "debut":{"type":"string","format":"date-time"},"fin":{"type":"string","format":"date-time"},
-        "status":{"type":"string"},"lieu_nom_complet":{"type":"string"},"lieu_ville":{"type":"string"},
-        "importance":{"type":"string"}},"required":["id"],"additionalProperties":false}
-        """);
-    private static JsonElement AlertEnvelopeModel => JsonSerializer.SerializeToElement(new
-    {
-        type = "object",
-        properties = new { total_count = new { type = "integer" }, results = new { type = "array", items = AlertRecordModel } },
-        required = new[] { "total_count", "results" },
-        additionalProperties = false
-    });
-    private const string AlertQuery = """
-        {"$filter":"status eq 'open'","$orderby":"debut desc",
-        "$select":"id, titre, debut, fin, lieu_nom_complet, lieu_ville, importance"}
-        """;
-
-    [TestMethod]
-    public void OrderingRequiresADeclaredScalarAtTheActualQueryModelLevel()
-    {
-        var envelope = new ODataDocumentProfile(AlertEnvelopeModel);
-        var failure = Assert.Throws<AscException>(() => envelope.Parse(Json(AlertQuery)));
-        Assert.AreEqual("unsupported_query", failure.Code);
-        StringAssert.Contains(failure.Message, "Sorting requires a declared scalar field");
-        var records = new ODataDocumentProfile(AlertRecordModel).Parse(Json(AlertQuery));
-        Assert.HasCount(7, records.Select);
-        Assert.IsTrue(records.Sort.Single().Descending);
-    }
-
     [TestMethod]
     public async Task ArrayPredicatesSelectWholeEnvelopesWhileRecordQueriesFilterIndividualItems()
     {

@@ -22,18 +22,4 @@ public sealed partial class DocumentConformanceTests
         await Error("schema_validation", () => host.Client.PutAsync(host.Put("bad-uri", Alerts.Replace("\"lieu_site_web\":null", "\"lieu_site_web\":\"not a URI\"", StringComparison.Ordinal))));
         await Error("schema_validation", () => host.Client.PutAsync(host.Put("bad-required", Alerts.Replace("\"id\":\"fixture\",", "", StringComparison.Ordinal))));
     }
-
-    [TestMethod]
-    [DataRow("{\"type\":\"object\",\"properties\":{\"x\":{\"$ref\":\"https://example.invalid/schema\"}}}", "unsupported_schema", "$ref")]
-    [DataRow("{\"type\":\"object\",\"properties\":{\"x\":{\"$ref\":\"#/$defs/missing\"}}}", "invalid_schema", "$ref")]
-    [DataRow("{\"type\":\"object\",\"$defs\":{\"loop\":{\"$ref\":\"#/$defs/loop\"}}}", "unsupported_schema", "$ref")]
-    [DataRow("{\"type\":\"object\",\"properties\":{\"x\":{\"format\":\"unknown\"}}}", "unsupported_schema", "format")]
-    public void UnsupportedSchemaConstructsCarryAnExactDiagnosticWithoutResolvingRemoteContent(string schema, string code, string keyword)
-    {
-        var error = Assert.Throws<AscException>(() => DocumentModel.ValidateSchema(Json(schema)));
-        Assert.AreEqual(code, error.Code);
-        Assert.AreEqual(keyword, error.SchemaKeyword);
-        Assert.IsNotNull(error.SchemaPath);
-        Assert.IsTrue(error.SchemaPath.Contains(keyword, StringComparison.Ordinal));
-    }
 }

@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Agentstration.ModelProviders.Tests;
 
 [TestClass]
+[TestCategory("Integration")]
 public sealed class InferenceTimeoutTests
 {
     [TestMethod]

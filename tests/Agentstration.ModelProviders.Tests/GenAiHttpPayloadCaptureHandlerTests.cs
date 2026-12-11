@@ -12,17 +12,22 @@ namespace Agentstration.ModelProviders.Tests;
 public sealed class GenAiHttpPayloadCaptureHandlerTests
 {
     [TestMethod]
+    [TestCategory("Component")]
     public async Task CaptureLogsRedactedJsonAndPreservesTransportBodies()
     {
         const string requestJson = "{\"model\":\"qwen3\",\"messages\":[{\"content\":\"inspect this prompt\"}],\"api_key\":\"request-secret\",\"secretAccess\":[{\"secretCapability\":\"secret-handle\"}]}";
         const string responseJson = "{\"message\":{\"content\":\"answer\"},\"access_token\":\"response-secret\",\"secretValueBase64\":\"secret-value\"}";
         var logger = new RecordingLogger();
+        using var parent = new Activity("capture-test").SetIdFormat(ActivityIdFormat.W3C).Start();
         var stopped = new ConcurrentQueue<Activity>();
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == GenAiHttpPayloadCaptureHandler.TelemetrySourceName,
             Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = stopped.Enqueue
+            ActivityStopped = activity =>
+            {
+                if (activity.TraceId == parent.TraceId) stopped.Enqueue(activity);
+            }
         };
         ActivitySource.AddActivityListener(listener);
         string? transportedRequest = null;
@@ -75,6 +80,7 @@ public sealed class GenAiHttpPayloadCaptureHandlerTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task CaptureTruncatesPayloadAndCanBeDisabled()
     {
         var logger = new RecordingLogger();
@@ -106,6 +112,7 @@ public sealed class GenAiHttpPayloadCaptureHandlerTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task GeneralHttpDiagnosticsOwnsCaptureWhenBothFeaturesAreEnabled()
     {
         var logger = new RecordingLogger();
@@ -133,6 +140,7 @@ public sealed class GenAiHttpPayloadCaptureHandlerTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public void OptionsRejectPayloadCaptureOutsideDevelopmentAndInvalidLimits()
     {
         var enabled = new GenAiObservabilityOptions
