@@ -11,6 +11,7 @@ public sealed class ToolGovernanceAuditReader(
     IRuntimeRunStore runtimeRuns,
     IFlowRepository flowRuns,
     ICurrentRequestContext requestContext,
+    IRuntimeRunExecutionScope runtimeExecutionScope,
     ToolResponseCaptures? captures = null) : IToolGovernanceAuditReader
 {
     public async Task<ToolResponseCapture?> GetResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken = default)
@@ -36,13 +37,13 @@ public sealed class ToolGovernanceAuditReader(
         Validate(query);
         if (modelCallId == Guid.Empty)
             throw new ToolGovernanceAuditValidationException("model_call_required", "A model call is required.");
-        query = await AuthorizeCaptureAsync(query, cancellationToken);
+        query = await AuthorizeCaptureAsync(query, cancellationToken, prompt);
         if (captures is null) return null;
         return prompt ? await captures.ReadModelPromptAsync(query, modelCallId, cancellationToken)
             : await captures.ReadModelInputAsync(query, modelCallId, cancellationToken);
     }
 
-    private async Task<ToolGovernanceAuditQuery> AuthorizeCaptureAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken)
+    private async Task<ToolGovernanceAuditQuery> AuthorizeCaptureAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken, bool prompt = false)
     {
         var current = requestContext.Current;
         var logicalScope = requestContext.AccessMode switch
@@ -65,8 +66,13 @@ public sealed class ToolGovernanceAuditReader(
         else
         {
             var scope = RuntimeScope(query.ScopeRef) with { LogicalScopeRef = logicalOverride };
-            var stored = await runtimeRuns.GetExactAsync(query.ScopeRef, query.RunId, cancellationToken);
-            if (stored is null || stored.Value.Scope != scope)
+            if (prompt)
+            {
+                try { await runtimeExecutionScope.ValidateReadAsync(scope, cancellationToken); }
+                catch (RuntimeRunValidationException) { throw new ToolGovernanceAuditRunNotFoundException(query.RunId); }
+            }
+            var storedScope = (await runtimeRuns.GetExactAsync(query.ScopeRef, query.RunId, cancellationToken))?.Value.Scope;
+            if (storedScope is null || (prompt ? storedScope with { PrincipalId = scope.PrincipalId } : storedScope) != scope)
                 throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
         }
         return query;

@@ -10,6 +10,111 @@ namespace Agentstration.Web.Tests;
 public sealed class ExecutionInspectionTests
 {
     [TestMethod]
+    public void OpenPromptStaysWithItsActivityEventWhenAnEarlierModelCallArrives()
+    {
+        using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var audit = new CaptureClient(new("retained prompt", 15));
+        context.Services.AddSingleton<IToolGovernanceAuditClient>(audit);
+        var run = InspectionRun();
+        RuntimeRunEvent Model(long sequence) => Entry(run, sequence, RuntimeRunEventKind.ModelCallCompleted) with
+        {
+            ModelCall = new(Guid.NewGuid(), "collector", null, DateTimeOffset.UnixEpoch, true, false, false, new())
+            {
+                HasPrompt = true
+            }
+        };
+        var earlier = Model(1);
+        var later = Model(2);
+        var rendered = context.Render<FlowRunTimeline>(parameters => parameters
+            .Add(value => value.Events, ExecutionInspectionProjection.RuntimeActivity(run, [later]))
+            .Add(value => value.View, FlowRunTimeline.TimelineView.Activity)
+            .Add(value => value.Owner, ToolExecutionOwnerKind.RuntimeRun));
+        rendered.Find(".response-trigger").Click();
+
+        rendered.Render(parameters => parameters
+            .Add(value => value.Events, ExecutionInspectionProjection.RuntimeActivity(run, [later, earlier])));
+
+        var rows = rendered.FindAll(".flow-timeline-item");
+        Assert.HasCount(2, rows);
+        Assert.IsNull(rows[0].QuerySelector("dialog"));
+        Assert.AreEqual("retained prompt", rows[1].QuerySelector("dialog pre")!.TextContent);
+        Assert.AreEqual((run.ExecutionScopeRef, run.Id, later.ModelCall!.Id), audit.PromptRequest);
+        Assert.AreEqual(1, audit.Reads);
+    }
+
+    [TestMethod]
+    public void CausalitySeparatesInvocationsWhenTheProviderReusesACallId()
+    {
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var run = InspectionRun();
+        var callId = Guid.NewGuid();
+        RuntimeRunEvent Model(long sequence, bool requested, bool received) =>
+            Entry(run, sequence, RuntimeRunEventKind.ModelCallCompleted) with
+            {
+                ModelCall = new(Guid.NewGuid(), "collector", null, DateTimeOffset.UnixEpoch, true, requested, received, new())
+                {
+                    RequestedToolCallIds = requested ? [callId] : [],
+                    ReceivedToolCallIds = received ? [callId] : []
+                }
+            };
+        RuntimeRunEvent Tool(long sequence, string invocation, RuntimeRunEventKind kind) => Entry(run, sequence, kind) with
+        {
+            ToolCall = new()
+            {
+                Id = callId.ToString(),
+                InvocationId = invocation,
+                ToolId = "lookup",
+                Name = "lookup",
+                State = kind == RuntimeRunEventKind.ToolCallStarted ? RuntimeRunState.Running : RuntimeRunState.Succeeded,
+                StartedAt = DateTimeOffset.UnixEpoch
+            }
+        };
+        var rendered = context.Render<AgentRunCausality>(parameters => parameters.Add(value => value.Run, run).Add(value => value.Events,
+            [
+                Tool(1, "unlinked", RuntimeRunEventKind.ToolCallStarted),
+                Tool(2, "unlinked", RuntimeRunEventKind.ToolCallCompleted),
+                Model(3, requested: true, received: false),
+                Tool(4, "first", RuntimeRunEventKind.ToolCallStarted),
+                Tool(5, "first", RuntimeRunEventKind.ToolCallCompleted),
+                Model(6, requested: true, received: true),
+                Tool(7, "second", RuntimeRunEventKind.ToolCallStarted),
+                Tool(8, "second", RuntimeRunEventKind.ToolCallCompleted),
+                Model(9, requested: false, received: true)
+            ]));
+
+        var tables = rendered.FindComponents<ExecutionToolCalls>();
+        CollectionAssert.AreEqual(new[] { "first", "first", "second", "second", "unlinked" },
+            tables.Select(table => table.Instance.Calls.Single().InvocationId).ToArray());
+    }
+
+    private static RuntimeRun InspectionRun()
+    {
+        var workspace = new WorkspaceId(Guid.NewGuid());
+        return new RuntimeRun
+        {
+            Id = "run-1",
+            Name = "run-1",
+            WorkspaceId = workspace,
+            Scope = RuntimeRunScope.Workspace(Guid.NewGuid(), workspace, Guid.NewGuid()),
+            Properties = new() { Agent = new("collector", 1), Input = new() { Messages = [] }, Execution = new() },
+            Status = new() { State = RuntimeRunState.Succeeded, CreatedAt = DateTimeOffset.UnixEpoch }
+        };
+    }
+
+    private static RuntimeRunEvent Entry(RuntimeRun run, long sequence, RuntimeRunEventKind kind) => new()
+    {
+        ScopeRef = run.ExecutionScopeRef,
+        EventId = Guid.NewGuid(),
+        RunId = run.Id,
+        Kind = kind,
+        Sequence = sequence,
+        Timestamp = DateTimeOffset.UnixEpoch
+    };
+
+    [TestMethod]
     public void RuntimeTimelineShowsBothModelCallsAndKeepsToolEstimatesOutOfTheCumulativeTotal()
     {
         using var context = new BunitContext();

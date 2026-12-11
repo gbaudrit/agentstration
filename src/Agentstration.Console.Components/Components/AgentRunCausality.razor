@@ -15,17 +15,10 @@
     </dl>
 </article>
 @{
-    var tools = ExecutionInspectionProjection.RuntimeTools(Run, Events);
-    var models = Events.Select(entry => entry.ModelCall).OfType<RuntimeModelCall>()
-        .DistinctBy(call => call.Id).OrderBy(call => call.StartedAt).ToArray();
-    var linked = new HashSet<Guid>();
+    var (calls, otherTools) = ExecutionInspectionProjection.RuntimeCausality(Run, Events);
 }
-@foreach (var call in models)
+@foreach (var (call, requested, received) in calls)
 {
-    var requested = MatchingTools(tools, call.RequestedToolCallIds);
-    var received = MatchingTools(tools, call.ReceivedToolCallIds);
-    linked.UnionWith(call.RequestedToolCallIds);
-    linked.UnionWith(call.ReceivedToolCallIds);
     <article @key="call.Id" class="panel agent-causality-call">
         <div class="agent-causality-heading">
             <h2>@Inspection["ModelCall"] · @(call.Model ?? call.AgentName)</h2>
@@ -45,9 +38,6 @@
         }
     </article>
 }
-@{
-    var otherTools = tools.Where(tool => !Guid.TryParse(tool.CallId, out var id) || !linked.Contains(id)).ToArray();
-}
 @if (otherTools.Length > 0)
 {
     <article class="panel agent-causality-call">
@@ -60,7 +50,4 @@
     [Parameter, EditorRequired] public RuntimeRun Run { get; set; } = default!;
     [Parameter, EditorRequired] public IReadOnlyList<RuntimeRunEvent> Events { get; set; } = [];
     [Parameter] public string? RetrySourceUrl { get; set; }
-
-    private static InspectionToolCall[] MatchingTools(IReadOnlyList<InspectionToolCall> tools, IReadOnlyList<Guid> ids) =>
-        ids.Count == 0 ? [] : tools.Where(tool => Guid.TryParse(tool.CallId, out var id) && ids.Contains(id)).ToArray();
 }

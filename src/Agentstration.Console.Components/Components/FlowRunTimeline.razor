@@ -85,7 +85,7 @@
         <ol class="flow-timeline-list" aria-live="polite">
             @foreach (var item in Activity)
             {
-                <li class="flow-timeline-item @Tone(item)">
+                <li @key="(item.Scope, item.RunId, item.FirstSequence, item.Type)" class="flow-timeline-item @Tone(item)">
                     <time datetime="@item.Timestamp.ToString("O", CultureInfo.InvariantCulture)">@item.Timestamp.ToLocalTime().ToString("T", CultureInfo.CurrentCulture)</time>
                     <span class="flow-timeline-node"></span>
                     <div class="flow-timeline-content">
