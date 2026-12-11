@@ -134,10 +134,13 @@ public abstract class KnowledgeAccessMcpTool(KnowledgeAccessService access, Know
             var stored = await sources.ResolveForUseAsync(id, consumer, cancellationToken);
             if (stored.Value.Uid != source.Uid) throw new KnowledgeAccessException("knowledge_access_source_changed", "The source identity changed.");
             var request = invocation.Arguments.GetProperty("request");
+            var agent = invocation.CallerKind == ToolDefinitionCallerKind.Agent
+                || invocation.CallerKind == ToolDefinitionCallerKind.Flow && invocation.CallerId?.StartsWith("agent:", StringComparison.Ordinal) == true;
             object result = Operation switch
             {
-                KnowledgeSourceOperation.Describe => await access.DescribeAsync(id, request.Deserialize<KnowledgeDescribeRequest>(Json)!, cancellationToken, invocation.ExposedTools, invocation.CallerKind == ToolDefinitionCallerKind.Agent),
-                KnowledgeSourceOperation.StructuredQuery => await access.QueryDocumentsAsync(id, request.Deserialize<KnowledgeDocumentQueryRequest>(Json)!, cancellationToken),
+                KnowledgeSourceOperation.Describe => await access.DescribeAsync(id, request.Deserialize<KnowledgeDescribeRequest>(Json)!, cancellationToken, invocation.ExposedTools, agent),
+                KnowledgeSourceOperation.StructuredQuery => await access.QueryDocumentsAsync(id, request.Deserialize<KnowledgeDocumentQueryRequest>(Json)!,
+                    agent || invocation.CallerKind == ToolDefinitionCallerKind.Mcp, cancellationToken),
                 KnowledgeSourceOperation.Read => await access.ReadAsync(id, request.Deserialize<KnowledgeReadRequest>(Json)!, cancellationToken),
                 KnowledgeSourceOperation.SearchRegex => await access.SearchRegexAsync(id, request.Deserialize<KnowledgeRegexRequest>(Json)!, cancellationToken),
                 _ => await access.GetStatusAsync(id, request.Deserialize<KnowledgeStatusRequest>(Json)!, cancellationToken)

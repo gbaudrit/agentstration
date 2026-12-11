@@ -43,8 +43,12 @@ public sealed partial class KnowledgeAccessService
         catch (DataSpaceException error) { throw DocumentDiagnostic(error); }
     }
 
+    public Task<KnowledgeAccessResult> QueryDocumentsAsync(KnowledgeSourceId id,
+        KnowledgeDocumentQueryRequest request, CancellationToken ct) =>
+        QueryDocumentsAsync(id, request, waitForPreparation: false, ct);
+
     public async Task<KnowledgeAccessResult> QueryDocumentsAsync(KnowledgeSourceId id,
-        KnowledgeDocumentQueryRequest request, CancellationToken ct)
+        KnowledgeDocumentQueryRequest request, bool waitForPreparation, CancellationToken ct)
     {
         var source = await SourceAsync(id, true, ct);
         var gateway = DocumentGateway();
@@ -96,7 +100,8 @@ public sealed partial class KnowledgeAccessService
                 && Open(preparation, "preparation", source).PreparationQueryHash != fingerprint)
                 throw new KnowledgeAccessException("knowledge_documents_preparation_parameters", "Retry preparation with the same contribution, profile, query and page size.");
 
-            var selection = await SelectAsync(source, request.SnapshotId, request.PreparationId, ct);
+            var selection = await SelectAsync(source, request.SnapshotId, request.PreparationId,
+                waitForPreparation ? ToolPreparationWait : ClientPreparationWait, ct);
             if (selection.Pending is { } pending)
             {
                 return pending.State == "preparing" && pending.PreparationId is { } preparationId

@@ -321,14 +321,22 @@ starting automatic preparation. A historical Snapshot uses its own adopted model
 and reauthorizes access. The API accepts an optional exact profile constraint.
 A query returns one of these states.
 
-- `preparing` supplies `preparationId` and `retryAfterMilliseconds`. Retry after
-  the interval with the same contribution, query, page size and optional profile.
+- `preparing` supplies `preparationId` and `retryAfterMilliseconds`. Add the
+  identifier to the original arguments and retry after the interval. Keep the
+  same contribution, query, page size and optional profile.
 - `ready` returns the exact `snapshotId`, page and optional `nextCursor`. Continue
   with that cursor and the same contribution. Published Tools bind the contribution.
 - `empty` identifies the Snapshot whose query returned no matches.
 - `failed` reports a terminal preparation failure. A rejected request returns a
   problem response with a stable diagnostic. An Agent receives a bounded
   `{state:"failed", error:{code,message}}` result for correctable Tool errors.
+
+A Query Tool invoked by a platform Agent or through MCP waits on the existing
+preparation for up to 60 seconds within the same invocation, then queries the
+exact Snapshot if it is ready. REST and Console callers can use the continuation
+immediately. If the Tool wait expires, the preparation continues and the same
+continuation remains available. The relay's default invocation timeout is 90 seconds, and a caller
+can cancel earlier.
 
 Omit unused options. Use field predicates such as `status eq 'active'` and select
 or sort by fields on the exact entity set. Use `publishedAt desc` for Nantes news
@@ -376,10 +384,11 @@ retrying. Legacy explicit publication calls without a digest still calculate
 current eligibility, but do not assert a previous review.
 
 Every new exposure includes a source-owned describe relay. Its immutable
-`exposure` and `exposureScope` are fixed internally. The caller uses
-`{ "request": {} }` for a compact input catalogue (`detailLevel: "overview"`),
-then calls the selected input's returned `describeTool` with `describeArguments`
-(normally `{}` for new publications) for its contracts (`detailLevel: "input"`).
+`exposure` and `exposureScope` are fixed internally. Call the source overview
+with `{}` for a compact input catalogue (`detailLevel: "overview"`), then call
+the selected contribution's `describeTool` with its `describeArguments` (normally
+`{}`) for its contracts (`detailLevel: "input"`). Both calls can omit
+`snapshotId` to use the active Snapshot when available.
 The input-level Tool pins the exact published input internally; callers cannot
 supply or override the fixed `input`. New publications accept `snapshotId` directly
 at Tool level. Other declared access parameters (`pageSize`, `cursor`, `pattern`,
@@ -396,8 +405,10 @@ model instructions follow each assigned immutable contract. To adopt the flat
 layout, refresh the proposal, publish a new version and update the consumer pin.
 The source-wide describe still accepts exact exposed route identifiers or
 unambiguous binding names; unknown, ambiguous and unassigned inputs are refused. Discovery also returns
-`invocationInstructions` with complete argument-envelope examples. Detailed input
-metadata separates whole-Artifact `schemas` from object-level `recordSchemas`.
+`invocationInstructions` for the current detail level. The detailed response
+exposes the contribution's data Tools and guides the caller to use them. It
+omits describe routes. Detailed input metadata separates whole-Artifact
+`schemas` from object-level `recordSchemas`.
 One Artifact may contain several records; contribution queries select its exact
 member IDs, and `documentArtifacts`/`records` retain the logical Artifact and
 member ordinal across pages. Access relays
@@ -430,10 +441,11 @@ Business descriptions are live metadata: a nonempty input override wins over
 the bound Data Source description. Updating these descriptions/display names
 preserves executable generations and existing publications; ETags still change.
 Presentation is refreshed for runtime Tool descriptions and for describe calls.
-The runtime system prompt lists only Knowledge Sources with an actually assigned
-describe Tool and instructs the Agent to discover all available sources/inputs,
-consult each exposed input with focused data operations before synthesis, and
-report unavailable or unconsulted inputs. Discovery alone is not data consultation.
+The runtime system prompt lists assigned source overview Tools separately from
+assigned contribution describe Tools. The Agent can call a contribution's
+describe directly when no overview is assigned for its source. After reading
+the desired contracts, the Agent consults each exposed input with focused data
+operations and reports unavailable or unconsulted inputs. Discovery alone is not data consultation.
 The Agent is instructed to invoke needed Tools rather than end with a plan or a
 promise of future calls, and to finish with the requested result or a specific
 blocker. Runtime continuation still depends on actual structured Tool calls;

@@ -56,7 +56,7 @@ public sealed partial class KnowledgeAccessService
                 && (t.Contribution.BindingName == request.Input || KnowledgeContributions.InputId(t) == request.Input))
                 .Select(t => t.Contribution!).Distinct().ToArray();
             if (matches.Length != 1)
-                throw new KnowledgeAccessException("knowledge_describe_input_not_exposed", "Use an input returned by discovery. Call describe with request: {} and copy its describeTool and describeArguments. Unknown, ambiguous or unassigned inputs cannot be described.");
+                throw new KnowledgeAccessException("knowledge_describe_input_not_exposed", "Use an exact input identifier from the source overview. Follow the overview Tool's declared argument layout. Unknown, ambiguous or unassigned inputs cannot be described.");
             selectedInput = matches[0];
         }
         var detailed = selectedInput is not null;
@@ -67,6 +67,8 @@ public sealed partial class KnowledgeAccessService
             foreach (var tool in available) presented.Add(await metadata.PresentAsync(source, tool, ct));
             available = presented.ToArray();
         }
+        var sourceDescribe = detailed ? null : operations.FirstOrDefault(o =>
+            o.Operation == KnowledgeSourceOperation.Describe && o.Proposal?.Contribution is null);
         var contributions = new List<KnowledgeContributionDescription>();
         foreach (var selection in available.Where(t => t.Contribution is not null)
             .Select(t => t.Contribution!).Distinct())
@@ -76,7 +78,9 @@ public sealed partial class KnowledgeAccessService
             var candidate = available.First(t => t.Contribution == selection);
             var business = metadata is null ? new KnowledgeBusinessDescription(candidate.BusinessDescription, "published")
                 : await metadata.DescriptionAsync(source, selection, candidate.BusinessDescription, ct);
-            var inputDescribe = operations.FirstOrDefault(o => o.Operation == KnowledgeSourceOperation.Describe && o.Proposal?.Contribution == selection);
+            var inputDescribe = detailed ? null : operations.FirstOrDefault(o =>
+                o.Operation == KnowledgeSourceOperation.Describe && o.Proposal?.Contribution == selection);
+            var describe = inputDescribe ?? sourceDescribe;
             var publications = new List<KnowledgeQueryablePublication>();
             if (detailed && structuredDocuments is not null)
             {
@@ -102,9 +106,9 @@ public sealed partial class KnowledgeAccessService
                 detailed ? input?.AcquisitionId : null, detailed ? input?.AcquiredAt : null)
             {
                 Input = available.Where(t => t.Contribution == selection).Select(KnowledgeContributions.InputId).FirstOrDefault(value => value is not null) ?? selection.BindingName,
-                DescribeTool = inputDescribe?.CallableName ?? operations.FirstOrDefault(o => o.Operation == KnowledgeSourceOperation.Describe && o.Proposal?.Contribution is null)?.CallableName,
+                DescribeTool = describe?.CallableName,
                 InputFixed = inputDescribe is not null,
-                FlatArguments = KnowledgeToolMetadataService.UsesFlatArguments(candidate.InputSchema),
+                FlatArguments = KnowledgeToolMetadataService.UsesFlatArguments(describe?.Proposal?.InputSchema ?? candidate.InputSchema),
                 RecordSchemas = detailed ? publications.Select(publication => publication.Contract.Schema)
                     .Concat(artifacts.Where(a => a.Content?.DataSpace is null && a.RecordContract?.Schema is not null)
                         .Select(a => a.RecordContract!.Schema!.Value)).DistinctBy(schema => schema.GetRawText()).ToArray() : [],
@@ -114,18 +118,22 @@ public sealed partial class KnowledgeAccessService
                 MediaTypes = artifacts.Select(a => a.MediaType).Distinct(StringComparer.Ordinal).ToArray()
             });
         }
+        var visibleTools = detailed ? available.Where(t => t.Operation != KnowledgeSourceOperation.Describe).ToArray() : available;
+        var invocation = detailed
+            ? "This contribution is already described. Use recordSchemas to choose fields and call an assigned data Tool for this contribution."
+            : "This is the source overview. To obtain a contribution's contracts, use its describeTool and describeArguments when supplied.";
         var result = new KnowledgeStructureDescription(source.Definition.DisplayName, source.Definition.Description,
             exposure.Version, exposure.Proposal.Digest, view?.Snapshot.Name,
             !source.Definition.Enabled ? "disabled" : view is null ? "not_published" : view.LifecycleState.ToString().ToLowerInvariant(),
             view?.ContentAvailability ?? KnowledgeContentAvailability.Unknown,
-            detailed ? available : [],
-            operations.Where(o => selectedInput is null || o.Proposal?.Contribution == selectedInput)
+            detailed ? visibleTools : [],
+            operations.Where(o => !detailed || o.Operation != KnowledgeSourceOperation.Describe && o.Proposal?.Contribution == selectedInput)
                 .Select(o => o with { Proposal = null }).ToArray(), contributions)
         {
             DetailLevel = detailed ? "input" : "overview",
-            InvocationInstructions = (available.Any(tool => KnowledgeToolMetadataService.UsesFlatArguments(tool.InputSchema))
-                ? KnowledgeToolMetadataService.FlatArgumentGuidance : KnowledgeToolMetadataService.ArgumentGuidance).Trim(),
-            ToolSummaries = available.Select(t => new KnowledgeToolSummary(t.Route, t.Operation, t.DisplayName, null, t.Contribution)).ToArray()
+            InvocationInstructions = invocation + (available.Any(tool => KnowledgeToolMetadataService.UsesFlatArguments(tool.InputSchema))
+                ? KnowledgeToolMetadataService.FlatArgumentGuidance : KnowledgeToolMetadataService.ArgumentGuidance),
+            ToolSummaries = visibleTools.Select(t => new KnowledgeToolSummary(t.Route, t.Operation, t.DisplayName, null, t.Contribution)).ToArray()
         };
         if (System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(result, Json).Length > 196608)
             throw Error("knowledge_structure_limit");

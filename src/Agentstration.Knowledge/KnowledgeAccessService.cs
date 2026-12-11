@@ -42,6 +42,8 @@ public sealed partial class KnowledgeAccessService(
     KnowledgeToolMetadataService? metadata = null, IDataSpacePublicationQuery? structured = null)
 {
     private readonly IDataSpacePublicationQuery? structuredDocuments = structured;
+    private static readonly TimeSpan ClientPreparationWait = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan ToolPreparationWait = TimeSpan.FromSeconds(60);
     public const string SessionKind = "KnowledgeReadSession";
     public const int MaximumCharacters = 32_768;
     public const int MaximumDocumentBytes = 1_048_576;
@@ -150,8 +152,12 @@ public sealed partial class KnowledgeAccessService(
                 || KnowledgeFreshness.RequiresRefresh(binding, evidence?.AcquiredAt, clock);
         }));
 
+    private Task<(KnowledgeSnapshotResource? Snapshot, KnowledgeAccessResult? Pending)> SelectAsync(
+        KnowledgeSourceResource source, string? snapshotId, string? preparationId, CancellationToken ct) =>
+        SelectAsync(source, snapshotId, preparationId, ClientPreparationWait, ct);
+
     private async Task<(KnowledgeSnapshotResource? Snapshot, KnowledgeAccessResult? Pending)> SelectAsync(
-        KnowledgeSourceResource source, string? snapshotId, string? preparationId, CancellationToken ct)
+        KnowledgeSourceResource source, string? snapshotId, string? preparationId, TimeSpan preparationWait, CancellationToken ct)
     {
         if (snapshotId is not null && preparationId is not null) throw Error("knowledge_access_selection_invalid");
         if (snapshotId is not null) return (await ExactAsync(source, snapshotId, ct), null);
@@ -178,7 +184,9 @@ public sealed partial class KnowledgeAccessService(
         var task = work.Value;
         _ = task.ContinueWith(fault => _ = fault.Exception, CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-        var finished = await Task.WhenAny(task, Task.Delay(TimeSpan.FromMilliseconds(150), ct));
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var finished = await Task.WhenAny(task, Task.Delay(preparationWait, clock, wait.Token));
+        await wait.CancelAsync();
         ct.ThrowIfCancellationRequested();
         if (finished != task) return (null, new()
         {

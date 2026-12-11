@@ -124,7 +124,12 @@ public sealed partial class KnowledgeMetadataTests
                 Digest = "proposal-a",
                 ToolSetName = "supplier-access",
                 Tools = [candidate]
-            }
+            },
+            Operations = [new()
+            {
+                Operation = KnowledgeSourceOperation.Describe, Route = "describe", Capability = "knowledge.describe",
+                CallableName = "supplier-describe", Tool = new("supplier-describe", f.Source.ScopeRef)
+            }]
         });
         f.Authorization.Denied.UnionWith([Agentstration.Identity.Contracts.AuthorizationPermissions.RunsExecute, Agentstration.Identity.Contracts.AuthorizationPermissions.ArtifactsReadContent]);
         var result = await f.Access.DescribeAsync(f.Id, new("published-a"), default);
@@ -139,12 +144,16 @@ public sealed partial class KnowledgeMetadataTests
         Assert.IsEmpty(result.Contributions.Single().Schemas);
         Assert.AreEqual("Contracts", result.ToolSummaries.Single().DisplayName);
         Assert.AreEqual("contracts-b70461ec", result.Contributions.Single().Input);
-        Assert.AreEqual("contracts-b70461ec", result.Contributions.Single().DescribeArguments.GetProperty("request").GetProperty("input").GetString());
+        Assert.AreEqual("supplier-describe", result.Contributions.Single().DescribeTool);
+        Assert.AreEqual("contracts-b70461ec", result.Contributions.Single().DescribeArguments!.Value.GetProperty("request").GetProperty("input").GetString());
         var aliased = await f.Access.DescribeAsync(f.Id, new("published-a", Input: "contracts-b70461ec"), default);
         Assert.AreEqual(selection, aliased.Contributions.Single().Selection);
         var detailed = await f.Access.DescribeAsync(f.Id, new("published-a", Input: "contracts"), default);
         Assert.AreEqual("input", detailed.DetailLevel);
         Assert.AreEqual("Contracts", detailed.Tools.Single().DisplayName);
+        Assert.IsNull(detailed.Contributions.Single().DescribeTool);
+        Assert.IsNull(detailed.Contributions.Single().DescribeArguments);
+        Assert.IsEmpty(detailed.Access);
         Assert.HasCount(1, detailed.Contributions.Single().DocumentIds);
         await Assert.ThrowsAsync<KnowledgeAccessException>(() => f.Access.DescribeAsync(f.Id, new("published-a", Input: "unknown"), default));
         Assert.AreEqual(KnowledgeContentAvailability.Unknown, result.ContentAvailability);
