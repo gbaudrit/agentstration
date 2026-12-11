@@ -15,6 +15,34 @@ public sealed class ResourceAccessPolicyServiceTests
     private static readonly ResourceScopeRef WorkspaceB = ResourceScopeRef.Workspace(Guid.Parse("bbbbbbbb-1111-1111-1111-111111111111"));
 
     [TestMethod]
+    [TestCategory("Component")]
+    [DataRow(false, ResourceAccessDecisionReasons.GrantMissing)]
+    [DataRow(true, ResourceAccessDecisionReasons.PropagatedGrant)]
+    public async Task TenantDiscoveryGrantControlsWorkspaceVisibilityUntilRevoked(bool includeDescendants, string workspaceReason)
+    {
+        var fixture = CreateFixture(ResourceScopeRef.Instance, generation: 1);
+        var identity = fixture.Identity(1);
+        var service = fixture.Service;
+        var grant = new ResourceAccessGrant(TenantA, [ResourceAccessAction.Discover], includeDescendants);
+
+        var policy = await service.PutAsync(new(identity, [grant]), null, default);
+
+        AssertDecision(await service.EvaluateAsync(identity, TenantA, ResourceAccessAction.Discover, default),
+            true, ResourceAccessDecisionReasons.ExactGrant);
+        AssertDecision(await service.EvaluateAsync(identity, TenantA, ResourceAccessAction.Use, default),
+            false, ResourceAccessDecisionReasons.GrantMissing);
+        AssertDecision(await service.EvaluateAsync(identity, WorkspaceA, ResourceAccessAction.Discover, default),
+            includeDescendants, workspaceReason);
+
+        await service.PutAsync(new(identity, []), policy.ETag, default);
+
+        AssertDecision(await service.EvaluateAsync(identity, TenantA, ResourceAccessAction.Discover, default),
+            false, ResourceAccessDecisionReasons.GrantMissing);
+        AssertDecision(await service.EvaluateAsync(identity, WorkspaceA, ResourceAccessAction.Discover, default),
+            false, ResourceAccessDecisionReasons.GrantMissing);
+    }
+
+    [TestMethod]
     public async Task ExactAndPropagatedActionsAreEvaluatedIndependently()
     {
         var fixture = CreateFixture(ResourceScopeRef.Instance, generation: 7);
