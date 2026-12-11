@@ -1611,6 +1611,11 @@ public sealed class DependencyTests
 
                 var normalized = include.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
                 var sourcePath = Path.GetFullPath(Path.Combine(projectDirectory, normalized));
+                // These two projects share the in-process AWP worker fixture. Each owns its test methods.
+                if (Path.GetRelativePath(repositoryRoot, sourcePath).Replace('\\', '/') == "tests/AwpWorkerTestFixtures/AwpAssignmentExecutorTests.Fixture.cs"
+                    && Path.GetRelativePath(repositoryRoot, projectPath).Replace('\\', '/') is "tests/Agentstration.Awp.Tests/Agentstration.Awp.Tests.csproj"
+                        or "tests/Agentstration.Runtime.Tests/Agentstration.Runtime.Tests.csproj") continue;
+
                 var relativePath = Path.GetRelativePath(projectDirectory, sourcePath);
                 if (relativePath == ".." || relativePath.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
                 {

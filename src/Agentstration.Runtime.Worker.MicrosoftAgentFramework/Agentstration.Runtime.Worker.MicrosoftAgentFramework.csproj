@@ -20,6 +20,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Agentstration.Runtime.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Awp.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Scenarios.Tests" />
     <InternalsVisibleTo Include="Agentstration.Api.Tests" />
