@@ -156,6 +156,9 @@ public interface IRuntimeWorkerOperationGateway
         CancellationToken cancellationToken);
     void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments) =>
         throw new RuntimeGovernedOperationException("deferred_tool_unavailable", "Deferred Tool validation is unavailable.");
+    ValueTask<bool> CanReplayDeferredToolAsync(RuntimeDirectAgentExecutionMaterial material,
+        RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(false);
     Task<JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken);
     Task<RuntimeGovernedFlowToolResult> InvokeFlowToolAsync(
         ResourceScopeRef executionScopeRef,

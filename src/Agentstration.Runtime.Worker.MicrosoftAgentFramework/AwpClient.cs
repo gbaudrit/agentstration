@@ -180,11 +180,11 @@ internal sealed class AwpClient : IDisposable
 
     public Task<AwpInvokeToolResponse> InvokeToolAsync(AwpInvokeToolRequest request,
         CancellationToken cancellationToken) => PostAsync<AwpInvokeToolRequest, AwpInvokeToolResponse>(
-            AwpProtocol.InvokeToolPath, request, Guid.NewGuid(), cancellationToken);
+            AwpProtocol.InvokeToolPath, request, Guid.NewGuid(), cancellationToken, retry: false);
 
     public Task<AwpInvokeFlowToolResponse> InvokeFlowToolAsync(AwpInvokeFlowToolRequest request,
         CancellationToken cancellationToken) => PostAsync<AwpInvokeFlowToolRequest, AwpInvokeFlowToolResponse>(
-            AwpProtocol.InvokeFlowToolPath, request, Guid.NewGuid(), cancellationToken);
+            AwpProtocol.InvokeFlowToolPath, request, Guid.NewGuid(), cancellationToken, retry: false);
 
     public Task<AwpProcessArtifactResponse> ProcessArtifactAsync(AwpProcessArtifactRequest request,
         CancellationToken cancellationToken) => PostAsync<AwpProcessArtifactRequest, AwpProcessArtifactResponse>(
@@ -222,11 +222,11 @@ internal sealed class AwpClient : IDisposable
             AwpProtocol.FailAssignmentPath, request, request.CommandId.Value, cancellationToken);
 
     private async Task<TResponse> PostAsync<TRequest, TResponse>(string path, TRequest payload, Guid messageId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool retry = true)
     {
         var envelope = new AwpEnvelope<TRequest>(AwpProtocol.Version, messageId, timeProvider.GetUtcNow(), payload);
         var body = JsonSerializer.SerializeToUtf8Bytes(envelope, AwpProtocol.JsonOptions);
-        using var response = await SendAsync(HttpMethod.Post, path, body, cancellationToken);
+        using var response = await SendAsync(HttpMethod.Post, path, body, cancellationToken, retry: retry);
         var result = await response.Content.ReadFromJsonAsync<AwpEnvelope<TResponse>>(AwpProtocol.JsonOptions, cancellationToken)
             ?? throw new AwpClientException("invalid_response", "The AWP response envelope is empty.", response.StatusCode);
         if (!string.Equals(result.ProtocolVersion, AwpProtocol.Version, StringComparison.Ordinal)
@@ -236,8 +236,9 @@ internal sealed class AwpClient : IDisposable
     }
 
     private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, byte[] body,
-        CancellationToken cancellationToken, string? accept = null)
+        CancellationToken cancellationToken, string? accept = null, bool retry = true)
     {
+        var maximumRetries = retry ? retryCount : 0;
         for (var attempt = 0; ; attempt++)
         {
             HttpResponseMessage? response = null;
@@ -246,7 +247,7 @@ internal sealed class AwpClient : IDisposable
                 using var request = CreateRequest(method, path, body, accept);
                 response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
                 if (response.IsSuccessStatusCode) return response;
-                if (!IsTransient(response.StatusCode) || attempt >= retryCount)
+                if (!IsTransient(response.StatusCode) || attempt >= maximumRetries)
                 {
                     var exception = await CreateExceptionAsync(response, cancellationToken);
                     response.Dispose();
@@ -254,7 +255,7 @@ internal sealed class AwpClient : IDisposable
                 }
                 response.Dispose();
             }
-            catch (HttpRequestException) when (attempt < retryCount)
+            catch (HttpRequestException) when (attempt < maximumRetries)
             {
                 response?.Dispose();
             }

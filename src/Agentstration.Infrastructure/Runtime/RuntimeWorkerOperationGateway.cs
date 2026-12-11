@@ -4,6 +4,7 @@ using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
+using Agentstration.Knowledge.Contracts;
 using Agentstration.ModelProviders;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
@@ -33,7 +34,8 @@ public sealed class RuntimeWorkerOperationGateway(
     IRuntimeRunStore? runtimeRuns = null,
     IFlowRunEventSink? flowEvents = null,
     ToolResponseCaptures? captures = null,
-    ToolExecutionCaptureOptions? captureOptions = null) : IRuntimeWorkerOperationGateway
+    ToolExecutionCaptureOptions? captureOptions = null,
+    ToolDefinitionService? toolDefinitions = null) : IRuntimeWorkerOperationGateway
 {
     private static readonly JsonSerializerOptions ProcessJson = new(JsonSerializerDefaults.Web);
     private static readonly JsonSerializerOptions CaptureJson = new(JsonSerializerDefaults.Web)
@@ -230,6 +232,33 @@ public sealed class RuntimeWorkerOperationGateway(
         {
             throw new RuntimeGovernedOperationException(exception.Code, "Deferred Tool arguments do not satisfy the published input contract.");
         }
+    }
+
+    public async ValueTask<bool> CanReplayDeferredToolAsync(RuntimeDirectAgentExecutionMaterial material,
+        RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken)
+    {
+        if (toolDefinitions is null || tool.ProviderId != AgentstrationToolProvider.Name
+            || tool is not { ExternalId: { } externalId, ScopeRef: { } owner }
+            || !arguments.TryGetProperty("snapshotId", out var snapshot) || snapshot.ValueKind != JsonValueKind.String
+            || string.IsNullOrWhiteSpace(snapshot.GetString()) || arguments.TryGetProperty("cursor", out _)
+            || arguments.TryGetProperty("preparationId", out _))
+            return false;
+
+        using var requestScope = material.ScopeRef.Kind == ResourceScopeKind.Workspace
+            && material.ScopeRef.TargetId == material.WorkspaceId.Value
+            ? EnterScope(new FlowRunScope(material.TenantId, material.WorkspaceId, material.PrincipalId)
+                { LogicalScopeRef = material.LogicalScopeRef })
+            : EnterScope(material.ScopeRef, material.TenantId, material.PrincipalId);
+        var publication = (await toolDefinitions.GetPublicationAsync(externalId, tool.Namespace, owner, cancellationToken))?.Value;
+        return publication is
+            {
+                Definition: RelayToolDefinitionProperties { InputEnvelope: "request" } relay,
+                Source: { Tool: { ScopeRef: { Kind: ResourceScopeKind.Instance }, Definition.ExternalId: { } target },
+                    Provider.Definition.Mcp.Internal: true }
+            }
+            && target == KnowledgeAccessSchemas.ToolName(KnowledgeSourceOperation.StructuredQuery)
+            && relay.Bindings.All(binding => binding is LiteralToolArgumentBinding
+                && binding.Path is "/source" or "/request/profile" or "/request/contribution");
     }
 
     public async Task<JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken)

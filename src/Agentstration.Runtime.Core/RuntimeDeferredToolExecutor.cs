@@ -11,6 +11,7 @@ public sealed class RuntimeDeferredToolExecutor(
     IRuntimeWorkerOperationGateway operations,
     IRuntimeDeferredPayloadProtector payloads,
     RuntimeAssignmentAvailabilitySignal availability,
+    RuntimeAssignmentLeaseGuardRegistry leases,
     TimeProvider clock,
     ILogger<RuntimeDeferredToolExecutor> logger)
 {
@@ -20,8 +21,11 @@ public sealed class RuntimeDeferredToolExecutor(
     public async Task DrainAsync(CancellationToken cancellationToken)
     {
         var candidates = await store.ListAsync(new() { States = Waiting, Take = 50 }, cancellationToken);
-        foreach (var candidate in candidates)
-            await ExecuteOneAsync(candidate, cancellationToken);
+        await Parallel.ForEachAsync(candidates, new ParallelOptions
+        {
+            CancellationToken = cancellationToken,
+            MaxDegreeOfParallelism = 4
+        }, async (candidate, token) => await ExecuteOneAsync(candidate, token));
     }
 
     private async Task ExecuteOneAsync(StoredRuntimeWorkerAssignment candidate, CancellationToken cancellationToken)
@@ -31,7 +35,7 @@ public sealed class RuntimeDeferredToolExecutor(
             || work.AvailableAt > now || work.LeaseExpiresAt > now)
             return;
 
-        if (work.ExecutionId is not null || work.DeadlineAt <= now)
+        if (!work.IsEligibleForAttempt(now))
         {
             await CompleteAsync(candidate, work, Error(work.ExecutionId is null
                 ? "deferred_tool_total_timeout" : "deferred_tool_outcome_uncertain"), true, cancellationToken);
@@ -41,7 +45,14 @@ public sealed class RuntimeDeferredToolExecutor(
         var budget = work.AttemptTimeout;
         if (work.DeadlineAt is { } deadline && deadline - now < budget)
             budget = deadline - now;
-        var claim = work with { ExecutionId = Guid.NewGuid(), LeaseExpiresAt = now + budget + TimeSpan.FromSeconds(15) };
+        var executionId = Guid.NewGuid();
+        var leaseExpiresAt = now + budget + TimeSpan.FromSeconds(15);
+        var claim = work with
+        {
+            ExecutionId = executionId,
+            AttemptNumber = checked(work.AttemptNumber + 1),
+            LeaseExpiresAt = leaseExpiresAt
+        };
         if (!await store.TryUpdateDeferredToolAsync(candidate, claim, RuntimeAssignmentState.WaitingForTool, now, cancellationToken))
             return;
 
@@ -49,6 +60,7 @@ public sealed class RuntimeDeferredToolExecutor(
         if (logger.IsEnabled(LogLevel.Information))
             logger.LogInformation("Claimed deferred Tool. Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, CallId {CallId}, execution {ExecutionId}",
                 assignment.TargetRunId, assignment.Id.Value, claim.TurnId, claim.CallId, claim.ExecutionId);
+        using var guard = leases.RegisterDeferred(assignment.WorkspaceId, assignment.Id, executionId, leaseExpiresAt, cancellationToken);
         var owned = await store.GetExactAsync(assignment.ExecutionScopeRef, assignment.Id, cancellationToken);
         if (owned?.Value is not { State: RuntimeAssignmentState.WaitingForTool, CancellationRequestedAt: null } current
             || current.DeferredBatch?.Next?.ExecutionId != claim.ExecutionId || claim.LeaseExpiresAt <= clock.GetUtcNow()
@@ -56,7 +68,7 @@ public sealed class RuntimeDeferredToolExecutor(
             return;
 
         using var limit = new CancellationTokenSource(budget, clock);
-        using var execution = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, cancellationToken);
+        using var execution = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, guard.Token);
         var result = await InvokeAsync(current, claim, arguments, execution.Token, cancellationToken);
         if (result.GetRawText().Length > 1_048_576)
             result = Error("deferred_tool_result_too_large");
@@ -107,7 +119,7 @@ public sealed class RuntimeDeferredToolExecutor(
         {
             var code = exception switch
             {
-                OperationCanceledException => "deferred_tool_timed_out",
+                OperationCanceledException => claim.ReplaySafe ? "deferred_tool_timed_out" : "deferred_tool_outcome_uncertain",
                 RuntimeGovernedOperationException => "deferred_tool_failed",
                 _ => "deferred_tool_execution_denied_or_unavailable"
             };

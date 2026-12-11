@@ -49,7 +49,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(work.CallId, stored.Value.DeferredBatch!.Calls.Single().CallId);
         Assert.IsTrue(stored.Value.Checkpoints.Any(value => value.CheckpointId == work.CheckpointId));
         var now = restarted.Clock.GetUtcNow();
-        var claimed = work with { ExecutionId = Guid.NewGuid(), LeaseExpiresAt = now.AddMinutes(1) };
+        var claimed = work with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
         Assert.IsTrue(await restarted.Assignments.TryUpdateDeferredToolAsync(stored, claimed,
             RuntimeAssignmentState.WaitingForTool, now, default));
         var locked = (await restarted.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
@@ -123,7 +123,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             initial.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), now);
         await fixture.Service.SuspendForToolAsync(initial.Ownership, checkpoint, new(work.Id, work.CheckpointId, [work]), default);
         var waiting = (await fixture.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
-        var claimed = work with { ExecutionId = Guid.NewGuid(), LeaseExpiresAt = now.AddMinutes(1) };
+        var claimed = work with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
         Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(waiting, claimed, RuntimeAssignmentState.WaitingForTool, now, default));
         var leased = (await fixture.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
         var completed = claimed with { ProtectedResult = "protected-result", LeaseExpiresAt = null };
@@ -166,10 +166,10 @@ public sealed partial class RuntimeWorkerAssignmentTests
             (await fixture.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
 
         var waiting = await ReadAsync();
-        var claimedSecond = second with { ExecutionId = Guid.NewGuid(), LeaseExpiresAt = now.AddMinutes(1) };
+        var claimedSecond = second with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
         Assert.IsFalse(await fixture.Assignments.TryUpdateDeferredToolAsync(waiting, claimedSecond,
             RuntimeAssignmentState.WaitingForTool, now, default));
-        var claimedFirst = first with { ExecutionId = Guid.NewGuid(), LeaseExpiresAt = now.AddMinutes(1) };
+        var claimedFirst = first with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
         Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(waiting, claimedFirst,
             RuntimeAssignmentState.WaitingForTool, now, default));
         Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(await ReadAsync(),
@@ -189,6 +189,57 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(initial.Assignment.Id, resumed.Assignment.Id);
         CollectionAssert.AreEqual(new[] { "result-one", "result-two" },
             resumed.Assignment.DeferredBatch!.Calls.Select(call => call.ProtectedResult).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task ExpiredDeferredAttemptRequiresExplicitReplaySafety(bool postgres, bool safe)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        await fixture.CreateAssignmentAsync();
+        var initial = await fixture.ClaimRequiredAsync();
+        var now = fixture.Clock.GetUtcNow();
+        var batchId = Guid.NewGuid();
+        var checkpointId = batchId.ToString("N");
+        var checkpoint = new RuntimeAssignmentCheckpoint(checkpointId, RuntimeDeferredToolProtocol.CheckpointSchema,
+            initial.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), now);
+        var work = new RuntimeDeferredToolWork(Guid.NewGuid(), checkpointId, "tool", Guid.NewGuid(), 1, "call",
+            Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", now) { ReplaySafe = safe, DeadlineAt = now.AddMinutes(3) };
+        await fixture.Service.SuspendForToolAsync(initial.Ownership, checkpoint, new(batchId, checkpointId, [work]), default);
+        async Task<StoredRuntimeWorkerAssignment> ReadAsync() =>
+            (await fixture.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
+        var first = work with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
+        Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(await ReadAsync(), first,
+            RuntimeAssignmentState.WaitingForTool, now, default));
+        var expiredAt = now.AddMinutes(1);
+        var expired = await ReadAsync();
+        Assert.IsFalse(await fixture.Assignments.TryUpdateDeferredToolAsync(expired,
+            first with { ProtectedResult = "late-result", LeaseExpiresAt = null }, RuntimeAssignmentState.Pending, expiredAt, default));
+
+        var retry = first with { ExecutionId = Guid.NewGuid(), AttemptNumber = 2, LeaseExpiresAt = now.AddMinutes(2) };
+        Assert.AreEqual(safe, await fixture.Assignments.TryUpdateDeferredToolAsync(expired, retry,
+            RuntimeAssignmentState.WaitingForTool, expiredAt, default));
+        if (safe)
+        {
+            var current = await ReadAsync();
+            Assert.AreEqual(work.Id, current.Value.DeferredBatch?.Next?.Id);
+            Assert.AreNotEqual(first.ExecutionId, current.Value.DeferredBatch?.Next?.ExecutionId);
+            Assert.IsFalse(await fixture.Assignments.TryUpdateDeferredToolAsync(current,
+                first with { ProtectedResult = "stale-result", LeaseExpiresAt = null }, RuntimeAssignmentState.Pending, expiredAt, default));
+            Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(current,
+                retry with { ProtectedResult = "recovered-result", LeaseExpiresAt = null }, RuntimeAssignmentState.Pending, expiredAt, default));
+        }
+        else
+        {
+            Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(expired,
+                first with { ProtectedResult = "outcome-uncertain", LeaseExpiresAt = null, ExpiredWithoutResult = true },
+                RuntimeAssignmentState.Pending, expiredAt, default));
+        }
+        Assert.AreEqual(RuntimeAssignmentState.Pending, (await ReadAsync()).Value.State);
     }
 
     private sealed class DeferredTestDatabase(string address, string? server = null) : IAsyncDisposable

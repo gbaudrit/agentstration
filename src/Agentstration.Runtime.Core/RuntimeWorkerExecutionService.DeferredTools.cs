@@ -81,7 +81,8 @@ public sealed partial class RuntimeWorkerExecutionService
                 now, AvailableAt: now + (deferredOptions?.InitialDispatchDelay ?? TimeSpan.Zero))
             {
                 AttemptTimeout = policy.AttemptTimeout,
-                DeadlineAt = now + policy.TotalTimeout
+                DeadlineAt = now + policy.TotalTimeout,
+                ReplaySafe = await operations.CanReplayDeferredToolAsync(material, tool, call.Arguments, cancellationToken)
             });
         }
 

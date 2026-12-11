@@ -13,6 +13,23 @@ namespace Agentstration.Runtime.ToolCalls.Tests;
 public sealed class DeferredToolBatchTests
 {
     [TestMethod]
+    public void ExpiredAttemptIsOnlyEligibleForOneReplayWithinTheDeadline()
+    {
+        var now = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        var work = new RuntimeDeferredToolWork(Guid.NewGuid(), "checkpoint", "read", Guid.NewGuid(), 1, "call",
+            Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", now.AddMinutes(-1), Guid.NewGuid(), now)
+        {
+            AttemptNumber = 1,
+            DeadlineAt = now.AddSeconds(1)
+        };
+        Assert.IsFalse(work.IsEligibleForAttempt(now));
+        var safe = work with { ReplaySafe = true };
+        Assert.IsTrue(safe.IsEligibleForAttempt(now));
+        Assert.IsFalse(safe.IsEligibleForAttempt(now.AddSeconds(1)));
+        Assert.IsFalse((safe with { AttemptNumber = 2 }).IsEligibleForAttempt(now));
+    }
+
+    [TestMethod]
     [DataRow(RuntimeStreamingMode.Disabled)]
     [DataRow(RuntimeStreamingMode.Enabled)]
     public async Task MixedBatchResumesInOrderAndSuspendsAgain(RuntimeStreamingMode streaming)

@@ -25,6 +25,13 @@ public sealed record RuntimeDeferredToolWork(
     public TimeSpan AttemptTimeout { get; init; } = TimeSpan.FromSeconds(90);
     public DateTimeOffset? DeadlineAt { get; init; }
     public bool ExpiredWithoutResult { get; init; }
+    public bool ReplaySafe { get; init; }
+    public int AttemptNumber { get; init; }
+
+    public bool IsEligibleForAttempt(DateTimeOffset now) =>
+        !(AvailableAt > now) && !(DeadlineAt <= now)
+            && (ExecutionId is null || ReplaySafe && AttemptNumber < 2 && LeaseExpiresAt <= now);
+
 
     public bool CanUpdate(RuntimeDeferredToolWork next, RuntimeAssignmentState state, DateTimeOffset now)
     {
@@ -32,6 +39,7 @@ public sealed record RuntimeDeferredToolWork(
             || this != (next with
             {
                 ExecutionId = ExecutionId,
+                AttemptNumber = AttemptNumber,
                 LeaseExpiresAt = LeaseExpiresAt,
                 ProtectedResult = null,
                 ExpiredWithoutResult = false
@@ -39,15 +47,15 @@ public sealed record RuntimeDeferredToolWork(
             return false;
 
         if (state == RuntimeAssignmentState.WaitingForTool)
-            return ExecutionId is null && next.ExecutionId is not null && !(AvailableAt > now)
-                && !(DeadlineAt <= now) && next.LeaseExpiresAt > now
+            return IsEligibleForAttempt(now) && next.ExecutionId is not null && next.ExecutionId != ExecutionId
+                && next.AttemptNumber == AttemptNumber + 1 && next.LeaseExpiresAt > now
                 && next.ProtectedResult is null && !next.ExpiredWithoutResult;
 
         if (state != RuntimeAssignmentState.Pending || next.LeaseExpiresAt is not null
-            || next.ExecutionId != ExecutionId || string.IsNullOrEmpty(next.ProtectedResult))
+            || next.ExecutionId != ExecutionId || next.AttemptNumber != AttemptNumber || string.IsNullOrEmpty(next.ProtectedResult))
             return false;
         return next.ExpiredWithoutResult
-            ? LeaseExpiresAt <= now || ExecutionId is null && DeadlineAt <= now
+            ? LeaseExpiresAt <= now && !IsEligibleForAttempt(now) || ExecutionId is null && DeadlineAt <= now
             : LeaseExpiresAt > now && !(DeadlineAt <= now);
     }
 }

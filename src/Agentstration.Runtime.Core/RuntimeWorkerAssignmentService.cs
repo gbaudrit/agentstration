@@ -372,6 +372,7 @@ public sealed class RuntimeWorkerAssignmentService(
         await RetryAssignmentMutationAsync(() => assignments.SuspendForToolAsync(proof, Digest(proof.OwnershipToken),
             checkpoint, batch, timeProvider.GetUtcNow(), cancellationToken), cancellationToken);
         leaseGuards.Revoke(proof);
+        availability.Pulse();
     }
 
     public async Task<StoredRuntimeWorkerAssignment> RequestCancellationAsync(
@@ -392,8 +393,7 @@ public sealed class RuntimeWorkerAssignmentService(
     {
         var result = await assignments.RequestCancellationExactAsync(
             scopeRef, assignmentId, timeProvider.GetUtcNow(), cancellationToken);
-        if (scopeRef.Kind == ResourceScopeKind.Workspace && scopeRef.TargetId is { } workspaceId)
-            leaseGuards.Revoke(new WorkspaceId(workspaceId), assignmentId);
+        leaseGuards.Revoke(result.Value.WorkspaceId, assignmentId);
         return result;
     }
 

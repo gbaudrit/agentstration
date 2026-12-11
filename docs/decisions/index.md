@@ -401,3 +401,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 302. [ADR-0302 — Deferred Tools suspend direct Runtime Runs](0302-deferred-tools-suspend-direct-runtime-runs.md)
 
 303. [ADR-0303 — Suspended Tool batches resume in call order](0303-suspended-tool-batches-resume-in-call-order.md)
+
+304. [ADR-0304 — Deferred Tool replay requires an explicit guarantee](0304-deferred-tool-replay-requires-an-explicit-guarantee.md)

@@ -14,12 +14,20 @@ public sealed class RuntimeAssignmentLeaseGuardRegistry(
     public RuntimeAssignmentLeaseGuard Register(
         RuntimeAssignmentOwnershipProof proof,
         DateTimeOffset leaseExpiresAt,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        Register(RuntimeAssignmentOwnershipKey.From(proof), leaseExpiresAt, options.MinimumSideEffectLeaseRemaining, cancellationToken);
+
+    public RuntimeAssignmentLeaseGuard RegisterDeferred(WorkspaceId workspaceId, RuntimeAssignmentId assignmentId,
+        Guid executionId, DateTimeOffset leaseExpiresAt, CancellationToken cancellationToken) =>
+        Register(new(workspaceId, assignmentId, new(executionId), default, default, 0),
+            leaseExpiresAt, TimeSpan.Zero, cancellationToken);
+
+    private RuntimeAssignmentLeaseGuard Register(RuntimeAssignmentOwnershipKey key, DateTimeOffset leaseExpiresAt,
+        TimeSpan safetyMargin, CancellationToken cancellationToken)
     {
         options.Validate();
-        var key = RuntimeAssignmentOwnershipKey.From(proof);
         var guard = new RuntimeAssignmentLeaseGuard(
-            this, key, timeProvider, options.MinimumSideEffectLeaseRemaining, cancellationToken);
+            this, key, timeProvider, safetyMargin, cancellationToken);
         try
         {
             lock (gate)
