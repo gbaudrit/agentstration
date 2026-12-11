@@ -254,3 +254,61 @@ The full selection took about 0.8 s longer locally. The fast loop is available f
 dotnet tests/Agentstration.Flows.Tests/bin/Release/net10.0/Agentstration.Flows.Tests.dll --minimum-expected-tests 5 --progress off
 dotnet tests/Agentstration.Api.Flows.Tests/bin/Release/net10.0/Agentstration.Api.Flows.Tests.dll --filter 'FullyQualifiedName~DraftApiValidatesInputRunsImmutableSnapshotPublishesAndRoundTripsYaml' --minimum-expected-tests 1 --progress off
 ```
+
+## Seventh migration batch — Extension registration and exposed function limits
+
+The registration case identified in the plan belongs to `Agentstration.Management.Api.Tests`. The two exposed-function limit rows belong to `Agentstration.Api.Resources.Tests`. They exercise different production modules and have separate measurements.
+
+### Extension registration
+
+The original `ExtensionRegistrationRequiresCredentialAndAuthenticationModeTogether` issued two tenant-scoped POSTs and asserted HTTP 422 for both. It did not examine the error detail or create a secret. The comparison includes its sibling `ExtensionRegistrationRejectsUnsafeAndDuplicateEndpoints`, since both now contribute to one HTTP contract test.
+
+| Behavior | Fast coverage in `ExtensionRegistrationCredentialTests` | Hosted coverage |
+| --- | --- | --- |
+| Credential supplied with authentication mode None or absent with StaticBearer | `CredentialErrorsRejectRegistrationWithoutWriting` checks the precise error for each pairing and forbids writing a registration. A third row distinguishes a correctly paired reference to a missing secret. | `ExtensionRegistrationCreateMapsInvalidDefinitionsToUnprocessableEntity` sends both original invalid pairs in the same tenant. It checks status, Problem Details media type, title and the two distinct details. |
+| Valid pairs and scoped reference resolution | `ValidCredentialPairIsRegisteredInTheSelectedTenant` accepts None with no credential and StaticBearer with a visible tenant secret. It calls the real registration service, scope operations, authorization services and reference resolver. | The two rows of `PrivateInstanceTransportCredentialWorksFromBusinessScopesWithoutBeingShared` exercise resolution of a real instance secret from business scopes and reject an unavailable credential. |
+| Endpoint trust and duplicate definitions | These guarantees stay in the API fixture. | The same test POSTs a URI with user information, a remote insecure URI, one accepted endpoint (201) and its duplicate (422). |
+
+The five new component cases use Moq for the resource store, storage scope resolver and identity store. Each case has its own doubles. The store supplies the secret lookup and records or rejects writes. The real tenant context and permission/scope services decide where the registration belongs. The previously independent API cases exercised the same tenant-scoped route. Their requests now share a single host, and failure messages identify the request.
+
+A mutation allowed a credential without StaticBearer on enabled registrations. The historical status-only test still passed when the subsequent secret lookup returned a different validation error. Exactly one component row failed on the wrong cause. The other four passed. After restoring the rule, all five passed. The consolidated hosted case and the historical pairing case passed together before the latter was retired.
+
+### Resources function input limits
+
+Both rows of `ExposedFunctionUsesHostSettingsAndPreservesTheLimitCause` remain in Integration. One sets `Agentstration:XmlContent:MaximumDocumentBytes` and verifies the propagated XML limit under `$.value`. The other sets `Agentstration:FunctionContent:MaximumValueBytes` and verifies the serialized JSON limit at the root. Both resolve the registered, versioned function and check the limit unit, actual byte count, configured maximum and safe public diagnostic.
+
+The existing Fast case `XmlDocumentLimitCountsUtf8BytesAndTheXsdProviderKeepsItsNumericCause` exercises the XML input boundary. The new unit case `FunctionInputBudgetCountsTheEscapedJsonObjectAtTheExactBoundary` exercises the production input guard on a JSON value containing a non-ASCII character and a newline. It accepts exactly the encoded size and rejects a budget one byte smaller. It needs no mock. Changing the guard from `>` to `>=` failed the new unit case while both integrations still passed. All targeted tests passed again with the original guard.
+
+### Measurements and Moq review
+
+| Local selection | Fast / hosted before → after | Host builds / starts before → after | Median before | Median after, including integration | Fast only |
+| --- | --- | --- | ---: | ---: | ---: |
+| Extension registration, both original API cases | 0 / 2 → 5 / 1 | 2 / 2 → 1 / 1 | 10.603 s | 7.356 s | 0.416 s |
+| Resources, the two hosted function limit rows | 0 / 2 → 1 / 2 | 2 / 2 → 2 / 2 | 11.730 s | 11.387 s | 0.383 s |
+
+The registration comparison includes the existing unsafe/duplicate endpoint case on both sides. The isolated credential-pair test had taken a median of 6.877 s by itself. The Resources timing includes only the added JSON case and the two hosted rows. The pre-existing Fast XML test stays outside both timed selections. Both Resources integrations still start a host. The 0.343 s variation in the combined Resources median is within the spread of the measured runs.
+
+Across batches five through seven, 16 new Fast cases cover seven unit behaviors and nine component cases. Eight use Moq and eight use no mock. The eight Moq cases each instantiate three doubles, giving a mean of 1.5 over all 16 cases and a maximum of three. No new stateful fake was needed. The run cancellation registry and the identity store satisfy existing service constructors. The checks for rejected requests verify the absence of persistence or dispatch at the existing interfaces. The two new test projects consume the repository's existing Moq 4.21.0 (BSD-3-Clause), which resolves Castle.Core 5.2.1 (Apache-2.0) on net10.0. NuGet reported no known vulnerabilities in either restored project, including transitives. Production packages and global CI definitions are unchanged.
+
+Run the old Management API methods together for the registration baseline. The commands below run the replacements and retained integration cases.
+
+```bash
+dotnet tests/Agentstration.Extensions.Tests/bin/Release/net10.0/Agentstration.Extensions.Tests.dll --minimum-expected-tests 5 --progress off
+dotnet tests/Agentstration.Management.Api.Tests/bin/Release/net10.0/Agentstration.Management.Api.Tests.dll --filter 'FullyQualifiedName~ExtensionRegistrationCreateMapsInvalidDefinitionsToUnprocessableEntity' --minimum-expected-tests 1 --progress off
+dotnet tests/Agentstration.Infrastructure.Tests/bin/Release/net10.0/Agentstration.Infrastructure.Tests.dll --filter 'FullyQualifiedName~FunctionInputBudgetCountsTheEscapedJsonObjectAtTheExactBoundary' --minimum-expected-tests 1 --progress off
+dotnet tests/Agentstration.Api.Resources.Tests/bin/Release/net10.0/Agentstration.Api.Resources.Tests.dll --filter 'FullyQualifiedName~ExposedFunctionUsesHostSettingsAndPreservesTheLimitCause' --minimum-expected-tests 2 --progress off
+```
+
+### Choosing the next family
+
+These four selections went from eight host starts to six. Repeated attempts behind the same gateway and several invalid requests on the same tenant-scoped endpoint provided the two opportunities to retire a host. The single Flow journey and the two independently configured Resources journeys retained their starts. For the next family, group the audit rows by the actual HTTP, provider or persistence guarantee. Prioritize a group when the same boundary is already observed and only deterministic input or output varies. Keep the complete local time alongside the Fast time, especially when an additional executable is needed to run the replacement.
+
+### Complete local functional suites
+
+| Same required solution and parallelism | Before batches 5–7 | After batches 5–7 |
+| --- | ---: | ---: |
+| Fast, 4 modules | 3,580 passed in 54.300 s | 3,596 passed in 46.801 s |
+| Integration, 2 modules | 1,800 passed + 51 skipped in 12 min 46.100 s | 1,798 passed + 51 skipped in 12 min 56.556 s |
+| Sum of the two lane durations | 13 min 40.400 s | 13 min 43.357 s |
+
+Both runs had zero failures. The 51 skipped case labels matched exactly and require PostgreSQL or an opt-in provider. The full-suite durations are single observations. They do not establish an overall CI speedup. The repeated local measurements above show which behavior changes an agent can validate quickly. This batch compares behavioral assertions and four targeted mutations. A comparable global line-coverage measurement was not collected.

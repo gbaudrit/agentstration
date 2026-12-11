@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Agentstration.Functions;
 using Agentstration.Functions.Builtins;
+using Agentstration.Functions.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Schemas;
 using Microsoft.Extensions.Configuration;
@@ -30,7 +31,7 @@ public sealed class XmlContentConfigurationTests
         var result = await new XmlToJsonFunction().ExecuteAsync(JsonSerializer.SerializeToElement(new { value = xml, rules = Rules }), default);
         Assert.AreEqual(text, result.GetProperty("text").GetString());
         Assert.IsGreaterThan(65536, JsonSerializer.SerializeToUtf8Bytes(result).Length);
-        Assert.IsFalse(Agentstration.Functions.Contracts.FunctionInvocationSchemas.TextContent.GetProperty("properties").GetProperty("value").TryGetProperty("maxLength", out _));
+        Assert.IsFalse(FunctionInvocationSchemas.TextContent.GetProperty("properties").GetProperty("value").TryGetProperty("maxLength", out _));
     }
 
     [TestMethod]
@@ -48,6 +49,25 @@ public sealed class XmlContentConfigurationTests
         var validation = await new BuiltinXmlSchemaFormatHandler(new() { MaximumDocumentBytes = 256 })
             .ValidateInstanceAsync(Xsd, JsonSerializer.SerializeToElement("<value>" + new string('x', 300) + "</value>"), null, default);
         Assert.AreEqual("utf8Bytes", validation.Issues.Single().Limit!.Unit);
+    }
+
+    [TestMethod]
+    [TestCategory("Unit")]
+    public void FunctionInputBudgetCountsTheEscapedJsonObjectAtTheExactBoundary()
+    {
+        var input = JsonSerializer.SerializeToElement(new { value = "é\n" });
+        var schema = FunctionInvocationSchemas.TextContent;
+        var serializedBytes = """{"value":"\u00E9\n"}"""u8.Length;
+
+        TransformationFunctionService.ValidateValue(schema, input, "function-input", serializedBytes);
+        var error = Assert.ThrowsExactly<DataContractException>(() =>
+            TransformationFunctionService.ValidateValue(schema, input, "function-input", serializedBytes - 1));
+
+        Assert.AreEqual("function_value_too_large", error.Code);
+        Assert.AreEqual("function-input", error.Failure.Boundary);
+        Assert.AreEqual("$", error.Failure.Path);
+        Assert.AreEqual(new DataContractLimit("jsonBytes", serializedBytes, Maximum: serializedBytes - 1,
+            Setting: "Agentstration:FunctionContent:MaximumValueBytes"), error.Failure.Limit);
     }
 
     [TestMethod]
