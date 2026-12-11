@@ -6,7 +6,7 @@
   "entrypoint": "Agentstration.Extensions.OpenApi.dll",
   "dockerfile": "Dockerfile.extension",
   "versionFile": "src/extensions/Agentstration.Extensions.OpenApi/version.txt",
-  "testProject": "tests/Agentstration.Extensions.OpenApi.Tests/Agentstration.Extensions.OpenApi.Tests.csproj",
+  "testProject": "tests/Agentstration.Extensions.OpenApi.slnx",
   "testFilter": "FullyQualifiedName~Agentstration.Extensions.OpenApi.Tests",
   "imageName": "extension-openapi",
   "platform": "linux/amd64",
@@ -31,5 +31,8 @@
     "connectedServiceOperationTypes": [
       "openapi-operation"
     ]
+  },
+  "ci": {
+    "sharedPaths": ["tests/ExtensionTestFixtures/OpenApiContractFixture.cs"]
   }
 }

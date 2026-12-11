@@ -6,7 +6,7 @@
   "entrypoint": "Agentstration.Extensions.Crawl4AI.dll",
   "dockerfile": "Dockerfile.extension",
   "versionFile": "src/extensions/Agentstration.Extensions.Crawl4AI/version.txt",
-  "testProject": "tests/Agentstration.Extensions.Crawl4AI.Tests/Agentstration.Extensions.Crawl4AI.Tests.csproj",
+  "testProject": "tests/Agentstration.Extensions.Crawl4AI.slnx",
   "testFilter": "FullyQualifiedName~Agentstration.Extensions.Crawl4AI.Tests",
   "imageName": "extension-crawl4ai",
   "platform": "linux/amd64",

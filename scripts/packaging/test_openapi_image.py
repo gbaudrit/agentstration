@@ -13,7 +13,7 @@ class OpenApiImageContracts(unittest.TestCase):
         self.assertEqual("Agentstration.Extensions.OpenApi", entry["extensionId"])
         self.assertEqual("Dockerfile.extension", entry["dockerfile"])
         self.assertEqual("extension-openapi", entry["imageName"])
-        self.assertIn("Agentstration.Extensions.OpenApi.Tests", entry["testProject"])
+        self.assertEqual("tests/Agentstration.Extensions.OpenApi.slnx", entry["testProject"])
         self.assertEqual({}, images.smoke_environment(entry), "Qualify startup before Instance operational configuration is supplied.")
         manifest = {"protocolVersion": "agentstration.io/v1",
                     "extension": {"id": "Agentstration.Extensions.OpenApi", "version": "0.1.0"},

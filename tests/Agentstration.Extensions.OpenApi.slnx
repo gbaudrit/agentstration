@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Agentstration.Extensions.OpenApi.Tests/Agentstration.Extensions.OpenApi.Tests.csproj" />
+  <Project Path="Agentstration.Extensions.OpenApi.Integration.Tests/Agentstration.Extensions.OpenApi.Integration.Tests.csproj" />
+</Solution>

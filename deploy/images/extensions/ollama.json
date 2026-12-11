@@ -6,7 +6,7 @@
   "entrypoint": "Agentstration.Extensions.Ollama.dll",
   "dockerfile": "Dockerfile.extension",
   "versionFile": "src/extensions/Agentstration.Extensions.Ollama/version.txt",
-  "testProject": "tests/Agentstration.Extensions.Ollama.Tests/Agentstration.Extensions.Ollama.Tests.csproj",
+  "testProject": "tests/Agentstration.Extensions.Ollama.slnx",
   "testFilter": "FullyQualifiedName~Agentstration.ModelProviders.Tests",
   "imageName": "extension-ollama",
   "platform": "linux/amd64",
