@@ -16,6 +16,17 @@ Start with the input, action and observable result. Identify the defect that sho
 
 Unit and component tests run independently of order, without an application host, relational database, network call, or child process. Keep inputs and mutable state local to each test. A checked-in JSON or RSS fixture can supply realistic input. Use a controlled `TimeProvider` for deadlines and explicit synchronization for cancellation. When the fixture makes it hard to reach a rule directly, look for business logic coupled to transport or persistence. Extract a responsibility only when doing so improves the production design and preserves its public contracts.
 
+### Family test project naming
+
+Use the family name for ownership and the following suffixes when creating or splitting its test projects. `Fast` is the name of the execution lane.
+
+| Project | Functional lane | Example |
+| --- | --- | --- |
+| `Agentstration.<Family>.Tests` | Fast | `Agentstration.DataSources.Tests` exercises input limits and mapping in process. |
+| `Agentstration.<Family>.Integration.Tests` | Integration | `Agentstration.DataSources.Integration.Tests` verifies that an acquisition can resume and recover its persisted content after a restart. |
+
+Create each project when the family has coverage at that level. For existing mixed projects, inspect the fixtures and data rows before assigning a lane. Register each project in exactly one of the two functional test solutions and update its coverage shard when moving cases. Prefer moving repeated business variations into the family's unit or component tests while retaining a real integration test for each distinct technical contract.
+
 ## Using Moq at a boundary
 
 Use Moq when an existing interface lets the test control what an external dependency returns or observe an effect requested of it. Keep the code that decides the expected outcome real. Ask whether changing that production decision would still make the test fail.

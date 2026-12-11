@@ -193,6 +193,8 @@ Catalog profiles may include a reserved `profile.yaml` with kind `BootstrapProfi
 
 Use MSTest. Add or update tests in the same change as behavior changes.
 
+When creating or splitting a family's test projects, use `Agentstration.<Family>.Tests` for its unit and in-process component tests. Use `Agentstration.<Family>.Integration.Tests` when the family needs tests against a real boundary. Register each project in its corresponding functional lane. [Family test project naming](docs/contributing/testing.md#family-test-project-naming)
+
 At minimum, cover the relevant combination of:
 
 - Happy path and expected validation failures.
