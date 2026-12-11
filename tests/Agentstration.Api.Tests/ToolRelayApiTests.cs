@@ -461,13 +461,22 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         var invocation = new ToolDefinitionInvocation(context.TenantId, new(context.WorkspaceId), context.PrincipalId,
             default, "relay-test.v1.0.0", "first", "relay-test-correlation", Json("""{"query":"a"}"""), ToolDefinitionCallerKind.Console);
         var first = await executor.ExecuteAsync(invocation, default);
-        var second = await executor.ExecuteAsync(invocation with { ToolName = "relay-test.v1.1.0", CallId = "second" }, default);
         Assert.AreEqual("hr", first.Output?.GetProperty("store").GetProperty("id").GetString());
-        Assert.AreEqual("legal", second.Output?.GetProperty("store").GetProperty("id").GetString());
         Assert.AreEqual("1.0.0", first.Receipt.Relay?.RelayVersion);
-        Assert.AreEqual(source.Uid, second.Receipt.Relay?.SourceToolUid);
+        Assert.AreEqual(source.Uid, first.Receipt.Relay?.SourceToolUid);
         Assert.IsNull(first.Receipt.FlowRunId);
-        Assert.AreEqual(2, handler.Calls);
+        var second = Assert.IsInstanceOfType<RelayToolDefinitionProperties>(versions.Single(version => version.Definition.Version == "1.1.0").Definition);
+        var binding = Assert.IsInstanceOfType<LiteralToolArgumentBinding>(second.Bindings.Single());
+        Assert.AreEqual("legal", binding.Value.GetProperty("id").GetString());
+        var refusal = await Assert.ThrowsExactlyAsync<ToolDefinitionInvocationException>(() => executor.ExecuteAsync(
+            invocation with { ToolName = "relay-test.v1.1.0", CallId = "second" }, default));
+        Assert.AreEqual("deferred_tool_admission_required", refusal.Code);
+        using var rejectedExecution = await client.PostAsJsonAsync($"/api/tools/{secondTool.Name}/run",
+            new RunToolRequest(Json("""{"query":"a"}"""), ToolRunMode.Execute));
+        Assert.AreEqual(HttpStatusCode.Conflict, rejectedExecution.StatusCode, await rejectedExecution.Content.ReadAsStringAsync());
+        var refusalProblem = await rejectedExecution.Content.ReadFromJsonAsync<JsonElement>();
+        StringAssert.EndsWith(refusalProblem.GetProperty("type").GetString(), "deferred_tool_admission_required");
+        Assert.AreEqual(1, handler.Calls);
         var latestDraft = (await definitionService.GetAsync("relay-test", default, default))!;
         await definitionService.PutAsync(latestDraft.Value with { Definition = Relay(source, "1.1.0", "changed") }, latestDraft.ETag, false, default);
         var immutable = await Assert.ThrowsAsync<ToolDefinitionValidationException>(() => definitionService.PublishAsync("relay-test", default, "1.1.0", default));
@@ -475,7 +484,7 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         var overridden = await Assert.ThrowsAsync<ToolDefinitionInvocationException>(() => executor.ExecuteAsync(invocation with
         { Arguments = Json("""{"query":"a","store":{"id":"other"}}""") }, default));
         Assert.AreEqual("tool_definition_fixed_argument_override", overridden.Code);
-        Assert.AreEqual(2, handler.Calls);
+        Assert.AreEqual(1, handler.Calls);
         using var executed = await client.PostAsJsonAsync("/api/tools/agentstration.relay-test.v1.0.0/run",
             new RunToolRequest(Json("""{"query":"a"}"""), ToolRunMode.Execute));
         Assert.AreEqual(HttpStatusCode.OK, executed.StatusCode, await executed.Content.ReadAsStringAsync());
