@@ -240,7 +240,7 @@ else { @CreatorOutlets }
         if (snapshot?.Value.Definition is not RelayToolDefinitionProperties relay) return;
         model.Tags = string.Join(Environment.NewLine, snapshot.Value.Metadata.Tags.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key}={pair.Value}"));
         draftBase = relay; model.Name = snapshot.Value.Name; model.Namespace = snapshot.Value.Namespace.Value; model.DisplayName = relay.DisplayName; model.Description = relay.Description ?? ""; model.Version = relay.Version;
-        model.Enabled = relay.Enabled; model.RequiresApproval = relay.RequiresApproval; model.Timeout = relay.InvocationTimeoutSeconds; model.InputEnvelope = relay.InputEnvelope;
+        model.Enabled = relay.Enabled; model.RequiresApproval = relay.RequiresApproval; model.Timeout = (int)relay.Execution.AttemptTimeout.TotalSeconds; model.InputEnvelope = relay.InputEnvelope;
         selected = tools.FirstOrDefault(t => t.Uid == relay.Target.Uid && t.Generation == relay.Target.Generation) ?? versions.Select(v => v.Source?.Tool).FirstOrDefault(t => t?.Uid == relay.Target.Uid && t.Generation == relay.Target.Generation);
         model.SourceKey = SelectedKey; BuildRows(relay.Bindings); savedFingerprint = Fingerprint; invalidInput = false;
     }
@@ -386,7 +386,7 @@ else { @CreatorOutlets }
         model.InputEnvelope = (version.Definition as RelayToolDefinitionProperties)?.InputEnvelope;
         sourceUpdateRequested = false;
         model.DisplayName = version.Definition.DisplayName; model.Description = version.Definition.Description ?? "";
-        model.RequiresApproval = version.Definition.RequiresApproval; model.Timeout = version.Definition.InvocationTimeoutSeconds;
+        model.RequiresApproval = version.Definition.RequiresApproval; model.Timeout = (int)version.Definition.Execution.AttemptTimeout.TotalSeconds;
         selected = version.Source?.Tool; model.SourceKey = SelectedKey;
         var parts = version.Definition.Version.Split('.');
         model.Version = $"{parts[0]}.{parts[1]}.{int.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture) + 1}";

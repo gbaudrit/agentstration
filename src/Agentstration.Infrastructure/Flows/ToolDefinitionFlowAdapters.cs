@@ -237,7 +237,7 @@ public sealed class ToolDefinitionExecutor(
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(stored.Value.Definition.InvocationTimeoutSeconds));
+        timeout.CancelAfter(stored.Value.Definition.Execution.AttemptTimeout);
         StoredFlowRun completed;
         try
         {
@@ -284,7 +284,7 @@ public sealed class ToolDefinitionExecutor(
         CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(definition.Definition.InvocationTimeoutSeconds));
+        timeout.CancelAfter(definition.Definition.Execution.AttemptTimeout);
         try
         {
             if (!invocation.Arguments.TryGetProperty("request", out var request)

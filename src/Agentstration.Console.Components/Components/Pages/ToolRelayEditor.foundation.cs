@@ -229,7 +229,7 @@ public partial class ToolRelayEditor
                 Version = model.Version,
                 Enabled = snapshot?.Value.Definition.Enabled ?? model.Enabled,
                 RequiresApproval = model.RequiresApproval,
-                InvocationTimeoutSeconds = model.Timeout,
+                Execution = (draftBase?.Execution ?? new ToolExecutionPolicy()) with { AttemptTimeout = TimeSpan.FromSeconds(model.Timeout) },
                 Bindings = BuildBindings(),
                 InputEnvelope = model.InputEnvelope,
                 Target = source

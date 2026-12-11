@@ -57,7 +57,7 @@ public sealed class ToolDefinitionAcquisitionExecutor(
                 "The acquisition Tool requires the invocation's trusted Workspace context.");
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(definition.Definition.InvocationTimeoutSeconds));
+        timeout.CancelAfter(definition.Definition.Execution.AttemptTimeout);
         var token = timeout.Token;
         var callHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(invocation.CallId)));
         var idempotencyKey = $"acquisition-tool:{definition.Uid:N}:{definition.Definition.Version}:{context.PrincipalId:N}:{callHash}";

@@ -11,6 +11,8 @@ public static class RuntimeExecutionMaterialVersions
     public const string DurableGraph = "1.2";
 }
 
+public sealed record RuntimeToolExecutionPolicy(bool Deferred, TimeSpan AttemptTimeout, TimeSpan TotalTimeout);
+
 public sealed record RuntimeExecutionToolMaterial(
     string Id,
     ResourceNamespace Namespace,
@@ -29,6 +31,7 @@ public sealed record RuntimeExecutionToolMaterial(
     public ResourceScopeRef? ProviderScopeRef { get; init; }
     public Guid? ProviderUid { get; init; }
     public long? ProviderGeneration { get; init; }
+    public RuntimeToolExecutionPolicy? Execution { get; init; }
 }
 
 public sealed record RuntimeExecutionAgentMaterial(

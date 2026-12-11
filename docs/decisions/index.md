@@ -397,3 +397,4 @@ Use **Proposed** when implementation or repository evidence does not establish a
 299. [ADR-0299 — Knowledge Snapshot orchestration records authority-owned phases](0299-knowledge-snapshot-orchestration-records-authority-owned-phases.md)
 
 300. [ADR-0300 — Experimental deferred Knowledge suspends an AWP assignment (proposed)](0300-experimental-awp-deferred-knowledge-suspends-an-assignment.md)
+301. [ADR-0301 — Tool execution policy is part of publication](0301-tool-execution-policy-is-part-of-publication.md)

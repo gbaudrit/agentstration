@@ -294,6 +294,7 @@ public interface IAgentTool
     JsonElement InputSchema { get; }
     JsonElement? OutputSchema { get; }
     bool RequiresApproval { get; }
+    RuntimeToolExecutionPolicy? Execution => null;
     ResourceScopeRef? ScopeRef => null;
     Guid? Uid => null;
     long? Generation => null;

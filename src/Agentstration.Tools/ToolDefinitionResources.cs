@@ -82,7 +82,7 @@ public abstract record ToolDefinitionProperties
     public JsonElement? FixedArguments { get; init; }
     public JsonElement? OutputSchema { get; init; }
     public SchemaBinding? OutputSchemaBinding { get; init; }
-    public int InvocationTimeoutSeconds { get; init; } = 90;
+    public ToolExecutionPolicy Execution { get; init; } = new();
     public string Version { get; init; } = "1.0.0";
     public bool Publish { get; init; }
     public IReadOnlyList<ToolArgumentBinding> Bindings { get; init; } = [];

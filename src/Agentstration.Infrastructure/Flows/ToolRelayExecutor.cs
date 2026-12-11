@@ -36,7 +36,7 @@ public sealed class ToolRelayExecutor(
             || current.Current.WorkspaceId != invocation.WorkspaceId.Value || current.Current.PrincipalId != invocation.PrincipalId)
             throw Error("tool_definition_scope_mismatch", "A relay requires the current trusted invocation scope.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(relay.InvocationTimeoutSeconds));
+        timeout.CancelAfter(relay.Execution.AttemptTimeout);
         var token = timeout.Token;
         try
         {

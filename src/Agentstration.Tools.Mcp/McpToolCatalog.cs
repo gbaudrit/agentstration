@@ -339,7 +339,8 @@ public sealed class McpToolCatalog(IResourceStore store, ToolProviderAdapter pro
         Generation = resource.Generation,
         ProviderScopeRef = provider.ScopeRef,
         ProviderUid = provider.Uid,
-        ProviderGeneration = provider.Generation
+        ProviderGeneration = provider.Generation,
+        Execution = McpAgentTool.ExecutionPolicy(resource.Definition.Execution)
     };
 }
 
@@ -361,6 +362,10 @@ internal sealed record McpAgentTool(
     public ResourceScopeRef? ProviderScopeRef { get; init; }
     public Guid? ProviderUid { get; init; }
     public long? ProviderGeneration { get; init; }
+    public RuntimeToolExecutionPolicy? Execution { get; init; }
+
+    internal static RuntimeToolExecutionPolicy ExecutionPolicy(ToolExecutionPolicy policy) =>
+        new(policy.Mode == ToolExecutionMode.Deferred, policy.AttemptTimeout, policy.TotalTimeout);
 }
 
 internal sealed record ExactAgentTool(IAgentTool Inner, ToolResource Tool, ToolProviderResource Provider) : IAgentTool
@@ -375,6 +380,7 @@ internal sealed record ExactAgentTool(IAgentTool Inner, ToolResource Tool, ToolP
     public JsonElement InputSchema => Inner.InputSchema;
     public JsonElement? OutputSchema => Inner.OutputSchema;
     public bool RequiresApproval => Inner.RequiresApproval;
+    public RuntimeToolExecutionPolicy Execution => McpAgentTool.ExecutionPolicy(Tool.Definition.Execution);
     public ResourceScopeRef? ScopeRef => Tool.ScopeRef;
     public Guid? Uid => Tool.Uid;
     public long? Generation => Tool.Generation;

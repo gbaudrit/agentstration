@@ -199,7 +199,7 @@ transitions:
     const properties = (displayName: string, requiresApproval: boolean) => ({
       toolKind: 'flow', version: '1.0.0', publish: true,
       displayName, enabled: true, requiresApproval, inputSchema, outputSchema,
-      flow: { name: flowName, useActiveVersion: true }, invocationTimeoutSeconds: 90,
+      flow: { name: flowName, useActiveVersion: true }, execution: { mode: 'immediate', attemptTimeout: '00:01:30', totalTimeout: '00:15:00' },
     });
     const executableDefinition = `playwright.execute.${suffix}`;
     const approvalDefinition = `playwright.approval.${suffix}`;

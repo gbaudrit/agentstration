@@ -124,6 +124,10 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             ScopeRef = stored.Value.ExecutionScopeRef,
             LogicalScopeRef = stored.Value.Scope.LogicalScopeRef
         };
+        if (assignment.ExecutionMaterialVersion != RuntimeDeferredKnowledgeSelection.MaterialVersion
+            && agent.Tools.Any(tool => tool.Execution?.Deferred == true))
+            throw new RuntimeExecutionMaterialException("deferred_tool_unavailable",
+                "The assigned worker material does not support a published deferred Tool.");
         return assignment.ExecutionMaterialVersion == RuntimeDeferredKnowledgeSelection.MaterialVersion
             ? await ResolveDeferredKnowledgeAsync(assignment, material, cancellationToken)
             : material;
@@ -416,7 +420,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             Generation = tool.Generation,
             ProviderScopeRef = tool.ProviderScopeRef,
             ProviderUid = tool.ProviderUid,
-            ProviderGeneration = tool.ProviderGeneration
+            ProviderGeneration = tool.ProviderGeneration,
+            Execution = tool.Execution
         }).ToArray();
         return new RuntimeExecutionAgentMaterial(
             $"agent:{resolved.AgentId:N}:{resolved.Generation}",

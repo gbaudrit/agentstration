@@ -288,8 +288,7 @@ public sealed partial class ToolDefinitionService(
         ValidateBinding(resource.Definition.OutputSchemaBinding, "output");
         if (resource.Definition.FixedArguments is { ValueKind: not JsonValueKind.Object })
             throw new ToolDefinitionValidationException("tool_definition_fixed_arguments_invalid", "ToolDefinition fixed arguments must be a JSON object.");
-        if (resource.Definition.InvocationTimeoutSeconds is < 1 or > 900)
-            throw new ToolDefinitionValidationException("tool_definition_timeout_invalid", "Tool invocation timeout must be between 1 and 900 seconds.");
+        ToolExecutionPolicy.Validate(resource.Definition.Execution);
         ValidateVersion(resource.Definition.Version);
         if (resource.Definition is RelayToolDefinitionProperties && (resource.Definition.FixedArguments is not null
             || resource.Definition.InputSchemaBinding is not null || resource.Definition.OutputSchemaBinding is not null))
@@ -414,6 +413,7 @@ public sealed partial class ToolDefinitionService(
                 Description = definition.Definition.Description,
                 Enabled = definition.Definition.Enabled,
                 RequiresApproval = definition.Definition.RequiresApproval,
+                Execution = definition.Definition.Execution,
                 Provider = new ResourceReference(AgentstrationToolProvider.Name, definition.ScopeRef, definition.Namespace),
                 ExternalId = definition.Name,
                 Discovery = new ToolDiscoveryState { Available = true, FirstSeenAt = firstSeen, LastSeenAt = now },
