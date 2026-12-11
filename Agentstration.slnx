@@ -293,6 +293,7 @@
   <Folder Name="/tests/Web/">
     <Project Path="tests/Agentstration.AppHost.Tests/Agentstration.AppHost.Tests.csproj" />
     <Project Path="tests/Agentstration.Http.Diagnostics.Tests/Agentstration.Http.Diagnostics.Tests.csproj" />
+    <Project Path="tests/Agentstration.Http.Diagnostics.Integration.Tests/Agentstration.Http.Diagnostics.Integration.Tests.csproj" />
     <Project Path="tests/Agentstration.Web.Tests/Agentstration.Web.Tests.csproj" />
     <Project Path="tests/Agentstration.Web.Components.Tests/Agentstration.Web.Components.Tests.csproj" />
     <Project Path="tests/Agentstration.Web.FlowDesigner.Tests/Agentstration.Web.FlowDesigner.Tests.csproj" />

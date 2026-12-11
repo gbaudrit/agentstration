@@ -8,6 +8,7 @@
     <Project Path="tests/Agentstration.Schemas.Tests/Agentstration.Schemas.Tests.csproj" />
     <Project Path="tests/Agentstration.DataSources.Tests/Agentstration.DataSources.Tests.csproj" />
     <Project Path="tests/Agentstration.Secrets.Tests/Agentstration.Secrets.Tests.csproj" />
+    <Project Path="tests/Agentstration.Http.Diagnostics.Tests/Agentstration.Http.Diagnostics.Tests.csproj" />
     <Project Path="tests/Agentstration.Infrastructure.Tests/Agentstration.Infrastructure.Tests.csproj" />
 
     <Project Path="tests/Agentstration.Awp.Tests/Agentstration.Awp.Tests.csproj" />

@@ -164,6 +164,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Storage.Tests` | Fast | Storage type/version, explicit export mappings, protected resolution, drift, authorization and concurrency with deterministic in-memory ports |
 | `Agentstration.Schemas.Tests` | Fast | Schema format selection and capability validation |
 | `Agentstration.DataSources.Tests` | Fast | Raw sample conformance and RSS transformation using the shipped schemas and mapping |
+| `Agentstration.Http.Diagnostics.Tests` | Fast | Outgoing capture, redaction and streaming through the production handler with an in-process HTTP transport stub |
 | `Agentstration.Secrets.Tests` | Fast | Secret capability authorization, expiry and single-use redemption with fakes |
 | `Agentstration.Infrastructure.Tests` | Fast | Internal date/time tools and HTTP fetch validation with a fake handler |
 | `Agentstration.Tools.Tests` | Fast | Pure tool validation and in-memory use cases |
@@ -171,6 +172,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Web.Components.Tests` | Fast | bUnit component behavior |
 | `Agentstration.Web.FlowDesigner.Tests` | Fast | bUnit and graph projection behavior |
 | `Agentstration.Workplace.Components.Tests` | Fast | bUnit component behavior |
+| `Agentstration.Http.Diagnostics.Integration.Tests` | Integration | Outgoing handler registration and configuration binding, deployed host settings, and incoming ASP.NET Core middleware |
 | `Agentstration.Application.Tests` | Integration | Application use cases and their SQLite-backed contracts without the executable host |
 | `Agentstration.Management.Storage.Tests` | Integration | SQLite control-plane, Identity persistence, secrets, audit, and trigger storage |
 | `Agentstration.Management.Sources.Tests` | Integration | Source provider, registry transport, and Pack composition behavior without the executable host |

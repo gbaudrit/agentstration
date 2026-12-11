@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Agentstration.Http.Diagnostics.Tests;
@@ -67,68 +68,6 @@ public sealed class HttpDiagnosticsTests
         var activity = traces.Items.Single();
         Assert.AreEqual("Health", activity.GetTagItem("agentstration.http.category"));
         Assert.HasCount(2, activity.Events);
-    }
-
-    [TestMethod]
-    [DataRow("/health", "Healthy", true)]
-    [DataRow("/health/live", "Degraded", true)]
-    [DataRow("/health/ready", "Unhealthy", true)]
-    [DataRow("/health-other", "Healthy", false)]
-    [DataRow("/health", "private-health-detail", false)]
-    public async Task OutgoingHealthSupportsStandardTextWithoutEnablingArbitraryTextCapture(string path, string value, bool captured)
-    {
-        var logs = new Logs();
-        var builder = Builder(logs);
-        builder.Services.AddHttpClient("probe").ConfigurePrimaryHttpMessageHandler(() => new Stub((_, _) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(value) })));
-        await using var app = builder.Build();
-        using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient("probe");
-        using var response = await client.GetAsync("http://localhost" + path);
-        Assert.AreEqual(value, await response.Content.ReadAsStringAsync());
-        Assert.AreEqual(captured, logs.Text.Contains(value, StringComparison.Ordinal));
-    }
-
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task CategoryBooleanControlsBothBodies(bool enabled)
-    {
-        var logs = new Logs();
-        var builder = Builder(logs, extra: new() { ["Categories:Api"] = enabled.ToString() });
-        AddProbe(builder);
-        await using var app = builder.Build();
-        using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient("probe");
-        using var response = await client.PostAsync("http://localhost/api/workspaces/probe", Json(RequestJson));
-        _ = await response.Content.ReadAsStringAsync();
-        Assert.AreEqual(enabled, logs.Text.Contains("HTTP outgoing", StringComparison.Ordinal));
-        Assert.AreEqual(enabled, logs.Text.Contains("diagnostic-request", StringComparison.Ordinal));
-        Assert.AreEqual(enabled, logs.Text.Contains("diagnostic-response", StringComparison.Ordinal));
-    }
-
-    [TestMethod]
-    [DataRow("Health", "/health")]
-    [DataRow("Awp", "/api/awp/v1/register")]
-    [DataRow("Aep", "/aep/model-providers/probe/chat")]
-    [DataRow("Aep", "/.well-known/aep")]
-    [DataRow("Bff", "/bff/probe")]
-    [DataRow("Api", "/api/workspaces/probe")]
-    [DataRow("Other", "/probe")]
-    public async Task CategoriesSelectOnlyTheirOwnRoutes(string category, string path)
-    {
-        using var traces = new Traces();
-        var logs = new Logs();
-        var categories = Enum.GetValues<HttpDiagnosticCategory>().ToDictionary(
-            value => "Categories:" + value, _ => (string?)"false");
-        categories["Categories:" + category] = "true";
-        var builder = Builder(logs, extra: categories);
-        AddProbe(builder);
-        await using var app = builder.Build();
-        using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient("probe");
-        using var response = await client.GetAsync("http://localhost" + path);
-        _ = await response.Content.ReadAsStringAsync();
-        StringAssert.Contains(logs.Text, "diagnostic-response");
-        StringAssert.Contains(logs.Text, "Category=" + category);
-        Assert.IsTrue(traces.Items.All(activity => Equals(category, activity.GetTagItem("agentstration.http.category"))));
     }
 
     [TestMethod]
@@ -253,33 +192,6 @@ public sealed class HttpDiagnosticsTests
     }
 
     [TestMethod]
-    public async Task OutgoingCapturePreservesBytesAndUsesCorrelatedResponseSpan()
-    {
-        using var traces = new Traces();
-        var logs = new Logs();
-        var builder = Builder(logs);
-        string? received = null;
-        builder.Services.AddHttpClient("probe").ConfigurePrimaryHttpMessageHandler(() => new Stub(async (request, ct) =>
-        {
-            received = await request.Content!.ReadAsStringAsync(ct);
-            Assert.IsTrue(request.Options.TryGetValue(new HttpRequestOptionsKey<bool>("Agentstration.Http.Diagnostics.Active"), out var owner) && owner);
-            return new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = Json(ResponseJson) };
-        }));
-        await using var app = builder.Build();
-        using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient("probe");
-        using var request = new HttpRequestMessage(HttpMethod.Post, "https://user:password@localhost/probe?token=query-secret") { Content = Json(RequestJson) };
-        using var response = await client.SendAsync(request);
-        Assert.AreEqual(RequestJson, received);
-        Assert.AreEqual(ResponseJson, await response.Content.ReadAsStringAsync());
-        var exchange = traces.Items.Single(item => item.OperationName == "http.outgoing.diagnostics");
-        var payload = traces.Items.Single(item => item.OperationName == "http.response.payload");
-        Assert.AreEqual(exchange.TraceId, payload.TraceId);
-        Assert.AreEqual(exchange.SpanId, payload.ParentSpanId);
-        AssertSafe(logs.Text + traces.Text);
-        Assert.DoesNotContain("user:password", logs.Text + traces.Text);
-    }
-
-    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task MasterSwitchControlsBothBodies(bool enabled)
@@ -315,139 +227,6 @@ public sealed class HttpDiagnosticsTests
     }
 
     [TestMethod]
-    public async Task MetadataCanBeDisabledWithoutDisablingBodies()
-    {
-        var logs = new Logs();
-        var builder = Builder(logs, metadata: false);
-        AddProbe(builder);
-        await using var app = builder.Build();
-        using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient("probe");
-        using var response = await client.GetAsync("http://localhost/probe");
-        _ = await response.Content.ReadAsStringAsync();
-        Assert.HasCount(2, logs.Items);
-        StringAssert.Contains(logs.Text, "diagnostic-response");
-    }
-
-    [TestMethod]
-    public async Task HeadersReadNeverConsumesResponseEarlyAndPartialDisposalOmitsBody()
-    {
-        var logs = new Logs();
-        var stream = new CountingStream(Encoding.UTF8.GetBytes(ResponseJson));
-        var builder = Builder(logs);
-        builder.Services.AddHttpClient("probe").ConfigurePrimaryHttpMessageHandler(() => new Stub((_, _) =>
-        {
-            var content = new StreamContent(stream);
-            content.Headers.ContentType = new("application/json");
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
-        }));
-        await using var app = builder.Build();
-        using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient("probe");
-        using (var response = await client.GetAsync("http://localhost/probe", HttpCompletionOption.ResponseHeadersRead))
-        {
-            Assert.AreEqual(0, stream.BytesRead);
-            var body = await response.Content.ReadAsStreamAsync();
-            var bytes = new byte[8];
-            Assert.AreEqual(8, await body.ReadAsync(bytes));
-            Assert.AreEqual(8, stream.BytesRead);
-        }
-        Assert.IsTrue(stream.Disposed);
-        StringAssert.Contains(logs.Text, "incomplete");
-        Assert.DoesNotContain("diagnostic-response", logs.Text);
-    }
-
-    [TestMethod]
-    public async Task StreamingToEndCapturesOnlyAfterConsumptionAndHonorsCancellation()
-    {
-        var logs = new Logs();
-        var stream = new CountingStream(Encoding.UTF8.GetBytes(ResponseJson));
-        var builder = Builder(logs);
-        builder.Services.AddHttpClient("probe").ConfigurePrimaryHttpMessageHandler(() => new Stub((_, _) =>
-        {
-            var content = new StreamContent(stream);
-            content.Headers.ContentType = new("application/json");
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
-        }));
-        await using var app = builder.Build();
-        using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient("probe");
-        using var response = await client.GetAsync("http://localhost/probe", HttpCompletionOption.ResponseHeadersRead);
-        using var body = await response.Content.ReadAsStreamAsync();
-        using var cancelled = new CancellationTokenSource();
-        await cancelled.CancelAsync();
-        await Assert.ThrowsAsync<OperationCanceledException>(async () => await body.ReadExactlyAsync(new byte[1], cancelled.Token));
-        Assert.AreEqual(0, stream.BytesRead);
-        using var reader = new StreamReader(body);
-        Assert.AreEqual(ResponseJson, await reader.ReadToEndAsync());
-        StringAssert.Contains(logs.Text, "diagnostic-response");
-    }
-
-    [TestMethod]
-    [DataRow("application/json", "{\"output\":\"short\",\"token\":\"hidden\"}", false)]
-    [DataRow("application/json", "invalid diagnostic-response", false)]
-    [DataRow("text/event-stream", "data: diagnostic-response", false)]
-    [DataRow("application/octet-stream", "diagnostic-response", false)]
-    [DataRow("application/json", "{\"output\":\"diagnostic-response\"}", true)]
-    public async Task UnsupportedInvalidAndEncodedBodiesAreOmitted(string contentType, string value, bool encoded)
-    {
-        var logs = new Logs();
-        var builder = Builder(logs);
-        builder.Services.AddHttpClient("probe").ConfigurePrimaryHttpMessageHandler(() => new Stub((_, _) =>
-        {
-            var content = new StringContent(value, Encoding.UTF8, contentType);
-            if (encoded) content.Headers.ContentEncoding.Add("gzip");
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
-        }));
-        await using var app = builder.Build();
-        using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient("probe");
-        using var response = await client.GetAsync("http://localhost/probe");
-        Assert.AreEqual(value, await response.Content.ReadAsStringAsync());
-        Assert.DoesNotContain("hidden", logs.Text);
-        Assert.DoesNotContain("diagnostic-response", logs.Text);
-    }
-
-    [TestMethod]
-    [DataRow('x', 100_000)]
-    [DataRow('é', 130)]
-    public async Task OversizedJsonIsOmittedWithoutLeakingUnredactedPrefix(char character, int count)
-    {
-        var logs = new Logs();
-        var builder = Builder(logs, extra: new() { ["MaximumBodyBytes"] = "256" });
-        var value = "{\"token\":\"response-secret\",\"content\":\"" + new string(character, count) + "\"}";
-        AddProbe(builder, value);
-        await using var app = builder.Build();
-        using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient("probe");
-        using var response = await client.GetAsync("http://localhost/probe");
-        Assert.AreEqual(value, await response.Content.ReadAsStringAsync());
-        StringAssert.Contains(logs.Text, "Truncated=True");
-        Assert.DoesNotContain("response-secret", logs.Text);
-        Assert.IsLessThan(1500, logs.Text.Length);
-    }
-
-    [TestMethod]
-    [DataRow("http://localhost/excluded", false)]
-    [DataRow("http://otherhost/probe", false)]
-    [DataRow("http://localhost/probe/ignored", false)]
-    [DataRow("http://localhost/probe/secrets/redeem", true)]
-    [DataRow("http://localhost/probe/identity/login", true)]
-    public async Task FiltersAndProtectedRoutesDoNotLeakPayloads(string uri, bool metadataExpected)
-    {
-        var logs = new Logs();
-        var builder = Builder(logs, extra: new()
-        {
-            ["IncludedPaths:0"] = "/probe",
-            ["ExcludedPaths:0"] = "/probe/ignored",
-            ["IncludedHosts:0"] = "localhost"
-        });
-        AddProbe(builder);
-        await using var app = builder.Build();
-        using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient("probe");
-        using var response = await client.PostAsync(uri, Json(RequestJson));
-        _ = await response.Content.ReadAsStringAsync();
-        Assert.AreEqual(metadataExpected, !logs.Items.IsEmpty);
-        Assert.DoesNotContain("diagnostic-request", logs.Text);
-        Assert.DoesNotContain("diagnostic-response", logs.Text);
-    }
-
-    [TestMethod]
     public async Task ExcludedPathsComeFromConfigurationWithoutImplicitArrayEntries()
     {
         var logs = new Logs();
@@ -461,18 +240,46 @@ public sealed class HttpDiagnosticsTests
     }
 
     [TestMethod]
-    public async Task TransportFailuresAreRecordedWithoutExceptionMessagesAndRethrown()
+    public void RegistrationBindsOutgoingDiagnosticSettingsFromConfiguration()
     {
-        var logs = new Logs();
-        var builder = Builder(logs);
-        var failure = new HttpRequestException("query-secret");
-        builder.Services.AddHttpClient("probe").ConfigurePrimaryHttpMessageHandler(() => new Stub((_, _) => throw failure));
-        await using var app = builder.Build();
-        using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient("probe");
-        var thrown = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => client.GetAsync("http://localhost/probe"));
-        Assert.AreSame(failure, thrown);
-        StringAssert.Contains(logs.Text, "HttpRequestException");
-        Assert.DoesNotContain("query-secret", logs.Text);
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings
+        {
+            EnvironmentName = Environments.Development
+        });
+        const string prefix = "Observability:Http:";
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [prefix + "Enabled"] = "true",
+            [prefix + "LogMetadata"] = "false",
+            [prefix + "MaximumBodyBytes"] = "256",
+            [prefix + "IncludedPaths:0"] = "/probe",
+            [prefix + "ExcludedPaths:0"] = "/probe/ignored",
+            [prefix + "IncludedHosts:0"] = "localhost",
+            [prefix + "Categories:Health"] = "false",
+            [prefix + "Categories:Api"] = "true",
+            [prefix + "Categories:Awp"] = "false",
+            [prefix + "Categories:Aep"] = "false",
+            [prefix + "Categories:Bff"] = "false",
+            [prefix + "Categories:Other"] = "false"
+        });
+
+        builder.AddAgentstrationHttpDiagnostics();
+        using var services = builder.Services.BuildServiceProvider();
+        var options = services.GetRequiredService<HttpDiagnosticsOptions>();
+
+        Assert.IsTrue(options.Enabled);
+        Assert.IsFalse(options.LogMetadata);
+        Assert.AreEqual(256, options.MaximumBodyBytes);
+        CollectionAssert.AreEqual(new[] { "/probe" }, options.IncludedPaths);
+        CollectionAssert.AreEqual(new[] { "/probe/ignored" }, options.ExcludedPaths);
+        CollectionAssert.AreEqual(new[] { "localhost" }, options.IncludedHosts);
+        Assert.HasCount(6, options.Categories);
+        Assert.IsTrue(options.Categories[HttpDiagnosticCategory.Api]);
+        Assert.IsFalse(options.Categories[HttpDiagnosticCategory.Health]);
+        Assert.IsFalse(options.Categories[HttpDiagnosticCategory.Awp]);
+        Assert.IsFalse(options.Categories[HttpDiagnosticCategory.Aep]);
+        Assert.IsFalse(options.Categories[HttpDiagnosticCategory.Bff]);
+        Assert.IsFalse(options.Categories[HttpDiagnosticCategory.Other]);
     }
 
     [TestMethod]
@@ -492,7 +299,7 @@ public sealed class HttpDiagnosticsTests
         Assert.ThrowsExactly<InvalidOperationException>(() => Builder(new Logs(), environment: environment, extra: new() { [key] = value }));
     }
 
-    private static WebApplicationBuilder Builder(Logs logs, bool enabled = true, bool metadata = true, string environment = "Development", Dictionary<string, string?>? extra = null,
+    private static WebApplicationBuilder Builder(Logs logs, bool enabled = true, string environment = "Development", Dictionary<string, string?>? extra = null,
         string? settingsFile = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });
@@ -502,8 +309,7 @@ public sealed class HttpDiagnosticsTests
         if (settingsFile is not null) builder.Configuration.AddJsonFile(settingsFile);
         var configuration = new Dictionary<string, string?>
         {
-            ["Enabled"] = enabled.ToString(),
-            ["LogMetadata"] = metadata.ToString()
+            ["Enabled"] = enabled.ToString()
         };
         if (extra is not null) foreach (var entry in extra) configuration[entry.Key] = entry.Value;
         builder.Configuration.AddInMemoryCollection(configuration.Select(entry =>
@@ -512,11 +318,11 @@ public sealed class HttpDiagnosticsTests
         return builder;
     }
 
-    private static void AddProbe(WebApplicationBuilder builder, string value = ResponseJson) =>
+    private static void AddProbe(WebApplicationBuilder builder) =>
         builder.Services.AddHttpClient("probe").ConfigurePrimaryHttpMessageHandler(() => new Stub(async (request, ct) =>
         {
             if (request.Content is not null) _ = await request.Content.ReadAsStringAsync(ct);
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = Json(value) };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = Json(ResponseJson) };
         }));
 
     private static StringContent Json(string value) => new(value, Encoding.UTF8, "application/json");
@@ -560,19 +366,5 @@ public sealed class HttpDiagnosticsTests
             ActivitySource.AddActivityListener(listener);
         }
         public void Dispose() => listener.Dispose();
-    }
-
-    private sealed class CountingStream(byte[] bytes) : MemoryStream(bytes)
-    {
-        public int BytesRead { get; private set; }
-        public bool Disposed { get; private set; }
-        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var count = base.Read(buffer.Span);
-            BytesRead += count;
-            return ValueTask.FromResult(count);
-        }
-        protected override void Dispose(bool disposing) { Disposed |= disposing; base.Dispose(disposing); }
     }
 }

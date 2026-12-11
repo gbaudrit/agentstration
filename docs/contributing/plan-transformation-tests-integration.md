@@ -21,7 +21,7 @@ Of the **818 backend cases with an observed host start**, 415 contained a potent
 | --- | --- | --- |
 | **0. Adopt the instructions** | Use the repository rules and testing guide in agent tasks and reviews. Calibrate the choice of level against a pure size limit, a mapping with a publication boundary, and recovery after an actual host restart. | Reviewers can identify the observable failure, choose the level and name the integration check needed for recovery. |
 | **1. Classify existing cases and apply the rules to new work** | Review the 197 backend unit tests, 333 backend component tests and 13 backend architecture checks already assigned to the Integration lane. Review the 43 integration cases identified in Fast. Preserve SDK ownership and existing provider profiles when improving selection. | Compare discovered case identities and data rows before and after each move. Run the affected selections and verify the actual dependencies of the cases in Fast. |
-| **2. Pilot full transfers** | Start with the two RSS precedents. Then exercise the invalid raw sample and permissive RSS transformation as production components. Next, move the 35 outgoing HTTP diagnostic variants family by family, using the real pipeline with a controlled handler. | Run the replacement cases alongside the checks for resource access, profile binding and handler registration. Record host builds and starts separately. |
+| **2. Pilot full transfers** | Start with the two RSS precedents. Then exercise the invalid raw sample and permissive RSS transformation as production components. Then review the 35 outgoing HTTP diagnostics variants for handler behavior, production registration and configuration binding. | Run the replacement cases alongside the checks for resource access, profile binding and handler registration. Record host builds and starts separately. |
 | **3. Split mixed scenarios** | Start with the five ASC byte-range cases and retain an MCP transport check. Continue with DataSources, Flows, resources and other audited families. Review the database, authorization and recovery assertions with the owner of the boundary. | The migration record links each affected variant to its replacement assertions and any retained integration case. Record results from the provider profiles that exercise those boundaries. A batch can retain every integration case when each still supplies distinct evidence. |
 | **4. Measure and expand** | For each completed family, count cases by level, host builds and starts, database use, skipped cases and covered behaviors. Measure the median local validation time over repeated runs with comparable scope, options and parallelism. | Use the results and any gaps to choose the next family. Evaluate changes to CI profiles after measuring completed batches. |
 
@@ -74,3 +74,50 @@ dotnet tests/Agentstration.DataSources.Tests/bin/Release/net10.0/Agentstration.D
 Two negative controls failed as expected. Narrowing the image width in the test output's XSD to `xs:unsignedByte` rejected 256. Ignoring transport validity when selecting the sample state returned `Ready` and failed the invalid sample case. Both changes were reverted, the production code rebuilt, and all three fast cases passed again.
 
 The final Release build produced zero warnings and errors. The full Fast lane passed 3,534 cases. Integration passed 1,842 of 1,893 cases with zero failures. The 51 skipped cases require PostgreSQL or an opt-in live provider. All retained integration cases used as evidence for this batch ran successfully on their local profiles.
+
+## Second migration batch — HTTP diagnostics
+
+The original HTTP diagnostics project contained 57 cases. The 35 outgoing candidates each built an ASP.NET Core host to create a named HTTP client. None started it. Of those candidates, **31 cases across 11 methods moved to Fast**. Four cases across three methods retained the production registration or configuration that their assertions require. Each row below counts the original MSTest invocations, including parameterized variants.
+
+| Original method | Cases | Destination | Guarantee |
+| --- | ---: | --- | --- |
+| `OutgoingHealthSupportsStandardTextWithoutEnablingArbitraryTextCapture` | 5 | Component | Capture standard health text for supported paths and omit arbitrary response text. |
+| `CategoryBooleanControlsBothBodies` | 2 | Component | The category switch controls outgoing request and response capture. |
+| `CategoriesSelectOnlyTheirOwnRoutes` | 7 | Component | Route classification selects the expected category for logs and emitted spans. |
+| `OutgoingCapturePreservesBytesAndUsesCorrelatedResponseSpan` | 1 | Component | Preserve request and response bodies, correlate the response span and redact secrets. |
+| `MetadataCanBeDisabledWithoutDisablingBodies` | 1 | Component | Request and response payloads remain observable when metadata logging is disabled. |
+| `HeadersReadNeverConsumesResponseEarlyAndPartialDisposalOmitsBody` | 1 | Component | Reading headers consumes no body bytes, and early disposal omits the partial payload. |
+| `StreamingToEndCapturesOnlyAfterConsumptionAndHonorsCancellation` | 1 | Component | Cancellation consumes no bytes, and completing the read captures the body. |
+| `UnsupportedInvalidAndEncodedBodiesAreOmitted` | 5 | Component | Preserve the response while omitting malformed, encoded or unsupported content and redacting sensitive JSON. |
+| `OversizedJsonIsOmittedWithoutLeakingUnredactedPrefix` | 2 | Component | Preserve the response, record truncation and omit the prefix for both ASCII and multibyte data. |
+| `FiltersAndProtectedRoutesDoNotLeakPayloads` | 5 | Component | Match host and path filters, suppress sensitive payloads and retain only permitted metadata. |
+| `TransportFailuresAreRecordedWithoutExceptionMessagesAndRethrown` | 1 | Component | Rethrow the original transport failure and log its type without its sensitive message. |
+| `MasterSwitchControlsBothBodies` | 2 | Integration | The enabled and disabled settings govern payload and metadata logging on a named client created by the production factory. |
+| `DisabledDiagnosticsLeaveTransportAndExistingActivityAlone` | 1 | Integration | Disabling registration preserves the original response and caller activity, with no diagnostic logs or spans. |
+| `ExcludedPathsComeFromConfigurationWithoutImplicitArrayEntries` | 1 | Integration | Bind an explicitly configured exclusion to the production handler and keep the health route eligible for capture. |
+
+The component project instantiates the real `HttpDiagnosticsHandler` with typed options, a recording logger and a stub `HttpMessageHandler`. The two stream scenarios use a counting stream, and trace assertions observe real .NET activities for the current case. The four retained outgoing cases exercise `AddAgentstrationHttpDiagnostics` through the named `IHttpClientFactory` client. The other **22 original integration cases** cover 10 incoming HTTP scenarios on TestServer, 11 invalid configuration cases and the AppHost settings file. The incoming scenarios include four hosts’ health defaults, middleware redaction and flushing before an endpoint finishes.
+
+One additional integration case checks successful binding of explicit configuration values. It supplies settings to `Host.CreateEmptyApplicationBuilder`, calls `AddAgentstrationHttpDiagnostics` and resolves the bound `HttpDiagnosticsOptions` from the service provider. This checks how deployed configuration reaches the typed options used by the component cases. The check builds the DI provider only. Across both projects the inventory contains **58 cases**, with 31 in Fast and 27 in Integration (26 original plus one binding check).
+
+Both projects are registered in the root build. `Agentstration.Http.Diagnostics.Tests` runs in Fast. `Agentstration.Http.Diagnostics.Integration.Tests` runs in Integration and Coverage B with the host settings fixtures. The 31 transfers remove the WebApplication builder and DI setup from the local handler checks. The incoming scenarios still need the same 10 host starts. This batch applies to a component with an existing transport boundary. Persisted state and worker recovery require separate evidence in their own families.
+
+| Local measurement | Before (batch 1 head `0c5ec40f`) | After | Change |
+| --- | ---: | ---: | ---: |
+| Historical cases passing, matched by method name and data row from TRX | 57/57 | 57/57 | All matched |
+| Additional configuration contract | 0 | 1 | +1 integration case |
+| Host builds across the family | 45 | 14 | −31 |
+| Host starts across the family | 10 | 10 | 0 |
+| Median wall time for the 31 transferred cases | 0.524 s | 0.384 s | −0.140 s (27%) |
+| Median wall time for the whole family, run sequentially | 0.770 s | 0.924 s | +0.154 s (20%) |
+
+On Debian 13 x64 with .NET SDK 10.0.300, each timed selection used prebuilt Release DLLs, the default MSTest settings, one warm-up followed by four measured runs per assembly, and idle functional lanes. Each run started a fresh process. The warm-up recorded TRX and .NET hosting events. Subsequent wall times included process startup and excluded restore, build and instrumentation. The transferred cases recorded 31 builds and zero starts before, and zero of either after. The full family now starts two test processes and includes the extra binding check. The timings establish the cost for these local selections only.
+
+For the local loop, run the Fast DLL directly. To replay the old selection, use the same command against the original project on `0c5ec40f` with an OR filter of `FullyQualifiedName~.<method>` for the eleven component methods in the table. To measure the complete family, omit the filter and run the original DLL once before, then the two DLLs in sequence after.
+
+```sh
+dotnet tests/Agentstration.Http.Diagnostics.Tests/bin/Release/net10.0/Agentstration.Http.Diagnostics.Tests.dll --minimum-expected-tests 31 --progress off
+dotnet tests/Agentstration.Http.Diagnostics.Integration.Tests/bin/Release/net10.0/Agentstration.Http.Diagnostics.Integration.Tests.dll --minimum-expected-tests 27 --progress off
+```
+
+All 31 component cases also passed with four MSTest workers at method level. Misclassifying BFF routes as Other failed the BFF data row. Emitting metadata when disabled failed the metadata switch case. Both temporary changes were reverted before the final Release build. The only production project change grants the component test assembly access to the existing internal handler. The HTTP transport uses a native handler stub and adds no NuGet dependency.
