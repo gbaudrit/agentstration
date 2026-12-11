@@ -51,14 +51,16 @@ public partial class ToolDefinitionEditor
     private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>(StringComparer.Ordinal)
     {
         ["definition/identity"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Name), nameof(model.DisplayName), nameof(model.Namespace), nameof(model.Description), nameof(model.Tags)] },
-        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.RequiresApproval), nameof(model.TimeoutSeconds), nameof(model.PublicationVersion), nameof(model.Publish), nameof(model.Enabled)] },
+        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.RequiresApproval), nameof(model.ExecutionMode), nameof(model.TimeoutSeconds), nameof(model.TotalTimeoutSeconds), nameof(model.PublicationVersion), nameof(model.Publish), nameof(model.Enabled)] },
         ["definition/implementation"] = new() { ReadOnly = !CanMutate, HasRequiredFields = acquisitionDefinition is null, Fields = [nameof(model.SelectedFlow), nameof(model.FlowVersion), nameof(model.UseActiveVersion)] },
         ["yaml"] = new() { ReadOnly = true, ReadOnlyMessage = T("DefinitionYamlHelp") }
     };
     private IReadOnlyDictionary<string, string> FieldLabels => new Dictionary<string, string>(StringComparer.Ordinal)
     {
         [nameof(model.DisplayName)] = T("DisplayName"),
+        [nameof(model.ExecutionMode)] = T("ExecutionMode"),
         [nameof(model.TimeoutSeconds)] = T("TimeoutSeconds"),
+        [nameof(model.TotalTimeoutSeconds)] = T("TotalTimeoutSeconds"),
         [nameof(model.PublicationVersion)] = T("RelayVersion")
     };
     private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [new("definition/implementation", T(acquisitionDefinition is null ? "FlowImplementation" : "AcquisitionImplementation"), "sitemap")];
@@ -179,6 +181,11 @@ public partial class ToolDefinitionEditor
     {
         if (!CanMutate || saving || loading || resource is null || snapshot is null) return;
         if (invalidInput || !formContext.Validate()) { if (definitionForm is not null) await definitionForm.RevealValidationAsync(); return; }
+        if (model.TotalTimeoutSeconds < model.TimeoutSeconds)
+        {
+            error = T("ExecutionBudgetInvalid");
+            return;
+        }
         var unchanged = FlowSelection == savedFlowSelection;
         if (acquisitionDefinition is null && !unchanged && (Selected() is null || !model.UseActiveVersion && string.IsNullOrWhiteSpace(model.FlowVersion)))
         {
@@ -200,7 +207,12 @@ public partial class ToolDefinitionEditor
                     Flow = new() { Name = flow.Id, Namespace = flow.Namespace, ScopeRef = flow.ScopeRef, UseActiveVersion = model.UseActiveVersion, Version = model.UseActiveVersion ? null : model.FlowVersion }
                 };
             }
-            properties = properties with { DisplayName = model.DisplayName, Description = string.IsNullOrWhiteSpace(model.Description) ? null : model.Description, Enabled = original.Definition.Enabled, RequiresApproval = model.RequiresApproval, Execution = properties.Execution with { AttemptTimeout = TimeSpan.FromSeconds(model.TimeoutSeconds!.Value) }, Version = model.PublicationVersion, Publish = model.Publish };
+            properties = properties with { DisplayName = model.DisplayName, Description = string.IsNullOrWhiteSpace(model.Description) ? null : model.Description, Enabled = original.Definition.Enabled, RequiresApproval = model.RequiresApproval, Execution = new()
+            {
+                Mode = model.ExecutionMode,
+                AttemptTimeout = TimeSpan.FromSeconds(model.TimeoutSeconds!.Value),
+                TotalTimeout = TimeSpan.FromSeconds(model.TotalTimeoutSeconds!.Value)
+            }, Version = model.PublicationVersion, Publish = model.Publish };
             var saved = await Client.UpdateAsync(original.Name, original.Namespace, new(properties), snapshot.ETag, cancellation.Token);
             if (!Current(request, key)) return;
             if (!Matches(saved.Value, original.Name, original.Namespace, original.ScopeRef, original.Uid)) { ClearResource(); loadState = new(ResourceLoadStatus.NotFound); return; }

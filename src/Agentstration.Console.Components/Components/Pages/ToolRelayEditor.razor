@@ -84,7 +84,21 @@ else { @CreatorOutlets }
             }
             @if (CreationIdentity is not null) { <label class="resource-enabled-toggle"><FormCheckbox role="switch" @bind-Value="model.Enabled" disabled="@(!CanMutate)" /><span>@T("Enabled")</span></label> }
             <label class="resource-enabled-toggle"><FormCheckbox role="switch" @bind-Value="model.RequiresApproval" disabled="@(!CanMutate || selected?.Definition.RequiresApproval == true)" /><span>@T("RequiresApproval")</span></label>
+            <FormField Label="@T("ExecutionMode")">
+                <ClearableSelect TValue="ToolExecutionMode" @bind-Value="model.ExecutionMode" disabled="@(!CanMutate)" AllowClear="false" data-testid="tool-execution-mode">
+                    <option value="Immediate">@T("ExecutionMode.Immediate")</option>
+                    <option value="Deferred">@T("ExecutionMode.Deferred")</option>
+                </ClearableSelect>
+            </FormField>
             <FormField Required Label="@T("TimeoutSeconds")"><ChildContent><ClearableNumber TValue="int" min="1" max="900" @bind-Value="model.Timeout" disabled="@(!CanMutate)" /></ChildContent><Validation>@if (CreationIdentity is null || EnclosingEditContext is not null) { <ValidationMessage For="() => model.Timeout" /> }</Validation></FormField>
+            <FormField Required Label="@T("TotalTimeoutSeconds")">
+                <ChildContent><ClearableNumber TValue="int" min="1" max="3600" @bind-Value="model.TotalTimeoutSeconds" disabled="@(!CanMutate)" data-testid="tool-total-timeout" /></ChildContent>
+                <Validation>@if (CreationIdentity is null || EnclosingEditContext is not null) { <ValidationMessage For="() => model.TotalTimeoutSeconds" /> }</Validation>
+            </FormField>
+            @if (model.ExecutionMode == ToolExecutionMode.Deferred)
+            {
+                <p class="form-span-2 muted">@T("DeferredExecutionHelp")</p>
+            }
             @if (CreationIdentity is null)
             {
             <FormField Required Label="@T("SourceToolVersion")" Class="form-span-2"><Validation><ValidationMessage For="() => model.SourceKey" /></Validation><ChildContent>
@@ -187,13 +201,15 @@ else { @CreatorOutlets }
     private bool? reportedComplete, reportedDraft;
     private string? creationBaseline;
     public bool CreationComplete => !loading && !busy && CanMutate && selected is not null && !HasInvalidBindings && model.Timeout is >= 1 and <= 900;
-    private string CreationFingerprint => JsonSerializer.Serialize(new { selected = SelectedKey, model.Enabled, model.RequiresApproval, model.Timeout, rows = rows.Select(r => new { r.Path, r.Kind, r.Resource, r.Literal }) });
+    private string CreationFingerprint => JsonSerializer.Serialize(new { selected = SelectedKey, model.Enabled, model.RequiresApproval, model.ExecutionMode, model.Timeout, model.TotalTimeoutSeconds, rows = rows.Select(r => new { r.Path, r.Kind, r.Resource, r.Literal }) });
     public RenderFragment CreationReview => @<dl class="resource-details">
         <dt>@T("CreationSourceTool")</dt><dd>@if (selected is not null) { <ResourceScopeBadge ScopeRef="selected.ScopeRef" /><code>@selected.Namespace/@selected.Name</code> }</dd>
         <dt>@T("SourceToolVersion")</dt><dd>@SourceVersion(selected)</dd>
         <dt>@T("Enabled")</dt><dd>@T(model.Enabled ? "Yes" : "No")</dd>
         <dt>@T("RequiresApproval")</dt><dd>@T(model.RequiresApproval ? "Yes" : "No")</dd>
+        <dt>@T("ExecutionMode")</dt><dd>@T($"ExecutionMode.{model.ExecutionMode}")</dd>
         <dt>@T("TimeoutSeconds")</dt><dd>@model.Timeout</dd>
+        <dt>@T("TotalTimeoutSeconds")</dt><dd>@model.TotalTimeoutSeconds</dd>
         <dt>@T("FixedInputBindings")</dt><dd><pre>@DraftBindings</pre></dd>
     </dl>;
     [Parameter] public ToolDefinitionCreationIdentity? CreationIdentity { get; set; }
@@ -240,7 +256,8 @@ else { @CreatorOutlets }
         if (snapshot?.Value.Definition is not RelayToolDefinitionProperties relay) return;
         model.Tags = string.Join(Environment.NewLine, snapshot.Value.Metadata.Tags.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key}={pair.Value}"));
         draftBase = relay; model.Name = snapshot.Value.Name; model.Namespace = snapshot.Value.Namespace.Value; model.DisplayName = relay.DisplayName; model.Description = relay.Description ?? ""; model.Version = relay.Version;
-        model.Enabled = relay.Enabled; model.RequiresApproval = relay.RequiresApproval; model.Timeout = (int)relay.Execution.AttemptTimeout.TotalSeconds; model.InputEnvelope = relay.InputEnvelope;
+        model.Enabled = relay.Enabled; model.RequiresApproval = relay.RequiresApproval; model.ExecutionMode = relay.Execution.Mode;
+        model.Timeout = (int)relay.Execution.AttemptTimeout.TotalSeconds; model.TotalTimeoutSeconds = (int)relay.Execution.TotalTimeout.TotalSeconds; model.InputEnvelope = relay.InputEnvelope;
         selected = tools.FirstOrDefault(t => t.Uid == relay.Target.Uid && t.Generation == relay.Target.Generation) ?? versions.Select(v => v.Source?.Tool).FirstOrDefault(t => t?.Uid == relay.Target.Uid && t.Generation == relay.Target.Generation);
         model.SourceKey = SelectedKey; BuildRows(relay.Bindings); savedFingerprint = Fingerprint; invalidInput = false;
     }
@@ -386,7 +403,8 @@ else { @CreatorOutlets }
         model.InputEnvelope = (version.Definition as RelayToolDefinitionProperties)?.InputEnvelope;
         sourceUpdateRequested = false;
         model.DisplayName = version.Definition.DisplayName; model.Description = version.Definition.Description ?? "";
-        model.RequiresApproval = version.Definition.RequiresApproval; model.Timeout = (int)version.Definition.Execution.AttemptTimeout.TotalSeconds;
+        model.RequiresApproval = version.Definition.RequiresApproval; model.ExecutionMode = version.Definition.Execution.Mode;
+        model.Timeout = (int)version.Definition.Execution.AttemptTimeout.TotalSeconds; model.TotalTimeoutSeconds = (int)version.Definition.Execution.TotalTimeout.TotalSeconds;
         selected = version.Source?.Tool; model.SourceKey = SelectedKey;
         var parts = version.Definition.Version.Split('.');
         model.Version = $"{parts[0]}.{parts[1]}.{int.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture) + 1}";
