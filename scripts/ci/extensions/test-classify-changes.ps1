@@ -13,6 +13,15 @@ function Write-Catalogue($Entry) {
         New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
         Set-Content -LiteralPath $path -Value 'offline classifier fixture'
     }
+    if ($Entry.testProject.EndsWith('.slnx')) {
+        $solution = Join-Path $root $Entry.testProject
+        Copy-Item -LiteralPath $solution -Destination (Join-Path $temporary $Entry.testProject) -Force
+        foreach ($member in ([xml](Get-Content -LiteralPath $solution -Raw)).SelectNodes('//Project')) {
+            $path = Join-Path $temporary "tests/$($member.GetAttribute('Path'))"
+            New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+            Set-Content -LiteralPath $path -Value 'offline classifier fixture'
+        }
+    }
     $path = Join-Path $temporary "deploy/images/extensions/$($Entry.id).json"
     New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
     $Entry | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $path
@@ -35,7 +44,14 @@ try {
         Isolated @($entry.versionFile) @($entry.id)
         Isolated @("deploy/images/extensions/$($entry.id).json") @($entry.id)
         $projectName = [IO.Path]::GetFileNameWithoutExtension($entry.project)
-        if ([IO.Path]::GetFileNameWithoutExtension($entry.testProject) -eq "$projectName.Tests") {
+        if ($entry.testProject.EndsWith('.slnx')) {
+            Isolated @($entry.testProject) @($entry.id)
+            foreach ($suite in @("$projectName.Tests", "$projectName.Integration.Tests")) {
+                Isolated @("tests/$suite/$suite.csproj") @($entry.id)
+                Isolated @("tests/$suite/NewContractTests.cs") @($entry.id)
+            }
+        }
+        elseif ([IO.Path]::GetFileNameWithoutExtension($entry.testProject) -eq "$projectName.Tests") {
             Isolated @($entry.testProject) @($entry.id)
             Isolated @("$($entry.testProject.Substring(0, $entry.testProject.LastIndexOf('/')))/OwnedTests.cs") @($entry.id)
         }
@@ -43,6 +59,17 @@ try {
             foreach ($path in $entry.ci.testPaths) { Isolated @($path) @($entry.id) }
         }
     }
+    $utilitySolution = Join-Path $temporary 'tests/Agentstration.Extensions.Utilities.slnx'
+    $original = Get-Content -LiteralPath $utilitySolution -Raw
+    try {
+        # An image suite must never claim or execute tests belonging to a consumer.
+        Set-Content -LiteralPath $utilitySolution -Value ($original.Replace('Agentstration.Extensions.Utilities.Integration.Tests', 'Agentstration.Api.Tests'))
+        $rejected = $false
+        try { Get-FixtureSelection @('tests/Agentstration.Api.Tests/ConsumerTests.cs') | Out-Null }
+        catch { $rejected = $_.Exception.Message -like '*must own both family test projects*' }
+        Require $rejected 'An image suite accepted an unrelated test project.'
+    }
+    finally { Set-Content -LiteralPath $utilitySolution -Value $original }
     # New extensions are discovered without changing the central classifier or committing catalogues.
     $synthetic = [ordered]@{
         openapi = 'OpenApi'; postgresql = 'PostgreSql'; ollama = 'Ollama'; 'llama-cpp' = 'LlamaCpp'
@@ -135,11 +162,11 @@ try {
         Isolated @($path) @('foundry')
     }
     Isolated @('tests/Agentstration.Extensions.Foundry.Tests/FoundryChatTests.cs', 'tests/Agentstration.Extensions.OpenApi.Tests/ManifestTests.cs') @('foundry', 'openapi')
-    Isolated @('tests/Agentstration.Extensions.Utilities.Tests/UtilitiesExtensionTests.cs') @('utilities')
-    Isolated @('tests/Agentstration.Extensions.Utilities.Tests/UtilitiesExtensionTests.cs', 'tests/Agentstration.Extensions.Foundry.Tests/FoundryChatTests.cs') @('foundry', 'utilities')
-    $selection = Get-FixtureSelection @('tests/Agentstration.Extensions.Utilities.Tests/UtilitiesExtensionTests.cs', 'tests/Agentstration.Api.Tests/McpToolCatalogTests.cs')
+    Isolated @('tests/Agentstration.Extensions.Utilities.Integration.Tests/UtilitiesExtensionTests.cs') @('utilities')
+    Isolated @('tests/Agentstration.Extensions.Utilities.Integration.Tests/UtilitiesExtensionTests.cs', 'tests/Agentstration.Extensions.Foundry.Tests/FoundryChatTests.cs') @('foundry', 'utilities')
+    $selection = Get-FixtureSelection @('tests/Agentstration.Extensions.Utilities.Integration.Tests/UtilitiesExtensionTests.cs', 'tests/Agentstration.Api.Tests/McpToolCatalogTests.cs')
     Require ($selection.dotnet -and ($selection.imageIds -join ',') -eq 'utilities,server') 'Utilities consumer scenarios must retain product checks alongside the dedicated extension tests.'
-    $selection = Get-FixtureSelection @('tests/Agentstration.Extensions.Utilities.Tests/UtilitiesExtensionTests.cs', 'src/Agentstration.Web/Program.cs')
+    $selection = Get-FixtureSelection @('tests/Agentstration.Extensions.Utilities.Integration.Tests/UtilitiesExtensionTests.cs', 'src/Agentstration.Web/Program.cs')
     Require ($selection.dotnet -and $selection.container -and ($selection.imageIds -join ',') -eq 'utilities,server') 'A product entry point must retain transverse checks alongside Utilities tests.'
     $selection = Get-FixtureSelection @('tests/Agentstration.Extensions.Foundry.Tests/FoundryChatTests.cs', 'src/Agentstration.ModelProviders/AepModelProvider.cs')
     Require ($selection.dotnet -and $selection.container -and ($selection.imageIds -join ',') -eq 'foundry,server') 'Mixed extension tests and consumer inputs must retain transverse checks.'

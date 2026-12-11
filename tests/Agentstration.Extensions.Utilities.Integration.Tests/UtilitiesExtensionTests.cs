@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.Client;
@@ -7,9 +6,10 @@ using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
-namespace Agentstration.Extensions.Utilities.Tests;
+namespace Agentstration.Extensions.Utilities.Integration.Tests;
 
 [TestClass]
+[TestCategory("Integration")]
 public sealed class UtilitiesExtensionTests
 {
     private const string Draft202012 = "https://json-schema.org/draft/2020-12/schema";
@@ -62,61 +62,29 @@ public sealed class UtilitiesExtensionTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task HashUsesTheKnownSha256VectorThroughMcp(bool dryRun)
+    [DataRow("hash_compute", "text", "abc")]
+    [DataRow("json_compact", "json", """ { "a" : 1, "nested" : [ true, null ] } """)]
+    [DataRow("text_upper", "text", "utilities")]
+    public async Task AgentToolsBindDryRunOverMcp(string tool, string argument, string value)
     {
-        await using var host = new WebApplicationFactory<global::Program>();
-        using var http = host.CreateClient();
-        await using var mcp = await ConnectAsync(http);
-        var result = await mcp.CallToolAsync("hash_compute", new Dictionary<string, object?> { ["text"] = "abc", ["dryRun"] = dryRun });
-
-        Assert.IsFalse(result.IsError is true);
-        Assert.AreEqual("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", Text(result));
-    }
-
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task JsonCompactionPreservesNestedValuesThroughMcp(bool dryRun)
-    {
-        await using var host = new WebApplicationFactory<global::Program>();
-        using var http = host.CreateClient();
-        await using var mcp = await ConnectAsync(http);
-        var result = await mcp.CallToolAsync("json_compact", new Dictionary<string, object?>
+        var expected = tool switch
         {
-            ["json"] = " { \"a\" : 1, \"nested\" : [ true, null ] } ",
-            ["dryRun"] = dryRun
-        });
-
-        Assert.IsFalse(result.IsError is true);
-        Assert.AreEqual("{\"a\":1,\"nested\":[true,null]}", Text(result));
-    }
-
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task UppercaseReturnsItsResultThroughMcp(bool dryRun)
-    {
+            "hash_compute" => UtilityTools.ComputeHash(value),
+            "json_compact" => UtilityTools.CompactJson(value),
+            "text_upper" => UtilityTools.Uppercase(value),
+            _ => throw new ArgumentOutOfRangeException(nameof(tool))
+        };
         await using var host = new WebApplicationFactory<global::Program>();
         using var http = host.CreateClient();
         await using var mcp = await ConnectAsync(http);
-        var result = await mcp.CallToolAsync("text_upper", new Dictionary<string, object?> { ["text"] = "utilities", ["dryRun"] = dryRun });
 
-        Assert.IsFalse(result.IsError is true);
-        Assert.AreEqual("UTILITIES", Text(result));
-    }
-
-    [TestMethod]
-    public void UppercaseUsesInvariantCulture()
-    {
-        var previous = CultureInfo.CurrentCulture;
-        try
+        foreach (var dryRun in new[] { false, true })
         {
-            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
-            Assert.AreEqual("IDI", UtilityTools.Uppercase("idi"));
+            var result = await mcp.CallToolAsync(tool, new Dictionary<string, object?> { [argument] = value, ["dryRun"] = dryRun });
+
+            Assert.IsFalse(result.IsError is true, $"{tool}, dryRun={dryRun}");
+            Assert.AreEqual(expected, Text(result), $"{tool}, dryRun={dryRun}");
         }
-        finally { CultureInfo.CurrentCulture = previous; }
     }
 
     [TestMethod]
@@ -151,24 +119,27 @@ public sealed class UtilitiesExtensionTests
     }
 
     [TestMethod]
-    [DataRow("[]", null, "definition_type")]
-    [DataRow("{\"type\":17}", null, "unsupported_type")]
-    [DataRow("{\"type\":\"unknown\"}", null, "unsupported_type")]
-    [DataRow("{\"type\":\"object\"}", "https://example.invalid/dialect", "unsupported_dialect")]
-    public async Task InvalidDefinitionsAndDialectsReturnTheSameIssueForBothOperations(string definition, string? dialect, string code)
+    public async Task InvalidSchemaArgumentsReturnTheSameStructuredIssueOverMcp()
     {
         await using var host = new WebApplicationFactory<global::Program>();
         using var http = host.CreateClient();
         await using var mcp = await ConnectAsync(http);
-        var arguments = new Dictionary<string, object?> { ["definition"] = JsonSerializer.Deserialize<JsonElement>(definition) };
-        if (dialect is not null) arguments["dialect"] = dialect;
-        var definitionResult = Validation(await mcp.CallToolAsync("schema_validate_definition", arguments));
-        arguments["instance"] = 42;
-        var instanceResult = Validation(await mcp.CallToolAsync("schema_validate_instance", arguments));
 
-        Assert.HasCount(1, definitionResult.Issues);
-        Assert.AreEqual(code, definitionResult.Issues.Single().Code);
-        CollectionAssert.AreEqual(definitionResult.Issues.ToArray(), instanceResult.Issues.ToArray());
+        await CheckIssueAsync("[]", null, "definition_type");
+        await CheckIssueAsync("""{"type":"object"}""", "https://example.invalid/dialect", "unsupported_dialect");
+
+        async Task CheckIssueAsync(string definition, string? dialect, string code)
+        {
+            var arguments = new Dictionary<string, object?> { ["definition"] = JsonSerializer.Deserialize<JsonElement>(definition) };
+            if (dialect is not null) arguments["dialect"] = dialect;
+            var definitionResult = Validation(await mcp.CallToolAsync("schema_validate_definition", arguments));
+            arguments["instance"] = 42;
+            var instanceResult = Validation(await mcp.CallToolAsync("schema_validate_instance", arguments));
+
+            Assert.HasCount(1, definitionResult.Issues);
+            Assert.AreEqual(code, definitionResult.Issues.Single().Code);
+            CollectionAssert.AreEqual(definitionResult.Issues.ToArray(), instanceResult.Issues.ToArray());
+        }
     }
 
     private static Task<McpClient> ConnectAsync(HttpClient http) => McpClient.CreateAsync(

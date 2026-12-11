@@ -912,11 +912,11 @@ The image has no provider endpoint, credential, model or external-service
 requirement. It exposes `hash.compute`, `json.compact`, `text.upper` and the existing
 `json-schema.validation` contribution through MCP server `utilities` at `/mcp`.
 The extension version is independent from schema contribution version `1.0`.
-The dedicated `Agentstration.Extensions.Utilities.Tests` project runs native
-MCP discovery/invocation, schema contracts and protected-discovery packaging tests
-without the product composition. The OCI filter selects this project namespace.
-`Agentstration.Api.Tests/McpToolCatalogTests.cs` remains product integration coverage
-and retains transverse validation; it is not claimed as extension-owned input.
+The Utilities image catalogue selects `tests/Agentstration.Extensions.Utilities.slnx`.
+The SDK runs the tool behavior tests and the MCP, AEP and protected-discovery
+integration tests in their respective projects. The common namespace filter includes
+both. `Agentstration.Api.Tests/McpToolCatalogTests.cs` covers the product consumer
+and retains transverse validation.
 
 ### Authentication, state and publication
 

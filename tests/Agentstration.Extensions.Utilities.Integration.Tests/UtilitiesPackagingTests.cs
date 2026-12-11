@@ -6,9 +6,10 @@ using Agentstration.Aep.Client;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 
-namespace Agentstration.Extensions.Utilities.Tests;
+namespace Agentstration.Extensions.Utilities.Integration.Tests;
 
 [TestClass]
+[TestCategory("Integration")]
 public sealed class UtilitiesPackagingTests
 {
     [TestMethod]

@@ -74,7 +74,9 @@ public sealed class DependencyTests
         Assert.IsNotEmpty(testProjects);
         foreach (var testProject in testProjects)
         {
-            var extensionName = Path.GetFileNameWithoutExtension(testProject)[..^".Tests".Length];
+            var testName = Path.GetFileNameWithoutExtension(testProject);
+            var suffix = testName.EndsWith(".Integration.Tests", StringComparison.Ordinal) ? ".Integration.Tests" : ".Tests";
+            var extensionName = testName[..^suffix.Length];
             var expected = Path.Combine(extensionsRoot, extensionName, extensionName + ".csproj");
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var pending = new Stack<string>();
