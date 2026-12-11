@@ -4,6 +4,8 @@ This rollout starts with the repository instructions, then moves one family of t
 
 The [report for batches 15–19](backend-hosted-test-migration-50.md) traces 50 hosted backend cases, their replacements and the remaining review work.
 
+The [host-free backend reassignment](backend-host-free-routing.md) records the disposition of all 470 remaining host-free candidates.
+
 ## Audited baseline
 
 The audit of `main` at `db4546b0` identified **1,337 backend integration cases**, including the standalone AEP SDK. One case is one discovered MSTest invocation, including each data row. The proposed destinations combine source analysis, observed host starts and targeted review. Confirm each case against the implementation revision before changing it.

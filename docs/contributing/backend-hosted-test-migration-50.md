@@ -203,4 +203,6 @@ Baseline method `DatasetSavesAndExecutesNativeProjectionWithNestedPropertyParame
 
 ## Remaining backend review
 
+The [subsequent host-free reassignment](backend-host-free-routing.md) resolves all 470 host-free candidates listed below and records the updated backlog.
+
 The historic shortlist falls from 579 to **555** candidates for a split. The other 26 hosted cases in this wave had been marked to retain. The nine host-free AWP rows were tracked separately for relocation, taking that backlog from 479 to **470**. **12** architecture classifications remain. In total **1,037 historical variants** remain for review or reassignment. This sum measures outstanding decisions, including each parameterized row.

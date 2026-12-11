@@ -1,11 +1,8 @@
 # AEP extension test isolation
 
-Extension-owned tests compile in `tests/Agentstration.Extensions.<ExistingName>.Tests`.
-Their project name preserves the extension project's spelling and casing. A focused
-test run builds only that extension and its required SDK/contracts, rather than the
-other extension executables or the product composition.
+Autonomous extensions own their fast and integration tests. A split family uses `Agentstration.Extensions.<Family>.Tests` for direct, offline behavior and `Agentstration.Extensions.<Family>.Integration.Tests` for hosted, persistence, packaging or live-provider contracts. The family solution runs both. Each project builds its own extension and its SDK dependencies.
 
-## Ownership inventory
+## Original ownership inventory
 
 The audit baseline is main `22f0cb2e`. Namespaces, test names, assertions and live
 provider opt-in guards are preserved when sources move.
@@ -51,11 +48,7 @@ to prevent that coupling from returning indirectly.
 
 ## Lanes and coverage
 
-The four new model-extension projects stay in Integration and Coverage A, the
-original lane/shard of their tests. Git's project is renamed in the root solution,
-Integration and Coverage B. Fast retains its existing project inventory. All four
-test solutions are checked together for disjoint functional lanes and exactly one
-coverage shard per Integration project. No test class is compiled into two projects.
+Each split extension family uses its `.Tests` project in Fast and its `.Integration.Tests` project in Integration. The two coverage shards partition the Integration projects. Fast runs once in the coverage profile. [Host-free case routing](backend-host-free-routing.md)
 
 The original Utilities isolation added one project to the root solution, Integration and Coverage B.
 Fast and Coverage A retained their inventories. Discovery grew from 5,026 to 5,041
@@ -78,40 +71,24 @@ and packaging cases. The image catalogue runs both modules together.
 
 ## Packaging handoff
 
-The original isolation updated Foundry's image catalogue. It selects its entire dedicated
-test directory and runs all offline classes, excluding the explicitly opt-in
-`FoundryLiveTests`. The other image catalogues belong to their packaging PRs.
-Until those catalogues declare their new test project, unclaimed paths continue
-to select conservative product checks.
+The image catalogues select the following entry points. Family solutions run the fast and integration projects. The filter applies to both projects.
 
-The catalogue uses these repository-relative paths and filters.
-
-| Extension | `testProject` | `testFilter` |
+| Extension | Test target | Filter |
 | --- | --- | --- |
-| Foundry | `tests/Agentstration.Extensions.Foundry.Tests/Agentstration.Extensions.Foundry.Tests.csproj` | `FullyQualifiedName!~FoundryLiveTests` |
-| LocalAI | `tests/Agentstration.Extensions.LocalAI.Tests/Agentstration.Extensions.LocalAI.Tests.csproj` | `FullyQualifiedName!~LocalAiIntegrationTests` |
-| LlamaCpp | `tests/Agentstration.Extensions.LlamaCpp.Tests/Agentstration.Extensions.LlamaCpp.Tests.csproj` | `FullyQualifiedName!~LlamaCppIntegrationTests` |
-| Ollama | `tests/Agentstration.Extensions.Ollama.Tests/Agentstration.Extensions.Ollama.Tests.csproj` | `FullyQualifiedName~Agentstration.ModelProviders.Tests` |
-| Git | `tests/Agentstration.Extensions.Git.Tests/Agentstration.Extensions.Git.Tests.csproj` | `FullyQualifiedName~GitSourceProviderTests` |
-| Utilities | `tests/Agentstration.Extensions.Utilities.slnx` | `FullyQualifiedName~Agentstration.Extensions.Utilities.` |
+| crawl4ai | `tests/Agentstration.Extensions.Crawl4AI.slnx` | `FullyQualifiedName~Agentstration.Extensions.Crawl4AI.Tests` |
+| foundry | `tests/Agentstration.Extensions.Foundry.slnx` | `FullyQualifiedName!~FoundryLiveTests` |
+| git | `tests/Agentstration.Extensions.Git.slnx` | `FullyQualifiedName~Agentstration.SourceProviders.Git.Tests` |
+| llama-cpp | `tests/Agentstration.Extensions.LlamaCpp.slnx` | `FullyQualifiedName!~LlamaCppIntegrationTests` |
+| localai | `tests/Agentstration.Extensions.LocalAI.slnx` | `FullyQualifiedName!~LocalAiIntegrationTests` |
+| ollama | `tests/Agentstration.Extensions.Ollama.slnx` | `FullyQualifiedName~Agentstration.ModelProviders.Tests` |
+| openapi | `tests/Agentstration.Extensions.OpenApi.slnx` | `FullyQualifiedName~Agentstration.Extensions.OpenApi.Tests` |
+| opendal | `tests/Agentstration.Extensions.OpenDal.Tests/Agentstration.Extensions.OpenDal.Tests.csproj` | `FullyQualifiedName~Agentstration.Extensions.OpenDal.Tests` |
+| postgresql | `tests/Agentstration.Extensions.PostgreSql.slnx` | `FullyQualifiedName~Agentstration.Extensions.PostgreSql.Tests` |
+| utilities | `tests/Agentstration.Extensions.Utilities.slnx` | `FullyQualifiedName~Agentstration.Extensions.Utilities.` |
 
-The Utilities image runs both family test projects through its dedicated solution.
-The classifier assigns changes in either test directory to the Utilities image,
-including new files. Changes that also affect the API consumer still select product
-validation. To run the same offline tests locally, use the catalogue command.
+
+The classifier selects an extension image when either dedicated test directory changes. Exact shared fixture paths also retain product checks. To run the same offline profile locally, use the catalogue target and filter.
 
 ```bash
-dotnet test --project tests/Agentstration.Extensions.Utilities.slnx --configuration Release --filter 'FullyQualifiedName~Agentstration.Extensions.Utilities.' --minimum-expected-tests 1
+dotnet test --solution tests/Agentstration.Extensions.Utilities.slnx --configuration Release --filter 'FullyQualifiedName~Agentstration.Extensions.Utilities.' --minimum-expected-tests 1
 ```
-
-Ollama's packaging catalogue should also declare
-`ci.sharedPaths: ["tests/OllamaInferenceTestFixture.cs"]`: this fixture is truly
-shared with the product, so its changes must select Ollama and retain product
-checks. This PR leaves that catalogue addition to the Ollama packaging owner.
-
-Project isolation does not replace correct shared-project classification. Keep
-the explicit-owner precedence and synthetic shared-project regressions from
-[PR #1431](https://github.com/gbaudrit/agentstration/pull/1431) when synchronizing.
-Dedicated directories select their own image, several owners select their images,
-and genuinely shared fixtures, SDK inputs and mixed product paths retain transverse
-validation. This remains catalogue-driven; no provider-specific classifier is added.
