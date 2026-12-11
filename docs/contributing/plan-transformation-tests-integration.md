@@ -121,3 +121,41 @@ dotnet tests/Agentstration.Http.Diagnostics.Integration.Tests/bin/Release/net10.
 ```
 
 All 31 component cases also passed with four MSTest workers at method level. Misclassifying BFF routes as Other failed the BFF data row. Emitting metadata when disabled failed the metadata switch case. Both temporary changes were reverted before the final Release build. The only production project change grants the component test assembly access to the existing internal handler. The HTTP transport uses a native handler stub and adds no NuGet dependency.
+
+## Third migration batch — ASC byte ranges
+
+In the `fd280304` baseline, all five rows of `ByteRangesClipAtEofAndAllowEmptySelections` wrote the same six-byte object, read a range, then requested offset 7 and expected `invalid_range`. Each row started its own LocalStorage host. The Fast component test `BlobRangeReturnsTheSelectedBytes` now writes `abcdef` and calls the real ASC server's `asc_read_blob` tool in process, with the LocalStorage sample's `MemoryObjectProvider`, a fixed clock and an explicit store grant. It decodes the returned Base64 payload and checks its exact bytes alongside `Offset`, `SelectedOffset`, `SelectedLength`, `ByteLength` and `Final`.
+
+| Original offset | Requested length | Expected bytes | Selected length | Rule |
+| ---: | --- | --- | ---: | --- |
+| 0 | omitted | `abcdef` | 6 | Read the entire object. |
+| 2 | omitted | `cdef` | 4 | Read from the offset to the end. |
+| 2 | 100 | `cdef` | 4 | Clip an oversized selection at the end of the object. |
+| 6 | omitted | empty | 0 | An offset exactly at the end is valid. |
+| 3 | 0 | empty | 0 | An explicit zero length selects no bytes at an interior offset. |
+
+A sixth Fast case, `BlobRangeStartingBeyondEndOfObjectIsRejected`, exercises offset 7 once and verifies an error reply with code `invalid_range` and no data. One HTTP/MCP case, `McpBlobReadsPreserveByteRangesAndMapInvalidRange`, writes and reads through the typed `AscClient` on a real TestServer. From offset 2 it requests two bytes (`cd`), omits the length (`cdef`), then requests zero bytes (empty). These different wire values make a lost or defaulted length observable. Offset 7 must reach the client as an `AscException` with code `invalid_range`.
+
+The other **45 historical cases** retain their existing behavioral assertions. Of these, **41** retain their genuine integration boundaries and **four** already ran without a host. In Fast, three Component cases cover the AEP/ASC identity contract, 20 canonical operation schema files and the protected structured binding round-trip. One Architecture case checks the SDK assembly dependencies. The whole family now contains **10 Fast and 42 Integration cases**. Both projects belong to the product build and the standalone `asc/Asc.slnx` SDK solution. The integrated project also belongs to Coverage B.
+
+| Measurement | Before, `fd280304` | After | Change |
+| --- | ---: | ---: | ---: |
+| Hosts built / started for the range cases, including MCP | 5 / 5 | 1 / 1 | Four fewer builds and starts |
+| Hosts built / started for the complete ASC family | 46 / 46 | 42 / 42 | Four fewer builds and starts |
+| Fast / Integration cases in the ASC family | 0 / 50 | 10 / 42 | Four existing cases also changed lanes |
+| Local range loop, original five rows versus six Fast cases | 0.858 s | 0.473 s | −0.385 s (45%) |
+| All range guarantees including the MCP witness, sequential | 0.858 s | 1.197 s | +0.339 s (40%) |
+| Whole ASC family, sequential | 8.995 s | 9.052 s | +0.057 s (0.6%) |
+
+The replay used Debian 13 x64 and .NET SDK 10.0.300, prebuilt Release assemblies, default MSTest settings and idle functional lanes. One instrumented warm-up per assembly recorded TRX and .NET hosting events. Four subsequent wall times per selection included process startup and excluded restore, compilation and instrumentation. The original range runs took 0.977, 0.846, 0.840 and 0.869 s. The six Fast cases took 0.454, 0.470, 0.490 and 0.475 s and recorded zero host builds or starts. The retained MCP case took a median of 0.788 s on its own. Running the Fast module and the witness as consecutive processes took 1.186, 1.156, 1.217 and 1.207 s. Whole-family ranges overlapped substantially (8.733–9.189 s before and 8.958–9.131 s after). The observed benefit is a shorter local component loop. CI schedules these modules in separate lanes, so the sequential measurements cover a different workload.
+
+Run the prebuilt DLLs from the repository root to reproduce the new selections. At `fd280304`, use the first path with the filter `FullyQualifiedName~.ByteRangesClipAtEofAndAllowEmptySelections` and an expected count of five. Drop the filters to replay the whole family.
+
+```sh
+dotnet asc/tests/Agentstration.Asc.Tests/bin/Release/net10.0/Agentstration.Asc.Tests.dll --filter 'FullyQualifiedName~AscByteRangeTests' --minimum-expected-tests 6 --progress off
+dotnet asc/tests/Agentstration.Asc.Integration.Tests/bin/Release/net10.0/Agentstration.Asc.Integration.Tests.dll --filter 'FullyQualifiedName~.McpBlobReadsPreserveByteRangesAndMapInvalidRange' --minimum-expected-tests 1 --progress off
+```
+
+Before retiring the old data rows, the five original cases, six component cases and the new MCP case all passed. The six component cases also passed with four MSTest workers at method level. Two temporary regressions checked the separation of responsibilities. Rejecting an offset exactly at EOF caused only the `(6, omitted)` component row to fail. Dropping a positive range length in the client kept all six component cases green and failed the MCP case on the bounded read. Both changes were reverted before the final Release build.
+
+Focused Cobertura runs compared distinct covered source lines, taking the union of the component and MCP results. The old and replacement selections reached the same 219 of 278 instrumentable lines in `AscTransfers.cs`, including 134 of 156 in `ExecuteAsync`, and all nine lines of `MemoryObjectProvider.OpenReadAsync`. In `AscClient.cs` the selections reached 118 of 157 lines before and 117 after. An instrumented replay of the retained `CompleteBlobRoundTripPreservesBytesAndExactReceipt` reached the remaining line, the SHA-256 check on a whole blob. These counts apply to the selected source files and cases. The byte assertions, error mapping and mutation results above establish which regressions each level detects.

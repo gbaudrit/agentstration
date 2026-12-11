@@ -82,19 +82,28 @@ public sealed class AscConformanceTests
         await AscTestHost.Error("sequence_conflict", () => host.Client.ReadBlobAsync(next with { RequestId = "future", Sequence = 3 }));
     }
     [TestMethod]
-    [DataRow(0L, null, 6L)]
-    [DataRow(2L, null, 4L)]
-    [DataRow(2L, 100L, 4L)]
-    [DataRow(6L, null, 0L)]
-    [DataRow(3L, 0L, 0L)]
-    public async Task ByteRangesClipAtEofAndAllowEmptySelections(long offset, long? length, long expected)
+    public async Task McpBlobReadsPreserveByteRangesAndMapInvalidRange()
     {
         var written = await host.Client.WriteBlobAsync(host.Write("notes/range", "abcdef"u8.ToArray()));
-        var result = await host.Client.ReadBlobAsync(host.Read(written.Receipt!.Item.Reference, new(offset, length), 100));
-        Assert.AreEqual(offset, result.Offset); Assert.AreEqual(expected, result.SelectedLength);
-        Assert.AreEqual((int)expected, result.ByteLength); Assert.IsTrue(result.Final);
-        await AscTestHost.Error("invalid_range", () => host.Client.ReadBlobAsync(host.Read(written.Receipt.Item.Reference, new(7))));
+        var reference = written.Receipt!.Item.Reference;
+
+        var bounded = await host.Client.ReadBlobAsync(host.Read(reference, new(2, 2), preference: 100));
+        Assert.AreEqual(2L, bounded.Offset);
+        Assert.AreEqual(2L, bounded.SelectedOffset);
+        Assert.AreEqual(2L, bounded.SelectedLength);
+        Assert.AreEqual(2, bounded.ByteLength);
+        Assert.IsTrue(bounded.Final);
+        CollectionAssert.AreEqual("cd"u8.ToArray(), Convert.FromBase64String(bounded.ContentBase64));
+
+        var openEnded = await host.Client.ReadBlobAsync(host.Read(reference, new(2), preference: 100));
+        CollectionAssert.AreEqual("cdef"u8.ToArray(), Convert.FromBase64String(openEnded.ContentBase64));
+        var empty = await host.Client.ReadBlobAsync(host.Read(reference, new(2, 0), preference: 100));
+        Assert.AreEqual(0L, empty.SelectedLength);
+        Assert.AreEqual(string.Empty, empty.ContentBase64);
+
+        await AscTestHost.Error("invalid_range", () => host.Client.ReadBlobAsync(host.Read(reference, new(7))));
     }
+
     [TestMethod]
     [DataRow(1L, 1L)]
     [DataRow(0L, 1L)]

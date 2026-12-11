@@ -158,6 +158,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | Test project | Lane | Boundary or rationale |
 | --- | --- | --- |
 | `Agentstration.ArchitectureTests` | Fast | Assembly dependency rules |
+| `Agentstration.Asc.Tests` | Fast | In-process ASC byte-range transfers, SDK dependency constraints, canonical schemas and AEP/ASC serialization contracts |
 | `Agentstration.Console.Client.Tests` | Fast | HTTP and SignalR mappings, pagination, errors, retries, and credential forwarding without an authoritative server |
 | `Agentstration.Console.Components.Tests` | Fast | Console Razor behavior, presentation state, permissions, localization, and static assets with mocked clients |
 | `Agentstration.ResourceManagement.Tests` | Fast | Resource access policies and descendant-use rules with in-memory ports |
@@ -173,6 +174,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Web.FlowDesigner.Tests` | Fast | bUnit and graph projection behavior |
 | `Agentstration.Workplace.Components.Tests` | Fast | bUnit component behavior |
 | `Agentstration.Http.Diagnostics.Integration.Tests` | Integration | Outgoing handler registration and configuration binding, deployed host settings, and incoming ASP.NET Core middleware |
+| `Agentstration.Asc.Integration.Tests` | Integration | HTTP/MCP transfers, typed client error mapping, provider and structured-document conformance, malformed peers and recovery of transfer outcomes |
 | `Agentstration.Application.Tests` | Integration | Application use cases and their SQLite-backed contracts without the executable host |
 | `Agentstration.Management.Storage.Tests` | Integration | SQLite control-plane, Identity persistence, secrets, audit, and trigger storage |
 | `Agentstration.Management.Sources.Tests` | Integration | Source provider, registry transport, and Pack composition behavior without the executable host |

@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/tests/fast/">
+    <Project Path="asc/tests/Agentstration.Asc.Tests/Agentstration.Asc.Tests.csproj" />
     <Project Path="tests/Agentstration.DependencyGraph.Tests/Agentstration.DependencyGraph.Tests.csproj" />
     <Project Path="tests/Agentstration.ResourceGraph.Tests/Agentstration.ResourceGraph.Tests.csproj" />
     <Project Path="tests/Agentstration.AppHost.Tests/Agentstration.AppHost.Tests.csproj" />
