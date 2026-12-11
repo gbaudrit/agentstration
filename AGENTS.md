@@ -203,7 +203,11 @@ At minimum, cover the relevant combination of:
 - REST and MCP surfaces reusing application services.
 - Project dependency rules when introducing or changing references.
 
-Prefer in-memory infrastructure for fast application tests. Use integration infrastructure only when behavior genuinely depends on HTTP, the ASP.NET Core host, SQLite, or another real boundary. Tests must not require internet access or a live LLM.
+Choose the lowest test level that can detect the specified regression. Test isolated rules directly. Exercise collaborating production components in process, with deterministic inputs and controlled time. For an integration test, identify the contract that requires the real boundary. Keep the required functional suites offline and use deterministic model responses.
+
+Prefer Moq on an existing acquisition, storage, publication, or remote-service interface when the test needs a controlled response or must observe an external effect. Keep the system under test and the production code that makes the decision real. For example, exercise the actual mapping and record limit, then verify that a rejected batch never reaches publication. Follow the [test level and boundary guidance](docs/contributing/testing.md#choosing-a-test-level).
+
+Before removing an integration test or data row, map each observable guarantee to a named replacement test and any integration test that still exercises the real boundary. Run them on the relevant profiles and record the results under **Validation** in the PR. Keep the original case while equivalence is unresolved or a required profile was skipped. See [Migrating integration tests](docs/contributing/testing.md#migrating-integration-tests).
 
 ### UX test scenario follow-up
 

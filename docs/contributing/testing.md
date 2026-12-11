@@ -2,6 +2,51 @@
 
 Agentstration separates test execution by runtime cost and dependency type. The root `Agentstration.slnx` remains the complete build graph, while the checked-in test solutions provide explicit execution boundaries.
 
+## Choosing a test level
+
+Start with the input, action and observable result. Identify the defect that should make the test fail. Choose the lowest level that can expose that defect, in the test project owned by the affected family. Determine the level from the code invoked, including shared setup and individual data rows. The test solution selects what runs.
+
+| Level | What it proves | Typical setup |
+| --- | --- | --- |
+| Unit | One rule or algorithm, such as accepting exactly N bytes and rejecting N + 1 across multiple reads | Invoke the production rule directly with an in-memory stream or data fixture. |
+| Component | Production components cooperating in process, such as RSS mapping followed by materialization, a client's error handling, or a Razor component's response to user input | Instantiate the real services, client or UI component. Control external ports, the HTTP handler or bUnit clients respectively. |
+| Integration | A contract across a real boundary, such as API authorization and status codes, production DI registrations, SQL translation, transactions or recovery after a worker restart | Exercise the actual pipeline, container, engine or persisted state that gives the result its meaning. SQLite in memory uses a real relational engine. A storage or DI integration can run without an application host. |
+| Architecture | An established structural constraint, such as the Flow domain's permitted assembly references | Inspect the relevant references, source or metadata. |
+| End to end | A complete user journey whose outcome depends on the running application and browser | Exercise the relevant Console or Workplace journey with Playwright and deterministic prerequisites. |
+
+Unit and component tests run independently of order, without an application host, relational database, network call, or child process. Keep inputs and mutable state local to each test. A checked-in JSON or RSS fixture can supply realistic input. Use a controlled `TimeProvider` for deadlines and explicit synchronization for cancellation. When the fixture makes it hard to reach a rule directly, look for business logic coupled to transport or persistence. Extract a responsibility only when doing so improves the production design and preserves its public contracts.
+
+## Using Moq at a boundary
+
+Use Moq when an existing interface lets the test control what an external dependency returns or observe an effect requested of it. Keep the code that decides the expected outcome real. Ask whether changing that production decision would still make the test fail.
+
+| Boundary | What to control or observe | What to exercise |
+| --- | --- | --- |
+| External acquisition | Return an RSS payload, a provider error or a cancelled operation | Production reading, schema validation, transformation and failure handling |
+| Repository or DataSpace storage | Supply a known resource, capture the destination and data, or verify that an invalid request causes no write | The lookup criteria, workspace or tenant identity and decision to write. Use the actual database for query translation, constraints and transactions. |
+| Publication or event delivery | Capture the prepared batch or event, or verify that publication was never requested | The mapping, materialization, limit and decision to publish. Verify durable idempotence after a lost acknowledgement against real storage. |
+| Remote service | Supply a response when testing the service's caller | When the HTTP client itself is under test, keep it real and use a controlled `HttpMessageHandler` to exercise request construction, response parsing and cancellation. |
+
+In `RecordLimitRefusesTheBatchBeforePreparingPublication`, two RSS items exceed the limit of one. The production XML transformation, EDM conversion, CSDL materialization and ASC server produce `structured_ingestion_records_limit`. The test also verifies that `IAscDocumentPublisher` received no preparation request. Returning the limit error from a mocked materializer would bypass the rule this test protects. [RSS component test](https://github.com/gbaudrit/agentstration/blob/6a544d7c/tests/Agentstration.Infrastructure.Tests/RssStructuredIngestionTests.cs#L57)
+
+- Use a fresh mock for each test. Prefer explicit `MockBehavior.Loose` and configure the responses the scenario consumes. Use `Strict` when an unexpected call would itself violate the contract.
+- Match meaningful arguments such as workspace, destination and publication ID. Check cancellation propagation when the contract requires it. Use a broad matcher when the value is irrelevant, including when a rejected request must forbid writes to **any** destination.
+- Assert results, errors and produced data first. Use `Verify` for a contractual effect, including `Times.Never()` for a forbidden effect. Capture a complex argument for assertions. Verify call order only when the protocol requires that order.
+- Use a value or stub for fixed input and a small fake for reusable state. Keep business logic out of callbacks. Avoid partial or recursive mocks, blanket interaction checks, and new interfaces whose sole purpose is mocking. Use a real relational provider for database guarantees.
+- Keep Moq in test projects and pin its stable version centrally. When introducing or upgrading it, check target-framework compatibility, transitive packages, licenses, known vulnerabilities and unnecessary external communications.
+
+## Migrating integration tests
+
+1. Read the assertions, setup, helper calls and data rows. For each observable guarantee, decide whether to move an already autonomous case, transfer the whole case, split the business assertions from a boundary check, or retain the integration. Identify the regression each retained integration can detect.
+2. Exercise deterministic variations at unit or component level. Keep an integration test for each distinct affected contract, including transport error mapping, workspace isolation at the entry point, provider-specific behavior and durable recovery where relevant. A single representative case can cover shared wiring. Distinct HTTP error codes or provider behaviors may require separate cases.
+3. Before deleting a case or data row, run the replacement and the retained boundary tests. Record the evidence under **Validation** in the PR. Group rows only when they have the same guarantee, replacement, boundary and result. Keep the original when a required profile was skipped, failed or remains unverified. Line coverage alone cannot establish equivalence.
+
+| Original test or data row | Observable guarantee | Replacement test | Retained boundary test and profile, if applicable | Commands and results, including skips |
+| --- | --- | --- | --- | --- |
+| Name the original case and its inputs | State the expected value, error or forbidden effect | Name the unit or component test | Name the integration and its distinct guarantee, or explain why the guarantee is fully exercised in process | Record what actually ran |
+
+Run the affected project first, then the required Fast and Integration lanes before handoff. Run any specialized profile needed to establish an affected boundary guarantee. When claiming a speed or infrastructure improvement, compare the same scope, parameters and parallelism across repeated runs. Count host constructions separately from starts. Track the backend and frontend independently. Test mix is a planning measure. Review each migration on the guarantees and results above. [Integration test migration plan](plan-transformation-tests-integration.md)
+
 ## Fast lane
 
 Fast tests do not start an ASP.NET Core host, open a relational database, spawn a child process, or contact a remote provider. They cover architecture rules, component behavior, mapping, validation, and in-process command behavior.
