@@ -102,20 +102,34 @@ public sealed class ArtifactExplosionSchemaTests
         var function = new JsonExplodeFunction(null!, null!, null!, null!, execution);
         var output = await function.ExecuteAsync(JsonSerializer.SerializeToElement(new
         {
-            value = new { results = new[] { new { id = "a" }, new { id = "b" } } }, path = "/results",
+            value = new { results = new[] { new { id = "a" }, new { id = "b" } } },
+            path = "/results",
             itemSchema = new SchemaBinding { Reference = source.Source }
         }, JsonSerializerOptions.Web), default);
         var records = JsonRecordProjection.Parse(output)!;
         var acquisition = new DataSourceAcquisitionResource
         {
-            Uid = Guid.Parse("60000000-0000-0000-0000-000000000006"), ApiVersion = ResourceApiVersions.CoreV1,
-            DataSourceScopeRef = ResourceScopeRef.Workspace(Caller.WorkspaceId), DataSourceUid = Guid.Parse("70000000-0000-0000-0000-000000000007"),
-            DataSourceName = "alerts", DataSourceNamespace = ResourceNamespace.Default, DataSourceGeneration = 1,
-            FlowRunId = "source-run", State = DataSourceAcquisitionState.Succeeded, CorrelationId = "alerts-run",
-            RequestHash = "request", CreatedBy = Caller.PrincipalId, TenantId = Caller.TenantId,
-            WorkspaceId = Caller.WorkspaceId, CreatedAt = DateTimeOffset.UnixEpoch, RecordContract = records.RecordContract,
-            Manifest = new() { Artifacts = [new() { ArtifactId = ParentArtifactId,
-                Kind = DataSourceArtifactKind.Durable, Disposition = DataSourceArtifactDisposition.Publishable }] }
+            Uid = Guid.Parse("60000000-0000-0000-0000-000000000006"),
+            ApiVersion = ResourceApiVersions.CoreV1,
+            DataSourceScopeRef = ResourceScopeRef.Workspace(Caller.WorkspaceId),
+            DataSourceUid = Guid.Parse("70000000-0000-0000-0000-000000000007"),
+            DataSourceName = "alerts",
+            DataSourceNamespace = ResourceNamespace.Default,
+            DataSourceGeneration = 1,
+            FlowRunId = "source-run",
+            State = DataSourceAcquisitionState.Succeeded,
+            CorrelationId = "alerts-run",
+            RequestHash = "request",
+            CreatedBy = Caller.PrincipalId,
+            TenantId = Caller.TenantId,
+            WorkspaceId = Caller.WorkspaceId,
+            CreatedAt = DateTimeOffset.UnixEpoch,
+            RecordContract = records.RecordContract,
+            Manifest = new()
+            {
+                Artifacts = [new() { ArtifactId = ParentArtifactId,
+                Kind = DataSourceArtifactKind.Durable, Disposition = DataSourceArtifactDisposition.Publishable }]
+            }
         };
         var artifact = DataSourceDatasetContent.Artifacts(acquisition, records.Value).Single();
         Assert.AreEqual(source.SchemaUid, artifact.RecordContract?.SchemaEvidence?.SchemaUid);
@@ -146,9 +160,16 @@ public sealed class ArtifactExplosionSchemaTests
     private static SchemaBindingSnapshot PublishedItem(string name, string version, Guid uid) =>
         Inline(JsonSchemaSelection.Select(Envelope, ItemPath)) with
         {
-            Source = new() { Name = name, Version = version, Namespace = ResourceNamespace.Default,
-                ScopeRef = ResourceScopeRef.Instance, SchemaPath = ItemPath },
-            SchemaUid = uid, SchemaGeneration = 1,
+            Source = new()
+            {
+                Name = name,
+                Version = version,
+                Namespace = ResourceNamespace.Default,
+                ScopeRef = ResourceScopeRef.Instance,
+                SchemaPath = ItemPath
+            },
+            SchemaUid = uid,
+            SchemaGeneration = 1,
             ParentDefinitionHash = JsonSchemaSelection.DefinitionHash(SchemaFormatIds.JsonSchema, null, Envelope, published: true)
         };
 }

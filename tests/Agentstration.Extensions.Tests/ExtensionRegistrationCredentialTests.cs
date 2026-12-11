@@ -60,8 +60,10 @@ public sealed class ExtensionRegistrationCredentialTests
         {
             var secret = new SecretResource
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = SecretResourceKinds.Secret,
-                Metadata = new() { Name = credential.Name }, ScopeRef = Tenant,
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = SecretResourceKinds.Secret,
+                Metadata = new() { Name = credential.Name },
+                ScopeRef = Tenant,
                 Definition = new() { DisplayName = "Extension token", Vault = new("fixture-vault"), Key = "token" }
             };
             store.Setup(s => s.GetExactAsync<SecretResource>(ScopedResourceAddress.Create(Tenant, secret.Namespace, secret.Kind, secret.Name), CancellationToken.None))
@@ -93,8 +95,10 @@ public sealed class ExtensionRegistrationCredentialTests
             Metadata = new() { Name = "registered-extension" },
             Definition = new()
             {
-                DisplayName = "Extension", Endpoint = new("https://extension.example/aep"),
-                AuthenticationMode = mode, Credential = credential
+                DisplayName = "Extension",
+                Endpoint = new("https://extension.example/aep"),
+                AuthenticationMode = mode,
+                Credential = credential
             }
         };
 
