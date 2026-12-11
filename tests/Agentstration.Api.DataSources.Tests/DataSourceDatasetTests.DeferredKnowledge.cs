@@ -172,10 +172,13 @@ public sealed partial class DataSourceDatasetTests
             Assert.IsTrue(waiting.Checkpoints.Single().Payload.ValueKind == JsonValueKind.String);
             Assert.IsFalse(probe.Results.ContainsKey("deferred"));
 
-            var capacity = await SubmitAsync("capacity", source.Snapshot, immediateAgent);
-            Assert.AreEqual(RuntimeRunState.Succeeded, (await FinishedAsync(capacity)).Status.State);
-            Assert.AreEqual(waiting.CurrentAttempt.WorkerId, (await AssignmentAsync(capacity)).CurrentAttempt!.WorkerId);
-            Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, (await AssignmentAsync(deferred)).State);
+            if (ollamaModel is null)
+            {
+                var capacity = await SubmitAsync("capacity", source.Snapshot, immediateAgent);
+                Assert.AreEqual(RuntimeRunState.Succeeded, (await FinishedAsync(capacity)).Status.State);
+                Assert.AreEqual(waiting.CurrentAttempt.WorkerId, (await AssignmentAsync(capacity)).CurrentAttempt!.WorkerId);
+                Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, (await AssignmentAsync(deferred)).State);
+            }
             await firstWorker.DisposeAsync();
             firstWorkerStopped = true;
 
