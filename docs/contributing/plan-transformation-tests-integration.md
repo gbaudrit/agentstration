@@ -375,7 +375,7 @@ The original integration set started one host and AWP worker for each combinatio
 | Zero | A new acquisition of alpha | The original beta acquisition |
 | One hour | The original alpha acquisition | The original beta acquisition |
 
-The two retained rows of `NativeKnowledgeProjectsTwoInputsThroughAwpIntoAnIndependentRetainedStorage` still start the worker, read the active snapshot, verify the transformed bytes, verify the producer and publication receipt for both catalog entries, retry the same request and read back the independent retained storage after another publication. The two new rows in `FreshnessUsesSuccessfulCompletionAndIncludesTheExactBoundary` use a fixed clock for a successful acquisition one second inside the one-hour window. The existing suite checks the exact boundary, expiry, no age and zero age. The unit tests call the production freshness rule directly. [Hosted assertions](../../tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.cs) · [Unit cases](../../tests/Agentstration.Infrastructure.Tests/KnowledgeFreshnessTests.cs)
+The two retained rows of `NativeKnowledgeProjectsTwoInputsThroughAwpIntoAnIndependentRetainedStorage` still start the worker, read the active snapshot, verify the transformed bytes, verify the producer and publication receipt for both catalog entries, retry the same request and read back the independent retained storage after another publication. The two new rows in `FreshnessUsesSuccessfulCompletionAndIncludesTheExactBoundary` use a fixed clock for a successful acquisition one second inside the one-hour window. The existing suite checks the exact boundary, expiry, no age and zero age. The unit tests call the production freshness rule directly. [Hosted assertions](https://github.com/gbaudrit/agentstration/blob/85346a04d4bd06b7f7731761e8a8a6d588b4a495/tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.cs) · [Unit cases](https://github.com/gbaudrit/agentstration/blob/85346a04d4bd06b7f7731761e8a8a6d588b4a495/tests/Agentstration.Infrastructure.Tests/KnowledgeFreshnessTests.cs)
 
 | Selection | Before | After |
 | --- | ---: | ---: |
@@ -401,7 +401,7 @@ All 34 cases previously ran in the Integration solution through `Agentstration.A
 | `FlowToolStepTests` | 5 | Tool step serialization, validation and diagnostics in Flows |
 | `FlowToolExecutorTests` | 6 | Managed tool invocation identities, scope, pinned routes, validation and result handling in Infrastructure |
 
-The Fast selection contains 10 unit and 24 component cases. The real managed executor uses the existing per-test memory store and recording pipeline. This batch introduces no mock, fake, project reference or production change. The remaining Application tests exercise real SQLite and application persistence. [Flow graph cases](../../tests/Agentstration.Flows.Tests/ArtifactProcessingGraphTests.cs) · [Managed executor cases](../../tests/Agentstration.Infrastructure.Tests/FlowToolExecutorTests.cs)
+The Fast selection contains 10 unit and 24 component cases. The real managed executor uses the existing per-test memory store and recording pipeline. This batch introduces no mock, fake, project reference or production change. The remaining Application tests exercise real SQLite and application persistence. [Flow graph cases](https://github.com/gbaudrit/agentstration/blob/dad4183ffb0dd6fbda781c9b52951617107f2970/tests/Agentstration.Flows.Tests/ArtifactProcessingGraphTests.cs) · [Managed executor cases](https://github.com/gbaudrit/agentstration/blob/dad4183ffb0dd6fbda781c9b52951617107f2970/tests/Agentstration.Infrastructure.Tests/FlowToolExecutorTests.cs)
 
 | Focused test group, by class filter | Before, Integration | After, Fast |
 | --- | ---: | ---: |
@@ -421,7 +421,7 @@ Ten cases in the Resources API test module already exercised the production func
 | Generic XML mapping, optional values, dates, cancellation, limits and invalid declarations | `GenericMappingHasNoFeedSpecificRulesAndRejectsLimitsAndInvalidConversions` | API exposure/version pinning and schema revocation are checked across the real resource boundary. |
 | Missing, ambiguous and unsupported XML paths | Seven rows of `MappingRejectsUnsupportedMissingAndAmbiguousPaths` assert the expected error codes. | The same four hosted witnesses also passed in the original module. |
 
-The ten cases now run in `Agentstration.Infrastructure.Tests` alongside the existing native function fixtures. Nine are tagged Unit and one Component. They use no mocks or new fakes. The two original API classes now contain only the four hosted witnesses described above. Use the class filter `FullyQualifiedName~NativeFunctionBehaviorTests|FullyQualifiedName~XmlMappingTests` in the Fast module. The baseline uses the four method names in the table in `Agentstration.Api.Resources.Tests`. Median time was 0.526 s before and 0.443 s after. [Native functions](../../tests/Agentstration.Infrastructure.Tests/NativeFunctionBehaviorTests.cs) · [XML mapping](../../tests/Agentstration.Infrastructure.Tests/XmlMappingTests.cs)
+The ten cases now run in `Agentstration.Infrastructure.Tests` alongside the existing native function fixtures. Nine are tagged Unit and one Component. They use no mocks or new fakes. The two original API classes now contain only the four hosted witnesses described above. Use the class filter `FullyQualifiedName~NativeFunctionBehaviorTests|FullyQualifiedName~XmlMappingTests` in the Fast module. The baseline uses the four method names in the table in `Agentstration.Api.Resources.Tests`. Median time was 0.526 s before and 0.443 s after. [Native functions](https://github.com/gbaudrit/agentstration/blob/53b62fa344e8a848bb3e55744f92e28a09a1cf17/tests/Agentstration.Infrastructure.Tests/NativeFunctionBehaviorTests.cs) · [XML mapping](https://github.com/gbaudrit/agentstration/blob/53b62fa344e8a848bb3e55744f92e28a09a1cf17/tests/Agentstration.Infrastructure.Tests/XmlMappingTests.cs)
 
 ## Twelfth migration batch — XML content adoption and guided replay
 
@@ -433,7 +433,7 @@ The two original rows adopted either `application/xml` or `application/rss+xml`.
 | Validate and map the two input items | Two offline component rows use the production operation-content validator, schema registry, XSD handler and native XML mapper. They check the two ordered item IDs, the XSD failure for a missing ID, and the exact code and path for a mismatched media type. |
 | Freeze schema evidence, propagate item provenance and retain a previous revision after publishing a new version | The hosted RSS journey runs the complete sequence against the real catalog and checks the replay records, receipt and rediscovered version. The XML revision is also read from that catalog. |
 
-The full guided sequence now runs once for RSS. The original XML integration passed the same schema to the sequence and the same mapping consumed the `content` field. The non-hosted component calls the mapper directly and checks the XML-specific validation results. No mock or fake is needed. [Component cases](../../tests/Agentstration.Infrastructure.Tests/OperationContentValidationTests.cs) · [Retained integration](../../tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.GuidedContracts.cs)
+The full guided sequence now runs once for RSS. The original XML integration passed the same schema to the sequence and the same mapping consumed the `content` field. The non-hosted component calls the mapper directly and checks the XML-specific validation results. No mock or fake is needed. [Component cases](https://github.com/gbaudrit/agentstration/blob/58530ee2066dec1cccbcfdd876b43e41890ddc6e/tests/Agentstration.Infrastructure.Tests/OperationContentValidationTests.cs) · [Retained integration](https://github.com/gbaudrit/agentstration/blob/58530ee2066dec1cccbcfdd876b43e41890ddc6e/tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.GuidedContracts.cs)
 
 | Selection | Before | After |
 | --- | ---: | ---: |
@@ -443,3 +443,25 @@ The full guided sequence now runs once for RSS. The original XML integration pas
 | Median Fast only | — | 0.378 s |
 
 Filter by `GuidedXmlSequenceDerivesExactItemEvidenceAndUsesTheExistingEngines` in the DataSources API module on both revisions. On the migrated revision also run `AdoptedXmlMediaTypeValidatesAndMapsOnlyTheMatchingEnvelope` in the Fast Infrastructure module.
+
+A temporary mutation accepted XML and RSS media types interchangeably. Both new component rows failed when the expected mismatch diagnostic disappeared. All three pre-existing XSD-only rows still passed. The private mutated source and binaries were restored.
+
+### Complete local functional suites after batches 9–12
+
+| Functional lane | Before, `57aca0fb` | After |
+| --- | ---: | ---: |
+| Fast, 4 modules | 3,600 passed in 46s 472ms | 3,648 passed in 50s 333ms |
+| Integration, 2 modules | 1,796 passed, 51 skipped in 12m 27s 911ms | 1,749 passed, 51 skipped in 12m 18s 590ms |
+
+Of the 50 original Integration rows in these four batches, 44 already ran without a host. They now run in Fast with all their original cases and assertions. Six originally needed hosts. Three hosted rows remain and four new unit/component rows cover freshness and XML envelopes. In total, Fast gained 21 unit and 27 component cases. Across the two hosted selections, six observed starts became three. Discovery confirmed all 44 relocated rows are absent from their origin and present once at their destination. The 59 focused Fast cases (including 11 existing freshness cases) also passed using four MSTest workers at method level.
+
+The complete DataSources API module took 5 min 37.160 s before and 5 min 23.643 s after. The Resources API module took 1 min 36.026 s before and 1 min 32.800 s after. Each of these module times is a single observation.
+
+The complete lanes passed with the same 51 PostgreSQL or optional provider skips. Their durations include other families and depend on machine load. No comparable global line-coverage sample was collected for these batches. No new Moq setup, stateful fake, dependency, production API, CI configuration or pipeline threshold was needed.
+
+To repeat full validation after a Release build:
+
+```bash
+dotnet test --solution Agentstration.Tests.Fast.slnx -c Release --no-build --minimum-expected-tests 777 --max-parallel-test-modules 4
+dotnet test --solution Agentstration.Tests.Integration.slnx -c Release --no-build --minimum-expected-tests 954 --max-parallel-test-modules 2
+```
