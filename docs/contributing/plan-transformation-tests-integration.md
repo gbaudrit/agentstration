@@ -227,3 +227,30 @@ To reproduce the selections from the repository root, prefix the filters below w
 dotnet tests/Agentstration.Infrastructure.Tests/bin/Release/net10.0/Agentstration.Infrastructure.Tests.dll --filter 'FullyQualifiedName~PublicationStorageFailureTests' --minimum-expected-tests 5 --progress off
 dotnet tests/Agentstration.Api.DataSources.Tests/bin/Release/net10.0/Agentstration.Api.DataSources.Tests.dll --filter 'FullyQualifiedName~PublicationReportsSafeCauseAndRetriesOnlyWithinItsConfiguredBudget' --minimum-expected-tests 2 --progress off
 ```
+
+## Sixth migration batch — Flow draft, run and publication
+
+The original `DraftApiValidatesInputRunsImmutableSnapshotPublishesAndRoundTripsYaml` built and started one application host. Its requests exercise several different HTTP contracts on a single draft. The retained case still needs that host. Five new Fast cases allow an author to validate the following behaviors independently.
+
+| Guarantee | Fast coverage in `Agentstration.Flows.Tests` | Retained hosted coverage |
+| --- | --- | --- |
+| Core node kinds and routing template YAML | `CoreWorkflowNodeKindsRemainDistinct` and `AgentRoutingTemplateExportsItsEntryStepAndRouterAsYaml` exercise the model, real template and serializer. | GET requests YAML and PUT sends the response body back. Replacing with that source must preserve the graph hash. A stale ETag must return 412. |
+| Invalid input and dispatch | `MissingPromptRejectsTheDraftRunBeforePersistenceAndDispatch` checks the failure code and path and forbids a write or enqueue. | Creating the run over HTTP still returns 422 with the public contract boundary. |
+| Accepted run uses the draft snapshot | `AcceptedDraftRunCarriesItsRevisionGraphAndCaptureOptions` checks revision, graph/hash, input, independent capture flags and the queued run identity. | POST returns 202. After publishing and recreating the draft, a GET of the old run must return its original snapshot and revision. |
+| Immutable agent generations and published hash | `PublishingRoutingFlowStoresThePinnedGraphAndItsHash` checks distinct agent generations, the fallback and the hash of the graph passed to storage. The original draft graph retains its hash. | The actual resolver must supply positive generations in the workspace scope. The API still lists the draft, publishes it, reads back the current graph and can recreate a new revision. |
+
+The enum unit case and the template/serializer component use no mocks. Each of the three service component cases uses three independent Moq doubles. Run creation uses the repository, queue and cancellation registry. Publication uses the repository, agent reference resolver and schema binding resolver. Real services perform input validation, template rendering, reference pinning and hashing. The hosted list check now inspects the JSON response directly for the forbidden `draftRevision` property.
+
+| Local selection | Baseline | After |
+| --- | ---: | ---: |
+| Fast / hosted cases | 0 / 1 | 5 / 1 |
+| Host builds / starts | 1 / 1 | 1 / 1 |
+| Median time including integration | 8.037 s | 8.842 s |
+| Median time for the five Fast cases alone | — | 0.551 s |
+
+The full selection took about 0.8 s longer locally. The fast loop is available for changes to draft validation or publication. The hosted case still checks the YAML body, the draft state in the 202 response, and the distinction between the mutable draft hash and the published hash on the wire. Rehashing the original graph instead of the pinned graph made the publication component test fail. It passed again after restoration. All five Fast cases passed with four MSTest workers.
+
+```bash
+dotnet tests/Agentstration.Flows.Tests/bin/Release/net10.0/Agentstration.Flows.Tests.dll --minimum-expected-tests 5 --progress off
+dotnet tests/Agentstration.Api.Flows.Tests/bin/Release/net10.0/Agentstration.Api.Flows.Tests.dll --filter 'FullyQualifiedName~DraftApiValidatesInputRunsImmutableSnapshotPublishesAndRoundTripsYaml' --minimum-expected-tests 1 --progress off
+```
