@@ -100,6 +100,8 @@ public sealed partial class DataSourceDatasetTests
             }
             var submittedChild = childrenBeforeCancellation.Items.Single().Value;
             Assert.AreEqual(FlowRunStatus.Pending, submittedChild.Status);
+            Assert.AreEqual(waiting.Id.Value, submittedChild.ToolInvocationOwner?.AssignmentId);
+            Assert.AreEqual(waiting.DeferredBatch?.Next?.Id, submittedChild.ToolInvocationOwner?.ToolCallId);
             using var cancelled = await client.PostAsync($"/api/runtime/runs/{run.Id}/cancel", null, ct);
             Assert.AreEqual(HttpStatusCode.OK, cancelled.StatusCode, await cancelled.Content.ReadAsStringAsync(ct));
             await using var otherWorker = await AwpTestWorker.StartAsync(factory);
@@ -108,7 +110,10 @@ public sealed partial class DataSourceDatasetTests
                 await Task.Delay(50, ct);
                 submittedChild = (await flowRuns.GetAsync(submittedChild.Id, scope, ct))!.Value;
             }
-            Assert.AreEqual(FlowRunStatus.Succeeded, submittedChild.Status);
+            Assert.AreEqual(FlowRunStatus.Cancelled, submittedChild.Status);
+            var childAssignment = (await assignments.GetByTargetExactAsync(submittedChild.ExecutionScopeRef,
+                RuntimeAssignmentTargetKind.FlowRun, submittedChild.Id, ct))!.Value;
+            Assert.IsEmpty(childAssignment.Attempts);
             var cancelledParent = (await assignments.GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun, run.Id, ct))!.Value;
             Assert.AreEqual(RuntimeAssignmentState.Cancelled, cancelledParent.State);
             Assert.HasCount(1, cancelledParent.Attempts);

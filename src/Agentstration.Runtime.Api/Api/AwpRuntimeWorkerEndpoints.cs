@@ -607,6 +607,7 @@ public static class AwpRuntimeWorkerEndpoints
         {
             var code = exception.Code switch
             {
+                RuntimeAssignmentErrorCodes.RunDeadlineExpired => RuntimeAssignmentErrorCodes.RunDeadlineExpired,
                 RuntimeAssignmentErrorCodes.LeaseExpired => AwpErrorCodes.AssignmentLeaseExpired,
                 RuntimeAssignmentErrorCodes.FencingRejected => AwpErrorCodes.AssignmentFenced,
                 RuntimeAssignmentErrorCodes.TerminalConflict => AwpErrorCodes.TerminalConflict,
@@ -788,6 +789,7 @@ public static class AwpRuntimeWorkerEndpoints
                 direct.Execution.PersistToolArguments, direct.Execution.Parameters),
             ToContract(direct.Agent))
         {
+            RunDeadline = direct.RunDeadline,
             DeferredToolIds = direct.DeferredToolIds,
             DeferredResume = direct.DeferredResume is { } resume
                 ? new(resume.CheckpointId, resume.Results.Select(result => new AwpDeferredToolResult(result.CallId, result.Result)).ToArray())
@@ -819,6 +821,7 @@ public static class AwpRuntimeWorkerEndpoints
             CompletedGraphSteps = flow.CompletedGraphSteps,
             FlowScopeRef = flow.FlowScopeRef,
             DeferredWorkflowDeadline = flow.DeferredWorkflowDeadline,
+            RunDeadline = flow.RunDeadline,
             DeferredResume = flow.DeferredResume is { } workflowResume
                 ? new(workflowResume.CheckpointId, workflowResume.Results.Select(result => new AwpDeferredToolResult(result.CallId, result.Result)).ToArray())
                 : null,

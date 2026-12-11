@@ -19,10 +19,28 @@ internal sealed partial class AwpAssignmentExecutor(
     public async Task<AwpAssignmentExecutionResult> ExecuteAsync(AwpAssignmentSession session, AwpExecutionMaterial material,
         CancellationToken cancellationToken) => material switch
         {
-            AwpDirectAgentExecutionMaterial direct => await ExecuteDirectAsync(session, direct, cancellationToken),
+            AwpDirectAgentExecutionMaterial direct => await ExecuteWithinRunDeadlineAsync(session, direct.RunDeadline,
+                token => ExecuteDirectAsync(session, direct, token), true, cancellationToken),
+            AwpRootFlowExecutionMaterial flow when flow.SchemaVersion != RuntimeExecutionMaterialVersions.DeferredSequentialFlow =>
+                await ExecuteWithinRunDeadlineAsync(session, flow.RunDeadline,
+                    token => ExecuteFlowAsync(session, flow, token), false, cancellationToken),
             AwpRootFlowExecutionMaterial flow => await ExecuteFlowAsync(session, flow, cancellationToken),
             _ => throw new AwpExecutionNotSupportedException("material_kind_unsupported", "The execution material kind is unsupported.")
         };
+
+    private static async Task<AwpAssignmentExecutionResult> ExecuteWithinRunDeadlineAsync(AwpAssignmentSession session,
+        DateTimeOffset? deadline, Func<CancellationToken, Task<AwpAssignmentExecutionResult>> execute, bool direct,
+        CancellationToken cancellationToken)
+    {
+        if (deadline is null) return await execute(cancellationToken);
+        var remaining = deadline.Value - session.AuthorityTime;
+        if (remaining <= TimeSpan.Zero) throw new AwpExecutionTimedOutException(direct);
+        using var limit = new CancellationTokenSource(remaining, session.TimeProvider);
+        using var execution = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, cancellationToken);
+        try { return await execute(execution.Token); }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        { throw new AwpExecutionTimedOutException(direct); }
+    }
 
     private async Task<AwpAssignmentExecutionResult> ExecuteDirectAsync(AwpAssignmentSession session,
         AwpDirectAgentExecutionMaterial material, CancellationToken cancellationToken)
@@ -1343,8 +1361,9 @@ internal class AwpExecutionNotSupportedException(string code, string message) : 
     public FlowFailureOrigin? Origin { get; init; }
 }
 
-internal sealed class AwpExecutionTimedOutException()
-    : AwpExecutionNotSupportedException("flow_run_timed_out", "The Flow Run exceeded its execution timeout.");
+internal sealed class AwpExecutionTimedOutException(bool direct = false)
+    : AwpExecutionNotSupportedException(direct ? "runtime_run_timed_out" : "flow_run_timed_out",
+        "The Run exceeded its execution timeout.");
 
 internal sealed record AwpAssignmentExecutionResult(
     JsonElement? Output,

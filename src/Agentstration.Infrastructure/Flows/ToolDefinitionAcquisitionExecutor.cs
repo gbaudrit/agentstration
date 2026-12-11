@@ -56,9 +56,7 @@ public sealed class ToolDefinitionAcquisitionExecutor(
             throw new ToolDefinitionInvocationException("tool_definition_scope_mismatch",
                 "The acquisition Tool requires the invocation's trusted Workspace context.");
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(definition.Definition.Execution.AttemptTimeout);
-        var token = timeout.Token;
+        var token = cancellationToken;
         var callHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(invocation.CallId)));
         var idempotencyKey = $"acquisition-tool:{definition.Uid:N}:{definition.Definition.Version}:{context.PrincipalId:N}:{callHash}";
         try
@@ -98,11 +96,6 @@ public sealed class ToolDefinitionAcquisitionExecutor(
             return new(output, new ToolDefinitionOperationReceipt(
                 null, completed.FlowRunId, flow.Name, flow.Namespace,
                 flow.Version, completed.CorrelationId, false));
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new ToolDefinitionInvocationException("tool_definition_timed_out",
-                $"ToolDefinition '{definition.Address}' exceeded its execution timeout.");
         }
         catch (DataSourceAcquisitionException exception)
         {

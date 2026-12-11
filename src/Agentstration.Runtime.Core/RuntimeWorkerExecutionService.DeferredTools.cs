@@ -77,9 +77,16 @@ public sealed partial class RuntimeWorkerExecutionService
 
         var now = (clock ?? TimeProvider.System).GetUtcNow();
         var work = new List<RuntimeDeferredToolWork>(calls.Count);
-        var runDeadline = assigned.Attempts[0].AcquiredAt + (material is RuntimeDirectAgentExecutionMaterial directRun
-            ? TimeSpan.FromSeconds(directRun.Execution.TimeoutSeconds) : ((RuntimeRootFlowExecutionMaterial)material).OrchestrationTimeout);
-        var approvalDeadline = now.AddMinutes(2) < runDeadline ? now.AddMinutes(2) : runDeadline;
+        var runDeadline = material switch
+        {
+            RuntimeDirectAgentExecutionMaterial directRun => directRun.RunDeadline,
+            RuntimeRootFlowExecutionMaterial flow => flow.DeferredWorkflowDeadline,
+            _ => null
+        } ?? throw new RuntimeExecutionMaterialException("deferred_tool_deadline_missing", "The Run has no absolute deadline.");
+        if (runDeadline <= now)
+            throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.RunDeadlineExpired, "The Run deadline has expired.");
+        var approvalTimeout = (deferredOptions ?? new RuntimeDeferredToolOptions()).ApprovalTimeout;
+        var approvalDeadline = approvalTimeout < runDeadline - now ? now + approvalTimeout : runDeadline;
         foreach (var call in calls)
         {
             var tool = agent.Tools.SingleOrDefault(value => value.Id == call.ToolId);
@@ -100,7 +107,7 @@ public sealed partial class RuntimeWorkerExecutionService
                 StepExecutionId = turn.StepExecutionId,
                 TotalTimeout = policy.TotalTimeout,
                 DeadlineAt = tool.RequiresApproval ? null
-                    : workflow && runDeadline < now + policy.TotalTimeout ? runDeadline : now + policy.TotalTimeout,
+                    : runDeadline < now + policy.TotalTimeout ? runDeadline : now + policy.TotalTimeout,
                 Approval = tool.RequiresApproval ? new(approvalDeadline) : null,
                 ApprovalRunDeadlineAt = tool.RequiresApproval ? runDeadline : null,
                 ReplaySafe = await operations.CanReplayDeferredToolAsync(material, tool, call.Arguments, cancellationToken)

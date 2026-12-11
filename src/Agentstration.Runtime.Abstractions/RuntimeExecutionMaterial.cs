@@ -91,6 +91,7 @@ public sealed record RuntimeDirectAgentExecutionMaterial(
     RuntimeExecutionAgentMaterial Agent)
     : RuntimeExecutionMaterial(MaterialId, SchemaVersion, Digest, RuntimeAssignmentTargetKind.RuntimeRun, WorkspaceId, TenantId, PrincipalId, RunId)
 {
+    public DateTimeOffset? RunDeadline { get; init; }
     public IReadOnlyList<string> DeferredToolIds { get; init; } = [];
     public RuntimeDeferredToolResume? DeferredResume { get; init; }
 }
@@ -122,6 +123,7 @@ public sealed record RuntimeRootFlowExecutionMaterial(
     public string? FlowScopeRef { get; init; }
     public RuntimeDeferredToolResume? DeferredResume { get; init; }
     public DateTimeOffset? DeferredWorkflowDeadline { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     public bool PersistModelPrompt { get; init; }

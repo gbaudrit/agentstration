@@ -52,6 +52,9 @@ public sealed record RuntimeWorkerAssignment
     public required DateTimeOffset CreatedAt { get; init; }
     public required DateTimeOffset UpdatedAt { get; init; }
     public DateTimeOffset? CancellationRequestedAt { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
+    public ToolInvocationOwner? InvocationOwner { get; init; }
+    public string? TerminationErrorCode { get; init; }
     public IReadOnlyList<RuntimeAssignmentAttempt> Attempts { get; init; } = [];
     public IReadOnlyList<RuntimeAssignmentStepExecution> StepExecutions { get; init; } = [];
     public IReadOnlyList<RuntimeAssignmentTurn> Turns { get; init; } = [];
@@ -226,6 +229,7 @@ public static class RuntimeAssignmentErrorCodes
 {
     public const string ExecutionSuspended = "assignment_execution_suspended";
     public const string NotOwned = "assignment_not_owned";
+    public const string RunDeadlineExpired = "run_deadline_expired";
     public const string LeaseExpired = "assignment_lease_expired";
     public const string FencingRejected = "assignment_fencing_rejected";
     public const string TerminalConflict = "assignment_terminal_conflict";
@@ -314,6 +318,8 @@ public interface IRuntimeWorkerAssignmentStore
         RuntimeAssignmentCheckpoint checkpoint, RuntimeDeferredToolBatch batch, DateTimeOffset observedAt,
         CancellationToken cancellationToken) =>
         Task.FromException(new NotSupportedException("Deferred Tool suspension is not supported by this store."));
+    Task<IReadOnlyList<StoredRuntimeWorkerAssignment>> ListDueDeferredToolsAsync(
+        DateTimeOffset now, int take, CancellationToken cancellationToken);
     Task<bool> TryUpdateDeferredToolAsync(StoredRuntimeWorkerAssignment expected, RuntimeDeferredToolWork work,
         RuntimeAssignmentState nextState, DateTimeOffset observedAt, CancellationToken cancellationToken) => Task.FromResult(false);
     Task<bool> TryResolveDeferredApprovalAsync(StoredRuntimeWorkerAssignment expected, Guid workId,

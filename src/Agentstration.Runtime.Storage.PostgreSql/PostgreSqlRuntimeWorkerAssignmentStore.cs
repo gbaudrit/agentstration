@@ -21,6 +21,10 @@ internal sealed class RuntimeWorkerAssignmentDocument
     public required string State { get; set; }
     public long FencingGeneration { get; set; }
     public long? LeaseExpiresAt { get; set; }
+    public long? DeferredDispatchAt { get; set; }
+    public long? RunDeadline { get; set; }
+    public string? OwnerScopeRef { get; set; }
+    public Guid? OwnerAssignmentId { get; set; }
     public Guid? ActiveWorkerId { get; set; }
     public Guid? ActiveWorkerSessionId { get; set; }
     public string? OwnershipTokenDigest { get; set; }
@@ -49,12 +53,18 @@ internal static class RuntimeWorkerAssignmentModel
         assignment.HasIndex(value => new { value.ScopeRef, value.TargetKind, value.TargetRunId }).IsUnique();
         assignment.HasIndex(value => new { value.State, value.RuntimeCapability, value.CreatedAt });
         assignment.HasIndex(value => new { value.State, value.LeaseExpiresAt });
+        assignment.HasIndex(value => new { value.State, value.DeferredDispatchAt, value.CreatedAt, value.AssignmentId })
+            .HasDatabaseName("IX_RuntimeWorkerAssignments_DeferredDispatch");
+        assignment.HasIndex(value => new { value.State, value.RunDeadline });
+        assignment.Property(value => value.OwnerScopeRef).HasMaxLength(64);
+        assignment.HasIndex(value => new { value.OwnerScopeRef, value.OwnerAssignmentId, value.State })
+            .HasDatabaseName("IX_RuntimeWorkerAssignments_Owner");
         assignment.HasIndex(value => new { value.State, value.ActiveWorkerId, value.ActiveWorkerSessionId });
     }
 }
 
 public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
-    IDbContextFactory<RuntimeRunDbContext> contextFactory, IRuntimeAssignmentPayloadPersistence? payloads = null) : IRuntimeWorkerAssignmentStore
+    IDbContextFactory<RuntimeRunDbContext> contextFactory, IRuntimeAssignmentPayloadPersistence? payloads = null, TimeProvider? timeProvider = null) : IRuntimeWorkerAssignmentStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -63,6 +73,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         if (!await context.Database.CanConnectAsync(cancellationToken))
             throw new InvalidOperationException("The PostgreSQL Runtime assignment store is not accessible.");
+        await BackfillDeferredDispatchAsync(context, cancellationToken);
     }
 
     public async Task<StoredRuntimeWorkerAssignment> CreateAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
@@ -134,6 +145,18 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             .Select(Deserialize).ToArray();
     }
 
+    public async Task<IReadOnlyList<StoredRuntimeWorkerAssignment>> ListDueDeferredToolsAsync(
+        DateTimeOffset now, int take, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var documents = await context.WorkerAssignments.AsNoTracking()
+            .Where(value => value.State == nameof(RuntimeAssignmentState.WaitingForTool) && value.DeferredDispatchAt <= now.UtcTicks)
+            .OrderBy(value => value.DeferredDispatchAt).ThenBy(value => value.CreatedAt).ThenBy(value => value.AssignmentId)
+            .Take(take).ToArrayAsync(cancellationToken);
+        return documents.Select(Deserialize).ToArray();
+    }
+
     public async Task<StoredRuntimeWorkerAssignment?> ClaimNextAsync(
         RuntimeWorkerClaimRequest request,
         byte[] ownershipTokenDigest,
@@ -159,9 +182,14 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             var admitted = request.AllowedAssignmentIds?.Select(value => value.Value).ToArray();
             var candidates = context.WorkerAssignments
                 .Where(value => value.State == nameof(RuntimeAssignmentState.Pending)
+                    && (value.RunDeadline == null || value.RunDeadline > acquiredAt.UtcTicks)
                     && value.RuntimeCapability == request.RuntimeCapability
                     && versions.Contains(value.RuntimeCapabilityVersion)
                     && materials.Contains(value.ExecutionMaterialVersion));
+            candidates = candidates.Where(value => value.OwnerAssignmentId == null || context.WorkerAssignments.Any(parent =>
+                parent.ScopeRef == value.OwnerScopeRef && parent.AssignmentId == value.OwnerAssignmentId
+                && parent.State == nameof(RuntimeAssignmentState.WaitingForTool)
+                && (parent.RunDeadline == null || parent.RunDeadline > acquiredAt.UtcTicks)));
             if (admitted is not null) candidates = candidates.Where(value => admitted.Contains(value.AssignmentId));
             var document = await candidates
                 .OrderBy(value => value.CreatedAt)
@@ -424,29 +452,41 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
     public async Task<bool> TryUpdateDeferredToolAsync(StoredRuntimeWorkerAssignment expected, RuntimeDeferredToolWork work,
         RuntimeAssignmentState nextState, DateTimeOffset observedAt, CancellationToken cancellationToken)
     {
-        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var document = await RequiredAsync(context, expected.Value.ExecutionScopeRef, expected.Value.Id, cancellationToken);
-        var assignment = Deserialize(document).Value;
-        if (document.ETag != expected.ETag || assignment.State != RuntimeAssignmentState.WaitingForTool
-            || assignment.DeferredBatch is not { Next: { } current } batch || current.Id != work.Id
-            || !current.CanUpdate(work, nextState, observedAt) || assignment.CancellationRequestedAt is not null)
-            return false;
-        var updated = batch.Replace(work);
-        Apply(document, assignment with
+        var publishingResult = nextState == RuntimeAssignmentState.Pending;
+        var batchId = expected.Value.DeferredBatch?.Id;
+        // A sibling decision can update the document while this attempt is executing.
+        // On publication the batch and the current call fence the saved result.
+        for (var retry = 0; retry <= RuntimeDeferredToolProtocol.MaximumCalls; retry++)
         {
-            State = updated.Next is null ? RuntimeAssignmentState.Pending : RuntimeAssignmentState.WaitingForTool,
-            DeferredBatch = updated,
-            UpdatedAt = observedAt
-        }, null, null);
-        if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun && nextState == RuntimeAssignmentState.Pending)
-        {
-            var position = batch.Calls.Count(call => call.ProtectedResult is not null) + 1;
-            await AppendRunStateEventAsync(context, assignment, work.Id, null, observedAt, null, cancellationToken,
-                new(batch.Id, assignment.Attempts.Count, batch.Calls.Count, position, work.ToolId, work.OutcomeCode));
+            await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+            var document = await RequiredAsync(context, expected.Value.ExecutionScopeRef, expected.Value.Id, cancellationToken);
+            var assignment = Deserialize(document).Value;
+            var now = timeProvider?.GetUtcNow() is { } currentTime && currentTime > observedAt ? currentTime : observedAt;
+            if ((!publishingResult && document.ETag != expected.ETag) || assignment.State != RuntimeAssignmentState.WaitingForTool
+                || assignment.DeferredBatch is not { Next: { } current } batch || batch.Id != batchId || current.Id != work.Id
+                || !current.CanUpdate(work, nextState, publishingResult ? now : observedAt)
+                || (!publishingResult && !current.IsEligibleForAttempt(now))
+                || assignment.CancellationRequestedAt is not null || assignment.RunDeadline <= now)
+                return false;
+            var updated = batch.Replace(work);
+            Apply(document, assignment with
+            {
+                State = updated.Next is null ? RuntimeAssignmentState.Pending : RuntimeAssignmentState.WaitingForTool,
+                DeferredBatch = updated,
+                UpdatedAt = now
+            }, null, null);
+            if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun && nextState == RuntimeAssignmentState.Pending)
+            {
+                var position = batch.Calls.Count(call => call.ProtectedResult is not null) + 1;
+                await AppendRunStateEventAsync(context, assignment, work.Id, null, now, null, cancellationToken,
+                    new(batch.Id, assignment.Attempts.Count, batch.Calls.Count, position, work.ToolId, work.OutcomeCode));
+            }
+            try { await SaveAsync(context, cancellationToken); }
+            catch (RuntimeRunConcurrencyException) when (publishingResult) { continue; }
+            catch (RuntimeRunConcurrencyException) { return false; }
+            return true;
         }
-        try { await SaveAsync(context, cancellationToken); }
-        catch (RuntimeRunConcurrencyException) { return false; }
-        return true;
+        return false;
     }
 
     public async Task<bool> TryResolveDeferredApprovalAsync(StoredRuntimeWorkerAssignment expected, Guid workId,
@@ -456,14 +496,15 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         var document = await RequiredAsync(context, expected.Value.ExecutionScopeRef, expected.Value.Id, cancellationToken);
         var assignment = Deserialize(document).Value;
         if (document.ETag != expected.ETag || assignment.State != RuntimeAssignmentState.WaitingForTool
-            || assignment.CancellationRequestedAt is not null || assignment.DeferredBatch is not { } batch
+            || assignment.CancellationRequestedAt is not null || assignment.RunDeadline <= decision.DecidedAt
+            || assignment.DeferredBatch is not { } batch
             || batch.Calls.SingleOrDefault(value => value.Id == workId) is not { ProtectedResult: null, Approval: { } approval } work
             || !approval.CanAnswer(decision.DecidedAt))
             return false;
 
         Apply(document, assignment with
         {
-            DeferredBatch = batch.Replace(work with { Approval = approval with { Decision = decision } }),
+            DeferredBatch = batch.Replace(work.ResolveApproval(decision)),
             UpdatedAt = decision.DecidedAt
         }, null, null);
         try { await SaveAsync(context, cancellationToken); }
@@ -565,7 +606,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             if (existing.CurrentAttempt?.TerminalEventId == command.EventId)
             {
                 ValidateTerminalReplay(document, proof, ownershipTokenDigest);
-                return new RuntimeAssignmentTerminalResult(existing, ToRunState(existing.State), true,
+                return new RuntimeAssignmentTerminalResult(existing, ToRunState(existing.State, existing.CurrentAttempt.ErrorCode), true,
                     existing.CurrentAttempt.ErrorMessage);
             }
             if (existing.State is RuntimeAssignmentState.Succeeded or RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled)
@@ -574,7 +615,8 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             var run = assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun
                 ? await RequiredRunAsync(context, assignment, cancellationToken)
                 : null;
-            var cancelled = assignment.CancellationRequestedAt is not null || run?.State == nameof(RuntimeRunState.Cancelled);
+            var cancelled = assignment.CancellationRequestedAt is not null || run?.State == nameof(RuntimeRunState.Cancelled)
+                || await OwnerStoppedAsync(context, assignment, completedAt, cancellationToken);
             var assignmentState = cancelled ? RuntimeAssignmentState.Cancelled : command.Outcome == RuntimeAssignmentTerminalOutcome.Succeeded
                 ? RuntimeAssignmentState.Succeeded : RuntimeAssignmentState.Failed;
             var attemptState = cancelled ? RuntimeAssignmentAttemptState.Interrupted : command.Outcome == RuntimeAssignmentTerminalOutcome.Succeeded
@@ -595,7 +637,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
                 Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(current).ToArray()
             };
             assignment = Apply(document, assignment, document.OwnershipTokenDigest, null);
-            var runState = ToRunState(assignmentState);
+            var runState = ToRunState(assignmentState, current.ErrorCode);
             if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
             {
                 await SetRunStateAsync(context, assignment, runState, completedAt,
@@ -618,38 +660,46 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
     {
         return await ExecuteSerializableAsync(async context =>
         {
+            var now = observedAt.UtcTicks;
             var documents = await context.WorkerAssignments
-                .Where(value => value.State == nameof(RuntimeAssignmentState.Assigned)
-                    && value.LeaseExpiresAt != null && value.LeaseExpiresAt <= observedAt.UtcTicks)
-                .OrderBy(value => value.LeaseExpiresAt).Take(take).ToArrayAsync(cancellationToken);
+                .Where(value => (value.State == nameof(RuntimeAssignmentState.Assigned) && value.LeaseExpiresAt <= now)
+                    || ((value.State == nameof(RuntimeAssignmentState.Pending) || value.State == nameof(RuntimeAssignmentState.Assigned)
+                        || value.State == nameof(RuntimeAssignmentState.WaitingForTool))
+                    && (value.RunDeadline <= now || (value.OwnerAssignmentId != null && !context.WorkerAssignments.Any(parent =>
+                        parent.ScopeRef == value.OwnerScopeRef && parent.AssignmentId == value.OwnerAssignmentId
+                        && parent.State == nameof(RuntimeAssignmentState.WaitingForTool))))))
+                .OrderBy(value => value.LeaseExpiresAt == null || value.RunDeadline < value.LeaseExpiresAt
+                    ? value.RunDeadline : value.LeaseExpiresAt)
+                .ThenBy(value => value.AssignmentId).Take(take).ToArrayAsync(cancellationToken);
             var results = new List<RuntimeAssignmentTerminalResult>(documents.Length);
             foreach (var document in documents)
             {
                 var assignment = Deserialize(document).Value;
-                var cancelled = assignment.CancellationRequestedAt is not null;
-                var current = assignment.CurrentAttempt! with
+                var timedOut = assignment.CancellationRequestedAt is null && assignment.RunDeadline <= observedAt;
+                var cancelled = assignment.CancellationRequestedAt is not null || (!timedOut && await OwnerStoppedAsync(context, assignment, observedAt, cancellationToken));
+                var runState = cancelled ? RuntimeRunState.Cancelled : timedOut ? RuntimeRunState.TimedOut : RuntimeRunState.Failed;
+                var errorCode = cancelled ? null : timedOut
+                    ? assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun ? "runtime_run_timed_out" : "flow_run_timed_out"
+                    : "worker_lost";
+                var message = cancelled ? "Cancelled by the caller."
+                    : timedOut ? "The Run deadline expired." : "The Runtime Worker lease expired.";
+                if (assignment.CurrentAttempt is { State: RuntimeAssignmentAttemptState.Active } current)
                 {
-                    State = RuntimeAssignmentAttemptState.Interrupted,
-                    CompletedAt = observedAt,
-                    ErrorCode = cancelled ? null : "worker_lost"
-                };
-                assignment = assignment with
+                    var ended = current with { State = RuntimeAssignmentAttemptState.Interrupted, CompletedAt = observedAt, ErrorCode = errorCode };
+                    assignment = assignment with { Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(ended).ToArray() };
+                }
+                assignment = Apply(document, assignment with
                 {
                     State = cancelled ? RuntimeAssignmentState.Cancelled : RuntimeAssignmentState.Failed,
-                    UpdatedAt = observedAt,
-                    Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(current).ToArray()
-                };
-                assignment = Apply(document, assignment, null, null);
-                var runState = cancelled ? RuntimeRunState.Cancelled : RuntimeRunState.Failed;
+                    TerminationErrorCode = errorCode,
+                    UpdatedAt = observedAt
+                }, null, null);
                 if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
                 {
-                    await SetRunStateAsync(context, assignment, runState, observedAt, null,
-                        cancelled ? "Cancelled by the caller." : "The Runtime Worker lease expired.", cancellationToken,
-                        cancelled ? null : "worker_lost");
-                    await AppendRunStateEventAsync(context, assignment, Guid.NewGuid(), runState, observedAt,
-                        cancelled ? "Run cancelled after Worker loss" : "Runtime Worker lost", cancellationToken);
+                    await SetRunStateAsync(context, assignment, runState, observedAt, null, message, cancellationToken, errorCode);
+                    await AppendRunStateEventAsync(context, assignment, Guid.NewGuid(), runState, observedAt, message, cancellationToken);
                 }
-                results.Add(new RuntimeAssignmentTerminalResult(assignment, runState, false));
+                results.Add(new RuntimeAssignmentTerminalResult(assignment, runState, false, message));
             }
             await SaveAsync(context, cancellationToken);
             return results;
@@ -722,6 +772,16 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         });
     }
 
+    private async Task<bool> OwnerStoppedAsync(RuntimeRunDbContext context, RuntimeWorkerAssignment assignment,
+        DateTimeOffset observedAt, CancellationToken cancellationToken)
+    {
+        if (assignment.InvocationOwner is not { } owner) return false;
+        var document = await context.WorkerAssignments.SingleOrDefaultAsync(value =>
+            value.ScopeRef == owner.AssignmentScope.Value && value.AssignmentId == owner.AssignmentId, cancellationToken);
+        var parent = document is null ? null : Deserialize(document).Value;
+        return !owner.Authorizes(parent, observedAt);
+    }
+
     private RuntimeWorkerAssignment ValidateOwnership(
         RuntimeWorkerAssignmentDocument document,
         RuntimeAssignmentOwnershipProof proof,
@@ -737,6 +797,8 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.NotOwned, "The assignment is not owned by this Worker session and attempt.");
         if (attempt.FencingGeneration != proof.FencingGeneration || assignment.FencingGeneration != proof.FencingGeneration)
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.FencingRejected, "The assignment fencing generation is no longer current.");
+        if (assignment.RunDeadline <= observedAt)
+            throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.RunDeadlineExpired, "The Run deadline has expired.");
         if (attempt.LeaseExpiresAt <= observedAt)
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.LeaseExpired, "The assignment lease has expired.");
         var storedDigest = document.OwnershipTokenDigest is null ? [] : Convert.FromHexString(document.OwnershipTokenDigest);
@@ -912,6 +974,8 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         document.Payload = JsonSerializer.Serialize(payloads?.Store(assignment) ?? assignment, JsonOptions);
         document.ETag = etag;
         document.UpdatedAt = assignment.UpdatedAt.UtcTicks;
+        document.DeferredDispatchAt = DeferredDispatchTicks(assignment);
+        document.RunDeadline = assignment.RunDeadline?.UtcTicks;
         return assignment;
     }
 
@@ -934,8 +998,25 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         Payload = JsonSerializer.Serialize(payloads?.Store(assignment) ?? assignment, JsonOptions),
         ETag = etag,
         CreatedAt = assignment.CreatedAt.UtcTicks,
+        DeferredDispatchAt = DeferredDispatchTicks(assignment),
+        RunDeadline = assignment.RunDeadline?.UtcTicks,
+        OwnerScopeRef = assignment.InvocationOwner?.AssignmentScope.Value,
+        OwnerAssignmentId = assignment.InvocationOwner?.AssignmentId,
         UpdatedAt = assignment.UpdatedAt.UtcTicks
     };
+
+    private static long? DeferredDispatchTicks(RuntimeWorkerAssignment assignment) =>
+        assignment.State == RuntimeAssignmentState.WaitingForTool ? assignment.DeferredBatch?.Next?.GetDispatchAt().UtcTicks : null;
+
+    private async Task BackfillDeferredDispatchAsync(RuntimeRunDbContext context, CancellationToken cancellationToken)
+    {
+        var documents = await context.WorkerAssignments
+            .Where(value => value.State == nameof(RuntimeAssignmentState.WaitingForTool) && value.DeferredDispatchAt == null)
+            .ToArrayAsync(cancellationToken);
+        foreach (var document in documents)
+            document.DeferredDispatchAt = DeferredDispatchTicks(Deserialize(document).Value);
+        await SaveAsync(context, cancellationToken);
+    }
 
     private StoredRuntimeWorkerAssignment Deserialize(RuntimeWorkerAssignmentDocument document)
     {
@@ -944,10 +1025,11 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         return new StoredRuntimeWorkerAssignment(payloads?.Restore(assignment) ?? assignment, document.ETag);
     }
 
-    private static RuntimeRunState ToRunState(RuntimeAssignmentState state) => state switch
+    private static RuntimeRunState ToRunState(RuntimeAssignmentState state, string? errorCode) => state switch
     {
         RuntimeAssignmentState.Succeeded => RuntimeRunState.Succeeded,
         RuntimeAssignmentState.Cancelled => RuntimeRunState.Cancelled,
+        RuntimeAssignmentState.Failed when errorCode is "runtime_run_timed_out" or "flow_run_timed_out" => RuntimeRunState.TimedOut,
         RuntimeAssignmentState.Failed => RuntimeRunState.Failed,
         _ => RuntimeRunState.Running
     };

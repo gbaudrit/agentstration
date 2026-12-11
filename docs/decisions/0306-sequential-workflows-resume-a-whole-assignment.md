@@ -17,3 +17,7 @@ Accepted
 ## Consequences
 
 Only the supported sequential route receives material `1.5`. Existing interactive Flow orchestration keeps its independent external-input checkpoints. During a deferred Tool wait, the persisted assignment records `WaitingForTool` and retains capacity for other compatible Runs.
+
+## Follow-up
+
+[ADR-0307](0307-durable-tool-dispatch-preserves-run-authority.md) records the corrective dispatch, deadline, Tool policy and ownership decisions.

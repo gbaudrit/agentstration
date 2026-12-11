@@ -16,6 +16,18 @@ public sealed class ToolExecutionPolicyTests
     }
 
     [TestMethod]
+    [DataRow(0, 10)]
+    [DataRow(30, 10)]
+    [DataRow(38, 2)]
+    [DataRow(40, 0)]
+    [DataRow(41, 0)]
+    public void AttemptBudgetIsCappedByRemainingTotalTime(int elapsedSeconds, int budgetSeconds)
+    {
+        var policy = new ToolExecutionPolicy { AttemptTimeout = TimeSpan.FromSeconds(10), TotalTimeout = TimeSpan.FromSeconds(40) };
+        Assert.AreEqual(TimeSpan.FromSeconds(budgetSeconds), policy.GetAttemptBudget(TimeSpan.FromSeconds(elapsedSeconds)));
+    }
+
+    [TestMethod]
     [DataRow(0, 900)]
     [DataRow(901, 1200)]
     [DataRow(45, 44)]

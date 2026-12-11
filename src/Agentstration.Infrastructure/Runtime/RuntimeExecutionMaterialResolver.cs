@@ -119,6 +119,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             agent)
         {
             ScopeRef = stored.Value.ExecutionScopeRef,
+            RunDeadline = assignment.RunDeadline ?? stored.Value.Status.CreatedAt.AddSeconds(stored.Value.Properties.Execution.TimeoutSeconds),
             LogicalScopeRef = stored.Value.Scope.LogicalScopeRef
         };
         if (assignment.ExecutionMaterialVersion == RuntimeDeferredToolProtocol.MaterialVersion)
@@ -217,10 +218,9 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             throw new RuntimeExecutionMaterialException("deferred_workflow_tools_unsupported",
                 "A deferred sequential workflow requires a deferred Tool and does not accept external approval or input.");
         if (deferredWorkflow) await ValidateWorkflowToolPublicationsAsync(resolvedAgents, cancellationToken);
-        else if (run.DefinitionSnapshot.Definition is OrchestrationFlowDefinition
-            && resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true)))
-            throw new RuntimeExecutionMaterialException("deferred_workflow_opt_in_required",
-                "A multi-Agent Flow using deferred Tools must select the supported durable sequential configuration.");
+        else if (resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true)))
+            throw new RuntimeExecutionMaterialException("deferred_flow_execution_unsupported",
+                "The assigned Flow includes an Agent with a deferred Tool. Use a supported durable sequential orchestration.");
         RuntimeFlowResumeMaterial? resume = null;
         if (run.RuntimeState is not null)
         {
@@ -261,8 +261,9 @@ public sealed partial class RuntimeExecutionMaterialResolver(
                 ? JsonSerializer.SerializeToElement(run.Steps.Where(step => step.Status == FlowStepRunStatus.Succeeded), JsonOptions) : null,
             FlowScopeRef = (run.DefinitionScopeRef ?? run.DefinitionSnapshot.ScopeRef).Value,
             DeferredResume = deferredWorkflow ? ReadDeferredToolResume(assignment) : null,
-            DeferredWorkflowDeadline = deferredWorkflow && assignment.Attempts.Count > 0
-                ? assignment.Attempts[0].AcquiredAt + flowOptions.Value.OrchestrationTimeout : null,
+            DeferredWorkflowDeadline = deferredWorkflow
+                ? assignment.RunDeadline ?? run.CreatedAt + flowOptions.Value.OrchestrationTimeout : null,
+            RunDeadline = assignment.RunDeadline,
             ProcessOrigin = run.ProcessOrigin is null ? null : JsonSerializer.SerializeToElement(run.ProcessOrigin, JsonOptions),
             ContractContext = run.ContractContext,
             PersistToolArguments = run.PersistToolArguments,

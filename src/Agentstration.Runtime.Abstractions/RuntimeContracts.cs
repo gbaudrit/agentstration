@@ -337,6 +337,9 @@ public sealed record ToolExecutionScope
 
 public sealed record ToolExecutionContext
 {
+    public ToolInvocationOwner? InvocationOwner { get; init; }
+    public bool UsesAuthorityAttemptBudget { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
     public ResourceScopeRef? ScopeRef { get; init; }
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }
     public bool TransientPayloads { get; init; }

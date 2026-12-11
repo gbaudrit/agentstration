@@ -81,12 +81,14 @@ public sealed partial class RuntimeWorkerAssignmentService(
         string executionMaterialVersion,
         string executionMaterialId,
         string executionMaterialDigest,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken,
+        DateTimeOffset? runDeadline = null,
+        ToolInvocationOwner? invocationOwner = null) =>
         CreateAsync(scopeRef,
             scopeRef.Kind == ResourceScopeKind.Workspace && scopeRef.TargetId is { } workspaceId ? new WorkspaceId(workspaceId) : default,
             tenantId ?? Guid.Empty,
             targetKind, runId, runtimeCapability, runtimeCapabilityVersion, executionMaterialVersion,
-            executionMaterialId, executionMaterialDigest, cancellationToken);
+            executionMaterialId, executionMaterialDigest, cancellationToken, runDeadline, invocationOwner);
 
     private Task<StoredRuntimeWorkerAssignment> CreateAsync(
         ResourceScopeRef scopeRef,
@@ -99,7 +101,9 @@ public sealed partial class RuntimeWorkerAssignmentService(
         string executionMaterialVersion,
         string executionMaterialId,
         string executionMaterialDigest,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        DateTimeOffset? runDeadline = null,
+        ToolInvocationOwner? invocationOwner = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(runId);
         ArgumentException.ThrowIfNullOrWhiteSpace(runtimeCapability);
@@ -122,6 +126,9 @@ public sealed partial class RuntimeWorkerAssignmentService(
             ExecutionMaterialVersion = executionMaterialVersion,
             ExecutionMaterialId = executionMaterialId,
             ExecutionMaterialDigest = executionMaterialDigest,
+            RunDeadline = invocationOwner is { } owner && (runDeadline is null || owner.ExpiresAt < runDeadline)
+                ? owner.ExpiresAt : runDeadline,
+            InvocationOwner = invocationOwner,
             CreatedAt = now,
             UpdatedAt = now
         }, cancellationToken);
@@ -209,12 +216,19 @@ public sealed partial class RuntimeWorkerAssignmentService(
     private static Task RetryAssignmentMutationAsync(Func<Task> mutate, CancellationToken token) =>
         RetryAssignmentMutationAsync(async () => { await mutate(); return true; }, token);
 
-    public Task<RuntimeAssignmentAuthorization> AuthorizeAsync(
+    public async Task<RuntimeAssignmentAuthorization> AuthorizeAsync(
         RuntimeAssignmentOwnershipProof proof,
         CancellationToken cancellationToken)
     {
         EnsureAdmitted(proof);
-        return assignments.ValidateOwnershipAsync(proof, Digest(proof.OwnershipToken), timeProvider.GetUtcNow(), cancellationToken);
+        var authorization = await assignments.ValidateOwnershipAsync(proof, Digest(proof.OwnershipToken), timeProvider.GetUtcNow(), cancellationToken);
+        if (authorization.Assignment.InvocationOwner is { } owner)
+        {
+            var parent = (await assignments.GetExactAsync(owner.AssignmentScope, new(owner.AssignmentId), cancellationToken))?.Value;
+            if (!owner.Authorizes(parent, timeProvider.GetUtcNow()))
+                throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.NotOwned, "The parent Tool invocation is no longer authorized.");
+        }
+        return authorization;
     }
 
     public Task<RuntimeAssignmentStepExecution> OpenStepExecutionAsync(

@@ -409,3 +409,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 305. [ADR-0305 — Durable Tool batches gate protected calls on approval](0305-durable-tool-batches-gate-protected-calls-on-approval.md)
 
 306. [ADR-0306 — Sequential workflows resume a whole assignment](0306-sequential-workflows-resume-a-whole-assignment.md)
+
+307. [ADR-0307 — Durable Tool dispatch preserves Run authority](0307-durable-tool-dispatch-preserves-run-authority.md)

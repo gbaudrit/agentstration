@@ -17,6 +17,37 @@ public sealed record ToolExecutionPolicy
     public TimeSpan AttemptTimeout { get; init; } = TimeSpan.FromSeconds(90);
     public TimeSpan TotalTimeout { get; init; } = TimeSpan.FromMinutes(15);
 
+    public TimeSpan GetAttemptBudget(TimeSpan elapsed)
+    {
+        var remaining = TotalTimeout - elapsed;
+        if (remaining <= TimeSpan.Zero) return TimeSpan.Zero;
+        return remaining < AttemptTimeout ? remaining : AttemptTimeout;
+    }
+
+    public async ValueTask<T> ExecuteWithinBudgetAsync<T>(TimeProvider clock, long admittedAt, DateTimeOffset? runDeadline,
+        Func<DateTimeOffset, CancellationToken, ValueTask<T>> invoke, CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow();
+        var remaining = GetAttemptBudget(clock.GetElapsedTime(admittedAt));
+        if (runDeadline is { } limit && limit - now < remaining) remaining = limit - now;
+        if (remaining <= TimeSpan.Zero) throw ExecutionTimedOut();
+        using var budget = new CancellationTokenSource(remaining, clock);
+        using var execution = CancellationTokenSource.CreateLinkedTokenSource(budget.Token, cancellationToken);
+        try
+        {
+            var result = await invoke(now + remaining, execution.Token);
+            execution.Token.ThrowIfCancellationRequested();
+            return result;
+        }
+        catch (OperationCanceledException) when (budget.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw ExecutionTimedOut();
+        }
+    }
+
+    private static ToolDefinitionInvocationException ExecutionTimedOut() =>
+        new("tool_definition_timed_out", "The Tool exceeded its published execution budget.");
+
     public static void Validate(ToolExecutionPolicy? policy)
     {
         if (policy is null || !Enum.IsDefined(policy.Mode))

@@ -89,6 +89,8 @@ public sealed record RuntimeGovernedToolRequest(
 {
     public Guid? InvocationRequestId { get; init; }
     public Guid? DeferredInvocationId { get; init; }
+    public ToolInvocationOwner? InvocationOwner { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
     public string? StepName { get; init; }
     public bool? PersistResponse { get; init; }
     public bool HasSecretInputs { get; init; }

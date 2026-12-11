@@ -130,7 +130,8 @@ public sealed class ToolDefinitionExecutor(
     ToolRelayExecutor? relays = null,
     IEnumerable<IWorkExecutionScopeAccessor>? executionScopeAccessors = null,
     IResourceReferenceResolver? references = null,
-    Agentstration.Secrets.Abstractions.ISecretInputResolver? secretInputs = null) : IToolDefinitionExecutor
+    Agentstration.Secrets.Abstractions.ISecretInputResolver? secretInputs = null,
+    TimeProvider? timeProvider = null) : IToolDefinitionExecutor
 {
     private static readonly JsonSerializerOptions WebJsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -158,45 +159,64 @@ public sealed class ToolDefinitionExecutor(
 
     public async Task<ToolDefinitionInvocationResult> ExecuteAsync(ToolDefinitionInvocation invocation, CancellationToken cancellationToken)
     {
+        var clock = timeProvider ?? TimeProvider.System;
+        var admittedAt = clock.GetTimestamp();
         var stored = await ValidateAsync(invocation, cancellationToken);
+        var policy = stored.Value.Definition.Execution;
+        var context = invocation.ExecutionContext;
+        if (policy.Mode == ToolExecutionMode.Deferred && context?.InvocationOwner is null)
+            throw new ToolDefinitionInvocationException("deferred_tool_admission_required", "This published Tool requires durable dispatch.");
+        if (context?.ExecutionDeadline is { } deadline)
+            return await ExecuteAuthorizedAsync(stored.Value, invocation, deadline, cancellationToken);
+        return await policy.ExecuteWithinBudgetAsync(clock, admittedAt, null,
+            (deadline, token) => ExecuteAuthorizedAsync(stored.Value, invocation, deadline, token), cancellationToken);
+    }
 
-        if (stored.Value.Definition is AcquisitionToolDefinitionProperties { Acquisition: var acquisition })
+    private async ValueTask<ToolDefinitionInvocationResult> ExecuteAuthorizedAsync(ToolDefinitionResource definition,
+        ToolDefinitionInvocation invocation, DateTimeOffset deadline, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        invocation = invocation with
+        {
+            ExecutionContext = (invocation.ExecutionContext ?? new()) with { ExecutionDeadline = deadline }
+        };
+        if (definition.Definition is AcquisitionToolDefinitionProperties { Acquisition: var acquisition })
         {
             if (acquisitions is null)
                 throw new ToolDefinitionInvocationException("tool_definition_acquisition_unavailable",
                     "Acquisition Tools are unavailable.");
-            return await acquisitions.ExecuteAsync(stored.Value, acquisition, invocation, cancellationToken);
+            return await acquisitions.ExecuteAsync(definition, acquisition, invocation, cancellationToken);
         }
 
-        if (stored.Value.Definition is RelayToolDefinitionProperties relay)
+        if (definition.Definition is RelayToolDefinitionProperties relay)
             return await (relays ?? throw new ToolDefinitionInvocationException("tool_definition_relay_unavailable", "Relay execution is unavailable."))
-                .ExecuteAsync(stored.Value, relay, invocation, cancellationToken);
+                .ExecuteAsync(definition, relay, invocation, cancellationToken);
 
         if (knowledgeRetrieval is not null
-            && stored.Value.Metadata.Annotations.TryGetValue("agentstration.io/knowledge-source", out var sourceName)
-            && stored.Value.Metadata.Annotations.TryGetValue("agentstration.io/knowledge-operation", out var operationName)
+            && definition.Metadata.Annotations.TryGetValue("agentstration.io/knowledge-source", out var sourceName)
+            && definition.Metadata.Annotations.TryGetValue("agentstration.io/knowledge-operation", out var operationName)
             && Enum.TryParse<KnowledgeSourceOperation>(operationName, true, out var operation))
-            return await ExecuteKnowledgeRetrievalAsync(stored.Value, invocation, sourceName, operation,
+            return await ExecuteKnowledgeRetrievalAsync(definition, invocation, sourceName, operation,
                 knowledgeRetrieval, secretInputs, cancellationToken);
 
         if (invocation.ExecutionContext?.TransientPayloads == true)
             throw new ToolDefinitionInvocationException("direct_work_item_payload_unsupported",
                 "Direct payloads cannot enter a durable Work Item; compose the child Flow directly.");
-        var flowInput = MergeArguments(invocation.Arguments, stored.Value.Definition.FixedArguments);
+        var flowInput = MergeArguments(invocation.Arguments, definition.Definition.FixedArguments);
         var references = invocation.ExecutionContext?.SecretInputs ?? [];
         if (invocation.ExecutionContext?.HasSensitiveArguments == true && references.Count == 0 && invocation.ExecutionContext.TransientPayloads != true)
             throw new ToolDefinitionInvocationException("tool_definition_protected_input_reference_required",
                 "Protected inputs require durable Secret references.");
-        var flowContract = await flowResolver.ResolveAsync(stored.Value.ScopeRef!.Value, stored.Value.Namespace,
-            ((FlowToolDefinitionProperties)stored.Value.Definition).Flow, cancellationToken);
+        var flowContract = await flowResolver.ResolveAsync(definition.ScopeRef!.Value, definition.Namespace,
+            ((FlowToolDefinitionProperties)definition.Definition).Flow, cancellationToken);
         try { FlowRunService.ValidateInput(flowContract.InputSchema, flowInput, references); }
         catch (FlowValidationException exception)
         {
             throw new ToolDefinitionInvocationException("tool_definition_fixed_input_invalid", exception.Message, exception);
         }
 
-        var target = ((FlowToolDefinitionProperties)stored.Value.Definition).Flow;
-        var flowNamespace = target.Namespace ?? stored.Value.Namespace;
+        var target = ((FlowToolDefinitionProperties)definition.Definition).Flow;
+        var flowNamespace = target.Namespace ?? definition.Namespace;
         var scope = ExecutionScope(invocation);
         var origin = invocation.CallerKind switch
         {
@@ -205,6 +225,7 @@ public sealed class ToolDefinitionExecutor(
             _ => FlowInvocationOrigin.Mcp
         };
         var callerId = invocation.CallerId ?? invocation.PrincipalId.ToString("D");
+        var owner = invocation.ExecutionContext?.InvocationOwner;
         RootFlowSubmission submission;
         try
         {
@@ -215,49 +236,46 @@ public sealed class ToolDefinitionExecutor(
                 origin,
                 callerId,
                 invocation.CallerKind == ToolDefinitionCallerKind.Flow ? FlowRunTrigger.Flow : FlowRunTrigger.Api,
-                $"tool:{stored.Value.Uid:N}:{stored.Value.Definition.Version}:{invocation.CallId}",
+                $"tool:{definition.Uid:N}:{definition.Definition.Version}:{invocation.CallId}",
                 invocation.CallId,
                 invocation.CorrelationId,
                 Type: "tool-definition",
-                Instruction: $"Execute ToolDefinition '{stored.Value.Address}'.",
-                Title: stored.Value.Definition.DisplayName,
+                Instruction: $"Execute ToolDefinition '{definition.Address}'.",
+                Title: definition.Definition.DisplayName,
                 Metadata: new Dictionary<string, string>
                 {
-                    ["toolDefinition.uid"] = stored.Value.Uid.ToString("D"),
-                    ["toolDefinition.name"] = stored.Value.Name,
-                    ["toolDefinition.namespace"] = stored.Value.Namespace.Value,
+                    ["toolDefinition.uid"] = definition.Uid.ToString("D"),
+                    ["toolDefinition.name"] = definition.Name,
+                    ["toolDefinition.namespace"] = definition.Namespace.Value,
                     ["toolDefinition.callId"] = invocation.CallId,
-                    ["toolDefinition.version"] = stored.Value.Definition.Version
+                    ["toolDefinition.version"] = definition.Definition.Version
                 })
-            { SecretInputs = references }, cancellationToken);
+            {
+                SecretInputs = references,
+                WorkItemId = owner is not null ? new WorkItemId(owner.ToolCallId) : null,
+                ToolInvocationOwner = owner,
+                ToolExecutionDeadline = deadline
+            }, cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             throw new ToolDefinitionInvocationException("tool_definition_submission_failed", exception.Message, exception);
         }
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(stored.Value.Definition.Execution.AttemptTimeout);
-        StoredFlowRun completed;
-        try
-        {
-            completed = await AwaitCompletionAsync(submission.FlowRun.Run.Id, scope, timeout.Token);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new ToolDefinitionInvocationException("tool_definition_timed_out", $"ToolDefinition '{stored.Value.Address}' exceeded its execution timeout.");
-        }
+        var completed = await AwaitCompletionAsync(submission.FlowRun.Run.Id, scope, cancellationToken);
 
+        if (owner is not null && completed.Value.Status == FlowRunStatus.WaitingForInput)
+            await runs.CancelAsync(completed.Value.Id, scope, cancellationToken);
         if (completed.Value.Status != FlowRunStatus.Succeeded)
             throw new ToolDefinitionInvocationException(
                 completed.Value.Status == FlowRunStatus.WaitingForInput ? "tool_definition_input_required" : "tool_definition_execution_failed",
                 completed.Value.Error?.Message ?? $"ToolDefinition Flow Run ended with status '{completed.Value.Status}'.");
         var output = completed.Value.Output?.Clone();
-        if (output is null && stored.Value.Definition.OutputSchema is not null)
+        if (output is null && definition.Definition.OutputSchema is not null)
             throw new ToolDefinitionInvocationException("tool_definition_output_invalid", "The Flow returned no output for a ToolDefinition with an output schema.");
         if (output is not null)
         {
-            try { FlowRunService.ValidateInput(stored.Value.Definition.OutputSchema, output.Value, references); }
+            try { FlowRunService.ValidateInput(definition.Definition.OutputSchema, output.Value, references); }
             catch (FlowValidationException exception)
             {
                 throw new ToolDefinitionInvocationException("tool_definition_output_invalid", exception.Message, exception);
@@ -283,8 +301,6 @@ public sealed class ToolDefinitionExecutor(
         Agentstration.Secrets.Abstractions.ISecretInputResolver? secretInputs,
         CancellationToken cancellationToken)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(definition.Definition.Execution.AttemptTimeout);
         try
         {
             if (!invocation.Arguments.TryGetProperty("request", out var request)
@@ -293,7 +309,7 @@ public sealed class ToolDefinitionExecutor(
                     "A Knowledge retrieval request object is required.");
             var symbolicRequest = request.Clone();
             using var resolvedInputs = secretInputs is null ? null : await secretInputs.ResolveAsync(invocation.Arguments,
-                invocation.ExecutionContext?.SecretInputs ?? [], timeout.Token);
+                invocation.ExecutionContext?.SecretInputs ?? [], cancellationToken);
             if (resolvedInputs is not null) request = resolvedInputs.Value.GetProperty("request");
             var origin = invocation.CallerKind switch
             {
@@ -324,15 +340,15 @@ public sealed class ToolDefinitionExecutor(
             {
                 KnowledgeSourceOperation.Search => await retrieval.SearchAsync(sourceId,
                     request.Deserialize<SearchKnowledgeRequest>(WebJsonOptions)
-                    ?? throw new JsonException("Search request was empty."), timeout.Token, origin, invocation.CallerId,
+                    ?? throw new JsonException("Search request was empty."), cancellationToken, origin, invocation.CallerId,
                     executionContext),
                 KnowledgeSourceOperation.Query => await retrieval.QueryAsync(sourceId,
                     request.Deserialize<QueryKnowledgeRequest>(WebJsonOptions)
-                    ?? throw new JsonException("Query request was empty."), timeout.Token, origin, invocation.CallerId,
+                    ?? throw new JsonException("Query request was empty."), cancellationToken, origin, invocation.CallerId,
                     executionContext),
                 KnowledgeSourceOperation.Read => await retrieval.ReadAsync(sourceId,
                     request.Deserialize<ReadKnowledgeRequest>(WebJsonOptions)
-                    ?? throw new JsonException("Read request was empty."), timeout.Token, origin, invocation.CallerId,
+                    ?? throw new JsonException("Read request was empty."), cancellationToken, origin, invocation.CallerId,
                     executionContext),
                 _ => throw new ArgumentOutOfRangeException(nameof(operation))
             };
@@ -364,11 +380,6 @@ public sealed class ToolDefinitionExecutor(
                         .ToArray())));
         }
         catch (ToolDefinitionInvocationException) { throw; }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new ToolDefinitionInvocationException("tool_definition_timed_out",
-                $"ToolDefinition '{definition.Address}' exceeded its execution timeout.");
-        }
         catch (KnowledgeRetrievalException exception)
         {
             throw new ToolDefinitionInvocationException(exception.Code, exception.Message, exception);

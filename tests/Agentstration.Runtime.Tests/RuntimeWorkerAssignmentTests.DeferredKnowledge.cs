@@ -192,6 +192,101 @@ public sealed partial class RuntimeWorkerAssignmentTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DeferredResultSurvivesAConcurrentSiblingApproval(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        await fixture.CreateAssignmentAsync();
+        var initial = await fixture.ClaimRequiredAsync();
+        var now = fixture.Clock.GetUtcNow();
+        var batchId = Guid.NewGuid();
+        var checkpointId = batchId.ToString("N");
+        var checkpoint = new RuntimeAssignmentCheckpoint(checkpointId, RuntimeDeferredToolProtocol.CheckpointSchema,
+            initial.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), now);
+        var first = new RuntimeDeferredToolWork(Guid.NewGuid(), checkpointId, "tool", Guid.NewGuid(), 1, "first",
+            Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", now);
+        var second = first with
+        {
+            Id = Guid.NewGuid(), CallId = "second", Approval = new(now.AddMinutes(2)),
+            TotalTimeout = TimeSpan.FromSeconds(30), ApprovalRunDeadlineAt = now.AddMinutes(1)
+        };
+        await fixture.Service.SuspendForToolAsync(initial.Ownership, checkpoint, new(batchId, checkpointId, [first, second]), default);
+        async Task<StoredRuntimeWorkerAssignment> ReadAsync() =>
+            (await fixture.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
+
+        var claimed = first with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
+        Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(await ReadAsync(), claimed,
+            RuntimeAssignmentState.WaitingForTool, now, default));
+        var invocationSnapshot = await ReadAsync();
+        var decision = new RuntimeDeferredToolDecision(true, Guid.NewGuid(), now);
+        Assert.IsTrue(await fixture.Assignments.TryResolveDeferredApprovalAsync(invocationSnapshot, second.Id, decision, default));
+        Assert.AreNotEqual(invocationSnapshot.ETag, (await ReadAsync()).ETag);
+        var completion = claimed with { ProtectedResult = "result-one", LeaseExpiresAt = null };
+
+        Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(invocationSnapshot, completion,
+            RuntimeAssignmentState.Pending, now, default));
+        Assert.IsFalse(await fixture.Assignments.TryUpdateDeferredToolAsync(invocationSnapshot, completion,
+            RuntimeAssignmentState.Pending, now, default));
+        var saved = (await ReadAsync()).Value;
+        Assert.AreEqual("result-one", saved.DeferredBatch!.Calls[0].ProtectedResult);
+        Assert.AreEqual(1, saved.DeferredBatch.Calls[0].AttemptNumber);
+        var approved = saved.DeferredBatch.Next!;
+        Assert.AreEqual(decision, approved.Approval?.Decision);
+        Assert.AreEqual(now.AddSeconds(30), approved.DeadlineAt);
+        Assert.AreEqual(now.AddSeconds(30), approved.GetAttemptDeadline(now.AddSeconds(20)));
+        Assert.IsFalse(approved.IsEligibleForAttempt(now.AddSeconds(30)));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DeferredDispatchSelectsDueWorkBeforeTheLimitAfterRestart(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        var now = fixture.Clock.GetUtcNow();
+        var older = await SuspendAsync("oldest", Available(now));
+        var leased = await SuspendAsync("abandoned", work => work with
+        { ExecutionId = Guid.NewGuid(), LeaseExpiresAt = now.AddSeconds(3), AttemptNumber = 1, ReplaySafe = true });
+        for (var index = 0; index < 55; index++)
+        {
+            var pendingApproval = index % 2 == 0;
+            await SuspendAsync($"waiting-{index}", work => pendingApproval
+                ? work with { Approval = new(now.AddMinutes(2)) }
+                : work with { AvailableAt = now.AddMinutes(1) });
+        }
+
+        await using var restarted = await database.OpenAsync();
+        var due = await restarted.Assignments.ListDueDeferredToolsAsync(restarted.Clock.GetUtcNow(), 50, default);
+        Assert.AreEqual(older, due.Single().Value.Id);
+        var later = await restarted.Assignments.ListDueDeferredToolsAsync(now.AddSeconds(3), 2, default);
+        CollectionAssert.AreEqual(new[] { older, leased }, later.Select(assignment => assignment.Value.Id).ToArray());
+        var expiredApprovals = await restarted.Assignments.ListDueDeferredToolsAsync(now.AddMinutes(2), 500, default);
+        Assert.HasCount(57, expiredApprovals);
+
+        Func<RuntimeDeferredToolWork, RuntimeDeferredToolWork> Available(DateTimeOffset availableAt) =>
+            work => work with { AvailableAt = availableAt };
+
+        async Task<RuntimeAssignmentId> SuspendAsync(string label, Func<RuntimeDeferredToolWork, RuntimeDeferredToolWork> configure)
+        {
+            fixture.Clock.Advance(TimeSpan.FromMilliseconds(1));
+            await fixture.CreateAssignmentAsync(label);
+            var claim = await fixture.ClaimRequiredAsync();
+            var batchId = Guid.NewGuid();
+            var checkpointId = batchId.ToString("N");
+            var timestamp = fixture.Clock.GetUtcNow();
+            var checkpoint = new RuntimeAssignmentCheckpoint(checkpointId, RuntimeDeferredToolProtocol.CheckpointSchema,
+                claim.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), timestamp);
+            var work = configure(new(Guid.NewGuid(), checkpointId, "tool", Guid.NewGuid(), 1, label,
+                Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", timestamp));
+            await fixture.Service.SuspendForToolAsync(claim.Ownership, checkpoint, new(batchId, checkpointId, [work]), default);
+            return claim.Assignment.Id;
+        }
+    }
+
+    [TestMethod]
     [DataRow(false, false)]
     [DataRow(false, true)]
     [DataRow(true, false)]
@@ -240,6 +335,118 @@ public sealed partial class RuntimeWorkerAssignmentTests
                 RuntimeAssignmentState.Pending, expiredAt, default));
         }
         Assert.AreEqual(RuntimeAssignmentState.Pending, (await ReadAsync()).Value.State);
+    }
+
+    [TestMethod]
+    [DataRow(false, RuntimeAssignmentState.Pending)]
+    [DataRow(false, RuntimeAssignmentState.Assigned)]
+    [DataRow(false, RuntimeAssignmentState.WaitingForTool)]
+    [DataRow(true, RuntimeAssignmentState.Pending)]
+    [DataRow(true, RuntimeAssignmentState.Assigned)]
+    [DataRow(true, RuntimeAssignmentState.WaitingForTool)]
+    public async Task AbsoluteRunDeadlineExpiresQueuedActiveAndSuspendedRuns(bool postgres, RuntimeAssignmentState phase)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        var now = fixture.Clock.GetUtcNow();
+        var deadline = now.AddSeconds(6);
+        await fixture.CreateAssignmentAsync(runDeadline: deadline);
+        ClaimedRuntimeWorkerAssignment? claim = null;
+        fixture.Clock.Advance(TimeSpan.FromSeconds(4));
+        if (phase != RuntimeAssignmentState.Pending)
+            claim = await fixture.ClaimRequiredAsync();
+        if (phase == RuntimeAssignmentState.WaitingForTool)
+        {
+            var id = Guid.NewGuid();
+            var checkpoint = new RuntimeAssignmentCheckpoint(id.ToString("N"), RuntimeDeferredToolProtocol.CheckpointSchema,
+                claim!.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), now);
+            var work = new RuntimeDeferredToolWork(Guid.NewGuid(), checkpoint.CheckpointId, "tool", Guid.NewGuid(), 1, "call",
+                Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", now)
+            { Approval = new(deadline.AddMinutes(10)) };
+            await fixture.Service.SuspendForToolAsync(claim.Ownership, checkpoint, new(id, checkpoint.CheckpointId, [work]), default);
+        }
+
+        fixture.Clock.Advance(TimeSpan.FromSeconds(2));
+        if (phase == RuntimeAssignmentState.Assigned)
+            await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() => fixture.Service.AuthorizeAsync(claim!.Ownership, default));
+        Assert.IsNull(await fixture.ClaimAsync(Guid.NewGuid(), Guid.NewGuid()));
+        var expired = (await fixture.Service.ExpireLeasesAsync(20, default)).Single();
+        Assert.AreEqual(RuntimeRunState.TimedOut, expired.RunState);
+        Assert.AreEqual(deadline, expired.Assignment.RunDeadline);
+        Assert.AreEqual(phase == RuntimeAssignmentState.Pending ? 0 : 1, expired.Assignment.Attempts.Count);
+        Assert.IsTrue(expired.Assignment.Checkpoints.Count == 0);
+        Assert.AreEqual(RuntimeRunState.TimedOut, (await fixture.Runs.GetAsync(Workspace, fixture.RunId, default))!.Value.Status.State);
+        Assert.IsEmpty(await fixture.Service.ExpireLeasesAsync(20, default));
+    }
+
+    [TestMethod]
+    [DataRow(false, "cancel-before-creation")]
+    [DataRow(false, "cancel-before-completion")]
+    [DataRow(false, "cancel-before-publication")]
+    [DataRow(false, "expire-before-completion")]
+    [DataRow(true, "cancel-before-creation")]
+    [DataRow(true, "cancel-before-completion")]
+    [DataRow(true, "cancel-before-publication")]
+    [DataRow(true, "expire-before-completion")]
+    public async Task OwnedFlowHonorsItsParentInvocation(bool postgres, string scenario)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        await fixture.CreateAssignmentAsync();
+        var parent = await fixture.ClaimRequiredAsync();
+        var now = fixture.Clock.GetUtcNow();
+        var id = Guid.NewGuid();
+        var checkpoint = new RuntimeAssignmentCheckpoint(id.ToString("N"), RuntimeDeferredToolProtocol.CheckpointSchema,
+            parent.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), now);
+        var work = new RuntimeDeferredToolWork(Guid.NewGuid(), checkpoint.CheckpointId, "tool", Guid.NewGuid(), 1, "call",
+            Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", now);
+        await fixture.Service.SuspendForToolAsync(parent.Ownership, checkpoint, new(id, checkpoint.CheckpointId, [work]), default);
+        var waiting = (await fixture.Assignments.GetAsync(Workspace, parent.Assignment.Id, default))!;
+        var effect = Guid.NewGuid();
+        var invocation = work with { ExecutionId = effect, AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
+        Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(waiting, invocation,
+            RuntimeAssignmentState.WaitingForTool, now, default));
+        var invoker = (await fixture.Assignments.GetAsync(Workspace, parent.Assignment.Id, default))!;
+        var owner = new ToolInvocationOwner(parent.Assignment.ExecutionScopeRef, parent.Assignment.Id.Value, work.Id, effect, now.AddMinutes(1));
+        if (scenario == "cancel-before-creation") await fixture.Service.RequestCancellationAsync(Workspace, parent.Assignment.Id, default);
+        var child = await fixture.Service.CreateExactAsync(parent.Assignment.ExecutionScopeRef, null, RuntimeAssignmentTargetKind.FlowRun,
+            $"flowrun-root-{work.Id:N}", "microsoft-agent-framework", "1.0", "1.0", "child-material", "sha256:child", default,
+            invocationOwner: owner);
+        if (scenario == "cancel-before-creation")
+        {
+            Assert.IsNull(await fixture.ClaimAsync(Guid.NewGuid(), Guid.NewGuid()));
+            await using var restarted = await database.OpenAsync();
+            var ended = (await restarted.Service.ExpireLeasesAsync(20, default)).Single();
+            Assert.AreEqual(child.Value.Id, ended.Assignment.Id);
+            Assert.AreEqual(RuntimeRunState.Cancelled, ended.RunState);
+            Assert.IsEmpty(ended.Assignment.Attempts);
+            return;
+        }
+
+        var childClaim = await fixture.ClaimRequiredAsync();
+        var outcome = new RuntimeAssignmentTerminalCommand(RuntimeAssignmentTerminalOutcome.Succeeded, Guid.NewGuid(), "child output");
+        if (scenario == "expire-before-completion")
+        {
+            fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+            await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() => fixture.Service.CompleteAsync(childClaim.Ownership, outcome, default));
+            var ended = (await fixture.Service.ExpireLeasesAsync(20, default)).Single();
+            Assert.AreEqual(child.Value.Id, ended.Assignment.Id);
+            Assert.AreEqual(RuntimeRunState.TimedOut, ended.RunState);
+            return;
+        }
+        if (scenario == "cancel-before-publication")
+        {
+            var completed = await fixture.Service.CompleteAsync(childClaim.Ownership, outcome, default);
+            Assert.AreEqual(RuntimeRunState.Succeeded, completed.RunState);
+            await fixture.Service.RequestCancellationAsync(Workspace, parent.Assignment.Id, default);
+            Assert.IsFalse(await fixture.Assignments.TryUpdateDeferredToolAsync(invoker,
+                invocation with { ProtectedResult = "result", LeaseExpiresAt = null }, RuntimeAssignmentState.Pending, now, default));
+            return;
+        }
+        await fixture.Service.RequestCancellationAsync(Workspace, parent.Assignment.Id, default);
+        await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() => fixture.Service.AuthorizeAsync(childClaim.Ownership, default));
+        var cancelled = await fixture.Service.CompleteAsync(childClaim.Ownership, outcome, default);
+        Assert.AreEqual(RuntimeRunState.Cancelled, cancelled.RunState);
     }
 
     private sealed class DeferredTestDatabase(string address, string? server = null) : IAsyncDisposable

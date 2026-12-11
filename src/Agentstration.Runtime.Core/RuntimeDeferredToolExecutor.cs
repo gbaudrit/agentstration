@@ -16,12 +16,9 @@ public sealed class RuntimeDeferredToolExecutor(
     TimeProvider clock,
     ILogger<RuntimeDeferredToolExecutor> logger)
 {
-    private static readonly IReadOnlySet<RuntimeAssignmentState> Waiting = new HashSet<RuntimeAssignmentState>
-        { RuntimeAssignmentState.WaitingForTool };
-
     public async Task DrainAsync(CancellationToken cancellationToken)
     {
-        var candidates = await store.ListAsync(new() { States = Waiting, Take = 50 }, cancellationToken);
+        var candidates = await store.ListDueDeferredToolsAsync(clock.GetUtcNow(), 50, cancellationToken);
         await Parallel.ForEachAsync(candidates, new ParallelOptions
         {
             CancellationToken = cancellationToken,
@@ -33,7 +30,7 @@ public sealed class RuntimeDeferredToolExecutor(
     {
         var now = clock.GetUtcNow();
         if (candidate.Value.DeferredBatch?.Next is not { ProtectedResult: null, ProtectedArguments: { } arguments } work
-            || work.AvailableAt > now || work.LeaseExpiresAt > now)
+            || work.GetDispatchAt() > now)
             return;
 
         if (!work.IsEligibleForAttempt(now))
@@ -68,13 +65,17 @@ public sealed class RuntimeDeferredToolExecutor(
         using var guard = leases.RegisterDeferred(assignment.WorkspaceId, assignment.Id, executionId, leaseExpiresAt, cancellationToken);
         var owned = await store.GetExactAsync(assignment.ExecutionScopeRef, assignment.Id, cancellationToken);
         if (owned?.Value is not { State: RuntimeAssignmentState.WaitingForTool, CancellationRequestedAt: null } current
-            || current.DeferredBatch?.Next?.ExecutionId != claim.ExecutionId || claim.LeaseExpiresAt <= clock.GetUtcNow()
+            || current.DeferredBatch?.Next?.ExecutionId != claim.ExecutionId || current.RunDeadline <= clock.GetUtcNow()
+            || claim.LeaseExpiresAt <= clock.GetUtcNow()
             || claim.DeadlineAt <= clock.GetUtcNow())
             return;
 
-        using var limit = new CancellationTokenSource(budget, clock);
+        var attemptDeadline = now + budget;
+        var remaining = attemptDeadline - clock.GetUtcNow();
+        if (remaining <= TimeSpan.Zero) return;
+        using var limit = new CancellationTokenSource(remaining, clock);
         using var execution = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, guard.Token);
-        var (result, code) = await InvokeAsync(current, claim, arguments, execution.Token, cancellationToken);
+        var (result, code) = await InvokeAsync(current, claim, arguments, attemptDeadline, execution.Token, cancellationToken);
         if (result.GetRawText().Length > 1_048_576)
         {
             code = "deferred_tool_result_too_large";
@@ -105,7 +106,7 @@ public sealed class RuntimeDeferredToolExecutor(
     }
 
     private async Task<(JsonElement Result, string? Code)> InvokeAsync(RuntimeWorkerAssignment assignment, RuntimeDeferredToolWork claim, string protectedArguments,
-        CancellationToken executionToken, CancellationToken stoppingToken)
+        DateTimeOffset attemptDeadline, CancellationToken executionToken, CancellationToken stoppingToken)
     {
         try
         {
@@ -129,6 +130,8 @@ public sealed class RuntimeDeferredToolExecutor(
                 await executionScopes.ValidateAsync(scope with { PrincipalId = decision.PrincipalId }, executionToken);
             }
             var arguments = payloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id, claim.CheckpointId + "/" + claim.Id.ToString("N") + "/arguments", protectedArguments);
+            if (claim.AttemptNumber > 1 && !await operations.CanReplayDeferredToolAsync(material, tool, arguments, executionToken))
+                return (Error("deferred_tool_outcome_uncertain"), "deferred_tool_outcome_uncertain");
             var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
                 agent, tool, claim.Id, claim.TurnId, claim.TurnAttemptId, claim.StepExecutionId, material.TenantId,
                 material.WorkspaceId, material.PrincipalId, material.RunId, arguments, false)
@@ -137,7 +140,8 @@ public sealed class RuntimeDeferredToolExecutor(
                 LogicalScopeRef = material.LogicalScopeRef,
                 PersistResponse = false,
                 StepName = claim.StepExecutionId is { } stepId ? assignment.StepExecutions.Single(step => step.Id == stepId).StepDefinitionId : null,
-                DeferredInvocationId = claim.ExecutionId
+                DeferredInvocationId = claim.ExecutionId,
+                InvocationOwner = new(assignment.ExecutionScopeRef, assignment.Id.Value, claim.Id, claim.ExecutionId!.Value, attemptDeadline)
             }, executionToken);
             return (result ?? JsonSerializer.SerializeToElement<object?>(null), null);
         }

@@ -49,6 +49,10 @@ internal sealed class AwpAssignmentSession
     public AwpClient Client { get; }
     public AwpAssignmentCommandContext Context { get; }
     public TimeProvider TimeProvider => timeProvider;
+    public DateTimeOffset AuthorityTime
+    {
+        get { lock (gate) return timeProvider.GetUtcNow() + serverOffset; }
+    }
     public long LastEventSequence => Interlocked.Read(ref eventSequence);
 
     public void ApplyHeartbeat(AwpHeartbeatResponse heartbeat)

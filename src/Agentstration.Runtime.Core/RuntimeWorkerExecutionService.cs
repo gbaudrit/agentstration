@@ -207,10 +207,9 @@ public sealed partial class RuntimeWorkerExecutionService(
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Tool call does not reference an authorized Turn and TurnAttempt.");
         var tool = agent.Tools.SingleOrDefault(value => string.Equals(value.Id, toolId, StringComparison.Ordinal))
             ?? throw new RuntimeExecutionMaterialException("tool_not_authorized", "The Tool is not declared by the assigned Agent revision.");
-        if ((material is RuntimeDirectAgentExecutionMaterial { DeferredToolIds.Count: > 0 } directMaterial
-                && (tool.RequiresApproval || directMaterial.DeferredToolIds.Contains(tool.Id, StringComparer.Ordinal)))
-            || (material is RuntimeRootFlowExecutionMaterial { SchemaVersion: RuntimeExecutionMaterialVersions.DeferredSequentialFlow }
-                && (tool.RequiresApproval || tool.Execution?.Deferred == true)))
+        if (tool.Execution?.Deferred == true
+            || (tool.RequiresApproval && (material is RuntimeDirectAgentExecutionMaterial { DeferredToolIds.Count: > 0 }
+                || material is RuntimeRootFlowExecutionMaterial { SchemaVersion: RuntimeExecutionMaterialVersions.DeferredSequentialFlow })))
             throw new RuntimeExecutionMaterialException("tool_batch_required", "The Tool must be executed through its durable batch.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
         return await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
@@ -225,6 +224,7 @@ public sealed partial class RuntimeWorkerExecutionService(
         {
             InvocationRequestId = invocationRequestId,
             TransientPayloads = authorization.Assignment.TransientPayloads,
+            RunDeadline = authorization.Assignment.RunDeadline,
             PersistResponse = material switch
             {
                 RuntimeDirectAgentExecutionMaterial directRun => directRun.Execution.PersistToolResponses,
@@ -426,7 +426,7 @@ public sealed partial class RuntimeWorkerExecutionService(
         var attempt = authorization.Assignment.CurrentAttempt
             ?? throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.NotOwned,
                 "The assignment has no active attempt.");
-        var guard = leaseGuards.Register(proof, attempt.LeaseExpiresAt, cancellationToken);
+        var guard = leaseGuards.Register(proof, attempt.LeaseExpiresAt, cancellationToken, authorization.Assignment.RunDeadline);
         try
         {
             var refreshed = await AuthorizeSideEffectAsync(proof, cancellationToken);

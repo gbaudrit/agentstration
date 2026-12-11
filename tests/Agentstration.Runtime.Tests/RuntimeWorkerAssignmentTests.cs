@@ -739,7 +739,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             return fixture;
         }
 
-        public async Task CreateAssignmentAsync(string? runId = null)
+        public async Task CreateAssignmentAsync(string? runId = null, DateTimeOffset? runDeadline = null)
         {
             runId ??= RunId;
             await Runs.CreateAsync(new RuntimeRun
@@ -756,8 +756,9 @@ public sealed partial class RuntimeWorkerAssignmentTests
                 },
                 Status = new RuntimeRunStatus { State = RuntimeRunState.Pending, CreatedAt = Clock.GetUtcNow() }
             }, default);
-            var assignment = await Service.CreateAsync(Workspace, runId, "microsoft-agent-framework", "1.0", "1.0",
-                $"material-{runId}", "sha256:test", default);
+            var assignment = await Service.CreateExactAsync(ResourceScopeRef.Workspace(Workspace.Value), null,
+                RuntimeAssignmentTargetKind.RuntimeRun, runId, "microsoft-agent-framework", "1.0", "1.0",
+                $"material-{runId}", "sha256:test", default, runDeadline);
             AssignmentId = assignment.Value.Id;
         }
 

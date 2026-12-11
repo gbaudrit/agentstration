@@ -6,6 +6,7 @@ namespace Agentstration.Runtime.Abstractions;
 public sealed record RuntimeDeferredToolOptions
 {
     public TimeSpan InitialDispatchDelay { get; init; }
+    public TimeSpan ApprovalTimeout { get; init; } = TimeSpan.FromDays(7);
 }
 
 public static class RuntimeDeferredToolProtocol
@@ -46,6 +47,17 @@ public sealed record RuntimeDeferredToolWork(
     public Guid? StepExecutionId { get; init; }
     public int AttemptNumber { get; init; }
 
+    public DateTimeOffset GetDispatchAt()
+    {
+        if (LeaseExpiresAt is { } lease) return lease;
+        if (Approval is { Decision: null } pending) return Earlier(pending.ExpiresAt, ApprovalRunDeadlineAt);
+        if (Approval?.Decision is { Approved: false } denied) return denied.DecidedAt;
+        return Earlier(AvailableAt ?? CreatedAt, DeadlineAt ?? ApprovalRunDeadlineAt);
+    }
+
+    private static DateTimeOffset Earlier(DateTimeOffset first, DateTimeOffset? second) =>
+        second is { } deadline && deadline < first ? deadline : first;
+
     public bool IsEligibleForAttempt(DateTimeOffset now) =>
         !(AvailableAt > now) && !(DeadlineAt <= now) && !(ApprovalRunDeadlineAt <= now)
             && (Approval is null || Approval.Decision is { Approved: true })
@@ -57,6 +69,13 @@ public sealed record RuntimeDeferredToolWork(
         var deadline = now + TotalTimeout;
         return ApprovalRunDeadlineAt is { } runDeadline && runDeadline < deadline ? runDeadline : deadline;
     }
+
+    public RuntimeDeferredToolWork ResolveApproval(RuntimeDeferredToolDecision decision) => this with
+    {
+        Approval = Approval! with { Decision = decision },
+        AvailableAt = decision.DecidedAt,
+        DeadlineAt = decision.Approved ? GetAttemptDeadline(decision.DecidedAt) : DeadlineAt
+    };
 
     public string? GetApprovalFailure(DateTimeOffset now)
     {
@@ -113,6 +132,14 @@ public sealed record RuntimeDeferredToolBatch(
     {
         Calls = Calls.Select(call => call with { ProtectedArguments = null, ProtectedResult = null, LeaseExpiresAt = null }).ToArray()
     };
+}
+
+public static class RuntimeToolInvocationOwnership
+{
+    public static bool Authorizes(this ToolInvocationOwner owner, RuntimeWorkerAssignment? parent, DateTimeOffset now) =>
+        parent is { State: RuntimeAssignmentState.WaitingForTool, CancellationRequestedAt: null, DeferredBatch.Next: { } call }
+        && call.Id == owner.ToolCallId && call.ExecutionId == owner.AttemptId && call.LeaseExpiresAt > now
+        && !(parent.RunDeadline <= now) && owner.ExpiresAt > now;
 }
 
 public sealed record RuntimeDeferredToolResult(string CallId, JsonElement Result);

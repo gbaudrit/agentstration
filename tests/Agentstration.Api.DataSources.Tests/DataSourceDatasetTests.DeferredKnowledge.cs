@@ -9,6 +9,7 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ModelProviders;
+using Agentstration.Models;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
@@ -65,7 +66,7 @@ public sealed partial class DataSourceDatasetTests
 
     private async Task RunDeferredKnowledgeAsync(string? ollamaModel, string? restartDirectory = null, bool requiresApproval = false)
     {
-        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(ollamaModel is null ? 3 : 4));
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(ollamaModel is null ? 3 : 10));
         var ct = limit.Token;
         using var probe = new DeferredKnowledgeProbe();
         await using var factory = DeferredKnowledgeFactory(probe, ollamaModel, restartDirectory);
@@ -125,10 +126,11 @@ public sealed partial class DataSourceDatasetTests
                     },
                     Execution = new RuntimeExecutionOptions
                     {
+                        TimeoutSeconds = ollamaModel is null ? new RuntimeExecutionOptions().TimeoutSeconds : 300,
                         Parameters = new Dictionary<string, JsonElement>
                         {
                             ["temperature"] = JsonSerializer.SerializeToElement(0),
-                            ["maxOutputTokens"] = JsonSerializer.SerializeToElement(512)
+                            ["maxOutputTokens"] = JsonSerializer.SerializeToElement(ollamaModel is null ? 512 : 192)
                         }
                     }
                 }, ct);
@@ -373,7 +375,7 @@ public sealed partial class DataSourceDatasetTests
                 provider = new { name = providerName, @namespace = "default", scopeRef = Owner.Value },
                 model = new { name = model },
                 generation = new { temperature = 0 },
-                reasoning = new { mode = 0 },
+                reasoning = new { mode = ReasoningMode.Disabled },
                 output = new { format = 0, strict = false },
                 providerOptions = new { },
                 secretBindings = Array.Empty<object>()

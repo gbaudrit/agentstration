@@ -25,11 +25,15 @@ internal static class RuntimeRunsServiceCollectionExtensions
         services.AddSingleton<FlowRunTokenUsageConsolidator>();
         services.AddSingleton<IRuntimeAssignmentProjection, AwpAssignmentProjection>();
         services.AddSingleton<RuntimeWorkerAssignmentService>();
-        services.TryAddSingleton<RuntimeDeferredToolOptions>();
+        services.TryAddSingleton(provider => new RuntimeDeferredToolOptions
+        {
+            ApprovalTimeout = provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<FlowRunExecutionOptions>>().Value.InputRequestTimeout
+        });
         services.AddSingleton<IRuntimeDeferredPayloadProtector, RuntimeDeferredPayloadProtector>();
         services.AddSingleton<RuntimeDeferredToolExecutor>();
         services.AddSingleton<IRuntimeExecutionMaterialResolver, RuntimeExecutionMaterialResolver>();
         services.AddSingleton<RuntimeWorkerExecutionService>();
+        services.AddSingleton<IDeferredToolReplayVerifier, KnowledgeSnapshotReplayVerifier>();
         services.AddSingleton<IRuntimeWorkerOperationGateway, RuntimeWorkerOperationGateway>();
         services.AddSingleton<RuntimeWorkerDispatchService>();
         services.AddSingleton<IRuntimeObservabilityQueryService, Runtime.RuntimeObservabilityQueryService>();

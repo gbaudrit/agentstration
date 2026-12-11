@@ -11,7 +11,7 @@ internal sealed partial class AwpAssignmentExecutor
     private async Task<AwpAssignmentExecutionResult> ExecuteDeferredSequentialAsync(AwpAssignmentSession session,
         AwpRootFlowExecutionMaterial material, FlowVersion version, CancellationToken cancellationToken)
     {
-        var remaining = material.DeferredWorkflowDeadline - session.TimeProvider.GetUtcNow();
+        var remaining = material.DeferredWorkflowDeadline - session.AuthorityTime;
         if (remaining is null || remaining <= TimeSpan.Zero) throw new AwpExecutionTimedOutException();
         using var timeout = new CancellationTokenSource(remaining.Value, session.TimeProvider);
         using var execution = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
@@ -77,6 +77,7 @@ internal sealed partial class AwpAssignmentExecutor
             {
                 status = "succeeded", output = input, turns = 1,
                 agentResourceId = agent.AgentName, agentVersion = agent.Generation,
+                modelProfileResourceId = agent.ModelProfileName,
                 usage = result.Usage is null ? null : new
                 {
                     inputTokens = result.Usage.InputTokens,

@@ -20,3 +20,7 @@ A Run needs an exact invocation policy for each exposed Tool. ToolDefinition pub
 Changing the policy of a ToolDefinition requires a new publication. Republish affected dependencies in order and prepare the consuming Agent revision using the ordinary publication and activation procedures. Retain the old Tool publication and its pinned material for already admitted Runs.
 
 ToolDefinition manifests now use the nested execution policy in place of the old invocation timeout field. Update authored manifests or reseed disposable test data.
+
+## Follow-up
+
+[ADR-0307](0307-durable-tool-dispatch-preserves-run-authority.md) records the corrective dispatch, deadline, Tool policy and ownership decisions.

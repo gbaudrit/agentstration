@@ -42,6 +42,8 @@ public sealed record RootFlowRunRequest(
     string? TriggerMessageId,
     FlowRunScope Scope)
 {
+    public ToolInvocationOwner? ToolInvocationOwner { get; init; }
+    public DateTimeOffset? ToolExecutionDeadline { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     public bool PersistModelPrompt { get; init; }
@@ -83,6 +85,8 @@ public sealed record SubmitRootFlowCommand(
     WorkItemId? WorkItemId = null)
 {
     public ResourceScopeRef? ExecutionScopeRef { get; init; }
+    public ToolInvocationOwner? ToolInvocationOwner { get; init; }
+    public DateTimeOffset? ToolExecutionDeadline { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     public bool PersistModelPrompt { get; init; }
@@ -267,6 +271,8 @@ public sealed class RootFlowSubmissionService(
             scope)
         {
             SecretInputs = command.SecretInputs,
+            ToolInvocationOwner = command.ToolInvocationOwner,
+            ToolExecutionDeadline = command.ToolExecutionDeadline,
             PersistToolArguments = ReadToolArgumentRetention(item.Metadata),
             PersistToolResponses = ReadToolResponseRetention(item.Metadata),
             PersistModelPrompt = ReadModelPromptRetention(item.Metadata)

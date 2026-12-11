@@ -16,7 +16,7 @@ public sealed partial class RuntimeWorkerAssignmentService
     public async Task<RuntimeToolApprovalInput> RespondToToolInputAsync(ResourceScopeRef scopeRef, string runId, Guid inputId,
         Guid principalId, bool approved, CancellationToken cancellationToken)
     {
-        for (var attempt = 0; attempt < 3; attempt++)
+        for (var attempt = 0; attempt <= RuntimeDeferredToolProtocol.MaximumCalls; attempt++)
         {
             var stored = await assignments.GetByTargetExactAsync(scopeRef, RuntimeAssignmentTargetKind.RuntimeRun, runId, cancellationToken);
             var work = stored?.Value.DeferredBatch?.Calls.SingleOrDefault(candidate => candidate.Id == inputId);
@@ -28,7 +28,8 @@ public sealed partial class RuntimeWorkerAssignmentService
                 throw new InvalidOperationException("The Tool approval already has a decision.");
             }
             var now = timeProvider.GetUtcNow();
-            if (!approval.CanAnswer(now) || stored.Value.State != RuntimeAssignmentState.WaitingForTool || work.ProtectedResult is not null)
+            if (!approval.CanAnswer(now) || stored.Value.State != RuntimeAssignmentState.WaitingForTool
+                || stored.Value.RunDeadline <= now || stored.Value.CancellationRequestedAt is not null || work.ProtectedResult is not null)
                 throw new InvalidOperationException("The Tool approval can no longer be answered.");
             var decision = new RuntimeDeferredToolDecision(approved, principalId, now);
             if (await assignments.TryResolveDeferredApprovalAsync(stored, inputId, decision, cancellationToken))

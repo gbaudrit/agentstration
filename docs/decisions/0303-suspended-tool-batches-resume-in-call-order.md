@@ -17,3 +17,7 @@ A model response can request immediate and deferred Tools together, and a resume
 ## Consequences
 
 The ordinary immediate-only model loop remains native. Deferred batches support multiple suspension boundaries within the same direct Run. Until approval handling is available for deferred batches, a pending approval fails safely before executing the batch.
+
+## Follow-up
+
+[ADR-0307](0307-durable-tool-dispatch-preserves-run-authority.md) records the corrective dispatch, deadline, Tool policy and ownership decisions.

@@ -66,6 +66,7 @@ public sealed record AwpDirectAgentExecutionMaterial(
     AwpExecutionAgentMaterial Agent)
     : AwpExecutionMaterial(MaterialId, SchemaVersion, Digest, RunId)
 {
+    public DateTimeOffset? RunDeadline { get; init; }
     public IReadOnlyList<string> DeferredToolIds { get; init; } = [];
     public AwpDeferredToolResume? DeferredResume { get; init; }
 }
@@ -99,6 +100,7 @@ public sealed record AwpRootFlowExecutionMaterial(
     public string? FlowScopeRef { get; init; }
     public AwpDeferredToolResume? DeferredResume { get; init; }
     public DateTimeOffset? DeferredWorkflowDeadline { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
     public JsonElement? ContractContext { get; init; }
     public JsonElement? ProcessOrigin { get; init; }
 }

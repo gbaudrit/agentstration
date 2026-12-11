@@ -17,3 +17,7 @@ Accepted
 ## Consequences
 
 Deferred-enabled Runs can release capacity while they wait for a decision. Uninterrupted executions continue to use existing MAF approval behavior. Tool input views expose identifiers, decisions and deadlines. The protected Tool arguments remain internal.
+
+## Follow-up
+
+[ADR-0307](0307-durable-tool-dispatch-preserves-run-authority.md) records the corrective dispatch, deadline, Tool policy and ownership decisions.

@@ -17,3 +17,7 @@ After lease expiry, the authority can no longer establish whether an executor pe
 ## Consequences
 
 Recovery works with SQLite and PostgreSQL. Tool providers receive at most one attempt for ambiguous operations unless the authority can establish replay safety. A recovery lease carries a new attempt identity and retains the logical work identity.
+
+## Follow-up
+
+[ADR-0307](0307-durable-tool-dispatch-preserves-run-authority.md) records the corrective dispatch, deadline, Tool policy and ownership decisions.

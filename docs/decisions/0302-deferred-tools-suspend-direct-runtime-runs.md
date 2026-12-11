@@ -19,3 +19,7 @@ The [experimental implementation](0300-experimental-awp-deferred-knowledge-suspe
 ## Consequences
 
 The experimental Run parameter and host settings are replaced by the published Tool policy. Version `1.4` identifies this checkpoint contract independently of prior Worker material versions. Existing immediate workers can continue handling compatible material.
+
+## Follow-up
+
+[ADR-0307](0307-durable-tool-dispatch-preserves-run-authority.md) records the corrective dispatch, deadline, Tool policy and ownership decisions.

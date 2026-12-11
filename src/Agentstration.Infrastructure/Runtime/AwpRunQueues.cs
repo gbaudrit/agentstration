@@ -29,7 +29,7 @@ public sealed class AwpRuntimeRunQueue(
             RuntimeAssignmentTargetKind.RuntimeRun, item.RunId,
             MicrosoftAgentFramework, "1.0", deferred ? RuntimeDeferredToolProtocol.MaterialVersion : RuntimeExecutionMaterialVersions.V1,
             $"runtime-run:{item.RunId}", Digest($"{item.Scope.ScopeRef}:{item.RunId}:{run.Value.Properties.Agent.Namespace}:{run.Value.Properties.Agent.ResourceId}:{run.Value.Properties.Agent.Version}"),
-            cancellationToken);
+            cancellationToken, run.Value.Status.CreatedAt.AddSeconds(run.Value.Properties.Execution.TimeoutSeconds));
     }
 
     public async IAsyncEnumerable<RuntimeRunQueueItem> ReadAllAsync(
@@ -53,7 +53,9 @@ public sealed class AwpRuntimeRunQueue(
 
 public sealed class AwpFlowRunQueue(
     IFlowRepository runs,
-    RuntimeWorkerAssignmentService assignments) : IFlowRunQueue
+    RuntimeWorkerAssignmentService assignments,
+    IRuntimeAssignmentProjection projection,
+    Microsoft.Extensions.Options.IOptions<FlowRunExecutionOptions> executionOptions) : IFlowRunQueue
 {
     private const string MicrosoftAgentFramework = "microsoft-agent-framework";
     public async ValueTask EnqueueAsync(FlowRunQueueItem item, CancellationToken cancellationToken)
@@ -65,7 +67,17 @@ public sealed class AwpFlowRunQueue(
             item.RunId, cancellationToken);
         if (existing is not null)
         {
-            if ((run.Value.Status == FlowRunStatus.WaitingForInput
+            var terminalRunState = existing.Value.State switch
+            {
+                RuntimeAssignmentState.Succeeded => RuntimeRunState.Succeeded,
+                RuntimeAssignmentState.Cancelled => RuntimeRunState.Cancelled,
+                RuntimeAssignmentState.Failed => RuntimeRunState.Failed,
+                _ => (RuntimeRunState?)null
+            };
+            if (existing.Value.RunDeadline is not null && terminalRunState is { } outcome)
+                await projection.ProjectTerminalAsync(new(existing.Value, outcome, true,
+                    existing.Value.CurrentAttempt?.ErrorMessage), cancellationToken);
+            else if ((run.Value.Status == FlowRunStatus.WaitingForInput
                 || run.Value.Status == FlowRunStatus.Pending && run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.durableGraph") == "true")
                 && existing.Value.State == RuntimeAssignmentState.Succeeded)
                 await assignments.RequeueExactAsync(item.Scope.ScopeRef, existing.Value.Id, cancellationToken);
@@ -83,12 +95,18 @@ public sealed class AwpFlowRunQueue(
             || step is FlowCallStepDefinition or RepeatFlowStepDefinition || step.ArtifactOutput is not null) == true
                 ? RuntimeExecutionMaterialVersions.CoordinatedProcesses : RuntimeExecutionMaterialVersions.V1;
         var hash = run.Value.DefinitionHash ?? Digest(JsonSerializer.Serialize(run.Value.DefinitionSnapshot));
+        var deadline = run.Value.ToolExecutionDeadline;
+        if (materialVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow)
+        {
+            var orchestrationDeadline = run.Value.CreatedAt + executionOptions.Value.OrchestrationTimeout;
+            if (deadline is null || orchestrationDeadline < deadline) deadline = orchestrationDeadline;
+        }
         await assignments.CreateExactAsync(item.Scope.ScopeRef,
             item.Scope.TenantId == Guid.Empty ? null : item.Scope.TenantId,
             RuntimeAssignmentTargetKind.FlowRun, item.RunId,
             MicrosoftAgentFramework, "1.0", materialVersion,
             $"flow-run:{item.RunId}", Digest($"{item.Scope.ScopeRef}:{item.RunId}:{run.Value.FlowId}:{run.Value.FlowVersion}:{hash}"),
-            cancellationToken);
+            cancellationToken, deadline, run.Value.ToolInvocationOwner);
     }
 
     public async ValueTask RequestCancellationAsync(FlowRunQueueItem item, CancellationToken cancellationToken)
