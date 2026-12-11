@@ -167,7 +167,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.DataSources.Tests` | Fast | Raw sample conformance, RSS transformation with shipped schemas and mapping, and JSON selection, filtering and object-record encoding |
 | `Agentstration.Http.Diagnostics.Tests` | Fast | Outgoing capture, redaction and streaming through the production handler with an in-process HTTP transport stub |
 | `Agentstration.Secrets.Tests` | Fast | Secret capability authorization, expiry and single-use redemption with fakes |
-| `Agentstration.Infrastructure.Tests` | Fast | Internal date/time tools and HTTP fetch validation with a fake handler |
+| `Agentstration.Infrastructure.Tests` | Fast | Internal date/time tools and HTTP fetch validation with a fake handler, plus DataSource publication retry and diagnostic rules |
 | `Agentstration.Tools.Tests` | Fast | Pure tool validation and in-memory use cases |
 | `Agentstration.Tools.SourceRegistry.Tests` | Fast | In-process CLI and manifest validation |
 | `Agentstration.Web.Components.Tests` | Fast | bUnit component behavior |

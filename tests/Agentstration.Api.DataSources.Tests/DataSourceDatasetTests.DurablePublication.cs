@@ -118,7 +118,6 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
-    [DataRow("data_space_provider_sample.layout", 422, 1, true, "The sample provider requires a new layout.")]
     [DataRow("data_space_provider_sample.busy", 503, 3, true, "The sample provider is busy.")]
     [DataRow("data_space_provider_sample.internal", 422, 1, false, "Storage publication failed.")]
     public async Task PublicationReportsSafeCauseAndRetriesOnlyWithinItsConfiguredBudget(string code, int status, int attempts, bool isPublic, string diagnostic)

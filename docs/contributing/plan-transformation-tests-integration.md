@@ -197,3 +197,33 @@ The four baseline times were 24.642, 24.762, 24.705 and 25.523 s. The component-
 Two temporary regressions checked the split. Refusing ordinary string and numeric roots in `JsonProjectContentFunction.ProjectAsync` failed the `/name` and `/results/total` component rows while the other three rows passed. Truncating the last byte returned by `DataSourceDatasetAcquisitionService.ReadAsync` left all five component cases green and caused the integration witness to fail when parsing the stored record. The original source bytes were restored and all six cases passed again.
 
 The focused Cobertura comparison counted distinct source lines in `JsonSelectFunction.cs`, `CollectionFilterFunction.cs`, `JsonProjectFunction.cs`, `JsonProjectContentFunction.cs`, `NativeFunctions.cs`, `JsonRecordProjection.cs` and `StorageRecordSets.cs`. The original selection covered 108 of 206 instrumentable lines. The component selection covered 77. The combined selection covered all 108 original lines plus three lines that handle array indices in JSON Pointer. The five component cases reached the same nine lines of the wrapper's `ProjectAsync` value path as the original cases. In `StorageRecordSets.cs` the components reached the encoder, and the retained integration witness reached all 29 lines exercised by the original selection. These counts apply to the seven files only. The per-row assertions and the two mutation results distinguish the guarantees at each level.
+
+## Fifth migration batch — DataSources publication failures
+
+The three original data rows of `PublicationReportsSafeCauseAndRetriesOnlyWithinItsConfiguredBudget` started a worker and an application host each. Against parent `b428c3e0`, all three passed. Each checked HTTP acceptance, the final failed acquisition, the code and diagnostic returned by the API, the persisted attempt count, the number of storage preparations and the absence of a publication.
+
+| Original storage outcome | Fast rule in `PublicationStorageFailureTests` | Integration evidence |
+| --- | --- | --- |
+| Public layout error, 422, one attempt | `PublicLayoutRejectionStopsImmediatelyWithItsProviderDiagnostic` checks the exact code, public message and immediate stop on attempt one with a budget of three. | The private 422 row checks the single real attempt and persisted failure. The public 503 row checks that a public provider message survives execution and readback. The layout row was removed after its baseline passed. |
+| Public busy error, 503, three attempts | `TemporaryPublicFailureCanRetryUntilTheConfiguredBudgetIsExhausted` checks the decision before and at the budget. A second row covers 504. | The original 503 row still counts three preparations at the gateway and reads the final attempt, code and diagnostic through the API. |
+| Private error, 422, one attempt | `PrivateFailureExposesOnlyItsSafeTerminalDiagnostic` checks the generic message for an unknown provider code and the catalog message for a known timeout. | The original private row still checks masking in both the error and progress, one preparation and no publication. |
+
+The retry loop previously decided retry eligibility and disclosure inside its exception handlers. Its internal `PublicationStorageFailure` decision now contains these rules. The production loop still owns progress writes, delay and retries. The five unit cases require no mock. The two retained hosted cases run the worker and inject a failing storage gateway at the existing boundary. Retry after a lost acknowledgement and recovery use their existing integration fixtures.
+
+| Local selection | Baseline | After |
+| --- | ---: | ---: |
+| Fast / hosted cases | 0 / 3 | 5 / 2 |
+| Host builds / starts | 3 / 3 | 2 / 2 |
+| Median time including integration | 18.912 s | 15.637 s |
+| Median time for the five unit cases alone | — | 0.349 s |
+
+Making a public 422 retryable failed only the new layout unit case. Both surviving hosted rows passed under that mutation. After restoration all five unit cases and both integration rows passed. The three existing recovery rows (prepare, seal and register) passed too.
+
+For batches five through seven the baseline is commit `b428c3e0`. Measurements used prebuilt Release assemblies on Debian 13 x64 with .NET SDK 10.0.300. Each selection ran once with a host-event startup probe and TRX to count cases, builds and starts, then four times without instrumentation. Medians include process startup. Fast and hosted assemblies ran in consecutive processes with default MSTest parallelism. A combined median uses the per-repetition sum. It need not equal the sum of the two medians. These timings describe the selected local validation loop. Full suites also include unrelated modules and skipped provider profiles.
+
+To reproduce the selections from the repository root, prefix the filters below with the relevant test DLL path, or run these two commands consecutively. In the baseline only the second command applies, with a minimum of three.
+
+```bash
+dotnet tests/Agentstration.Infrastructure.Tests/bin/Release/net10.0/Agentstration.Infrastructure.Tests.dll --filter 'FullyQualifiedName~PublicationStorageFailureTests' --minimum-expected-tests 5 --progress off
+dotnet tests/Agentstration.Api.DataSources.Tests/bin/Release/net10.0/Agentstration.Api.DataSources.Tests.dll --filter 'FullyQualifiedName~PublicationReportsSafeCauseAndRetriesOnlyWithinItsConfiguredBudget' --minimum-expected-tests 2 --progress off
+```
