@@ -42,6 +42,22 @@ public sealed class StorageBindingFailureTests
     }
 
     [TestMethod]
+    [DataRow(32, "binding_refused")]
+    [DataRow(512, "sample.layout")]
+    public async Task TheConfiguredReplyBudgetBoundsThePublicBindingDiagnostic(int maximumBytes, string expected)
+    {
+        using var response = new HttpResponseMessage(HttpStatusCode.UnprocessableEntity)
+        {
+            Content = new StringContent(
+                """{"code":"sample.layout","title":"A public diagnostic.","providerFailure":"Rejected"}""",
+                Encoding.UTF8, "application/problem+json")
+        };
+        var error = await Assert.ThrowsAsync<AscException>(() =>
+            StorageAscRemoteAdapter.EnsureDocumentBindingSuccessAsync(response, default, maximumBytes));
+        Assert.AreEqual(expected, error.Code);
+    }
+
+    [TestMethod]
     public async Task OversizedFailureDoesNotExposeOrAcceptRemoteDetails()
     {
         using var response = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)

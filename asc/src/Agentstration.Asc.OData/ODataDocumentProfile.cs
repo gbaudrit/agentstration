@@ -61,7 +61,7 @@ public sealed class ODataDocumentProfile
                     ["$select"] = new { type = "string", maxLength = limits.MaximumODataSelectCharacters },
                     ["$apply"] = new { type = "string", maxLength = limits.MaximumODataApplyCharacters }
                 }
-            }));
+            }), limits.MaximumODataExpressionNodes);
 
     public ODataDocumentQuery Parse(JsonElement value)
     {

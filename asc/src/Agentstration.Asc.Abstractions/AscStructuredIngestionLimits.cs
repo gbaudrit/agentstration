@@ -47,6 +47,9 @@ public sealed class AscStructuredIngestionLimits
     public TimeSpan DocumentCursorLifetime { get; set; } = TimeSpan.FromMinutes(5);
     public TimeSpan DocumentBindingLifetime { get; set; } = TimeSpan.FromSeconds(30);
     public int MaximumDocumentBindings { get; set; } = 1024;
+    public const int DefaultMaximumDocumentBindingReplyBytes = 4096;
+    public int MaximumDocumentBindingReplyBytes { get; set; } = DefaultMaximumDocumentBindingReplyBytes;
+    public TimeSpan DocumentDiscoveryTimeout { get; set; } = TimeSpan.FromSeconds(15);
 
     public AscDocumentPolicy BoundPolicy(AscDocumentPolicy requested) => requested with
     {
@@ -78,9 +81,11 @@ public sealed class AscStructuredIngestionLimits
             || MaximumODataSelectedFields <= 0 || MaximumODataSelectionDepth <= 0 || MaximumODataGroupKeys <= 0
             || MaximumODataAggregates <= 0 || MaximumODataAggregateAliasCharacters <= 0
             || MaximumODataExpressionNodes <= 0 || MaximumODataExpressionDepth <= 0 || MaximumODataInListItems <= 0
+            || MaximumDocumentBindingReplyBytes <= 0 || MaximumDocumentBindingReplyBytes >= Array.MaxLength
+            || DocumentDiscoveryTimeout <= TimeSpan.Zero || DocumentDiscoveryTimeout.TotalMilliseconds > int.MaxValue
             || DocumentRequestValidity <= TimeSpan.Zero || DocumentRequestValidity.TotalMilliseconds >= uint.MaxValue
             || DocumentOperationTimeout <= TimeSpan.Zero || DocumentBindingLifetime <= TimeSpan.Zero || DocumentCursorLifetime <= TimeSpan.Zero
-            || DocumentOperationTimeout.TotalMilliseconds >= uint.MaxValue || DocumentBindingLifetime.TotalMilliseconds >= uint.MaxValue || DocumentCursorLifetime.TotalMilliseconds >= uint.MaxValue)
+            || DocumentOperationTimeout.TotalMilliseconds > int.MaxValue || DocumentBindingLifetime.TotalMilliseconds >= uint.MaxValue || DocumentCursorLifetime.TotalMilliseconds >= uint.MaxValue)
             throw new InvalidOperationException($"{SectionName} requires positive limits, a supported JSON depth and room for the ASC request envelopes.");
     }
 }
