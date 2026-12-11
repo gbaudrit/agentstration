@@ -19,12 +19,12 @@ internal sealed partial class AwpAssignmentExecutor(
     public async Task<AwpAssignmentExecutionResult> ExecuteAsync(AwpAssignmentSession session, AwpExecutionMaterial material,
         CancellationToken cancellationToken) => material switch
         {
-            AwpDirectAgentExecutionMaterial direct => new(await ExecuteDirectAsync(session, direct, cancellationToken)),
+            AwpDirectAgentExecutionMaterial direct => await ExecuteDirectAsync(session, direct, cancellationToken),
             AwpRootFlowExecutionMaterial flow => await ExecuteFlowAsync(session, flow, cancellationToken),
             _ => throw new AwpExecutionNotSupportedException("material_kind_unsupported", "The execution material kind is unsupported.")
         };
 
-    private async Task<JsonElement?> ExecuteDirectAsync(AwpAssignmentSession session,
+    private async Task<AwpAssignmentExecutionResult> ExecuteDirectAsync(AwpAssignmentSession session,
         AwpDirectAgentExecutionMaterial material, CancellationToken cancellationToken)
     {
         var turn = (await session.Client.OpenTurnAsync(new(session.Context, material.RunId, ParticipantId: material.Agent.ParticipantId),
@@ -60,6 +60,18 @@ internal sealed partial class AwpAssignmentExecutor(
         };
         var runtime = await factory.CreateAsync(definition, material.Agent.RevisionId,
             new AgentRuntimeContext(new AwpToolCatalog(material.Agent.Tools), toolPipeline), cancellationToken);
+        AgentDeferredToolSession? deferred = material.DeferredToolId is { } toolId ? new(toolId) : null;
+        if (deferred is not null && material.DeferredResume is { } resume)
+        {
+            var checkpoint = await session.Client.GetCheckpointAsync(new(session.Context, resume.CheckpointId), cancellationToken);
+            if (checkpoint.SchemaVersion != RuntimeDeferredKnowledgeSelection.CheckpointSchema || checkpoint.CompatibilityKey != material.Digest)
+                throw new AwpExecutionNotSupportedException("deferred_tool_checkpoint_incompatible", "The deferred Tool checkpoint does not match the assigned material.");
+            deferred = deferred with { Session = checkpoint.Payload, CallId = resume.CallId, Result = resume.Result };
+            if (logger.IsEnabled(LogLevel.Information))
+                logger.LogInformation("Restoring deferred Knowledge Run {RunId}, assignment {AssignmentId}, attempt {AttemptId}, worker {WorkerId}, Turn {TurnId}, CallId {CallId}, checkpoint {CheckpointId}",
+                    material.RunId, session.Assignment.AssignmentId.Value, session.Assignment.AttemptId.Value, session.Client.WorkerId.Value,
+                    turn.TurnId.Value, resume.CallId, resume.CheckpointId);
+        }
         var result = await runtime.ExecuteAsync(new AgentExecutionRequest(
             FormatInput(material),
             material.RunId,
@@ -73,7 +85,22 @@ internal sealed partial class AwpAssignmentExecutor(
                 ExecutionId = material.RunId,
                 AgentGeneration = material.Agent.Generation,
                 PersistArguments = material.Execution.PersistToolArguments
-            }), cancellationToken);
+            }) { DeferredTool = deferred }, cancellationToken);
+        if (result.Suspension is { } suspension)
+        {
+            await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
+            var checkpointId = Guid.NewGuid().ToString("N");
+            await session.Client.StoreCheckpointAsync(new(session.Context, checkpointId,
+                RuntimeDeferredKnowledgeSelection.CheckpointSchema, material.Digest, suspension.Session)
+            {
+                DeferredTool = new(suspension.ToolId, suspension.CallId, turn.TurnId, turn.Attempt.TurnAttemptId, suspension.Arguments)
+            }, cancellationToken);
+            if (logger.IsEnabled(LogLevel.Information))
+                logger.LogInformation("Suspended deferred Knowledge Run {RunId}, assignment {AssignmentId}, attempt {AttemptId}, worker {WorkerId}, Turn {TurnId}, CallId {CallId}, checkpoint {CheckpointId}",
+                    material.RunId, session.Assignment.AssignmentId.Value, session.Assignment.AttemptId.Value, session.Client.WorkerId.Value,
+                    turn.TurnId.Value, suspension.CallId, checkpointId);
+            return new AwpAssignmentExecutionResult(null) { SuspendedForTool = true };
+        }
         WarnIfEmptyResponse(material.RunId, material.Agent.ParticipantId, result, chatClient);
         if (!string.IsNullOrEmpty(result.Output))
             await session.AppendEventAsync(AwpExecutionEventKind.ResponseDelta, location,
@@ -91,7 +118,8 @@ internal sealed partial class AwpAssignmentExecutor(
                 totalTokens = result.Usage?.TotalTokens
             }), null, cancellationToken);
         EnsureFinalResponse(result, chatClient);
-        return AgentResultValue(material.Agent, result.Output ?? string.Empty, responseContract, material.RunId, material.Agent.ParticipantId);
+        return new AwpAssignmentExecutionResult(AgentResultValue(material.Agent, result.Output ?? string.Empty,
+            responseContract, material.RunId, material.Agent.ParticipantId));
     }
 
     private async Task<AwpAssignmentExecutionResult> ExecuteFlowAsync(AwpAssignmentSession session,
@@ -1302,7 +1330,10 @@ internal sealed record AwpAssignmentExecutionResult(
     string? ErrorCode = null,
     string? ErrorMessage = null,
     string? ErrorDetails = null,
-    FlowFailureOrigin? ErrorOrigin = null);
+    FlowFailureOrigin? ErrorOrigin = null)
+{
+    public bool SuspendedForTool { get; init; }
+}
 
 internal sealed record AwpChildExecutionResult(
     string RunId,

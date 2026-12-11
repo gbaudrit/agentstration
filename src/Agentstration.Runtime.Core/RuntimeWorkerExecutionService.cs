@@ -4,12 +4,15 @@ using Agentstration.Runtime.Abstractions;
 
 namespace Agentstration.Runtime.Core;
 
-public sealed class RuntimeWorkerExecutionService(
+public sealed partial class RuntimeWorkerExecutionService(
     RuntimeWorkerAssignmentService assignments,
     IRuntimeExecutionMaterialResolver materials,
     IRuntimeWorkerOperationGateway operations,
     RuntimeWorkerLeaseOptions leaseOptions,
-    RuntimeAssignmentLeaseGuardRegistry leaseGuards)
+    RuntimeAssignmentLeaseGuardRegistry leaseGuards,
+    IRuntimeDeferredPayloadProtector? deferredPayloads = null,
+    TimeProvider? clock = null,
+    RuntimeDeferredKnowledgeOptions? deferredKnowledge = null)
 {
     private const int MaximumToolArgumentsLength = 2 * 1024 * 1024;
 
@@ -91,6 +94,8 @@ public sealed class RuntimeWorkerExecutionService(
         JsonElement payload,
         CancellationToken cancellationToken)
     {
+        if (schemaVersion == RuntimeDeferredKnowledgeSelection.CheckpointSchema)
+            throw new RuntimeExecutionMaterialException("deferred_tool_checkpoint_requires_suspension", "Use the deferred Tool suspension operation.");
         var authorization = await assignments.AuthorizeAsync(proof, cancellationToken);
         if (!string.Equals(compatibilityKey, authorization.Assignment.ExecutionMaterialDigest, StringComparison.Ordinal))
             throw new RuntimeExecutionMaterialException("checkpoint_incompatible", "The checkpoint compatibility key does not match the assigned execution material.");
@@ -99,10 +104,20 @@ public sealed class RuntimeWorkerExecutionService(
             ?? throw new InvalidOperationException("The persisted checkpoint could not be read back.");
     }
 
-    public Task<RuntimeAssignmentCheckpoint?> GetCheckpointAsync(
+    public async Task<RuntimeAssignmentCheckpoint?> GetCheckpointAsync(
         RuntimeAssignmentOwnershipProof proof,
         string checkpointId,
-        CancellationToken cancellationToken) => assignments.GetCheckpointAsync(proof, checkpointId, cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        var checkpoint = await assignments.GetCheckpointAsync(proof, checkpointId, cancellationToken);
+        return checkpoint?.SchemaVersion == RuntimeDeferredKnowledgeSelection.CheckpointSchema
+            ? checkpoint with
+            {
+                Payload = DeferredPayloads.Unprotect(proof.ExecutionScopeRef, proof.AssignmentId,
+                    checkpointId, checkpoint.Payload.GetString()!)
+            }
+            : checkpoint;
+    }
 
     public async Task<RuntimeGovernedModelResponse> InvokeModelAsync(
         RuntimeAssignmentOwnershipProof proof,

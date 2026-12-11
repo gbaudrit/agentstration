@@ -12,7 +12,8 @@ namespace Agentstration.Infrastructure.Runtime;
 
 public sealed class AwpRuntimeRunQueue(
     IRuntimeRunStore runs,
-    RuntimeWorkerAssignmentService assignments) : IRuntimeRunQueue
+    RuntimeWorkerAssignmentService assignments,
+    RuntimeDeferredKnowledgeOptions? deferredKnowledge = null) : IRuntimeRunQueue
 {
     private const string MicrosoftAgentFramework = "microsoft-agent-framework";
     public async ValueTask EnqueueAsync(RuntimeRunQueueItem item, CancellationToken cancellationToken)
@@ -23,10 +24,13 @@ public sealed class AwpRuntimeRunQueue(
         if (await assignments.GetByTargetExactAsync(item.Scope.ScopeRef, RuntimeAssignmentTargetKind.RuntimeRun,
                 item.RunId, cancellationToken) is not null) return;
 
+        var deferred = RuntimeDeferredKnowledgeSelection.IsRequested(run.Value.Properties.Execution);
+        if (deferred && deferredKnowledge?.Enabled != true)
+            throw new RuntimeExecutionMaterialException("deferred_tool_unavailable", "Deferred Knowledge is disabled.");
         await assignments.CreateExactAsync(item.Scope.ScopeRef,
             item.Scope.TenantId == Guid.Empty ? null : item.Scope.TenantId,
             RuntimeAssignmentTargetKind.RuntimeRun, item.RunId,
-            MicrosoftAgentFramework, "1.0", RuntimeExecutionMaterialVersions.V1,
+            MicrosoftAgentFramework, "1.0", deferred ? RuntimeDeferredKnowledgeSelection.MaterialVersion : RuntimeExecutionMaterialVersions.V1,
             $"runtime-run:{item.RunId}", Digest($"{item.Scope.ScopeRef}:{item.RunId}:{run.Value.Properties.Agent.Namespace}:{run.Value.Properties.Agent.ResourceId}:{run.Value.Properties.Agent.Version}"),
             cancellationToken);
     }

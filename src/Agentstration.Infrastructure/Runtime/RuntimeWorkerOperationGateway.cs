@@ -244,7 +244,8 @@ public sealed class RuntimeWorkerOperationGateway(
             {
                 OwnerKind = request.StepExecutionId is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun,
                 ToolCallId = request.ToolCallId.ToString("D"),
-                InvocationId = $"awp:{request.TurnAttemptId:D}:{request.ToolCallId:D}",
+                InvocationId = request.DeferredInvocationId is { } deferred
+                    ? $"awp-deferred:{deferred:D}" : $"awp:{request.TurnAttemptId:D}:{request.ToolCallId:D}",
                 ToolId = request.Tool.Id,
                 ToolNamespace = request.Tool.Namespace,
                 ToolName = request.Tool.Name,
@@ -273,6 +274,7 @@ public sealed class RuntimeWorkerOperationGateway(
                 AgentRevisionId = request.Agent.RevisionId,
                 TransientPayloads = request.TransientPayloads,
                 HasSensitiveArguments = request.TransientPayloads || request.HasSecretInputs,
+                RedactFailureDetails = request.DeferredInvocationId is not null,
                 PersistArguments = request.TransientPayloads ? false : request.PersistArguments,
                 PersistResponse = request.PersistResponse,
                 Arguments = request.Arguments?.Clone()
@@ -290,7 +292,8 @@ public sealed class RuntimeWorkerOperationGateway(
         catch (ToolDefinitionInvocationException exception)
         {
             logger.LogWarning("Governed Tool invocation failed with {ErrorCode}: {ErrorDetail}. ExecutionScope {ExecutionScopeRef}, LogicalScope {LogicalScopeRef}, Run {RunId}, Agent {AgentId}, Tool {ToolId}, ToolCall {ToolCallId}, TurnAttempt {TurnAttemptId}",
-                exception.Code, request.TransientPayloads ? "Ephemeral execution failed." : exception.Message, request.ExecutionScopeRef.Value, request.LogicalScopeRef?.Value,
+                exception.Code, request.TransientPayloads || request.DeferredInvocationId is not null ? exception.Code : exception.Message,
+                request.ExecutionScopeRef.Value, request.LogicalScopeRef?.Value,
                 request.RunId, request.Agent.AgentId, request.Tool.Id, request.ToolCallId, request.TurnAttemptId);
             throw new RuntimeGovernedOperationException(exception.Code, request.TransientPayloads ? "Ephemeral execution failed." : exception.Message, exception);
         }

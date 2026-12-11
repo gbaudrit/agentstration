@@ -355,6 +355,15 @@ public sealed class RuntimeWorkerAssignmentService(
             timeProvider.GetUtcNow(), cancellationToken);
     }
 
+    public async Task SuspendForToolAsync(RuntimeAssignmentOwnershipProof proof, RuntimeAssignmentCheckpoint checkpoint,
+        RuntimeDeferredToolWork work, CancellationToken cancellationToken)
+    {
+        EnsureAdmitted(proof);
+        await RetryAssignmentMutationAsync(() => assignments.SuspendForToolAsync(proof, Digest(proof.OwnershipToken),
+            checkpoint, work, timeProvider.GetUtcNow(), cancellationToken), cancellationToken);
+        leaseGuards.Revoke(proof);
+    }
+
     public async Task<StoredRuntimeWorkerAssignment> RequestCancellationAsync(
         WorkspaceId workspaceId,
         RuntimeAssignmentId assignmentId,

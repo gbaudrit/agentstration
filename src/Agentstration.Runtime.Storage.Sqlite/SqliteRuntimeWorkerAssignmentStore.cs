@@ -398,6 +398,44 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         return assignment.Checkpoints.SingleOrDefault(value => value.CheckpointId == checkpointId);
     }
 
+    public async Task SuspendForToolAsync(RuntimeAssignmentOwnershipProof proof, byte[] ownershipTokenDigest,
+        RuntimeAssignmentCheckpoint checkpoint, RuntimeDeferredToolWork work, DateTimeOffset observedAt,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var document = await RequiredAsync(context, proof.ExecutionScopeRef, proof.AssignmentId, cancellationToken);
+        var assignment = ValidateOwnership(document, proof, ownershipTokenDigest, observedAt);
+        if (assignment.TargetKind != RuntimeAssignmentTargetKind.RuntimeRun || assignment.CancellationRequestedAt is not null
+            || assignment.TransientPayloads || assignment.DeferredTool is not null
+            || assignment.Checkpoints.Count >= 100 || assignment.Checkpoints.Any(item => item.CheckpointId == checkpoint.CheckpointId))
+            throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.TerminalConflict, "The assignment cannot suspend for this Tool.");
+        var attempt = assignment.CurrentAttempt! with { State = RuntimeAssignmentAttemptState.Suspended, CompletedAt = observedAt };
+        Apply(document, assignment with
+        {
+            State = RuntimeAssignmentState.WaitingForTool,
+            UpdatedAt = observedAt,
+            Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(attempt).ToArray(),
+            Checkpoints = assignment.Checkpoints.Append(checkpoint).ToArray(),
+            DeferredTool = work
+        }, null, null);
+        await SaveAsync(context, cancellationToken);
+    }
+
+    public async Task<bool> TryUpdateDeferredToolAsync(StoredRuntimeWorkerAssignment expected, RuntimeDeferredToolWork work,
+        RuntimeAssignmentState nextState, DateTimeOffset observedAt, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var document = await RequiredAsync(context, expected.Value.ExecutionScopeRef, expected.Value.Id, cancellationToken);
+        var assignment = Deserialize(document).Value;
+        if (document.ETag != expected.ETag || assignment.State != RuntimeAssignmentState.WaitingForTool
+            || assignment.DeferredTool?.CanUpdate(work, nextState, observedAt) != true || assignment.CancellationRequestedAt is not null)
+            return false;
+        Apply(document, assignment with { State = nextState, DeferredTool = work, UpdatedAt = observedAt }, null, null);
+        try { await SaveAsync(context, cancellationToken); }
+        catch (RuntimeRunConcurrencyException) { return false; }
+        return true;
+    }
+
     public async Task<StoredRuntimeWorkerAssignment> RequestCancellationAsync(
         WorkspaceId workspaceId,
         RuntimeAssignmentId assignmentId,
@@ -418,7 +456,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         if (assignment.State is RuntimeAssignmentState.Succeeded or RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled)
             return Deserialize(document);
         assignment = assignment with { CancellationRequestedAt = assignment.CancellationRequestedAt ?? requestedAt, UpdatedAt = requestedAt };
-        if (assignment.State == RuntimeAssignmentState.Pending)
+        if (assignment.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.WaitingForTool)
             assignment = assignment with { State = RuntimeAssignmentState.Cancelled };
         Apply(document, assignment, document.OwnershipTokenDigest, assignment.CurrentAttempt?.LeaseExpiresAt);
         if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
@@ -517,7 +555,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             UpdatedAt = completedAt,
             Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(current).ToArray()
         };
-        Apply(document, assignment, document.OwnershipTokenDigest, null);
+        assignment = Apply(document, assignment, document.OwnershipTokenDigest, null);
         var runState = ToRunState(assignmentState);
         if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
         {
@@ -562,7 +600,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
                 UpdatedAt = observedAt,
                 Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(current).ToArray()
             };
-            Apply(document, assignment, null, null);
+            assignment = Apply(document, assignment, null, null);
             var runState = cancelled ? RuntimeRunState.Cancelled : RuntimeRunState.Failed;
             if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
             {
@@ -611,7 +649,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
                 UpdatedAt = observedAt,
                 Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(interrupted).ToArray()
             };
-            Apply(document, assignment, null, null);
+            assignment = Apply(document, assignment, null, null);
             var runState = cancelled ? RuntimeRunState.Cancelled : RuntimeRunState.Failed;
             if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
             {
@@ -800,8 +838,10 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         });
     }
 
-    private void Apply(RuntimeWorkerAssignmentDocument document, RuntimeWorkerAssignment assignment, string? digest, DateTimeOffset? leaseExpiresAt)
+    private RuntimeWorkerAssignment Apply(RuntimeWorkerAssignmentDocument document, RuntimeWorkerAssignment assignment, string? digest,
+        DateTimeOffset? leaseExpiresAt)
     {
+        assignment = assignment.WithoutTerminalDeferredToolPayloads();
         var etag = NewETag();
         document.State = assignment.State.ToString();
         document.FencingGeneration = assignment.FencingGeneration;
@@ -813,6 +853,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         document.Payload = JsonSerializer.Serialize(payloads?.Store(assignment) ?? assignment, JsonOptions);
         document.ETag = etag;
         document.UpdatedAt = assignment.UpdatedAt.UtcTicks;
+        return assignment;
     }
 
     private RuntimeWorkerAssignmentDocument ToDocument(RuntimeWorkerAssignment assignment, string etag, string? digest) => new()

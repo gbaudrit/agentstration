@@ -63,7 +63,13 @@ public sealed record AwpDirectAgentExecutionMaterial(
     string? Context,
     AwpExecutionOptions Execution,
     AwpExecutionAgentMaterial Agent)
-    : AwpExecutionMaterial(MaterialId, SchemaVersion, Digest, RunId);
+    : AwpExecutionMaterial(MaterialId, SchemaVersion, Digest, RunId)
+{
+    public string? DeferredToolId { get; init; }
+    public AwpDeferredToolResume? DeferredResume { get; init; }
+}
+
+public sealed record AwpDeferredToolResume(string CheckpointId, string CallId, JsonElement Result);
 
 public sealed record AwpRootFlowExecutionMaterial(
     string MaterialId,
@@ -134,7 +140,13 @@ public sealed record AwpStoreCheckpointRequest(
     string CheckpointId,
     string SchemaVersion,
     string CompatibilityKey,
-    JsonElement Payload);
+    JsonElement Payload)
+{
+    public AwpDeferredToolCall? DeferredTool { get; init; }
+}
+
+public sealed record AwpDeferredToolCall(string ToolId, string CallId, AwpTurnId TurnId, AwpTurnAttemptId TurnAttemptId,
+    JsonElement Arguments);
 
 public sealed record AwpCheckpointResponse(
     DateTimeOffset ServerTime,

@@ -64,7 +64,7 @@ internal static class StandaloneHostCompositionExtensions
         var ownsTestingDataDirectory = isTesting
             && (string.IsNullOrWhiteSpace(configuredDataDirectory)
                 || string.Equals(configuredDataDirectory, ".agentstration", StringComparison.Ordinal));
-        var testingStorageDirectory = isTesting
+        var testingStorageDirectory = ownsTestingDataDirectory
             ? Path.Combine(Path.GetTempPath(), "agentstration-web-tests", Guid.NewGuid().ToString("N"))
             : null;
         var dataDirectory = ownsTestingDataDirectory
@@ -99,8 +99,8 @@ internal static class StandaloneHostCompositionExtensions
         string? BuildSqliteConnectionString(string setting, string fileName)
         {
             if (storageProvider == AgentstrationStorageProvider.PostgreSql) return null;
-            var path = isTesting
-                ? Path.Combine(testingStorageDirectory!, fileName)
+            var path = testingStorageDirectory is not null
+                ? Path.Combine(testingStorageDirectory, fileName)
                 : builder.Configuration[setting] ?? Path.Combine(dataDirectory, fileName);
             var directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
@@ -124,6 +124,12 @@ internal static class StandaloneHostCompositionExtensions
         var runtimeWorkerDispatchOptions = builder.Configuration
             .GetSection(RuntimeWorkerDispatchOptions.SectionName)
             .Get<RuntimeWorkerDispatchOptions>() ?? new();
+        var deferredKnowledge = builder.Configuration.GetSection(RuntimeDeferredKnowledgeOptions.SectionName)
+            .Get<RuntimeDeferredKnowledgeOptions>() ?? new();
+        if (deferredKnowledge.TestDelay < TimeSpan.Zero || deferredKnowledge.TestDelay > TimeSpan.FromSeconds(20)
+            || deferredKnowledge.TestDelay > TimeSpan.Zero && !builder.Environment.IsEnvironment("Testing"))
+            throw new InvalidOperationException("The deferred Knowledge test delay is available only in the Testing environment and is limited to 20 seconds.");
+        builder.Services.AddSingleton(deferredKnowledge);
         runtimeWorkerDispatchOptions.Validate();
 
         builder.Services.AddAgentstrationBootstrapHosting(bootstrapOptions, toolExecutionCapture);

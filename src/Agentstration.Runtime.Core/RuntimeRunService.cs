@@ -13,7 +13,8 @@ public sealed class RuntimeRunService(
     IRuntimeAgentResolver agents,
     IRuntimeAgentAccessValidator agentAccess,
     RuntimeRunStateManager stateManager,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    RuntimeDeferredKnowledgeOptions? deferredKnowledge = null)
 {
     public static readonly ActivitySource ActivitySource = new("Agentstration.Runtime");
 
@@ -50,6 +51,10 @@ public sealed class RuntimeRunService(
         CancellationToken cancellationToken)
     {
         Validate(agentReference, input, execution, initiator);
+        if (RuntimeDeferredKnowledgeSelection.IsRequested(execution)
+            && (deferredKnowledge?.Enabled != true || RuntimeDeferredKnowledgeSelection.Read(execution) is null))
+            throw new RuntimeRunValidationException("deferred_tool_configuration_invalid",
+                "Deferred Knowledge requires an enabled experiment and an exact published Tool identity.");
         try { _ = scope.Exact; }
         catch (ArgumentException exception) { throw new RuntimeRunValidationException("execution_scope_invalid", exception.Message); }
         ResolvedRuntimeAgent resolved;
@@ -255,6 +260,7 @@ public sealed class RuntimeRunService(
         int? maxOutputTokens = null;
         foreach (var parameter in execution.Parameters)
         {
+            if (parameter.Key == RuntimeDeferredKnowledgeSelection.Parameter) continue;
             if (string.Equals(parameter.Key, "temperature", StringComparison.OrdinalIgnoreCase))
             {
                 if (!parameter.Value.TryGetSingle(out var value) || value is < 0 or > 2)

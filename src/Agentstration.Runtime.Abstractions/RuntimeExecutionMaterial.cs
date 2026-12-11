@@ -85,7 +85,11 @@ public sealed record RuntimeDirectAgentExecutionMaterial(
     RuntimeRunInput Input,
     RuntimeExecutionOptions Execution,
     RuntimeExecutionAgentMaterial Agent)
-    : RuntimeExecutionMaterial(MaterialId, SchemaVersion, Digest, RuntimeAssignmentTargetKind.RuntimeRun, WorkspaceId, TenantId, PrincipalId, RunId);
+    : RuntimeExecutionMaterial(MaterialId, SchemaVersion, Digest, RuntimeAssignmentTargetKind.RuntimeRun, WorkspaceId, TenantId, PrincipalId, RunId)
+{
+    public string? DeferredToolId { get; init; }
+    public RuntimeDeferredToolResume? DeferredResume { get; init; }
+}
 
 public sealed record RuntimeRootFlowExecutionMaterial(
     string MaterialId,

@@ -3,6 +3,8 @@ using Agentstration.Agents;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Identity.Contracts;
+using Agentstration.Knowledge;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas;
@@ -10,7 +12,7 @@ using Microsoft.Extensions.Options;
 
 namespace Agentstration.Infrastructure.Runtime;
 
-public sealed class RuntimeExecutionMaterialResolver(
+public sealed partial class RuntimeExecutionMaterialResolver(
     IRuntimeRunStore runtimeRuns,
     IFlowRepository flowRuns,
     IRuntimeRunExecutionScope runtimeScopes,
@@ -20,7 +22,11 @@ public sealed class RuntimeExecutionMaterialResolver(
     IToolCatalog tools,
     IOptions<FlowRunExecutionOptions> flowOptions,
     Agentstration.DataSources.DataSourceDatasetAcquisitionService? datasetAcquisitions = null,
-    IEnumerable<IRuntimeAgentPresentationEnricher>? presentationEnrichers = null) : IRuntimeExecutionMaterialResolver
+    IEnumerable<IRuntimeAgentPresentationEnricher>? presentationEnrichers = null,
+    KnowledgeSourceToolExposureService? knowledgeTools = null,
+    IRuntimeDeferredPayloadProtector? deferredPayloads = null,
+    RuntimeDeferredKnowledgeOptions? deferredKnowledge = null,
+    IRequestContextScopeFactory? deferredRequestScopes = null) : IRuntimeExecutionMaterialResolver
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -103,7 +109,7 @@ public sealed class RuntimeExecutionMaterialResolver(
         var directOutput = FlowDataContracts.AgentOutput(null, agent.ParticipantId, assignment.TargetRunId,
             $"agent:{agent.AgentNamespace}/{agent.AgentName}@{agent.Generation}/output", agent.OutputSchema, agent.OutputContract, null, agent.InputSchema);
         agent = agent with { Instructions = FlowDataContracts.AgentInstructions(agent.Instructions, agent.InputSchema, directOutput, null) };
-        return new RuntimeDirectAgentExecutionMaterial(
+        var material = new RuntimeDirectAgentExecutionMaterial(
             assignment.ExecutionMaterialId,
             assignment.ExecutionMaterialVersion,
             assignment.ExecutionMaterialDigest,
@@ -118,6 +124,9 @@ public sealed class RuntimeExecutionMaterialResolver(
             ScopeRef = stored.Value.ExecutionScopeRef,
             LogicalScopeRef = stored.Value.Scope.LogicalScopeRef
         };
+        return assignment.ExecutionMaterialVersion == RuntimeDeferredKnowledgeSelection.MaterialVersion
+            ? await ResolveDeferredKnowledgeAsync(assignment, material, cancellationToken)
+            : material;
     }
 
     public async Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(

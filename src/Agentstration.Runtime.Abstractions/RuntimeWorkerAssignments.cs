@@ -4,8 +4,8 @@ using Agentstration.Resources;
 namespace Agentstration.Runtime.Abstractions;
 
 public enum RuntimeAssignmentTargetKind { RuntimeRun, FlowRun }
-public enum RuntimeAssignmentState { Pending, Assigned, Succeeded, Failed, Cancelled }
-public enum RuntimeAssignmentAttemptState { Active, Succeeded, Failed, Interrupted }
+public enum RuntimeAssignmentState { Pending, Assigned, Succeeded, Failed, Cancelled, WaitingForTool }
+public enum RuntimeAssignmentAttemptState { Active, Succeeded, Failed, Interrupted, Suspended }
 public enum RuntimeAssignmentTerminalOutcome { Succeeded, Failed }
 
 public readonly record struct RuntimeAssignmentId(Guid Value);
@@ -57,8 +57,24 @@ public sealed record RuntimeWorkerAssignment
     public IReadOnlyList<RuntimeAssignmentTurn> Turns { get; init; } = [];
     public IReadOnlyList<RuntimeAssignmentExecutionEvent> ExecutionEvents { get; init; } = [];
     public IReadOnlyList<RuntimeAssignmentCheckpoint> Checkpoints { get; init; } = [];
+    public RuntimeDeferredToolWork? DeferredTool { get; init; }
     public IReadOnlyList<string> ChildFlowRunIds { get; init; } = [];
     public RuntimeAssignmentAttempt? CurrentAttempt => Attempts.LastOrDefault();
+
+    public RuntimeWorkerAssignment WithoutTerminalDeferredToolPayloads()
+    {
+        // A direct Run is already cancelled while its active attempt winds down.
+        if (DeferredTool is not { } work || TargetKind != RuntimeAssignmentTargetKind.RuntimeRun
+            || (CancellationRequestedAt is null
+                && State is not (RuntimeAssignmentState.Succeeded or RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled)))
+            return this;
+
+        return this with
+        {
+            Checkpoints = Checkpoints.Where(value => value.CheckpointId != work.CheckpointId).ToArray(),
+            DeferredTool = work with { ProtectedArguments = null, ProtectedResult = null, LeaseExpiresAt = null }
+        };
+    }
 
     public AgentExecutionUsage? GetRuntimeRunUsage()
     {
@@ -288,6 +304,12 @@ public interface IRuntimeWorkerAssignmentStore
         string checkpointId,
         DateTimeOffset observedAt,
         CancellationToken cancellationToken);
+    Task SuspendForToolAsync(RuntimeAssignmentOwnershipProof proof, byte[] ownershipTokenDigest,
+        RuntimeAssignmentCheckpoint checkpoint, RuntimeDeferredToolWork work, DateTimeOffset observedAt,
+        CancellationToken cancellationToken) =>
+        Task.FromException(new NotSupportedException("Deferred Tool suspension is not supported by this store."));
+    Task<bool> TryUpdateDeferredToolAsync(StoredRuntimeWorkerAssignment expected, RuntimeDeferredToolWork work,
+        RuntimeAssignmentState nextState, DateTimeOffset observedAt, CancellationToken cancellationToken) => Task.FromResult(false);
     Task<StoredRuntimeWorkerAssignment> RequestCancellationAsync(
         WorkspaceId workspaceId,
         RuntimeAssignmentId assignmentId,
