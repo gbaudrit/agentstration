@@ -3,6 +3,7 @@ using Agentstration.ResourcePlanning.Contracts;
 namespace Agentstration.ResourcePlanning.Tests;
 
 [TestClass]
+[TestCategory("Unit")]
 public sealed class FunctionalResourcePlanValidatorTests
 {
     private readonly FunctionalResourcePlanValidator validator = new();

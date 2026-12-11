@@ -93,6 +93,7 @@ public sealed class HttpDiagnosticsTests
     }
 
     [TestMethod]
+    [TestCategory("Integration")]
     public void AppHostDefaultsDisableEveryCategory()
     {
         var configuration = new ConfigurationBuilder()

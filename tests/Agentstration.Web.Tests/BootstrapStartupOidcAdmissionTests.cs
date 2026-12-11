@@ -11,6 +11,7 @@ using Microsoft.Extensions.Options;
 namespace Agentstration.Web.Tests;
 
 [TestClass]
+[TestCategory("Integration")]
 public sealed class BootstrapStartupOidcAdmissionTests
 {
     [TestMethod]

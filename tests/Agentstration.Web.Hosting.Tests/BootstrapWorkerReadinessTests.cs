@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 namespace Agentstration.Web.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 public sealed class BootstrapWorkerReadinessTests
 {
     [TestMethod]

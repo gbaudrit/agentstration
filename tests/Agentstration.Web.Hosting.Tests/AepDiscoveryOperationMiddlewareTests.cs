@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Agentstration.Web.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 public sealed class AepDiscoveryOperationMiddlewareTests
 {
     [TestMethod]
