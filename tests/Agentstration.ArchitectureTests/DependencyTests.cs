@@ -1651,6 +1651,7 @@ public sealed class DependencyTests
         foreach (var project in new[]
                  {
                      "Agentstration.Application.Tests",
+                     "Agentstration.DataSources.Tests",
                      "Agentstration.Runtime.Tests",
                      "Agentstration.Tools.Tests",
                      "Agentstration.ResourceManagement.Tests",

@@ -100,35 +100,6 @@ public sealed class TransformationSchemaTests : ResourceManagementApiTestBase
     }
 
     [TestMethod]
-    public async Task PermissiveRssProfileTransformsLargeImagesAndItemsWithoutGuidsOrTitles()
-    {
-        await using var factory = Factory();
-        var context = await GetBootstrapContextAsync(factory);
-        using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(context);
-        var owner = ResourceScopeRef.Workspace(context.WorkspaceId);
-        await RssTransformationTestData.CreateAsync(factory.Services, owner);
-        var functions = factory.Services.GetRequiredService<TransformationFunctionService>();
-        var function = await functions.ResolveAsync(new("rss-2-0-xml-to-json", "1.0.0", owner), owner, default);
-        const string xml = """
-            <rss version="2.0"><channel>
-              <generator>Fixture</generator><title>Feed</title><link>https://example.test/</link><description>Feed description</description>
-              <image><url>https://example.test/logo.png</url><title>Logo</title><link>https://example.test/</link><width>256</width><height>256</height></image>
-              <item><description>Body without title or GUID</description></item>
-              <item><title>Headline without description or GUID</title></item>
-            </channel></rss>
-            """;
-        var result = await functions.InvokeAsync(function, owner, JsonSerializer.SerializeToElement(new { value = xml }), default);
-        var items = result.GetProperty("items");
-        Assert.AreEqual(2, items.GetArrayLength());
-        Assert.AreEqual("Body without title or GUID", items[0].GetProperty("description").GetString());
-        Assert.IsFalse(items[0].TryGetProperty("title", out _));
-        Assert.IsFalse(items[0].TryGetProperty("guid", out _));
-        Assert.AreEqual("Headline without description or GUID", items[1].GetProperty("title").GetString());
-        Assert.IsFalse(items[1].TryGetProperty("description", out _));
-        Assert.IsFalse(items[1].TryGetProperty("guid", out _));
-    }
-
-    [TestMethod]
     public async Task RealInputAndOutputContractsRejectBadContentAndCurrentSchemaRevocation()
     {
         await using var factory = Factory();

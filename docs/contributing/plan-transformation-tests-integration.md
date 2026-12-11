@@ -38,3 +38,39 @@ The POC removed the end-to-end PostgreSQL assertion for the HTTP response specif
 ## Backend tracking
 
 The planning target is approximately **70% unit and component tests combined, 10% architecture checks and 20% integration tests**. Count each discovered backend variant once across the full backend inventory, with an explicit, consistent SDK scope. Track frontend, browser end-to-end and performance results separately. Use the trend across batches to investigate test design and execution cost. A change qualifies for merge when it demonstrates the behavior and its required boundaries.
+
+## First migration batch — DataSources
+
+The batch reviewed both full-transfer candidates against `main` at `db4546b0`. One hosted case moved to Fast. The second needed a split. The new `Agentstration.DataSources.Tests` project runs production code in process and belongs to the Fast solution. All three new cases run without a mock. Their inputs are local data and their assertions concern the actual validators, mapping and conformance decision.
+
+| Original integration case | Fast replacement or extracted guarantee | Integration evidence and decision |
+| --- | --- | --- |
+| `TransformationSchemaTests.PermissiveRssProfileTransformsLargeImagesAndItemsWithoutGuidsOrTitles` | `RssTransformationProfileTests.PermissiveRssProfileTransformsLargeImagesAndItemsWithoutGuidsOrTitles` loads all three shipped manifests with the production YAML reader. The real XSD accepts the 256-pixel image. The real transformation returns two items, preserves their description or title and omits the missing fields and GUIDs. The output passes the function's JSON schema validation. | Removed the original after running both versions. `BootstrapDeclaresWithoutExposureThenExplicitApiExposureIsPinnedAndRetrySafe` retains registration, exact function resolution and invocation. `RealInputAndOutputContractsRejectBadContentAndCurrentSchemaRevocation` retains validation through the registered service. Both rows of `ExposedFunctionUsesHostSettingsAndPreservesTheLimitCause` retain host-configured limits. All five hosted cases, including the original, passed before removal. |
+| `DataSourceDatasetTests.InvalidRawSampleIsInspectableButCannotBecomeAConformantPreview` | `SourceSampleResponseTests.InvalidTransportRetainsInspectableValueAndRefusesReplay` checks the invalid state, diagnostic, retained JSON after disposing the input document, and the conformance error. `ConformantTransportMakesTheCapturedValueAvailableForReplay` exercises the accepting branch. The worker calls the extracted response processing. Replay and preparation use the same conformance check. | Kept the original. It reads through the workspace-scoped sample store, checks rejection through the public replay method and asserts a single call to the operation. Creating the whole service in a unit fixture also pulls in operation resolution, authority and unrelated acquisition services. The original, `RawSampleCallsOnlyTheOperationAndReplaysTheSameInputWithoutProductionHistory`, and `SampleIdentityCannotCrossWorkspaceOrPrincipalAndDeletePreventsQueuedExecution` all passed together. |
+
+### Measurements for the two candidates
+
+| Scope | Before | After |
+| --- | ---: | ---: |
+| Hosted integration cases for the two candidates | 2 | 1 |
+| In-process component cases for these guarantees | 0 | 3 |
+| Observed application host starts for these cases | 2 | 1 |
+| Complete batch, median wall time including the retained integration | 15.525 s | 9.184 s |
+| RSS case, median wall time including process startup | 7.319 s | 0.466 s |
+| Invalid sample, first local check of the rule | 8.237 s (hosted) | 0.326 s (component) |
+
+The RSS measurement saves **6.853 s** per isolated run of that case. The sample component gives an earlier verdict while the hosted sample case still runs in Integration. These timings describe targeted local iteration. Each original case started `Agentstration.Web` in the instrumented baseline. After migration the probe observed one start in the retained sample case and zero builds or starts across all three component cases. The new cases also passed together with four MSTest workers configured for method-level parallelism.
+
+Measurements used Linux x64 and .NET SDK 10.0.300, prebuilt Release assemblies, one method per process, one warm-up and three subsequent wall times. The RSS observations were 7.425, 7.319 and 7.146 s before, and 0.495, 0.466 and 0.453 s after. The sample observations were 8.306, 8.206 and 8.237 s before, and 0.305, 0.326 and 0.453 s after. The original methods ran on the audited `main` checkout. The replacements ran on the migration branch on the same machine. The original hosted fixtures had local networking available. The component cases passed under the default network restrictions. Build and restore times are excluded.
+
+The complete batch used two consecutive processes on each revision. The baseline ran the two original integration cases. The migration ran the retained integration case followed by all three fast cases. With the full lanes idle, the three measured totals were 15.731, 15.525 and 15.383 s before, and 9.661, 9.184 and 9.036 s after. The median decreased by 6.341 s (40.8%) for this batch.
+
+To reproduce a measurement, run the prebuilt test DLL directly and time the command. Repeat with the method under review in its original or replacement assembly. The following command validates the three fast cases together.
+
+```sh
+dotnet tests/Agentstration.DataSources.Tests/bin/Release/net10.0/Agentstration.DataSources.Tests.dll --minimum-expected-tests 3 --progress off
+```
+
+Two negative controls failed as expected. Narrowing the image width in the test output's XSD to `xs:unsignedByte` rejected 256. Ignoring transport validity when selecting the sample state returned `Ready` and failed the invalid sample case. Both changes were reverted, the production code rebuilt, and all three fast cases passed again.
+
+The final Release build produced zero warnings and errors. The full Fast lane passed 3,534 cases. Integration passed 1,842 of 1,893 cases with zero failures. The 51 skipped cases require PostgreSQL or an opt-in live provider. All retained integration cases used as evidence for this batch ran successfully on their local profiles.

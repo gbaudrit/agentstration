@@ -163,6 +163,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.ResourceManagement.Tests` | Fast | Resource access policies and descendant-use rules with in-memory ports |
 | `Agentstration.Storage.Tests` | Fast | Storage type/version, explicit export mappings, protected resolution, drift, authorization and concurrency with deterministic in-memory ports |
 | `Agentstration.Schemas.Tests` | Fast | Schema format selection and capability validation |
+| `Agentstration.DataSources.Tests` | Fast | Raw sample conformance and RSS transformation using the shipped schemas and mapping |
 | `Agentstration.Secrets.Tests` | Fast | Secret capability authorization, expiry and single-use redemption with fakes |
 | `Agentstration.Infrastructure.Tests` | Fast | Internal date/time tools and HTTP fetch validation with a fake handler |
 | `Agentstration.Tools.Tests` | Fast | Pure tool validation and in-memory use cases |

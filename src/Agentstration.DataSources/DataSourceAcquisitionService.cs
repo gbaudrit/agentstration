@@ -14,6 +14,9 @@ namespace Agentstration.DataSources;
 public sealed class DataSourceAcquisitionException(string code, string message) : Exception(message)
 {
     public string Code { get; } = code;
+
+    internal static DataSourceAcquisitionException ForSample(string code) =>
+        new(code, "The authorized authoring sample is unavailable or exceeds its bounds.");
 }
 
 public sealed record DataSourceFlowRunRequest(
