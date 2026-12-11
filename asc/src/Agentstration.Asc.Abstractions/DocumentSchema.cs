@@ -13,11 +13,12 @@ public static class DocumentSchema
         "additionalProperties", "items", "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "enum", "format"
     };
 
-    public static JsonElement Normalize(JsonElement schema)
+    public static JsonElement Normalize(JsonElement schema, AscStructuredIngestionLimits? options = null)
     {
-        AscValidation.Require(schema.ValueKind == JsonValueKind.Object && Encoding.UTF8.GetByteCount(schema.GetRawText()) <= 65536,
+        var limits = options ?? new();
+        AscValidation.Require(schema.ValueKind == JsonValueKind.Object && Encoding.UTF8.GetByteCount(schema.GetRawText()) <= limits.MaximumDefinitionBytes,
             "invalid_schema", "The schema must be a bounded JSON object.");
-        AscDocumentValidation.ValidateJson(schema);
+        AscDocumentValidation.ValidateJson(schema, limits);
         var budget = 2048;
         var result = Expand(schema, schema, "", 0, new(StringComparer.Ordinal), ref budget);
         return JsonSerializer.SerializeToElement(result);

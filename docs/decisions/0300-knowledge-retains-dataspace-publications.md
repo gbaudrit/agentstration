@@ -15,6 +15,14 @@ and supplied the same query schema for inputs with different structures.
 
 ## Decision
 
+Document execution negotiates operational bounds independently of adoption and
+immutable publication evidence. The Web host and the PostgreSQL extension each
+validate their own configured bounds. A Storage envelope can restrict the
+resulting policy further. PostgreSQL publishes Storage type 1.1.0 to allow
+configurable numeric bounds while preserving the original 1.0.0 contribution
+digest. The existing provider protocol, target identity, and publication format
+are shared by both pins.
+
 An immutable Knowledge Snapshot retains the authorized DataSpace publication
 reference for each structured Artifact, with its exact contribution, adopted
 revision, entity set, mapping, digest and member list. A retained input stays

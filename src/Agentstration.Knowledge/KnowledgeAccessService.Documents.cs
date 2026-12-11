@@ -71,7 +71,7 @@ public sealed partial class KnowledgeAccessService
         }
         else
         {
-            if (request.Query is null || request.PageSize is < 1 or > 100)
+            if (request.Query is null || request.PageSize is < 1)
                 throw Error("knowledge_documents_query_invalid");
             publicationId = request.PublicationId;
             if (publicationId is { Length: < 1 or > 200 } || publicationId is not null && request.SnapshotId is null)
@@ -91,7 +91,7 @@ public sealed partial class KnowledgeAccessService
             var description = await DescribeModelAsync(space, set, source, ct);
             if (!description.Policy.Query || !description.QueryProfiles.Contains(profile))
                 throw Error("knowledge_snapshot_query_profile_mismatch");
-            var pageSize = request.PageSize ?? Math.Min(50, description.Policy.MaximumPageSize);
+            var pageSize = request.PageSize ?? Math.Min(limits.DefaultDocumentPageSize, description.Policy.MaximumPageSize);
             if (pageSize > description.Policy.MaximumPageSize)
                 throw new KnowledgeAccessException("invalid_query", $"pageSize exceeds this entity set's limit of {description.Policy.MaximumPageSize}.") { IsPublicDiagnostic = true };
             query = new(Guid.NewGuid().ToString("N"), profile, request.Query.Value, pageSize);
@@ -101,7 +101,7 @@ public sealed partial class KnowledgeAccessService
                 throw new KnowledgeAccessException("knowledge_documents_preparation_parameters", "Retry preparation with the same contribution, profile, query and page size.");
 
             var selection = await SelectAsync(source, request.SnapshotId, request.PreparationId,
-                waitForPreparation ? ToolPreparationWait : ClientPreparationWait, ct);
+                waitForPreparation ? limits.ToolPreparationWait : limits.ClientPreparationWait, ct);
             if (selection.Pending is { } pending)
             {
                 return pending.State == "preparing" && pending.PreparationId is { } preparationId
@@ -110,7 +110,7 @@ public sealed partial class KnowledgeAccessService
             }
             snapshot = selection.Snapshot!;
             token = (await SessionAsync(source, snapshot, "documents", ct)) with { Contribution = request.Contribution };
-            var cursorExpiry = clock.GetUtcNow().AddMinutes(4);
+            var cursorExpiry = clock.GetUtcNow().Add(limits.DocumentCursorLifetime);
             token = token with { Expires = token.Expires < cursorExpiry ? token.Expires : cursorExpiry };
         }
 
@@ -135,7 +135,6 @@ public sealed partial class KnowledgeAccessService
             PublicationId = publication.PublicationId,
             DocumentQuery = query with { Cursor = page.Cursor }
         });
-        if (next is { Length: > 16384 }) throw Error("knowledge_access_cursor_limit");
         return new()
         {
             Contribution = request.Contribution,

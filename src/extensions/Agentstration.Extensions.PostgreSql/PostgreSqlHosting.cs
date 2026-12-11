@@ -22,6 +22,11 @@ public sealed class PostgreSqlOptions
     public bool AllowLoopbackWithoutTls { get; set; }
     public string[] AllowedHostsWithoutTls { get; set; } = [];
     public bool Enabled { get; set; } = true;
+    public int ConnectionTimeoutSeconds { get; set; } = 10;
+    public int CommandTimeoutSeconds { get; set; } = 10;
+    public int ProvisioningCommandTimeoutSeconds { get; set; } = 30;
+    public int MaximumPoolSize { get; set; } = 4;
+    public TimeSpan SecretRequestTimeout { get; set; } = TimeSpan.FromSeconds(10);
     public bool AllowsUnencryptedConnection(string host) =>
         (AllowLoopbackWithoutTls && (host is "localhost" or "127.0.0.1" or "::1"))
         || AllowedHostsWithoutTls.Contains(host, StringComparer.OrdinalIgnoreCase);
@@ -34,6 +39,7 @@ public sealed class PostgreSqlOptions
 public sealed class PostgreSqlBindingFactory(IOptionsMonitor<PostgreSqlOptions> options,
     IHttpClientFactory clients, TimeProvider? timeProvider = null, AscStructuredIngestionLimits? limits = null) : IAscDocumentAepBindingFactory
 {
+    private readonly AscStructuredIngestionLimits operationLimits = limits ?? new();
     public IReadOnlyList<AepStorageTypeContribution> Contributions => PostgreSqlStorageTypes.Contributions;
     public async ValueTask<AscDocumentBinding> CreateAsync(AepStorageBindingRequest request, ClaimsPrincipal caller, CancellationToken ct)
     {
@@ -44,7 +50,7 @@ public sealed class PostgreSqlBindingFactory(IOptionsMonitor<PostgreSqlOptions> 
         var requested = AscValidation.Parse<AscDocumentPolicy>(request.DatasetRule);
         var model = request.ModelBinding is { } definition ? AscValidation.Parse<AscModelBinding>(definition) : null;
         var selection = request.DocumentSelection is { } exact ? AscValidation.Parse<AscDocumentSelection>(exact) : new(requested.Collection);
-        var envelope = AscValidation.Parse<PostgreSqlDocumentEnvelope>(request.Envelope).For(requested.Collection);
+        var envelope = AscValidation.Parse<PostgreSqlDocumentEnvelope>(request.Envelope).For(requested.Collection, operationLimits);
         var policy = AscDocumentValidation.Intersect(envelope, requested);
         JsonElement? schema = null;
         if (model is not null)
@@ -59,10 +65,12 @@ public sealed class PostgreSqlBindingFactory(IOptionsMonitor<PostgreSqlOptions> 
                 "invalid_request", "Invalid logical collection declarations.");
             var collection = declarations.SingleOrDefault(c => c.Id == requested.Collection)
                 ?? throw new AscException("forbidden", "The requested collection is not configured.");
-            DocumentModel.ValidateSchema(collection.Schema);
+            DocumentModel.ValidateSchema(collection.Schema, limits: operationLimits);
             schema = collection.Schema;
             policy = AscDocumentValidation.Intersect(policy, collection.Policy);
         }
+        policy = operationLimits.BoundPolicy(policy);
+        AscDocumentValidation.Policy(policy, operationLimits);
         using var http = clients.CreateClient("postgresql-secret-access");
         var values = new AepValueResolver(request.Connection, http);
         async Task<string> Text(string name)
@@ -87,6 +95,7 @@ public sealed class PostgreSqlBindingFactory(IOptionsMonitor<PostgreSqlOptions> 
         var portBinding = request.Connection.Single(v => v.RequirementId == "port");
         AscValidation.Require(portBinding.InlineValue is { ValueKind: JsonValueKind.Number } portValue && portValue.TryGetInt32(out var port) && port is > 0 and <= 65535,
             "invalid_request", "A typed PostgreSQL port is required.");
+        var settings = options.CurrentValue;
         var connection = new NpgsqlConnectionStringBuilder
         {
             Host = host,
@@ -95,16 +104,16 @@ public sealed class PostgreSqlBindingFactory(IOptionsMonitor<PostgreSqlOptions> 
             Username = username,
             Password = password,
             SslMode = options.CurrentValue.AllowsUnencryptedConnection(host) ? SslMode.Disable : SslMode.VerifyFull,
-            MaxPoolSize = 4,
+            MaxPoolSize = settings.MaximumPoolSize,
             MinPoolSize = 0,
-            Timeout = 10,
-            CommandTimeout = 10,
+            Timeout = settings.ConnectionTimeoutSeconds,
+            CommandTimeout = settings.CommandTimeoutSeconds,
             IncludeErrorDetail = false,
             ApplicationName = "Agentstration ASC JSONB"
         };
         var provider = model is null
-            ? new PostgreSqlDocumentProvider(connection.ConnectionString, schema!.Value, timeProvider, limits)
-            : new PostgreSqlDocumentProvider(connection.ConnectionString, model, timeProvider, limits);
+            ? new PostgreSqlDocumentProvider(connection.ConnectionString, schema!.Value, timeProvider, operationLimits, settings)
+            : new PostgreSqlDocumentProvider(connection.ConnectionString, model, timeProvider, operationLimits, settings);
         if (options.CurrentValue.ProvisionSchema) await provider.InitializeAsync(ct);
         var subject = caller.FindFirstValue(ClaimTypes.NameIdentifier)!;
         return new(store, policy, provider, (call, token) =>
@@ -132,10 +141,14 @@ public static class PostgreSqlHosting
                     && Uri.CheckHostName(host) != UriHostNameType.Unknown), "Non-TLS PostgreSQL hosts must be explicit host names or IP addresses.")
             .Validate(o => o.AllowedClients.Length <= 32 && o.AllowedClients.All(c => c.Length is > 0 and <= 128)
                 && (o.AllowedClients.Length > 0 || o.AllowPairedClient), "An explicit PostgreSQL AEP caller is required.")
+            .Validate(o => o.ConnectionTimeoutSeconds > 0 && o.CommandTimeoutSeconds > 0 && o.ProvisioningCommandTimeoutSeconds > 0
+                && o.MaximumPoolSize > 0 && o.SecretRequestTimeout > TimeSpan.Zero
+                && o.SecretRequestTimeout.TotalMilliseconds <= int.MaxValue, "PostgreSQL timeouts and pool size require positive supported values.")
             .Validate(o => !o.AllowPairedClient || string.Equals(configuration["Aep:EnrollmentMode"], nameof(AepEnrollmentMode.PairingCode), StringComparison.OrdinalIgnoreCase),
                 "Paired PostgreSQL callers require AEP PairingCode enrollment.").ValidateOnStart();
         services.AddSingleton(TimeProvider.System); services.AddHttpContextAccessor();
-        services.AddHttpClient("postgresql-secret-access", c => c.Timeout = TimeSpan.FromSeconds(10))
+        services.AddHttpClient("postgresql-secret-access", (provider, client) =>
+            client.Timeout = provider.GetRequiredService<IOptionsMonitor<PostgreSqlOptions>>().CurrentValue.SecretRequestTimeout)
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.AddSingleton<IAscDocumentAepBindingFactory, PostgreSqlBindingFactory>();
         services.AddAgentstrationAep(o =>

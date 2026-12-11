@@ -19,6 +19,7 @@ public sealed partial class StorageAscRemoteAdapter
     public async Task<T> ExecuteDocumentsAsync<T>(ProtectedStorageContext context, StorageDocumentTarget target,
         AscDocumentContext effective, Func<AscDocumentClient, CancellationToken, Task<T>> execute, CancellationToken ct)
     {
+        var limits = ingestionLimits ?? new();
         var reference = context.Type.Type;
         var type = (await resources.GetExactAsync<StorageTypeResource>(new(reference.ScopeRef!.Value,
             reference.Namespace ?? ResourceNamespace.Default, StorageResourceKinds.StorageType, reference.Name), ct))?.Value
@@ -52,7 +53,7 @@ public sealed partial class StorageAscRemoteAdapter
                 JsonSerializer.SerializeToElement(effective.Store, AscContract.JsonOptions), values, context.Configuration, context.Envelope,
                 JsonSerializer.SerializeToElement(effective.Policy, AscContract.JsonOptions),
                 AscValidation.Digest(JsonSerializer.SerializeToUtf8Bytes(new { effective.Subject, effective.AuthorizationRevision }, AscContract.JsonOptions)),
-                clock.GetUtcNow().AddSeconds(30))
+                clock.GetUtcNow().Add(limits.DocumentBindingLifetime))
             {
                 DocumentCollections = effective.ModelBinding is null
                     ? JsonSerializer.SerializeToElement(declarations, AscContract.JsonOptions) : null,
@@ -72,7 +73,7 @@ public sealed partial class StorageAscRemoteAdapter
                 && lease.ExpiresAt > clock.GetUtcNow() && lease.ExpiresAt <= request.ExpiresAt, "invalid_result", "Invalid document binding lease.");
             connection = await transport.ConnectAsync(extension, server, new Dictionary<string, string> { [AepStorageProtocol.BindingHeader] = lease.Token }, ct);
             var client = await AscDocumentClient.ConnectAsync(connection, mapping.ToolPrefix, effective.Store, effective.Selection,
-                ingestionLimits?.MaximumIngestionReceiptBytes ?? AscDocuments.MaximumIngestionReceiptBytes, ct);
+                limits, ct);
             AscValidation.Require(client.Description.ProviderId == mapping.ProviderId && client.Description.ProviderVersion == mapping.ProviderVersion
                 && StorageDigests.Schema(client.Description.ConfigurationSchema) == version.SchemaDigest
                 && (effective.ModelBinding is { } adopted

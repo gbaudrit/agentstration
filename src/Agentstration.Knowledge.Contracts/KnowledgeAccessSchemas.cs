@@ -88,34 +88,34 @@ public static class KnowledgeAccessSchemas
             properties["contribution"] = JsonNode.Parse("""{"type":"object","properties":{"bindingName":{"type":"string","maxLength":200},"dataSourceUid":{"type":"string","format":"uuid"}},"required":["bindingName","dataSourceUid"],"additionalProperties":false}""");
         if (operation is not (KnowledgeSourceOperation.GetStatus or KnowledgeSourceOperation.Describe))
         {
-            properties["cursor"] = new JsonObject { ["type"] = new JsonArray("string", "null"), ["maxLength"] = 16384 };
-            properties["preparationId"] = new JsonObject { ["type"] = new JsonArray("string", "null"), ["maxLength"] = 16384 };
+            properties["cursor"] = new JsonObject { ["type"] = new JsonArray("string", "null") };
+            properties["preparationId"] = new JsonObject { ["type"] = new JsonArray("string", "null") };
         }
         if (operation == KnowledgeSourceOperation.Read)
         {
             properties["documentId"] = new JsonObject { ["type"] = new JsonArray("string", "null"), ["maxLength"] = 256 };
-            properties["maxCharacters"] = Integer(1, 32768);
+            properties["maxCharacters"] = Integer(1);
             properties["range"] = new JsonObject
             {
                 ["type"] = new JsonArray("object", "null"),
                 ["properties"] = new JsonObject
-                { ["start"] = Integer(0, 1048576), ["end"] = Integer(0, 1048576) },
+                { ["start"] = Integer(0), ["end"] = Integer(0) },
                 ["required"] = new JsonArray("start", "end"),
                 ["additionalProperties"] = false
             };
         }
         if (operation == KnowledgeSourceOperation.SearchRegex)
         {
-            properties["pattern"] = new JsonObject { ["type"] = new JsonArray("string", "null"), ["minLength"] = 1, ["maxLength"] = 512 };
+            properties["pattern"] = new JsonObject { ["type"] = new JsonArray("string", "null"), ["minLength"] = 1 };
             properties["ignoreCase"] = new JsonObject { ["type"] = "boolean" };
-            properties["limit"] = Integer(1, 100);
-            properties["contextCharacters"] = Integer(0, 1000);
+            properties["limit"] = Integer(1);
+            properties["contextCharacters"] = Integer(0);
         }
         if (operation == KnowledgeSourceOperation.StructuredQuery)
         {
             properties["query"] = new JsonObject();
             properties["publicationId"] = new JsonObject { ["type"] = "string", ["maxLength"] = 200 };
-            properties["pageSize"] = Integer(1, 100);
+            properties["pageSize"] = Integer(1);
             properties["pageSize"]!["type"] = new JsonArray("integer", "null");
         }
         return JsonSerializer.SerializeToElement(new JsonObject
@@ -136,6 +136,6 @@ public static class KnowledgeAccessSchemas
         ["required"] = new JsonArray("source", "request"),
         ["additionalProperties"] = false
     });
-    private static JsonObject Integer(int minimum, int maximum) => new()
-    { ["type"] = "integer", ["minimum"] = minimum, ["maximum"] = maximum };
+    private static JsonObject Integer(int minimum) => new()
+    { ["type"] = "integer", ["minimum"] = minimum };
 }

@@ -7,7 +7,7 @@ using Agentstration.Storage.Contracts;
 
 namespace Agentstration.Infrastructure.Storage;
 
-internal sealed class DataSpacePublicationQuery(DataSpaceService spaces, StructuredDataSpaceStorage storage) : IDataSpacePublicationQuery
+internal sealed class DataSpacePublicationQuery(DataSpaceService spaces, StructuredDataSpaceStorage storage, AscStructuredIngestionLimits limits) : IDataSpacePublicationQuery
 {
     public async Task<StorageDocumentDescription> DescribeAsync(DataSpaceMaterializationReference publication,
         StorageResolutionContext consumer, CancellationToken ct, Guid? readModelRevisionUid = null)
@@ -45,7 +45,7 @@ internal sealed class DataSpacePublicationQuery(DataSpaceService spaces, Structu
         return JsonSerializer.SerializeToElement(ODataRecordSchema.ObjectSchema(Profile(target).RootType));
     }
 
-    private static StorageDocumentDescription Describe(AscDocumentDescription description, DataSpaceModelTarget target)
+    private StorageDocumentDescription Describe(AscDocumentDescription description, DataSpaceModelTarget target)
     {
         var policy = description.Policy;
         var profiles = description.QueryProfiles.Select(profile => new StorageQueryProfilePin(profile.Reference.Id,
@@ -80,13 +80,13 @@ internal sealed class DataSpacePublicationQuery(DataSpaceService spaces, Structu
         return pin;
     }
 
-    private static ODataDocumentProfile Profile(DataSpaceModelTarget target)
+    private ODataDocumentProfile Profile(DataSpaceModelTarget target)
     {
         var model = target.Revision.Model;
         var report = BuiltinCsdlJsonFormatHandler.Parse(model.Content, model.Dialect, CancellationToken.None, out var edm);
         var set = edm?.EntityContainer?.FindEntitySet(target.EntitySet.Name);
         return report.IsValid && edm is not null && set is not null
-            ? new(model.Content, edm, set)
+            ? new(model.Content, edm, set, limits)
             : throw Invalid();
     }
 

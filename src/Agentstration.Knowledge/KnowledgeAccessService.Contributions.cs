@@ -135,7 +135,7 @@ public sealed partial class KnowledgeAccessService
                 ? KnowledgeToolMetadataService.FlatArgumentGuidance : KnowledgeToolMetadataService.ArgumentGuidance),
             ToolSummaries = visibleTools.Select(t => new KnowledgeToolSummary(t.Route, t.Operation, t.DisplayName, null, t.Contribution)).ToArray()
         };
-        if (System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(result, Json).Length > 196608)
+        if (System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(result, Json).Length > limits.MaximumDescriptionBytes)
             throw Error("knowledge_structure_limit");
         return result;
     }

@@ -9,6 +9,7 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
+using Agentstration.Storage.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -176,6 +177,65 @@ public sealed partial class DataSourceDatasetTests
         await ingestion.SealAsync(plan, receipt, default);
         var retained = await ingestion.RetainAsync(plan, receipt, default);
         Assert.HasCount(count, retained.DataSpace!.Members);
+    }
+
+    [TestMethod]
+    public async Task ConfigurableDocumentLimitsSurviveProductAndPostgreSqlBoundaries()
+    {
+        const string prefix = AscStructuredIngestionLimits.SectionName + ":";
+        await using var factory = Factory().WithWebHostBuilder(builder => builder
+            .UseSetting(prefix + "MaximumDocumentBytes", "80000")
+            .UseSetting(prefix + "MaximumResultBytes", "260000")
+            .UseSetting(prefix + "DefaultPageSize", "120")
+            .UseSetting(prefix + "MaximumPageSize", "120")
+            .ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
+        await using var worker = await AwpTestWorker.StartAsync(factory);
+        var fixture = await PrepareAsync(factory.Services);
+        using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, Owner);
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false,
+            extensionSettings: new Dictionary<string, string?>
+            {
+                [prefix + "MaximumDocumentBytes"] = "75000",
+                [prefix + "MaximumResultBytes"] = "240000",
+                [prefix + "DefaultPageSize"] = "110",
+                [prefix + "MaximumPageSize"] = "110"
+            });
+        var schema = StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json(
+            """{"type":"array","items":{"type":"object","required":["index","value"],"properties":{"index":{"type":"integer"},"value":{"type":"string"}}}}"""));
+        var design = await storage.AdoptAsync(factory.Services, Owner, "configurable-bounds-space", schema, ["index", "value"]);
+        var ingestion = factory.Services.GetRequiredService<IStructuredIngestion>();
+        var resource = new ScopedResourceAddress(Owner, ResourceNamespace.Default, "KnowledgeSource", "configurable-bounds");
+        var plan = await ingestion.AdmitAsync(design, resource, default);
+        var identity = "configurable-bounds-" + Guid.NewGuid().ToString("N");
+
+        async Task<StructuredIngestionReceipt> PrepareBatchAsync(int count, int largeDocumentSize)
+        {
+            using var input = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(Enumerable.Range(0, count)
+                .Select(index => new { index, value = index < 3 ? new string('a', largeDocumentSize) : "small" })));
+            return await ingestion.PrepareAsync(plan, identity, "application/json", input, DateTimeOffset.UtcNow.AddMinutes(2), default);
+        }
+
+        var rejected = await Assert.ThrowsAsync<DataSpaceException>(() => PrepareBatchAsync(1, 76_000));
+        Assert.AreEqual("data_space_provider_limit_exceeded", rejected.Code);
+        StringAssert.Contains(rejected.Message, "75000 bytes");
+
+        var receipt = await PrepareBatchAsync(110, 70_000);
+        await ingestion.SealAsync(plan, receipt, default);
+        var retained = (await ingestion.RetainAsync(plan, receipt, default)).DataSpace!;
+        var gateway = factory.Services.GetRequiredService<IDataSpacePublicationQuery>();
+        var consumer = new StorageResolutionContext(Owner, resource.Address);
+        var description = await gateway.DescribeAsync(retained, consumer, default);
+        Assert.AreEqual(75_000, description.Policy.MaximumDocumentBytes);
+        Assert.AreEqual(240_000, description.Policy.MaximumResultBytes);
+        Assert.AreEqual(110, description.Policy.MaximumPageSize);
+        var page = await gateway.QueryAsync(retained, consumer,
+            new("configurable-bounds-query", description.QueryProfiles.Single(), Empty, 110), default);
+        Assert.HasCount(110, page.Documents);
+        Assert.HasCount(3, page.Documents.Where(document => document.Value.GetProperty("value").GetString()!.Length == 70_000).ToArray());
+        Assert.IsNull(page.Cursor);
     }
 
     [TestMethod]

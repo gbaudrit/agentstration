@@ -286,6 +286,9 @@ if (postgreSqlDocumentsEnabled)
     foreach (var setting in structuredIngestionSettings)
         if (setting.Value is { } value)
             extension.WithEnvironment($"Agentstration__StructuredIngestion__{setting.Key}", value);
+    foreach (var key in new[] { "ConnectionTimeoutSeconds", "CommandTimeoutSeconds", "ProvisioningCommandTimeoutSeconds", "MaximumPoolSize", "SecretRequestTimeout" })
+        if (builder.Configuration[$"PostgreSqlDocuments:{key}"] is { } value)
+            extension.WithEnvironment($"PostgreSqlDocuments__{key}", value);
     developmentExtensions.Add(new DevelopmentAepExtension("agentstration.extensions.postgresql", "postgresql-documents-extension", extension));
 }
 if (crawl4AiEnabled)
@@ -388,8 +391,10 @@ if (builder.Configuration["Agentstration:AwpWorkerTrust:MaximumBodyBytes"] is { 
 foreach (var setting in structuredIngestionSettings)
     if (setting.Value is { } value)
         console.WithEnvironment($"Agentstration__StructuredIngestion__{setting.Key}", value);
-if (builder.Configuration["Agentstration:ArtifactStorageReferences:MaximumDataSpaceReferenceCharacters"] is { } maximumDataSpaceReferenceCharacters)
-    console.WithEnvironment("Agentstration__ArtifactStorageReferences__MaximumDataSpaceReferenceCharacters", maximumDataSpaceReferenceCharacters);
+foreach (var section in new[] { "ArtifactStorageReferences", "KnowledgeAccess", "DataSourceContent" })
+    foreach (var setting in builder.Configuration.GetSection($"Agentstration:{section}").GetChildren())
+        if (setting.Value is { } value)
+            console.WithEnvironment($"Agentstration__{section}__{setting.Key}", value);
 foreach (var setting in BootstrapEnrollmentConfiguration.CreateEnvironment(builder.Configuration))
     console.WithEnvironment(setting.Key, setting.Value);
 foreach (var setting in BootstrapEnrollmentConfiguration.SecretEnvironment(builder.Configuration))

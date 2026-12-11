@@ -15,7 +15,7 @@ public sealed partial class AscDocumentServer
     {
         var binding = context.ModelBinding!;
         AscDocumentValidation.Identity(input.PublicationId);
-        AscValidation.Deadline(input.NotAfter, clock);
+        AscValidation.Deadline(input.NotAfter, clock, limits.DocumentRequestValidity);
         AscValidation.Require(input.Input is not null && AscStructuredEvidence.IsDigest(input.Input.Digest)
             && input.Input.AdaptationDigest == binding.Adaptation?.Digest, "invalid_input", "The original input evidence differs from the accepted adaptation.");
         AscValidation.RequestId(input.Input.MediaType);
@@ -44,7 +44,7 @@ public sealed partial class AscDocumentServer
         foreach (var document in documents)
         {
             AscDocumentValidation.Identity(document.Id);
-            AscDocumentValidation.Document(document.Value, context.Policy.MaximumDocumentBytes);
+            AscDocumentValidation.Document(document.Value, context.Policy.MaximumDocumentBytes, limits);
         }
 
         ct.ThrowIfCancellationRequested();

@@ -44,7 +44,7 @@ public sealed class CsdlDocumentModel
         foreach (var navigation in navigations)
             _ = RequiredReference(navigation.Name);
         CheckType(EntitySet.EntityType, 0);
-        Query = new(binding.Model.Content, model, EntitySet);
+        Query = new(binding.Model.Content, model, EntitySet, limits);
     }
 
     private static AscException InvalidModel(IEnumerable<EdmError> errors) =>
@@ -167,7 +167,7 @@ public sealed class CsdlDocumentModel
         AscValidation.Require(binding.IngestionProfile == Ingestion && binding.Source is { Format: "json-schema" }
             && binding.Mapping?.Content.ValueKind == JsonValueKind.Object,
             "unsupported_capability", "The CSDL profile requires a JSON Schema source and a structural mapping.");
-        DocumentModel.Validate(binding.Source.Content, input.LogicalData);
+        DocumentModel.Validate(binding.Source.Content, input.LogicalData, limits: limits);
         var definition = AscValidation.Parse<Mapping>(binding.Mapping!.Content);
         AscValidation.Require(definition.TargetEntitySet == EntitySet.Name && definition.Key is not null
             && definition.Properties is { Count: > 0 and <= 256 }, "invalid_mapping", "The structural mapping does not match the adopted set.");

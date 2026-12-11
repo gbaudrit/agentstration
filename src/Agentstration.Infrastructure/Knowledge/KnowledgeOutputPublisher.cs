@@ -20,7 +20,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
     IArtifactDurableStore durable, IAuthorizationService authorization, ICurrentRequestContext current, IRequestContextScopeFactory scopes,
     IStoredArtifactRegistrar artifacts, TimeProvider? clock = null, StorageContentOptions? options = null,
     IStructuredIngestion? ingestion = null, IDataSpacePublicationQuery? queries = null, AscStructuredIngestionLimits? ingestionLimits = null,
-    ArtifactStorageReferenceLimits? referenceLimits = null) : IKnowledgeOutputPublisher
+    ArtifactStorageReferenceLimits? referenceLimits = null, KnowledgeAccessOptions? knowledgeOptions = null) : IKnowledgeOutputPublisher
 {
     private static KnowledgeProjectionException DocumentLimit(int received, int maximum) => new(
         "knowledge_output_document_limit", FormattableString.Invariant(
@@ -95,7 +95,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 }
                 using var stream = new MemoryStream(bytes.ToArray(), writable: false);
                 var identity = StorageRecordSets.Digest(Encoding.UTF8.GetBytes(item.ArtifactId));
-                var deadline = (clock ?? TimeProvider.System).GetUtcNow().AddMinutes(4);
+                var deadline = (clock ?? TimeProvider.System).GetUtcNow().Add((knowledgeOptions ?? new()).PublicationWriteTimeout);
                 try
                 {
                     var publicationId = $"knowledge-{projection.Uid:N}-{identity}";

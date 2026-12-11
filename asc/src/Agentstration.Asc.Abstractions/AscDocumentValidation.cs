@@ -14,13 +14,14 @@ public static class AscDocumentValidation
             "invalid_request", "A bounded logical identity is required.");
     }
 
-    public static void Policy(AscDocumentPolicy policy)
+    public static void Policy(AscDocumentPolicy policy, AscStructuredIngestionLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(policy);
         Identity(policy.Collection);
         if (policy.DocumentIds is { } ids)
         {
-            AscValidation.Require(ids.Count <= 100 && ids.Distinct(StringComparer.Ordinal).Count() == ids.Count,
+            AscValidation.Require((limits is null || ids.Count <= limits.MaximumSelectedDocumentIds)
+                && ids.Distinct(StringComparer.Ordinal).Count() == ids.Count,
                 "invalid_policy", "Document selection exceeds its bound or contains duplicates.");
             foreach (var id in ids) Identity(id);
             AscValidation.Require(!policy.Put && !policy.Delete && !policy.Publish && policy.WriteModes is not { Count: > 0 }, "invalid_policy", "A document subset is read-only.");
@@ -28,9 +29,9 @@ public static class AscDocumentValidation
         AscValidation.Require(policy.WriteModes is null || policy.WriteModes.Count <= AscDataSpaceWriteModes.All.Count
             && policy.WriteModes.Distinct(StringComparer.Ordinal).Count() == policy.WriteModes.Count
             && policy.WriteModes.All(AscDataSpaceWriteModes.All.Contains), "invalid_policy", "Invalid DataSpace write restrictions.");
-        AscValidation.Require(policy.MaximumPageSize is > 0 and <= 100
-            && policy.MaximumDocumentBytes is > 0 and <= AscDocuments.MaximumDocumentBytes
-            && policy.MaximumResultBytes is >= AscDocuments.MaximumDocumentBytes and <= AscDocuments.MaximumResultBytes
+        AscValidation.Require(policy.MaximumPageSize is > 0 and < int.MaxValue
+            && policy.MaximumDocumentBytes > 0 && policy.MaximumResultBytes >= policy.MaximumDocumentBytes
+            && policy.MaximumResultBytes < Array.MaxLength
             && policy.QueryProfiles is { Count: <= 8 } && (!policy.Query || policy.QueryProfiles.Count > 0)
             && policy.QueryProfiles.All(p => !string.IsNullOrWhiteSpace(p) && p.Length <= 128)
             && policy.QueryProfiles.Distinct(StringComparer.Ordinal).Count() == policy.QueryProfiles.Count,
@@ -105,12 +106,15 @@ public static class AscDocumentValidation
         AscValidation.Require(context.Selection.Publication == publication, "forbidden", "The exact publication is not authorized.");
     }
 
-    public static void Document(JsonElement value, int maximumBytes)
+    public static void Document(JsonElement value, int maximumBytes, AscStructuredIngestionLimits? limits = null)
     {
-        AscValidation.Require(value.ValueKind == JsonValueKind.Object
-            && JsonSerializer.SerializeToUtf8Bytes(value).Length <= maximumBytes,
-            "limit_exceeded", "A bounded JSON object document is required.");
-        ValidateJson(value, 0);
+        AscValidation.Require(value.ValueKind == JsonValueKind.Object, "limit_exceeded", "A bounded JSON object document is required.");
+        var received = JsonSerializer.SerializeToUtf8Bytes(value).Length;
+        if (received > maximumBytes)
+            throw new AscException("limit_exceeded", FormattableString.Invariant(
+                $"ASC document validation: received {received} bytes; the effective document limit is {maximumBytes} bytes."))
+            { ProviderFailure = AscProviderFailureKind.Rejected };
+        ValidateJson(value, 0, limits ?? DefaultLimits);
     }
 
     public static void ValidateJson(JsonElement value, int depth = 0) =>

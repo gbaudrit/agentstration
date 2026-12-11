@@ -11,8 +11,10 @@ namespace Agentstration.Infrastructure.Storage;
 
 /// <summary>The same governed boundary serves API, Flow, Agent Tools and Knowledge publication.</summary>
 public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRequestContext current,
-    IAuthorizationService authorization, StorageAscRemoteAdapter remote, ISecurityAuditWriter? audit = null) : IStorageDocumentGateway
+    IAuthorizationService authorization, StorageAscRemoteAdapter remote, ISecurityAuditWriter? audit = null,
+    AscStructuredIngestionLimits? ingestionLimits = null) : IStorageDocumentGateway
 {
+    private readonly AscStructuredIngestionLimits limits = ingestionLimits ?? new();
     private static readonly ActivitySource Activities = new("Agentstration.Storage.Documents");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow };
     public async Task<StorageDocumentDescription> DescribeAsync(StorageDocumentTarget target, CancellationToken ct)
@@ -86,7 +88,7 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
         activity?.SetTag("storage.uid", target.Storage.StorageUid.ToString("N"));
         activity?.SetTag("collection.uid", target.CollectionUid.ToString("N"));
         activity?.SetTag("workspace.id", target.Consumer.ConsumerScopeRef.Value);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(limits.DocumentOperationTimeout);
         try
         {
             var (context, _, policy) = await ResolveAsync(target, operation, timeout.Token);
@@ -100,6 +102,7 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
             var effective = new AscDocumentContext(new(context.Reference.StorageUid.ToString("N"), context.Type.TypeUid.ToString("N"), context.Reference.BindingDigest),
                 new(target.CollectionUid.ToString("N"), target.Publication), subject,
                 AscDocumentValidation.Digest(JsonSerializer.SerializeToElement(new { context.Reference, target.Consumer, policy }, AscContract.JsonOptions)), policy);
+            AscDocumentValidation.Policy(policy, limits);
             AscDocumentValidation.Demand(effective, operation);
             var result = await remote.ExecuteDocumentsAsync(context, target, effective, execute, timeout.Token);
             if (audit is not null) await audit.WriteAsync(new(SecurityAuditActions.StorageDocumentAccessed,
@@ -162,7 +165,7 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
             Query = policy.Query && operation is "query" or "inspect",
             Publish = policy.Publish && operation is "prepare" or "seal" or "retire" or "inspect"
         };
-        return (context, collection, policy);
+        return (context, collection, limits.BoundPolicy(policy));
     }
     internal sealed class DocumentProgress(IProgress<(int Processed, int Total)> progress, int maximum, bool requireExactTotal = true)
         : IProgress<ModelContextProtocol.ProgressNotificationValue>

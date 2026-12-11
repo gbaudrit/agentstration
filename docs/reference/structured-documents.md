@@ -19,7 +19,7 @@ has the following consumer inventory.
 | PostgreSQL preview and Nantes fixtures | The Nantes Data Sources materialize into separate entity sets in two DataSpaces, sharing one PostgreSQL JSONB Storage binding. |
 | Structured Knowledge output and Snapshot queries | Preserve exact DataSpace publications or use a declared DataSpace ingestion design. Storage collection declarations no longer configure Knowledge. |
 
-## Structured ingestion limits
+## Structured ingestion and document limits
 
 Set these limits under `Agentstration:StructuredIngestion` in the Web and PostgreSQL extension settings.
 When running through AppHost, set the section in AppHost to forward overrides to both processes.
@@ -35,22 +35,39 @@ For a process environment override, use keys such as `Agentstration__StructuredI
 | `MaximumRequestBytes` | 100,000 bytes | Protected binding requests and ordinary document operations. |
 | `MaximumIngestionRequestBytes` | 11 MiB | Full MCP request budget for ingestion and document publication, including protocol overhead. |
 | `MaximumIngestionReceiptBytes` | 4 MiB | Structured ASC reply for the member evidence of a single-entity-set ingestion. |
+| `MaximumDocumentBytes` / `MaximumResultBytes` | 64 KiB / 192 KiB | An ASC document and a serialized document-operation result, including a query page. |
+| `DefaultPageSize` / `MaximumPageSize` | 50 / 100 | Default Storage document policy and maximum admitted page size. |
+| `MaximumSelectedDocumentIds` | 100 | Exact document subset per protected binding. |
+| `MaximumRecordsPerWrite` / `MaximumRecordsPerMutableHead` | 100 / 100 | DataSpace write batch and resulting mutable entity-set head. |
+| `MaximumRecordsPerLegacyCollection` / `MaximumPublicationsPerEntitySet` | 10,000 / 256 | Mutable legacy collection records and retained PostgreSQL publications per partition. |
+| `MaximumMutationReceiptsPerAuthority` / `MutationReceiptCleanupBatchSize` | 1024 / 256 | Persisted PostgreSQL mutation receipts and incremental cleanup batch. |
+| `MaximumCursorCharacters` / `DocumentCursorLifetime` | 4096 / 5 minutes | ASC document cursor size and validity. |
+| `DocumentRequestValidity` | 5 minutes | Maximum future deadline for an ASC document mutation and its idempotent retry. |
+| `DocumentOperationTimeout` | 30 seconds | Per-call client and server deadline for ASC document operations. |
+| `DocumentBindingLifetime` / `MaximumDocumentBindings` | 30 seconds / 1024 | Protected lease validity and concurrent document bindings in the extension. |
 
 Query responses use the Storage page budget. For a single-set ingestion, ASC
 uses the smaller of the Web and provider receipt limits, and rejects an oversized
 receipt before calling the provider to prepare the publication.
 
-Set `Agentstration:ArtifactStorageReferences:MaximumDataSpaceReferenceCharacters`
-in Web or AppHost to change the DataSpace Artifact reference limit of 2,500,000
-encoded characters. The same setting applies to registration and reads. Before
+The `Agentstration:ArtifactStorageReferences` section controls the encoded size
+of Artifact references in Web or AppHost. `MaximumDataSpaceReferenceCharacters`
+defaults to 2,500,000 and `MaximumReferenceCharacters` defaults to 131,072. The
+same settings apply to registration and reads. Before
 sealing any new Knowledge publication, Web checks each reference and reserves
 space for the maximum encoded content length. Keep enough room for retained
 references when reducing this setting.
 
 HTTP acquisition and XML adaptation also enforce their own configured
 `DataSourceContent`, `FunctionContent` and `XmlContent` budgets. Retained
-content uses the configured `StorageContent` budgets. The Storage
-envelope declares its limits per materialized record and per ASC result.
+content uses the configured `StorageContent` budgets. The Storage envelope can
+set a tighter document, result or page limit than the host configuration. The
+effective policy uses the smallest authorized values across Web, the extension
+and the envelope. New `postgresql.jsonb` bindings should use Storage type
+`1.1.0`, which accepts positive numeric envelope limits and inherits the host
+settings when they are omitted. An existing `1.0.0` pin keeps its original
+envelope schema. Existing explicit envelope values also continue to constrain
+the effective policy until edited.
 Align the Web and provider settings when increasing the logical payload budget,
 and leave room for JSON encoding and the MCP envelope in the wire budget.
 Aspire passes `Agentstration:StructuredIngestion` to Web and the PostgreSQL
@@ -60,9 +77,13 @@ projection up to the configured count limit. A completed publication carries
 an explicit warning with the received, published and omitted counts when the
 limit is exceeded. The retained documents still form one immutable Snapshot.
 Structured acquisition enforces its own count limit before publication.
-The document page size
-remains independently bounded at up to 100. JSON nesting, arrays within a
-document, wire size, logical bytes and execution deadlines have separate limits.
+Pagination, JSON nesting, arrays within a document, wire size, logical bytes
+and execution deadlines use independent budgets. Stored Data Source Queries use
+`Agentstration:DataSourceContent:DocumentQueryMaximumBytes`,
+`DocumentQueryMaximumCursorCharacters`, `DocumentQueryCursorLifetime`,
+`DocumentQueryDefaultPageSize` and `DocumentQueryMaximumInventory` before applying the Storage policy. Current
+runtime limits can be advertised to new Tool publications. Tools with immutable
+older schemas retain their published argument bounds.
 DataSpace materialization can read a sealed publication in bounded pages when the
 provider grants both document reads and OData queries. It verifies the whole
 membership and per-record digests before reconstructing the original order.
@@ -164,7 +185,7 @@ asserted `date-time`/`uri` formats and annotations. One type plus optional `null
 is supported, including `anyOf` with one typed branch and one unconstrained null
 branch. Reference siblings are limited to annotations. References must be local
 JSON Pointers; remote references, cycles and unsupported unions fail explicitly.
-Schemas are bounded to 64 KiB, eight expansion levels and 2,048 expanded nodes.
+Schema size uses `MaximumDefinitionBytes`. Local reference expansion accepts up to eight levels and 2,048 expanded nodes.
 Validation uses JsonSchema.Net without remote resolution. The original schema
 remains stored and hashed; expansion is only an internal validation/query model.
 This ASC profile does not change the separate Schema-family contracts attached
@@ -181,14 +202,15 @@ code-point order. Sort adds document ID as a final ascending tie breaker, with
 null first ascending and last descending. Mutable keyset pages may observe
 concurrent writes; immutable Snapshot pages retain their sealed selection.
 
-Limits are 64 expression nodes, depth 12, four sort keys, 32 in-list values,
-16 selected paths, four grouping keys and eight aggregates. Documents are at most
-64 KiB, results at most 192 KiB and pages at most 100 items, all further narrowed
-by policy. Aggregate results fit one bounded page or fail explicitly. Request
+The `MaximumOData*` settings in `StructuredIngestion` control query and
+per-option length, expression nodes and depth, sort and group keys, selected
+paths, aggregates and in-list values. The respective complexity defaults are
+64 expression nodes, depth 12, four sort keys, four grouping keys, 16 selected
+paths, eight aggregates and 32 in-list values. Aggregate results fit one bounded page or fail explicitly. Request
 payloads, parsing, SQL execution and cancellation remain bounded. Cursor integrity
 binds caller/grant, StoreRef, collection/publication, exact profile/model, query
-and page size. ASC cursors expire after five minutes; Knowledge continuations use
-a shorter four-minute bound and an existing retention lease.
+and page size. ASC and Knowledge configure their cursor lifetimes separately
+(5 and 4 minutes by default). Knowledge also requires an existing retention lease.
 
 Get accepts an optional exact current revision. Put without `expectedRevision`
 creates only; replacement and deletion require the current revision. Retrying an
@@ -221,11 +243,12 @@ Store, binding, collection, publication and document. A path-ops GIN index suppo
 the extra containment predicate used for declared scalar equality. Typed range
 and sort expressions can use bounded scans; SQL timeouts and collection limits
 remain enforced. Operator tuning must be benchmarked against the actual workload.
-Mutable collections admit at most 10,000 documents, retained publications at most
-256 per collection, each bounded by `MaximumRecordsPerPublication`. Retire old publications using
-the governed producer lifecycle. Mutation receipts are transactionally persisted
-and bounded; cleanup is incremental. Pools use at most four connections per exact
-connection configuration, and SQL commands time out after ten seconds.
+Capacity uses the configured legacy collection, publication and mutation-receipt
+limits. Retire old publications using the governed producer lifecycle.
+`PostgreSqlDocuments` configures `ConnectionTimeoutSeconds` (10),
+`CommandTimeoutSeconds` (10), `ProvisioningCommandTimeoutSeconds` (30),
+`MaximumPoolSize` per exact connection configuration (4), and
+`SecretRequestTimeout` (10 seconds). AppHost forwards these overrides to the extension.
 
 Aspire startup is opt-in with `PostgreSqlDocuments:Enabled=true`. It starts the
 extension and reuses development AEP enrollment; it does not provision a database
@@ -332,11 +355,13 @@ A query returns one of these states.
   `{state:"failed", error:{code,message}}` result for correctable Tool errors.
 
 A Query Tool invoked by a platform Agent or through MCP waits on the existing
-preparation for up to 60 seconds within the same invocation, then queries the
-exact Snapshot if it is ready. REST and Console callers can use the continuation
-immediately. If the Tool wait expires, the preparation continues and the same
-continuation remains available. The relay's default invocation timeout is 90 seconds, and a caller
-can cancel earlier.
+preparation for up to `Agentstration:KnowledgeAccess:ToolPreparationWait`
+(60 seconds), then queries the exact Snapshot if it is ready. REST and Console
+use `ClientPreparationWait` (150 ms). After that wait, the response exposes a
+continuation with `PreparationRetryAfterMilliseconds` (500 ms). The relay's
+default invocation timeout is 90 seconds, and a caller can cancel earlier.
+The `KnowledgeAccess` section also sets the description, document, read chunk,
+text, cursor, regex, session and concurrent preparation limits.
 
 Omit unused options. Use field predicates such as `status eq 'active'` and select
 or sort by fields on the exact entity set. Use `publishedAt desc` for Nantes news
@@ -473,7 +498,7 @@ logical Snapshot Artifacts.
 `StorageDocumentCapabilities.DocumentSelection` advertises implemented trusted
 read-only document subsets. The gateway requires this capability and an exact
 publication for a non-null `StorageDocumentTarget.DocumentIds`. ASC's corresponding
-policy set is bounded to 100 unique logical IDs; null means unrestricted within
+policy set is bounded by `MaximumSelectedDocumentIds` (100 unique logical IDs by default); null means unrestricted within
 the already authorized collection/publication, while an empty set selects no
 records. Intersection never widens a set. Subset policies cannot authorize
 mutation/publication and fail for providers without explicit subset support.

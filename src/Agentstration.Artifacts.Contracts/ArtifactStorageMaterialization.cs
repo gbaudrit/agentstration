@@ -27,21 +27,24 @@ public interface IStoredArtifactRegistrar
 public sealed record ArtifactStorageReferenceLimits
 {
     public const string SectionName = "Agentstration:ArtifactStorageReferences";
+    public const int DefaultMaximumReferenceCharacters = 131_072;
     public const int DefaultMaximumDataSpaceReferenceCharacters = 2_500_000;
 
+    public int MaximumReferenceCharacters { get; init; } = DefaultMaximumReferenceCharacters;
     public int MaximumDataSpaceReferenceCharacters { get; init; } = DefaultMaximumDataSpaceReferenceCharacters;
 
     public void Validate()
     {
-        if (MaximumDataSpaceReferenceCharacters < 1 || MaximumDataSpaceReferenceCharacters >= Array.MaxLength)
-            throw new InvalidOperationException($"{SectionName}:MaximumDataSpaceReferenceCharacters must be positive and fit an in-memory reference.");
+        if (MaximumReferenceCharacters < 1 || MaximumReferenceCharacters >= Array.MaxLength
+            || MaximumDataSpaceReferenceCharacters < 1 || MaximumDataSpaceReferenceCharacters >= Array.MaxLength)
+            throw new InvalidOperationException($"{SectionName} requires positive limits that fit an in-memory reference.");
     }
 }
 
 public static class ArtifactStorageReferences
 {
     private const string Prefix = "artifact-storage-v3.";
-    private const int MaximumReferenceCharacters = 131072;
+    private static readonly ArtifactStorageReferenceLimits DefaultLimits = new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public static string PublicationIdentity(StoragePublicationReference reference) =>
         reference.Records is not null
@@ -68,29 +71,26 @@ public static class ArtifactStorageReferences
         // Contract evidence belongs to catalogue metadata; physical reads need only exact membership.
         var bytes = JsonSerializer.SerializeToUtf8Bytes(value with { RecordContract = null }, Json);
         var characters = Prefix.Length + (bytes.LongLength + 2) / 3 * 4;
-        var maximum = MaximumLength(value, DataSpaceLimit(limits));
+        var maximum = MaximumLength(value, limits ?? DefaultLimits);
         if (characters > maximum)
             throw new ArtifactValidationException("artifact_storage_reference_limit", FormattableString.Invariant(
                 $"The Artifact materialization requires {characters} encoded characters and exceeds the configured limit of {maximum}."));
         return bytes;
     }
 
-    private static int DataSpaceLimit(ArtifactStorageReferenceLimits? limits) =>
-        limits?.MaximumDataSpaceReferenceCharacters ?? ArtifactStorageReferenceLimits.DefaultMaximumDataSpaceReferenceCharacters;
-
-    private static int MaximumLength(ArtifactStorageMaterialization value, int dataSpaceLimit) =>
-        value.Publication?.DataSpace is null ? MaximumReferenceCharacters : dataSpaceLimit;
+    private static int MaximumLength(ArtifactStorageMaterialization value, ArtifactStorageReferenceLimits limits) =>
+        value.Publication?.DataSpace is null ? limits.MaximumReferenceCharacters : limits.MaximumDataSpaceReferenceCharacters;
 
     public static ArtifactStorageMaterialization? Parse(string value, ArtifactStorageReferenceLimits? limits = null)
     {
         if (!value.StartsWith(Prefix, StringComparison.Ordinal)) return null;
-        var dataSpaceLimit = DataSpaceLimit(limits);
+        var effective = limits ?? DefaultLimits;
         try
         {
-            if (value.Length > Math.Max(MaximumReferenceCharacters, dataSpaceLimit)) throw new FormatException();
+            if (value.Length > Math.Max(effective.MaximumReferenceCharacters, effective.MaximumDataSpaceReferenceCharacters)) throw new FormatException();
             var decoded = JsonSerializer.Deserialize<ArtifactStorageMaterialization>(Convert.FromBase64String(value[Prefix.Length..]), Json)
                 ?? throw new FormatException();
-            if (value.Length > MaximumLength(decoded, dataSpaceLimit)) throw new FormatException();
+            if (value.Length > MaximumLength(decoded, effective)) throw new FormatException();
             return decoded;
         }
         catch (Exception exception) when (exception is JsonException or FormatException)

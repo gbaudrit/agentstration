@@ -39,19 +39,14 @@ public sealed partial class KnowledgeAccessService(
     IResourceStore resources, ICurrentRequestContext current, IRequestContextScopeFactory scopes,
     IAuthorizationService authorization, IKnowledgeSnapshotContentReader content,
     IKnowledgeAccessTokenProtector protector, TimeProvider clock, IKnowledgeAccessLifetime? lifetime = null, ISecurityAuditWriter? audit = null,
-    KnowledgeToolMetadataService? metadata = null, IDataSpacePublicationQuery? structured = null)
+    KnowledgeToolMetadataService? metadata = null, IDataSpacePublicationQuery? structured = null, KnowledgeAccessOptions? options = null)
 {
     private readonly IDataSpacePublicationQuery? structuredDocuments = structured;
-    private static readonly TimeSpan ClientPreparationWait = TimeSpan.FromMilliseconds(150);
-    private static readonly TimeSpan ToolPreparationWait = TimeSpan.FromSeconds(60);
+    private readonly KnowledgeAccessOptions limits = options ?? new();
     public const string SessionKind = "KnowledgeReadSession";
-    public const int MaximumCharacters = 32_768;
-    public const int MaximumDocumentBytes = 1_048_576;
-    public const int MaximumSessions = 256;
-    public static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(1);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly ConcurrentDictionary<string, Lazy<Task<StoredResource<KnowledgeProjectionResource>>>> preparations = new();
-    private readonly SemaphoreSlim preparationAdmission = new(32, 32);
+    private readonly SemaphoreSlim preparationAdmission = new(options?.MaximumConcurrentPreparations ?? new KnowledgeAccessOptions().MaximumConcurrentPreparations);
 
     private sealed record AccessToken
     {
@@ -106,10 +101,15 @@ public sealed partial class KnowledgeAccessService(
         catch (KnowledgeSourceValidationException exception) { throw Error(exception.Code); }
     }
     private static KnowledgeSourceId Id(KnowledgeSourceResource source) => new(source.Name, source.Namespace, source.ScopeRef);
-    private string Seal(AccessToken value) => protector.Protect(JsonSerializer.Serialize(value, Json));
+    private string Seal(AccessToken value)
+    {
+        var protectedValue = protector.Protect(JsonSerializer.Serialize(value, Json));
+        if (protectedValue.Length > limits.MaximumCursorCharacters) throw Error("knowledge_access_cursor_limit");
+        return protectedValue;
+    }
     private AccessToken Open(string value, string kind, KnowledgeSourceResource source)
     {
-        if (value.Length is < 1 or > 16_384) throw Error("knowledge_access_cursor_invalid");
+        if (value.Length < 1 || value.Length > limits.MaximumCursorCharacters) throw Error("knowledge_access_cursor_invalid");
         AccessToken token;
         try { token = JsonSerializer.Deserialize<AccessToken>(protector.Unprotect(value), Json) ?? throw Error("knowledge_access_cursor_invalid"); }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -130,7 +130,7 @@ public sealed partial class KnowledgeAccessService(
         Source = source.Uid,
         Consumer = Consumer().Value,
         SourceGeneration = source.Generation,
-        Expires = clock.GetUtcNow() + SessionLifetime
+        Expires = clock.GetUtcNow() + limits.SessionLifetime
     };
     private async Task<KnowledgeSnapshotResource> ExactAsync(KnowledgeSourceResource source, string name, CancellationToken ct)
     {
@@ -154,7 +154,7 @@ public sealed partial class KnowledgeAccessService(
 
     private Task<(KnowledgeSnapshotResource? Snapshot, KnowledgeAccessResult? Pending)> SelectAsync(
         KnowledgeSourceResource source, string? snapshotId, string? preparationId, CancellationToken ct) =>
-        SelectAsync(source, snapshotId, preparationId, ClientPreparationWait, ct);
+        SelectAsync(source, snapshotId, preparationId, limits.ClientPreparationWait, ct);
 
     private async Task<(KnowledgeSnapshotResource? Snapshot, KnowledgeAccessResult? Pending)> SelectAsync(
         KnowledgeSourceResource source, string? snapshotId, string? preparationId, TimeSpan preparationWait, CancellationToken ct)
@@ -179,7 +179,7 @@ public sealed partial class KnowledgeAccessService(
         var caller = Context();
         var consumer = Consumer();
         var taskKey = $"{caller.WorkspaceId:N}:{source.Uid:N}:{caller.PrincipalId:N}:{pending.RequestKey}";
-        if (preparations.Count >= 32 && !preparations.ContainsKey(taskKey)) throw Error("knowledge_access_capacity");
+        if (preparations.Count >= limits.MaximumConcurrentPreparations && !preparations.ContainsKey(taskKey)) throw Error("knowledge_access_capacity");
         var work = preparations.GetOrAdd(taskKey, _ => new(() => PrepareAsync(source, pending.RequestKey, caller, consumer, taskKey)));
         var task = work.Value;
         _ = task.ContinueWith(fault => _ = fault.Exception, CancellationToken.None,
@@ -193,7 +193,7 @@ public sealed partial class KnowledgeAccessService(
             State = "preparing",
             SourceUid = source.Uid,
             PreparationId = preparationId ?? Seal(pending),
-            RetryAfterMilliseconds = 500
+            RetryAfterMilliseconds = limits.PreparationRetryAfterMilliseconds
         });
         try
         {
@@ -260,7 +260,7 @@ public sealed partial class KnowledgeAccessService(
         string kind, CancellationToken ct)
     {
         var scope = ResourceScopeRef.Workspace(Context().WorkspaceId);
-        var sessions = await InWorkspaceAsync(() => resources.ListExactAsync<KnowledgeReadSessionResource>(scope, SessionKind, 0, MaximumSessions, ct));
+        var sessions = await InWorkspaceAsync(() => resources.ListExactAsync<KnowledgeReadSessionResource>(scope, SessionKind, 0, limits.MaximumSessions, ct));
         var reusable = sessions.FirstOrDefault(value => value.Value.Ready && value.Value.SourceUid == source.Uid && value.Value.SnapshotUid == snapshot.Uid
             && value.Value.PrincipalId == Context().PrincipalId && value.Value.TenantId == Context().TenantId
             && value.Value.ExpiresAt > clock.GetUtcNow());
@@ -274,11 +274,11 @@ public sealed partial class KnowledgeAccessService(
         };
         await EnsureNewReadAllowedAsync(source, snapshot, ct);
         var occupied = sessions.ToDictionary(value => value.Value.Name, StringComparer.Ordinal);
-        var start = Random.Shared.Next(MaximumSessions);
+        var start = Random.Shared.Next(limits.MaximumSessions);
         // Fixed slots and conditional writes bound durable leases even across concurrent server processes.
-        for (var offset = 0; offset < MaximumSessions; offset++)
+        for (var offset = 0; offset < limits.MaximumSessions; offset++)
         {
-            var name = "read-" + ((start + offset) % MaximumSessions).ToString("D3", System.Globalization.CultureInfo.InvariantCulture);
+            var name = "read-" + (((long)start + offset) % limits.MaximumSessions).ToString("D3", System.Globalization.CultureInfo.InvariantCulture);
             occupied.TryGetValue(name, out var previous);
             if (previous is not null && previous.Value.ExpiresAt > clock.GetUtcNow()) continue;
             var session = new KnowledgeReadSessionResource
@@ -295,7 +295,7 @@ public sealed partial class KnowledgeAccessService(
                 SnapshotUid = snapshot.Uid,
                 PrincipalId = Context().PrincipalId,
                 TenantId = Context().TenantId,
-                ExpiresAt = clock.GetUtcNow() + SessionLifetime
+                ExpiresAt = clock.GetUtcNow() + limits.SessionLifetime
             };
             try
             {

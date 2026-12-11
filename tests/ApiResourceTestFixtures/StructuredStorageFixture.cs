@@ -178,7 +178,7 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
                             Secret = new(new(ResourceNamespace.Default, SecretResourceKinds.Secret, passwordSecret), owner) }]
                 }
             }, default)).Value;
-            var version = type.Definition.Versions.Single();
+            var version = type.Definition.Versions.Single(v => v.Version == (legacyCollections ? PostgreSqlStorageTypes.LegacyVersion : PostgreSqlStorageTypes.Version));
             var storage = (await services.GetRequiredService<StorageManagementService>().CreateAsync(new()
             {
                 ApiVersion = ResourceApiVersions.CoreV1,

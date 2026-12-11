@@ -26,17 +26,19 @@ public sealed class KnowledgeAccessTokenProtector(IDataProtectionProvider provid
 
 public sealed class KnowledgeSnapshotContentReader(IStoragePublicationGateway publications,
     IArtifactDurableStore durable, IResourceStore resources, ICurrentRequestContext current,
-    IRequestContextScopeFactory scopes, IAuthorizationService authorization) : IKnowledgeSnapshotContentReader
+    IRequestContextScopeFactory scopes, IAuthorizationService authorization, KnowledgeAccessOptions? options = null) : IKnowledgeSnapshotContentReader
 {
+    private readonly KnowledgeAccessOptions limits = options ?? new();
+
     public async Task<ReadOnlyMemory<byte>> ReadAsync(KnowledgeSnapshotResource snapshot, KnowledgeSnapshotArtifact artifact, CancellationToken cancellationToken)
     {
         var context = current.Current;
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.ArtifactsReadContent, cancellationToken);
         if (artifact.Content is { } evidence && (evidence.Length != artifact.Length || evidence.Sha256 != artifact.Sha256))
             throw new KnowledgeAccessException("knowledge_snapshot_content_invalid", "Snapshot content evidence is inconsistent.");
-        if (artifact.Length is < 0 or > KnowledgeAccessService.MaximumDocumentBytes)
+        if (artifact.Length < 0 || artifact.Length > limits.MaximumDocumentBytes)
             throw new KnowledgeAccessException("knowledge_access_document_limit", "The document exceeds the read limit.");
-        var maximum = Math.Min(65536, artifact.Content?.Target.Policy.MaximumReadBytes ?? 65536);
+        var maximum = Math.Min(limits.MaximumReadChunkBytes, artifact.Content?.Target.Policy.MaximumReadBytes ?? limits.MaximumReadChunkBytes);
         if (maximum < 1) throw new KnowledgeAccessException("knowledge_access_content_unavailable", "Content access is unavailable.");
         FlowRunArtifactResource? legacy = null;
         if (artifact.Content is null)

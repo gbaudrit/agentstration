@@ -137,6 +137,8 @@ internal static class StandaloneHostCompositionExtensions
                 .Get<Agentstration.Artifacts.Contracts.ArtifactStorageReferenceLimits>() ?? new(),
             StorageContent = builder.Configuration.GetSection(Agentstration.Storage.StorageContentOptions.SectionName)
                 .Get<Agentstration.Storage.StorageContentOptions>() ?? new(),
+            KnowledgeAccess = builder.Configuration.GetSection(Agentstration.Knowledge.KnowledgeAccessOptions.SectionName)
+                .Get<Agentstration.Knowledge.KnowledgeAccessOptions>() ?? new(),
             StructuredIngestion = builder.Configuration.GetSection(Agentstration.Asc.Abstractions.AscStructuredIngestionLimits.SectionName)
                 .Get<Agentstration.Asc.Abstractions.AscStructuredIngestionLimits>() ?? new(),
             DataSourceContent = builder.Configuration.GetSection(Agentstration.DataSources.DataSourceContentOptions.SectionName)
