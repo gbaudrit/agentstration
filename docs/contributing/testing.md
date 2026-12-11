@@ -139,7 +139,7 @@ The Management budgets below use Release runs on Windows 11 10.0.26200 with .NET
 | `Agentstration.Api.Flows.Tests` | Pending after split | 2048 | 2432 | 80 |
 | `Agentstration.Api.Execution.Tests` | Pending after split | 2048 | 2432 | 58 |
 | `Agentstration.Api.Resources.Tests` | Pending after resource-family split | 2048 | 2432 | 111 |
-| `Agentstration.Api.DataSources.Tests` | Pending after resource-family split | 2048 | 2432 | 80 |
+| `Agentstration.Api.DataSources.Tests` | Pending after resource-family split | 2048 | 2432 | 82 |
 | `Agentstration.Api.Artifacts.Tests` | Pending after resource-family split | 2048 | 2432 | 39 |
 | `Agentstration.Management.Api.Tests` | Historical consolidated baseline: 1784.1 | 1920 | 2560 | 124 |
 | `Agentstration.Management.Models.Api.Tests` | Pending CI baseline after split | 1920 | 2560 | 40 |
@@ -147,7 +147,7 @@ The Management budgets below use Release runs on Windows 11 10.0.26200 with .NET
 | `Agentstration.Management.Bootstrap.Scenarios.Tests` | Pending CI baseline after split | 500 | 700 | 10 |
 | `Agentstration.Management.Bootstrap.Plans.Tests` | Pending CI baseline after split | 500 | 700 | 6 |
 | `Agentstration.Management.Security.Tests` | 1193.7 | 1280 | 1664 | 64 |
-| `Agentstration.Management.Aep.Tests` | 763.4 | 832 | 1024 | 29 |
+| `Agentstration.Management.Aep.Tests` | 763.4 | 832 | 1024 | 38 |
 
 The six API modules inherit the consolidated module's current CI warning/failure limits of 2048/2432 MiB. These are retained ceilings, not measured baselines for the new assemblies. In main run `41710631042`, the consolidated module passed all 235 tests but exceeded its failure ceiling at 2464.2 MiB; the preceding run measured 2417.3 MiB. Retain measurements of the split modules before recalibrating their budgets or claiming a memory or duration improvement.
 
@@ -159,17 +159,18 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | --- | --- | --- |
 | `Agentstration.ArchitectureTests` | Fast | Assembly dependency rules |
 | `Agentstration.Asc.Tests` | Fast | In-process ASC byte-range transfers, SDK dependency constraints, canonical schemas and AEP/ASC serialization contracts |
+| `Agentstration.Awp.Tests` | Fast | AWP contracts and in-process artifact processing by the real worker executor with a fixed clock and an in-memory HTTP transport |
 | `Agentstration.Console.Client.Tests` | Fast | HTTP and SignalR mappings, pagination, errors, retries, and credential forwarding without an authoritative server |
 | `Agentstration.Console.Components.Tests` | Fast | Console Razor behavior, presentation state, permissions, localization, and static assets with mocked clients |
 | `Agentstration.ResourceManagement.Tests` | Fast | Resource access policies and descendant-use rules with in-memory ports |
 | `Agentstration.Storage.Tests` | Fast | Storage type/version, explicit export mappings, protected resolution, drift, authorization and concurrency with deterministic in-memory ports |
 | `Agentstration.Schemas.Tests` | Fast | Schema format selection and capability validation |
-| `Agentstration.DataSources.Tests` | Fast | Raw sample conformance, RSS transformation with shipped schemas and mapping, and JSON selection, filtering and object-record encoding |
+| `Agentstration.DataSources.Tests` | Fast | Discovery and acquisition input contracts, target freshness, raw sample conformance, RSS transformation with shipped schemas and mapping, and JSON projection |
 | `Agentstration.Flows.Tests` | Fast | Draft validation and publication, graph and artifact processing rules, output contracts, tool steps, snapshots and dispatch |
 | `Agentstration.Extensions.Tests` | Fast | Credential pairing, tenant-scoped reference resolution and registration through a controlled resource store |
 | `Agentstration.Http.Diagnostics.Tests` | Fast | Outgoing capture, redaction and streaming through the production handler with an in-process HTTP transport stub |
 | `Agentstration.Secrets.Tests` | Fast | Secret capability authorization, expiry and single-use redemption with fakes |
-| `Agentstration.Infrastructure.Tests` | Fast | Infrastructure adapters for HTTP, Flow tool execution and DataSource publication, Knowledge freshness, native JSON/XML transformations and artifact schema evidence |
+| `Agentstration.Infrastructure.Tests` | Fast | Infrastructure adapters for HTTP, Flow tool execution and DataSource publication, Knowledge freshness and publication limits, AEP bundle inventory, native JSON/XML transformations and artifact schema evidence |
 | `Agentstration.Tools.Tests` | Fast | Pure tool validation and in-memory use cases |
 | `Agentstration.Tools.SourceRegistry.Tests` | Fast | In-process CLI and manifest validation |
 | `Agentstration.Web.Components.Tests` | Fast | bUnit component behavior |
@@ -192,7 +193,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Management.Bootstrap.Scenarios.Tests` | Integration | Durable profile application/progress and versioned Assistant/documentation profile scenarios |
 | `Agentstration.Management.Bootstrap.Plans.Tests` | Integration | Ordered multi-target plans, future targets, producer bindings, cancellation and deferred validation |
 | `Agentstration.Management.Security.Tests` | Integration | Identity, authorization, local-account, and interactive Security boundaries |
-| `Agentstration.Management.Aep.Tests` | Integration | AEP enrollment lifecycle and extension inventory boundaries using the API-only test profile |
+| `Agentstration.Management.Aep.Tests` | Integration | AEP enrollment lifecycle using the API-only test profile and host-free SQLite checks for governed bundle inventory |
 | `Agentstration.ModelProviders.Tests` | Integration | Product model consumers, AEP/Value/Secret bindings and Worker/MAF/two-hop inference scenarios |
 | `Agentstration.Extensions.Foundry.Tests` | Integration, provider-optional | Foundry discovery, chat, streaming, security and opt-in live checks |
 | `Agentstration.Extensions.LocalAI.Tests` | Integration, provider-optional | LocalAI adapter and opt-in live checks |
