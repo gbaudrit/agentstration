@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Agentstration.Asc.Abstractions;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
+using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
@@ -176,4 +178,49 @@ public sealed partial class DataSourceDatasetTests
         Assert.HasCount(count, retained.DataSpace!.Members);
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task OversizedStructuredReceiptDoesNotPrepareAndAllowsPublicationReplay(bool limitClient)
+    {
+        const string budgetKey = AscStructuredIngestionLimits.SectionName + ":MaximumIngestionReceiptBytes";
+        await using var factory = Factory().WithWebHostBuilder(builder => builder
+            .UseSetting(budgetKey, limitClient ? "2048" : "4194304")
+            .ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
+        await using var worker = await AwpTestWorker.StartAsync(factory);
+        Assert.AreEqual(limitClient ? 2_048 : 4_194_304, factory.Services.GetRequiredService<AscStructuredIngestionLimits>().MaximumIngestionReceiptBytes);
+        var fixture = await PrepareAsync(factory.Services);
+        using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, Owner);
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false,
+            extensionSettings: new Dictionary<string, string?> { [budgetKey] = limitClient ? "4194304" : "2048" });
+        var design = await storage.AdoptAsync(factory.Services, Owner, "receipt-budget-space", StructuredStorageFixture.InlineSchema(
+            StructuredStorageFixture.Json("""{"type":"array","items":{"type":"object","required":["value"],"properties":{"value":{"type":"integer"}}}}""")), ["value"]);
+        var ingestion = factory.Services.GetRequiredService<IStructuredIngestion>();
+        var plan = await ingestion.AdmitAsync(design, new(Owner, ResourceNamespace.Default, "KnowledgeSource", "receipt-budget"), default);
+        var identity = "receipt-budget-" + Guid.NewGuid().ToString("N");
+        var deadline = DateTimeOffset.UtcNow.AddMinutes(2);
+
+        async Task<StructuredIngestionReceipt> PrepareBatchAsync(int count)
+        {
+            using var input = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(Enumerable.Range(0, count).Select(value => new { value })));
+            return await ingestion.PrepareAsync(plan, identity, "application/json", input, deadline, default);
+        }
+
+        var first = await Assert.ThrowsAsync<DataSpaceException>(() => PrepareBatchAsync(32));
+        var replay = await Assert.ThrowsAsync<DataSpaceException>(() => PrepareBatchAsync(32));
+        Assert.AreEqual("structured_ingestion_receipt_limit", first.Code);
+        Assert.AreEqual(first.Code, replay.Code);
+        Assert.AreEqual(first.Message, replay.Message);
+        StringAssert.Contains(first.Message, "2048 bytes");
+
+        // The rejected attempt left this exact identity available for a different payload.
+        var accepted = await PrepareBatchAsync(1);
+        var acceptedReplay = await PrepareBatchAsync(1);
+        Assert.AreEqual(accepted.Digest, acceptedReplay.Digest);
+        await ingestion.SealAsync(plan, acceptedReplay, default);
+        Assert.HasCount(1, (await ingestion.RetainAsync(plan, accepted, default)).DataSpace!.Members);
+    }
 }

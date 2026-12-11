@@ -388,6 +388,8 @@ if (builder.Configuration["Agentstration:AwpWorkerTrust:MaximumBodyBytes"] is { 
 foreach (var setting in structuredIngestionSettings)
     if (setting.Value is { } value)
         console.WithEnvironment($"Agentstration__StructuredIngestion__{setting.Key}", value);
+if (builder.Configuration["Agentstration:ArtifactStorageReferences:MaximumDataSpaceReferenceCharacters"] is { } maximumDataSpaceReferenceCharacters)
+    console.WithEnvironment("Agentstration__ArtifactStorageReferences__MaximumDataSpaceReferenceCharacters", maximumDataSpaceReferenceCharacters);
 foreach (var setting in BootstrapEnrollmentConfiguration.CreateEnvironment(builder.Configuration))
     console.WithEnvironment(setting.Key, setting.Value);
 foreach (var setting in BootstrapEnrollmentConfiguration.SecretEnvironment(builder.Configuration))

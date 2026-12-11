@@ -5,7 +5,7 @@ namespace Agentstration.Artifacts;
 
 /// <summary>Enumerates stored membership without I/O; content access uses the exact authorized Artifact receipt.</summary>
 public sealed class ArtifactRecordService(ArtifactManagementService artifacts, IArtifactDurableStore durable,
-    IArtifactMaterializationAdmission? admission = null)
+    IArtifactMaterializationAdmission? admission = null, ArtifactStorageReferenceLimits? referenceLimits = null)
 {
     public async Task<ArtifactRecordSetView> GetAsync(FlowRunArtifactId id, CancellationToken ct)
     {
@@ -33,7 +33,7 @@ public sealed class ArtifactRecordService(ArtifactManagementService artifacts, I
         var member = members[index];
         if (offset > member.Length) throw Error("artifact_record_range_invalid");
         var reference = ArtifactStorageReferences.Encode(new(location.WorkspaceId, member.Target, member.Key,
-            member.Version, member.Length, member.Sha256, member));
+            member.Version, member.Length, member.Sha256, member), referenceLimits);
         var bytes = await durable.ReadAsync(artifact.WorkspaceId, reference, offset, length, ct);
         return new(memberId, offset, Convert.ToBase64String(bytes.Span), offset + bytes.Length == member.Length);
     }

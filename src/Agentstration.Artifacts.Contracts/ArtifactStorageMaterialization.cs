@@ -24,12 +24,24 @@ public interface IStoredArtifactRegistrar
     Task<FlowRunArtifactResource> RegisterStoredAsync(RegisterStoredArtifactRequest request, CancellationToken cancellationToken);
 }
 
+public sealed record ArtifactStorageReferenceLimits
+{
+    public const string SectionName = "Agentstration:ArtifactStorageReferences";
+    public const int DefaultMaximumDataSpaceReferenceCharacters = 2_500_000;
+
+    public int MaximumDataSpaceReferenceCharacters { get; init; } = DefaultMaximumDataSpaceReferenceCharacters;
+
+    public void Validate()
+    {
+        if (MaximumDataSpaceReferenceCharacters < 1 || MaximumDataSpaceReferenceCharacters >= Array.MaxLength)
+            throw new InvalidOperationException($"{SectionName}:MaximumDataSpaceReferenceCharacters must be positive and fit an in-memory reference.");
+    }
+}
+
 public static class ArtifactStorageReferences
 {
     private const string Prefix = "artifact-storage-v3.";
     private const int MaximumReferenceCharacters = 131072;
-    // A structured reference carries the exact identifiers and digests of up to 10,000 retained members.
-    private const int MaximumDataSpaceReferenceCharacters = 2_500_000;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public static string PublicationIdentity(StoragePublicationReference reference) =>
         reference.Records is not null
@@ -45,26 +57,40 @@ public static class ArtifactStorageReferences
         var digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{workspaceId.Value:N}:{identity}"));
         return new(new Guid(digest.AsSpan(0, 16)));
     }
-    public static string Encode(ArtifactStorageMaterialization value)
+    public static string Encode(ArtifactStorageMaterialization value, ArtifactStorageReferenceLimits? limits = null) =>
+        Prefix + Convert.ToBase64String(SerializeWithinLimit(value, limits));
+
+    public static void ValidateSize(ArtifactStorageMaterialization value, ArtifactStorageReferenceLimits? limits = null) =>
+        _ = SerializeWithinLimit(value, limits);
+
+    private static byte[] SerializeWithinLimit(ArtifactStorageMaterialization value, ArtifactStorageReferenceLimits? limits)
     {
         // Contract evidence belongs to catalogue metadata; physical reads need only exact membership.
-        var encoded = Prefix + Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(value with { RecordContract = null }, Json));
-        if (encoded.Length > MaximumLength(value))
-            throw new ArtifactValidationException("artifact_storage_reference_limit", "The Artifact materialization evidence exceeds its bounds.");
-        return encoded;
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value with { RecordContract = null }, Json);
+        var characters = Prefix.Length + (bytes.LongLength + 2) / 3 * 4;
+        var maximum = MaximumLength(value, DataSpaceLimit(limits));
+        if (characters > maximum)
+            throw new ArtifactValidationException("artifact_storage_reference_limit", FormattableString.Invariant(
+                $"The Artifact materialization requires {characters} encoded characters and exceeds the configured limit of {maximum}."));
+        return bytes;
     }
-    private static int MaximumLength(ArtifactStorageMaterialization value) =>
-        value.Publication?.DataSpace is null ? MaximumReferenceCharacters : MaximumDataSpaceReferenceCharacters;
 
-    public static ArtifactStorageMaterialization? Parse(string value)
+    private static int DataSpaceLimit(ArtifactStorageReferenceLimits? limits) =>
+        limits?.MaximumDataSpaceReferenceCharacters ?? ArtifactStorageReferenceLimits.DefaultMaximumDataSpaceReferenceCharacters;
+
+    private static int MaximumLength(ArtifactStorageMaterialization value, int dataSpaceLimit) =>
+        value.Publication?.DataSpace is null ? MaximumReferenceCharacters : dataSpaceLimit;
+
+    public static ArtifactStorageMaterialization? Parse(string value, ArtifactStorageReferenceLimits? limits = null)
     {
         if (!value.StartsWith(Prefix, StringComparison.Ordinal)) return null;
+        var dataSpaceLimit = DataSpaceLimit(limits);
         try
         {
-            if (value.Length > MaximumDataSpaceReferenceCharacters) throw new FormatException();
+            if (value.Length > Math.Max(MaximumReferenceCharacters, dataSpaceLimit)) throw new FormatException();
             var decoded = JsonSerializer.Deserialize<ArtifactStorageMaterialization>(Convert.FromBase64String(value[Prefix.Length..]), Json)
                 ?? throw new FormatException();
-            if (value.Length > MaximumLength(decoded)) throw new FormatException();
+            if (value.Length > MaximumLength(decoded, dataSpaceLimit)) throw new FormatException();
             return decoded;
         }
         catch (Exception exception) when (exception is JsonException or FormatException)

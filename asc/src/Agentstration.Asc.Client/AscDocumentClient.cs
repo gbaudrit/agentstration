@@ -10,14 +10,25 @@ public sealed class AscDocumentClient
 {
     private readonly McpClient transport;
     private readonly string prefix;
+    private readonly int maximumIngestionReceiptBytes;
     public AscDocumentDescription Description { get; }
-    private AscDocumentClient(McpClient transport, string prefix, AscDocumentDescription description)
-    { this.transport = transport; this.prefix = prefix; Description = description; }
+    private AscDocumentClient(McpClient transport, string prefix, AscDocumentDescription description, int maximumIngestionReceiptBytes)
+    {
+        this.transport = transport;
+        this.prefix = prefix;
+        Description = description;
+        this.maximumIngestionReceiptBytes = maximumIngestionReceiptBytes;
+    }
+
+    public static Task<AscDocumentClient> ConnectAsync(McpClient transport, string prefix,
+        AscStoreRef store, AscDocumentSelection selection, CancellationToken ct = default) =>
+        ConnectAsync(transport, prefix, store, selection, AscDocuments.MaximumIngestionReceiptBytes, ct);
 
     public static async Task<AscDocumentClient> ConnectAsync(McpClient transport, string prefix,
-        AscStoreRef store, AscDocumentSelection selection, CancellationToken ct = default)
+        AscStoreRef store, AscDocumentSelection selection, int maximumIngestionReceiptBytes, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(transport);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumIngestionReceiptBytes);
         AscStructuredEvidence.ValidateSelection(selection);
         AscValidation.Require(transport.NegotiatedProtocolVersion == AscContract.McpProtocolVersion,
             "incompatible_version", "Unsupported ASC MCP protocol version.");
@@ -47,7 +58,7 @@ public sealed class AscDocumentClient
         AscValidation.Require(selection.Target is null ? description.Structured is null : description.Structured is { } structured
             && structured.Target == selection.Target && structured.Capabilities is { Count: <= 32 },
             "invalid_result", "The provider changed the structured target or capabilities.");
-        return new(transport, prefix, description);
+        return new(transport, prefix, description, maximumIngestionReceiptBytes);
     }
     public async Task<AscRelatedRecord> FollowRelatedAsync(AscRelatedRead request, CancellationToken ct = default)
     {
@@ -130,7 +141,7 @@ public sealed class AscDocumentClient
     private async Task<T> CallAsync<T>(string operation, object request, CancellationToken ct,
         IProgress<ProgressNotificationValue>? progress = null)
     {
-        var result = await InvokeAsync<T>(transport, prefix, operation, Description.Store, Description.Selection, request, ct, progress);
+        var result = await InvokeAsync<T>(transport, prefix, operation, Description.Store, Description.Selection, request, ct, progress, maximumIngestionReceiptBytes);
         if (result is AscDocument document)
         {
             var expectedId = request switch { AscDocumentGet get => get.Id, AscDocumentPut put => put.Id, _ => null };
@@ -167,16 +178,18 @@ public sealed class AscDocumentClient
     }
     private static async Task<T> InvokeAsync<T>(McpClient transport, string prefix, string operation,
         AscStoreRef store, AscDocumentSelection selection, object request, CancellationToken ct,
-        IProgress<ProgressNotificationValue>? progress = null)
+        IProgress<ProgressNotificationValue>? progress = null, int maximumIngestionReceiptBytes = AscDocuments.MaximumIngestionReceiptBytes)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(30));
         var args = JsonSerializer.SerializeToElement(request, AscContract.JsonOptions);
         var wire = JsonSerializer.SerializeToElement(new AscDocumentInvocation<JsonElement>(store, selection, args), AscContract.JsonOptions);
+        var ingestion = operation == "ingest";
+        var options = ingestion ? new RequestOptions { Meta = new() { [AscDocuments.IngestionReceiptLimitMetadata] = maximumIngestionReceiptBytes } } : null;
         var result = await transport.CallToolAsync(prefix + "_" + operation,
-            wire.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value), progress, cancellationToken: timeout.Token);
+            wire.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value), progress, options, timeout.Token);
         AscValidation.Require(result.StructuredContent is { ValueKind: JsonValueKind.Object }, "invalid_result", "Structured document results are required.");
         var raw = result.StructuredContent.Value;
-        var maximumReplyBytes = operation == "ingest" ? AscDocuments.MaximumIngestionReceiptBytes : AscDocuments.MaximumResultBytes;
+        var maximumReplyBytes = ingestion && result.IsError != true ? maximumIngestionReceiptBytes : AscDocuments.MaximumResultBytes;
         AscValidation.Require(System.Text.Encoding.UTF8.GetByteCount(raw.GetRawText()) <= maximumReplyBytes, "invalid_result", "Oversized document result.");
         var reply = AscValidation.Parse<AscDocumentReply<T>>(raw);
         AscValidation.Require(reply.AscVersion == AscContract.Version && reply.RequestId == args.GetProperty("requestId").GetString()

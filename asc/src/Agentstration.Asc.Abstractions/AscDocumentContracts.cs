@@ -11,6 +11,7 @@ public static class AscDocuments
     public const int MaximumDocumentBytes = 65_536;
     public const int MaximumResultBytes = 196_608;
     public const int MaximumIngestionReceiptBytes = 4 * 1024 * 1024;
+    public const string IngestionReceiptLimitMetadata = "agentstration.io/maximumIngestionReceiptBytes";
 }
 
 public sealed record AscQueryProfileReference(string Id, string Version, string Encoding, string ModelDigest);

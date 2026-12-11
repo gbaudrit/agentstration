@@ -2,6 +2,8 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Agentstration.Artifacts;
+using Agentstration.Artifacts.Contracts;
 using Agentstration.Asc.Abstractions;
 using Agentstration.DataSources;
 using Agentstration.DataSpaces;
@@ -20,6 +22,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
 
 namespace Agentstration.Management.Tests;
 
@@ -333,4 +336,125 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(1, historical.DocumentPage!.Documents.Single().Value.GetProperty("value").GetInt32());
     }
 
+    [TestMethod]
+    [DataRow(1_000)]
+    [DataRow(10_000)]
+    public Task KnowledgeArtifactReferenceLimitGuardsSnapshotPublication(int count) =>
+        VerifyKnowledgeArtifactReferenceLimitAsync(count, restrictReference: false);
+
+    [TestMethod]
+    public Task KnowledgeArtifactReferenceLimitGuardsSnapshotPublicationWhenRejected() =>
+        VerifyKnowledgeArtifactReferenceLimitAsync(1_000, restrictReference: true);
+
+    private async Task VerifyKnowledgeArtifactReferenceLimitAsync(int count, bool restrictReference)
+    {
+        var referenceLimit = restrictReference ? 8_000 : 2_500_000;
+        await using var factory = Factory().WithWebHostBuilder(builder => builder
+            .UseSetting($"{ArtifactStorageReferenceLimits.SectionName}:MaximumDataSpaceReferenceCharacters",
+                referenceLimit.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
+        await using var worker = await AwpTestWorker.StartAsync(factory);
+        Assert.AreEqual(referenceLimit, factory.Services.GetRequiredService<ArtifactStorageReferenceLimits>().MaximumDataSpaceReferenceCharacters);
+        var fixture = await PrepareAsync(factory.Services);
+        var requestScopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        using var caller = requestScopes.PushInstance(fixture.Context);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, Owner);
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
+        var design = await storage.AdoptAsync(factory.Services, Owner, "artifact-budget-space", StructuredStorageFixture.InlineSchema(
+            StructuredStorageFixture.Json("""{"type":"array","items":{"type":"object","required":["value"],"properties":{"value":{"type":"integer"}}}}""")), ["value"]);
+        var input = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(
+            Source("artifact-budget-input", fixture, JsonSerializer.SerializeToElement(new { dataset = "artifact-budget" })), default);
+        var sources = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
+        var projections = factory.Services.GetRequiredService<KnowledgeProjectionService>();
+        var snapshots = factory.Services.GetRequiredService<KnowledgeSnapshotService>();
+
+        async Task<KnowledgeFlowTarget> TransformAsync(string name, params int[] batchSizes)
+        {
+            var flow = await PublishAsync(factory.Services, name, KnowledgeFlowContracts.ArtifactTransformation,
+                JsonSerializer.SerializeToElement(new
+                {
+                    artifacts = batchSizes.Select((size, index) => new
+                    {
+                        artifactId = name + "-" + index,
+                        kind = "inline",
+                        disposition = "publishable",
+                        mediaType = "application/json",
+                        contentBase64 = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(
+                            Enumerable.Range(0, size).Select(value => new { value })))
+                    })
+                }));
+            return new() { Name = flow.Flow.Name, ScopeRef = Owner, Version = flow.Version, UseActiveVersion = false };
+        }
+
+        var source = await sources.CreateAsync(new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Metadata = new() { Name = "artifact-budget-knowledge" },
+            ScopeRef = Owner,
+            Definition = new()
+            {
+                DisplayName = "Artifact reference budget",
+                StructuredOutput = design,
+                ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
+                DataSources = [new()
+                {
+                    Name = "input", DataSource = new(input.Value.Name, Owner), RefreshIfNecessary = true,
+                    TransformationFlow = await TransformAsync("artifact-budget-initial", restrictReference ? 1 : count)
+                }]
+            }
+        }, default);
+        var id = new KnowledgeSourceId(source.Value.Name, ScopeRef: Owner);
+        var accepted = (await projections.StartAsync(id, new() { IdempotencyKey = "accepted" }, default)).Value;
+        Assert.AreEqual(KnowledgeProjectionState.Succeeded, accepted.State, accepted.ErrorMessage);
+        var snapshot = (await snapshots.GetActiveAsync(id, default))!.Snapshot;
+        Assert.AreEqual(accepted.SnapshotName, snapshot.Name);
+
+        if (restrictReference)
+        {
+            var rejectedFlow = await TransformAsync("artifact-budget-rejected", 1, count);
+            await sources.PutAsync(id, source.Value.Definition with
+            { DataSources = [source.Value.Definition.DataSources.Single() with { TransformationFlow = rejectedFlow }] }, source.ETag, default);
+            var failure = await Assert.ThrowsAsync<KnowledgeProjectionException>(() =>
+                projections.StartAsync(id, new() { IdempotencyKey = "oversized" }, default));
+            Assert.AreEqual("artifact_storage_reference_limit", failure.Code);
+            StringAssert.Contains(failure.Message, "8000");
+            var rejected = (await projections.ListAsync(id, default)).Single(projection => projection.State == KnowledgeProjectionState.Failed);
+            Assert.AreEqual(failure.Code, rejected.ErrorCode);
+            Assert.AreEqual(KnowledgeProjectionStage.Publication, rejected.FailureStage);
+            Assert.IsNull(rejected.SnapshotName);
+            Assert.HasCount(1, await snapshots.ListAsync(id, default));
+            Assert.AreEqual(snapshot.Name, (await snapshots.GetActiveAsync(id, default))!.Snapshot.Name);
+
+            await using var connection = new NpgsqlConnection(Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES")!);
+            await connection.OpenAsync();
+            await using var publications = new NpgsqlCommand("""
+                SELECT count(*), count(*) FILTER (WHERE sealed) FROM asc_jsonb.publications WHERE space_id = @space
+                """, connection);
+            publications.Parameters.AddWithValue("space", design.Destination.Uid.ToString("N"));
+            await using var rows = await publications.ExecuteReaderAsync();
+            Assert.IsTrue(await rows.ReadAsync());
+            Assert.AreEqual(3L, rows.GetInt64(0));
+            Assert.AreEqual(1L, rows.GetInt64(1), "Neither of the rejected projection's prepared publications may be sealed.");
+            return;
+        }
+
+        var snapshotArtifact = snapshot.Artifacts.Single();
+        using var workspace = requestScopes.Push(fixture.Context);
+        var artifactId = FlowRunArtifactId.Parse(snapshotArtifact.ArtifactId);
+        var artifact = (await factory.Services.GetRequiredService<ArtifactManagementService>().GetFlowRunArtifactAsync(artifactId, default))!.Value;
+        Assert.AreEqual(snapshotArtifact.Content!.DataSpace!.PublicationDigest, artifact.Receipt.Materialization!.Publication!.DataSpace!.PublicationDigest);
+        Assert.IsGreaterThan(131_072, artifact.Receipt.OpaqueReference.Length);
+        var reference = ArtifactStorageReferences.Parse(artifact.Receipt.OpaqueReference)!.Publication!.DataSpace!;
+        Assert.HasCount(count, reference.Members);
+        var content = await factory.Services.GetRequiredService<IArtifactDurableStore>().ReadAsync(
+            artifact.WorkspaceId, artifact.Receipt.OpaqueReference, 0, (int)artifact.Receipt.Length, default);
+        using var recordArray = JsonDocument.Parse(content);
+        CollectionAssert.AreEqual(Enumerable.Range(0, count).ToArray(),
+            recordArray.RootElement.EnumerateArray().Select(value => value.GetProperty("value").GetInt32()).ToArray());
+        CollectionAssert.AreEqual(reference.Members.Select(member => member.Digest).ToArray(),
+            recordArray.RootElement.EnumerateArray().Select(AscStructuredEvidence.Digest).ToArray());
+    }
 }

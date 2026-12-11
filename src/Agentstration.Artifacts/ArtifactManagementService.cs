@@ -14,7 +14,7 @@ public sealed class ArtifactManagementService(
     IArtifactStagingToolExecutor staging,
     ISecurityAuditWriter audit,
     TimeProvider timeProvider,
-    IArtifactDurableStore? durable = null) : IStoredArtifactRegistrar
+    IArtifactDurableStore? durable = null, ArtifactStorageReferenceLimits? referenceLimits = null) : IStoredArtifactRegistrar
 {
     public const int MaximumChunkBytes = 256 * 1024;
 
@@ -455,7 +455,7 @@ public sealed class ArtifactManagementService(
                 || request.DataContract?.SchemaEvidence is not null)
                 throw Error("artifact_record_contract_invalid", "Record publications require separate record and whole-array contracts.");
         }
-        var reference = ArtifactStorageReferences.Encode(materialization);
+        var reference = ArtifactStorageReferences.Encode(materialization, referenceLimits);
         var stat = await (durable ?? throw Error("artifact_materialization_unavailable", "Artifact storage is unavailable."))
             .StatAsync(materialization.WorkspaceId, reference, cancellationToken);
         if (stat.Length != materialization.Length || !string.Equals(stat.Sha256, materialization.Sha256, StringComparison.OrdinalIgnoreCase))

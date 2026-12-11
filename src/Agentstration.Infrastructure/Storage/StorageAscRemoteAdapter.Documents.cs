@@ -71,7 +71,8 @@ public sealed partial class StorageAscRemoteAdapter
             AscValidation.Require(lease.Token is { Length: >= 32 and <= 512 } && lease.Token.All(char.IsAsciiLetterOrDigit)
                 && lease.ExpiresAt > clock.GetUtcNow() && lease.ExpiresAt <= request.ExpiresAt, "invalid_result", "Invalid document binding lease.");
             connection = await transport.ConnectAsync(extension, server, new Dictionary<string, string> { [AepStorageProtocol.BindingHeader] = lease.Token }, ct);
-            var client = await AscDocumentClient.ConnectAsync(connection, mapping.ToolPrefix, effective.Store, effective.Selection, ct);
+            var client = await AscDocumentClient.ConnectAsync(connection, mapping.ToolPrefix, effective.Store, effective.Selection,
+                ingestionLimits?.MaximumIngestionReceiptBytes ?? AscDocuments.MaximumIngestionReceiptBytes, ct);
             AscValidation.Require(client.Description.ProviderId == mapping.ProviderId && client.Description.ProviderVersion == mapping.ProviderVersion
                 && StorageDigests.Schema(client.Description.ConfigurationSchema) == version.SchemaDigest
                 && (effective.ModelBinding is { } adopted

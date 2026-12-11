@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Agentstration.Asc.Abstractions;
 
@@ -10,7 +11,7 @@ public sealed partial class AscDocumentServer
         ?? throw new AscException("unsupported_capability", "The provider cannot materialize the adopted model.");
 
     private async ValueTask<AscIngestionReceipt> IngestAsync(
-        IAscDocumentProvider provider, AscDocumentContext context, AscStructuredIngest input, CancellationToken ct)
+        IAscDocumentProvider provider, AscDocumentContext context, AscStructuredIngest input, int maximumReceiptBytes, CancellationToken ct)
     {
         var binding = context.ModelBinding!;
         AscDocumentValidation.Identity(input.PublicationId);
@@ -58,14 +59,23 @@ public sealed partial class AscDocumentServer
             Logical = logicalDigest
         }, AscContract.JsonOptions));
         var request = new AscDocumentPrepare(input.RequestId, input.NotAfter, input.PublicationId, documents) { IngestionDigest = digest };
+        // The provider returns a fixed-width hexadecimal digest. The other publication fields are already known.
+        var expectedPublication = new AscDocumentPublication(input.PublicationId, binding.Model.Digest, documents.Count, binding.Model.Digest);
+        var receipt = new AscIngestionReceipt(binding.Target, expectedPublication, input.Input, logicalDigest,
+            binding.Source.Digest, binding.Mapping.Digest, binding.IngestionProfile, documents.Select(document =>
+                new AscMaterializationReference(binding.Target.EntitySetId, document.Id, AscStructuredEvidence.Digest(document.Value))).ToArray());
+        var receiptBytes = Encoding.UTF8.GetByteCount(SerializeReply(input.RequestId, receipt).GetRawText());
+        if (receiptBytes > maximumReceiptBytes)
+            throw new AscException("structured_ingestion_receipt_limit", FormattableString.Invariant(
+                $"The structured ingestion receipt requires {receiptBytes} bytes and exceeds the effective limit of {maximumReceiptBytes} bytes."))
+            { ProviderFailure = AscProviderFailureKind.Rejected };
+
         var publication = await Publisher(provider).PrepareAsync(context, request, ct);
         AscValidation.Require(publication is not null && publication.Id == input.PublicationId && publication.Count == documents.Count
             && AscStructuredEvidence.IsDigest(publication.Digest) && publication.SchemaDigest == binding.Model.Digest
             && publication.Contract == AscDocuments.PublicationContract,
             "invalid_result", "The provider changed the immutable publication evidence.");
-        return new(binding.Target, publication, input.Input, logicalDigest,
-            binding.Source.Digest, binding.Mapping.Digest, binding.IngestionProfile, documents.Select(document =>
-                new AscMaterializationReference(binding.Target.EntitySetId, document.Id, AscStructuredEvidence.Digest(document.Value))).ToArray());
+        return receipt with { Publication = publication };
     }
 
     private void CheckLogicalInputSize(JsonElement logicalData)

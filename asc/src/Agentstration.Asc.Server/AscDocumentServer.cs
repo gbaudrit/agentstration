@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agentstration.Asc.Abstractions;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -86,9 +87,9 @@ public sealed partial class AscDocumentServer(
             AscDocumentValidation.Demand(context, operation);
             AscValidation.Require(context.Policy.DocumentIds is null || binding.Provider is IAscDocumentSubsetProvider,
                 "unsupported_capability", "The provider does not implement governed document subsets.");
-            var result = await ExecuteAsync(binding.Provider, context, operation, call.Arguments, timeout.Token);
+            var maximumReplyBytes = isSingleIngestion ? EffectiveReceiptLimit(parameters.Meta) : context.Policy.MaximumResultBytes;
+            var result = await ExecuteAsync(binding.Provider, context, operation, call.Arguments, maximumReplyBytes, timeout.Token);
             var reply = Reply(id, result);
-            var maximumReplyBytes = isSingleIngestion ? AscDocuments.MaximumIngestionReceiptBytes : context.Policy.MaximumResultBytes;
             AscValidation.Require(JsonSerializer.SerializeToUtf8Bytes(reply.StructuredContent).Length <= maximumReplyBytes,
                 "limit_exceeded", isSingleIngestion ? "The structured ingestion receipt exceeds its byte limit." : "Result exceeds its byte bound; request a smaller page.");
             return reply;
@@ -114,7 +115,17 @@ public sealed partial class AscDocumentServer(
         }
     }
 
-    private async ValueTask<object> ExecuteAsync(IAscDocumentProvider provider, AscDocumentContext context, string operation, JsonElement args, CancellationToken ct)
+    private int EffectiveReceiptLimit(JsonObject? metadata)
+    {
+        if (metadata is null || !metadata.TryGetPropertyValue(AscDocuments.IngestionReceiptLimitMetadata, out var value))
+            return limits.MaximumIngestionReceiptBytes;
+        if (value is not JsonValue json || !json.TryGetValue<int>(out var requested) || requested < 1)
+            throw new AscException("invalid_request", "The requested ingestion receipt limit must be a positive byte count.");
+        return Math.Min(limits.MaximumIngestionReceiptBytes, requested);
+    }
+
+    private async ValueTask<object> ExecuteAsync(IAscDocumentProvider provider, AscDocumentContext context, string operation,
+        JsonElement args, int maximumReplyBytes, CancellationToken ct)
     {
         switch (operation)
         {
@@ -193,7 +204,7 @@ public sealed partial class AscDocumentServer(
                 return group;
             case "ingest":
                 AscValidation.Require(context.ModelBinding?.RelatedSet is null, "invalid_request", "Use atomic related publication for this binding.");
-                return await IngestAsync(provider, context, AscValidation.Parse<AscStructuredIngest>(args), ct);
+                return await IngestAsync(provider, context, AscValidation.Parse<AscStructuredIngest>(args), maximumReplyBytes, ct);
             case "get":
                 await VerifyPublicationAsync(provider, context, ct);
                 var get = AscValidation.Parse<AscDocumentGet>(args);
@@ -297,9 +308,12 @@ public sealed partial class AscDocumentServer(
         catch (Exception ex) when (ex is FormatException or JsonException or NullReferenceException)
         { throw new AscException("invalid_reference", "Invalid continuation."); }
     }
+    private static JsonElement SerializeReply(string requestId, object? data, AscDocumentError? error = null) =>
+        JsonSerializer.SerializeToElement(new AscDocumentReply<object>(AscContract.Version, requestId, data, error), AscContract.JsonOptions);
+
     private static CallToolResult Reply(string requestId, object? data = null, AscDocumentError? error = null)
     {
-        var json = JsonSerializer.SerializeToElement(new AscDocumentReply<object>(AscContract.Version, requestId, data, error), AscContract.JsonOptions);
+        var json = SerializeReply(requestId, data, error);
         return new() { IsError = error is not null, StructuredContent = json, Content = [new TextContentBlock { Text = json.GetRawText() }] };
     }
 }

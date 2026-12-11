@@ -50,6 +50,7 @@ public sealed partial class DataSourceDatasetAcquisitionService
         "structured_ingestion_logical_limit" => "The logical input exceeds the configured ingestion size limit.",
         "structured_ingestion_request_limit" => "The request exceeds the configured ingestion request size limit.",
         "structured_ingestion_records_limit" => "The projected collection exceeds the configured publication record limit.",
+        "structured_ingestion_receipt_limit" => "The structured ingestion receipt exceeds the configured size limit.",
         "data_source_write_outcome_unknown" => "The publication deadline expired before Storage confirmed the write outcome.",
         _ => DataSpaceProviderDiagnostics.Message(code)
     };

@@ -19,7 +19,8 @@ namespace Agentstration.Infrastructure.Knowledge;
 public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publications, IResourceStore resources,
     IArtifactDurableStore durable, IAuthorizationService authorization, ICurrentRequestContext current, IRequestContextScopeFactory scopes,
     IStoredArtifactRegistrar artifacts, TimeProvider? clock = null, StorageContentOptions? options = null,
-    IStructuredIngestion? ingestion = null, IDataSpacePublicationQuery? queries = null, AscStructuredIngestionLimits? ingestionLimits = null) : IKnowledgeOutputPublisher
+    IStructuredIngestion? ingestion = null, IDataSpacePublicationQuery? queries = null, AscStructuredIngestionLimits? ingestionLimits = null,
+    ArtifactStorageReferenceLimits? referenceLimits = null) : IKnowledgeOutputPublisher
 {
     private static KnowledgeProjectionException DocumentLimit(int received, int maximum) => new(
         "knowledge_output_document_limit", FormattableString.Invariant(
@@ -171,6 +172,10 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 var record = DataContracts.Declared(schema, $"dataspace:{plan.Destination.Uid:N}/{plan.Destination.ModelRevisionUid:N}/{plan.EntitySetUid:N}", "application/json")!
                     with
                 { Validated = true };
+                foreach (var (_, receipt) in prepared)
+                    await ingestion!.ValidateRetentionSizeAsync(plan, receipt, reference =>
+                        ArtifactStorageReferences.ValidateSize(Materialization(projection.WorkspaceId, reference), referenceLimits), cancellationToken);
+
                 var total = prepared.Sum(item => item.Receipt.Count);
                 foreach (var (item, receipt) in prepared)
                 {
@@ -195,6 +200,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 progress?.Report((total, total));
             }
             catch (DataSpaceException exception) { throw PublicationError(exception); }
+            catch (ArtifactValidationException exception) { throw new KnowledgeProjectionException(exception.Code, exception.Message, exception); }
         }
         // Validate and prepare the complete set before sealing any newly written output.
         try
@@ -222,9 +228,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 using (scopes.Push(current.Current))
                     artifact = await artifacts.RegisterStoredAsync(new(ArtifactStorageReferences.PublicationIdentity(reference),
                         projection.ProjectionFlowRunId, new(source.ScopeRef!.Value, source.Namespace, source.Kind, source.Name),
-                        projection.Name, item.MediaType, new(new(projection.WorkspaceId), reference.Target,
-                            reference.Key, reference.Version, reference.Length, reference.Sha256, reference)
-                        { RecordContract = item.RecordContract },
+                        projection.Name, item.MediaType, Materialization(projection.WorkspaceId, reference) with { RecordContract = item.RecordContract },
                         ProducerUid: source.Uid, ProducerGeneration: source.Generation, DataContract: item.DataContract,
                         Provenance: item.Provenance), cancellationToken);
                 catalogued.Add(item with
@@ -249,6 +253,9 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
         var warning = received > accepted ? new KnowledgePublicationLimitWarning(received, accepted, structuredLimit) : null;
         return new(catalogued, warning);
     }
+
+    private static ArtifactStorageMaterialization Materialization(Guid workspaceId, StoragePublicationReference reference) =>
+        new(new(workspaceId), reference.Target, reference.Key, reference.Version, reference.Length, reference.Sha256, reference);
 
     private sealed class PublicationProgress(IProgress<(int Processed, int Total)> progress, int completed)
         : IProgress<(int Processed, int Total)>

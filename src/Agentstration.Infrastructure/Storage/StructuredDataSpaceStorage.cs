@@ -114,13 +114,14 @@ internal sealed class StructuredDataSpaceStorage(
             return await remote.ExecuteDocumentsAsync(storage, legacyTarget, effective, execute, timeout.Token);
         }
         catch (AscException ex) when (ex.Code is "structured_ingestion_logical_limit" or "structured_ingestion_request_limit"
-            or "structured_ingestion_records_limit")
+            or "structured_ingestion_records_limit" or "structured_ingestion_receipt_limit")
         {
             var diagnostic = AscValidation.IsProviderDiagnostic(ex.ProviderFailure, ex.Code, ex.Message);
             var message = diagnostic ? ex.Message : ex.Code switch
             {
                 "structured_ingestion_records_limit" => "The projected collection exceeds the storage provider's configured record limit.",
                 "structured_ingestion_request_limit" => "The ingestion request exceeds the storage provider's configured request size limit.",
+                "structured_ingestion_receipt_limit" => "The ingestion receipt exceeds the storage provider's configured size limit.",
                 _ => "The logical input exceeds the storage provider's configured size limit."
             };
             throw new DataSpaceException(ex.Code, message) { IsPublicDiagnostic = diagnostic };

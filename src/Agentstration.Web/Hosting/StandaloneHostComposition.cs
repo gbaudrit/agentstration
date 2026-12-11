@@ -133,6 +133,8 @@ internal static class StandaloneHostCompositionExtensions
             LocalStorageRootDirectory = builder.Configuration[Agentstration.Infrastructure.Storage.LocalStorageOptions.ConfigurationKey],
             Ai = aiOptions,
             Storage = storageOptions,
+            ArtifactStorageReferences = builder.Configuration.GetSection(Agentstration.Artifacts.Contracts.ArtifactStorageReferenceLimits.SectionName)
+                .Get<Agentstration.Artifacts.Contracts.ArtifactStorageReferenceLimits>() ?? new(),
             StorageContent = builder.Configuration.GetSection(Agentstration.Storage.StorageContentOptions.SectionName)
                 .Get<Agentstration.Storage.StorageContentOptions>() ?? new(),
             StructuredIngestion = builder.Configuration.GetSection(Agentstration.Asc.Abstractions.AscStructuredIngestionLimits.SectionName)

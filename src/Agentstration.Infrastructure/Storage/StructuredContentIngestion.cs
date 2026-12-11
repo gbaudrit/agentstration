@@ -172,20 +172,34 @@ internal sealed class StructuredContentIngestion(
             (client, token) => client.SealAsync(new("seal-" + receipt.PublicationId, receipt.PublicationId, receipt.Digest), token), ct);
     }
 
+    public async Task ValidateRetentionSizeAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt,
+        Action<StoragePublicationReference> validate, CancellationToken ct)
+    {
+        await RequireWriteAsync(ct);
+        var target = await spaces.ResolveAsync(plan.Destination, plan.EntitySetUid, ct);
+        // Reserve the largest encoded length and a 64-character digest before the sealed content is readable.
+        validate(RetentionReference(target, plan, receipt) with { Length = storageLimits.MaximumObjectBytes });
+    }
+
     public async Task<StoragePublicationReference> RetainAsync(
         AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct)
     {
         await RequireWriteAsync(ct);
         var target = await spaces.ResolveAsync(plan.Destination, plan.EntitySetUid, ct);
-        var reference = new DataSpaceMaterializationReference(plan.Destination.Address, plan.Destination.Uid,
-            plan.Destination.ModelRevisionUid, plan.EntitySetUid, receipt.PublicationId, receipt.Digest, receipt.ModelDigest,
-            receipt.MappingDigest, receipt.AdaptationDigest, receipt.Members.Select(member => new DataSpaceMaterializedRecord(member.Id, member.ContentDigest)).ToArray());
-        var owner = Consumer(plan);
-        var bytes = await materializations.CollectAsync(target, owner, reference, ct);
-        return new(new(target.Space.Definition.Storage, owner, new(List: false, Stat: false, Read: true)), receipt.PublicationId,
-            receipt.Digest, bytes.Length, StorageRecordSets.Digest(bytes))
-        { DataSpace = reference };
+        var reference = RetentionReference(target, plan, receipt);
+        var bytes = await materializations.CollectAsync(target, reference.Target.Consumer, reference.DataSpace!, ct);
+        return reference with { Length = bytes.Length, Sha256 = StorageRecordSets.Digest(bytes) };
     }
+
+    private StoragePublicationReference RetentionReference(DataSpaceModelTarget target, AcceptedStructuredIngestion plan,
+        StructuredIngestionReceipt receipt) =>
+        new(new(target.Space.Definition.Storage, Consumer(plan), new(List: false, Stat: false, Read: true)), receipt.PublicationId,
+            receipt.Digest, 0, receipt.Digest)
+        {
+            DataSpace = new(plan.Destination.Address, plan.Destination.Uid, plan.Destination.ModelRevisionUid,
+                plan.EntitySetUid, receipt.PublicationId, receipt.Digest, receipt.ModelDigest, receipt.MappingDigest,
+                receipt.AdaptationDigest, receipt.Members.Select(member => new DataSpaceMaterializedRecord(member.Id, member.ContentDigest)).ToArray())
+        };
 
     private async Task<StructuredIngestionReceipt> PrepareBytesAsync(AcceptedStructuredIngestion plan,
         string publicationId, string mediaType, byte[] original, DateTimeOffset notAfter,

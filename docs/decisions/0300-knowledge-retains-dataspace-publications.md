@@ -23,9 +23,10 @@ Snapshot borrows its publication.
 
 New structured outputs use the existing structured ingestion boundary. The
 projection records its admitted design and uses deterministic publication
-identities. It prepares the outputs, seals them, registers their Artifacts and
-only then activates the Snapshot. The logical visibility boundary is the
-Snapshot. Providers can already have sealed publications while Snapshot
+identities. ASC checks that each receipt fits the effective reply budget before
+preparing its publication. Knowledge checks the encoded Artifact references for
+all prepared outputs before sealing them, then registers their Artifacts and
+activates the Snapshot. The logical visibility boundary is the Snapshot. Providers can already have sealed publications while Snapshot
 registration is retried. The existing Flow phase records publication success
 or failure independently of the projection Flow.
 

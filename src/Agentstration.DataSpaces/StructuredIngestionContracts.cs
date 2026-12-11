@@ -57,6 +57,9 @@ public interface IStructuredIngestion
         PrepareAsync(plan, publicationId, mediaType, data, notAfter, ct);
     Task<StructuredIngestionReceipt> PrepareRetainedAsync(AcceptedStructuredIngestion plan, string publicationId,
         StructuredRetainedInput input, DateTimeOffset notAfter, CancellationToken ct);
+    /// <summary>Checks an upper bound for the retained reference before the prepared content becomes readable.</summary>
+    Task ValidateRetentionSizeAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt,
+        Action<StoragePublicationReference> validate, CancellationToken ct);
     Task SealAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct);
     Task<StoragePublicationReference> RetainAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct);
 }

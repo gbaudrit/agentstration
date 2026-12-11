@@ -13,7 +13,8 @@ namespace Agentstration.Infrastructure.Storage;
 /// <summary>Authorized selectable defaults pin new receipts; the independent Artifact backend remains available.</summary>
 public sealed class WorkspaceArtifactStorage(IIdentityStore identities, IResourceStore resources,
     IStorageResolver storages, LocalStoragePaths paths, FileSystemDurableArtifactStore historical,
-    ICurrentRequestContext current, IRequestContextScopeFactory scopes, StorageMaterializedArtifactReader materialized, StorageContentOptions? options = null) : IArtifactDurableStore
+    ICurrentRequestContext current, IRequestContextScopeFactory scopes, StorageMaterializedArtifactReader materialized, StorageContentOptions? options = null,
+    ArtifactStorageReferenceLimits? referenceLimits = null) : IArtifactDurableStore
 {
     private readonly StorageContentOptions limits = options ?? new();
     private const string Prefix = "storage-v1.";
@@ -123,7 +124,7 @@ public sealed class WorkspaceArtifactStorage(IIdentityStore identities, IResourc
     private async Task<ReadOnlyMemory<byte>> ReadCoreAsync(WorkspaceId workspaceId, string opaqueReference, long offset,
         int length, CancellationToken cancellationToken)
     {
-        if (ArtifactStorageReferences.Parse(opaqueReference) is { } stored)
+        if (ArtifactStorageReferences.Parse(opaqueReference, referenceLimits) is { } stored)
             return await materialized.ReadAsync(workspaceId, stored, offset, length, cancellationToken);
         var target = await ResolveAsync(workspaceId, opaqueReference, Operation.Read, cancellationToken);
         if (target.Policy is { } policy && (length < 1 || length > Math.Min(limits.MaximumReadBytes, policy.MaximumReadBytes)))
@@ -132,9 +133,9 @@ public sealed class WorkspaceArtifactStorage(IIdentityStore identities, IResourc
     }
     private async Task<ArtifactBackendStat> StatCoreAsync(WorkspaceId workspaceId, string opaqueReference, CancellationToken cancellationToken)
     {
-        if (ArtifactStorageReferences.Parse(opaqueReference) is { } stored)
+        if (ArtifactStorageReferences.Parse(opaqueReference, referenceLimits) is { } stored)
         {
-            _ = await materialized.ReadAsync(workspaceId, stored, 0, Math.Max(1, (int)stored.Length), cancellationToken);
+            _ = await materialized.ReadAsync(workspaceId, stored, 0, 1, cancellationToken);
             return new(stored.Length, stored.Sha256);
         }
         var target = await ResolveAsync(workspaceId, opaqueReference, Operation.Stat, cancellationToken);
@@ -157,7 +158,7 @@ public sealed class WorkspaceArtifactStorage(IIdentityStore identities, IResourc
 
     public Task<int> MaximumChunkBytesAsync(WorkspaceId workspaceId, string reference, bool write, CancellationToken cancellationToken) => GuardAsync(async () =>
     {
-        if (ArtifactStorageReferences.Parse(reference) is { } stored)
+        if (ArtifactStorageReferences.Parse(reference, referenceLimits) is not null)
         {
             if (write) throw new ArtifactValidationException("artifact_materialization_immutable", "A produced Artifact cannot be overwritten.");
             return Math.Min(limits.TransferChunkBytes, limits.MaximumReadBytes);
@@ -167,12 +168,13 @@ public sealed class WorkspaceArtifactStorage(IIdentityStore identities, IResourc
             : Math.Min(limits.TransferChunkBytes, write ? Math.Min(limits.MaximumWriteBytes, target.Policy.MaximumWriteBytes) : Math.Min(limits.MaximumReadBytes, target.Policy.MaximumReadBytes));
     });
 
-    internal static StorageRevisionReference? StorageReference(string reference) => ArtifactStorageReferences.Parse(reference)?.Target.Storage ?? Parse(reference)?.Storage;
+    internal static StorageRevisionReference? StorageReference(string reference, ArtifactStorageReferenceLimits? referenceLimits) =>
+        ArtifactStorageReferences.Parse(reference, referenceLimits)?.Target.Storage ?? Parse(reference)?.Storage;
 
     private async Task<Target> ResolveAsync(WorkspaceId workspaceId, string reference,
         Operation operation, CancellationToken cancellationToken)
     {
-        if (ArtifactStorageReferences.Parse(reference) is not null)
+        if (ArtifactStorageReferences.Parse(reference, referenceLimits) is not null)
             throw new ArtifactValidationException("artifact_materialization_immutable", "A produced Artifact cannot be overwritten.");
         var value = Parse(reference);
         if (value is null) return new(historical, reference, "", null, null);
@@ -259,7 +261,8 @@ public sealed class WorkspaceArtifactStorage(IIdentityStore identities, IResourc
     }
 }
 
-public sealed class ArtifactStorageUsageProvider(IResourceStore resources, IRequestContextScopeFactory scopes) : IStorageUsageProvider
+public sealed class ArtifactStorageUsageProvider(IResourceStore resources, IRequestContextScopeFactory scopes,
+    ArtifactStorageReferenceLimits? referenceLimits = null) : IStorageUsageProvider
 {
     public async Task<IReadOnlyList<StorageUsage>> GetUsagesAsync(ScopedResourceAddress storage, CancellationToken cancellationToken = default)
     {
@@ -267,7 +270,7 @@ public sealed class ArtifactStorageUsageProvider(IResourceStore resources, IRequ
         var selected = await resources.GetExactAsync<StorageResource>(storage, cancellationToken);
         if (selected is null) return [];
         return (await resources.ListAllAsync<FlowRunArtifactResource>(ArtifactResourceKinds.FlowRunArtifact, cancellationToken))
-            .Where(item => WorkspaceArtifactStorage.StorageReference(item.Value.Receipt.OpaqueReference) is { } reference
+            .Where(item => WorkspaceArtifactStorage.StorageReference(item.Value.Receipt.OpaqueReference, referenceLimits) is { } reference
                 && reference.Storage == storage && reference.StorageUid == selected.Value.Uid)
             .Select(item => new StorageUsage(item.Value.Kind, item.Value.Name, item.Value.Name,
                 $"/artifacts/durable/{item.Value.ArtifactId}"))

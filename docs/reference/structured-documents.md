@@ -34,8 +34,18 @@ For a process environment override, use keys such as `Agentstration__StructuredI
 | `MaximumDefinitionBytes` | 64 KiB | An effective model, logical source schema, mapping or adaptation definition. |
 | `MaximumRequestBytes` | 100,000 bytes | Protected binding requests and ordinary document operations. |
 | `MaximumIngestionRequestBytes` | 11 MiB | Full MCP request budget for ingestion and document publication, including protocol overhead. |
+| `MaximumIngestionReceiptBytes` | 4 MiB | Structured ASC reply for the member evidence of a single-entity-set ingestion. |
 
-An ordinary query response keeps its page byte budget. Single-set ingestion receipts have a separate 4 MiB wire bound for exact member evidence.
+Query responses use the Storage page budget. For a single-set ingestion, ASC
+uses the smaller of the Web and provider receipt limits, and rejects an oversized
+receipt before calling the provider to prepare the publication.
+
+Set `Agentstration:ArtifactStorageReferences:MaximumDataSpaceReferenceCharacters`
+in Web or AppHost to change the DataSpace Artifact reference limit of 2,500,000
+encoded characters. The same setting applies to registration and reads. Before
+sealing any new Knowledge publication, Web checks each reference and reserves
+space for the maximum encoded content length. Keep enough room for retained
+references when reducing this setting.
 
 HTTP acquisition and XML adaptation also enforce their own configured
 `DataSourceContent`, `FunctionContent` and `XmlContent` budgets. Retained
