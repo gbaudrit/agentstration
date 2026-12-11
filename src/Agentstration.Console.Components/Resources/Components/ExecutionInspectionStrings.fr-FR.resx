@@ -38,7 +38,8 @@
   <data name="StepOrCall" xml:space="preserve"><value>Étape ou appel</value></data>
   <data name="Cumulative" xml:space="preserve"><value>Cumul</value></data>
   <data name="RunTotal" xml:space="preserve"><value>Total de l’exécution</value></data>
-  <data name="OpenStep" xml:space="preserve"><value>Ouvrir l’étape {0} dans le graphe</value></data>
+  <data name="OpenStep" xml:space="preserve"><value>Ouvrir dans le graphe ({0})</value></data>
+  <data name="OpenInGraph" xml:space="preserve"><value>Ouvrir dans le graphe</value></data>
   <data name="EstimatedTokens" xml:space="preserve"><value>Résultat estimé à ≈ {0} tokens</value></data>
   <data name="Collecting" xml:space="preserve"><value>Collecte des compteurs en cours.</value></data>
   <data name="UsageUnavailable" xml:space="preserve"><value>La consommation de tokens est indisponible.</value></data>

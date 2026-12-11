@@ -76,11 +76,17 @@
             <th scope="row">
                 @if (row.Children is { Count: > 0 })
                 {
-                    <button class="text-button" type="button" aria-expanded="@(!collapsed.Contains(row.Key))" @onclick="() => ToggleGroup(row.Key)">
-                        <UiIcon Name="@(collapsed.Contains(row.Key) ? "chevron-right" : "chevron-down")" />
-                        @Label(row)
-                    </button>
-                    @if (row.Link is not null) { <a class="icon-button step-link" href="@row.Link" aria-label="@T("OpenStep", Label(row))" title="@T("OpenStep", Label(row))"><UiIcon Name="arrow-right" /></a> }
+                    var groupExpanded = !collapsed.Contains(row.Key);
+                    <div class="token-step-heading">
+                        <button class="text-button token-step-toggle" type="button" aria-expanded="@groupExpanded.ToString().ToLowerInvariant()" @onclick="() => ToggleGroup(row.Key)">
+                            <UiIcon Name="@(groupExpanded ? "chevron-down" : "chevron-right")" />
+                            @Label(row)
+                        </button>
+                        @if (row.Link is not null)
+                        {
+                            <a class="resource-name-link token-step-link" href="@row.Link" aria-label="@T("OpenStep", Label(row))">@T("OpenInGraph")</a>
+                        }
+                    </div>
                 }
                 else if (row.ToolAttempts is { } attempts)
                 {

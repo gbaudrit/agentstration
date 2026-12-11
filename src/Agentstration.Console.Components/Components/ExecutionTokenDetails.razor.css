@@ -17,8 +17,18 @@ tfoot { font-weight: 700; }
 .token-child th { padding-inline-start: 1.8rem; font-weight: 500; }
 small { display: block; font-weight: 400; }
 .token-row-meta { display: flex; flex-wrap: wrap; column-gap: .65rem; }
-.step-link { margin-inline-start: var(--space-2); }
-th button.text-button { display: inline-flex; gap: var(--space-1); align-items: center; text-align: start; }
+.token-step-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+.token-step-toggle.text-button {
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: center;
+    min-width: 0;
+    color: var(--text);
+    font: inherit;
+    text-align: start;
+    white-space: normal;
+}
+.token-step-link { font-size: var(--font-size-sm); font-weight: 400; }
 th ::deep .ui-icon { width: 1rem; height: 1rem; flex: none; }
 .token-call-open { background: var(--surface-2); }
 .token-call-row th { padding-block: var(--space-1); }

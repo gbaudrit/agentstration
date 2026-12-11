@@ -133,6 +133,26 @@ export class FlowObservabilityPage {
     const breakdown = this.page.getByRole('region', { name: ExecutionInspectionTextByLocale['en-US'].tokens, exact: true });
     await expect(breakdown.getByRole('table')).toBeVisible();
     await expect.poll(() => breakdown.getByRole('row').count()).toBeGreaterThan(3);
+    if (owner === 'flow') {
+      const step = breakdown.locator('.token-step-heading').first();
+      const graphLink = step.getByRole('link', { name: ExecutionInspectionTextByLocale['en-US'].openInGraph });
+      await expect(graphLink).toHaveAttribute('href', /[?&]step=[^&#]+.*#overview$/);
+      const linkWidth = (await graphLink.boundingBox())!.width;
+      const rowWidth = (await step.boundingBox())!.width;
+      expect(linkWidth).toBeLessThan(rowWidth);
+      const toggle = step.getByRole('button');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(graphLink).toBeVisible();
+    }
+    await selectResourceSection(this.page, 'overview');
+  }
+
+  public async inspectFlowTools(): Promise<void> {
+    await selectResourceSection(this.page, 'tools');
+    const tools = this.page.getByRole('region', { name: ExecutionInspectionTextByLocale['en-US'].toolCalls, exact: true });
+    await expect(tools.getByRole('heading', { name: ExecutionInspectionTextByLocale['en-US'].toolCalls })).toBeVisible();
     await selectResourceSection(this.page, 'overview');
   }
 

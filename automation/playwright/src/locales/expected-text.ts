@@ -2,9 +2,9 @@ export const SupportedTestLocales = ['en-US', 'fr-FR'] as const;
 export type SupportedTestLocale = typeof SupportedTestLocales[number];
 
 export const ExecutionInspectionTextByLocale = {
-  'en-US': { tokens: 'Tokens', runDraft: 'Run draft', retainToolArguments: 'Retain tool arguments', retainToolResponse: 'Retain tool responses', retainModelPrompt: 'Retain model prompts' },
-  'fr-FR': { tokens: 'Tokens', runDraft: 'Exécuter le brouillon', retainToolArguments: 'Conserver les arguments des outils', retainToolResponse: 'Conserver les réponses des outils', retainModelPrompt: 'Conserver les prompts du modèle' },
-} satisfies Record<SupportedTestLocale, { tokens: string; runDraft: string; retainToolArguments: string; retainToolResponse: string; retainModelPrompt: string }>;
+  'en-US': { tokens: 'Tokens', toolCalls: 'Tool calls', openInGraph: 'Open in the graph', runDraft: 'Run draft', retainToolArguments: 'Retain tool arguments', retainToolResponse: 'Retain tool responses', retainModelPrompt: 'Retain model prompts' },
+  'fr-FR': { tokens: 'Tokens', toolCalls: 'Appels d’outils', openInGraph: 'Ouvrir dans le graphe', runDraft: 'Exécuter le brouillon', retainToolArguments: 'Conserver les arguments des outils', retainToolResponse: 'Conserver les réponses des outils', retainModelPrompt: 'Conserver les prompts du modèle' },
+} satisfies Record<SupportedTestLocale, { tokens: string; toolCalls: string; openInGraph: string; runDraft: string; retainToolArguments: string; retainToolResponse: string; retainModelPrompt: string }>;
 
 export const AgentOverviewMetricsByLocale = {
   'en-US': ['Desired generation', 'Active generation', 'Deployment'],
