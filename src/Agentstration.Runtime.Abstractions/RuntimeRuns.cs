@@ -161,6 +161,9 @@ public sealed record RuntimeRun
     public ResourceScopeRef ExecutionScopeRef => Scope.ScopeRef;
 }
 
+public sealed record RuntimeDeferredToolObservation(Guid BatchId, int AssignmentAttempt, int CallCount,
+    int? CallNumber = null, string? ToolId = null, string? ErrorCode = null);
+
 public sealed record RuntimeRunEvent
 {
     public required ResourceScopeRef ScopeRef { get; init; }
@@ -179,6 +182,7 @@ public sealed record RuntimeRunEvent
     public RuntimeRunState? State { get; init; }
     public RuntimeToolCall? ToolCall { get; init; }
     public RuntimeModelCall? ModelCall { get; init; }
+    public RuntimeDeferredToolObservation? DeferredTool { get; init; }
 }
 
 public sealed record StoredRuntimeRun(RuntimeRun Value, string ETag, DateTimeOffset UpdatedAt);

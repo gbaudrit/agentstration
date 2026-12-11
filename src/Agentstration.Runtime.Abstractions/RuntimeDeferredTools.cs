@@ -25,6 +25,7 @@ public sealed record RuntimeDeferredToolWork(
     public TimeSpan AttemptTimeout { get; init; } = TimeSpan.FromSeconds(90);
     public DateTimeOffset? DeadlineAt { get; init; }
     public bool ExpiredWithoutResult { get; init; }
+    public string? OutcomeCode { get; init; }
     public bool ReplaySafe { get; init; }
     public int AttemptNumber { get; init; }
 
@@ -42,6 +43,7 @@ public sealed record RuntimeDeferredToolWork(
                 AttemptNumber = AttemptNumber,
                 LeaseExpiresAt = LeaseExpiresAt,
                 ProtectedResult = null,
+                OutcomeCode = null,
                 ExpiredWithoutResult = false
             }))
             return false;
@@ -49,7 +51,7 @@ public sealed record RuntimeDeferredToolWork(
         if (state == RuntimeAssignmentState.WaitingForTool)
             return IsEligibleForAttempt(now) && next.ExecutionId is not null && next.ExecutionId != ExecutionId
                 && next.AttemptNumber == AttemptNumber + 1 && next.LeaseExpiresAt > now
-                && next.ProtectedResult is null && !next.ExpiredWithoutResult;
+                && next.ProtectedResult is null && next.OutcomeCode is null && !next.ExpiredWithoutResult;
 
         if (state != RuntimeAssignmentState.Pending || next.LeaseExpiresAt is not null
             || next.ExecutionId != ExecutionId || next.AttemptNumber != AttemptNumber || string.IsNullOrEmpty(next.ProtectedResult))

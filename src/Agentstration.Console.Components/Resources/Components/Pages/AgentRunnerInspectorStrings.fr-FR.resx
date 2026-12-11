@@ -60,4 +60,9 @@
   <data name="RunState.TimedOut" xml:space="preserve"><value>Délai dépassé</value></data>
   <data name="ExecutionScope" xml:space="preserve"><value>Portée d’exécution</value></data>
   <data name="DefinitionScope" xml:space="preserve"><value>Périmètre de définition</value></data>
+  <data name="RunState.WaitingForTool" xml:space="preserve"><value>En attente des outils</value></data>
+  <data name="DeferredBatchWaiting" xml:space="preserve"><value>Worker libéré pendant l’attente de {0} appel(s) d’outil</value></data>
+  <data name="DeferredBatchResumed" xml:space="preserve"><value>Reprise lors de la tentative d’affectation {0}</value></data>
+  <data name="DeferredCallSucceeded" xml:space="preserve"><value>Appel d’outil {0} sur {1} terminé</value></data>
+  <data name="DeferredCallFailed" xml:space="preserve"><value>Échec de l’appel d’outil {0} sur {1}</value></data>
 </root>

@@ -93,6 +93,17 @@ internal sealed partial class AwpAssignmentExecutor(
                 PersistArguments = material.Execution.PersistToolArguments
             })
         { DeferredTool = deferred }, cancellationToken);
+        await session.AppendEventAsync(AwpExecutionEventKind.Diagnostic, location,
+            JsonSerializer.SerializeToElement(new
+            {
+                model = result.ModelName,
+                inputTokens = result.Usage?.InputTokens,
+                outputTokens = result.Usage?.OutputTokens,
+                finishReason = chatClient.LastFinishReason,
+                responseContentCount = chatClient.LastResponseContentCount,
+                responseTextLength = chatClient.LastResponseTextLength,
+                totalTokens = result.Usage?.TotalTokens
+            }), null, cancellationToken);
         if (result.Suspension is { } suspension)
         {
             await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
@@ -113,17 +124,6 @@ internal sealed partial class AwpAssignmentExecutor(
             await session.AppendEventAsync(AwpExecutionEventKind.ResponseDelta, location,
                 JsonSerializer.SerializeToElement(new { content = result.Output }), null, cancellationToken);
         await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
-        await session.AppendEventAsync(AwpExecutionEventKind.Diagnostic, location,
-            JsonSerializer.SerializeToElement(new
-            {
-                model = result.ModelName,
-                inputTokens = result.Usage?.InputTokens,
-                outputTokens = result.Usage?.OutputTokens,
-                finishReason = chatClient.LastFinishReason,
-                responseContentCount = chatClient.LastResponseContentCount,
-                responseTextLength = chatClient.LastResponseTextLength,
-                totalTokens = result.Usage?.TotalTokens
-            }), null, cancellationToken);
         EnsureFinalResponse(result, chatClient);
         return new AwpAssignmentExecutionResult(AgentResultValue(material.Agent, result.Output ?? string.Empty,
             responseContract, material.RunId, material.Agent.ParticipantId));

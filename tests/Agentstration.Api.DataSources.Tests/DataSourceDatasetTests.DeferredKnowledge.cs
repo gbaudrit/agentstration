@@ -192,6 +192,14 @@ public sealed partial class DataSourceDatasetTests
             Assert.IsTrue(completed.ExecutionEvents.Any(value => value.Kind == "RunCompleted"));
             var runEvents = await runs.ListEventsExactAsync(deferred.ExecutionScopeRef, deferred.Id, 0, ct);
             Assert.IsTrue(runEvents.Any(value => value.Kind == RuntimeRunEventKind.RunCompleted && value.State == RuntimeRunState.Succeeded));
+            var deferredEvents = runEvents.Where(value => value.DeferredTool?.BatchId == waiting.DeferredBatch!.Id).ToArray();
+            Assert.HasCount(3, deferredEvents);
+            Assert.AreEqual(RuntimeRunState.WaitingForTool, deferredEvents[0].State);
+            Assert.AreEqual(1, deferredEvents[1].DeferredTool!.CallNumber);
+            Assert.IsNull(deferredEvents[1].DeferredTool!.ErrorCode);
+            Assert.AreEqual(RuntimeRunState.Running, deferredEvents[2].State);
+            Assert.AreEqual(2, deferredEvents[2].DeferredTool!.AssignmentAttempt);
+            Assert.IsTrue(deferredEvents.All(value => value.ToolCall is null && value.Content is null));
             Assert.AreEqual(waiting.DeferredBatch!.Calls.Single().CallId, probe.Results["deferred"].CallId);
             Assert.AreEqual(source.Snapshot, probe.Results["deferred"].Value.GetProperty("snapshotId").GetString());
             Assert.AreEqual(source.Snapshot, probe.Results["immediate"].Value.GetProperty("snapshotId").GetString());
@@ -222,6 +230,26 @@ public sealed partial class DataSourceDatasetTests
                 Assert.AreEqual(RuntimeRunState.Failed, (await FinishedAsync(invalidLot)).Status.State);
                 Assert.IsNull((await AssignmentAsync(invalidLot)).DeferredBatch);
                 Assert.IsFalse(probe.Results.ContainsKey("unsupported-lot"));
+
+                var cancelled = await SubmitAsync("cancelled", source.Snapshot, deferredAgent);
+                var suspended = await AssignmentAsync(cancelled);
+                while (suspended.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.Assigned)
+                {
+                    await Task.Delay(25, ct);
+                    suspended = await AssignmentAsync(cancelled);
+                }
+                Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, suspended.State);
+                for (var index = 0; index < 2; index++)
+                {
+                    using var response = await client.PostAsync($"/api/runtime/runs/{cancelled.Id}/cancel", null, ct);
+                    Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+                }
+                var cancelledAssignment = await AssignmentAsync(cancelled);
+                Assert.AreEqual(RuntimeAssignmentState.Cancelled, cancelledAssignment.State);
+                Assert.HasCount(1, cancelledAssignment.Attempts);
+                var cancelledEvents = await runs.ListEventsExactAsync(cancelled.ExecutionScopeRef, cancelled.Id, 0, ct);
+                Assert.HasCount(1, cancelledEvents.Where(value => value.Kind == RuntimeRunEventKind.RunCompleted && value.State == RuntimeRunState.Cancelled));
+                Assert.IsNull(cancelledAssignment.DeferredBatch!.Next!.ProtectedArguments);
             }
         }
         finally

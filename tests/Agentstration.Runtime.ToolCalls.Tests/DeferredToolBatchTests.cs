@@ -30,6 +30,27 @@ public sealed class DeferredToolBatchTests
     }
 
     [TestMethod]
+    public void RuntimeUsageCountsEachCompletedTurnOnceAcrossAssignmentAttempts()
+    {
+        var firstTurn = Guid.NewGuid();
+        var now = DateTimeOffset.UnixEpoch;
+        RuntimeAssignmentExecutionEvent Diagnostic(Guid turn, int input, int output) => new()
+        {
+            EventId = Guid.NewGuid(), AttemptEventSequence = 1, OccurredAt = now, Kind = "Diagnostic", RunId = "run",
+            TurnId = turn, Payload = JsonSerializer.SerializeToElement(new { inputTokens = input, outputTokens = output })
+        };
+        var duplicate = Diagnostic(firstTurn, 10, 4);
+        var assignment = new RuntimeWorkerAssignment
+        {
+            Id = new(Guid.NewGuid()), WorkspaceId = new(Guid.NewGuid()), TargetRunId = "run", RuntimeCapability = "runtime",
+            RuntimeCapabilityVersion = "1", ExecutionMaterialVersion = "1", ExecutionMaterialId = "material",
+            ExecutionMaterialDigest = "digest", CreatedAt = now, UpdatedAt = now,
+            ExecutionEvents = [duplicate, duplicate, Diagnostic(Guid.NewGuid(), 15, 5)]
+        };
+        Assert.AreEqual(new AgentExecutionUsage(25, 9, null), assignment.GetRuntimeRunUsage());
+    }
+
+    [TestMethod]
     [DataRow(RuntimeStreamingMode.Disabled)]
     [DataRow(RuntimeStreamingMode.Enabled)]
     public async Task MixedBatchResumesInOrderAndSuspendsAgain(RuntimeStreamingMode streaming)

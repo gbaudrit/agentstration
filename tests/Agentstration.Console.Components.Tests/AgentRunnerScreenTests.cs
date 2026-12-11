@@ -115,6 +115,21 @@ public sealed class AgentRunnerScreenTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Waiting for Tools", true)]
+    [DataRow("fr-FR", "En attente des outils", false)]
+    public void WaitingRunExposesCancellationAccordingToTheScopedPermission(string locale, string waiting, bool canExecute)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var handler = new Handler { RecordedState = RuntimeRunState.WaitingForTool };
+        using var context = Context(handler, canWrite: canExecute);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/runs/recorded?scopeRef=" + Uri.EscapeDataString(Execution.Value) + "#overview");
+        var rendered = context.Render<AgentRunner>(parameters => parameters.Add(page => page.RunId, "recorded"));
+        rendered.WaitForElement("[data-run-state=WaitingForTool]");
+        Assert.AreEqual(waiting, rendered.FindComponent<ResourceDetailsTemplate>().Instance.StatusText);
+        Assert.AreEqual(!canExecute, rendered.Find(".resource-header .resource-action-bar button.button-danger").HasAttribute("disabled"));
+    }
+
+    [TestMethod]
     public async Task AnOldAgentReplyCannotReplaceTheNextResource()
     {
         var pending = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -230,7 +245,15 @@ public sealed class AgentRunnerScreenTests
             Generation = 7,
             Definition = new() { DisplayName = "Fixture Agent", Description = "Current definition", Instructions = "Respond deterministically", ModelProfile = new("current-profile", Owner), RuntimeProfile = new("maf-builtin", Owner) }
         };
-        public RuntimeRun Stored => Run("recorded", new("runner", 2) { Namespace = new("team"), ScopeRef = Owner, ResourceUid = Agent.Uid });
+        public RuntimeRunState RecordedState { get; init; } = RuntimeRunState.Succeeded;
+        public RuntimeRun Stored
+        {
+            get
+            {
+                var run = Run("recorded", new("runner", 2) { Namespace = new("team"), ScopeRef = Owner, ResourceUid = Agent.Uid });
+                return run with { Status = run.Status with { State = RecordedState } };
+            }
+        }
         public CreateRuntimeRunRequest? Created { get; private set; }
         public bool DenyObservation { get; init; }
         public int AgentReads { get; private set; }

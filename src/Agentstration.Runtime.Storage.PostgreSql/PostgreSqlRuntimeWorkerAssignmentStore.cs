@@ -189,7 +189,12 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             };
             Apply(document, assignment, Convert.ToHexString(ownershipTokenDigest), leaseExpiresAt);
             if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
+            {
                 await SetRunStateAsync(context, assignment, RuntimeRunState.Running, acquiredAt, null, null, cancellationToken);
+                if (assignment.DeferredBatch is { Next: null } resumed)
+                    await AppendRunStateEventAsync(context, assignment, attempt.Id.Value, RuntimeRunState.Running, acquiredAt,
+                        "Resumed after a deferred Tool batch.", cancellationToken, new(resumed.Id, assignment.Attempts.Count, resumed.Calls.Count));
+            }
             try
             {
                 await context.SaveChangesAsync(cancellationToken);
@@ -410,7 +415,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         }, null, null);
         await SetRunStateAsync(context, assignment, RuntimeRunState.WaitingForTool, observedAt, null, null, cancellationToken);
         await AppendRunStateEventAsync(context, assignment, batch.Id, RuntimeRunState.WaitingForTool, observedAt,
-            "Waiting for a deferred Tool result.", cancellationToken);
+            "Waiting for a deferred Tool result.", cancellationToken, new(batch.Id, assignment.Attempts.Count, batch.Calls.Count));
         await SaveAsync(context, cancellationToken);
     }
 
@@ -431,6 +436,12 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             DeferredBatch = updated,
             UpdatedAt = observedAt
         }, null, null);
+        if (nextState == RuntimeAssignmentState.Pending)
+        {
+            var position = batch.Calls.Count(call => call.ProtectedResult is not null) + 1;
+            await AppendRunStateEventAsync(context, assignment, work.Id, null, observedAt, null, cancellationToken,
+                new(batch.Id, assignment.Attempts.Count, batch.Calls.Count, position, work.ToolId, work.OutcomeCode));
+        }
         try { await SaveAsync(context, cancellationToken); }
         catch (RuntimeRunConcurrencyException) { return false; }
         return true;
@@ -460,7 +471,11 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
                 assignment = assignment with { State = RuntimeAssignmentState.Cancelled };
             Apply(document, assignment, document.OwnershipTokenDigest, assignment.CurrentAttempt?.LeaseExpiresAt);
             if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
+            {
                 await SetRunStateAsync(context, assignment, RuntimeRunState.Cancelled, requestedAt, null, "Cancelled by the caller.", cancellationToken);
+                if (assignment.State == RuntimeAssignmentState.Cancelled)
+                    await AppendRunStateEventAsync(context, assignment, Guid.NewGuid(), RuntimeRunState.Cancelled, requestedAt, "Run cancelled", cancellationToken);
+            }
             await SaveAsync(context, cancellationToken);
             return Deserialize(document);
         }, cancellationToken);
@@ -802,7 +817,8 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         var run = JsonSerializer.Deserialize<RuntimeRun>(document.Payload, JsonOptions)
             ?? throw new InvalidOperationException($"Stored runtime run '{document.RunId}' is invalid.");
         if (run.Status.State.IsTerminal() && run.Status.State != RuntimeRunState.Cancelled) return;
-        var usage = state.IsTerminal() ? assignment.GetRuntimeRunUsage() : null;
+        var usage = assignment.DeferredBatch is not null || state.IsTerminal() || state == RuntimeRunState.WaitingForTool
+            ? assignment.GetRuntimeRunUsage() : null;
         var status = run.Status with
         {
             State = state,
@@ -826,10 +842,11 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         RuntimeRunDbContext context,
         RuntimeWorkerAssignment assignment,
         Guid eventId,
-        RuntimeRunState state,
+        RuntimeRunState? state,
         DateTimeOffset timestamp,
-        string message,
-        CancellationToken cancellationToken)
+        string? message,
+        CancellationToken cancellationToken,
+        RuntimeDeferredToolObservation? deferredTool = null)
     {
         var sequence = (await context.Events.Where(value => value.ScopeRef == assignment.ExecutionScopeRef.Value
             && value.RunId == assignment.TargetRunId).MaxAsync(value => (long?)value.Sequence, cancellationToken) ?? 0) + 1;
@@ -839,7 +856,8 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             Sequence = sequence,
             EventId = eventId,
             RunId = assignment.TargetRunId,
-            Kind = state == RuntimeRunState.WaitingForTool ? RuntimeRunEventKind.StatusChanged : RuntimeRunEventKind.RunCompleted,
+            Kind = state is { } current && current.IsTerminal() ? RuntimeRunEventKind.RunCompleted : RuntimeRunEventKind.StatusChanged,
+            DeferredTool = deferredTool,
             Timestamp = timestamp,
             Message = message,
             State = state

@@ -37,8 +37,8 @@ public sealed class RuntimeDeferredToolExecutor(
 
         if (!work.IsEligibleForAttempt(now))
         {
-            await CompleteAsync(candidate, work, Error(work.ExecutionId is null
-                ? "deferred_tool_total_timeout" : "deferred_tool_outcome_uncertain"), true, cancellationToken);
+            var expiration = work.ExecutionId is null ? "deferred_tool_total_timeout" : "deferred_tool_outcome_uncertain";
+            await CompleteAsync(candidate, work, Error(expiration), expiration, true, cancellationToken);
             return;
         }
 
@@ -69,21 +69,25 @@ public sealed class RuntimeDeferredToolExecutor(
 
         using var limit = new CancellationTokenSource(budget, clock);
         using var execution = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, guard.Token);
-        var result = await InvokeAsync(current, claim, arguments, execution.Token, cancellationToken);
+        var (result, code) = await InvokeAsync(current, claim, arguments, execution.Token, cancellationToken);
         if (result.GetRawText().Length > 1_048_576)
-            result = Error("deferred_tool_result_too_large");
-        await CompleteAsync(owned, claim, result, false, cancellationToken);
+        {
+            code = "deferred_tool_result_too_large";
+            result = Error(code);
+        }
+        await CompleteAsync(owned, claim, result, code, false, cancellationToken);
     }
 
     private async Task CompleteAsync(StoredRuntimeWorkerAssignment owned, RuntimeDeferredToolWork work,
-        JsonElement result, bool expired, CancellationToken cancellationToken)
+        JsonElement result, string? code, bool expired, CancellationToken cancellationToken)
     {
         var assignment = owned.Value;
         var completed = work with
         {
             ProtectedResult = payloads.Protect(assignment.ExecutionScopeRef, assignment.Id, work.CheckpointId + "/" + work.Id.ToString("N") + "/result", result),
             LeaseExpiresAt = null,
-            ExpiredWithoutResult = expired
+            ExpiredWithoutResult = expired,
+            OutcomeCode = code
         };
         if (await store.TryUpdateDeferredToolAsync(owned, completed, RuntimeAssignmentState.Pending,
             clock.GetUtcNow(), cancellationToken))
@@ -95,7 +99,7 @@ public sealed class RuntimeDeferredToolExecutor(
         }
     }
 
-    private async Task<JsonElement> InvokeAsync(RuntimeWorkerAssignment assignment, RuntimeDeferredToolWork claim, string protectedArguments,
+    private async Task<(JsonElement Result, string? Code)> InvokeAsync(RuntimeWorkerAssignment assignment, RuntimeDeferredToolWork claim, string protectedArguments,
         CancellationToken executionToken, CancellationToken stoppingToken)
     {
         try
@@ -113,7 +117,7 @@ public sealed class RuntimeDeferredToolExecutor(
                 PersistResponse = false,
                 DeferredInvocationId = claim.ExecutionId
             }, executionToken);
-            return result ?? JsonSerializer.SerializeToElement<object?>(null);
+            return (result ?? JsonSerializer.SerializeToElement<object?>(null), null);
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
         {
@@ -126,7 +130,7 @@ public sealed class RuntimeDeferredToolExecutor(
             if (logger.IsEnabled(LogLevel.Warning))
                 logger.LogWarning("Deferred Tool execution returned {Code} for Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, CallId {CallId}",
                     code, assignment.TargetRunId, assignment.Id.Value, claim.TurnId, claim.CallId);
-            return Error(code);
+            return (Error(code), code);
         }
     }
 
