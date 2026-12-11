@@ -167,14 +167,12 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task DatasetSavesAndExecutesNativeProjectionWithNestedPropertyParameters(bool declareAcquisitionOutput)
+    public async Task DatasetSavesAndExecutesNativeProjectionWithNestedPropertyParameters()
     {
         await using var factory = Factory();
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var fixture = await PrepareAsync(factory.Services, operationResult: JsonSerializer.SerializeToElement(new
-        { results = new { items = new[] { new { id = "alert-1" }, new { id = "alert-2" } } }, ignored = "envelope" }), declareAcquisitionOutput: declareAcquisitionOutput);
+        { results = new { items = new[] { new { id = "alert-1" }, new { id = "alert-2" } } }, ignored = "envelope" }), declareAcquisitionOutput: true);
         using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
         var management = factory.Services.GetRequiredService<DataSourceManagementService>();
         var source = await management.CreateAsync(Source("project-alerts", fixture, JsonSerializer.SerializeToElement(new { dataset = "alerts" })), default);

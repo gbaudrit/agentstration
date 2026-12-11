@@ -11,6 +11,29 @@ namespace Agentstration.DataSources.Tests;
 public sealed class DatasetJsonProjectionTests
 {
     [TestMethod]
+    public async Task NestedPropertyMappingPublishesOnlyTheSelectedRecordsInOrder()
+    {
+        var envelope = JsonSerializer.Deserialize<JsonElement>("""
+            {"results":{"items":[{"id":"alert-2"},{"id":"alert-1"}]},"ignored":"envelope"}
+            """);
+        var function = new JsonProjectContentFunction(
+            artifacts: null!, durable: null!, current: null!, scopes: null!, execution: new NativeFunctionExecutionContext());
+        var input = JsonSerializer.SerializeToElement(new
+        {
+            value = envelope,
+            properties = new[] { new { name = "results", path = "/results/items" } }
+        });
+
+        var projected = await function.ExecuteAsync(input, default);
+        var records = JsonRecordProjection.Normalize(projected, rootContract: null);
+        var bytes = StorageRecordSets.Encode(records.Value.EnumerateArray().ToArray());
+
+        using var published = JsonDocument.Parse(bytes);
+        var expected = JsonSerializer.Deserialize<JsonElement>("""[{"results":[{"id":"alert-2"},{"id":"alert-1"}]}]""");
+        Assert.IsTrue(JsonElement.DeepEquals(expected, published.RootElement), published.RootElement.GetRawText());
+    }
+
+    [TestMethod]
     [DataRow("/results/items", false, """[{"selected":[{"id":"a","active":true},{"id":"b","active":false}]}]""")]
     [DataRow("/name", false, """[{"selected":"alerts"}]""")]
     [DataRow("/results", false, """[{"selected":{"total":2,"items":[{"id":"a","active":true},{"id":"b","active":false}]}}]""")]

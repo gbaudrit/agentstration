@@ -40,7 +40,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
         var maximumRecords = output.DocumentCollectionUid is null ? StorageRecordSets.MaximumRecords : limits.MaximumRecordsPerPublication;
         var structured = new List<StorageDocumentValue>();
         long logicalBytes = 0;
-        var receivedRecords = 0;
+        var documentLimit = output.DocumentCollectionUid is null ? null : new KnowledgeDocumentPublicationLimit(maximumRecords);
         var recordMembers = new Dictionary<string, IReadOnlyList<StorageRecordMember>>(StringComparer.Ordinal);
         var result = new List<KnowledgeSnapshotArtifact>();
         foreach (var item in manifest.Artifacts)
@@ -96,18 +96,13 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 var selected = document.RootElement;
                 if (selected.ValueKind == JsonValueKind.Array)
                 {
-                    var count = selected.GetArrayLength();
-                    if (output.DocumentCollectionUid is not null)
+                    if (documentLimit is not null)
                     {
-                        receivedRecords = checked(receivedRecords + count);
-                        var remaining = maximumRecords - structured.Count;
-                        if (count > remaining)
-                        {
-                            if (remaining == 0) continue;
-                            selected = JsonSerializer.SerializeToElement(selected.EnumerateArray().Take(remaining).ToArray());
-                        }
+                        var accepted = documentLimit.Select(selected, structured.Count);
+                        if (accepted is null) continue;
+                        selected = accepted.Value;
                     }
-                    else if (count > maximumRecords) throw DocumentLimit(count, maximumRecords);
+                    else if (selected.GetArrayLength() > maximumRecords) throw DocumentLimit(selected.GetArrayLength(), maximumRecords);
                 }
                 var projectionRecords = new JsonRecordProjection { Value = selected, RecordContract = recordContract, SelectionPath = "" };
                 projectionRecords.Validate(maximumRecords, cancellationToken);
@@ -243,8 +238,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
             throw new KnowledgeProjectionException("knowledge_projection_publication_pending",
                 "Sealed output will resume Artifact registration with its original publication identities.", exception);
         }
-        var warning = receivedRecords > maximumRecords ? new KnowledgePublicationLimitWarning(receivedRecords, structured.Count, maximumRecords) : null;
-        return new(catalogued, warning);
+        return new(catalogued, documentLimit?.GetWarning(structured.Count));
     }
 
 }

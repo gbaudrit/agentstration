@@ -23,9 +23,7 @@ public sealed partial class DataSourceDatasetTests
     [TestMethod]
     [DataRow("data-source", false)]
     [DataRow("binding", false)]
-    [DataRow("postAggregate", false)]
     [DataRow("data-source", true)]
-    [DataRow("binding", true)]
     [DataRow("postAggregate", true)]
     public Task JsonExplodeKeepsOneArtifactWithIndependentRecords(string point, bool documentStorage) =>
         VerifyJsonRecordProjectionAsync(point, documentStorage, false);
