@@ -93,7 +93,6 @@ public sealed class DataSourceDiscoveryService(
                 : $"discovery-{HashText($"{context.WorkspaceId:D}:{source.Value.Uid:D}:{idempotencyKey}")[..32]}";
             var runId = $"flowrun-data-source-{id[10..]}";
             var effectiveCorrelationId = string.IsNullOrWhiteSpace(correlationId) ? id : correlationId.Trim();
-            var input = Input(id, source.Value, profile, parameters, effectiveCorrelationId, context);
             var resource = new DataSourceDiscoveryResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -121,6 +120,7 @@ public sealed class DataSourceDiscoveryService(
                 LogicalScopeRef = logicalScope,
                 CreatedAt = timeProvider.GetUtcNow()
             };
+            var input = FlowInput(resource, profile, context.WorkspaceId);
             var stored = await execution.InWorkspaceAsync(() => scopeOperations.WriteAsync(resource, executionScope, AuthorizationPermissions.RunsExecute,
                 async token =>
                 {
@@ -206,18 +206,7 @@ public sealed class DataSourceDiscoveryService(
             var value = stored.Value;
             if (value.ScopeRef is not { Kind: ResourceScopeKind.Workspace, TargetId: { } workspaceId }) continue;
             if (await flowRuns.GetAsync(workspaceId, value.FlowRunId, value.TenantId, value.CreatedBy, cancellationToken) is not null) continue;
-            var input = JsonSerializer.SerializeToElement(new DataSourceDiscoveryInput
-            {
-                DataSourceId = $"{value.DataSourceNamespace}/{value.DataSourceName}",
-                DataSourceUid = value.DataSourceUid,
-                DataSourceGeneration = value.DataSourceGeneration,
-                Profile = value.Composition.Profile,
-                SourceConfiguration = value.SourceConfiguration.Clone(),
-                Parameters = value.Parameters.Clone(),
-                Caller = new(value.CreatedBy, value.TenantId, workspaceId),
-                CorrelationId = value.CorrelationId,
-                DiscoveryId = value.Name
-            }, JsonSerializerOptions.Web);
+            var input = FlowInput(value, value.Composition.Profile, workspaceId);
             try
             {
                 _ = await flowRuns.StartAsync(new(value.FlowRunId, value.Composition.Flow, input,
@@ -358,19 +347,20 @@ public sealed class DataSourceDiscoveryService(
             DataSourceFlowContracts.Discovery, "data_source_discovery_contract_invalid");
     }
 
-    private static JsonElement Input(string id, DataSourceResource source, ResolvedDataSourceProfile profile,
-        JsonElement parameters, string correlationId, RequestContext context) => JsonSerializer.SerializeToElement(new DataSourceDiscoveryInput
+    internal static JsonElement FlowInput(DataSourceDiscoveryResource value, ResolvedDataSourceProfile profile, Guid workspaceId) =>
+        JsonSerializer.SerializeToElement(new DataSourceDiscoveryInput
         {
-            DataSourceId = $"{source.Namespace}/{source.Name}",
-            DataSourceUid = source.Uid,
-            DataSourceGeneration = source.Generation,
+            DataSourceId = $"{value.DataSourceNamespace}/{value.DataSourceName}",
+            DataSourceUid = value.DataSourceUid,
+            DataSourceGeneration = value.DataSourceGeneration,
             Profile = profile,
-            SourceConfiguration = source.Definition.Configuration.Clone(),
-            Parameters = parameters.Clone(),
-            Caller = new(context.PrincipalId, context.TenantId, context.WorkspaceId),
-            CorrelationId = correlationId,
-            DiscoveryId = id
+            SourceConfiguration = value.SourceConfiguration.Clone(),
+            Parameters = value.Parameters.Clone(),
+            Caller = new(value.CreatedBy, value.TenantId, workspaceId),
+            CorrelationId = value.CorrelationId,
+            DiscoveryId = value.Name
         }, JsonSerializerOptions.Web);
+
     private RequestContext RequireContext() => execution.RequireContext("data_source_discovery_context_required");
     private Task AuditAsync(string action, string reason, RequestContext context, CancellationToken token) =>
         audit.WriteAsync(new(action, ActorPrincipalId: context.PrincipalId, TenantId: context.TenantId,
@@ -418,12 +408,11 @@ public sealed class DataSourceAcquisitionTargetService(
             source.Value.Definition.Profile!, cancellationToken);
         var discoveries = await execution.InWorkspaceAsync(() => store.ListExactAsync<DataSourceDiscoveryResource>(ResourceScopeRef.Workspace(context.WorkspaceId),
             DataSourceResourceKinds.DataSourceDiscovery, 0, 1_000, cancellationToken));
-        var latestDiscovery = discoveries.Where(value => value.Value.DataSourceUid == source.Value.Uid
-            && value.Value.State == DataSourceDiscoveryState.Succeeded).OrderByDescending(value => value.Value.CompletedAt).FirstOrDefault();
+        var latestDiscovery = DataSourceTargetFreshness.LatestSuccessful(source.Value.Uid, discoveries.Select(item => item.Value));
         var targets = await execution.InWorkspaceAsync(() => store.ListExactAsync<DataSourceAcquisitionTargetResource>(ResourceScopeRef.Workspace(context.WorkspaceId),
             DataSourceResourceKinds.DataSourceAcquisitionTarget, 0, 1_000, cancellationToken));
         return targets.Where(value => value.Value.DataSourceUid == source.Value.Uid)
-            .Select(value => View(value.Value, source.Value, profile, latestDiscovery?.Value)).ToArray();
+            .Select(value => DataSourceTargetFreshness.Evaluate(value.Value, source.Value, profile, latestDiscovery)).ToArray();
     }
 
     public async Task<StoredResource<DataSourceAcquisitionTargetResource>> PromoteAsync(ResourceNamespace ns,
@@ -542,19 +531,6 @@ public sealed class DataSourceAcquisitionTargetService(
             { await store.DeleteExactAsync(ScopedResourceAddress.Create(scope, ns, DataSourceResourceKinds.DataSourceAcquisitionTarget, name), ifMatch, token); return true; }, cancellationToken));
     }
 
-    private static DataSourceAcquisitionTargetView View(DataSourceAcquisitionTargetResource target,
-        DataSourceResource source, ResolvedDataSourceProfile profile, DataSourceDiscoveryResource? latest)
-    {
-        var reasons = new List<string>();
-        if (target.DataSourceGeneration != source.Generation) reasons.Add("The Data Source changed after this target was promoted.");
-        if (target.Profile.Uid != profile.Uid || target.Profile.Generation != profile.Generation
-            || !string.Equals(target.Profile.Version, profile.Version, StringComparison.Ordinal)
-            || !string.Equals(target.Profile.DefinitionHash, profile.DefinitionHash, StringComparison.Ordinal))
-            reasons.Add("The active Data Source Profile revision changed after this target was promoted.");
-        if (latest is not null && latest.Uid != target.DiscoveryUid)
-            reasons.Add("A newer successful discovery exists; explicitly reconcile or promote a new target.");
-        return new(target, reasons.Count != 0, reasons);
-    }
     private RequestContext RequireContext() => execution.RequireContext("data_source_target_context_required");
     private Task AuditAsync(string action, string reason, RequestContext context, CancellationToken token) => audit.WriteAsync(
         new(action, ActorPrincipalId: context.PrincipalId, TenantId: context.TenantId, WorkspaceId: context.WorkspaceId, ReasonCode: reason), token);

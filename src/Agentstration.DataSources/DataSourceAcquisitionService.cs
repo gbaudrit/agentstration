@@ -235,8 +235,7 @@ public sealed class DataSourceAcquisitionService(
                 var targetViews = await targets.ListAsync(source.Value.Namespace,
                     source.Value.Name, sourceOwnerScope, cancellationToken);
                 var view = targetViews.Single(value => value.Target.Uid == target.Uid);
-                if (view.Stale)
-                    throw Error("data_source_acquisition_target_stale", string.Join(' ', view.StalenessReasons));
+                DataSourceTargetFreshness.EnsureCurrent(view);
                 if (template?.Target is { } originalTarget
                     && (!string.Equals(target.ChoiceId, originalTarget.ChoiceId, StringComparison.Ordinal)
                         || !JsonElement.DeepEquals(target.Selector, originalTarget.Selector)))
@@ -312,20 +311,6 @@ public sealed class DataSourceAcquisitionService(
                 : $"acquisition-{HashText($"{context.WorkspaceId:D}:{source.Value.Uid:D}:{idempotencyKey}")[..32]}";
             var runId = $"flowrun-data-source-{acquisitionId[12..]}";
             var effectiveCorrelationId = string.IsNullOrWhiteSpace(correlationId) ? acquisitionId : correlationId.Trim();
-            var input = JsonSerializer.SerializeToElement(new DataSourceAcquisitionInput
-            {
-                DataSourceId = $"{source.Value.Namespace}/{source.Value.Name}",
-                DataSourceUid = source.Value.Uid,
-                DataSourceGeneration = source.Value.Generation,
-                Profile = composition.Profile,
-                SourceConfiguration = source.Value.Definition.Configuration.Clone(),
-                Parameters = parameters.Clone(),
-                Caller = new(context.PrincipalId, context.TenantId, context.WorkspaceId),
-                CorrelationId = effectiveCorrelationId,
-                AcquisitionId = acquisitionId
-                ,
-                Target = target
-            }, JsonSerializerOptions.Web);
             var resource = new DataSourceAcquisitionResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -355,6 +340,7 @@ public sealed class DataSourceAcquisitionService(
                 ParentFlow = parent,
                 CreatedAt = timeProvider.GetUtcNow()
             };
+            var input = FlowInput(resource, context.WorkspaceId);
             var result = await execution.InWorkspaceAsync(() => scopeOperations.WriteAsync(resource, executionScope, AuthorizationPermissions.RunsExecute,
                 async token =>
                 {
@@ -515,6 +501,21 @@ public sealed class DataSourceAcquisitionService(
         return result;
     }
 
+    internal static JsonElement FlowInput(DataSourceAcquisitionResource value, Guid workspaceId) =>
+        JsonSerializer.SerializeToElement(new DataSourceAcquisitionInput
+        {
+            DataSourceId = $"{value.DataSourceNamespace}/{value.DataSourceName}",
+            DataSourceUid = value.DataSourceUid,
+            DataSourceGeneration = value.DataSourceGeneration,
+            Profile = value.Composition!.Profile,
+            SourceConfiguration = value.SourceConfiguration.Clone(),
+            Parameters = value.Parameters.Clone(),
+            Caller = new(value.CreatedBy, value.TenantId, workspaceId),
+            CorrelationId = value.CorrelationId,
+            AcquisitionId = value.Name,
+            Target = value.Target
+        }, JsonSerializerOptions.Web);
+
     public async Task RecoverPendingAsync(CancellationToken cancellationToken)
     {
         var pending = (await store.ListAllAsync<DataSourceAcquisitionResource>(
@@ -560,20 +561,7 @@ public sealed class DataSourceAcquisitionService(
             }
             if (await flowRuns.GetAsync(workspaceId, value.FlowRunId, value.TenantId, value.CreatedBy,
                     cancellationToken) is not null) continue;
-            var input = JsonSerializer.SerializeToElement(new DataSourceAcquisitionInput
-            {
-                DataSourceId = $"{value.DataSourceNamespace}/{value.DataSourceName}",
-                DataSourceUid = value.DataSourceUid,
-                DataSourceGeneration = value.DataSourceGeneration,
-                Profile = value.Composition!.Profile,
-                SourceConfiguration = value.SourceConfiguration.Clone(),
-                Parameters = value.Parameters.Clone(),
-                Caller = new(value.CreatedBy, value.TenantId, workspaceId),
-                CorrelationId = value.CorrelationId,
-                AcquisitionId = value.Name
-                ,
-                Target = value.Target
-            }, JsonSerializerOptions.Web);
+            var input = FlowInput(value, workspaceId);
             try
             {
                 _ = await flowRuns.StartAsync(new(value.FlowRunId, value.Composition!.Flow, input,
