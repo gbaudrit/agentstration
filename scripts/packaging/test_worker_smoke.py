@@ -13,7 +13,7 @@ class WorkerEvidenceTests(unittest.TestCase):
         self.worker = {"workerId": "worker", "sessionId": "session", "enrollmentState": "Active",
                        "softwareVersion": self.entry["version"] + "+source", "maximumConcurrentAssignments": 1,
                        "capabilities": [{"runtimeKind": "microsoft-agent-framework", "capabilityVersion": "1.0",
-                                         "executionMaterialVersions": ["1.0", "1.1", "1.2", "1.3"]}]}
+                                         "executionMaterialVersions": ["1.0", "1.1", "1.2", "1.4"]}]}
 
     def test_registered_version_and_material_compatibility_are_required(self):
         self.assertEqual("session", worker_evidence(self.worker, self.entry, "worker")["sessionId"])

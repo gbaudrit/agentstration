@@ -109,7 +109,7 @@ internal static class StandaloneHostServiceCollectionExtensions
         services.AddHostedService<AepAutomaticEnrollmentWorker>();
         services.AddHostedService<LocalWorkExecutionWorker>();
         services.AddHostedService<RuntimeAssignmentLeaseReaper>();
-        services.AddHostedService<RuntimeDeferredKnowledgeWorker>();
+        services.AddHostedService<RuntimeDeferredToolWorker>();
         services.AddHostedService<FlowRunRecoveryWorker>();
         services.AddHostedService<SourceRefreshWorker>();
         return services;

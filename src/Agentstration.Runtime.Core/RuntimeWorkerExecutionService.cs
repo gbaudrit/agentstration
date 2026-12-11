@@ -12,7 +12,7 @@ public sealed partial class RuntimeWorkerExecutionService(
     RuntimeAssignmentLeaseGuardRegistry leaseGuards,
     IRuntimeDeferredPayloadProtector? deferredPayloads = null,
     TimeProvider? clock = null,
-    RuntimeDeferredKnowledgeOptions? deferredKnowledge = null)
+    RuntimeDeferredToolOptions? deferredOptions = null)
 {
     private const int MaximumToolArgumentsLength = 2 * 1024 * 1024;
 
@@ -94,7 +94,7 @@ public sealed partial class RuntimeWorkerExecutionService(
         JsonElement payload,
         CancellationToken cancellationToken)
     {
-        if (schemaVersion == RuntimeDeferredKnowledgeSelection.CheckpointSchema)
+        if (schemaVersion == RuntimeDeferredToolProtocol.CheckpointSchema)
             throw new RuntimeExecutionMaterialException("deferred_tool_checkpoint_requires_suspension", "Use the deferred Tool suspension operation.");
         var authorization = await assignments.AuthorizeAsync(proof, cancellationToken);
         if (!string.Equals(compatibilityKey, authorization.Assignment.ExecutionMaterialDigest, StringComparison.Ordinal))
@@ -110,7 +110,7 @@ public sealed partial class RuntimeWorkerExecutionService(
         CancellationToken cancellationToken)
     {
         var checkpoint = await assignments.GetCheckpointAsync(proof, checkpointId, cancellationToken);
-        return checkpoint?.SchemaVersion == RuntimeDeferredKnowledgeSelection.CheckpointSchema
+        return checkpoint?.SchemaVersion == RuntimeDeferredToolProtocol.CheckpointSchema
             ? checkpoint with
             {
                 Payload = DeferredPayloads.Unprotect(proof.ExecutionScopeRef, proof.AssignmentId,

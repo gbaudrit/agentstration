@@ -64,7 +64,7 @@ internal sealed partial class AwpAssignmentExecutor(
         if (deferred is not null && material.DeferredResume is { } resume)
         {
             var checkpoint = await session.Client.GetCheckpointAsync(new(session.Context, resume.CheckpointId), cancellationToken);
-            if (checkpoint.SchemaVersion != RuntimeDeferredKnowledgeSelection.CheckpointSchema || checkpoint.CompatibilityKey != material.Digest)
+            if (checkpoint.SchemaVersion != RuntimeDeferredToolProtocol.CheckpointSchema || checkpoint.CompatibilityKey != material.Digest)
                 throw new AwpExecutionNotSupportedException("deferred_tool_checkpoint_incompatible", "The deferred Tool checkpoint does not match the assigned material.");
             deferred = deferred with { Session = checkpoint.Payload, CallId = resume.CallId, Result = resume.Result };
             if (logger.IsEnabled(LogLevel.Information))
@@ -92,7 +92,7 @@ internal sealed partial class AwpAssignmentExecutor(
             await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
             var checkpointId = Guid.NewGuid().ToString("N");
             await session.Client.StoreCheckpointAsync(new(session.Context, checkpointId,
-                RuntimeDeferredKnowledgeSelection.CheckpointSchema, material.Digest, suspension.Session)
+                RuntimeDeferredToolProtocol.CheckpointSchema, material.Digest, suspension.Session)
             {
                 DeferredTool = new(suspension.ToolId, suspension.CallId, turn.TurnId, turn.Attempt.TurnAttemptId, suspension.Arguments)
             }, cancellationToken);

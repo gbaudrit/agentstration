@@ -75,15 +75,29 @@ public sealed partial class DataSourceDatasetTests
             var exposure = await factory.Services.GetRequiredService<KnowledgeSourceToolExposureService>()
                 .PublishAsync(source.Id, "1.0.0", false, ct);
             var queryTool = exposure.Value.Operations.Single(operation => operation.Operation == KnowledgeSourceOperation.StructuredQuery).Tool;
-            var resources = factory.Services.GetRequiredService<IResourceStore>();
-            var tool = (await resources.GetExactAsync<ToolResource>(new(queryTool.ScopeRef!.Value, queryTool.Namespace ?? default,
-                ToolResourceKinds.Tool, queryTool.Name), ct))!.Value;
-            var pin = new RuntimeDeferredKnowledgeSelection(source.Id.Value, queryTool.ScopeRef.Value.Value, tool.Uid, tool.Generation);
-            var agent = await CreateDeferredKnowledgeAgentAsync(factory.Services, exposure.Value, queryTool, ct);
+            var definitions = factory.Services.GetRequiredService<ToolDefinitionService>();
+            var operation = exposure.Value.Operations.Single(value => value.Operation == KnowledgeSourceOperation.StructuredQuery);
+            var toolOwner = queryTool.ScopeRef!.Value;
+            var toolNamespace = queryTool.Namespace ?? default;
+            var originalVersion = (await definitions.GetPublicationAsync(operation.CallableName!, toolNamespace, toolOwner, ct))!.Value;
+            var draft = (await definitions.GetExactAsync(originalVersion.DefinitionName, toolNamespace, toolOwner, ct))!;
+            await definitions.PutAsync(draft.Value with
+            {
+                Definition = draft.Value.Definition with
+                {
+                    Version = "1.1.0",
+                    Publish = false,
+                    Execution = new() { Mode = ToolExecutionMode.Deferred }
+                }
+            }, draft.ETag, false, ct);
+            var deferredVersion = await definitions.PublishAsync(toolOwner, draft.Value.Name, toolNamespace, "1.1.0", ct);
+            var deferredTool = new ResourceReference(AgentstrationToolProvider.ToolResourceName(deferredVersion.Name), toolOwner, toolNamespace);
+            var immediateAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "immediate-knowledge-reader", queryTool, ct);
+            var deferredAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "deferred-knowledge-reader", deferredTool, ct);
             var assignments = factory.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>();
             var runs = factory.Services.GetRequiredService<IRuntimeRunStore>();
 
-            async Task<RuntimeRun> SubmitAsync(string name, string snapshot, RuntimeDeferredKnowledgeSelection? selection)
+            async Task<RuntimeRun> SubmitAsync(string name, string snapshot, AgentResource agent)
             {
                 var args = JsonSerializer.Serialize(new { snapshotId = snapshot, query = new { }, pageSize = 10 });
                 using var response = await client.PostAsJsonAsync("/api/runtime/runs", new CreateRuntimeRunRequest
@@ -97,17 +111,11 @@ public sealed partial class DataSourceDatasetTests
                     },
                     Execution = new RuntimeExecutionOptions
                     {
-                        Parameters = selection is null ? new Dictionary<string, JsonElement>
+                        Parameters = new Dictionary<string, JsonElement>
                         {
                             ["temperature"] = JsonSerializer.SerializeToElement(0),
                             ["maxOutputTokens"] = JsonSerializer.SerializeToElement(512)
                         }
-                            : new Dictionary<string, JsonElement>
-                            {
-                                ["temperature"] = JsonSerializer.SerializeToElement(0),
-                                ["maxOutputTokens"] = JsonSerializer.SerializeToElement(512),
-                                [RuntimeDeferredKnowledgeSelection.Parameter] = JsonSerializer.SerializeToElement(selection, JsonSerializerOptions.Web)
-                            }
                     }
                 }, ct);
                 Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
@@ -128,12 +136,12 @@ public sealed partial class DataSourceDatasetTests
                 return current;
             }
 
-            var immediate = await SubmitAsync("immediate", source.Snapshot, null);
+            var immediate = await SubmitAsync("immediate", source.Snapshot, immediateAgent);
             var ordinary = await FinishedAsync(immediate);
             Assert.AreEqual(RuntimeRunState.Succeeded, ordinary.Status.State, JsonSerializer.Serialize(ordinary.Status));
             Assert.AreEqual(42, DocumentValue(probe.Results["immediate"].Value));
 
-            var deferred = await SubmitAsync("deferred", source.Snapshot, pin);
+            var deferred = await SubmitAsync("deferred", source.Snapshot, deferredAgent);
             var waiting = await AssignmentAsync(deferred);
             while (waiting.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.Assigned)
             {
@@ -141,13 +149,14 @@ public sealed partial class DataSourceDatasetTests
                 waiting = await AssignmentAsync(deferred);
             }
             Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, waiting.State, waiting.CurrentAttempt?.ErrorMessage);
+            Assert.AreEqual(RuntimeRunState.WaitingForTool, (await runs.GetExactAsync(deferred.ExecutionScopeRef, deferred.Id, ct))?.Value.Status.State);
             Assert.AreEqual(RuntimeAssignmentAttemptState.Suspended, waiting.CurrentAttempt!.State);
             Assert.IsNotNull(waiting.DeferredTool);
             Assert.IsNull(waiting.DeferredTool.ProtectedResult);
             Assert.IsTrue(waiting.Checkpoints.Single().Payload.ValueKind == JsonValueKind.String);
             Assert.IsFalse(probe.Results.ContainsKey("deferred"));
 
-            var capacity = await SubmitAsync("capacity", source.Snapshot, null);
+            var capacity = await SubmitAsync("capacity", source.Snapshot, immediateAgent);
             Assert.AreEqual(RuntimeRunState.Succeeded, (await FinishedAsync(capacity)).Status.State);
             Assert.AreEqual(waiting.CurrentAttempt.WorkerId, (await AssignmentAsync(capacity)).CurrentAttempt!.WorkerId);
             Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, (await AssignmentAsync(deferred)).State);
@@ -197,14 +206,10 @@ public sealed partial class DataSourceDatasetTests
 
             if (ollamaModel is null && restartDirectory is null)
             {
-                var failedTool = await SubmitAsync("missing-snapshot", "snapshot-not-found", pin);
+                var failedTool = await SubmitAsync("missing-snapshot", "snapshot-not-found", deferredAgent);
                 Assert.AreEqual(RuntimeRunState.Succeeded, (await FinishedAsync(failedTool)).Status.State);
                 Assert.AreEqual("error", probe.Results["missing-snapshot"].Value.GetProperty("state").GetString());
-                var unauthorized = await SubmitAsync("invalid-tool-pin", source.Snapshot, pin with { ToolUid = Guid.NewGuid() });
-                Assert.AreEqual(RuntimeRunState.Failed, (await FinishedAsync(unauthorized)).Status.State);
-                Assert.IsNull((await AssignmentAsync(unauthorized)).DeferredTool);
-                Assert.IsFalse(probe.Results.ContainsKey("invalid-tool-pin"));
-                var invalidLot = await SubmitAsync("unsupported-lot", source.Snapshot, pin);
+                var invalidLot = await SubmitAsync("unsupported-lot", source.Snapshot, deferredAgent);
                 Assert.AreEqual(RuntimeRunState.Failed, (await FinishedAsync(invalidLot)).Status.State);
                 Assert.IsNull((await AssignmentAsync(invalidLot)).DeferredTool);
                 Assert.IsFalse(probe.Results.ContainsKey("unsupported-lot"));
@@ -220,17 +225,19 @@ public sealed partial class DataSourceDatasetTests
         string? restartDirectory) => Factory().WithWebHostBuilder(builder =>
     {
         builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
-        builder.UseSetting("Agentstration:RuntimeWorker:DeferredKnowledge:Enabled", "true");
         builder.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost");
-        builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(probe)));
-        if (restartDirectory is null)
+        builder.ConfigureServices(services =>
         {
-            builder.UseSetting("Agentstration:RuntimeWorker:DeferredKnowledge:TestDelay", ollamaModel is null ? "00:00:06" : "00:00:20");
-            return;
-        }
+            services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(probe));
+            services.Replace(ServiceDescriptor.Singleton(new RuntimeDeferredToolOptions
+            {
+                InitialDispatchDelay = TimeSpan.FromSeconds(restartDirectory is not null ? 15 : ollamaModel is not null ? 20 : 6)
+            }));
+        });
+        if (restartDirectory is null) return;
 
-        builder.UseSetting("Agentstration:RuntimeWorker:DeferredKnowledge:TestDelay", "00:00:15")
-            .UseSetting("Data:Directory", restartDirectory)
+        builder.UseSetting("Data:Directory", restartDirectory)
+
             .UseSetting("ConnectionStrings:Identity", "Data Source=" + Path.Combine(restartDirectory, "identity.db"))
             .UseSetting("Data:ControlPlanePath", Path.Combine(restartDirectory, "control-plane.db"))
             .UseSetting("Data:WorkPlanePath", Path.Combine(restartDirectory, "work-plane.db"))
@@ -311,14 +318,14 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<AgentResource> CreateDeferredKnowledgeAgentAsync(IServiceProvider services,
-        KnowledgeSourceToolExposureResource exposure, ResourceReference queryTool, CancellationToken ct)
+        string agentName, ResourceReference queryTool, CancellationToken ct)
     {
         var agents = services.GetRequiredService<AgentManagementService>();
         var agent = await agents.PutAgentAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = AgentResourceKinds.Agent,
-            Metadata = new() { Name = "deferred-knowledge-reader" },
+            Metadata = new() { Name = agentName },
             ScopeRef = Owner,
             Definition = new AgentProperties
             {
@@ -326,7 +333,7 @@ public sealed partial class DataSourceDatasetTests
                 Instructions = "Use the assigned structured Knowledge tool and report its result.",
                 ModelProfile = new("reasoning-default", Owner),
                 RuntimeProfile = new("maf-builtin", Owner),
-                ToolSets = [new() { ToolSet = exposure.ToolSet, Version = exposure.ToolSetVersion, Members = [queryTool.Name] }]
+                Tools = [queryTool]
             }
         }, null, true, ct);
         await agents.EnsureExecutionRevisionAsync(agent.Value.Namespace, agent.Value.Name, Owner, agent.Value.Generation, ct);

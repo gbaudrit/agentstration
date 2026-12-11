@@ -150,6 +150,9 @@ public sealed record RuntimeFlowStepMaterial(
 
 public interface IRuntimeExecutionMaterialResolver
 {
+    Task<RuntimeToolReference?> ResolveDeferredToolAsync(ResolvedRuntimeAgent agent, CancellationToken cancellationToken) =>
+        Task.FromResult<RuntimeToolReference?>(null);
+
     Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken);
     Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(
         RuntimeWorkerAssignment assignment,

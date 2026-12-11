@@ -502,7 +502,7 @@ authentication `1`, capability `microsoft-agent-framework/1.0`, and execution
 material versions `1.0`/`1.1` remain separate. See [ADR-0254](../decisions/0254-maf-worker-images-have-independent-awp-releases.md).
 
 Preview request validation accepts delivered Workers advertising execution material
-`1.2` for durable graph recovery or `1.3` for experimental deferred Knowledge calls.
+`1.2` for durable graph recovery or `1.4` for deferred Tool calls driven by a published policy.
 Both use AWP `1.0`. Each image's catalogue and runtime registration must advertise
 the same execution material versions.
 

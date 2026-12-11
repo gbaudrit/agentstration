@@ -25,7 +25,7 @@ internal static class RuntimeRunsServiceCollectionExtensions
         services.AddSingleton<FlowRunTokenUsageConsolidator>();
         services.AddSingleton<IRuntimeAssignmentProjection, AwpAssignmentProjection>();
         services.AddSingleton<RuntimeWorkerAssignmentService>();
-        services.TryAddSingleton<RuntimeDeferredKnowledgeOptions>();
+        services.TryAddSingleton<RuntimeDeferredToolOptions>();
         services.AddSingleton<IRuntimeDeferredPayloadProtector, RuntimeDeferredPayloadProtector>();
         services.AddSingleton<RuntimeDeferredToolExecutor>();
         services.AddSingleton<IRuntimeExecutionMaterialResolver, RuntimeExecutionMaterialResolver>();

@@ -14,5 +14,5 @@ internal sealed class RuntimeDeferredPayloadProtector(IDataProtectionProvider pr
         JsonSerializer.Deserialize<JsonElement>(Protector(scope, assignment, purpose).Unprotect(value));
 
     private IDataProtector Protector(ResourceScopeRef scope, RuntimeAssignmentId assignment, string purpose) =>
-        provider.CreateProtector("Agentstration.Runtime.DeferredKnowledge.v1", scope.Value, assignment.Value.ToString("N"), purpose);
+        provider.CreateProtector("Agentstration.Runtime.DeferredTool.v1", scope.Value, assignment.Value.ToString("N"), purpose);
 }

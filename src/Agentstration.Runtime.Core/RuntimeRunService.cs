@@ -14,7 +14,7 @@ public sealed class RuntimeRunService(
     IRuntimeAgentAccessValidator agentAccess,
     RuntimeRunStateManager stateManager,
     TimeProvider timeProvider,
-    RuntimeDeferredKnowledgeOptions? deferredKnowledge = null)
+    IRuntimeExecutionMaterialResolver? materials = null)
 {
     public static readonly ActivitySource ActivitySource = new("Agentstration.Runtime");
 
@@ -51,13 +51,10 @@ public sealed class RuntimeRunService(
         CancellationToken cancellationToken)
     {
         Validate(agentReference, input, execution, initiator);
-        if (RuntimeDeferredKnowledgeSelection.IsRequested(execution)
-            && (deferredKnowledge?.Enabled != true || RuntimeDeferredKnowledgeSelection.Read(execution) is null))
-            throw new RuntimeRunValidationException("deferred_tool_configuration_invalid",
-                "Deferred Knowledge requires an enabled experiment and an exact published Tool identity.");
         try { _ = scope.Exact; }
         catch (ArgumentException exception) { throw new RuntimeRunValidationException("execution_scope_invalid", exception.Message); }
         ResolvedRuntimeAgent resolved;
+        RuntimeToolReference? deferredTool = null;
         try
         {
             await executionScopes.ValidateAsync(scope, cancellationToken);
@@ -70,8 +67,11 @@ public sealed class RuntimeRunService(
                 cancellationToken);
             resolved = await agents.ResolveAsync(agentReference, cancellationToken);
             await agentAccess.ValidateUseAsync(resolved, scope.AccessScopeRef, cancellationToken);
+            if (materials is not null)
+                deferredTool = await materials.ResolveDeferredToolAsync(resolved, cancellationToken);
         }
         catch (RuntimeAgentResolutionException exception) { throw new RuntimeRunValidationException(exception.Code, exception.Message); }
+        catch (RuntimeExecutionMaterialException exception) { throw new RuntimeRunValidationException(exception.Code, exception.Message); }
 
         var name = $"run-{Guid.NewGuid():N}";
         var now = timeProvider.GetUtcNow();
@@ -86,6 +86,7 @@ public sealed class RuntimeRunService(
                 Agent = agentReference,
                 Input = input,
                 Execution = execution,
+                DeferredTool = deferredTool,
                 Origin = origin,
                 Initiator = initiator,
                 Scope = scope
@@ -260,7 +261,6 @@ public sealed class RuntimeRunService(
         int? maxOutputTokens = null;
         foreach (var parameter in execution.Parameters)
         {
-            if (parameter.Key == RuntimeDeferredKnowledgeSelection.Parameter) continue;
             if (string.Equals(parameter.Key, "temperature", StringComparison.OrdinalIgnoreCase))
             {
                 if (!parameter.Value.TryGetSingle(out var value) || value is < 0 or > 2)

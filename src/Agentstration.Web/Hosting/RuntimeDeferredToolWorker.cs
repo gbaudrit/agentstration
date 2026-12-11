@@ -1,15 +1,13 @@
-using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 
 namespace Agentstration.Web.Hosting;
 
-internal sealed class RuntimeDeferredKnowledgeWorker(
-    RuntimeDeferredToolExecutor executor, RuntimeDeferredKnowledgeOptions options, TimeProvider clock,
-    ILogger<RuntimeDeferredKnowledgeWorker> logger) : BackgroundService
+internal sealed class RuntimeDeferredToolWorker(
+    RuntimeDeferredToolExecutor executor, TimeProvider clock,
+    ILogger<RuntimeDeferredToolWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!options.Enabled) return;
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1), clock);
         do
         {
@@ -18,7 +16,7 @@ internal sealed class RuntimeDeferredKnowledgeWorker(
             catch (Exception exception)
             {
                 if (logger.IsEnabled(LogLevel.Warning))
-                    logger.LogWarning("Deferred Knowledge reconciliation failed with {FailureType}", exception.GetType().Name);
+                    logger.LogWarning("Deferred Tool reconciliation failed with {FailureType}", exception.GetType().Name);
             }
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));

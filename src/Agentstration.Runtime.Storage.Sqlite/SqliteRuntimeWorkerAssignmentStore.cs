@@ -418,6 +418,9 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             Checkpoints = assignment.Checkpoints.Append(checkpoint).ToArray(),
             DeferredTool = work
         }, null, null);
+        await SetRunStateAsync(context, assignment, RuntimeRunState.WaitingForTool, observedAt, null, null, cancellationToken);
+        await AppendRunStateEventAsync(context, assignment, work.Id, RuntimeRunState.WaitingForTool, observedAt,
+            "Waiting for a deferred Tool result.", cancellationToken);
         await SaveAsync(context, cancellationToken);
     }
 
@@ -564,7 +567,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
                 cancelled ? "Cancelled by the caller." : command.Error,
                 cancellationToken,
                 cancelled ? null : command.ErrorCode);
-            await AppendTerminalEventAsync(context, assignment, command.EventId, runState, completedAt,
+            await AppendRunStateEventAsync(context, assignment, command.EventId, runState, completedAt,
                 cancelled ? "Run cancelled" : command.Error ?? "Run completed", cancellationToken);
         }
         await SaveAsync(context, cancellationToken);
@@ -607,7 +610,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
                 await SetRunStateAsync(context, assignment, runState, observedAt, null,
                     cancelled ? "Cancelled by the caller." : "The Runtime Worker lease expired.", cancellationToken,
                     cancelled ? null : "worker_lost");
-                await AppendTerminalEventAsync(context, assignment, Guid.NewGuid(), runState, observedAt,
+                await AppendRunStateEventAsync(context, assignment, Guid.NewGuid(), runState, observedAt,
                     cancelled ? "Run cancelled after Worker loss" : "Runtime Worker lost", cancellationToken);
             }
             results.Add(new RuntimeAssignmentTerminalResult(assignment, runState, false));
@@ -656,7 +659,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
                 await SetRunStateAsync(context, assignment, runState, observedAt, null,
                     cancelled ? "Cancelled by the caller." : "The Runtime Worker session was superseded.", cancellationToken,
                     cancelled ? null : "worker_lost");
-                await AppendTerminalEventAsync(context, assignment, Guid.NewGuid(), runState, observedAt,
+                await AppendRunStateEventAsync(context, assignment, Guid.NewGuid(), runState, observedAt,
                     cancelled ? "Run cancelled after Worker session replacement" : "Runtime Worker session superseded", cancellationToken);
             }
             results.Add(new RuntimeAssignmentTerminalResult(assignment, runState, false));
@@ -805,7 +808,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         document.Payload = JsonSerializer.Serialize(run with { Status = status, ETag = etag }, JsonOptions);
     }
 
-    private static async Task AppendTerminalEventAsync(
+    private static async Task AppendRunStateEventAsync(
         RuntimeRunDbContext context,
         RuntimeWorkerAssignment assignment,
         Guid eventId,
@@ -822,7 +825,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             Sequence = sequence,
             EventId = eventId,
             RunId = assignment.TargetRunId,
-            Kind = RuntimeRunEventKind.RunCompleted,
+            Kind = state == RuntimeRunState.WaitingForTool ? RuntimeRunEventKind.StatusChanged : RuntimeRunEventKind.RunCompleted,
             Timestamp = timestamp,
             Message = message,
             State = state

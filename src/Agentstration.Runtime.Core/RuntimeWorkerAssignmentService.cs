@@ -355,6 +355,16 @@ public sealed class RuntimeWorkerAssignmentService(
             timeProvider.GetUtcNow(), cancellationToken);
     }
 
+    public async Task<bool> IsToolSuspensionReplayAsync(RuntimeAssignmentOwnershipProof proof, string checkpointId,
+        byte[] receipt, CancellationToken cancellationToken)
+    {
+        EnsureAdmitted(proof);
+        var stored = await assignments.GetExactAsync(proof.ExecutionScopeRef, proof.AssignmentId, cancellationToken);
+        return stored?.Value.DeferredTool is { SuspensionProof: { } accepted } work
+            && string.Equals(work.CheckpointId, checkpointId, StringComparison.Ordinal)
+            && CryptographicOperations.FixedTimeEquals(Convert.FromHexString(accepted), receipt);
+    }
+
     public async Task SuspendForToolAsync(RuntimeAssignmentOwnershipProof proof, RuntimeAssignmentCheckpoint checkpoint,
         RuntimeDeferredToolWork work, CancellationToken cancellationToken)
     {

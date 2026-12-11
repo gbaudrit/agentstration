@@ -10,7 +10,7 @@ public static class RuntimeResourceTypes
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<RuntimeRunState>))]
-public enum RuntimeRunState { Pending, Running, Succeeded, Failed, Cancelled, TimedOut }
+public enum RuntimeRunState { Pending, Running, Succeeded, Failed, Cancelled, TimedOut, WaitingForTool }
 [JsonConverter(typeof(JsonStringEnumConverter<RuntimeExecutionMode>))]
 public enum RuntimeExecutionMode { Interactive }
 [JsonConverter(typeof(JsonStringEnumConverter<RuntimeRunOrigin>))]
@@ -86,6 +86,7 @@ public sealed record RuntimeRunProperties
     public required RuntimeAgentReference Agent { get; init; }
     public required RuntimeRunInput Input { get; init; }
     public required RuntimeExecutionOptions Execution { get; init; }
+    public RuntimeToolReference? DeferredTool { get; init; }
     public RuntimeRunOrigin Origin { get; init; } = RuntimeRunOrigin.Api;
     public string Initiator { get; init; } = "local-user";
     public RuntimeRunScope? Scope { get; init; }

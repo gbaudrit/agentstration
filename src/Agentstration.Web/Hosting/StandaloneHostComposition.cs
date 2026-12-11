@@ -122,12 +122,6 @@ internal static class StandaloneHostCompositionExtensions
         var runtimeWorkerDispatchOptions = builder.Configuration
             .GetSection(RuntimeWorkerDispatchOptions.SectionName)
             .Get<RuntimeWorkerDispatchOptions>() ?? new();
-        var deferredKnowledge = builder.Configuration.GetSection(RuntimeDeferredKnowledgeOptions.SectionName)
-            .Get<RuntimeDeferredKnowledgeOptions>() ?? new();
-        if (deferredKnowledge.TestDelay < TimeSpan.Zero || deferredKnowledge.TestDelay > TimeSpan.FromSeconds(20)
-            || deferredKnowledge.TestDelay > TimeSpan.Zero && !builder.Environment.IsEnvironment("Testing"))
-            throw new InvalidOperationException("The deferred Knowledge test delay is available only in the Testing environment and is limited to 20 seconds.");
-        builder.Services.AddSingleton(deferredKnowledge);
         runtimeWorkerDispatchOptions.Validate();
 
         builder.Services.AddAgentstrationBootstrapHosting(bootstrapOptions, toolExecutionCapture);

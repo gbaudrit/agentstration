@@ -24,27 +24,17 @@ Le profil [Nantes Alertes](../../deploy/bootstrap/profiles/nantes-alertes/80-kno
 
 ## Paramètres pour une instance Agentstration
 
-Activer `Agentstration__RuntimeWorker__DeferredKnowledge__Enabled=true` sur l’autorité et connecter un worker issu de cette branche. Il annonce le matériau d’exécution AWP `1.3`. Le modèle Ollama se configure comme pour un Run d’agent direct existant.
+Publier l’accès à une Knowledge Source structurée et obtenir un Snapshot prêt. Créer une nouvelle version du ToolDefinition `query_documents` avec la politique suivante, puis publier cette version et faire adopter le Tool publié par l’agent. Le modèle Ollama se configure comme pour un Run d’agent direct existant.
 
-Publier l’accès à une Knowledge Source structurée, obtenir un Snapshot prêt, et assigner à l’agent le membre `query_documents` de la version publiée de son ToolSet. Ajouter à la demande du Run `execution.parameters.deferredKnowledgeQuery` avec le nom de la Knowledge Source et l’identité exacte du Tool.
-
-```json
-{
-  "execution": {
-    "parameters": {
-      "deferredKnowledgeQuery": {
-        "source": "deferred-structured-knowledge",
-        "scopeRef": "/instance",
-        "toolUid": "<UID du Tool publié>",
-        "toolGeneration": 1
-      }
-    }
-  }
-}
+```yaml
+execution:
+  mode: deferred
+  attemptTimeout: '00:01:30'
+  totalTimeout: '00:15:00'
 ```
 
-Dans la demande utilisateur, indiquer le Snapshot exact et faire appeler l’outil avec `snapshotId`, l’objet `query` et la taille de page voulue. Omettre le paramètre expérimental du Run pour la comparaison immédiate. En environnement `Testing`, `Agentstration__RuntimeWorker__DeferredKnowledge__TestDelay` permet de différer la prise en charge jusqu’à 20 secondes pour observer l’attente.
+Connecter un worker qui annonce le matériau d’exécution AWP `1.4`. Dans la demande utilisateur, indiquer le Snapshot exact et faire appeler l’outil avec `snapshotId`, l’objet `query` et la taille de page voulue. Utiliser une publication en mode `immediate` pour la comparaison.
 
-Le Run logique reste actif durant l’attente. L’état d’affectation `WaitingForTool` et sa tentative `Suspended` décrivent le moment où le worker a libéré sa capacité. Le serveur rend ensuite l’affectation réclamable à la publication du résultat. [Décision expérimentale](../../docs/decisions/0300-experimental-awp-deferred-knowledge-suspends-an-assignment.md)
+Le Run entre dans l’état `WaitingForTool` et la tentative passe à `Suspended`. Le serveur réadmet le même Run lorsque le résultat est enregistré. [Décision de production](../../docs/decisions/0302-deferred-tools-suspend-direct-runtime-runs.md) · [Rapport historique du POC](REPORT.md)
 
 Le checkpoint MAF, les arguments et le résultat différé restent disponibles pour la reprise tant que le Run est actif. La transaction qui enregistre la réussite, l’échec ou l’annulation retire ces données de l’affectation, y compris si l’annulation intervient pendant la reprise. La réponse finale du Run, les événements AWP, les tentatives, les Turns et les identifiants de corrélation restent consultables. Cette purge s’applique aux nouvelles transitions terminales.

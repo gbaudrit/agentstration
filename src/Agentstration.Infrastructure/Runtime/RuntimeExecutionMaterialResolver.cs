@@ -3,8 +3,7 @@ using Agentstration.Agents;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
-using Agentstration.Identity.Contracts;
-using Agentstration.Knowledge;
+using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas;
@@ -23,10 +22,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
     IOptions<FlowRunExecutionOptions> flowOptions,
     Agentstration.DataSources.DataSourceDatasetAcquisitionService? datasetAcquisitions = null,
     IEnumerable<IRuntimeAgentPresentationEnricher>? presentationEnrichers = null,
-    KnowledgeSourceToolExposureService? knowledgeTools = null,
     IRuntimeDeferredPayloadProtector? deferredPayloads = null,
-    RuntimeDeferredKnowledgeOptions? deferredKnowledge = null,
-    IRequestContextScopeFactory? deferredRequestScopes = null) : IRuntimeExecutionMaterialResolver
+    IResourceStore? resources = null) : IRuntimeExecutionMaterialResolver
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -124,13 +121,12 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             ScopeRef = stored.Value.ExecutionScopeRef,
             LogicalScopeRef = stored.Value.Scope.LogicalScopeRef
         };
-        if (assignment.ExecutionMaterialVersion != RuntimeDeferredKnowledgeSelection.MaterialVersion
-            && agent.Tools.Any(tool => tool.Execution?.Deferred == true))
+        if (assignment.ExecutionMaterialVersion == RuntimeDeferredToolProtocol.MaterialVersion)
+            return ResolveDeferredTool(assignment, material, stored.Value.Properties.DeferredTool);
+        if (agent.Tools.Any(tool => tool.Execution?.Deferred == true))
             throw new RuntimeExecutionMaterialException("deferred_tool_unavailable",
                 "The assigned worker material does not support a published deferred Tool.");
-        return assignment.ExecutionMaterialVersion == RuntimeDeferredKnowledgeSelection.MaterialVersion
-            ? await ResolveDeferredKnowledgeAsync(assignment, material, cancellationToken)
-            : material;
+        return material;
     }
 
     public async Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(

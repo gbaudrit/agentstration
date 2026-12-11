@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Agentstration.Runtime.Core;
 
-/// <summary>Executes admitted Snapshot queries under a lease independent of the worker.</summary>
+/// <summary>Executes admitted governed Tools under a lease independent of the worker.</summary>
 public sealed class RuntimeDeferredToolExecutor(
     IRuntimeWorkerAssignmentStore store,
     IRuntimeExecutionMaterialResolver materials,
@@ -30,38 +30,56 @@ public sealed class RuntimeDeferredToolExecutor(
         if (candidate.Value.DeferredTool is not { ProtectedResult: null, ProtectedArguments: { } arguments } work
             || work.AvailableAt > now || work.LeaseExpiresAt > now)
             return;
-        var claim = work with { ExecutionId = Guid.NewGuid(), LeaseExpiresAt = now.AddSeconds(60) };
+
+        if (work.ExecutionId is not null || work.DeadlineAt <= now)
+        {
+            await CompleteAsync(candidate, work, Error(work.ExecutionId is null
+                ? "deferred_tool_total_timeout" : "deferred_tool_outcome_uncertain"), true, cancellationToken);
+            return;
+        }
+
+        var budget = work.AttemptTimeout;
+        if (work.DeadlineAt is { } deadline && deadline - now < budget)
+            budget = deadline - now;
+        var claim = work with { ExecutionId = Guid.NewGuid(), LeaseExpiresAt = now + budget + TimeSpan.FromSeconds(15) };
         if (!await store.TryUpdateDeferredToolAsync(candidate, claim, RuntimeAssignmentState.WaitingForTool, now, cancellationToken))
             return;
 
         var assignment = candidate.Value;
         if (logger.IsEnabled(LogLevel.Information))
-            logger.LogInformation("Claimed deferred Knowledge Tool. Run {RunId}, assignment {AssignmentId}, attempt {AttemptId}, worker {WorkerId}, Turn {TurnId}, CallId {CallId}, checkpoint {CheckpointId}, execution {ExecutionId}",
-                assignment.TargetRunId, assignment.Id.Value, assignment.CurrentAttempt?.Id.Value, assignment.CurrentAttempt?.WorkerId.Value,
-                claim.TurnId, claim.CallId, claim.CheckpointId, claim.ExecutionId);
+            logger.LogInformation("Claimed deferred Tool. Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, CallId {CallId}, execution {ExecutionId}",
+                assignment.TargetRunId, assignment.Id.Value, claim.TurnId, claim.CallId, claim.ExecutionId);
         var owned = await store.GetExactAsync(assignment.ExecutionScopeRef, assignment.Id, cancellationToken);
         if (owned?.Value is not { State: RuntimeAssignmentState.WaitingForTool, CancellationRequestedAt: null } current
-            || current.DeferredTool?.ExecutionId != claim.ExecutionId || claim.LeaseExpiresAt <= clock.GetUtcNow())
+            || current.DeferredTool?.ExecutionId != claim.ExecutionId || claim.LeaseExpiresAt <= clock.GetUtcNow()
+            || claim.DeadlineAt <= clock.GetUtcNow())
             return;
 
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30), clock);
+        using var limit = new CancellationTokenSource(budget, clock);
         using var execution = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, cancellationToken);
         var result = await InvokeAsync(current, claim, arguments, execution.Token, cancellationToken);
         if (result.GetRawText().Length > 1_048_576)
             result = Error("deferred_tool_result_too_large");
-        var completed = claim with
+        await CompleteAsync(owned, claim, result, false, cancellationToken);
+    }
+
+    private async Task CompleteAsync(StoredRuntimeWorkerAssignment owned, RuntimeDeferredToolWork work,
+        JsonElement result, bool expired, CancellationToken cancellationToken)
+    {
+        var assignment = owned.Value;
+        var completed = work with
         {
-            ProtectedResult = payloads.Protect(current.ExecutionScopeRef, current.Id, claim.CheckpointId + "/result", result),
-            LeaseExpiresAt = null
+            ProtectedResult = payloads.Protect(assignment.ExecutionScopeRef, assignment.Id, work.CheckpointId + "/result", result),
+            LeaseExpiresAt = null,
+            ExpiredWithoutResult = expired
         };
-        now = clock.GetUtcNow();
-        if (claim.LeaseExpiresAt > now
-            && await store.TryUpdateDeferredToolAsync(owned, completed, RuntimeAssignmentState.Pending, now, cancellationToken))
+        if (await store.TryUpdateDeferredToolAsync(owned, completed, RuntimeAssignmentState.Pending,
+            clock.GetUtcNow(), cancellationToken))
         {
             availability.Pulse();
             if (logger.IsEnabled(LogLevel.Information))
-                logger.LogInformation("Recorded deferred Knowledge result and readmitted Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, CallId {CallId}, checkpoint {CheckpointId}",
-                    current.TargetRunId, current.Id.Value, claim.TurnId, claim.CallId, claim.CheckpointId);
+                logger.LogInformation("Recorded deferred Tool result and readmitted Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, CallId {CallId}, checkpoint {CheckpointId}",
+                    assignment.TargetRunId, assignment.Id.Value, work.TurnId, work.CallId, work.CheckpointId);
         }
     }
 
@@ -83,21 +101,18 @@ public sealed class RuntimeDeferredToolExecutor(
                 PersistResponse = false,
                 DeferredInvocationId = claim.ExecutionId
             }, executionToken);
-            return result is { ValueKind: JsonValueKind.Object } output
-                && output.TryGetProperty("state", out var state) && state.ValueKind == JsonValueKind.String && state.GetString() == "ready"
-                    ? output
-                    : Error("deferred_knowledge_snapshot_not_ready");
+            return result ?? JsonSerializer.SerializeToElement<object?>(null);
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
         {
             var code = exception switch
             {
                 OperationCanceledException => "deferred_tool_timed_out",
-                RuntimeGovernedOperationException => "deferred_knowledge_query_failed",
+                RuntimeGovernedOperationException => "deferred_tool_failed",
                 _ => "deferred_tool_execution_denied_or_unavailable"
             };
             if (logger.IsEnabled(LogLevel.Warning))
-                logger.LogWarning("Deferred Knowledge execution returned {Code} for Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, CallId {CallId}",
+                logger.LogWarning("Deferred Tool execution returned {Code} for Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, CallId {CallId}",
                     code, assignment.TargetRunId, assignment.Id.Value, claim.TurnId, claim.CallId);
             return Error(code);
         }
