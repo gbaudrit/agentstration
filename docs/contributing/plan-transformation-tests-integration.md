@@ -465,3 +465,85 @@ To repeat full validation after a Release build:
 dotnet test --solution Agentstration.Tests.Fast.slnx -c Release --no-build --minimum-expected-tests 777 --max-parallel-test-modules 4
 dotnet test --solution Agentstration.Tests.Integration.slnx -c Release --no-build --minimum-expected-tests 954 --max-parallel-test-modules 2
 ```
+
+## Thirteenth migration batch — Protected provider failures during structured acquisition
+
+The three baseline rows in `StructuredAcquisitionUsesProviderDiagnosticsAcrossProtectedBinding` each started Agentstration and a second ASP.NET Core host exposing the protected PostgreSQL document provider. A worker acquired and published the data. A default run without a database started Agentstration and then skipped all three cases. The before/after timings below used a disposable PostgreSQL 17.12 server on loopback. All selected rows passed with the provider enabled.
+
+| Historical outcome | Fast evidence | Real boundary after migration |
+| --- | --- | --- |
+| Unavailable, 503 | The decoder preserves `sample.busy` and the public diagnostic. Production translation preserves status 503 and the classifier permits retry. | The API accepts the acquisition. The worker persists `WaitingForProvider`, the code and the write deadline. Clearing the fault recovers the same acquisition and publishes its record to the selected DataSpace. |
+| Timeout, 504 | The same component checks `sample.deadline`, the exact 504, public diagnostic and retry decision. | Before starting the recovery case, the test injects a timeout and calls the real provider validation service against the adopted DataSpace. The protected endpoint and client must carry the 504 code and public message. The 503 case supplies the common observable worker recovery. |
+| Rejected, 422 | `sample.layout` stays public and terminal. A separate unit test checks that a private, non-transient DataSpace error retains its acquisition exception type, code and message. | A real acquisition fails after one attempt with the original code and diagnostic, and has no manifest, publication or structured receipt. |
+
+Three existing Fast cases now feed an actual Problem Details HTTP response through the product decoder, both production error translations and the publication classifier. One unit case was added. Extracting the two error translations from their catch blocks separates provider diagnostics from orchestration. The existing Infrastructure test assembly received internal access to the DataSources translation. The production API, transport contracts and retry policy are unchanged. The component uses a local `HttpResponseMessage`. It does not need Moq, a fake repository, a network connection or PostgreSQL. [Fast tests](https://github.com/gbaudrit/agentstration/blob/23aee4e0fd51e7bfdcfac60ac58a46beb9fccd5b/tests/Agentstration.Infrastructure.Tests/StorageBindingFailureTests.cs) · [Retained worker and PostgreSQL witnesses](https://github.com/gbaudrit/agentstration/blob/23aee4e0fd51e7bfdcfac60ac58a46beb9fccd5b/tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.StorageFailures.cs)
+
+Changing the translation of a public provider timeout to 422 failed only the Fast timeout row and the hosted row that calls the real protected endpoint. The terminal 422 witness stayed green. The mutations used private copies and were removed before timing.
+
+| Local selection | Baseline | After |
+| --- | ---: | ---: |
+| Fast / hosted cases | 3 / 3 | 4 / 2 |
+| Application host starts / provider host starts | 3 / 3 | 2 / 2 |
+| Median with PostgreSQL witnesses | 24.371 s | 18.767 s |
+| Median for the Fast cases | 0.359 s | 0.348 s |
+
+Reproduce from a Release build using an explicitly disposable PostgreSQL database and `AGENTSTRATION_TEST_ASC_POSTGRES` for the API module only. Check the passed and skipped counters. On `080c9b40`, run `ProtectedBindingPreservesAnExplicitPublicDiagnostic` in Infrastructure.Tests and the same hosted method with three rows. On this revision, run the selections below.
+
+```bash
+dotnet tests/Agentstration.Infrastructure.Tests/bin/Release/net10.0/Agentstration.Infrastructure.Tests.dll --filter 'FullyQualifiedName~ProtectedBindingClassifiesStructuredPublicationFailures|FullyQualifiedName~PrivateNonTransientPublicationFailureRemainsAnAcquisitionError' --minimum-expected-tests 4 --progress off
+dotnet tests/Agentstration.Api.DataSources.Tests/bin/Release/net10.0/Agentstration.Api.DataSources.Tests.dll --filter 'FullyQualifiedName~StructuredAcquisitionUsesProviderDiagnosticsAcrossProtectedBinding' --minimum-expected-tests 2 --progress off
+```
+
+## Fourteenth migration batch — Utilities rules and MCP contracts
+
+| Historical cases | Fast evidence | Integration evidence |
+| --- | --- | --- |
+| Six rows for SHA-256, JSON compaction and uppercase, with both values of `dryRun` | Six direct calls assert the published SHA-256 vector, exact compact JSON and invariant uppercase result. | Three MCP cases each send both flags to the named tool. Each response must succeed and match the corresponding local implementation. Catalogue discovery still verifies that each tool advertises `dryRun`. |
+| Four invalid definitions or dialects passed to both schema operations | Four rows compare the complete issues from both operations and check the exact issue code and path for a non-object definition, non-string type, unknown type and unsupported dialect. | One session calls both tools with a non-object definition and an unsupported dialect and compares the serialized diagnostics. Separate integration cases still check valid definitions, invalid instances and MCP tool errors. |
+| Turkish culture casing | The existing unit test now runs in the Fast project. | The culture is restored by the fixture. The wire cases continue to verify the result of `text_upper`. |
+
+AEP/MCP manifest and catalogue agreement, protected discovery, version identity and packaging remain hosted. The test solution referenced by the Utilities image catalogue contains both family projects. The image job runs all 20 tests. Fast runs the 11 unit cases. Integration and coverage shard B run the nine hosted cases. The extension classifier recognizes ownership of both directories, checks the exact two project paths and rejects unrelated projects. No global workflow or package reference version changed. No new mock or fake was needed. [Unit tests](https://github.com/gbaudrit/agentstration/blob/5483daccb09bbb342a4eb9bf390393ca396aa53a/tests/Agentstration.Extensions.Utilities.Tests/UtilityToolsTests.cs) · [MCP contracts](https://github.com/gbaudrit/agentstration/blob/5483daccb09bbb342a4eb9bf390393ca396aa53a/tests/Agentstration.Extensions.Utilities.Integration.Tests/UtilitiesExtensionTests.cs) · [Image test solution](https://github.com/gbaudrit/agentstration/blob/5483daccb09bbb342a4eb9bf390393ca396aa53a/tests/Agentstration.Extensions.Utilities.slnx)
+
+A mutation accepted unknown string values for the schema type keyword. The Fast row for `unknown` failed. The remaining ten unit cases and the hosted definition/dialect witness passed. The original implementation was restored before the measurements.
+
+| Utilities selection | Baseline | After |
+| --- | ---: | ---: |
+| Ten original target rows, Fast / hosted cases | 0 / 10 | 10 / 4 |
+| Observed host starts for those rows | 10 | 4 |
+| Median for their complete validation | 0.941 s | 1.282 s |
+| Median for their Fast cases | — | 0.345 s |
+| Entire family, Fast / hosted cases | 1 / 15 in the Integration module | 11 / 9 in separate modules |
+| Entire family, sequential process wall time | 1.315 s | 1.566 s |
+
+The whole-family comparison includes protected discovery and the previously host-free culture case. The after timings include the startup of two executables. The complete Utilities selection was slower locally despite six fewer host starts. The separate Fast process gives an earlier verdict for changes to the deterministic rules. To replay the focused measurements, use the same prebuilt Release configuration on both revisions. Use the first command on the baseline and the next two sequentially on the migrated revision.
+
+```bash
+dotnet tests/Agentstration.Extensions.Utilities.Tests/bin/Release/net10.0/Agentstration.Extensions.Utilities.Tests.dll --filter 'FullyQualifiedName~HashUsesTheKnownSha256VectorThroughMcp|FullyQualifiedName~JsonCompactionPreservesNestedValuesThroughMcp|FullyQualifiedName~UppercaseReturnsItsResultThroughMcp|FullyQualifiedName~InvalidDefinitionsAndDialectsReturnTheSameIssueForBothOperations' --minimum-expected-tests 10 --progress off
+dotnet tests/Agentstration.Extensions.Utilities.Tests/bin/Release/net10.0/Agentstration.Extensions.Utilities.Tests.dll --filter 'FullyQualifiedName~HashMatchesTheKnownSha256Vector|FullyQualifiedName~JsonCompactionPreservesNestedValues|FullyQualifiedName~UppercaseReturnsInvariantText|FullyQualifiedName~InvalidSchemaProducesTheSameIssueForDefinitionAndInstance' --minimum-expected-tests 10 --progress off
+dotnet tests/Agentstration.Extensions.Utilities.Integration.Tests/bin/Release/net10.0/Agentstration.Extensions.Utilities.Integration.Tests.dll --filter 'FullyQualifiedName~AgentToolsBindDryRunOverMcp|FullyQualifiedName~InvalidSchemaArgumentsReturnTheSameStructuredIssueOverMcp' --minimum-expected-tests 4 --progress off
+```
+
+The image job runs the following autonomous catalogue selection.
+
+```bash
+dotnet test --project tests/Agentstration.Extensions.Utilities.slnx --configuration Release --filter 'FullyQualifiedName~Agentstration.Extensions.Utilities.' --minimum-expected-tests 1
+```
+
+### Validation for batches 13 and 14
+
+The two lots touch 15 Fast cases, including the relocated culture case. All 15 use real implementations and zero mocked dependencies, for a mean and maximum of zero per case. They introduce zero stateful fakes. Real HTTP response objects supply inputs to the provider decoder. No external repository or provider is called on these paths.
+
+Measurements used Debian 13 x64 and .NET SDK 10.0.300. Each focused selection used prebuilt Release binaries, one instrumented TRX warm-up for test identities and host lifecycle events, then four independent uninstrumented runs with default MSTest settings. The times include discovery, test-process startup and fixture setup. They exclude compilation and PostgreSQL startup. The repeated local loops and single whole-solution observations have different precision.
+
+| Local lane | Before, `080c9b40` | After |
+| --- | ---: | ---: |
+| Fast, 4 modules | 3,648 passed in 50s 333ms | 3,660 passed in 48s 682ms |
+| Integration, 2 modules, optional provider profile disabled | 1,749 passed, 51 skipped in 12m 18s 590ms | 1,742 passed, 50 skipped in 13m 31s 146ms |
+
+The complete Integration lane took longer in this single run. The repeated focused comparisons support a local DataSources saving and faster feedback for Utilities rule changes. The overall effect on CI duration remains unmeasured.
+
+The only removed default-profile skip was the retired PostgreSQL timeout row. Both retained PostgreSQL witnesses passed with the disposable database. The separate structured-document profile passed 46/46 provider cases and 8/8 DataSources conformance cases. Matching the default-profile skips by test module and case name against the PostgreSQL TRX results verifies that all 40 database-dependent variants passed separately. Those include 18 provider cases, 13 DataSources API cases, 7 RSS cases and 2 database migration/recovery cases. The 10 remaining optional cases require configured Foundry, llama.cpp or LocalAI endpoints. The 15 related Fast storage-failure tests and 11 Utilities unit cases passed with four MSTest workers. The image catalogue ran both family assemblies. Architecture isolation, coverage inventory, extension path selection and Python packaging contracts passed. No comparable global line-coverage measurement was collected.
+
+Following the same backend review scope as the post-batch-12 inventory, this work addressed seven of its 586 potential split cases across three protected provider failures and four invalid schema rows. That leaves 579 cases for split review. The six historical MCP tool rows were marked to retain in the original audit. Their wire checks now share three hosts. Moving the existing culture case leaves 479 independently runnable cases to review for reassignment. Twelve architecture cases remain to be routed. These three counts refer to historical MSTest variants, including individual data rows. They measure outstanding review work. Review each candidate against its real boundary before estimating removable host starts.
+
+The next DataSources candidate, `DiscoveryPromotesExplicitTargetsAndRediscoveryMakesThemStale`, has six historical rows crossing three resource scopes and two recovery paths. Investigate which direct tests can reproduce target staleness after rediscovery. Retain integration evidence for repeat discovery with the same idempotency key, scope-specific storage, worker recovery and the HTTP 422 returned for a stale target. [Candidate cases](https://github.com/gbaudrit/agentstration/blob/5483daccb09bbb342a4eb9bf390393ca396aa53a/tests/Agentstration.Api.Resources.Tests/DataSourceApiTests.cs#L766)
