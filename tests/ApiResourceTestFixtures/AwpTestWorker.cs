@@ -21,6 +21,7 @@ internal sealed class AwpTestWorker : IAsyncDisposable
     private readonly AwpWorker.RuntimeWorkerOptions options = new() { LeaseSafetyMarginSeconds = 1 };
     private readonly CancellationTokenSource shutdown = new();
     private readonly Task processing;
+    private int disposed;
 
     private AwpTestWorker(AwpWorker.AwpClientCredential credential, AwpWorker.AwpClient client)
     {
@@ -105,6 +106,7 @@ internal sealed class AwpTestWorker : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         await shutdown.CancelAsync();
         try { await processing; }
         catch (OperationCanceledException) { }

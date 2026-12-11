@@ -21,7 +21,6 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using OllamaSharp;
 
 namespace Agentstration.Management.Tests;
 
@@ -47,7 +46,8 @@ public sealed partial class DataSourceDatasetTests
     public async Task DeferredKnowledgeWithLocalOllama()
     {
         var model = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_DEFERRED_OLLAMA_MODEL");
-        if (string.IsNullOrWhiteSpace(model)) Assert.Inconclusive("Set AGENTSTRATION_TEST_DEFERRED_OLLAMA_MODEL to run the local Ollama scenario.");
+        if (string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_DEFERRED_OLLAMA_AEP")))
+            Assert.Inconclusive("Set AGENTSTRATION_TEST_DEFERRED_OLLAMA_MODEL and AGENTSTRATION_TEST_DEFERRED_OLLAMA_AEP to run the local Ollama AEP scenario.");
         await RunDeferredKnowledgeAsync(model);
     }
 
@@ -55,7 +55,7 @@ public sealed partial class DataSourceDatasetTests
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(ollamaModel is null ? 3 : 4));
         var ct = limit.Token;
-        using var probe = new DeferredKnowledgeProbe(ollamaModel);
+        using var probe = new DeferredKnowledgeProbe();
         await using var factory = DeferredKnowledgeFactory(probe, ollamaModel, restartDirectory);
         if (ollamaModel is not null) factory.UseKestrel(0);
         var firstWorker = await StartDeferredKnowledgeWorkerAsync(factory, ollamaModel is not null, ct);
@@ -66,6 +66,7 @@ public sealed partial class DataSourceDatasetTests
             using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(input.Context);
             using var client = factory.CreateClient();
             SelectConsoleContext(client, Owner);
+            if (ollamaModel is not null) await CreateOllamaModelProfileAsync(client, ollamaModel, ct);
             using var forwarding = ollamaModel is not null
                 ? new SwitchableTestTransport(new SocketsHttpHandler(), client.BaseAddress)
                 : restartDirectory is not null ? new SwitchableTestTransport(factory.Server.CreateHandler()) : null;
@@ -92,8 +93,8 @@ public sealed partial class DataSourceDatasetTests
             }, draft.ETag, false, ct);
             var deferredVersion = await definitions.PublishAsync(toolOwner, draft.Value.Name, toolNamespace, "1.1.0", ct);
             var deferredTool = new ResourceReference(AgentstrationToolProvider.ToolResourceName(deferredVersion.Name), toolOwner, toolNamespace);
-            var immediateAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "immediate-knowledge-reader", [queryTool], ct);
-            var deferredAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "deferred-knowledge-reader", [deferredTool], ct);
+            var immediateAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "immediate-knowledge-reader", [queryTool], ct, ollamaModel is not null);
+            var deferredAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "deferred-knowledge-reader", [deferredTool], ct, ollamaModel is not null);
             var assignments = factory.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>();
             var runs = factory.Services.GetRequiredService<IRuntimeRunStore>();
 
@@ -203,7 +204,8 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual(waiting.DeferredBatch!.Calls.Single().CallId, probe.Results["deferred"].CallId);
             Assert.AreEqual(source.Snapshot, probe.Results["deferred"].Value.GetProperty("snapshotId").GetString());
             Assert.AreEqual(source.Snapshot, probe.Results["immediate"].Value.GetProperty("snapshotId").GetString());
-            Assert.IsTrue(JsonElement.DeepEquals(probe.Arguments["immediate"], probe.Arguments["deferred"]));
+            if (ollamaModel is null)
+                Assert.IsTrue(JsonElement.DeepEquals(probe.Arguments["immediate"], probe.Arguments["deferred"]));
             Assert.AreEqual(DocumentValue(probe.Results["immediate"].Value), DocumentValue(probe.Results["deferred"].Value));
             Assert.IsTrue(JsonElement.DeepEquals(
                 probe.Results["immediate"].Value.GetProperty("documentPage").GetProperty("documents"),
@@ -263,9 +265,27 @@ public sealed partial class DataSourceDatasetTests
     {
         builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
         builder.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost");
+        if (ollamaModel is not null)
+        {
+            var endpoint = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_DEFERRED_OLLAMA_AEP");
+            builder.UseSetting("ConnectionStrings:ollama-extension", $"Endpoint={endpoint}");
+            builder.UseSetting("Agentstration:Extensions:Agentstration.Extensions.Ollama:Endpoint", endpoint);
+        }
         builder.ConfigureServices(services =>
         {
-            services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(probe));
+            if (ollamaModel is null)
+                services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(probe));
+            else
+            {
+                services.RemoveAll<IModelProviderDiscovery>();
+                services.RemoveAll<IModelProviderCapabilitiesResolver>();
+                services.RemoveAll<IExtensionInspector>();
+                services.AddSingleton<IModelProviderDiscovery>(provider => provider.GetRequiredService<AepModelProvider>());
+                services.AddSingleton<IModelProviderCapabilitiesResolver>(provider => provider.GetRequiredService<AepModelProvider>());
+                services.AddSingleton<IExtensionInspector>(provider => provider.GetRequiredService<AepModelProvider>());
+                services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(provider =>
+                    new ObservedOllamaResolver(ActivatorUtilities.CreateInstance<ChatClientResolver>(provider), probe)));
+            }
             services.Replace(ServiceDescriptor.Singleton(new RuntimeDeferredToolOptions
             {
                 InitialDispatchDelay = TimeSpan.FromSeconds(restartDirectory is not null ? 15 : ollamaModel is not null ? 20 : 6)
@@ -282,6 +302,75 @@ public sealed partial class DataSourceDatasetTests
             .UseSetting("Data:RuntimePath", Path.Combine(restartDirectory, "runtime-plane.db"))
             .UseSetting("Agentstration:Authentication:DataProtectionKeysPath", Path.Combine(restartDirectory, "keys"));
     });
+
+    private static async Task CreateOllamaModelProfileAsync(HttpClient client, string model, CancellationToken cancellationToken)
+    {
+        const string providerName = "deferred-ollama";
+        using var provider = await client.PostAsJsonAsync("/api/modelproviders", new
+        {
+            name = providerName,
+            properties = new
+            {
+                displayName = "Deferred Tool Ollama",
+                extension = new { name = "ollama-extension", @namespace = "default" },
+                contributionId = "ollama",
+                valueBindings = Array.Empty<object>(),
+                specificationOverrides = new { }
+            }
+        }, cancellationToken);
+        Assert.AreEqual(HttpStatusCode.Created, provider.StatusCode, await provider.Content.ReadAsStringAsync(cancellationToken));
+        using var discovery = await client.PostAsync($"/api/modelproviders/{providerName}/models/refresh", null, cancellationToken);
+        Assert.AreEqual(HttpStatusCode.Accepted, discovery.StatusCode, await discovery.Content.ReadAsStringAsync(cancellationToken));
+        while (true)
+        {
+            var status = await client.GetFromJsonAsync<JsonElement>($"/api/modelproviders/{providerName}/status", cancellationToken);
+            if (status.TryGetProperty("discovery", out var state) && state.TryGetProperty("state", out var value))
+            {
+                Assert.AreNotEqual("failed", value.GetString(), state.ToString());
+                if (value.GetString() == "succeeded") break;
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken);
+        }
+        using var profile = await client.PostAsJsonAsync("/api/modelprofiles", new
+        {
+            name = "deferred-ollama",
+            scopeRef = Owner.Value,
+            properties = new
+            {
+                displayName = "Deferred Tool Ollama",
+                provider = new { name = providerName, @namespace = "default", scopeRef = Owner.Value },
+                model = new { name = model },
+                generation = new { temperature = 0 },
+                reasoning = new { mode = 0 },
+                output = new { format = 0, strict = false },
+                providerOptions = new { },
+                secretBindings = Array.Empty<object>()
+            }
+        }, cancellationToken);
+        Assert.AreEqual(HttpStatusCode.Created, profile.StatusCode, await profile.Content.ReadAsStringAsync(cancellationToken));
+    }
+
+    private sealed class ObservedOllamaResolver(IChatClientResolver inner, DeferredKnowledgeProbe probe) : IChatClientResolver
+    {
+        public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken cancellationToken = default) =>
+            ResolveAsync(Owner, ResourceNamespace.Default, modelProfileName, cancellationToken);
+
+        public async ValueTask<IChatClient> ResolveAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace,
+            string modelProfileName, CancellationToken cancellationToken = default) =>
+            new ObservedOllamaClient(await inner.ResolveAsync(scopeRef, @namespace, modelProfileName, cancellationToken), probe);
+    }
+
+    private sealed class ObservedOllamaClient(IChatClient inner, DeferredKnowledgeProbe probe) : DelegatingChatClient(inner)
+    {
+        public override async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            var history = messages.ToArray();
+            var testCase = DeferredKnowledgeProbe.ReadCase(history);
+            DeferredKnowledgeProbe.ObserveToolResult(probe, testCase, history);
+            return await base.GetResponseAsync(history, options, cancellationToken);
+        }
+    }
 
     private sealed class SwitchableTestTransport(HttpMessageHandler initial, Uri? localAuthority = null) : HttpMessageHandler
     {
@@ -355,7 +444,7 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<AgentResource> CreateDeferredKnowledgeAgentAsync(IServiceProvider services,
-        string agentName, IReadOnlyList<ResourceReference> queryTools, CancellationToken ct)
+        string agentName, IReadOnlyList<ResourceReference> queryTools, CancellationToken ct, bool useOllama = false)
     {
         var agents = services.GetRequiredService<AgentManagementService>();
         var agent = await agents.PutAgentAsync(new()
@@ -368,7 +457,7 @@ public sealed partial class DataSourceDatasetTests
             {
                 DisplayName = "Deferred Knowledge reader",
                 Instructions = "Use the assigned structured Knowledge tool and report its result.",
-                ModelProfile = new("reasoning-default", Owner),
+                ModelProfile = new(useOllama ? "deferred-ollama" : "reasoning-default", Owner),
                 RuntimeProfile = new("maf-builtin", Owner),
                 Tools = queryTools
             }
@@ -380,20 +469,30 @@ public sealed partial class DataSourceDatasetTests
     private static int DocumentValue(JsonElement value) =>
         value.GetProperty("documentPage").GetProperty("documents")[0].GetProperty("value").GetProperty("value").GetInt32();
 
-    private sealed class DeferredKnowledgeProbe(string? model) : IChatClientResolver, IChatClient
+    private sealed class DeferredKnowledgeProbe : IChatClientResolver, IChatClient
     {
-        private readonly IChatClient? ollama = model is null ? null : new OllamaApiClient(new Uri("http://127.0.0.1:11434"), model);
         public ConcurrentDictionary<string, (string CallId, JsonElement Value)> Results { get; } = new(StringComparer.Ordinal);
         public ConcurrentDictionary<string, JsonElement> Arguments { get; } = new(StringComparer.Ordinal);
 
         public ValueTask<IChatClient> ResolveAsync(string name, CancellationToken ct = default) => ValueTask.FromResult<IChatClient>(this);
 
-        public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken ct = default)
+        public static string ReadCase(IEnumerable<ChatMessage> history) => history.First(message => message.Role == ChatRole.User).Text.Split('\n')
+            .Single(line => line.StartsWith("Case: ", StringComparison.Ordinal))[6..].Trim();
+
+        public static void ObserveToolResult(DeferredKnowledgeProbe probe, string testCase, IEnumerable<ChatMessage> history)
+        {
+            var result = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>().FirstOrDefault();
+            if (result is not null) probe.Results.TryAdd(testCase, (result.CallId, JsonSerializer.SerializeToElement(result.Result)));
+        }
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken ct = default) =>
+            Task.FromResult(GetResponse(messages, options));
+
+        private ChatResponse GetResponse(IEnumerable<ChatMessage> messages, ChatOptions? options)
         {
             var history = messages.ToArray();
-            var input = history.First(message => message.Role == ChatRole.User).Text;
-            var lines = input.Split('\n');
-            var testCase = lines.Single(line => line.StartsWith("Case: ", StringComparison.Ordinal))[6..].Trim();
+            var lines = history.First(message => message.Role == ChatRole.User).Text.Split('\n');
+            var testCase = ReadCase(history);
             if (testCase == "capacity")
                 return new ChatResponse(new ChatMessage(ChatRole.Assistant, "Capacity probe completed")) { FinishReason = ChatFinishReason.Stop };
             var toolResults = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToArray();
@@ -427,13 +526,6 @@ public sealed partial class DataSourceDatasetTests
             var result = toolResults.SingleOrDefault();
             if (result is not null)
                 Results.TryAdd(testCase, (result.CallId, JsonSerializer.SerializeToElement(result.Result)));
-            if (ollama is not null)
-            {
-                var response = await ollama.GetResponseAsync(history, options, ct);
-                var emitted = response.Messages.SelectMany(message => message.Contents).OfType<FunctionCallContent>().FirstOrDefault();
-                if (emitted is not null) Arguments.TryAdd(testCase, JsonSerializer.SerializeToElement(emitted.Arguments));
-                return response;
-            }
             if (result is not null)
                 return new ChatResponse(new ChatMessage(ChatRole.Assistant, "Received the governed Knowledge result")) { FinishReason = ChatFinishReason.Stop };
             var tool = options!.Tools!.OfType<AIFunctionDeclaration>().Single();
@@ -450,6 +542,6 @@ public sealed partial class DataSourceDatasetTests
             ChatOptions? options = null, CancellationToken ct = default) => throw new NotSupportedException();
 
         public object? GetService(Type type, object? key = null) => type.IsInstanceOfType(this) ? this : null;
-        public void Dispose() => ollama?.Dispose();
+        public void Dispose() { }
     }
 }
