@@ -10,6 +10,7 @@ public sealed record RuntimeDeferredToolOptions
 
 public static class RuntimeDeferredToolProtocol
 {
+    public const int MaximumCalls = 32;
     public const string MaterialVersion = "1.4";
     public const string CheckpointSchema = "maf-deferred-tool/1";
 }
@@ -23,7 +24,6 @@ public sealed record RuntimeDeferredToolWork(
 {
     public TimeSpan AttemptTimeout { get; init; } = TimeSpan.FromSeconds(90);
     public DateTimeOffset? DeadlineAt { get; init; }
-    public string? SuspensionProof { get; init; }
     public bool ExpiredWithoutResult { get; init; }
 
     public bool CanUpdate(RuntimeDeferredToolWork next, RuntimeAssignmentState state, DateTimeOffset now)
@@ -52,7 +52,26 @@ public sealed record RuntimeDeferredToolWork(
     }
 }
 
-public sealed record RuntimeDeferredToolResume(string CheckpointId, string CallId, JsonElement Result);
+public sealed record RuntimeDeferredToolBatch(
+    Guid Id, string CheckpointId, IReadOnlyList<RuntimeDeferredToolWork> Calls)
+{
+    public string? SuspensionProof { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public RuntimeDeferredToolWork? Next => Calls.FirstOrDefault(call => call.ProtectedResult is null);
+
+    public RuntimeDeferredToolBatch Replace(RuntimeDeferredToolWork work) =>
+        this with { Calls = Calls.Select(call => call.Id == work.Id ? work : call).ToArray() };
+
+    public RuntimeDeferredToolBatch ClearPayloads() => this with
+    {
+        Calls = Calls.Select(call => call with { ProtectedArguments = null, ProtectedResult = null, LeaseExpiresAt = null }).ToArray()
+    };
+}
+
+public sealed record RuntimeDeferredToolResult(string CallId, JsonElement Result);
+
+public sealed record RuntimeDeferredToolResume(string CheckpointId, IReadOnlyList<RuntimeDeferredToolResult> Results);
 
 public interface IRuntimeDeferredPayloadProtector
 {
@@ -60,6 +79,10 @@ public interface IRuntimeDeferredPayloadProtector
     JsonElement Unprotect(ResourceScopeRef scope, RuntimeAssignmentId assignment, string purpose, string value);
 }
 
-public sealed record AgentDeferredToolSession(string ToolId, JsonElement? Session = null, string? CallId = null, JsonElement? Result = null);
+public sealed record AgentDeferredToolSession(
+    IReadOnlyList<string> ToolIds, JsonElement? Session = null, IReadOnlyList<RuntimeDeferredToolResult>? Results = null);
 
-public sealed record AgentDeferredToolSuspension(string ToolId, string CallId, JsonElement Arguments, JsonElement Session);
+public sealed record AgentDeferredToolInvocation(string ToolId, string CallId, JsonElement Arguments);
+
+public sealed record AgentDeferredToolSuspension(
+    IReadOnlyList<AgentDeferredToolInvocation> Calls, JsonElement Session);

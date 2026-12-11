@@ -6,10 +6,10 @@ namespace Agentstration.Infrastructure.Runtime;
 
 public sealed partial class RuntimeExecutionMaterialResolver
 {
-    public async Task<RuntimeToolReference?> ResolveDeferredToolAsync(ResolvedRuntimeAgent agent, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<RuntimeToolReference>> ResolveDeferredToolsAsync(ResolvedRuntimeAgent agent, CancellationToken cancellationToken)
     {
-        if (resources is null) return null;
-        RuntimeToolReference? selected = null;
+        if (resources is null) return [];
+        var selected = new List<RuntimeToolReference>();
         foreach (var reference in agent.Definition.ToolReferences)
         {
             var address = ToolResourceIdentity.ParseCatalogId(reference.Id);
@@ -19,39 +19,42 @@ public sealed partial class RuntimeExecutionMaterialResolver
                 throw InvalidSelection();
             if (tool.Value.Definition.Execution.Mode != ToolExecutionMode.Deferred) continue;
 
-            if (selected is not null || tool.Value.Definition is not { Enabled: true, RequiresApproval: false }
+            if (tool.Value.Definition is not { Enabled: true, RequiresApproval: false }
                 || tool.Value.Definition.Provider?.Name != AgentstrationToolProvider.Name
                 || !tool.Value.Definition.Metadata.ContainsKey("agentstration.toolPublicationUid"))
                 throw new RuntimeExecutionMaterialException("deferred_tool_unavailable",
-                    "A direct Agent Run currently supports one deferred published ToolDefinition without an approval requirement.");
-            selected = reference;
+                    "A deferred Tool must be a published ToolDefinition without an approval requirement.");
+            selected.Add(reference);
         }
         return selected;
     }
 
-    private RuntimeDirectAgentExecutionMaterial ResolveDeferredTool(RuntimeWorkerAssignment assignment,
-        RuntimeDirectAgentExecutionMaterial material, RuntimeToolReference? pin)
+    private RuntimeDirectAgentExecutionMaterial ResolveDeferredTools(RuntimeWorkerAssignment assignment,
+        RuntimeDirectAgentExecutionMaterial material, IReadOnlyList<RuntimeToolReference> pins)
     {
-        if (assignment.TransientPayloads || deferredPayloads is null || pin is null)
-            throw InvalidSelection();
-        var tool = material.Agent.Tools.SingleOrDefault(value => value.Uid == pin.Uid
-            && value.Generation == pin.Generation && value.ScopeRef == pin.ScopeRef
-            && value.Namespace == pin.Namespace && value.Execution?.Deferred == true && !value.RequiresApproval);
-        if (tool is null)
+        if (assignment.TransientPayloads || deferredPayloads is null || pins.Count == 0)
             throw InvalidSelection();
 
-        var work = assignment.DeferredTool;
-        if (work is not null && (work.ToolId != tool.Id || work.ToolUid != tool.Uid || work.ToolGeneration != tool.Generation))
-            throw InvalidSelection();
-
-        return material with
+        var deferredIds = new List<string>(pins.Count);
+        foreach (var pin in pins)
         {
-            DeferredToolId = tool.Id,
-            DeferredResume = work?.ProtectedResult is { } result
-                ? new RuntimeDeferredToolResume(work.CheckpointId, work.CallId,
-                    deferredPayloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id, work.CheckpointId + "/result", result))
-                : null
-        };
+            var tool = material.Agent.Tools.SingleOrDefault(value => value.Uid == pin.Uid
+                && value.Generation == pin.Generation && value.ScopeRef == pin.ScopeRef
+                && value.Namespace == pin.Namespace && value.Execution?.Deferred == true && !value.RequiresApproval);
+            if (tool is null) throw InvalidSelection();
+            deferredIds.Add(tool.Id);
+        }
+
+        RuntimeDeferredToolResume? resume = null;
+        if (assignment.DeferredBatch is { Next: null } batch)
+        {
+            var results = batch.Calls.Select(call => new RuntimeDeferredToolResult(call.CallId,
+                deferredPayloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id,
+                    batch.CheckpointId + "/" + call.Id.ToString("N") + "/result", call.ProtectedResult!))).ToArray();
+            resume = new RuntimeDeferredToolResume(batch.CheckpointId, results);
+        }
+
+        return material with { DeferredToolIds = deferredIds, DeferredResume = resume };
     }
 
     private static RuntimeExecutionMaterialException InvalidSelection() =>

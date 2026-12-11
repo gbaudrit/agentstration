@@ -54,7 +54,7 @@ public sealed class RuntimeRunService(
         try { _ = scope.Exact; }
         catch (ArgumentException exception) { throw new RuntimeRunValidationException("execution_scope_invalid", exception.Message); }
         ResolvedRuntimeAgent resolved;
-        RuntimeToolReference? deferredTool = null;
+        IReadOnlyList<RuntimeToolReference> deferredTools = [];
         try
         {
             await executionScopes.ValidateAsync(scope, cancellationToken);
@@ -68,7 +68,7 @@ public sealed class RuntimeRunService(
             resolved = await agents.ResolveAsync(agentReference, cancellationToken);
             await agentAccess.ValidateUseAsync(resolved, scope.AccessScopeRef, cancellationToken);
             if (materials is not null)
-                deferredTool = await materials.ResolveDeferredToolAsync(resolved, cancellationToken);
+                deferredTools = await materials.ResolveDeferredToolsAsync(resolved, cancellationToken);
         }
         catch (RuntimeAgentResolutionException exception) { throw new RuntimeRunValidationException(exception.Code, exception.Message); }
         catch (RuntimeExecutionMaterialException exception) { throw new RuntimeRunValidationException(exception.Code, exception.Message); }
@@ -86,7 +86,7 @@ public sealed class RuntimeRunService(
                 Agent = agentReference,
                 Input = input,
                 Execution = execution,
-                DeferredTool = deferredTool,
+                DeferredTools = deferredTools,
                 Origin = origin,
                 Initiator = initiator,
                 Scope = scope

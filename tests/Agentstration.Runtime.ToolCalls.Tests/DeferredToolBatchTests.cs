@@ -1,0 +1,127 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Agentstration.ModelProviders;
+using Agentstration.Models;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.MicrosoftAgentFramework;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Agentstration.Runtime.ToolCalls.Tests;
+
+[TestClass]
+public sealed class DeferredToolBatchTests
+{
+    [TestMethod]
+    [DataRow(RuntimeStreamingMode.Disabled)]
+    [DataRow(RuntimeStreamingMode.Enabled)]
+    public async Task MixedBatchResumesInOrderAndSuspendsAgain(RuntimeStreamingMode streaming)
+    {
+        using var chat = new ScriptedModel();
+        var factory = new AgentFrameworkRuntimeFactory(new ScriptedResolver(chat), NullLoggerFactory.Instance, new GenAiObservabilityOptions());
+        var runtime = await factory.CreateAsync(new ExecutableAgentDefinition
+        {
+            AgentId = Guid.NewGuid(),
+            AgentKey = "agent",
+            DisplayName = "Agent",
+            Description = "",
+            AgentVersion = 1,
+            EffectiveInstructions = "Use the supplied Tools.",
+            ModelProfileName = "deterministic",
+            RuntimeProfileName = "maf",
+            EffectiveToolNames = ["immediate", "deferred"],
+            MiddlewareIds = [],
+            ContextProviderIds = [],
+            Capabilities = [],
+            Handler = "prompt-agent",
+            DefinitionHash = "deterministic"
+        }, "revision", new AgentRuntimeContext(new Catalog()), default);
+        var deferred = new AgentDeferredToolSession(["deferred"]);
+        var request = new AgentExecutionRequest("Run", "session", Execution: new AgentExecutionOptions { Streaming = streaming })
+        {
+            DeferredTool = deferred
+        };
+
+        // The default execution pipeline is unavailable. The adapter must surface the entire batch before invoking any sibling.
+        var first = await runtime.ExecuteAsync(request, default);
+        Assert.IsNotNull(first.Suspension);
+        CollectionAssert.AreEqual(new[] { "immediate", "deferred", "deferred" }, first.Suspension.Calls.Select(call => call.ToolId).ToArray());
+        var result = JsonSerializer.SerializeToElement("result");
+        var firstResults = first.Suspension.Calls.Select(call => new RuntimeDeferredToolResult(call.CallId, result)).ToArray();
+        var saved = deferred with { Session = first.Suspension.Session, Results = firstResults };
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => runtime.ExecuteAsync(
+            request with { DeferredTool = saved with { Results = firstResults.Reverse().ToArray() } }, default));
+
+        var second = await runtime.ExecuteAsync(request with { DeferredTool = saved }, default);
+        Assert.IsNotNull(second.Suspension);
+        var next = second.Suspension.Calls.Single();
+        Assert.AreEqual("d3", next.CallId);
+        var final = await runtime.ExecuteAsync(request with
+        {
+            DeferredTool = deferred with { Session = second.Suspension.Session, Results = [new(next.CallId, result)] }
+        }, default);
+        Assert.IsNull(final.Suspension);
+        Assert.AreEqual("complete", final.Output);
+    }
+
+    private sealed class ScriptedModel : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            var results = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
+                .Select(result => result.CallId).ToArray();
+            if (results.Length == 0)
+                return Task.FromResult(ToolResponse(Call("i", "immediate"), Call("d1", "deferred"), Call("d2", "deferred")));
+            if (results.Length == 3)
+            {
+                CollectionAssert.AreEqual(new[] { "i", "d1", "d2" }, results);
+                return Task.FromResult(ToolResponse(Call("d3", "deferred")));
+            }
+            CollectionAssert.AreEqual(new[] { "i", "d1", "d2", "d3" }, results);
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "complete")) { FinishReason = ChatFinishReason.Stop });
+        }
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var response = await GetResponseAsync(messages, options, cancellationToken);
+            foreach (var update in response.ToChatResponseUpdates())
+                yield return update;
+        }
+
+        private static FunctionCallContent Call(string id, string name) =>
+            new(id, name, new Dictionary<string, object?> { ["id"] = id });
+
+        private static ChatResponse ToolResponse(params AIContent[] calls) =>
+            new(new ChatMessage(ChatRole.Assistant, calls)) { FinishReason = ChatFinishReason.ToolCalls };
+
+        public object? GetService(Type serviceType, object? serviceKey = null) =>
+            serviceType.IsInstanceOfType(this) ? this : null;
+
+        public void Dispose() { }
+    }
+
+    private sealed class ScriptedResolver(IChatClient chat) : IChatClientResolver
+    {
+        public ValueTask<IChatClient> ResolveAsync(string? modelProfileId, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(chat);
+    }
+
+    private sealed class Catalog : IToolCatalog
+    {
+        public ValueTask<IReadOnlyCollection<IAgentTool>> ResolveAsync(IEnumerable<string> toolIds, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult<IReadOnlyCollection<IAgentTool>>(toolIds.Select(id => new Tool(id)).ToArray());
+    }
+
+    private sealed record Tool(string Id) : IAgentTool
+    {
+        public string Name => Id;
+        public string? Description => null;
+        public string? ProviderId => null;
+        public string? ExternalId => null;
+        public JsonElement InputSchema { get; } = JsonSerializer.SerializeToElement(new { type = "object" });
+        public JsonElement? OutputSchema => null;
+        public bool RequiresApproval => false;
+    }
+}

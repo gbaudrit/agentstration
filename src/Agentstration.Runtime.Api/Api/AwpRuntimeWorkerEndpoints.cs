@@ -278,9 +278,10 @@ public static class AwpRuntimeWorkerEndpoints
             ?? throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The checkpoint is required.");
         ValidateCommand(identity, request.Context, dispatch);
         var proof = ToProof(request.Context);
-        var checkpoint = request.DeferredTool is { } call
+        var checkpoint = request.DeferredTools is { Count: > 0 } calls
             ? await execution.SuspendForToolAsync(proof, request.CheckpointId, request.SchemaVersion, request.CompatibilityKey,
-                request.Payload, new(call.ToolId, call.CallId, call.TurnId.Value, call.TurnAttemptId.Value, call.Arguments), cancellationToken)
+                request.Payload, calls.Select(call => new RuntimeDeferredToolCall(
+                    call.ToolId, call.CallId, call.TurnId.Value, call.TurnAttemptId.Value, call.Arguments)).ToArray(), cancellationToken)
             : await execution.StoreCheckpointAsync(proof, request.CheckpointId,
                 request.SchemaVersion, request.CompatibilityKey, request.Payload, cancellationToken);
         var now = timeProvider.GetUtcNow();
@@ -778,8 +779,10 @@ public static class AwpRuntimeWorkerEndpoints
                 direct.Execution.PersistToolArguments, direct.Execution.Parameters),
             ToContract(direct.Agent))
         {
-            DeferredToolId = direct.DeferredToolId,
-            DeferredResume = direct.DeferredResume is { } resume ? new(resume.CheckpointId, resume.CallId, resume.Result) : null
+            DeferredToolIds = direct.DeferredToolIds,
+            DeferredResume = direct.DeferredResume is { } resume
+                ? new(resume.CheckpointId, resume.Results.Select(result => new AwpDeferredToolResult(result.CallId, result.Result)).ToArray())
+                : null
         },
         RuntimeRootFlowExecutionMaterial flow => new AwpRootFlowExecutionMaterial(
             flow.MaterialId,

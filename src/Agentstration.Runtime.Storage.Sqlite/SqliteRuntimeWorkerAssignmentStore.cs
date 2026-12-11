@@ -399,14 +399,14 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
     }
 
     public async Task SuspendForToolAsync(RuntimeAssignmentOwnershipProof proof, byte[] ownershipTokenDigest,
-        RuntimeAssignmentCheckpoint checkpoint, RuntimeDeferredToolWork work, DateTimeOffset observedAt,
+        RuntimeAssignmentCheckpoint checkpoint, RuntimeDeferredToolBatch batch, DateTimeOffset observedAt,
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var document = await RequiredAsync(context, proof.ExecutionScopeRef, proof.AssignmentId, cancellationToken);
         var assignment = ValidateOwnership(document, proof, ownershipTokenDigest, observedAt);
         if (assignment.TargetKind != RuntimeAssignmentTargetKind.RuntimeRun || assignment.CancellationRequestedAt is not null
-            || assignment.TransientPayloads || assignment.DeferredTool is not null
+            || assignment.TransientPayloads || assignment.DeferredBatch?.Next is not null
             || assignment.Checkpoints.Count >= 100 || assignment.Checkpoints.Any(item => item.CheckpointId == checkpoint.CheckpointId))
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.TerminalConflict, "The assignment cannot suspend for this Tool.");
         var attempt = assignment.CurrentAttempt! with { State = RuntimeAssignmentAttemptState.Suspended, CompletedAt = observedAt };
@@ -415,11 +415,12 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             State = RuntimeAssignmentState.WaitingForTool,
             UpdatedAt = observedAt,
             Attempts = assignment.Attempts.Take(assignment.Attempts.Count - 1).Append(attempt).ToArray(),
-            Checkpoints = assignment.Checkpoints.Append(checkpoint).ToArray(),
-            DeferredTool = work
+            Checkpoints = assignment.Checkpoints
+                .Where(item => item.CheckpointId != assignment.DeferredBatch?.CheckpointId).Append(checkpoint).ToArray(),
+            DeferredBatch = batch
         }, null, null);
         await SetRunStateAsync(context, assignment, RuntimeRunState.WaitingForTool, observedAt, null, null, cancellationToken);
-        await AppendRunStateEventAsync(context, assignment, work.Id, RuntimeRunState.WaitingForTool, observedAt,
+        await AppendRunStateEventAsync(context, assignment, batch.Id, RuntimeRunState.WaitingForTool, observedAt,
             "Waiting for a deferred Tool result.", cancellationToken);
         await SaveAsync(context, cancellationToken);
     }
@@ -431,9 +432,16 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         var document = await RequiredAsync(context, expected.Value.ExecutionScopeRef, expected.Value.Id, cancellationToken);
         var assignment = Deserialize(document).Value;
         if (document.ETag != expected.ETag || assignment.State != RuntimeAssignmentState.WaitingForTool
-            || assignment.DeferredTool?.CanUpdate(work, nextState, observedAt) != true || assignment.CancellationRequestedAt is not null)
+            || assignment.DeferredBatch is not { Next: { } current } batch || current.Id != work.Id
+            || !current.CanUpdate(work, nextState, observedAt) || assignment.CancellationRequestedAt is not null)
             return false;
-        Apply(document, assignment with { State = nextState, DeferredTool = work, UpdatedAt = observedAt }, null, null);
+        var updated = batch.Replace(work);
+        Apply(document, assignment with
+        {
+            State = updated.Next is null ? RuntimeAssignmentState.Pending : RuntimeAssignmentState.WaitingForTool,
+            DeferredBatch = updated,
+            UpdatedAt = observedAt
+        }, null, null);
         try { await SaveAsync(context, cancellationToken); }
         catch (RuntimeRunConcurrencyException) { return false; }
         return true;

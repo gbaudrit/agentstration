@@ -122,7 +122,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             LogicalScopeRef = stored.Value.Scope.LogicalScopeRef
         };
         if (assignment.ExecutionMaterialVersion == RuntimeDeferredToolProtocol.MaterialVersion)
-            return ResolveDeferredTool(assignment, material, stored.Value.Properties.DeferredTool);
+            return ResolveDeferredTools(assignment, material, stored.Value.Properties.DeferredTools);
         if (agent.Tools.Any(tool => tool.Execution?.Deferred == true))
             throw new RuntimeExecutionMaterialException("deferred_tool_unavailable",
                 "The assigned worker material does not support a published deferred Tool.");

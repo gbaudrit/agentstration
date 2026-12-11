@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Agentstration.Runtime.Abstractions;
 
@@ -11,14 +12,19 @@ public sealed partial class RuntimeWorkerExecutionService
 
     public async Task<RuntimeAssignmentCheckpoint> SuspendForToolAsync(RuntimeAssignmentOwnershipProof proof,
         string checkpointId, string schemaVersion, string compatibilityKey, JsonElement payload,
-        RuntimeDeferredToolCall call, CancellationToken cancellationToken)
+        IReadOnlyList<RuntimeDeferredToolCall> calls, CancellationToken cancellationToken)
     {
-        if (call.Arguments.ValueKind != JsonValueKind.Object || call.Arguments.GetRawText().Length > 65_536
-            || payload.ValueKind != JsonValueKind.Object || payload.GetRawText().Length > 1_048_576)
+        if (calls.Count is 0 or > RuntimeDeferredToolProtocol.MaximumCalls
+            || calls.Any(call => call.Arguments.ValueKind != JsonValueKind.Object
+                || Encoding.UTF8.GetByteCount(call.Arguments.GetRawText()) > 65_536)
+            || calls.Sum(call => Encoding.UTF8.GetByteCount(call.Arguments.GetRawText())) > 262_144
+            || payload.ValueKind != JsonValueKind.Object
+            || Encoding.UTF8.GetByteCount(payload.GetRawText()) > 1_048_576)
             throw new RuntimeExecutionMaterialException("deferred_tool_payload_invalid",
-                "Deferred Tool execution requires bounded checkpoint and argument payloads.");
+                "Deferred Tool execution requires a bounded checkpoint and batch payload.");
+
         var receipt = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new { proof, checkpointId, schemaVersion, compatibilityKey, payload, call }));
+            new { proof, checkpointId, schemaVersion, compatibilityKey, payload, calls }));
         var acknowledged = new RuntimeAssignmentCheckpoint(checkpointId, schemaVersion, compatibilityKey,
             JsonSerializer.SerializeToElement<object?>(null), (clock ?? TimeProvider.System).GetUtcNow());
         if (await assignments.IsToolSuspensionReplayAsync(proof, checkpointId, receipt, cancellationToken))
@@ -26,7 +32,7 @@ public sealed partial class RuntimeWorkerExecutionService
 
         try
         {
-            return await SuspendNewToolAsync(proof, checkpointId, schemaVersion, compatibilityKey, payload, call,
+            return await SuspendNewBatchAsync(proof, checkpointId, schemaVersion, compatibilityKey, payload, calls,
                 receipt, cancellationToken);
         }
         catch (RuntimeAssignmentException)
@@ -37,39 +43,52 @@ public sealed partial class RuntimeWorkerExecutionService
         }
     }
 
-    private async Task<RuntimeAssignmentCheckpoint> SuspendNewToolAsync(RuntimeAssignmentOwnershipProof proof,
+    private async Task<RuntimeAssignmentCheckpoint> SuspendNewBatchAsync(RuntimeAssignmentOwnershipProof proof,
         string checkpointId, string schemaVersion, string compatibilityKey, JsonElement payload,
-        RuntimeDeferredToolCall call, byte[] receipt, CancellationToken cancellationToken)
+        IReadOnlyList<RuntimeDeferredToolCall> calls, byte[] receipt, CancellationToken cancellationToken)
     {
         var ownership = await assignments.AuthorizeAsync(proof, cancellationToken);
         var assigned = ownership.Assignment;
         if (assigned.TargetKind != RuntimeAssignmentTargetKind.RuntimeRun || assigned.TransientPayloads
             || assigned.ExecutionMaterialVersion != RuntimeDeferredToolProtocol.MaterialVersion
-            || assigned.DeferredTool is not null || ownership.CancellationRequested
+            || assigned.DeferredBatch?.Next is not null || ownership.CancellationRequested
             || schemaVersion != RuntimeDeferredToolProtocol.CheckpointSchema
-            || compatibilityKey != assigned.ExecutionMaterialDigest || !Guid.TryParseExact(checkpointId, "N", out var requestId))
-            throw new RuntimeExecutionMaterialException("deferred_tool_suspension_invalid", "The assignment cannot suspend for this Tool.");
+            || compatibilityKey != assigned.ExecutionMaterialDigest || !Guid.TryParseExact(checkpointId, "N", out var batchId))
+            throw new RuntimeExecutionMaterialException("deferred_tool_suspension_invalid", "The assignment cannot suspend for this Tool batch.");
+
         var material = (RuntimeDirectAgentExecutionMaterial)await GetMaterialAsync(proof, cancellationToken);
-        var tool = material.Agent.Tools.SingleOrDefault(value => value.Id == material.DeferredToolId && value.Id == call.ToolId);
         var turn = assigned.Turns.LastOrDefault();
-        if (tool is not { Uid: { } uid, Generation: { } generation, RequiresApproval: false, Execution: { } policy }
-            || turn is null || turn.Id != call.TurnId || turn.AttemptId != call.TurnAttemptId
-            || turn.ParticipantId != material.Agent.ParticipantId || turn.RunId != material.RunId
-            || string.IsNullOrWhiteSpace(call.CallId) || call.CallId.Length > 256)
-            throw new RuntimeExecutionMaterialException("deferred_tool_not_authorized", "The Tool or Turn is not authorized for this suspension.");
+        if (turn is null || turn.ParticipantId != material.Agent.ParticipantId || turn.RunId != material.RunId
+            || !calls.Any(call => material.DeferredToolIds.Contains(call.ToolId, StringComparer.Ordinal))
+            || calls.Select(call => call.CallId).Distinct(StringComparer.Ordinal).Count() != calls.Count)
+            throw new RuntimeExecutionMaterialException("deferred_tool_not_authorized", "The Tool batch or Turn is not authorized for this suspension.");
+
         var now = (clock ?? TimeProvider.System).GetUtcNow();
+        var work = new List<RuntimeDeferredToolWork>(calls.Count);
+        foreach (var call in calls)
+        {
+            var tool = material.Agent.Tools.SingleOrDefault(value => value.Id == call.ToolId);
+            if (tool is not { Uid: { } uid, Generation: { } generation, RequiresApproval: false, Execution: { } policy }
+                || turn.Id != call.TurnId || turn.AttemptId != call.TurnAttemptId
+                || string.IsNullOrWhiteSpace(call.CallId) || call.CallId.Length > 256)
+                throw new RuntimeExecutionMaterialException("deferred_tool_not_authorized", "A Tool or Turn is not authorized for this suspension.");
+
+            operations.ValidateDeferredToolArguments(tool, call.Arguments);
+            var id = Guid.NewGuid();
+            work.Add(new(id, checkpointId, tool.Id, uid, generation, call.CallId, call.TurnId, call.TurnAttemptId,
+                DeferredPayloads.Protect(proof.ExecutionScopeRef, proof.AssignmentId,
+                    checkpointId + "/" + id.ToString("N") + "/arguments", call.Arguments),
+                now, AvailableAt: now + (deferredOptions?.InitialDispatchDelay ?? TimeSpan.Zero))
+            {
+                AttemptTimeout = policy.AttemptTimeout,
+                DeadlineAt = now + policy.TotalTimeout
+            });
+        }
+
         var checkpoint = new RuntimeAssignmentCheckpoint(checkpointId, schemaVersion, compatibilityKey,
             JsonSerializer.SerializeToElement(DeferredPayloads.Protect(proof.ExecutionScopeRef, proof.AssignmentId, checkpointId, payload)), now);
-        var work = new RuntimeDeferredToolWork(requestId, checkpointId, tool.Id, uid, generation, call.CallId, call.TurnId,
-            call.TurnAttemptId, DeferredPayloads.Protect(proof.ExecutionScopeRef, proof.AssignmentId, checkpointId + "/arguments", call.Arguments),
-            now, AvailableAt: now + (deferredOptions?.InitialDispatchDelay ?? TimeSpan.Zero))
-        {
-            AttemptTimeout = policy.AttemptTimeout,
-            DeadlineAt = now + policy.TotalTimeout,
-            SuspensionProof = Convert.ToHexString(receipt)
-        };
-        await assignments.SuspendForToolAsync(proof, checkpoint, work, cancellationToken);
-        // The worker already has the session and only needs the durable acknowledgement.
+        var batch = new RuntimeDeferredToolBatch(batchId, checkpointId, work) { SuspensionProof = Convert.ToHexString(receipt) };
+        await assignments.SuspendForToolAsync(proof, checkpoint, batch, cancellationToken);
         return checkpoint with { Payload = JsonSerializer.SerializeToElement<object?>(null) };
     }
 }

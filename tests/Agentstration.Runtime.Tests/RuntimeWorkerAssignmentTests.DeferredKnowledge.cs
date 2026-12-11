@@ -31,14 +31,14 @@ public sealed partial class RuntimeWorkerAssignmentTests
                 initial.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), publishedAt);
             var otherScope = initial.Ownership with { WorkspaceId = new WorkspaceId(Guid.NewGuid()), ScopeRef = null };
             await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() =>
-                first.Service.SuspendForToolAsync(otherScope, checkpoint, work, default));
+                first.Service.SuspendForToolAsync(otherScope, checkpoint, new(work.Id, work.CheckpointId, [work]), default));
             await first.Service.StoreCheckpointAsync(initial.Ownership, "other-checkpoint", "other-schema",
                 initial.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("other-state"), default);
-            await first.Service.SuspendForToolAsync(initial.Ownership, checkpoint, work, default);
+            await first.Service.SuspendForToolAsync(initial.Ownership, checkpoint, new(work.Id, work.CheckpointId, [work]), default);
             var waiting = (await first.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!.Value;
             Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, waiting.State);
             Assert.AreEqual(RuntimeAssignmentAttemptState.Suspended, waiting.CurrentAttempt!.State);
-            Assert.AreEqual(work.Id, waiting.DeferredTool!.Id);
+            Assert.AreEqual(work.Id, waiting.DeferredBatch!.Calls.Single().Id);
             Assert.AreEqual(RuntimeRunState.WaitingForTool, (await first.Runs.GetAsync(Workspace, runId, default))!.Value.Status.State);
             await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() => first.Service.AuthorizeAsync(initial.Ownership, default));
             Assert.IsNull(await first.ClaimAsync(initial.Ownership.WorkerId.Value, initial.Ownership.WorkerSessionId.Value));
@@ -46,7 +46,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
 
         await using var restarted = await database.OpenAsync();
         var stored = (await restarted.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
-        Assert.AreEqual(work.CallId, stored.Value.DeferredTool!.CallId);
+        Assert.AreEqual(work.CallId, stored.Value.DeferredBatch!.Calls.Single().CallId);
         Assert.IsTrue(stored.Value.Checkpoints.Any(value => value.CheckpointId == work.CheckpointId));
         var now = restarted.Clock.GetUtcNow();
         var claimed = work with { ExecutionId = Guid.NewGuid(), LeaseExpiresAt = now.AddMinutes(1) };
@@ -62,9 +62,9 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(initial.Assignment.TargetRunId, resumed.Assignment.TargetRunId);
         Assert.AreNotEqual(initial.Ownership.WorkerId, resumed.Ownership.WorkerId);
         Assert.AreNotEqual(initial.Ownership.AttemptId, resumed.Ownership.AttemptId);
-        Assert.AreEqual("protected-arguments", resumed.Assignment.DeferredTool!.ProtectedArguments);
-        Assert.AreEqual("protected-result", resumed.Assignment.DeferredTool!.ProtectedResult);
-        Assert.AreEqual(work.CallId, resumed.Assignment.DeferredTool.CallId);
+        Assert.AreEqual("protected-arguments", resumed.Assignment.DeferredBatch!.Calls.Single().ProtectedArguments);
+        Assert.AreEqual("protected-result", resumed.Assignment.DeferredBatch!.Calls.Single().ProtectedResult);
+        Assert.AreEqual(work.CallId, resumed.Assignment.DeferredBatch!.Calls.Single().CallId);
         var checkpointForResume = await restarted.Service.GetCheckpointAsync(resumed.Ownership, work.CheckpointId, default);
         Assert.IsNotNull(checkpointForResume);
         Assert.AreEqual("protected-session", checkpointForResume.Payload.GetString());
@@ -86,7 +86,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             outcome == RuntimeAssignmentTerminalOutcome.Succeeded ? "answer" : null);
         var terminal = await restarted.Service.CompleteAsync(resumed.Ownership, command, default);
         Assert.AreEqual(expectedRunState, terminal.RunState);
-        Assert.IsNull(terminal.Assignment.DeferredTool!.ProtectedResult);
+        Assert.IsNull(terminal.Assignment.DeferredBatch!.Calls.Single().ProtectedResult);
 
         var history = (await restarted.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!.Value;
         AssertDeferredPayloadsRemoved(work, history);
@@ -121,7 +121,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", now);
         var checkpoint = new RuntimeAssignmentCheckpoint(work.CheckpointId, RuntimeDeferredToolProtocol.CheckpointSchema,
             initial.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), now);
-        await fixture.Service.SuspendForToolAsync(initial.Ownership, checkpoint, work, default);
+        await fixture.Service.SuspendForToolAsync(initial.Ownership, checkpoint, new(work.Id, work.CheckpointId, [work]), default);
         var waiting = (await fixture.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
         var claimed = work with { ExecutionId = Guid.NewGuid(), LeaseExpiresAt = now.AddMinutes(1) };
         Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(waiting, claimed, RuntimeAssignmentState.WaitingForTool, now, default));
@@ -142,6 +142,53 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(state == RuntimeAssignmentState.Assigned ? RuntimeAssignmentState.Assigned : RuntimeAssignmentState.Cancelled, history.State);
         AssertDeferredPayloadsRemoved(work, history);
         CollectionAssert.AreEqual(beforeCancellation.Attempts.ToArray(), history.Attempts.ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DeferredBatchRemainsWaitingUntilItsLastDurableResult(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        await fixture.CreateAssignmentAsync();
+        var initial = await fixture.ClaimRequiredAsync();
+        var now = fixture.Clock.GetUtcNow();
+        var batchId = Guid.NewGuid();
+        var checkpointId = batchId.ToString("N");
+        var checkpoint = new RuntimeAssignmentCheckpoint(checkpointId, RuntimeDeferredToolProtocol.CheckpointSchema,
+            initial.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), now);
+        var first = new RuntimeDeferredToolWork(Guid.NewGuid(), checkpointId, "tool", Guid.NewGuid(), 1, "first",
+            Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", now);
+        var second = first with { Id = Guid.NewGuid(), CallId = "second" };
+        await fixture.Service.SuspendForToolAsync(initial.Ownership, checkpoint, new(batchId, checkpointId, [first, second]), default);
+        async Task<StoredRuntimeWorkerAssignment> ReadAsync() =>
+            (await fixture.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
+
+        var waiting = await ReadAsync();
+        var claimedSecond = second with { ExecutionId = Guid.NewGuid(), LeaseExpiresAt = now.AddMinutes(1) };
+        Assert.IsFalse(await fixture.Assignments.TryUpdateDeferredToolAsync(waiting, claimedSecond,
+            RuntimeAssignmentState.WaitingForTool, now, default));
+        var claimedFirst = first with { ExecutionId = Guid.NewGuid(), LeaseExpiresAt = now.AddMinutes(1) };
+        Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(waiting, claimedFirst,
+            RuntimeAssignmentState.WaitingForTool, now, default));
+        Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(await ReadAsync(),
+            claimedFirst with { ProtectedResult = "result-one", LeaseExpiresAt = null }, RuntimeAssignmentState.Pending, now, default));
+        Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, (await ReadAsync()).Value.State);
+        Assert.IsNull(await fixture.ClaimAsync(initial.Ownership.WorkerId.Value, initial.Ownership.WorkerSessionId.Value));
+
+        await using var restarted = await database.OpenAsync();
+        var reloaded = (await restarted.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
+        Assert.AreEqual("result-one", reloaded.Value.DeferredBatch?.Calls[0].ProtectedResult);
+        Assert.IsTrue(await restarted.Assignments.TryUpdateDeferredToolAsync(reloaded, claimedSecond,
+            RuntimeAssignmentState.WaitingForTool, now, default));
+        reloaded = (await restarted.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
+        Assert.IsTrue(await restarted.Assignments.TryUpdateDeferredToolAsync(reloaded,
+            claimedSecond with { ProtectedResult = "result-two", LeaseExpiresAt = null }, RuntimeAssignmentState.Pending, now, default));
+        var resumed = await restarted.ClaimRequiredAsync();
+        Assert.AreEqual(initial.Assignment.Id, resumed.Assignment.Id);
+        CollectionAssert.AreEqual(new[] { "result-one", "result-two" },
+            resumed.Assignment.DeferredBatch!.Calls.Select(call => call.ProtectedResult).ToArray());
     }
 
     private sealed class DeferredTestDatabase(string address, string? server = null) : IAsyncDisposable
@@ -184,12 +231,12 @@ public sealed partial class RuntimeWorkerAssignmentTests
     private static void AssertDeferredPayloadsRemoved(RuntimeDeferredToolWork original, RuntimeWorkerAssignment assignment)
     {
         Assert.IsFalse(assignment.Checkpoints.Any(value => value.CheckpointId == original.CheckpointId));
-        Assert.IsNotNull(assignment.DeferredTool);
-        Assert.AreEqual(original.Id, assignment.DeferredTool.Id);
-        Assert.AreEqual(original.CheckpointId, assignment.DeferredTool.CheckpointId);
-        Assert.AreEqual(original.CallId, assignment.DeferredTool.CallId);
-        Assert.IsNull(assignment.DeferredTool.ProtectedArguments);
-        Assert.IsNull(assignment.DeferredTool.ProtectedResult);
-        Assert.IsNull(assignment.DeferredTool.LeaseExpiresAt);
+        Assert.IsNotNull(assignment.DeferredBatch);
+        Assert.AreEqual(original.Id, assignment.DeferredBatch!.Calls.Single().Id);
+        Assert.AreEqual(original.CheckpointId, assignment.DeferredBatch!.Calls.Single().CheckpointId);
+        Assert.AreEqual(original.CallId, assignment.DeferredBatch!.Calls.Single().CallId);
+        Assert.IsNull(assignment.DeferredBatch!.Calls.Single().ProtectedArguments);
+        Assert.IsNull(assignment.DeferredBatch!.Calls.Single().ProtectedResult);
+        Assert.IsNull(assignment.DeferredBatch!.Calls.Single().LeaseExpiresAt);
     }
 }

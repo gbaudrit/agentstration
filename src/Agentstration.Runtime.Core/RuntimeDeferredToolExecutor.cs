@@ -27,7 +27,7 @@ public sealed class RuntimeDeferredToolExecutor(
     private async Task ExecuteOneAsync(StoredRuntimeWorkerAssignment candidate, CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
-        if (candidate.Value.DeferredTool is not { ProtectedResult: null, ProtectedArguments: { } arguments } work
+        if (candidate.Value.DeferredBatch?.Next is not { ProtectedResult: null, ProtectedArguments: { } arguments } work
             || work.AvailableAt > now || work.LeaseExpiresAt > now)
             return;
 
@@ -51,7 +51,7 @@ public sealed class RuntimeDeferredToolExecutor(
                 assignment.TargetRunId, assignment.Id.Value, claim.TurnId, claim.CallId, claim.ExecutionId);
         var owned = await store.GetExactAsync(assignment.ExecutionScopeRef, assignment.Id, cancellationToken);
         if (owned?.Value is not { State: RuntimeAssignmentState.WaitingForTool, CancellationRequestedAt: null } current
-            || current.DeferredTool?.ExecutionId != claim.ExecutionId || claim.LeaseExpiresAt <= clock.GetUtcNow()
+            || current.DeferredBatch?.Next?.ExecutionId != claim.ExecutionId || claim.LeaseExpiresAt <= clock.GetUtcNow()
             || claim.DeadlineAt <= clock.GetUtcNow())
             return;
 
@@ -69,7 +69,7 @@ public sealed class RuntimeDeferredToolExecutor(
         var assignment = owned.Value;
         var completed = work with
         {
-            ProtectedResult = payloads.Protect(assignment.ExecutionScopeRef, assignment.Id, work.CheckpointId + "/result", result),
+            ProtectedResult = payloads.Protect(assignment.ExecutionScopeRef, assignment.Id, work.CheckpointId + "/" + work.Id.ToString("N") + "/result", result),
             LeaseExpiresAt = null,
             ExpiredWithoutResult = expired
         };
@@ -89,9 +89,9 @@ public sealed class RuntimeDeferredToolExecutor(
         try
         {
             var material = (RuntimeDirectAgentExecutionMaterial)await materials.ResolveAsync(assignment, executionToken);
-            var tool = material.Agent.Tools.Single(value => value.Id == material.DeferredToolId && value.Id == claim.ToolId
+            var tool = material.Agent.Tools.Single(value => value.Id == claim.ToolId
                 && value.Uid == claim.ToolUid && value.Generation == claim.ToolGeneration && !value.RequiresApproval);
-            var arguments = payloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id, claim.CheckpointId + "/arguments", protectedArguments);
+            var arguments = payloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id, claim.CheckpointId + "/" + claim.Id.ToString("N") + "/arguments", protectedArguments);
             var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
                 material.Agent, tool, claim.Id, claim.TurnId, claim.TurnAttemptId, null, material.TenantId,
                 material.WorkspaceId, material.PrincipalId, material.RunId, arguments, false)

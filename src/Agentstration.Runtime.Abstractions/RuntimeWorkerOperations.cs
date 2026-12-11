@@ -154,6 +154,8 @@ public interface IRuntimeWorkerOperationGateway
     IAsyncEnumerable<RuntimeGovernedModelUpdate> StreamModelAsync(
         RuntimeGovernedModelRequest request,
         CancellationToken cancellationToken);
+    void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments) =>
+        throw new RuntimeGovernedOperationException("deferred_tool_unavailable", "Deferred Tool validation is unavailable.");
     Task<JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken);
     Task<RuntimeGovernedFlowToolResult> InvokeFlowToolAsync(
         ResourceScopeRef executionScopeRef,

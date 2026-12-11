@@ -23,7 +23,7 @@ public sealed class AwpRuntimeRunQueue(
         if (await assignments.GetByTargetExactAsync(item.Scope.ScopeRef, RuntimeAssignmentTargetKind.RuntimeRun,
                 item.RunId, cancellationToken) is not null) return;
 
-        var deferred = run.Value.Properties.DeferredTool is not null;
+        var deferred = run.Value.Properties.DeferredTools.Count > 0;
         await assignments.CreateExactAsync(item.Scope.ScopeRef,
             item.Scope.TenantId == Guid.Empty ? null : item.Scope.TenantId,
             RuntimeAssignmentTargetKind.RuntimeRun, item.RunId,

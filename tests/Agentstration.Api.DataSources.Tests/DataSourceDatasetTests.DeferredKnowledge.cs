@@ -92,8 +92,8 @@ public sealed partial class DataSourceDatasetTests
             }, draft.ETag, false, ct);
             var deferredVersion = await definitions.PublishAsync(toolOwner, draft.Value.Name, toolNamespace, "1.1.0", ct);
             var deferredTool = new ResourceReference(AgentstrationToolProvider.ToolResourceName(deferredVersion.Name), toolOwner, toolNamespace);
-            var immediateAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "immediate-knowledge-reader", queryTool, ct);
-            var deferredAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "deferred-knowledge-reader", deferredTool, ct);
+            var immediateAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "immediate-knowledge-reader", [queryTool], ct);
+            var deferredAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "deferred-knowledge-reader", [deferredTool], ct);
             var assignments = factory.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>();
             var runs = factory.Services.GetRequiredService<IRuntimeRunStore>();
 
@@ -151,8 +151,8 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, waiting.State, waiting.CurrentAttempt?.ErrorMessage);
             Assert.AreEqual(RuntimeRunState.WaitingForTool, (await runs.GetExactAsync(deferred.ExecutionScopeRef, deferred.Id, ct))?.Value.Status.State);
             Assert.AreEqual(RuntimeAssignmentAttemptState.Suspended, waiting.CurrentAttempt!.State);
-            Assert.IsNotNull(waiting.DeferredTool);
-            Assert.IsNull(waiting.DeferredTool.ProtectedResult);
+            Assert.IsNotNull(waiting.DeferredBatch);
+            Assert.IsNull(waiting.DeferredBatch!.Calls.Single().ProtectedResult);
             Assert.IsTrue(waiting.Checkpoints.Single().Payload.ValueKind == JsonValueKind.String);
             Assert.IsFalse(probe.Results.ContainsKey("deferred"));
 
@@ -170,8 +170,8 @@ public sealed partial class DataSourceDatasetTests
                 forwarding!.SwitchTo(restarted.Server.CreateHandler());
                 assignments = restarted.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>();
                 runs = restarted.Services.GetRequiredService<IRuntimeRunStore>();
-                Assert.AreEqual(waiting.DeferredTool.CheckpointId, (await AssignmentAsync(deferred)).DeferredTool!.CheckpointId);
-                Console.WriteLine($"Restarted Agentstration authority with durable Run {deferred.Id} and checkpoint {waiting.DeferredTool.CheckpointId}.");
+                Assert.AreEqual(waiting.DeferredBatch.CheckpointId, (await AssignmentAsync(deferred)).DeferredBatch!.CheckpointId);
+                Console.WriteLine($"Restarted Agentstration authority with durable Run {deferred.Id} and checkpoint {waiting.DeferredBatch.CheckpointId}.");
             }
             await using var otherWorker = await StartDeferredKnowledgeWorkerAsync(restarted ?? factory, ollamaModel is not null, ct);
             var resumed = await FinishedAsync(deferred);
@@ -180,19 +180,19 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual(waiting.Id, completed.Id);
             Assert.HasCount(2, completed.Attempts);
             Assert.AreNotEqual(completed.Attempts[0].WorkerId, completed.Attempts[1].WorkerId);
-            Assert.IsFalse(completed.Checkpoints.Any(value => value.CheckpointId == waiting.DeferredTool.CheckpointId));
-            Assert.IsNotNull(completed.DeferredTool);
-            Assert.AreEqual(waiting.DeferredTool.CallId, completed.DeferredTool.CallId);
-            Assert.AreEqual(waiting.DeferredTool.CheckpointId, completed.DeferredTool.CheckpointId);
-            Assert.IsNull(completed.DeferredTool.ProtectedArguments);
-            Assert.IsNull(completed.DeferredTool.ProtectedResult);
+            Assert.IsFalse(completed.Checkpoints.Any(value => value.CheckpointId == waiting.DeferredBatch.CheckpointId));
+            Assert.IsNotNull(completed.DeferredBatch);
+            Assert.AreEqual(waiting.DeferredBatch!.Calls.Single().CallId, completed.DeferredBatch!.Calls.Single().CallId);
+            Assert.AreEqual(waiting.DeferredBatch.CheckpointId, completed.DeferredBatch.CheckpointId);
+            Assert.IsNull(completed.DeferredBatch!.Calls.Single().ProtectedArguments);
+            Assert.IsNull(completed.DeferredBatch!.Calls.Single().ProtectedResult);
             Assert.IsNotEmpty(waiting.ExecutionEvents);
             Assert.IsTrue(waiting.ExecutionEvents.All(before => completed.ExecutionEvents.Any(after => after.EventId == before.EventId)));
             Assert.IsTrue(completed.ExecutionEvents.Any(value => value.Kind == "TurnCompleted"));
             Assert.IsTrue(completed.ExecutionEvents.Any(value => value.Kind == "RunCompleted"));
             var runEvents = await runs.ListEventsExactAsync(deferred.ExecutionScopeRef, deferred.Id, 0, ct);
             Assert.IsTrue(runEvents.Any(value => value.Kind == RuntimeRunEventKind.RunCompleted && value.State == RuntimeRunState.Succeeded));
-            Assert.AreEqual(waiting.DeferredTool.CallId, probe.Results["deferred"].CallId);
+            Assert.AreEqual(waiting.DeferredBatch!.Calls.Single().CallId, probe.Results["deferred"].CallId);
             Assert.AreEqual(source.Snapshot, probe.Results["deferred"].Value.GetProperty("snapshotId").GetString());
             Assert.AreEqual(source.Snapshot, probe.Results["immediate"].Value.GetProperty("snapshotId").GetString());
             Assert.IsTrue(JsonElement.DeepEquals(probe.Arguments["immediate"], probe.Arguments["deferred"]));
@@ -202,16 +202,25 @@ public sealed partial class DataSourceDatasetTests
                 probe.Results["deferred"].Value.GetProperty("documentPage").GetProperty("documents")));
             Console.WriteLine($"Run {deferred.Id}; assignment {completed.Id.Value}; worker {completed.Attempts[0].WorkerId.Value} → " +
                 $"{completed.Attempts[1].WorkerId.Value}; attempt {completed.Attempts[0].Id.Value} → {completed.Attempts[1].Id.Value}; " +
-                $"Turn {waiting.DeferredTool.TurnId}; CallId {waiting.DeferredTool.CallId}; checkpoint {waiting.DeferredTool.CheckpointId}; value 42");
+                $"Turn {waiting.DeferredBatch!.Calls.Single().TurnId}; CallId {waiting.DeferredBatch!.Calls.Single().CallId}; checkpoint {waiting.DeferredBatch.CheckpointId}; value 42");
 
             if (ollamaModel is null && restartDirectory is null)
             {
+                var batchAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "batch-knowledge-reader",
+                    [queryTool, deferredTool], ct);
+                var batch = await SubmitAsync("batch", source.Snapshot, batchAgent);
+                var batchRun = await FinishedAsync(batch);
+                Assert.AreEqual(RuntimeRunState.Succeeded, batchRun.Status.State, JsonSerializer.Serialize(batchRun.Status));
+                var batchAssignment = await AssignmentAsync(batch);
+                Assert.HasCount(3, batchAssignment.Attempts);
+                Assert.AreEqual("batch-last", probe.Results["batch"].CallId);
+
                 var failedTool = await SubmitAsync("missing-snapshot", "snapshot-not-found", deferredAgent);
                 Assert.AreEqual(RuntimeRunState.Succeeded, (await FinishedAsync(failedTool)).Status.State);
                 Assert.AreEqual("error", probe.Results["missing-snapshot"].Value.GetProperty("state").GetString());
                 var invalidLot = await SubmitAsync("unsupported-lot", source.Snapshot, deferredAgent);
                 Assert.AreEqual(RuntimeRunState.Failed, (await FinishedAsync(invalidLot)).Status.State);
-                Assert.IsNull((await AssignmentAsync(invalidLot)).DeferredTool);
+                Assert.IsNull((await AssignmentAsync(invalidLot)).DeferredBatch);
                 Assert.IsFalse(probe.Results.ContainsKey("unsupported-lot"));
             }
         }
@@ -318,7 +327,7 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<AgentResource> CreateDeferredKnowledgeAgentAsync(IServiceProvider services,
-        string agentName, ResourceReference queryTool, CancellationToken ct)
+        string agentName, IReadOnlyList<ResourceReference> queryTools, CancellationToken ct)
     {
         var agents = services.GetRequiredService<AgentManagementService>();
         var agent = await agents.PutAgentAsync(new()
@@ -333,7 +342,7 @@ public sealed partial class DataSourceDatasetTests
                 Instructions = "Use the assigned structured Knowledge tool and report its result.",
                 ModelProfile = new("reasoning-default", Owner),
                 RuntimeProfile = new("maf-builtin", Owner),
-                Tools = [queryTool]
+                Tools = queryTools
             }
         }, null, true, ct);
         await agents.EnsureExecutionRevisionAsync(agent.Value.Namespace, agent.Value.Name, Owner, agent.Value.Generation, ct);
@@ -359,7 +368,35 @@ public sealed partial class DataSourceDatasetTests
             var testCase = lines.Single(line => line.StartsWith("Case: ", StringComparison.Ordinal))[6..].Trim();
             if (testCase == "capacity")
                 return new ChatResponse(new ChatMessage(ChatRole.Assistant, "Capacity probe completed")) { FinishReason = ChatFinishReason.Stop };
-            var result = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>().SingleOrDefault();
+            var toolResults = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToArray();
+            if (testCase == "batch")
+            {
+                var batchArguments = JsonSerializer.Deserialize<Dictionary<string, object?>>(
+                    lines.Single(line => line.StartsWith("Arguments: ", StringComparison.Ordinal))[11..]);
+                var configured = options!.Tools!.OfType<AIFunctionDeclaration>().ToArray();
+                var deferredTool = configured.Single(tool => tool.Name.EndsWith("v1.1.0", StringComparison.Ordinal));
+                if (toolResults.Length == 0)
+                {
+                    var immediateTool = configured.Single(tool => tool.Name.EndsWith("v1.0.0", StringComparison.Ordinal));
+                    return new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                    [
+                        new FunctionCallContent("batch-immediate", immediateTool.Name, batchArguments),
+                        new FunctionCallContent("batch-deferred", deferredTool.Name, batchArguments)
+                    ])) { FinishReason = ChatFinishReason.ToolCalls };
+                }
+                if (toolResults.Length == 2)
+                {
+                    CollectionAssert.AreEqual(new[] { "batch-immediate", "batch-deferred" }, toolResults.Select(item => item.CallId).ToArray());
+                    return new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                    [
+                        new FunctionCallContent("batch-last", deferredTool.Name, batchArguments)
+                    ])) { FinishReason = ChatFinishReason.ToolCalls };
+                }
+                CollectionAssert.AreEqual(new[] { "batch-immediate", "batch-deferred", "batch-last" }, toolResults.Select(item => item.CallId).ToArray());
+                Results.TryAdd(testCase, ("batch-last", JsonSerializer.SerializeToElement(toolResults[^1].Result)));
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant, "Received both checkpoint batches")) { FinishReason = ChatFinishReason.Stop };
+            }
+            var result = toolResults.SingleOrDefault();
             if (result is not null)
                 Results.TryAdd(testCase, (result.CallId, JsonSerializer.SerializeToElement(result.Result)));
             if (ollama is not null)
@@ -377,7 +414,7 @@ public sealed partial class DataSourceDatasetTests
             Arguments.TryAdd(testCase, JsonSerializer.SerializeToElement(inputArguments));
             List<AIContent> calls = [new FunctionCallContent("knowledge-" + testCase, tool.Name, inputArguments)];
             if (testCase == "unsupported-lot")
-                calls.Add(new FunctionCallContent("knowledge-second", tool.Name, inputArguments));
+                calls.Add(new FunctionCallContent("knowledge-" + testCase, tool.Name, inputArguments));
             return new ChatResponse(new ChatMessage(ChatRole.Assistant, calls)) { FinishReason = ChatFinishReason.ToolCalls };
         }
 

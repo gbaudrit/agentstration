@@ -90,7 +90,7 @@ public sealed record RuntimeDirectAgentExecutionMaterial(
     RuntimeExecutionAgentMaterial Agent)
     : RuntimeExecutionMaterial(MaterialId, SchemaVersion, Digest, RuntimeAssignmentTargetKind.RuntimeRun, WorkspaceId, TenantId, PrincipalId, RunId)
 {
-    public string? DeferredToolId { get; init; }
+    public IReadOnlyList<string> DeferredToolIds { get; init; } = [];
     public RuntimeDeferredToolResume? DeferredResume { get; init; }
 }
 
@@ -150,8 +150,8 @@ public sealed record RuntimeFlowStepMaterial(
 
 public interface IRuntimeExecutionMaterialResolver
 {
-    Task<RuntimeToolReference?> ResolveDeferredToolAsync(ResolvedRuntimeAgent agent, CancellationToken cancellationToken) =>
-        Task.FromResult<RuntimeToolReference?>(null);
+    Task<IReadOnlyList<RuntimeToolReference>> ResolveDeferredToolsAsync(ResolvedRuntimeAgent agent, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<RuntimeToolReference>>([]);
 
     Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken);
     Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(

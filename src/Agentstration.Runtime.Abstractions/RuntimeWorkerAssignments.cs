@@ -57,22 +57,22 @@ public sealed record RuntimeWorkerAssignment
     public IReadOnlyList<RuntimeAssignmentTurn> Turns { get; init; } = [];
     public IReadOnlyList<RuntimeAssignmentExecutionEvent> ExecutionEvents { get; init; } = [];
     public IReadOnlyList<RuntimeAssignmentCheckpoint> Checkpoints { get; init; } = [];
-    public RuntimeDeferredToolWork? DeferredTool { get; init; }
+    public RuntimeDeferredToolBatch? DeferredBatch { get; init; }
     public IReadOnlyList<string> ChildFlowRunIds { get; init; } = [];
     public RuntimeAssignmentAttempt? CurrentAttempt => Attempts.LastOrDefault();
 
     public RuntimeWorkerAssignment WithoutTerminalDeferredToolPayloads()
     {
         // A direct Run is already cancelled while its active attempt winds down.
-        if (DeferredTool is not { } work || TargetKind != RuntimeAssignmentTargetKind.RuntimeRun
+        if (DeferredBatch is not { } batch || TargetKind != RuntimeAssignmentTargetKind.RuntimeRun
             || (CancellationRequestedAt is null
                 && State is not (RuntimeAssignmentState.Succeeded or RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled)))
             return this;
 
         return this with
         {
-            Checkpoints = Checkpoints.Where(value => value.CheckpointId != work.CheckpointId).ToArray(),
-            DeferredTool = work with { ProtectedArguments = null, ProtectedResult = null, LeaseExpiresAt = null }
+            Checkpoints = Checkpoints.Where(value => value.CheckpointId != batch.CheckpointId).ToArray(),
+            DeferredBatch = batch.ClearPayloads()
         };
     }
 
@@ -305,7 +305,7 @@ public interface IRuntimeWorkerAssignmentStore
         DateTimeOffset observedAt,
         CancellationToken cancellationToken);
     Task SuspendForToolAsync(RuntimeAssignmentOwnershipProof proof, byte[] ownershipTokenDigest,
-        RuntimeAssignmentCheckpoint checkpoint, RuntimeDeferredToolWork work, DateTimeOffset observedAt,
+        RuntimeAssignmentCheckpoint checkpoint, RuntimeDeferredToolBatch batch, DateTimeOffset observedAt,
         CancellationToken cancellationToken) =>
         Task.FromException(new NotSupportedException("Deferred Tool suspension is not supported by this store."));
     Task<bool> TryUpdateDeferredToolAsync(StoredRuntimeWorkerAssignment expected, RuntimeDeferredToolWork work,

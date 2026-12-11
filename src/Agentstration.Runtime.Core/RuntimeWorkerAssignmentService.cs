@@ -360,17 +360,17 @@ public sealed class RuntimeWorkerAssignmentService(
     {
         EnsureAdmitted(proof);
         var stored = await assignments.GetExactAsync(proof.ExecutionScopeRef, proof.AssignmentId, cancellationToken);
-        return stored?.Value.DeferredTool is { SuspensionProof: { } accepted } work
-            && string.Equals(work.CheckpointId, checkpointId, StringComparison.Ordinal)
+        return stored?.Value.DeferredBatch is { SuspensionProof: { } accepted } batch
+            && string.Equals(batch.CheckpointId, checkpointId, StringComparison.Ordinal)
             && CryptographicOperations.FixedTimeEquals(Convert.FromHexString(accepted), receipt);
     }
 
     public async Task SuspendForToolAsync(RuntimeAssignmentOwnershipProof proof, RuntimeAssignmentCheckpoint checkpoint,
-        RuntimeDeferredToolWork work, CancellationToken cancellationToken)
+        RuntimeDeferredToolBatch batch, CancellationToken cancellationToken)
     {
         EnsureAdmitted(proof);
         await RetryAssignmentMutationAsync(() => assignments.SuspendForToolAsync(proof, Digest(proof.OwnershipToken),
-            checkpoint, work, timeProvider.GetUtcNow(), cancellationToken), cancellationToken);
+            checkpoint, batch, timeProvider.GetUtcNow(), cancellationToken), cancellationToken);
         leaseGuards.Revoke(proof);
     }
 

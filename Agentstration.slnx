@@ -284,6 +284,7 @@
   <Folder Name="/tests/Runtime/">
     <Project Path="tests/Agentstration.Awp.Tests/Agentstration.Awp.Tests.csproj" />
     <Project Path="tests/Agentstration.Runtime.Tests/Agentstration.Runtime.Tests.csproj" />
+    <Project Path="tests/Agentstration.Runtime.ToolCalls.Tests/Agentstration.Runtime.ToolCalls.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/Tools/">
     <Project Path="tests/Agentstration.Tools.Tests/Agentstration.Tools.Tests.csproj" />
