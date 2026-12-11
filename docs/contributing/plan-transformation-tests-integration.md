@@ -422,3 +422,24 @@ Ten cases in the Resources API test module already exercised the production func
 | Missing, ambiguous and unsupported XML paths | Seven rows of `MappingRejectsUnsupportedMissingAndAmbiguousPaths` assert the expected error codes. | The same four hosted witnesses also passed in the original module. |
 
 The ten cases now run in `Agentstration.Infrastructure.Tests` alongside the existing native function fixtures. Nine are tagged Unit and one Component. They use no mocks or new fakes. The two original API classes now contain only the four hosted witnesses described above. Use the class filter `FullyQualifiedName~NativeFunctionBehaviorTests|FullyQualifiedName~XmlMappingTests` in the Fast module. The baseline uses the four method names in the table in `Agentstration.Api.Resources.Tests`. Median time was 0.526 s before and 0.443 s after. [Native functions](../../tests/Agentstration.Infrastructure.Tests/NativeFunctionBehaviorTests.cs) · [XML mapping](../../tests/Agentstration.Infrastructure.Tests/XmlMappingTests.cs)
+
+## Twelfth migration batch — XML content adoption and guided replay
+
+The two original rows adopted either `application/xml` or `application/rss+xml`. Both started an application host and AWP worker, published an XSD, JSON schema and XML mapping, replayed two items into records, and repeated schema adoption and provider discovery. The media type is significant when adopting an operation and when validating its response envelope. The sequence analysis and replay receive the frozen schema and the same content bytes in both cases.
+
+| Original guarantee | Where a regression is detected now |
+| --- | --- |
+| Accept both media types for the published XSD at `/content` | One hosted case adopts XML and RSS in succession. It resolves the original operation and both pinned revisions after rediscovery, and checks the exact XML MIME, pointer, schema format and versioned reference. |
+| Validate and map the two input items | Two offline component rows use the production operation-content validator, schema registry, XSD handler and native XML mapper. They check the two ordered item IDs, the XSD failure for a missing ID, and the exact code and path for a mismatched media type. |
+| Freeze schema evidence, propagate item provenance and retain a previous revision after publishing a new version | The hosted RSS journey runs the complete sequence against the real catalog and checks the replay records, receipt and rediscovered version. The XML revision is also read from that catalog. |
+
+The full guided sequence now runs once for RSS. The original XML integration passed the same schema to the sequence and the same mapping consumed the `content` field. The non-hosted component calls the mapper directly and checks the XML-specific validation results. No mock or fake is needed. [Component cases](../../tests/Agentstration.Infrastructure.Tests/OperationContentValidationTests.cs) · [Retained integration](../../tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.GuidedContracts.cs)
+
+| Selection | Before | After |
+| --- | ---: | ---: |
+| Fast / hosted cases | 0 / 2 | 2 / 1 |
+| Host builds / starts | 2 / 2 | 1 / 1 |
+| Median with integration | 14.052 s | 10.259 s |
+| Median Fast only | — | 0.378 s |
+
+Filter by `GuidedXmlSequenceDerivesExactItemEvidenceAndUsesTheExistingEngines` in the DataSources API module on both revisions. On the migrated revision also run `AdoptedXmlMediaTypeValidatesAndMapsOnlyTheMatchingEnvelope` in the Fast Infrastructure module.
