@@ -312,3 +312,54 @@ These four selections went from eight host starts to six. Repeated attempts behi
 | Sum of the two lane durations | 13 min 40.400 s | 13 min 43.357 s |
 
 Both runs had zero failures. The 51 skipped case labels matched exactly and require PostgreSQL or an opt-in provider. The full-suite durations are single observations. They do not establish an overall CI speedup. The repeated local measurements above show which behavior changes an agent can validate quickly. This batch compares behavioral assertions and four targeted mutations. A comparable global line-coverage measurement was not collected.
+
+## Eighth migration batch — DataSources schema evidence after artifact expansion
+
+The seven original rows of `SharedResponseSchemaAndSelectedArrayKeepDistinctEvidenceThroughNativeExplosion` passed on `e6d8bd8d`. Each built and started an application host and ran an AWP worker. They shared a DataSource that selected two records from an envelope under a published schema. Two settings varied. The first determined whether the acquisition validated the final array against a published sub-schema. The second determined which item schema Knowledge used to expand the acquired records into artifacts.
+
+### Behavior matrix
+
+| Adopt final array schema | Knowledge item mode | Decision and observable evidence |
+| --- | --- | --- |
+| No | None | Retain. After consuming input carrying published record evidence, the active snapshot must have two artifacts with no published schema identity on either collection or record. The no-schema component case also checks both decoded records. |
+| No | Inline | Remove this crossing. The inline component case validates both records and proves that neither inherits a published identity. The retained adopted/inline row exercises the same projection, rejects a subsequent incompatible schema and reads the previous active snapshot. The non-adopted acquisition receipt is still read by four retained cases. |
+| Yes | Inline | Retain. Re-read the acquisition's array receipt and the selected record contract, including path and parent hash. Verify the inline output and active-snapshot preservation after failure. |
+| No | Shared | Retain. Freeze the shared item reference on the input composition, publish an incompatible version and remove the catalog entry before execution. The stored snapshot retains the pinned UID, version, path and parent hash. The shared component case distinguishes the source schema from the projection's chosen schema. |
+| Yes | Shared | Remove this crossing. The adopted/inline row keeps the adopted acquisition receipt check. The non-adopted/shared row keeps execution with the frozen reference and actual snapshot readback. The shared component case verifies that each output record carries the selected identity and both hashes. |
+| No | Post-aggregate shared | Retain. The projection-level transformation has its own composition receipt to freeze and execute after the catalog changes. |
+| No | Published Flow | Retain. An actual published Flow must carry the item binding in its graph and execute it through the worker after the catalog changes. |
+
+The two retired crossings have a common input to Knowledge. When a `JsonRecordProjection` already exists, DataSource publication validates the final output and preserves the record contract produced by `json.explode`. The native Knowledge adapter reads the records and calls `DataSourceDatasetContent.Artifacts`, which encodes them with that contract. The item binding for `artifact.explode` is selected independently. The two acquisition modes remain exercised with actual publication and receipt readback. [Historical cases](https://github.com/gbaudrit/agentstration/blob/e6d8bd8d/tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.SchemaFunctions.cs#L21) · [Publication preparation](https://github.com/gbaudrit/agentstration/blob/e6d8bd8d/src/Agentstration.DataSources/DataSourceDatasetAcquisitionService.Publication.cs#L82) · [Consumed manifest](https://github.com/gbaudrit/agentstration/blob/e6d8bd8d/src/Agentstration.DataSources.Contracts/DataSourceDatasetContent.cs#L10)
+
+### Component coverage
+
+`ArtifactExplosionSchemaTests` runs the real JSON selector and artifact expansion functions with frozen schema snapshots, a real request/execution context, the production consumed-manifest encoder and record normalization. Its fixture gives the acquired record schema and the selected Knowledge schema different names, UIDs and versions but the same JSON definition. Checking only the data shape would miss a leaked identity. The three rows of `ManifestItemsCarryOnlyTheSelectedSchemaEvidence` verify both decoded records, their source artifact ID and digest, and the absence or exact identity of the selected record evidence. `IncompatibleInlineItemSchemaRejectsTheManifest` checks the public error code for an integer schema applied to object records. The failed projection's effect on the active snapshot remains covered in integration.
+
+These four component cases belong to the existing Fast infrastructure test assembly alongside `JsonExplodeTests`. The inline-content path does not open staged or durable storage. The test passes null for unused artifact-reader dependencies, following the existing value-path tests. It adds no mocks, fakes, production dependencies or public API. The new fixture adds code in exchange for an independently runnable behavior check. Two hosted data rows were removed.
+
+### Validation
+
+| Local selection | Baseline | After |
+| --- | ---: | ---: |
+| Fast / hosted cases | 0 / 7 | 4 / 5 |
+| Host builds / starts | 7 / 7 | 5 / 5 |
+| Median time including integration | 39.862 s | 32.866 s |
+| Median time for the four component cases alone | — | 0.475 s |
+
+The comparison used prebuilt Release assemblies on Debian 13 x64 with .NET SDK 10.0.300. Each selection ran once with a host-event startup probe and TRX, then four times without instrumentation, using default MSTest settings. The after measurement ran the Fast and hosted executables in sequence and includes the startup of both processes. The four Fast cases also passed with four MSTest workers at method level. To reproduce the timed selections, run only the second command on the baseline with a minimum of seven, and run both commands on the migrated branch.
+
+```bash
+dotnet tests/Agentstration.Infrastructure.Tests/bin/Release/net10.0/Agentstration.Infrastructure.Tests.dll --filter 'FullyQualifiedName~ArtifactExplosionSchemaTests' --minimum-expected-tests 4 --progress off
+dotnet tests/Agentstration.Api.DataSources.Tests/bin/Release/net10.0/Agentstration.Api.DataSources.Tests.dll --filter 'FullyQualifiedName~SharedResponseSchemaAndSelectedArrayKeepDistinctEvidenceThroughNativeExplosion' --minimum-expected-tests 5 --progress off
+```
+
+Using the selected schema hash for the parent hash in `ArtifactExplodeFunction.ItemContract` failed only the shared component case. Clearing the published record's schema evidence just before building the Knowledge snapshot passed all four component cases and failed the shared, post-aggregate and published-Flow rows on readback. The no-schema and inline integrations stayed green. Mutations used private copies and were restored before the final timings.
+
+Focused Cobertura runs cover `ArtifactExplodeFunction.cs`, `JsonExplodeFunction.cs`, `JsonRecordProjection.cs`, `DataSourceDatasetContent.cs`, `DataSourceDatasetAcquisitionService.Artifacts.cs`, `KnowledgeProjectionService.cs` and `KnowledgeOutputPublisher.cs`. The original seven rows reached 767 of 1,240 instrumentable lines. The five retained rows still reached all 767. The union with the component cases reached 770. The table above measures this particular behavior group, and the mutations distinguish the defects each level can detect.
+
+| Complete local lane | Baseline | After |
+| --- | --- | --- |
+| Fast, 4 modules | 3,596 passed in 46s 801ms | 3,600 passed in 46s 472ms |
+| Integration, 2 modules | 1,798 passed, 51 skipped in 12m 56s 556ms | 1,796 passed, 51 skipped in 12m 27s 911ms |
+
+The complete DataSources API module took 5 min 39.811 s on the baseline and 5 min 37.160 s on this run. Both complete suites had zero failures and the same skipped PostgreSQL and optional provider cases. Each full-module and full-lane duration is a single observation.
