@@ -229,9 +229,7 @@ public sealed partial class DataSourceDatasetTests
             return;
         }
 
-        // Use the ordinary durable host configuration for restart rather than the isolated Testing stores.
-        builder.UseEnvironment("Development")
-            .UseSetting("Agentstration:Authentication:Mode", "Development")
+        builder.UseSetting("Agentstration:RuntimeWorker:DeferredKnowledge:TestDelay", "00:00:15")
             .UseSetting("Data:Directory", restartDirectory)
             .UseSetting("ConnectionStrings:Identity", "Data Source=" + Path.Combine(restartDirectory, "identity.db"))
             .UseSetting("Data:ControlPlanePath", Path.Combine(restartDirectory, "control-plane.db"))
@@ -239,11 +237,6 @@ public sealed partial class DataSourceDatasetTests
             .UseSetting("Data:FlowPath", Path.Combine(restartDirectory, "flow-plane.db"))
             .UseSetting("Data:RuntimePath", Path.Combine(restartDirectory, "runtime-plane.db"))
             .UseSetting("Agentstration:Authentication:DataProtectionKeysPath", Path.Combine(restartDirectory, "keys"));
-        builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton(new RuntimeDeferredKnowledgeOptions
-        {
-            Enabled = true,
-            TestDelay = TimeSpan.FromSeconds(15)
-        })));
     });
 
     private sealed class SwitchableTestTransport(HttpMessageHandler initial, Uri? localAuthority = null) : HttpMessageHandler
