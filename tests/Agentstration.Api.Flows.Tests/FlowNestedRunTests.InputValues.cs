@@ -30,17 +30,4 @@ public sealed partial class FlowTests
         Assert.AreEqual(objectInput ? JsonSerializer.Serialize(value) : value.GetString(), child.Value.Input.GetString());
         Assert.AreEqual(root.Value.Scope, child.Value.Scope);
     }
-
-    [TestMethod]
-    public void ObjectWithoutBusinessContractStillRejectsTextAndTextIsNotParsedAsJson()
-    {
-        var graph = new FlowGraphDefinition { EntryStep = "input", Steps = [new InputFlowStepDefinition { Name = "input" }] };
-        var text = JsonSerializer.SerializeToElement("{\"id\":1}");
-        Assert.ThrowsExactly<FlowValidationException>(() => FlowRunService.ValidateInput(graph.ResolveInputSchema(), text));
-        var unchanged = FlowInputValues.AdaptChildInput(text, FlowInputValues.ObjectSchema);
-        Assert.AreEqual(JsonValueKind.String, unchanged.ValueKind);
-        Assert.ThrowsExactly<FlowValidationException>(() => FlowRunService.ValidateInput(FlowInputValues.ObjectSchema, unchanged));
-        Assert.ThrowsExactly<FlowValidationException>(() => FlowInputValues.AdaptChildInput(JsonSerializer.SerializeToElement(new { content = new string('x', 64) }), FlowInputValues.StringSchema, 16));
-        Assert.AreEqual("object", graph.ResolveInputSchema()!.Value.GetProperty("type").GetString());
-    }
 }

@@ -2,11 +2,13 @@ using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 
-namespace Agentstration.Application.Tests;
+namespace Agentstration.Flows.Tests;
 
-public sealed partial class FlowTests
+[TestClass]
+public sealed class FlowExecutionExpressionTests
 {
     [TestMethod]
+    [TestCategory("Unit")]
     public void ExecutionContextExpressionsAcceptOnlyDocumentedProperties()
     {
         var parser = new FlowExpressionParser();
@@ -24,6 +26,7 @@ public sealed partial class FlowTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public async Task StepDisplayNameExpressionFallsBackToTheTechnicalName()
     {
         var parser = new FlowExpressionParser();
@@ -42,6 +45,7 @@ public sealed partial class FlowTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task FlowAuthoringRejectsUnknownExecutionContextProperties()
     {
         var graph = ExecutionContextGraph() with
@@ -87,5 +91,4 @@ public sealed partial class FlowTests
             new("capture-output", "capture", "completed", "output")
         ]
     };
-
 }

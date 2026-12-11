@@ -1,7 +1,9 @@
 using Agentstration.Extensions;
+using Agentstration.Extensions.Contracts;
 using Agentstration.Identity;
 using Agentstration.ModelProviders;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Sources;
 using Agentstration.Sources.Contracts;
@@ -9,6 +11,7 @@ using Agentstration.Sources.Contracts;
 namespace Agentstration.Management.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 public sealed class SourceProviderManagementTests
 {
     [TestMethod]

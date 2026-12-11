@@ -6,6 +6,7 @@ using Agentstration.Resources;
 namespace Agentstration.Management.Bootstrap.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 public sealed class AepDataSourceProfileBundleInstallerTests
 {
     [TestMethod]

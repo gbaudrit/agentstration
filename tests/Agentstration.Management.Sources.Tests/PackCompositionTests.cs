@@ -19,25 +19,6 @@ namespace Agentstration.Management.Tests;
 public sealed class PackCompositionTests
 {
     [TestMethod]
-    public async Task PreviewClosesDependenciesAndCreatesModelBinding()
-    {
-        var catalog = new CatalogStub();
-        var service = new PackCompositionService(null!, null!, null!, catalog, TimeProvider.System);
-
-        var preview = await service.PreviewAsync(new([CatalogStub.Entry]), default);
-
-        Assert.IsTrue(preview.CanCreate);
-        CollectionAssert.AreEquivalent(
-            new[] { "Entry/main-entry", "Flow/main-flow", "Agent/concierge" },
-            preview.Resources.Select(resource => $"{resource.Resource.Kind}/{resource.Resource.Name}").ToArray());
-        Assert.AreEqual(1, preview.Resources.Count(resource => resource.ExplicitlySelected));
-        Assert.AreEqual(1, preview.Bindings.Count);
-        Assert.AreEqual("model-reasoning", preview.Bindings[0].Name);
-        Assert.AreEqual(PackBindingTargetKind.ModelProfile, preview.Bindings[0].TargetKind);
-        Assert.AreEqual("concierge", preview.Bindings[0].UsedBy.Single().Name);
-    }
-
-    [TestMethod]
     public async Task CreateProjectStoresImmutableWorkspaceSnapshot()
     {
         var directory = Path.Combine(Path.GetTempPath(), "agentstration-pack-composition-tests", Guid.NewGuid().ToString("N"));

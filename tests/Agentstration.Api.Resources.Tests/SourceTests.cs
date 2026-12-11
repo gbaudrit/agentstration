@@ -30,43 +30,13 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 
+using static Agentstration.TestFixtures.SourceManifestFixtures;
+
 namespace Agentstration.Management.Tests;
 
 [TestClass]
 public sealed class SourceTests
 {
-    [TestMethod]
-    public void VerificationIndexContractAcceptsMovingAndImmutableManifestLocations()
-    {
-        var index = new SourceVerificationIndexReader().Read($$"""
-            apiVersion: agentstration.io/v1
-            kind: VerifiedSourceIndex
-            metadata:
-              name: official
-            definition:
-              sources:
-                - source:
-                    publisher: agentstration
-                    name: bootstrap-samples
-                  version: "1"
-                  manifestDigest: sha256:{{new string('a', 64)}}
-                  publisher:
-                    name: agentstration
-                    displayName: Agentstration
-                  manifestLocations:
-                    - url: https://registry.agentstration.io/latest/source.yaml
-                      mutable: true
-                    - url: https://registry.agentstration.io/versions/1/source.yaml
-                  evidence:
-                    type: official-static-index
-                    authority: agentstration
-                  channels: []
-            """);
-
-        Assert.AreEqual(2, index.Definition.Sources.Single().ManifestLocations.Count);
-        Assert.IsTrue(index.Definition.Sources.Single().ManifestLocations.Single(value => value.Mutable).Mutable);
-    }
-
     [TestMethod]
     public async Task ExactDefinitionDigestIsVerifiedForYamlAndUrlImportsWithoutBecomingRequiredAsync()
     {
@@ -130,31 +100,6 @@ public sealed class SourceTests
         var changed = await fixture.Verification.VerifySnapshotAsync(imported.Version, refreshed.Snapshot, default);
         Assert.AreEqual(SourceVerificationStatus.Unverified, changed.Status);
         Assert.IsNull(changed.Evidence);
-    }
-
-    [TestMethod]
-    public void ChannelCompatibilityUsesSemanticPrereleaseOrderingAndExclusiveMaximum()
-    {
-        var versions = new FakeAgentstrationVersionProvider();
-        var evaluator = new SourceChannelCompatibilityEvaluator(versions);
-        var channel = CompatibilityChannel("0.2.0-alpha.1", "0.2.0");
-
-        versions.CurrentVersion = "0.2.0-alpha.0";
-        Assert.AreEqual(SourceChannelCompatibilityStatus.Incompatible, evaluator.Evaluate(channel).Status);
-        versions.CurrentVersion = "0.2.0-alpha.1+build.42";
-        Assert.AreEqual(SourceChannelCompatibilityStatus.Compatible, evaluator.Evaluate(channel).Status);
-        versions.CurrentVersion = "0.2.0-beta.1";
-        Assert.AreEqual(SourceChannelCompatibilityStatus.Compatible, evaluator.Evaluate(channel).Status);
-        versions.CurrentVersion = "0.2.0";
-        Assert.AreEqual(SourceChannelCompatibilityStatus.Incompatible, evaluator.Evaluate(channel).Status);
-        versions.CurrentVersion = null;
-        Assert.AreEqual(SourceChannelCompatibilityStatus.CompatibilityUnknown, evaluator.Evaluate(channel).Status);
-        var unknownError = Assert.ThrowsExactly<SourceValidationException>(() => evaluator.RequireCompatible(channel));
-        Assert.AreEqual("source_channel_compatibility_unknown", unknownError.Code);
-
-        var openEnded = CompatibilityChannel("0.2.0-alpha.1", null);
-        versions.CurrentVersion = "99.0.0";
-        Assert.AreEqual(SourceChannelCompatibilityStatus.Compatible, evaluator.Evaluate(openEnded).Status);
     }
 
     [TestMethod]
@@ -379,23 +324,6 @@ public sealed class SourceTests
     }
 
     [TestMethod]
-    public void CatalogManifestRejectsNonCanonicalAndMissingDefaultLocales()
-    {
-        var reader = new SourceCatalogManifestReader();
-        var nonCanonical = Assert.ThrowsExactly<SourceValidationException>(() => reader.ReadBootstrapCatalog(
-            reader.ReadCatalog(
-                BootstrapCatalog().Replace("fr-FR", "fr-fr", StringComparison.Ordinal),
-                SourceCatalogKinds.Bootstrap)));
-        Assert.AreEqual("source_catalog_locale_invalid", nonCanonical.Code);
-
-        var missingDefault = Assert.ThrowsExactly<SourceValidationException>(() => reader.ReadBootstrapCatalog(
-            reader.ReadCatalog(
-                BootstrapCatalog().Replace("defaultLocale: fr-FR", "defaultLocale: de-DE", StringComparison.Ordinal),
-                SourceCatalogKinds.Bootstrap)));
-        Assert.AreEqual("source_catalog_default_locale_missing", missingDefault.Code);
-    }
-
-    [TestMethod]
     public async Task PackCatalogResolvesOnlyDeclaredSnapshotDescendantsAsync()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -515,27 +443,6 @@ public sealed class SourceTests
         var missing = await Assert.ThrowsExactlyAsync<SourceValidationException>(() =>
             fixture.SourcePacks.PreviewAsync(selection with { EntryName = "other" }, [], false, new PackRemovalOptions(), default));
         Assert.AreEqual("source_pack_entry_missing", missing.Code);
-    }
-
-    [TestMethod]
-    public void SourceResourceFamilySupportsEveryOwnershipScope()
-    {
-        var kinds = new[]
-        {
-            SourceResourceKinds.Source,
-            SourceResourceKinds.SourceVersion,
-            SourceResourceKinds.SourceConfiguration,
-            SourceResourceKinds.SourceObservedState,
-            SourceResourceKinds.SourceImportRecord,
-            SourceResourceKinds.SourceChannelSnapshot,
-            SourceResourceKinds.SourceChannelObservedState,
-            SourceResourceKinds.SourceChannelRefreshRecord
-        };
-
-        foreach (var kind in kinds)
-            CollectionAssert.AreEquivalent(
-                new[] { ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace },
-                ResourceScopePolicy.AllowedScopes(kind).ToArray());
     }
 
     [TestMethod]
@@ -936,30 +843,6 @@ public sealed class SourceTests
     }
 
     [TestMethod]
-    public void ReaderRequiresOneBoundedNativeEnvelopeAndProducesCanonicalDigest()
-    {
-        var reader = new SourceManifestReader();
-        var parsed = reader.Read(Manifest("1", "Name", includeChannel: false));
-        var reordered = reader.Read("""
-            definition:
-              catalogs: []
-              channels: []
-              bindings: []
-              publisher: { name: agentstration }
-              displayName: Name
-              version: "1"
-            metadata: { name: official-samples }
-            kind: SourceVersion
-            apiVersion: agentstration.io/v1
-            """);
-        Assert.AreEqual(parsed.Digest, reordered.Digest);
-        Assert.ThrowsExactly<SourceValidationException>(() => reader.Read(Manifest("1", "Name", false) + "\n---\n{}"));
-        Assert.ThrowsExactly<SourceValidationException>(() => reader.Read("apiVersion: agentstration.io/v1\nkind: SourceVersion\nmetadata: { name: x }\nspec: {}"));
-        Assert.ThrowsExactly<SourceValidationException>(() => reader.Read(Manifest("1", "Name", false).Replace("catalogs: []", "catalogues: []", StringComparison.Ordinal)));
-        Assert.ThrowsExactly<SourceValidationException>(() => reader.Read(new string('x', SourceManifestReader.MaximumManifestBytes + 1)));
-    }
-
-    [TestMethod]
     public async Task SourceRegistryToolDigestMatchesTheImportedVersionAsync()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -985,50 +868,6 @@ public sealed class SourceTests
         {
             Directory.Delete(directory, recursive: true);
         }
-    }
-
-    [TestMethod]
-    public async Task HttpRetrieverStreamsWithinBoundAndRetainsValidatorsAsync()
-    {
-        var handler = new StubHttpHandler(_ =>
-        {
-            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Manifest("1", "Name", false)) };
-            response.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"manifest-1\"");
-            response.Content.Headers.LastModified = DateTimeOffset.Parse("2026-09-06T20:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
-            return response;
-        });
-        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(1) };
-        var retrieved = await new HttpSourceManifestRetriever(client).RetrieveAsync(new Uri("https://sources.example/source.yaml"), default);
-        Assert.AreEqual("\"manifest-1\"", retrieved.Origin.ETag);
-        Assert.AreEqual("https://sources.example/source.yaml", retrieved.Origin.Url);
-        await Assert.ThrowsExactlyAsync<SourceRetrievalException>(() =>
-            new HttpSourceManifestRetriever(client).RetrieveAsync(new Uri("file:///tmp/source.yaml"), default));
-    }
-
-    [TestMethod]
-    public async Task HttpRetrieverUsesValidatorsAndAcceptsNotModifiedAsync()
-    {
-        HttpRequestMessage? captured = null;
-        var handler = new StubHttpHandler(request =>
-        {
-            captured = request;
-            return new HttpResponseMessage(HttpStatusCode.NotModified);
-        });
-        using var client = new HttpClient(handler);
-        var previous = new SourceManifestOrigin
-        {
-            Url = "https://sources.example/source.yaml",
-            ETag = "\"manifest-1\"",
-            LastModified = DateTimeOffset.Parse("2026-09-06T20:00:00Z", System.Globalization.CultureInfo.InvariantCulture)
-        };
-
-        var retrieved = await new HttpSourceManifestRetriever(client).RetrieveAsync(
-            new Uri(previous.Url), previous, default);
-
-        Assert.IsTrue(retrieved.NotModified);
-        Assert.AreEqual("\"manifest-1\"", captured!.Headers.IfNoneMatch.Single().ToString());
-        Assert.AreEqual(previous.LastModified, captured.Headers.IfModifiedSince);
-        Assert.AreEqual(previous, retrieved.Origin);
     }
 
     [TestMethod]
@@ -1196,22 +1035,6 @@ public sealed class SourceTests
     }
 
     [TestMethod]
-    public async Task VerificationIndexProviderIsOptionalAndRequiresHttpsAsync()
-    {
-        using var client = new HttpClient(new StubHttpHandler(_ => throw new AssertFailedException("No request was expected.")));
-        var reader = new SourceVerificationIndexReader();
-        var disabled = new HttpSourceVerificationIndexProvider(client, new SourceVerificationIndexOptions(), reader);
-        Assert.IsNull(await disabled.GetAsync(default));
-
-        var insecure = new HttpSourceVerificationIndexProvider(
-            client,
-            new SourceVerificationIndexOptions { Url = "http://registry.example/verified-sources.yaml" },
-            reader);
-        var error = await Assert.ThrowsExactlyAsync<SourceValidationException>(() => insecure.GetAsync(default));
-        Assert.AreEqual("source_verification_index_url_invalid", error.Code);
-    }
-
-    [TestMethod]
     public async Task PlatformApiImportsListsAndUpdatesDisplayNameAsync()
     {
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
@@ -1376,21 +1199,6 @@ public sealed class SourceTests
         Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
-    private static string Manifest(string version, string displayName, bool includeChannel) => $$"""
-        apiVersion: agentstration.io/v1
-        kind: SourceVersion
-        metadata:
-          name: official-samples
-        definition:
-          version: "{{version}}"
-          displayName: {{displayName}}
-          publisher:
-            name: agentstration
-          bindings:{{(includeChannel ? "\n    - name: git-distribution\n      targetKind: sourceProvider" : " []")}}
-          channels:{{(includeChannel ? "\n    - name: stable\n      compatibility:\n        agentstration:\n          minVersion: 0.2.0-alpha.1\n      provider:\n        binding: git-distribution\n      configuration:\n        optionSet: git/source-channel\n        version: \"1.0\"\n        schemaDigest: sha256:test\n        values: {}" : " []")}}
-          catalogs: []
-        """;
-
     private static string ManifestWithCatalog(
         string version,
         string kind = SourceCatalogKinds.Bootstrap,
@@ -1469,24 +1277,6 @@ public sealed class SourceTests
                 parsed.Digest, DateTimeOffset.UnixEpoch, [])
         };
     }
-
-    private static string BootstrapCatalog() => """
-        apiVersion: agentstration.io/v1
-        kind: BootstrapCatalog
-        metadata:
-          name: official-bootstrap-samples
-        definition:
-          displayName: Agentstration Bootstrap samples
-          description: Official profiles for discovering and demonstrating Agentstration.
-          entries:
-            - name: solution-discovery
-              defaultLocale: fr-FR
-              variants:
-                - locale: fr-FR
-                  path: profiles/solution-discovery/fr-FR
-                - locale: en-US
-                  path: profiles/solution-discovery/en-US
-        """;
 
     private static string BootstrapProfile(string targetScope) => $$"""
         apiVersion: agentstration.io/v1
@@ -1599,19 +1389,6 @@ public sealed class SourceTests
         Target = new("git-local", @namespace: ResourceNamespace.Default)
     };
 
-    private static SourceChannelDefinition CompatibilityChannel(string minimum, string? maximum) => new()
-    {
-        Name = "stable",
-        Compatibility = new() { Agentstration = new() { MinVersion = minimum, MaxVersionExclusive = maximum } },
-        Provider = new() { Binding = "git-distribution" },
-        Configuration = new()
-        {
-            OptionSet = "git/source-channel",
-            Version = "1.0",
-            SchemaDigest = "sha256:test"
-        }
-    };
-
     private static VerifiedSourceIndexManifest VerificationIndex(
         string version,
         string manifestDigest,
@@ -1633,12 +1410,6 @@ public sealed class SourceTests
                 }]
             }
         };
-
-    private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> response) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(response(request));
-    }
 
     private sealed class StubRetriever : ISourceManifestRetriever
     {

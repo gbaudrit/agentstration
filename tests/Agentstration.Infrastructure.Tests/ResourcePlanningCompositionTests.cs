@@ -1,17 +1,14 @@
-using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Flows;
 using Agentstration.Infrastructure.Declarative;
 using Agentstration.ResourceManagement;
-using Agentstration.ResourcePlanning;
-using Agentstration.ResourcePlanning.Contracts;
 
 namespace Agentstration.Management.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 public sealed class ResourcePlanningCompositionTests
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly string SampleRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "samples", "resource-planning"));
 
     [TestMethod]
@@ -41,17 +38,6 @@ public sealed class ResourcePlanningCompositionTests
             parent.Definition.Graph.GetOutputs().Select(value => value.Name).ToArray());
         Assert.IsTrue(parent.Definition.Graph.Steps.OfType<OutputFlowStepDefinition>().All(value => value.Outcome is not null));
         Assert.IsTrue(parent.Definition.Graph.Steps.OfType<ConditionFlowStepDefinition>().Any(value => value.Name == "ready"));
-    }
-
-    [TestMethod]
-    public void RepresentativeFunctionalFixtureIsStableAndValid()
-    {
-        var json = File.ReadAllText(Path.Combine(SampleRoot, "fixtures", "customer-support-plan.json"));
-        var plan = JsonSerializer.Deserialize<FunctionalResourcePlanV1>(json, JsonOptions);
-        Assert.IsNotNull(plan);
-        var content = FunctionalResourcePlanSerializer.Serialize(plan);
-        Assert.IsTrue(new FunctionalResourcePlanValidator().Validate(content).IsValid);
-        Assert.AreEqual(content.Document.GetRawText(), FunctionalResourcePlanSerializer.Serialize(plan).Document.GetRawText());
     }
 
     [TestMethod]

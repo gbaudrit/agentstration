@@ -1,5 +1,6 @@
 <Project Sdk="MSTest.Sdk/4.3.3">
   <ItemGroup>
+    <Compile Include="../FlowAuthoringGraphFixtures/FlowAuthoringGraphFixtures.cs" Link="FlowAuthoringGraphFixtures.cs" />
     <ProjectReference Include="../../src/Agentstration.Flows.Application/Agentstration.Flows.Application.csproj" />
     <PackageReference Include="Moq" />
   </ItemGroup>
