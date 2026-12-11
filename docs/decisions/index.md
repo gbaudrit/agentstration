@@ -403,3 +403,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 303. [ADR-0303 — Suspended Tool batches resume in call order](0303-suspended-tool-batches-resume-in-call-order.md)
 
 304. [ADR-0304 — Deferred Tool replay requires an explicit guarantee](0304-deferred-tool-replay-requires-an-explicit-guarantee.md)
+
+305. [ADR-0305 — Durable Tool batches gate protected calls on approval](0305-durable-tool-batches-gate-protected-calls-on-approval.md)

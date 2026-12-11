@@ -151,7 +151,7 @@ public sealed class AgentFrameworkRuntimeFactory(
             var tokenUsage = new ModelTokenUsage();
             var deferred = request.DeferredTool;
             var history = deferred is null ? null : new InMemoryChatHistoryProvider();
-            var mappedTools = tools.Select(tool => deferred is not null && deferred.ToolIds.Contains(tool.Id, StringComparer.Ordinal) && !tool.RequiresApproval
+            var mappedTools = tools.Select(tool => deferred is not null && (tool.RequiresApproval || deferred.ToolIds.Contains(tool.Id, StringComparer.Ordinal))
                     ? AIFunctionFactory.CreateDeclaration(tool.Name, tool.Description ?? string.Empty, tool.InputSchema, tool.OutputSchema)
                     : MapTool(tool, toolExecution, ToolContext(definition, RevisionId, null, request.ToolExecution)))
                 .ToList();
@@ -228,8 +228,6 @@ public sealed class AgentFrameworkRuntimeFactory(
             var response = streaming == RuntimeStreamingMode.Enabled
                 ? await agent.RunStreamingAsync(messages, session, options, cancellationToken).ToAgentResponseAsync(cancellationToken: cancellationToken)
                 : await agent.RunAsync(messages, session, options, cancellationToken);
-            if (response.Messages.SelectMany(value => value.Contents).OfType<ToolApprovalRequestContent>().Any())
-                throw new InvalidOperationException("This deferred Tool batch cannot include an approval request.");
             var calls = UnansweredCalls(history.GetMessages(session));
             if (calls.Count == 0) return (response, null);
             if (calls.Count > RuntimeDeferredToolProtocol.MaximumCalls)
@@ -239,11 +237,12 @@ public sealed class AgentFrameworkRuntimeFactory(
             foreach (var call in calls)
             {
                 var tool = tools.SingleOrDefault(tool => tool.Name == call.Name);
-                if (tool is null || tool.RequiresApproval || call.Exception is not null)
+                if (tool is null || call.Exception is not null)
                     throw new InvalidOperationException("The model returned an unsupported Tool invocation in a deferred batch.");
                 batch.Add(new(tool.Id, call.CallId, JsonSerializer.SerializeToElement(call.Arguments)));
             }
-            if (!batch.Any(call => deferred.ToolIds.Contains(call.ToolId, StringComparer.Ordinal)))
+            if (!batch.Any(call => deferred.ToolIds.Contains(call.ToolId, StringComparer.Ordinal)
+                || tools.Any(tool => tool.RequiresApproval && tool.Id == call.ToolId)))
                 throw new InvalidOperationException("The pending batch contains no deferred Tool call.");
 
             var checkpoint = await agent.SerializeSessionAsync(session, cancellationToken: cancellationToken);

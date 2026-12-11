@@ -316,6 +316,8 @@ public interface IRuntimeWorkerAssignmentStore
         Task.FromException(new NotSupportedException("Deferred Tool suspension is not supported by this store."));
     Task<bool> TryUpdateDeferredToolAsync(StoredRuntimeWorkerAssignment expected, RuntimeDeferredToolWork work,
         RuntimeAssignmentState nextState, DateTimeOffset observedAt, CancellationToken cancellationToken) => Task.FromResult(false);
+    Task<bool> TryResolveDeferredApprovalAsync(StoredRuntimeWorkerAssignment expected, Guid workId,
+        RuntimeDeferredToolDecision decision, CancellationToken cancellationToken) => Task.FromResult(false);
     Task<StoredRuntimeWorkerAssignment> RequestCancellationAsync(
         WorkspaceId workspaceId,
         RuntimeAssignmentId assignmentId,

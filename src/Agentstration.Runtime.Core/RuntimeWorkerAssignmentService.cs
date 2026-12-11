@@ -26,7 +26,7 @@ public sealed record RuntimeWorkerLeaseOptions
     }
 }
 
-public sealed class RuntimeWorkerAssignmentService(
+public sealed partial class RuntimeWorkerAssignmentService(
     IRuntimeWorkerAssignmentStore assignments,
     TimeProvider timeProvider,
     RuntimeWorkerLeaseOptions options,

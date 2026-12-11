@@ -206,6 +206,9 @@ public sealed partial class RuntimeWorkerExecutionService(
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Tool call does not reference an authorized Turn and TurnAttempt.");
         var tool = agent.Tools.SingleOrDefault(value => string.Equals(value.Id, toolId, StringComparison.Ordinal))
             ?? throw new RuntimeExecutionMaterialException("tool_not_authorized", "The Tool is not declared by the assigned Agent revision.");
+        if (material is RuntimeDirectAgentExecutionMaterial { DeferredToolIds.Count: > 0 } directMaterial
+            && (tool.RequiresApproval || directMaterial.DeferredToolIds.Contains(tool.Id, StringComparer.Ordinal)))
+            throw new RuntimeExecutionMaterialException("tool_batch_required", "The Tool must be executed through its durable batch.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
         return await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
             agent, tool, toolCallId, turnId, turnAttemptId, turn.StepExecutionId,

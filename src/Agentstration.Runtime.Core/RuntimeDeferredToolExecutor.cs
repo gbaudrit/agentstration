@@ -12,6 +12,7 @@ public sealed class RuntimeDeferredToolExecutor(
     IRuntimeDeferredPayloadProtector payloads,
     RuntimeAssignmentAvailabilitySignal availability,
     RuntimeAssignmentLeaseGuardRegistry leases,
+    IRuntimeRunExecutionScope executionScopes,
     TimeProvider clock,
     ILogger<RuntimeDeferredToolExecutor> logger)
 {
@@ -37,19 +38,23 @@ public sealed class RuntimeDeferredToolExecutor(
 
         if (!work.IsEligibleForAttempt(now))
         {
-            var expiration = work.ExecutionId is null ? "deferred_tool_total_timeout" : "deferred_tool_outcome_uncertain";
+            if (work.Approval?.CanAnswer(now) == true) return;
+            var expiration = work.GetApprovalFailure(now) ?? (work.ExecutionId is null
+                ? "deferred_tool_total_timeout" : "deferred_tool_outcome_uncertain");
             await CompleteAsync(candidate, work, Error(expiration), expiration, true, cancellationToken);
             return;
         }
 
         var budget = work.AttemptTimeout;
-        if (work.DeadlineAt is { } deadline && deadline - now < budget)
+        var deadlineAt = work.GetAttemptDeadline(now);
+        if (deadlineAt is { } deadline && deadline - now < budget)
             budget = deadline - now;
         var executionId = Guid.NewGuid();
         var leaseExpiresAt = now + budget + TimeSpan.FromSeconds(15);
         var claim = work with
         {
             ExecutionId = executionId,
+            DeadlineAt = deadlineAt,
             AttemptNumber = checked(work.AttemptNumber + 1),
             LeaseExpiresAt = leaseExpiresAt
         };
@@ -106,7 +111,16 @@ public sealed class RuntimeDeferredToolExecutor(
         {
             var material = (RuntimeDirectAgentExecutionMaterial)await materials.ResolveAsync(assignment, executionToken);
             var tool = material.Agent.Tools.Single(value => value.Id == claim.ToolId
-                && value.Uid == claim.ToolUid && value.Generation == claim.ToolGeneration && !value.RequiresApproval);
+                && value.Uid == claim.ToolUid && value.Generation == claim.ToolGeneration);
+            if (tool.RequiresApproval)
+            {
+                if (claim.Approval?.Decision is not { Approved: true } decision)
+                    throw new RuntimeRunValidationException("deferred_tool_approval_required", "An approval is required for this Tool.");
+                var scope = new RuntimeRunScope(material.TenantId, material.WorkspaceId, material.PrincipalId)
+                { LogicalScopeRef = material.LogicalScopeRef };
+                await executionScopes.ValidateAsync(scope, executionToken);
+                await executionScopes.ValidateAsync(scope with { PrincipalId = decision.PrincipalId }, executionToken);
+            }
             var arguments = payloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id, claim.CheckpointId + "/" + claim.Id.ToString("N") + "/arguments", protectedArguments);
             var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
                 material.Agent, tool, claim.Id, claim.TurnId, claim.TurnAttemptId, null, material.TenantId,
@@ -124,6 +138,7 @@ public sealed class RuntimeDeferredToolExecutor(
             var code = exception switch
             {
                 OperationCanceledException => claim.ReplaySafe ? "deferred_tool_timed_out" : "deferred_tool_outcome_uncertain",
+                RuntimeRunValidationException => "deferred_tool_approval_unauthorized",
                 RuntimeGovernedOperationException => "deferred_tool_failed",
                 _ => "deferred_tool_execution_denied_or_unavailable"
             };

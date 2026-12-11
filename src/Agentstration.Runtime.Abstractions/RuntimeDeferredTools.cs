@@ -17,6 +17,15 @@ public static class RuntimeDeferredToolProtocol
 
 public sealed record RuntimeDeferredToolCall(string ToolId, string CallId, Guid TurnId, Guid TurnAttemptId, JsonElement Arguments);
 
+public sealed record RuntimeDeferredToolDecision(bool Approved, Guid PrincipalId, DateTimeOffset DecidedAt);
+
+public sealed record RuntimeDeferredToolApproval(DateTimeOffset ExpiresAt, RuntimeDeferredToolDecision? Decision = null)
+{
+    public bool CanAnswer(DateTimeOffset now) => Decision is null && ExpiresAt > now;
+}
+
+public sealed record RuntimeToolApprovalInput(Guid Id, string ToolId, DateTimeOffset ExpiresAt, RuntimeDeferredToolDecision? Decision);
+
 public sealed record RuntimeDeferredToolWork(
     Guid Id, string CheckpointId, string ToolId, Guid ToolUid, long ToolGeneration, string CallId,
     Guid TurnId, Guid TurnAttemptId, string? ProtectedArguments, DateTimeOffset CreatedAt,
@@ -24,14 +33,33 @@ public sealed record RuntimeDeferredToolWork(
 {
     public TimeSpan AttemptTimeout { get; init; } = TimeSpan.FromSeconds(90);
     public DateTimeOffset? DeadlineAt { get; init; }
+    public DateTimeOffset? ApprovalRunDeadlineAt { get; init; }
+    public TimeSpan TotalTimeout { get; init; } = TimeSpan.FromMinutes(15);
+    public RuntimeDeferredToolApproval? Approval { get; init; }
     public bool ExpiredWithoutResult { get; init; }
     public string? OutcomeCode { get; init; }
     public bool ReplaySafe { get; init; }
     public int AttemptNumber { get; init; }
 
     public bool IsEligibleForAttempt(DateTimeOffset now) =>
-        !(AvailableAt > now) && !(DeadlineAt <= now)
+        !(AvailableAt > now) && !(DeadlineAt <= now) && !(ApprovalRunDeadlineAt <= now)
+            && (Approval is null || Approval.Decision is { Approved: true })
             && (ExecutionId is null || ReplaySafe && AttemptNumber < 2 && LeaseExpiresAt <= now);
+
+    public DateTimeOffset? GetAttemptDeadline(DateTimeOffset now)
+    {
+        if (DeadlineAt is not null || Approval is null) return DeadlineAt;
+        var deadline = now + TotalTimeout;
+        return ApprovalRunDeadlineAt is { } runDeadline && runDeadline < deadline ? runDeadline : deadline;
+    }
+
+    public string? GetApprovalFailure(DateTimeOffset now)
+    {
+        if (Approval is null) return null;
+        if (ApprovalRunDeadlineAt <= now) return "deferred_tool_run_timeout";
+        if (Approval.Decision is { Approved: false }) return "deferred_tool_approval_denied";
+        return Approval.Decision is null && Approval.ExpiresAt <= now ? "deferred_tool_approval_expired" : null;
+    }
 
 
     public bool CanUpdate(RuntimeDeferredToolWork next, RuntimeAssignmentState state, DateTimeOffset now)
@@ -40,6 +68,7 @@ public sealed record RuntimeDeferredToolWork(
             || this != (next with
             {
                 ExecutionId = ExecutionId,
+                DeadlineAt = DeadlineAt,
                 AttemptNumber = AttemptNumber,
                 LeaseExpiresAt = LeaseExpiresAt,
                 ProtectedResult = null,
@@ -50,14 +79,16 @@ public sealed record RuntimeDeferredToolWork(
 
         if (state == RuntimeAssignmentState.WaitingForTool)
             return IsEligibleForAttempt(now) && next.ExecutionId is not null && next.ExecutionId != ExecutionId
-                && next.AttemptNumber == AttemptNumber + 1 && next.LeaseExpiresAt > now
+                && next.DeadlineAt == GetAttemptDeadline(now) && next.AttemptNumber == AttemptNumber + 1 && next.LeaseExpiresAt > now
                 && next.ProtectedResult is null && next.OutcomeCode is null && !next.ExpiredWithoutResult;
 
         if (state != RuntimeAssignmentState.Pending || next.LeaseExpiresAt is not null
-            || next.ExecutionId != ExecutionId || next.AttemptNumber != AttemptNumber || string.IsNullOrEmpty(next.ProtectedResult))
+            || next.ExecutionId != ExecutionId || next.DeadlineAt != DeadlineAt
+            || next.AttemptNumber != AttemptNumber || string.IsNullOrEmpty(next.ProtectedResult))
             return false;
         return next.ExpiredWithoutResult
-            ? LeaseExpiresAt <= now && !IsEligibleForAttempt(now) || ExecutionId is null && DeadlineAt <= now
+            ? (LeaseExpiresAt <= now && !IsEligibleForAttempt(now))
+                || (ExecutionId is null && (DeadlineAt <= now || GetApprovalFailure(now) is not null))
             : LeaseExpiresAt > now && !(DeadlineAt <= now);
     }
 }

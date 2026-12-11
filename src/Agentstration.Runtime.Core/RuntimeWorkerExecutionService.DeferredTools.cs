@@ -59,16 +59,19 @@ public sealed partial class RuntimeWorkerExecutionService
         var material = (RuntimeDirectAgentExecutionMaterial)await GetMaterialAsync(proof, cancellationToken);
         var turn = assigned.Turns.LastOrDefault();
         if (turn is null || turn.ParticipantId != material.Agent.ParticipantId || turn.RunId != material.RunId
-            || !calls.Any(call => material.DeferredToolIds.Contains(call.ToolId, StringComparer.Ordinal))
+            || !calls.Any(call => material.DeferredToolIds.Contains(call.ToolId, StringComparer.Ordinal)
+                || material.Agent.Tools.Any(tool => tool.RequiresApproval && tool.Id == call.ToolId))
             || calls.Select(call => call.CallId).Distinct(StringComparer.Ordinal).Count() != calls.Count)
             throw new RuntimeExecutionMaterialException("deferred_tool_not_authorized", "The Tool batch or Turn is not authorized for this suspension.");
 
         var now = (clock ?? TimeProvider.System).GetUtcNow();
         var work = new List<RuntimeDeferredToolWork>(calls.Count);
+        var runDeadline = assigned.Attempts[0].AcquiredAt + TimeSpan.FromSeconds(material.Execution.TimeoutSeconds);
+        var approvalDeadline = now.AddMinutes(2) < runDeadline ? now.AddMinutes(2) : runDeadline;
         foreach (var call in calls)
         {
             var tool = material.Agent.Tools.SingleOrDefault(value => value.Id == call.ToolId);
-            if (tool is not { Uid: { } uid, Generation: { } generation, RequiresApproval: false, Execution: { } policy }
+            if (tool is not { Uid: { } uid, Generation: { } generation, Execution: { } policy }
                 || turn.Id != call.TurnId || turn.AttemptId != call.TurnAttemptId
                 || string.IsNullOrWhiteSpace(call.CallId) || call.CallId.Length > 256)
                 throw new RuntimeExecutionMaterialException("deferred_tool_not_authorized", "A Tool or Turn is not authorized for this suspension.");
@@ -81,7 +84,10 @@ public sealed partial class RuntimeWorkerExecutionService
                 now, AvailableAt: now + (deferredOptions?.InitialDispatchDelay ?? TimeSpan.Zero))
             {
                 AttemptTimeout = policy.AttemptTimeout,
-                DeadlineAt = now + policy.TotalTimeout,
+                TotalTimeout = policy.TotalTimeout,
+                DeadlineAt = tool.RequiresApproval ? null : now + policy.TotalTimeout,
+                Approval = tool.RequiresApproval ? new(approvalDeadline) : null,
+                ApprovalRunDeadlineAt = tool.RequiresApproval ? runDeadline : null,
                 ReplaySafe = await operations.CanReplayDeferredToolAsync(material, tool, call.Arguments, cancellationToken)
             });
         }

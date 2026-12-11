@@ -30,6 +30,34 @@ public sealed class DeferredToolBatchTests
     }
 
     [TestMethod]
+    public void ApprovalWaitUsesASeparateDeadlineFromTheToolAttempt()
+    {
+        var now = DateTimeOffset.UnixEpoch;
+        var approvedAt = now.AddSeconds(25);
+        var runDeadline = now.AddMinutes(2);
+        var approval = new RuntimeDeferredToolApproval(now.AddMinutes(1));
+        var call = new RuntimeDeferredToolWork(Guid.NewGuid(), "checkpoint", "read", Guid.NewGuid(), 1, "call",
+            Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", now)
+        {
+            Approval = approval,
+            ApprovalRunDeadlineAt = runDeadline,
+            TotalTimeout = TimeSpan.FromSeconds(45)
+        };
+        Assert.IsFalse(call.IsEligibleForAttempt(approvedAt));
+        Assert.IsNull(call.GetApprovalFailure(approvedAt));
+        Assert.AreEqual("deferred_tool_approval_expired", call.GetApprovalFailure(approval.ExpiresAt));
+        var actor = Guid.NewGuid();
+        var denied = call with { Approval = approval with { Decision = new(false, actor, approvedAt) } };
+        Assert.AreEqual("deferred_tool_approval_denied", denied.GetApprovalFailure(approvedAt));
+        Assert.IsFalse(denied.IsEligibleForAttempt(approvedAt));
+        var granted = call with { Approval = approval with { Decision = new(true, actor, approvedAt) } };
+        Assert.IsTrue(granted.IsEligibleForAttempt(approvedAt));
+        Assert.AreEqual(approvedAt.AddSeconds(45), granted.GetAttemptDeadline(approvedAt));
+        Assert.AreEqual(runDeadline, granted.GetAttemptDeadline(runDeadline.AddSeconds(-1)));
+        Assert.IsFalse(granted.IsEligibleForAttempt(runDeadline));
+    }
+
+    [TestMethod]
     public void RuntimeUsageCountsEachCompletedTurnOnceAcrossAssignmentAttempts()
     {
         var firstTurn = Guid.NewGuid();

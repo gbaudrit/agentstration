@@ -447,6 +447,28 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         return true;
     }
 
+    public async Task<bool> TryResolveDeferredApprovalAsync(StoredRuntimeWorkerAssignment expected, Guid workId,
+        RuntimeDeferredToolDecision decision, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var document = await RequiredAsync(context, expected.Value.ExecutionScopeRef, expected.Value.Id, cancellationToken);
+        var assignment = Deserialize(document).Value;
+        if (document.ETag != expected.ETag || assignment.State != RuntimeAssignmentState.WaitingForTool
+            || assignment.CancellationRequestedAt is not null || assignment.DeferredBatch is not { } batch
+            || batch.Calls.SingleOrDefault(value => value.Id == workId) is not { ProtectedResult: null, Approval: { } approval } work
+            || !approval.CanAnswer(decision.DecidedAt))
+            return false;
+
+        Apply(document, assignment with
+        {
+            DeferredBatch = batch.Replace(work with { Approval = approval with { Decision = decision } }),
+            UpdatedAt = decision.DecidedAt
+        }, null, null);
+        try { await SaveAsync(context, cancellationToken); }
+        catch (RuntimeRunConcurrencyException) { return false; }
+        return true;
+    }
+
     public async Task<StoredRuntimeWorkerAssignment> RequestCancellationAsync(
         WorkspaceId workspaceId,
         RuntimeAssignmentId assignmentId,

@@ -43,6 +43,18 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
+    public async Task DeferredKnowledgeApprovalSurvivesAuthorityRestart()
+    {
+        var directory = Directory.CreateTempSubdirectory("agentstration-deferred-approval-");
+        try { await RunDeferredKnowledgeAsync(null, directory.FullName, requiresApproval: true); }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task DeferredKnowledgeWithLocalOllama()
     {
         var model = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_DEFERRED_OLLAMA_MODEL");
@@ -51,7 +63,7 @@ public sealed partial class DataSourceDatasetTests
         await RunDeferredKnowledgeAsync(model);
     }
 
-    private async Task RunDeferredKnowledgeAsync(string? ollamaModel, string? restartDirectory = null)
+    private async Task RunDeferredKnowledgeAsync(string? ollamaModel, string? restartDirectory = null, bool requiresApproval = false)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(ollamaModel is null ? 3 : 4));
         var ct = limit.Token;
@@ -88,6 +100,7 @@ public sealed partial class DataSourceDatasetTests
                 {
                     Version = "1.1.0",
                     Publish = false,
+                    RequiresApproval = requiresApproval,
                     Execution = new() { Mode = ToolExecutionMode.Deferred }
                 }
             }, draft.ETag, false, ct);
@@ -173,6 +186,25 @@ public sealed partial class DataSourceDatasetTests
                 runs = restarted.Services.GetRequiredService<IRuntimeRunStore>();
                 Assert.AreEqual(waiting.DeferredBatch.CheckpointId, (await AssignmentAsync(deferred)).DeferredBatch!.CheckpointId);
                 Console.WriteLine($"Restarted Agentstration authority with durable Run {deferred.Id} and checkpoint {waiting.DeferredBatch.CheckpointId}.");
+            }
+            if (requiresApproval)
+            {
+                Assert.IsNotNull(restarted);
+                using var approvalsClient = restarted.CreateClient();
+                SelectConsoleContext(approvalsClient, Owner);
+                var inputsUri = $"/api/runtime/runs/{deferred.Id}/inputs";
+                var inputs = await approvalsClient.GetFromJsonAsync<RuntimeToolApprovalInput[]>(inputsUri, ct);
+                var approval = inputs!.Single();
+                Assert.AreEqual(waiting.DeferredBatch!.Calls.Single().Id, approval.Id);
+                Assert.IsNull(approval.Decision);
+                Assert.IsFalse(probe.Results.ContainsKey("deferred"));
+                for (var index = 0; index < 2; index++)
+                {
+                    using var answer = await approvalsClient.PostAsJsonAsync($"{inputsUri}/{approval.Id}/response", new { value = true }, ct);
+                    Assert.AreEqual(HttpStatusCode.Accepted, answer.StatusCode, await answer.Content.ReadAsStringAsync(ct));
+                }
+                using var conflicting = await approvalsClient.PostAsJsonAsync($"{inputsUri}/{approval.Id}/response", new { value = false }, ct);
+                Assert.AreEqual(HttpStatusCode.Conflict, conflicting.StatusCode, await conflicting.Content.ReadAsStringAsync(ct));
             }
             await using var otherWorker = await StartDeferredKnowledgeWorkerAsync(restarted ?? factory, ollamaModel is not null, ct);
             var resumed = await FinishedAsync(deferred);

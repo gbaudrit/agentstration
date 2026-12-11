@@ -19,11 +19,11 @@ public sealed partial class RuntimeExecutionMaterialResolver
                 throw InvalidSelection();
             if (tool.Value.Definition.Execution.Mode != ToolExecutionMode.Deferred) continue;
 
-            if (tool.Value.Definition is not { Enabled: true, RequiresApproval: false }
+            if (!tool.Value.Definition.Enabled
                 || tool.Value.Definition.Provider?.Name != AgentstrationToolProvider.Name
                 || !tool.Value.Definition.Metadata.ContainsKey("agentstration.toolPublicationUid"))
                 throw new RuntimeExecutionMaterialException("deferred_tool_unavailable",
-                    "A deferred Tool must be a published ToolDefinition without an approval requirement.");
+                    "A deferred Tool must be a published ToolDefinition.");
             selected.Add(reference);
         }
         return selected;
@@ -40,7 +40,7 @@ public sealed partial class RuntimeExecutionMaterialResolver
         {
             var tool = material.Agent.Tools.SingleOrDefault(value => value.Uid == pin.Uid
                 && value.Generation == pin.Generation && value.ScopeRef == pin.ScopeRef
-                && value.Namespace == pin.Namespace && value.Execution?.Deferred == true && !value.RequiresApproval);
+                && value.Namespace == pin.Namespace && value.Execution?.Deferred == true);
             if (tool is null) throw InvalidSelection();
             deferredIds.Add(tool.Id);
         }
