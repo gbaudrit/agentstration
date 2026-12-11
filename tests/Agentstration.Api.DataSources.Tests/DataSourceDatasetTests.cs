@@ -163,11 +163,9 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     }
 
     [TestMethod]
-    [DataRow(false, 0)]
-    [DataRow(false, 3600)]
-    [DataRow(true, 0)]
-    [DataRow(true, 3600)]
-    public async Task NativeKnowledgeProjectsTwoInputsThroughAwpIntoAnIndependentRetainedStorage(bool refresh, int maximumAgeSeconds)
+    [DataRow(0, true)]
+    [DataRow(3600, false)]
+    public async Task NativeKnowledgeProjectsTwoInputsThroughAwpIntoAnIndependentRetainedStorage(int maximumAgeSeconds, bool expectAlphaRefresh)
     {
         await using var factory = Factory();
         await using var worker = await AwpTestWorker.StartAsync(factory);
@@ -209,15 +207,16 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
                 RetrievalFlow = new() { Name = "knowledge-retrieval-builtin", ScopeRef = Owner },
                 Output = new(outputReference, new(Write: true)),
                 DataSources = [new() { Name = "alpha", DataSource = new(first.Value.Name, Owner),
-                    RefreshIfNecessary = refresh, MaximumAge = TimeSpan.FromSeconds(maximumAgeSeconds),
+                    RefreshIfNecessary = true, MaximumAge = TimeSpan.FromSeconds(maximumAgeSeconds),
                     TransformationFlow = new() { Name = transform.Flow.Name, ScopeRef = Owner, Version = transform.Version, UseActiveVersion = false } },
-                    new() { Name = "beta", DataSource = new(second.Value.Name, Owner) }]
+                    new() { Name = "beta", DataSource = new(second.Value.Name, Owner),
+                        RefreshIfNecessary = false, MaximumAge = TimeSpan.FromSeconds(maximumAgeSeconds) }]
             }
         }, default);
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
         var initialAcquisition = await AcquireAsync(client, first.Value.Name);
-        _ = await AcquireAsync(client, second.Value.Name);
+        var initialBeta = await AcquireAsync(client, second.Value.Name);
         Assert.IsNotNull(initialAcquisition.Manifest);
         var acquiredId = initialAcquisition.Manifest.Artifacts.Single().ArtifactId;
         var acquiredArtifact = await client.GetFromJsonAsync<FlowRunArtifactResource>($"/api/artifacts/flow-run-artifacts/{acquiredId}");
@@ -242,10 +241,17 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         var completed = overlapping[0];
         Assert.AreEqual(KnowledgeProjectionState.Succeeded, completed.Value.State, completed.Value.ErrorMessage);
         Assert.HasCount(2, completed.Value.Inputs);
-        Assert.IsNotNull(completed.Value.Inputs[0].StorageInput);
-        Assert.AreEqual(completed.Value.Inputs[0].AcquiredArtifacts[0].Digest, completed.Value.Inputs[0].StorageInput!.Sha256);
-        Assert.AreEqual(refresh && maximumAgeSeconds == 0, completed.Value.Inputs[0].AcquisitionId != initialAcquisition.Name);
-        Assert.IsNotNull(completed.Value.Inputs[0].TransformationFlowRunId);
+        var alpha = completed.Value.Inputs.Single(input => input.BindingName == "alpha");
+        var beta = completed.Value.Inputs.Single(input => input.BindingName == "beta");
+        Assert.AreEqual(first.Value.Uid, alpha.DataSourceUid);
+        Assert.AreEqual(second.Value.Uid, beta.DataSourceUid);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(alpha.AcquisitionId));
+        Assert.AreNotEqual(alpha.AcquisitionId, beta.AcquisitionId);
+        Assert.IsNotNull(alpha.StorageInput);
+        Assert.AreEqual(alpha.AcquiredArtifacts[0].Digest, alpha.StorageInput.Sha256);
+        Assert.AreEqual(expectAlphaRefresh, alpha.AcquisitionId != initialAcquisition.Name);
+        Assert.AreEqual(initialBeta.Name, beta.AcquisitionId);
+        Assert.IsNotNull(alpha.TransformationFlowRunId);
         var snapshots = factory.Services.GetRequiredService<KnowledgeSnapshotService>();
         var activeView = (await snapshots.GetActiveAsync(new(created.Value.Name, ScopeRef: Owner), default))!;
         Assert.AreEqual(KnowledgeSnapshotLifecycleState.Active, activeView.LifecycleState);

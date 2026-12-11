@@ -363,3 +363,27 @@ Focused Cobertura runs cover `ArtifactExplodeFunction.cs`, `JsonExplodeFunction.
 | Integration, 2 modules | 1,798 passed, 51 skipped in 12m 56s 556ms | 1,796 passed, 51 skipped in 12m 27s 911ms |
 
 The complete DataSources API module took 5 min 39.811 s on the baseline and 5 min 37.160 s on this run. Both complete suites had zero failures and the same skipped PostgreSQL and optional provider cases. Each full-module and full-lane duration is a single observation.
+
+## Ninth migration batch — Refresh policy for two Knowledge inputs
+
+The baseline is `57aca0fb` for batches 9–12. The local measurements use Debian 13 x64, .NET SDK 10.0.300 and prebuilt Release test modules. Each focused selection ran in a new process once with TRX and the host-event probe, followed by four uninstrumented runs. The tables report median wall time including test-process startup and excluding compilation. When a selection spans modules the times are measured end to end by running the modules sequentially. Full functional lane times are single observations.
+
+The original integration set started one host and AWP worker for each combination of a refresh flag and a maximum age. The real projection resolves freshness separately for each input before it executes the input's optional transformation. Both inputs already took part in the same snapshot. The revised test uses one refresh policy per binding and verifies the source UID and acquisition ID of **each**. The second projection over the default binding still exercises reuse without an explicit age.
+
+| Maximum age | Alpha, refresh enabled, transformed | Beta, refresh disabled |
+| --- | --- | --- |
+| Zero | A new acquisition of alpha | The original beta acquisition |
+| One hour | The original alpha acquisition | The original beta acquisition |
+
+The two retained rows of `NativeKnowledgeProjectsTwoInputsThroughAwpIntoAnIndependentRetainedStorage` still start the worker, read the active snapshot, verify the transformed bytes, verify the producer and publication receipt for both catalog entries, retry the same request and read back the independent retained storage after another publication. The two new rows in `FreshnessUsesSuccessfulCompletionAndIncludesTheExactBoundary` use a fixed clock for a successful acquisition one second inside the one-hour window. The existing suite checks the exact boundary, expiry, no age and zero age. The unit tests call the production freshness rule directly. [Hosted assertions](../../tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.cs) · [Unit cases](../../tests/Agentstration.Infrastructure.Tests/KnowledgeFreshnessTests.cs)
+
+| Selection | Before | After |
+| --- | ---: | ---: |
+| Fast / hosted cases | 11 / 4 | 13 / 2 |
+| Host builds / starts | 4 / 4 | 2 / 2 |
+| Fast freshness class | 0.339 s | 0.336 s |
+| Combined median | 36.208 s | 26.430 s |
+
+Two temporary mutations separated the two responsibilities. Changing the inclusive freshness boundary to exclusive failed the two unit cases at exactly 60 seconds. Applying the first binding's refresh flag to both inputs left all 13 unit cases green and failed the hosted zero-age row on beta's acquisition ID. The one-hour row passed. The private mutated sources and binaries were restored before the timing runs.
+
+Reproduce with the MSTest `FullyQualifiedName~KnowledgeFreshnessTests` filter in `Agentstration.Infrastructure.Tests` and `FullyQualifiedName~NativeKnowledgeProjectsTwoInputsThroughAwpIntoAnIndependentRetainedStorage` in `Agentstration.Api.DataSources.Tests`.
