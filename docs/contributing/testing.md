@@ -169,7 +169,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Extensions.Tests` | Fast | Credential pairing, tenant-scoped reference resolution and registration through a controlled resource store |
 | `Agentstration.Http.Diagnostics.Tests` | Fast | Outgoing capture, redaction and streaming through the production handler with an in-process HTTP transport stub |
 | `Agentstration.Secrets.Tests` | Fast | Secret capability authorization, expiry and single-use redemption with fakes |
-| `Agentstration.Infrastructure.Tests` | Fast | Internal date/time tools and HTTP fetch validation with a fake handler, plus DataSource publication failures and schema evidence when expanding a consumed artifact |
+| `Agentstration.Infrastructure.Tests` | Fast | Infrastructure adapters for HTTP, Flow tool execution and DataSource publication, Knowledge freshness, native JSON/XML transformations and artifact schema evidence |
 | `Agentstration.Tools.Tests` | Fast | Pure tool validation and in-memory use cases |
 | `Agentstration.Tools.SourceRegistry.Tests` | Fast | In-process CLI and manifest validation |
 | `Agentstration.Web.Components.Tests` | Fast | bUnit component behavior |

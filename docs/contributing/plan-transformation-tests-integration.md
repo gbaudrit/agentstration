@@ -409,3 +409,16 @@ The Fast selection contains 10 unit and 24 component cases. The real managed exe
 | Tool executor class, 6 cases | 0.411 s | 0.413 s |
 
 Each row times one filtered test process. These were already host-free cases. The benefit is their availability in the Fast lane on every graph or contract change. The new project distribution requires two executables to run both groups on their own.
+
+## Eleventh migration batch — Native transformation functions and XML mapping
+
+Ten cases in the Resources API test module already exercised the production functions directly. The original and replacement TRX results matched by name and arguments. Neither selection built or started a host. The Fast module reads the deployed YAML mapping from its test output. The path fixture contains two item titles so that an ambiguous path remains distinct from a missing one.
+
+| Original behavior | Fast replacement | Coverage retained in Integration |
+| --- | --- | --- |
+| JSON Pointer escaping, invalid paths, semantic deduplication, filtering and projection | `NativeFunctionsUseExactJsonPointersAndSemanticDeduplication` | Bootstrap creates dependent functions and the stored version resolves to the registered native implementation. |
+| Native function input/output contracts and duplicate registry IDs | `EveryRegisteredPureFunctionHasExecutableSupportedContracts` | Real registration, immutable versions and resolution under DI remain exercised. |
+| Generic XML mapping, optional values, dates, cancellation, limits and invalid declarations | `GenericMappingHasNoFeedSpecificRulesAndRejectsLimitsAndInvalidConversions` | API exposure/version pinning and schema revocation are checked across the real resource boundary. |
+| Missing, ambiguous and unsupported XML paths | Seven rows of `MappingRejectsUnsupportedMissingAndAmbiguousPaths` assert the expected error codes. | The same four hosted witnesses also passed in the original module. |
+
+The ten cases now run in `Agentstration.Infrastructure.Tests` alongside the existing native function fixtures. Nine are tagged Unit and one Component. They use no mocks or new fakes. The two original API classes now contain only the four hosted witnesses described above. Use the class filter `FullyQualifiedName~NativeFunctionBehaviorTests|FullyQualifiedName~XmlMappingTests` in the Fast module. The baseline uses the four method names in the table in `Agentstration.Api.Resources.Tests`. Median time was 0.526 s before and 0.443 s after. [Native functions](../../tests/Agentstration.Infrastructure.Tests/NativeFunctionBehaviorTests.cs) · [XML mapping](../../tests/Agentstration.Infrastructure.Tests/XmlMappingTests.cs)
