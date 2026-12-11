@@ -87,6 +87,7 @@ public sealed record RuntimeGovernedToolRequest(
     JsonElement? Arguments,
     bool? PersistArguments)
 {
+    public Guid? InvocationRequestId { get; init; }
     public string? StepName { get; init; }
     public bool? PersistResponse { get; init; }
     public bool HasSecretInputs { get; init; }

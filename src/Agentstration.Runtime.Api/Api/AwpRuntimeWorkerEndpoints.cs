@@ -403,7 +403,7 @@ public static class AwpRuntimeWorkerEndpoints
         ValidateCommand(identity, request.Context, dispatch);
         var result = await execution.InvokeToolAsync(ToProof(request.Context), request.ParticipantId,
             request.TurnId.Value, request.TurnAttemptId.Value, request.ToolCallId.Value,
-            request.ToolId, request.Arguments, cancellationToken);
+            request.ToolId, request.Arguments, envelope.MessageId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         return Envelope(envelope.MessageId, now, new AwpInvokeToolResponse(now, result));
     }, principal);

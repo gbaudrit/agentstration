@@ -288,11 +288,15 @@ public sealed class RuntimeWorkerOperationGateway(
                 return await (artifactProcessing ?? throw new RuntimeGovernedOperationException("artifact_processing_unavailable", "Artifact processing is unavailable."))
                     .ExecuteToolAsync(run, request.Tool.ExternalId!, request.Arguments ?? JsonSerializer.SerializeToElement(new { }), cancellationToken);
             }
+            var invocationId = $"awp:{request.TurnAttemptId:D}:{request.ToolCallId:D}";
+            // AWP retains the request identity when retrying the same message.
+            if (request.InvocationRequestId is { } requestId)
+                invocationId = $"{invocationId}:{requestId:D}";
             return await toolExecution.ExecuteAsync(new ToolExecutionContext
             {
                 OwnerKind = request.StepExecutionId is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun,
                 ToolCallId = request.ToolCallId.ToString("D"),
-                InvocationId = $"awp:{request.TurnAttemptId:D}:{request.ToolCallId:D}",
+                InvocationId = invocationId,
                 ToolId = request.Tool.Id,
                 ToolNamespace = request.Tool.Namespace,
                 ToolName = request.Tool.Name,

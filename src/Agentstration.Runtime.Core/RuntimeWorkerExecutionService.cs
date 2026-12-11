@@ -181,6 +181,7 @@ public sealed class RuntimeWorkerExecutionService(
         Guid toolCallId,
         string toolId,
         JsonElement? arguments,
+        Guid invocationRequestId,
         CancellationToken cancellationToken)
     {
         if (arguments?.GetRawText().Length > MaximumToolArgumentsLength)
@@ -202,6 +203,7 @@ public sealed class RuntimeWorkerExecutionService(
                 _ => null
             })
         {
+            InvocationRequestId = invocationRequestId,
             TransientPayloads = authorization.Assignment.TransientPayloads,
             PersistResponse = material switch
             {
