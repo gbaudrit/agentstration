@@ -7,6 +7,9 @@ namespace Agentstration.Web.Console;
 /// <summary>Bounded, authorized reads for execution presentation. No execution is started or retried.</summary>
 public static class FlowRunInspection
 {
+    public static FlowOperationProgress? PublicationWarning(FlowRun run) => run.Status == FlowRunStatus.Succeeded
+        ? run.Steps.FirstOrDefault(step => step.OperationProgress?.OmittedItems > 0)?.OperationProgress : null;
+
     private const int MaximumRelatedRuns = 16;
 
     public static string FlowLabel(FlowRun run) =>

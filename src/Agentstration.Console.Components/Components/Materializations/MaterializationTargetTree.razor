@@ -1,0 +1,39 @@
+@using Agentstration.JsonSchemaToEdm
+@using Agentstration.Web.Components.Pages
+@using Microsoft.OData.Edm
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
+
+<ul class="mapping-tree target-tree" data-testid="materialization-target-tree">
+    @Properties(Model, 0)
+</ul>
+
+@code {
+    [Parameter, EditorRequired] public IEdmStructuredType Model { get; set; } = null!;
+    [Parameter, EditorRequired] public KeySupply Key { get; set; } = null!;
+
+    private RenderFragment Properties(IEdmStructuredType type, int depth) => @<text>
+        @foreach (var property in type.StructuralProperties())
+        {
+            var collection = property.Type.IsCollection();
+            var element = collection ? property.Type.AsCollection().ElementType() : property.Type;
+            var isKey = depth == 0 && property.Name == Key.TargetName;
+            <li @key="property.Name">
+                <span class="tree-node">
+                    <UiIcon Name="@(isKey ? "key" : collection ? "layers" : "document")" />
+                    <code>@property.Name</code>
+                    <small class="tree-type" title="@property.Type.FullName()">@(element.Definition is IEdmStructuredType
+                        ? Localizer[collection ? "Materialization.ObjectCollection" : "StructuredModel.Object"].Value
+                        : collection ? Localizer["Materialization.PrimitiveCollection", element.FullName()].Value : element.FullName())</small>
+                    @if (isKey)
+                    {
+                        <small class="tree-key">@Localizer[Key.Kind == KeySupplyKind.GeneratedGuid ? "Materialization.GeneratedKey" : "Materialization.Key"]</small>
+                    }
+                </span>
+                @if (depth < 8 && element.Definition is IEdmStructuredType child)
+                {
+                    <ul>@Properties(child, depth + 1)</ul>
+                }
+            </li>
+        }
+    </text>;
+}

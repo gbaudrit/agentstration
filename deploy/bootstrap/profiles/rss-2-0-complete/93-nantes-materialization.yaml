@@ -1,0 +1,38 @@
+apiVersion: agentstration.io/v1
+kind: DataMaterialization
+metadata:
+  name: nantes-metropole-alertes-mapping
+definition:
+  displayName: Matérialisation des alertes Nantes Métropole
+  version: 1.0.0
+  draft:
+    source:
+      reference:
+        name: nantes-metropole-alertes-response
+        version: 1.0.0
+    entityType: NantesAlert
+    entitySet: NantesAlerts
+    businessKeySourceName: id
+    selection:
+      sourcePointer: /results
+      properties:
+        - sourceName: id
+        - sourceName: titre
+        - sourceName: detail
+        - sourceName: importance
+        - sourceName: status
+        - sourceName: debut
+        - sourceName: fin
+        - sourceName: lieu_nom_complet
+        - sourceName: lieu_adresse
+        - sourceName: lieu_ville
+        - sourceName: lieu_codepostal
+        - sourceName: lieu_quartier
+        - sourceName: lieu_theme
+        - sourceName: lieu_categorie
+        - sourceName: lieu_type
+        - sourceName: lieu_site_web
+        - sourceName: geolocalisation
+          children:
+            - sourceName: lon
+            - sourceName: lat

@@ -7,13 +7,17 @@ using ModelContextProtocol.Server;
 namespace Agentstration.Asc.Server;
 
 public delegate ValueTask<AscDocumentContext> AscDocumentAuthorize(RequestContext<CallToolRequestParams> request, CancellationToken ct);
-public sealed record AscDocumentBinding(AscStoreRef Store, AscDocumentPolicy Policy, IAscDocumentProvider Provider, AscDocumentAuthorize Authorize);
+public sealed record AscDocumentBinding(AscStoreRef Store, AscDocumentPolicy Policy, IAscDocumentProvider Provider, AscDocumentAuthorize Authorize)
+{
+    public AscModelBinding? ModelBinding { get; init; }
+}
 
 /// <summary>Separate operation group preserves the exact closed asc.content/1 contract.</summary>
-public sealed class AscDocumentServer(
+public sealed partial class AscDocumentServer(
     Func<RequestContext<CallToolRequestParams>, AscStoreRef, AscDocumentSelection, CancellationToken, ValueTask<AscDocumentBinding>> resolve,
-    TimeProvider clock, string prefix = "ascdoc")
+    TimeProvider clock, string prefix = "ascdoc", AscStructuredIngestionLimits? ingestionLimits = null)
 {
+    private readonly AscStructuredIngestionLimits limits = ingestionLimits ?? new();
     private readonly byte[] cursorKey = RandomNumberGenerator.GetBytes(32);
     private sealed record Cursor(string Authority, string Position, DateTimeOffset Expires);
 
@@ -39,14 +43,23 @@ public sealed class AscDocumentServer(
         {
             var parameters = request.Params ?? throw new AscException("invalid_request", "Missing request.");
             var wire = JsonSerializer.SerializeToElement(parameters.Arguments);
-            AscValidation.Require(wire.GetRawText().Length <= 100_000, "limit_exceeded", "Request exceeds its wire bound.");
             var call = AscValidation.Parse<AscDocumentInvocation<JsonElement>>(wire);
+            var requestId = call.Arguments.GetProperty("requestId").GetString()
+                ?? throw new AscException("invalid_request", "A request identity is required.");
+            AscValidation.RequestId(requestId);
+            id = requestId;
+            var isIngestion = parameters.Name == prefix + "_ingest" || parameters.Name == prefix + "_ingest_related";
+            var isPrepare = parameters.Name == prefix + "_prepare";
+            var maximumRequestBytes = isIngestion || isPrepare ? limits.MaximumIngestionRequestBytes : limits.MaximumRequestBytes;
+            AscValidation.Require(System.Text.Encoding.UTF8.GetByteCount(wire.GetRawText()) <= maximumRequestBytes,
+                isIngestion || isPrepare ? "structured_ingestion_request_limit" : "limit_exceeded", "Request exceeds its configured wire limit.");
             AscValidation.Store(call.Store);
+            AscStructuredEvidence.ValidateSelection(call.Selection);
             AscDocumentValidation.Identity(call.Selection.Collection);
             if (call.Selection.Publication is { } publication) AscDocumentValidation.Identity(publication);
-            id = call.Arguments.GetProperty("requestId").GetString()!;
-            AscValidation.RequestId(id);
-            AscDocumentValidation.ValidateJson(wire);
+            if (isPrepare) AscDocumentValidation.ValidatePublicationInvocation(wire, limits);
+            else if (isIngestion) AscDocumentValidation.ValidateJson(wire, limits);
+            else AscDocumentValidation.ValidateJson(wire);
             AscValidation.Require(parameters.Name.StartsWith(prefix + "_", StringComparison.Ordinal), "unsupported_operation", "Unknown mapping.");
             var operation = parameters.Name[(prefix.Length + 1)..];
             AscValidation.Require(AscDocumentSchemas.Operations.Contains(operation, StringComparer.Ordinal), "unsupported_operation", "Unknown mapping.");
@@ -56,7 +69,18 @@ public sealed class AscDocumentServer(
             var grant = await binding.Authorize(request, timeout.Token);
             AscValidation.Require(binding.Store == call.Store && grant.Store == call.Store && grant.Selection == call.Selection,
                 "forbidden", "The authorized target differs from the request.");
-            var context = grant with { Policy = AscDocumentValidation.Intersect(binding.Policy, grant.Policy) };
+            var context = grant with
+            {
+                Policy = AscDocumentValidation.Intersect(binding.Policy, grant.Policy),
+                ModelBinding = binding.ModelBinding,
+                ReportPublicationProgress = isPrepare && parameters.ProgressToken is { } progressToken
+                    ? (processed, total, token) => request.Server.NotifyProgressAsync(new()
+                    { ProgressToken = progressToken, Progress = new() { Progress = processed, Total = total } }, token) : null
+            };
+            if (context.Selection.Target is not null)
+                AscStructuredEvidence.ValidateBinding(binding.ModelBinding!, context.Selection, limits);
+            if (context.ModelBinding?.PublishedModel is not null)
+                AscValidation.Require(operation is "describe" or "query" or "inspect", "forbidden", "An effective historical model is read-only.");
             AscDocumentValidation.Demand(context, operation);
             AscValidation.Require(context.Policy.DocumentIds is null || binding.Provider is IAscDocumentSubsetProvider,
                 "unsupported_capability", "The provider does not implement governed document subsets.");
@@ -66,13 +90,25 @@ public sealed class AscDocumentServer(
                 "limit_exceeded", "Result exceeds its byte bound; request a smaller page.");
             return reply;
         }
-        catch (AscException ex) { return Reply(id, error: new(ex.Code, ex.Message)); }
+        catch (AscException ex)
+        {
+            var violation = ex.Code == "schema_validation" && ex.SchemaViolation?.IsValid() == true
+                ? ex.SchemaViolation : null;
+            if (ex.ProviderFailure is not null && !AscValidation.IsProviderDiagnostic(ex.ProviderFailure, ex.Code, ex.Message))
+                return Reply(id, error: new("provider_failure", "The provider returned an invalid diagnostic."));
+            return Reply(id, error: new(ex.Code, ex.Message, violation) { ProviderFailure = ex.ProviderFailure });
+        }
         catch (OverflowException) { return Reply(id, error: new("numeric_overflow", "The numeric result exceeds the supported decimal domain.")); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        { return Reply(id, error: new("provider_timeout", "The provider did not complete the operation within its execution window.")); }
         catch (OperationCanceledException) { return Reply(id, error: new("cancelled", "The operation was cancelled; mutations require exact original replay.")); }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
         { return Reply(id, error: new("invalid_request", "The document request or result is invalid.")); }
-        catch (Exception)
-        { return Reply(id, error: new("provider_unavailable", "The document provider could not complete the operation.")); }
+        catch (Exception error)
+        {
+            System.Diagnostics.Activity.Current?.SetTag("error.type", error.GetType().FullName);
+            return Reply(id, error: new("provider_failure", "The document provider failed unexpectedly. Inspect the provider trace."));
+        }
     }
 
     private async ValueTask<object> ExecuteAsync(IAscDocumentProvider provider, AscDocumentContext context, string operation, JsonElement args, CancellationToken ct)
@@ -84,9 +120,79 @@ public sealed class AscDocumentServer(
                 return new AscDocumentDescription(AscContract.Version, AscDocuments.Profile, context.Store, context.Selection,
                     provider.ProviderId, provider.ProviderVersion, context.Policy,
                     provider.QueryProfiles.Where(p => context.Policy.QueryProfiles!.Contains(p.Reference.Id, StringComparer.Ordinal)).ToArray(),
-                    provider.DocumentSchema, AscDocumentValidation.Digest(provider.DocumentSchema), provider is IAscDocumentPublisher,
-                    provider.ConfigurationSchema);
+                    provider.DocumentSchema, context.Selection.Target is null ? AscDocumentValidation.Digest(provider.DocumentSchema)
+                        : AscStructuredEvidence.Digest(provider.DocumentSchema), provider is IAscDocumentPublisher,
+                    provider.ConfigurationSchema)
+                {
+                    Structured = context.Selection.Target is { } target && provider is IAscStructuredMaterializer structured
+                        ? new(target, structured.StructuredCapabilities)
+                        {
+                            WriteModes = provider is IAscDataSpaceWriter writer && context.Policy.WriteModes is { } granted
+                                ? writer.WriteModes.Intersect(granted, StringComparer.Ordinal).ToArray() : null
+                        } : null
+                };
+            case "check_model":
+                _ = AscValidation.Parse<AscDescribeRequest>(args);
+                var modelCheck = await Materializer(provider).CheckModelAsync(context, ct);
+                AscValidation.Require(modelCheck is not null && modelCheck.ModelDigest == context.Selection.Target!.ModelDigest
+                    && modelCheck.Diagnostics is { Count: <= 32 } && modelCheck.Diagnostics.All(d => d is { Length: > 0 and <= 256 }),
+                    "invalid_result", "The model check changed the accepted target or returned excessive diagnostics.");
+                return modelCheck;
+            case "write":
+                var write = AscValidation.Parse<AscDataSpaceWrite>(args);
+                AscValidation.Require(context.Policy.WriteModes!.Contains(write.Mode, StringComparer.Ordinal),
+                    "forbidden", "This DataSpace write operation is not authorized.");
+                AscValidation.Require(provider is IAscDataSpaceWriter && ((IAscDataSpaceWriter)provider).WriteModes.Contains(write.Mode, StringComparer.Ordinal),
+                    "unsupported_capability", "The provider does not implement this write operation.");
+                AscValidation.RequestId(write.RequestId);
+                AscValidation.Deadline(write.NotAfter, clock);
+                AscValidation.Require(write.Records is { Count: <= 100 }, "limit_exceeded", "The write contains too many records.");
+                foreach (var record in write.Records) AscDocumentValidation.Document(record, context.Policy.MaximumDocumentBytes);
+                var receipt = await ((IAscDataSpaceWriter)provider).WriteAsync(context, write, ct);
+                AscValidation.Require(receipt.Target == context.Selection.Target && receipt.Mode == write.Mode
+                    && receipt.Producer == context.Subject && receipt.Publication.SchemaDigest == context.Selection.Target!.ModelDigest
+                    && AscStructuredEvidence.IsDigest(receipt.Publication.Digest) && receipt.AffectedRecords is { Count: <= 100 },
+                    "invalid_result", "The provider returned inconsistent write evidence.");
+                return receipt;
+            case "follow_related":
+                var follow = AscValidation.Parse<AscRelatedRead>(args);
+                AscDocumentValidation.Identity(follow.RecordId);
+                await VerifyPublicationAsync(provider, context, ct);
+                var reader = provider as IAscRelatedPublications
+                    ?? throw new AscException("unsupported_capability", "The provider cannot navigate this relation.");
+                var relation = context.ModelBinding!.RelatedSet!;
+                var parent = await reader.FollowRelatedAsync(context, follow, ct);
+                AscValidation.Require(parent.Target == (context.Selection.Target! with { EntitySetId = relation.EntitySetId })
+                    && parent.PublicationId == context.Selection.Publication && parent.PublicationDigest == context.Selection.PublicationDigest
+                    && parent.Record.Value.ValueKind == JsonValueKind.Object
+                    && parent.Record.Value.EnumerateObject().All(field => relation.ParentReadProperties!.Contains(field.Name, StringComparer.Ordinal)),
+                    "invalid_result", "The provider changed the authorized navigation projection.");
+                _ = Check(parent.Record, context);
+                return parent;
+            case "ingest_related":
+                var related = provider as IAscRelatedPublications
+                    ?? throw new AscException("unsupported_capability", "The provider cannot publish related sets.");
+                var relatedInput = AscValidation.Parse<AscStructuredIngest>(args);
+                CheckLogicalInputSize(relatedInput.LogicalData);
+                AscValidation.Deadline(relatedInput.NotAfter, clock);
+                AscDocumentValidation.Identity(relatedInput.PublicationId);
+                var group = await related.PublishRelatedAsync(context, relatedInput, ct);
+                AscValidation.Require(group.ChildTarget == context.Selection.Target
+                    && group.ParentTarget == (group.ChildTarget with { EntitySetId = context.ModelBinding!.RelatedSet!.EntitySetId })
+                    && group.ChildPublication.Id == relatedInput.PublicationId && group.ParentPublication.Id == relatedInput.PublicationId
+                    && group.ChildPublication.Digest == group.ParentPublication.Digest
+                    && AscStructuredEvidence.IsDigest(group.ChildPublication.Digest)
+                    && group.ChildPublication.SchemaDigest == group.ChildTarget.ModelDigest && group.ParentPublication.SchemaDigest == group.ParentTarget.ModelDigest
+                    && group.ChildPublication.Count >= 0 && group.ChildPublication.Count <= limits.MaximumRecordsPerPublication
+                    && group.ParentPublication.Count >= 0 && group.ParentPublication.Count <= limits.MaximumRecordsPerPublication
+                    && group.Members is { } && group.Members.Count == (long)group.ChildPublication.Count + group.ParentPublication.Count,
+                    "invalid_result", "The related publication proof does not match the accepted sets.");
+                return group;
+            case "ingest":
+                AscValidation.Require(context.ModelBinding?.RelatedSet is null, "invalid_request", "Use atomic related publication for this binding.");
+                return await IngestAsync(provider, context, AscValidation.Parse<AscStructuredIngest>(args), ct);
             case "get":
+                await VerifyPublicationAsync(provider, context, ct);
                 var get = AscValidation.Parse<AscDocumentGet>(args);
                 AscValidation.Require(context.Policy.DocumentIds is null || context.Policy.DocumentIds.Contains(get.Id, StringComparer.Ordinal), "forbidden", "Document is outside the authorized selection."); AscDocumentValidation.Identity(get.Id);
                 return Check(await provider.GetAsync(context, get, ct), context, get.Id, get.Revision);
@@ -106,8 +212,20 @@ public sealed class AscDocumentServer(
                     && provider.QueryProfiles.Any(p => p.Reference == query.Profile), "unsupported_capability", "This exact query profile/model is not available.");
                 AscValidation.Require(query.PageSize > 0 && query.PageSize <= context.Policy.MaximumPageSize,
                     "limit_exceeded", "The page size exceeds its effective bound.");
-                var authority = AscDocumentValidation.Digest(JsonSerializer.SerializeToElement(new { context, query.Profile, query.Query, query.PageSize }, AscContract.JsonOptions));
+                var authority = AscStructuredEvidence.Digest(JsonSerializer.SerializeToElement(new
+                {
+                    context.Store,
+                    context.Selection,
+                    context.Subject,
+                    context.AuthorizationRevision,
+                    context.Policy,
+                    PublishedModel = context.ModelBinding?.PublishedModel?.Digest,
+                    query.Profile,
+                    query.Query,
+                    query.PageSize
+                }, AscContract.JsonOptions));
                 var position = query.Cursor is null ? null : Open(query.Cursor, authority);
+                await VerifyPublicationAsync(provider, context, ct);
                 var page = await provider.QueryAsync(context, query, position, ct);
                 AscValidation.Require(page.Documents.Count + page.Groups.Count <= query.PageSize
                     && (page.Position is null || page.Documents.Count + page.Groups.Count > 0), "invalid_result", "Invalid query page.");
@@ -116,14 +234,26 @@ public sealed class AscDocumentServer(
             case "prepare":
                 var prepare = AscValidation.Parse<AscDocumentPrepare>(args);
                 AscDocumentValidation.Identity(prepare.PublicationId); AscValidation.Deadline(prepare.NotAfter, clock);
-                AscValidation.Require(prepare.Documents.Count is > 0 and <= 100, "limit_exceeded", "Publication document count exceeds its bound.");
+                AscValidation.Require(context.Selection.Target is null, "unsupported_operation", "Adopted targets require model-driven ingestion.");
+                AscValidation.Require(prepare.IngestionDigest is null && prepare.Documents is not null,
+                    "invalid_request", "Publication requires documents and cannot claim model-driven ingestion evidence.");
+                long logicalBytes = 0;
                 foreach (var document in prepare.Documents)
-                { AscDocumentValidation.Identity(document.Id); AscDocumentValidation.Document(document.Value, context.Policy.MaximumDocumentBytes); }
+                {
+                    ct.ThrowIfCancellationRequested();
+                    AscDocumentValidation.Identity(document.Id);
+                    AscDocumentValidation.Document(document.Value, context.Policy.MaximumDocumentBytes);
+                    logicalBytes += System.Text.Encoding.UTF8.GetByteCount(document.Value.GetRawText());
+                    AscValidation.Require(logicalBytes <= limits.MaximumLogicalBytes, "structured_ingestion_logical_limit",
+                        "ASC prepare: document values exceed the configured logical byte limit.");
+                }
                 return await Publisher(provider).PrepareAsync(context, prepare, ct);
             default:
                 var publication = AscValidation.Parse<AscDocumentPublicationRequest>(args);
                 AscDocumentValidation.Identity(publication.PublicationId);
                 AscDocumentValidation.Publication(context, publication.PublicationId);
+                AscValidation.Require(context.Selection.PublicationDigest is null || context.Selection.PublicationDigest == publication.Digest,
+                    "invalid_reference", "The operation must use the exact retained publication fingerprint.");
                 if (operation == "seal") return await Publisher(provider).SealAsync(context, publication, ct);
                 if (operation == "inspect") return await Publisher(provider).InspectAsync(context, publication, ct);
                 await Publisher(provider).RetireAsync(context, publication, ct);
@@ -164,9 +294,9 @@ public sealed class AscDocumentServer(
         catch (Exception ex) when (ex is FormatException or JsonException or NullReferenceException)
         { throw new AscException("invalid_reference", "Invalid continuation."); }
     }
-    private static CallToolResult Reply(string requestId, object? data = null, AscError? error = null)
+    private static CallToolResult Reply(string requestId, object? data = null, AscDocumentError? error = null)
     {
-        var json = JsonSerializer.SerializeToElement(new AscReply<object>(AscContract.Version, requestId, data, error), AscContract.JsonOptions);
+        var json = JsonSerializer.SerializeToElement(new AscDocumentReply<object>(AscContract.Version, requestId, data, error), AscContract.JsonOptions);
         return new() { IsError = error is not null, StructuredContent = json, Content = [new TextContentBlock { Text = json.GetRawText() }] };
     }
 }

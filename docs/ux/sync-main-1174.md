@@ -48,10 +48,10 @@ Main `eb0a616429ee4f1195160705bd60e48a6699b3ce` is now merged into the promotion
 | A | [SourceFlowCompositionEditor.razor](../../src/Agentstration.Console.Components/Components/Pages/SourceFlowCompositionEditor.razor) | — embedded/shared component |
 | A | [SourceLifecycleEditor.razor](../../src/Agentstration.Console.Components/Components/Pages/SourceLifecycleEditor.razor) | — embedded/shared component |
 | M | [StagedArtifactDetails.razor](../../src/Agentstration.Console.Components/Components/Pages/StagedArtifactDetails.razor) | `/artifacts/staged/{Id}` |
-| A | [StorageCollectionsEditor.razor](../../src/Agentstration.Console.Components/Components/Pages/StorageCollectionsEditor.razor) | — embedded/shared component |
+| A | `StorageCollectionsEditor.razor` | — embedded/shared component |
 | A | [StorageConfirmation.razor](../../src/Agentstration.Console.Components/Components/Pages/StorageConfirmation.razor) | — embedded/shared component |
 | A | [StorageDetails.razor](../../src/Agentstration.Console.Components/Components/Pages/StorageDetails.razor) | `/storages/{Name}` |
-| A | [StorageDocuments.razor](../../src/Agentstration.Console.Components/Components/Pages/StorageDocuments.razor) | — embedded/shared component |
+| A | `StorageDocuments.razor` | — embedded/shared component |
 | A | [StorageEditor.razor](../../src/Agentstration.Console.Components/Components/Pages/StorageEditor.razor) | `/storages/new`<br />`/storages/{Name}/edit` |
 | A | [StorageError.razor](../../src/Agentstration.Console.Components/Components/Pages/StorageError.razor) | — embedded/shared component |
 | A | [StorageTypeDetails.razor](../../src/Agentstration.Console.Components/Components/Pages/StorageTypeDetails.razor) | `/storage-types/{Name}` |
@@ -107,7 +107,7 @@ The reconciled source contains **88 shared frames and 258 active specialized dat
 | [StorageTypeDetails.razor](../../src/Agentstration.Console.Components/Components/Pages/StorageTypeDetails.razor) | `storage-type-details-dependent-storages`<br />`storage-type-details-immutable-version-choice`<br />`storage-type-details-requirements` |
 | [StorageTypeEvidence.razor](../../src/Agentstration.Console.Components/Components/Pages/StorageTypeEvidence.razor) | `storage-type-evidence-query-profiles` |
 | [Storages.razor](../../src/Agentstration.Console.Components/Components/Pages/Storages.razor) | `storages-type-version-evidence` |
-| [StorageDocuments.razor](../../src/Agentstration.Console.Components/Components/Pages/StorageDocuments.razor) | `storage-documents-collection-choices`<br />`storage-documents-published-tools`<br />`storage-document-query-results` |
+| `StorageDocuments.razor` | `storage-documents-collection-choices`<br />`storage-documents-published-tools`<br />`storage-document-query-results` |
 | [StorageEditor.razor](../../src/Agentstration.Console.Components/Components/Pages/StorageEditor.razor) | `storage-editor-type-version-choices`<br />`storage-editor-connected-service-choices`<br />`storage-editor-export-choices` |
 | [ToolRelayEditor.razor](../../src/Agentstration.Console.Components/Components/Pages/ToolRelayEditor.razor) | `tool-relay-source-choices`<br />`tool-relay-source-version-choices`<br />`tool-relay-fixed-input-bindings` |
 | [DataSourceQueries.razor](../../src/Agentstration.Console.Components/Components/Pages/DataSourceQueries.razor) | `dataset-query-publication-choices`<br />`dataset-query-resource-choices`<br />`dataset-query-retained-acquisition-choices`<br />`dataset-saved-query-results` |
@@ -127,7 +127,7 @@ The reconciled source contains **88 shared frames and 258 active specialized dat
 | [KnowledgeSourceEditor.razor](../../src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceEditor.razor) | `knowledge-source-output-storage-choices`<br />`knowledge-source-output-document-collection-choices` |
 | [FlowTransformInspector.razor](../../src/Agentstration.Web.FlowDesigner/Components/FlowTransformInspector.razor) | `flow-transform-function-choices` |
 | [FlowDataMappingEditor.razor](../../src/Agentstration.Web.FlowDesigner/Components/FlowDataMappingEditor.razor) | `flow-data-mapping-variable-options` |
-| [StorageCollectionsEditor.razor](../../src/Agentstration.Console.Components/Components/Pages/StorageCollectionsEditor.razor) | `storage-collection-definition-rows` |
+| `StorageCollectionsEditor.razor` | `storage-collection-definition-rows` |
 | [StructuredDocumentQueryEditor.razor](../../src/Agentstration.Console.Components/Components/StructuredDocumentQueryEditor.razor) | `structured-document-query-profile-choices` |
 | [DataSourceAcquisitionDocuments.razor](../../src/Agentstration.Console.Components/Components/Pages/DataSourceAcquisitionDocuments.razor) | `dataset-document-query-results` |
 

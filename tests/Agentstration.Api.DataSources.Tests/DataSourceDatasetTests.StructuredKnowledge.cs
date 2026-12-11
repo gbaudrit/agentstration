@@ -1,7 +1,9 @@
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Agentstration.Asc.Abstractions;
 using Agentstration.DataSources;
+using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
@@ -11,13 +13,108 @@ using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Storage.Contracts;
 using Agentstration.Tools.Contracts;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Agentstration.Management.Tests;
 
 public sealed partial class DataSourceDatasetTests
 {
+    [TestMethod]
+    [DataRow(4, false)]
+    [DataRow(6, false)]
+    [DataRow(4, true)]
+    [DataRow(6, true)]
+    public async Task StructuredSnapshotKeepsArrivingDocumentsUpToThePublicationLimit(int limit, bool postgres)
+    {
+        await using var factory = Factory().WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" }));
+            builder.ConfigureTestServices(services => services.Replace(ServiceDescriptor.Singleton(
+                new AscStructuredIngestionLimits { MaximumRecordsPerPublication = limit })));
+        });
+        await using var worker = await AwpTestWorker.StartAsync(factory);
+        var inputs = await PrepareAsync(factory.Services);
+        using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(inputs.Context);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, Owner);
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, postgres,
+            extensionSettings: new Dictionary<string, string?>
+            {
+                [$"{AscStructuredIngestionLimits.SectionName}:MaximumRecordsPerPublication"] = limit.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            });
+        var input = await factory.Services.GetRequiredService<DataSourceManagementService>()
+            .CreateAsync(Source("capped-input", inputs, JsonSerializer.SerializeToElement(new { dataset = "capped" })), default);
+        var recordContract = DataContracts.Declared(StructuredStorageFixture.Json(
+            """{"type":"object","properties":{"value":{"type":"number"}},"required":["value"]}"""),
+            "capped-projection", "application/json")!;
+        var transform = await PublishAsync(factory.Services, "capped-transform", KnowledgeFlowContracts.ArtifactTransformation,
+            JsonSerializer.SerializeToElement(new
+            {
+                artifacts = new[] { (Id: "z", Values: new[] { 8, 3 }), (Id: "a", Values: new[] { 7, 1, 6 }), (Id: "m", Values: new[] { 2 }) }
+                    .Select(item => new
+                    {
+                        artifactId = item.Id,
+                        kind = "inline",
+                        disposition = "publishable",
+                        mediaType = "application/json",
+                        recordContract,
+                        contentBase64 = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(
+                            item.Values.Select(value => new { value }).ToArray()))
+                    }).ToArray()
+            }));
+        var source = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Metadata = new() { Name = "capped-knowledge" },
+            ScopeRef = Owner,
+            Definition = new()
+            {
+                DisplayName = "Capped knowledge",
+                Output = new(storage.Reference, new(Write: true)) { DocumentCollectionUid = storage.Collection },
+                ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
+                DataSources = [new()
+                {
+                    Name = "json", DataSource = new(input.Value.Name, Owner), RefreshIfNecessary = true,
+                    TransformationFlow = new() { Name = transform.Flow.Name, ScopeRef = Owner, Version = transform.Version, UseActiveVersion = false }
+                }]
+            }
+        }, default);
+        var id = new KnowledgeSourceId(source.Value.Name, ScopeRef: Owner);
+        var projections = factory.Services.GetRequiredService<KnowledgeProjectionService>();
+        var request = new StartKnowledgeProjectionRequest { IdempotencyKey = "arrival-order" };
+        var projection = (await projections.StartAsync(id, request, default)).Value;
+        Assert.AreEqual(KnowledgeProjectionState.Succeeded, projection.State);
+        var snapshot = (await factory.Services.GetRequiredService<KnowledgeSnapshotService>().GetActiveAsync(id, default))!.Snapshot;
+        Assert.AreEqual(snapshot.Name, projection.SnapshotName);
+        var expectedWarning = limit < 6 ? new KnowledgePublicationLimitWarning(6, limit, limit) : null;
+        Assert.AreEqual(expectedWarning, projection.PublicationWarning);
+        Assert.AreEqual(expectedWarning, snapshot.PublicationWarning);
+        var runScope = new FlowRunScope(inputs.Context.TenantId, new(inputs.Context.WorkspaceId), inputs.Context.PrincipalId)
+        { LogicalScopeRef = Owner };
+        var run = (await factory.Services.GetRequiredService<FlowRunService>().GetAsync(projection.OrchestrationFlowRunId!, runScope, default))!.Value;
+        Assert.AreEqual(FlowRunStatus.Succeeded, run.Status);
+        Assert.AreEqual(expectedWarning?.OmittedDocuments,
+            run.Steps.Single(step => step.StepName == "publication").OperationProgress?.OmittedItems);
+
+        var publications = factory.Services.GetRequiredService<IStoragePublicationGateway>();
+        var values = new List<int>();
+        foreach (var artifact in snapshot.Artifacts)
+        {
+            var bytes = await publications.ReadAsync(artifact.Content!, 0, 1000, default);
+            using var batch = JsonDocument.Parse(bytes);
+            values.AddRange(batch.RootElement.EnumerateArray().Select(value => value.GetProperty("value").GetInt32()));
+        }
+        CollectionAssert.AreEqual(new[] { 8, 3, 7, 1, 6, 2 }[..limit], values.ToArray());
+        var replay = (await projections.StartAsync(id, request, default)).Value;
+        Assert.AreEqual(snapshot.Name, replay.SnapshotName);
+        Assert.AreEqual(expectedWarning, replay.PublicationWarning);
+    }
+
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -31,28 +128,6 @@ public sealed partial class DataSourceDatasetTests
         using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
         await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, postgres);
         var inputDraft = Source("structured-json-input", inputs, JsonSerializer.SerializeToElement(new { dataset = "structured" }));
-        inputDraft = inputDraft with
-        {
-            Definition = inputDraft.Definition with
-            { Dataset = inputDraft.Definition.Dataset! with { Storage = storage.Reference, DocumentCollectionUid = storage.Collection } }
-        };
-        var invalidCollection = inputDraft with
-        {
-            Definition = inputDraft.Definition with
-            { Dataset = inputDraft.Definition.Dataset! with { DocumentCollectionUid = Guid.NewGuid() } }
-        };
-        var invalid = await Assert.ThrowsAsync<Agentstration.DataSources.DataSourceValidationException>(() =>
-            factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(invalidCollection, default));
-        Assert.AreEqual("data_source_document_collection_unavailable", invalid.Code);
-        var privateCollection = storage.Storage.Definition.Collections.Single(c => c.Name == "private").Uid;
-        invalidCollection = inputDraft with
-        {
-            Definition = inputDraft.Definition with
-            { Dataset = inputDraft.Definition.Dataset! with { DocumentCollectionUid = privateCollection } }
-        };
-        invalid = await Assert.ThrowsAsync<Agentstration.DataSources.DataSourceValidationException>(() =>
-            factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(invalidCollection, default));
-        Assert.AreEqual("data_source_document_publication_required", invalid.Code);
         var input = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(inputDraft, default);
         var contentContract = DataContracts.Declared(StructuredStorageFixture.Json("""
             {"type":"object","required":["status","value"],"properties":{"status":{"type":"string"},"value":{"type":"number"}}}
@@ -147,7 +222,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsTrue(snapshots.All(s => s.Snapshot.Artifacts.All(artifact => artifact.Content?.Records?.DocumentPublication is not null)));
         Assert.HasCount(1, await factory.Services.GetRequiredService<DataSourceAcquisitionService>().ListAsync(input.Value.Namespace, input.Value.Name, Owner, default));
         var acquisition = (await factory.Services.GetRequiredService<DataSourceAcquisitionService>().ListAsync(input.Value.Namespace, input.Value.Name, Owner, default)).Single();
-        Assert.IsNotNull(acquisition.Publication?.Records?.DocumentPublication, "JSON acquisition must itself be retained in the selected document Storage.");
+        Assert.IsNotNull(acquisition.Publication?.Records, "The original acquisition remains available through its exact content publication.");
         var acquired = await factory.Services.GetRequiredService<DataSourceDatasetAcquisitionService>().ReadAsync(acquisition, 0, 65536, default);
         Assert.AreEqual(acquisition.Content!.Sha256, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Convert.FromBase64String(acquired.ContentBase64))));
     }

@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
+using Agentstration.DataSpaces;
 using Agentstration.Flows;
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
@@ -18,11 +19,12 @@ public sealed class DataSourceDatasetEditorModel
     [Required] public ResourceScopeRef? Scope { get; set; }
     public string Prefix { get; set; } = "";
     public string StorageKey { get; set; } = "";
+    public StructuredIngestionDesign? Structured { get; set; }
+    public bool HasRetention => Structured is not null || !string.IsNullOrEmpty(StorageKey);
     [Required] public string OperationKey { get; set; } = "";
     public string ServiceKey { get; set; } = "";
     public bool Enabled { get; set; } = true;
     public JsonElement Parameters { get; set; } = JsonSerializer.SerializeToElement(new { });
-    public Guid DocumentCollectionUid { get; set; }
     public bool LifecycleEnabled { get; set; } = true;
     public bool AllowDirect { get; set; }
     public bool KeepHistory { get; set; }
@@ -47,7 +49,7 @@ public sealed class DataSourceDatasetEditorModel
     }
     public bool LifecycleValid => !LifecycleEnabled || LifecycleDuration.TryParse(AcquisitionTtl, out _) && (!KeepHistory
         || LifecycleDuration.TryParse(HistoryRetention, out var retention) && retention is not null)
-        && (!string.IsNullOrEmpty(StorageKey) || string.IsNullOrWhiteSpace(AcquisitionTtl) && !KeepHistory);
+        && (HasRetention || string.IsNullOrWhiteSpace(AcquisitionTtl) && !KeepHistory);
     public DataSourceAcquisitionPolicy? LifecycleSelection()
     {
         if (!LifecycleEnabled && !AllowDirect) return null;
@@ -62,8 +64,8 @@ public sealed class DataSourceDatasetEditorModel
         };
     }
 
-    public bool CanSave(bool collectionValid, bool hasOperation, bool parametersValid, bool eligibleOperation, bool currentService) =>
-        collectionValid && hasOperation && (AllowDirect || !string.IsNullOrEmpty(StorageKey)) && LifecycleValid
+    public bool CanSave(bool hasOperation, bool parametersValid, bool eligibleOperation, bool currentService) =>
+        hasOperation && (AllowDirect || HasRetention) && LifecycleValid
         && (!Enabled || parametersValid && eligibleOperation && currentService);
 
     public static DataSourceDatasetEditorModel From(DataSourceResource source, string serviceKey)
@@ -91,7 +93,7 @@ public sealed class DataSourceDatasetEditorModel
             CompositionPoints = compositions,
             Prefix = saved.Rule.Prefix,
             Parameters = saved.Acquisition.Parameters.Clone(),
-            DocumentCollectionUid = saved.DocumentCollectionUid ?? Guid.Empty,
+            Structured = saved.Structured,
             StorageKey = saved.Storage is { } storage ? $"{storage.StorageUid}:{storage.Generation}:{storage.BindingDigest}" : string.Empty,
             OperationKey = $"{saved.Acquisition.Operation.OperationUid}:{saved.Acquisition.Operation.Generation}:{saved.Acquisition.Operation.DefinitionDigest}",
             ServiceKey = serviceKey

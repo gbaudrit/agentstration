@@ -46,9 +46,9 @@ public sealed class DataSourceQueryResourcePreviewTests
         Assert.HasCount(1, cut.FindAll("[data-testid=data-source-query-preview-open]"));
         Assert.HasCount(1, cut.FindAll("[data-testid=data-source-query-preview-edit]"));
         Assert.AreEqual(locale == "fr-FR" ? "Modifier la définition" : "Edit definition", cut.Find("[data-testid=data-source-query-preview-edit]").TextContent.Trim());
-        Assert.Contains("query=data-source-query-a", cut.Find("[data-testid=data-source-query-preview-open]").GetAttribute("href")!);
-        Assert.Contains("queryView=overview", cut.Find("[data-testid=data-source-query-preview-open]").GetAttribute("href")!);
-        Assert.Contains("queryView=definition", cut.Find("[data-testid=data-source-query-preview-edit]").GetAttribute("href")!);
+        Assert.Contains("/data-source-queries/data-source-query-a?", cut.Find("[data-testid=data-source-query-preview-open]").GetAttribute("href")!);
+        Assert.DoesNotContain("view=definition", cut.Find("[data-testid=data-source-query-preview-open]").GetAttribute("href")!);
+        Assert.Contains("view=definition", cut.Find("[data-testid=data-source-query-preview-edit]").GetAttribute("href")!);
         Assert.IsEmpty(cut.FindAll("form, [data-testid=data-source-query-summary-reconcile], .declaration-resolution-grid, .collection-view-switch"));
         cut.Render(p => p.Add(c => c.Address, Target("data-source-query-a")));
         Assert.AreEqual(1, handler.Reads, "A presentation rerender must not refetch the definition.");

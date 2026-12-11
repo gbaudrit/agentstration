@@ -25,6 +25,12 @@ public static class PostgreSqlStorageTypes
             maximumPageSize = new { type = "integer", minimum = 1, maximum = 100 },
             maximumDocumentBytes = new { type = "integer", minimum = 1, maximum = 65536 },
             maximumResultBytes = new { type = "integer", minimum = 65536, maximum = 196608 },
+            writeModes = new
+            {
+                type = "array",
+                maxItems = 6,
+                items = new { type = "string", @enum = AscDataSpaceWriteModes.All }
+            },
             queryProfiles = new { type = "array", minItems = 1, maxItems = 8, items = new { type = "string", maxLength = 128 } }
         }
     });
@@ -34,6 +40,13 @@ public static class PostgreSqlStorageTypes
      new("database", true, AepValueType.Text, AepValueProtection.Standard),
      new("username", true, AepValueType.Text, AepValueProtection.Standard),
      new("password", true, AepValueType.Text, AepValueProtection.Secured)];
+    public static IReadOnlyList<AscStructuredCapability> ModelCapabilities { get; } =
+    [
+        new(CsdlDocumentModel.Format, CsdlDocumentModel.Dialect, CsdlDocumentModel.Ingestion,
+            new(ODataDocumentProfile.Id, ODataDocumentProfile.Version, ODataDocumentProfile.Encoding),
+            ["entity-set", "entity-type", "complex-type", "simple-key", "primitive-scalar", "embedded-collection", "required-reference",
+                .. AscDataSpaceWriteModes.All.Select(mode => "write-" + mode)])
+    ];
     public static IReadOnlyList<AepStorageTypeContribution> Contributions { get; } =
     [new(TypeId, "PostgreSQL JSONB documents", Version,
         [new(Version, AepSchemaDigest.Compute(ConfigurationSchema), ConfigurationSchema,
@@ -41,7 +54,14 @@ public static class PostgreSqlStorageTypes
             new(false, false, false, false), new(100, 65536, 65536),
             new(AscDocuments.Profile, "documents", "ascdoc", "postgresql-jsonb", Version)
             { Contract = AscContract.Identity, Revision = AscContract.Version, McpProtocolVersion = AepStorageProtocol.McpProtocolVersion })
-        { Documents = new(true, true, true, true, true, [new(ODataDocumentProfile.Id, ODataDocumentProfile.Version, ODataDocumentProfile.Encoding)]) { DocumentSelection = true } }])];
+        { Documents = new(true, true, true, true, true, [new(ODataDocumentProfile.Id, ODataDocumentProfile.Version, ODataDocumentProfile.Encoding)]) {
+            DocumentSelection = true,
+            Structured = ModelCapabilities.Select(capability => new AepStorageStructuredCapability(
+                capability.ModelFormat, capability.ModelDialect,
+                new(capability.Ingestion.Id, capability.Ingestion.Version, capability.Ingestion.Encoding),
+                new(capability.Query.Id, capability.Query.Version, capability.Query.Encoding),
+                capability.SupportedConstructs)).ToArray()
+        } }])];
 }
 
 /// <summary>Independent service contribution; Storage binds compatible exports, never this contributor's identity.</summary>
@@ -57,6 +77,9 @@ public sealed record PostgreSqlDocumentEnvelope(bool Get = true, bool Put = fals
     bool Query = true, bool Publish = false, int MaximumPageSize = 50, int MaximumDocumentBytes = 65536,
     int MaximumResultBytes = 196608, IReadOnlyList<string>? QueryProfiles = null)
 {
+    public IReadOnlyList<string>? WriteModes { get; init; }
+
     public AscDocumentPolicy For(string collection) => new(collection, Get, Put, Delete, Query, Publish,
-        MaximumPageSize, MaximumDocumentBytes, MaximumResultBytes, QueryProfiles ?? [ODataDocumentProfile.Id]);
+        MaximumPageSize, MaximumDocumentBytes, MaximumResultBytes, QueryProfiles ?? [ODataDocumentProfile.Id])
+    { WriteModes = WriteModes };
 }

@@ -21,7 +21,7 @@ public sealed partial class KnowledgeSourceEditorTests
         page.Find("[data-testid=knowledge-source-yaml-source]").Input(pending);
         DataSourceScreenTestSupport.Select(page, "definition/identity");
         page.Find("[data-testid=knowledge-source-display-name]").Input("Local definition");
-        DataSourceScreenTestSupport.Select(page, "definition/configuration");
+        DataSourceScreenTestSupport.Select(page, "definition/storage");
         page.Find("[data-testid=lifecycle-enable]").Change(true); page.Find("[data-testid=lifecycle-ttl]").Change("invalid duration");
         var form = page.FindComponent<ResourceDefinitionForm>().Instance.EditContext;
         client.ReadOverride = new(source with { Definition = source.Definition with { DisplayName = "Updated server source" } }, "\"server\"");

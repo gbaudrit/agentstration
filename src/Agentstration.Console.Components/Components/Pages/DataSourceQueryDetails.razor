@@ -1,0 +1,19 @@
+@page "/data-source-queries/{Name}"
+@page "/data-source-queries/new"
+
+<DataSourceQueryAuthoring @key="Identity" QueryName="@Name" QueryNamespace="@Namespace" QueryScope="@Scope"
+    SourceName="@SourceName" SourceNamespace="@SourceNamespace" SourceScope="@SourceScope"
+    SampleAcquisition="@Acquisition" DuplicateOf="@Duplicate" />
+
+@code {
+    [Parameter] public string? Name { get; set; }
+    [SupplyParameterFromQuery(Name = "namespace")] public string? Namespace { get; set; }
+    [SupplyParameterFromQuery(Name = "scopeRef")] public string? Scope { get; set; }
+    [SupplyParameterFromQuery(Name = "source")] public string? SourceName { get; set; }
+    [SupplyParameterFromQuery(Name = "sourceNamespace")] public string? SourceNamespace { get; set; }
+    [SupplyParameterFromQuery(Name = "sourceScope")] public string? SourceScope { get; set; }
+    [SupplyParameterFromQuery(Name = "acquisition")] public string? Acquisition { get; set; }
+    [SupplyParameterFromQuery(Name = "duplicate")] public string? Duplicate { get; set; }
+
+    private string Identity => $"{Name}|{Namespace}|{Scope}|{SourceName}|{SourceNamespace}|{SourceScope}|{Acquisition}|{Duplicate}";
+}

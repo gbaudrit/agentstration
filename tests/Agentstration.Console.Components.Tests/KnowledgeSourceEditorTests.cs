@@ -413,20 +413,26 @@ public sealed partial class KnowledgeSourceEditorTests
         rendered.WaitForAssertion(() =>
         {
             var tabs = rendered.FindAll(".resource-navigation-rail [data-resource-section]");
-            Assert.HasCount(9, tabs);
+            Assert.HasCount(10, tabs);
             CollectionAssert.AreEqual(
-                new[] { "Overview", "Identity", "Configuration", "Projections", "Snapshots", "Retrieval", "Tools", "Access", "YAML" },
+                new[] { "Overview", "Identity", "Configuration", "Storage", "Projections", "Snapshots", "Retrieval", "Tools", "Access", "YAML" },
                 tabs.Select(tab => tab.TextContent).ToArray());
             Assert.AreEqual("page", rendered.Find(".resource-navigation-rail [data-resource-section='overview']").GetAttribute("aria-current"));
-            Assert.HasCount(1, rendered.FindAll(".metric-grid"));
+            Assert.HasCount(4, rendered.FindAll(".resource-overview-metrics .metric-card"));
             Assert.IsEmpty(rendered.FindAll("[data-testid='knowledge-acquisitions']"));
             Assert.AreEqual("/flows/knowledge-projection-builtin?namespace=default", rendered.Find("[data-testid='knowledge-projection-flow-link']").GetAttribute("href"));
             Assert.AreEqual("/flows/knowledge-retrieval-builtin?namespace=default", rendered.Find("[data-testid='knowledge-retrieval-flow-link']").GetAttribute("href"));
-            Assert.IsTrue(rendered.Find("[data-testid='knowledge-projection-flow-link']").ClassList.Contains("knowledge-flow-card"));
+            var panels = rendered.FindAll(".resource-overview [data-testid]").Select(element => element.GetAttribute("data-testid")).ToList();
+            Assert.IsTrue(panels.IndexOf("knowledge-composition") < panels.IndexOf("knowledge-source-identity-summary"));
+            Assert.IsTrue(panels.IndexOf("knowledge-source-identity-summary") < panels.IndexOf("knowledge-source-configuration-summary"));
             Assert.IsEmpty(rendered.FindAll("[data-testid='knowledge-source-profile-link']"));
             Assert.AreEqual("Delete", rendered.Find("[data-testid='knowledge-source-delete']").TextContent);
             Assert.IsEmpty(rendered.FindAll("a[href$='/edit']"));
         });
+
+        DataSourceScreenTestSupport.Select(rendered, "definition/storage");
+        rendered.WaitForElement(".resource-details-section:not([hidden]) [data-testid=knowledge-output-storage]");
+        Assert.AreEqual("page", rendered.Find("[data-resource-section='definition/storage']").GetAttribute("aria-current"));
 
         rendered.Find("[data-testid='knowledge-source-delete']").Click();
         rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll("[data-testid='knowledge-source-delete-dialog']")));
@@ -631,7 +637,7 @@ public sealed partial class KnowledgeSourceEditorTests
             .Add(component => component.Name, "agentstration-documentation"));
 
 
-        rendered.WaitForAssertion(() => Assert.HasCount(9, rendered.FindAll(".resource-navigation-rail [data-resource-section]")));
+        rendered.WaitForAssertion(() => Assert.HasCount(10, rendered.FindAll(".resource-navigation-rail [data-resource-section]")));
         DataSourceScreenTestSupport.Select(rendered, "definition/configuration");
         DataSourceScreenTestSupport.Select(rendered, "definition/identity");
         rendered.WaitForAssertion(() =>

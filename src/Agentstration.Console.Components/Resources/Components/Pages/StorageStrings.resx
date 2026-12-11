@@ -234,9 +234,8 @@
 <data name="Documents.UseInlineSchema" xml:space="preserve"><value>Use an inline schema</value></data>
   <data name="Documents.IdentityRequired" xml:space="preserve"><value>Enter a display name (up to 200 characters) and a technical name (1–128 lowercase letters, digits, dots or hyphens, starting with a letter or digit).</value></data>
   <data name="Error.Metadata" xml:space="preserve"><value>Enter a display name for the Storage and each collection (up to 200 characters). Descriptions must not exceed 2000 characters.</value></data>
-  <data name="Error.BackendConnectionRefused" xml:space="preserve"><value>The storage server refused the connection. Check that it is running and reachable from the extension.</value></data>
   <data name="Error.BackendTimeout" xml:space="preserve"><value>The storage connection timed out. Check that the server is reachable from the extension.</value></data>
-  <data name="Error.BackendUnavailable" xml:space="preserve"><value>The storage backend is unavailable. Check the database service and the extension’s connection settings.</value></data>
+  <data name="Error.BackendUnavailable" xml:space="preserve"><value>The storage backend is unavailable. Check the storage service and the extension’s connection settings.</value></data>
   <data name="Documents.ExecutePermissionRequired" xml:space="preserve"><value>Executing a document operation requires runs/execute in the selected context. Select an authorized context or request this permission.</value></data>
   <data name="Documents.RunQuery" xml:space="preserve"><value>Run query</value></data>
   <data name="Documents.QueryInputInvalid" xml:space="preserve"><value>Enter a JSON object of at most 8 KiB and a page size within the displayed limit.</value></data>
@@ -259,4 +258,51 @@
   <data name="Availability.Unknown" xml:space="preserve"><value>Not observed</value></data>
   <data name="Type.Browse" xml:space="preserve"><value>Storage types</value></data>
   <data name="ValueType.Array" xml:space="preserve"><value>JSON array</value></data>
+  <data name="DataSpaces" xml:space="preserve"><value>Data spaces</value></data>
+  <data name="DataSpace" xml:space="preserve"><value>Data space</value></data>
+  <data name="DataSpace.Empty" xml:space="preserve"><value>No data spaces</value></data>
+  <data name="DataSpace.Create" xml:space="preserve"><value>Create data space</value></data>
+  <data name="DataSpace.ModelVersion" xml:space="preserve"><value>Model version</value></data>
+  <data name="DataSpace.Schema" xml:space="preserve"><value>CSDL Schema</value></data>
+  <data name="DataSpace.Select" xml:space="preserve"><value>Select…</value></data>
+  <data name="DataSpace.Adopt" xml:space="preserve"><value>Adopt model</value></data>
+  <data name="DataSpace.Name" xml:space="preserve"><value>Technical name</value></data>
+  <data name="DataSpace.DisplayName" xml:space="preserve"><value>Display name</value></data>
+  <data name="DataSpace.Namespace" xml:space="preserve"><value>Namespace</value></data>
+  <data name="DataSpace.Error" xml:space="preserve"><value>The data space operation failed. Review the selected scope, Storage, and model, then retry.</value></data>
+  <data name="DataSpace.Model" xml:space="preserve"><value>Model</value></data>
+  <data name="DataSpace.CurrentModel" xml:space="preserve"><value>Current model</value></data>
+  <data name="DataSpace.AdoptedModels" xml:space="preserve"><value>Adopted models</value></data>
+  <data name="DataSpace.CurrentVersion" xml:space="preserve"><value>{0} · Current</value></data>
+  <data name="DataSpace.NoAdoptedModel" xml:space="preserve"><value>No model has been adopted for this data space.</value></data>
+  <data name="DataSpace.OpenModel" xml:space="preserve"><value>Open the model section</value></data>
+  <data name="DataSpace.ViewSchema" xml:space="preserve"><value>View schema</value></data>
+  <data name="DataSpace.InlineSchema" xml:space="preserve"><value>Inline schema</value></data>
+  <data name="DataSpace.EntitySets" xml:space="preserve"><value>Entity sets</value></data>
+  <data name="DataSpace.ModelFormat" xml:space="preserve"><value>Format and dialect</value></data>
+  <data name="DataSpace.Property" xml:space="preserve"><value>Property</value></data>
+  <data name="DataSpace.PropertyType" xml:space="preserve"><value>Type</value></data>
+  <data name="DataSpace.PropertyConstraints" xml:space="preserve"><value>Constraints</value></data>
+  <data name="DataSpace.PropertyKey" xml:space="preserve"><value>Key</value></data>
+  <data name="DataSpace.PropertyNullable" xml:space="preserve"><value>Nullable</value></data>
+  <data name="DataSpace.PropertyNonNullable" xml:space="preserve"><value>Non-nullable</value></data>
+  <data name="DataSpace.PropertyDefault" xml:space="preserve"><value>Default value</value></data>
+  <data name="DataSpace.RawSchema" xml:space="preserve"><value>CSDL JSON definition</value></data>
+  <data name="DataSpace.SchemaStructureUnavailable" xml:space="preserve"><value>The structure could not be displayed. The saved definition is available below.</value></data>
+  <data name="DataSpace.AdoptNew" xml:space="preserve"><value>Adopt a new model</value></data>
+  <data name="DataSpace.StartAdoption" xml:space="preserve"><value>Choose a schema</value></data>
+  <data name="DataSpace.AdoptionHelp" xml:space="preserve"><value>Choose a published CSDL schema version, review its definition and assign a version to the model in this data space.</value></data>
+  <data name="DataSpace.PublishedSchemaVersion" xml:space="preserve"><value>Published schema version</value></data>
+  <data name="DataSpace.CandidateSchema" xml:space="preserve"><value>Schema preview</value></data>
+  <data name="DataSpace.LoadingSchemas" xml:space="preserve"><value>Loading CSDL schemas…</value></data>
+  <data name="DataSpace.LoadingVersions" xml:space="preserve"><value>Loading versions…</value></data>
+  <data name="DataSpace.NoSchemas" xml:space="preserve"><value>No CSDL schema is available. Publish a CSDL schema in the Schemas catalog to adopt it here.</value></data>
+  <data name="DataSpace.NoPublishedVersions" xml:space="preserve"><value>This schema has no published version.</value></data>
+  <data name="DataSpace.CatalogUnavailable" xml:space="preserve"><value>The CSDL schema catalog could not be loaded.</value></data>
+  <data name="DataSpace.VersionsUnavailable" xml:space="preserve"><value>The published versions could not be loaded. Select the schema again.</value></data>
+  <data name="DataSpace.RetrySchemas" xml:space="preserve"><value>Retry loading schemas</value></data>
+  <data name="DataSpace.ModelVersionExists" xml:space="preserve"><value>Choose a model version that has not been adopted yet.</value></data>
+  <data name="DataSpace.Adopted" xml:space="preserve"><value>Model version {0} adopted.</value></data>
+  <data name="DataSpace.AdoptionConflict" xml:space="preserve"><value>This data space changed. Refresh it before adopting a model.</value></data>
+  <data name="DataSpace.AdoptionFailed" xml:space="preserve"><value>The schema was refused. Check its published version and its compatibility with the current model.</value></data>
 </root>

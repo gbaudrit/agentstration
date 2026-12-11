@@ -295,8 +295,19 @@ public sealed record KnowledgeProjectionInputEvidence
     public IReadOnlyList<KnowledgeProjectionArtifact> PreparedArtifacts { get; init; } = [];
 }
 
+public enum KnowledgeProjectionStage { Acquisition, Transformation, Projection, Publication }
+
+public sealed record KnowledgePublicationLimitWarning(int ReceivedDocuments, int PublishedDocuments, int MaximumDocuments)
+{
+    [JsonIgnore] public int OmittedDocuments => ReceivedDocuments - PublishedDocuments;
+}
+
 public sealed record KnowledgeProjectionResource : Resource
 {
+    public string? OrchestrationFlowRunId { get; init; }
+    public KnowledgeProjectionStage? FailureStage { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgePublicationLimitWarning? PublicationWarning { get; init; }
     public string? RequestHash { get; init; }
     public string? IdempotencyKey { get; init; }
     public ResourceScopeRef? LogicalScopeRef { get; init; }
@@ -396,6 +407,9 @@ public sealed record KnowledgeSnapshotArtifact
 
 public sealed record KnowledgeSnapshotResource : Resource, IImmutableResource
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgePublicationLimitWarning? PublicationWarning { get; init; }
+    public string? OrchestrationFlowRunId { get; init; }
     [JsonIgnore] public DateTimeOffset? ContentRetiredAt { get; init; }
     public required Guid KnowledgeSourceUid { get; init; }
     public ResourceScopeRef? KnowledgeSourceScopeRef { get; init; }

@@ -1,0 +1,23 @@
+apiVersion: agentstration.io/v1
+kind: ConnectedService
+metadata:
+  name: nantes-metropole-openapi
+definition:
+  displayName: Nantes Métropole - OpenAPI
+  options:
+    candidatePaths:
+      - /api/explore/v2.1/swagger.json
+  type:
+    extensionContribution:
+      extensionId: Agentstration.Extensions.OpenApi
+      contributionId: openapi
+      version: 1.0.0
+      kind: ConnectedServiceType
+  bindings:
+    - inputId: baseUrl
+      kind: literal
+      literal:
+        valueFrom:
+          configuration: Agentstration:Bootstrap:Parameters:NantesOpenApiUrl
+          type: string
+          default: https://data.nantesmetropole.fr

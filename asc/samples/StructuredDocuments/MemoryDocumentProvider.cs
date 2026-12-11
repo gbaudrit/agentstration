@@ -6,7 +6,7 @@ using Agentstration.Asc.OData;
 namespace Asc.Samples.StructuredDocuments;
 
 /// <summary>Bounded conformance fixture, not a durable production store.</summary>
-public sealed class MemoryDocumentProvider(JsonElement schema, TimeProvider clock) : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider
+public sealed partial class MemoryDocumentProvider(JsonElement schema, TimeProvider clock) : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider, IAscStructuredMaterializer
 {
     private readonly ODataDocumentProfile profile = new(schema);
     private readonly object gate = new();
@@ -18,8 +18,14 @@ public sealed class MemoryDocumentProvider(JsonElement schema, TimeProvider cloc
     public JsonElement ConfigurationSchema => JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false });
     public JsonElement DocumentSchema => schema;
     public IReadOnlyList<AscQueryProfileDescriptor> QueryProfiles => [profile.Descriptor];
-    private static string Partition(AscDocumentContext context) => context.Store.StoreId + ":" + context.Store.BindingId + ":" + context.Selection.Collection + ":" + context.Selection.Publication + ":";
-    private static string PublicationKey(AscDocumentContext context, string id) => context.Store.StoreId + ":" + context.Store.BindingId + ":" + context.Selection.Collection + ":" + id;
+    private static string TargetKey(AscDocumentContext context) => AscStructuredEvidence.Digest(JsonSerializer.SerializeToElement(new
+    {
+        context.Store,
+        DataSpace = context.Selection.Target?.DataSpaceId,
+        EntitySet = context.Selection.Collection
+    }, AscContract.JsonOptions));
+    private static string Partition(AscDocumentContext context) => TargetKey(context) + ":" + context.Selection.Publication + ":";
+    private static string PublicationKey(AscDocumentContext context, string id) => TargetKey(context) + ":" + id;
     public ValueTask<AscDocument> GetAsync(AscDocumentContext context, AscDocumentGet request, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested(); AscDocumentValidation.Demand(context, "get");
@@ -143,14 +149,16 @@ public sealed class MemoryDocumentProvider(JsonElement schema, TimeProvider cloc
         return ValueTask.FromResult(Mutate(context, "prepare", request.RequestId, request.NotAfter, request, () =>
         {
             var key = PublicationKey(context, request.PublicationId);
-            var digest = AscDocumentValidation.Digest(JsonSerializer.SerializeToElement(request.Documents.OrderBy(d => d.Id, StringComparer.Ordinal)));
+            var digest = AscStructuredEvidence.PublicationDigest(request);
+            AscValidation.Require(request.Documents.Select(d => d.Id).Distinct(StringComparer.Ordinal).Count() == request.Documents.Count,
+                "invalid_input", "Publication members must have unique identities.");
             if (publications.TryGetValue(key, out var previous))
             { AscValidation.Require(previous.Evidence.Digest == digest, "conflict", "Publication content changed."); return previous.Evidence; }
             AscValidation.Require(publications.Count < 128 && documents.Count + request.Documents.Count <= 128, "capacity_exceeded", "Sample publication capacity reached.");
             foreach (var document in request.Documents) { AscDocumentValidation.Document(document.Value, context.Policy.MaximumDocumentBytes); DocumentModel.Validate(schema, document.Value); }
             var target = context with { Selection = context.Selection with { Publication = request.PublicationId } };
             foreach (var document in request.Documents) documents.Add(Partition(target) + document.Id, new(document.Id, digest, document.Value.Clone()));
-            var evidence = new AscDocumentPublication(request.PublicationId, digest, request.Documents.Count, AscDocumentValidation.Digest(schema));
+            var evidence = new AscDocumentPublication(request.PublicationId, digest, request.Documents.Count, context.Selection.Target?.ModelDigest ?? AscDocumentValidation.Digest(schema));
             publications.Add(key, (evidence, false)); return evidence;
         }));
     }

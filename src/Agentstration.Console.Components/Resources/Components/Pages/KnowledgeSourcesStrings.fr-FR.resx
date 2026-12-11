@@ -217,4 +217,16 @@
   <data name="Preview.PreparedStale" xml:space="preserve"><value>L’entrée préparée est périmée. Préparez-la à nouveau après modification des liaisons, règles ou compositions.</value></data>
   <data name="Preview.PrepareAggregate" xml:space="preserve"><value>Préparer l’entrée agrégée de l’aperçu</value></data>
   <data name="Preview.AggregateUnavailable" xml:space="preserve"><value>Aperçu agrégé indisponible. Les entrées compatibles obligatoires doivent être préparées. Les projections et points de composition personnalisés sans frontière d’aperçu gouvernée sont indisponibles.</value></data>
+  <data name="Tab.Storage" xml:space="preserve"><value>Stockage</value></data>
+  <data name="SnapshotDestination" xml:space="preserve"><value>Destination des snapshots</value></data>
+  <data name="KnowledgeComposition" xml:space="preserve"><value>Chaîne de projection</value></data>
+  <data name="InputCount" xml:space="preserve"><value>{0} sources de données</value></data>
+  <data name="InputCount.One" xml:space="preserve"><value>1 source de données</value></data>
+  <data name="ProjectionFailure.Acquisition" xml:space="preserve"><value>Échec de l’acquisition</value></data>
+  <data name="ProjectionFailure.Transformation" xml:space="preserve"><value>Échec de la transformation</value></data>
+  <data name="ProjectionFailure.Projection" xml:space="preserve"><value>Échec du Flow de projection</value></data>
+  <data name="ProjectionFailure.Publication" xml:space="preserve"><value>Échec de la publication du snapshot</value></data>
+  <data name="ProjectionDocumentsPrepared" xml:space="preserve"><value>{0} documents préparés sur {1}</value></data>
+  <data name="PublicationWithWarning" xml:space="preserve"><value>Publié avec avertissement</value></data>
+  <data name="PublicationDocumentLimit" xml:space="preserve"><value>{0} documents publiés sur {1}. Le plafond de {3} a laissé de côté un total de {2}.</value></data>
 </root>

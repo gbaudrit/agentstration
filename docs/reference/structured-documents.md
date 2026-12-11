@@ -1,9 +1,65 @@
 # Governed structured documents
 
-The active [#1150](https://github.com/gbaudrit/agentstration/issues/1150) vertical
-adds JSON documents and queries to ASC without changing the existing content
-profile. PostgreSQL JSONB is an optional autonomous provider. Memory integration
-[#1156](https://github.com/gbaudrit/agentstration/issues/1156) remains on hold.
+## Structured acquisition on the integration branch
+
+For a structured Data Source, choose a DataSpace with an adopted model, preview
+the correspondence from the logical source schema and confirm the mapping. RSS
+can use the pinned XML adaptation at this step. Saving the Data Source retains
+the DataSpace, model revision, entity set and mapping. Acquisitions publish
+through ASC. Query and Tools use the retained publication. Content acquisition
+accepts a content-capable Storage or an explicitly enabled direct acquisition.
+
+The cutover in [#1457](https://github.com/gbaudrit/agentstration/issues/1457)
+has the following consumer inventory.
+
+| Consumer | Status |
+|---|---|
+| Data Source configuration, execution, retained reads and Query selection | Structured acquisitions use DataSpace receipts. The Data Source contract rejects collection fields. |
+| Storage Console, direct document endpoints and collection Tool relays | Removed. Governed DataSpace writes and direct ingestion Tools are tracked in [#1468](https://github.com/gbaudrit/agentstration/issues/1468) and [#1469](https://github.com/gbaudrit/agentstration/issues/1469). |
+| PostgreSQL preview and Nantes fixtures | The Storage definitions contain infrastructure bindings. The Nantes sample Data Sources retain original content until configured with a DataSpace. |
+| Structured Knowledge output and Snapshot queries | Still rely on the previous immutable collection path. Their DataSpace publication and selector cutover belongs to [#1461](https://github.com/gbaudrit/agentstration/issues/1461). Removing the remaining Storage declarations and provider binding follows that cutover. |
+
+## Structured ingestion limits
+
+Set these limits under `Agentstration:StructuredIngestion` in the Web and PostgreSQL extension settings.
+When running through AppHost, set the section in AppHost to forward overrides to both processes.
+For a process environment override, use keys such as `Agentstration__StructuredIngestion__MaximumInputBytes`.
+
+| Setting | Default | Scope |
+|---|---:|---|
+| `MaximumInputBytes` | 10 MiB | Original content before adaptation, including retained objects. |
+| `MaximumLogicalBytes` | 10 MiB | Logical JSON sent to ASC, including properties later excluded by the mapping. |
+| `MaximumJsonDepth` / `MaximumJsonArrayItems` | 16 / 1024 | JSON nesting and array sizes in ingestion and protected binding requests. |
+| `MaximumRecordsPerPublication` | 10,000 | New records per entity set or per Knowledge JSONB snapshot publication. |
+| `MaximumDefinitionBytes` | 64 KiB | An effective model, logical source schema, mapping or adaptation definition. |
+| `MaximumRequestBytes` | 100,000 bytes | Protected binding requests and ordinary document operations. |
+| `MaximumIngestionRequestBytes` | 11 MiB | Full MCP request budget for ingestion and document publication, including protocol overhead. |
+
+HTTP acquisition and XML adaptation also enforce their own configured
+`DataSourceContent`, `FunctionContent` and `XmlContent` budgets. Retained
+content uses the configured `StorageContent` budgets. The Storage
+envelope declares its limits per materialized record and per ASC result.
+Align the Web and provider settings when increasing the logical payload budget,
+and leave room for JSON encoding and the MCP envelope in the wire budget.
+Aspire passes `Agentstration:StructuredIngestion` to Web and the PostgreSQL
+extension. When running the processes separately, configure the section on both.
+Knowledge JSONB publication retains the first documents produced by the
+projection up to the configured count limit. A completed publication carries
+an explicit warning with the received, published and omitted counts when the
+limit is exceeded. The retained documents still form one immutable Snapshot.
+Structured acquisition enforces its own count limit before publication.
+The document page size
+remains independently bounded at up to 100. JSON nesting, arrays within a
+document, wire size, logical bytes and execution deadlines have separate limits.
+DataSpace materialization can read a sealed publication in bounded pages when the
+provider grants both document reads and OData queries. It verifies the whole
+membership and per-record digests before reconstructing the original order.
+
+## Previous collection design
+
+The sections below describe the previous collection contract and the remaining
+Knowledge implementation. The original delivery had a separate ASC content
+profile and an autonomous PostgreSQL JSONB provider.
 
 ## Contract and responsibilities
 
@@ -154,7 +210,7 @@ the extra containment predicate used for declared scalar equality. Typed range
 and sort expressions can use bounded scans; SQL timeouts and collection limits
 remain enforced. Operator tuning must be benchmarked against the actual workload.
 Mutable collections admit at most 10,000 documents, retained publications at most
-256 per collection, each with at most 100 documents. Retire old publications using
+256 per collection, each bounded by `MaximumRecordsPerPublication`. Retire old publications using
 the governed producer lifecycle. Mutation receipts are transactionally persisted
 and bounded; cleanup is incremental. Pools use at most four connections per exact
 connection configuration, and SQL commands time out after ten seconds.
@@ -382,3 +438,48 @@ records. Intersection never widens a set. Subset policies cannot authorize
 mutation/publication and fail for providers without explicit subset support.
 PostgreSQL applies the parameterized restriction before aggregates and paging.
 No IDs or physical selectors become caller-editable relay arguments.
+
+## DataSpace model adoption and PostgreSQL development storage
+
+A DataSpace is a scoped resource with its own UID and provider-authorized
+model revisions. Create it with an exact Storage reference, then adopt a
+reviewed CSDL JSON 4.01 Schema through the DataSpace Console or the
+`/api/data-spaces/{name}/adopt` operation. Adoption checks the observed
+resource ETag and provider support before saving the model and derived
+entity-set UIDs.
+
+The PostgreSQL reference layout includes an independent DataSpace identity
+in the physical publication and record partitions. An existing disposable
+development database with the previous document layout requires an explicit
+reseed into a new empty database and a matching Storage configuration.
+Operator-controlled provisioning creates the expected layout in that
+database. Ordinary startup preserves existing tables and stored data.
+
+## Diagnosing publication failures
+
+The publication step shows diagnostics explicitly published by the extension in
+the Flow Run and acquisition details. AEP and ASC carry the provider's code,
+bounded display message, and failure category. The category determines retry
+eligibility. Agentstration displays the message in the language supplied by the
+extension.
+
+For PostgreSQL, a missing or incompatible JSONB layout reports
+`data_space_provider_backend_schema_unavailable` when a schema object is absent,
+or `data_space_provider_backend_schema_column_missing` (SQLSTATE `42703`) when a
+layout is missing a required column, such as `asc_jsonb.publications.space_id`.
+Provisioning creates missing objects and leaves existing table layouts as they
+are. Use an empty, explicitly provisioned database for a development reseed.
+Authentication, PostgreSQL permissions, TLS,
+and protected Secret access each have their own diagnostics. The extension trace
+records the PostgreSQL SQLSTATE when available.
+
+Temporary Storage failures can retry within `PublicationWriteTimeout`, which
+defaults to four minutes from the first write and respects the ASC validity window.
+`Agentstration:DataSourceContent:MaximumPublicationAttempts` includes the first
+attempt. `PublicationRetryInitialDelay` and `PublicationRetryMaximumDelay` in the
+same configuration section bound the exponential delay. The defaults are six
+attempts, a two-second initial delay, and a twenty-second delay cap. Configuration
+and authorization failures end the step with their cause. The acquisition retry
+reuses the accepted publication within its original write window. For an expired
+write window, start a new acquisition explicitly once the original outcome has
+been checked.

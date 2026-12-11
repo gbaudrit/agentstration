@@ -23,6 +23,49 @@ internal static class DataSourceQueryEndpoints
         group.MapGet("/tools", (Guid sourceUid, string scopeRef, DataSourceQueryToolService service, CancellationToken ct) => Run(async () =>
             Results.Ok(await service.ListAsync(ResourceScopeRef.Parse(scopeRef), sourceUid, ct))))
             .Produces<IReadOnlyList<DataSourceQueryToolPublication>>().RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapGet("/tools/set", (Guid sourceUid, string scopeRef, DataSourceQueryToolService service, CancellationToken ct) => Run(async () =>
+        {
+            var toolSet = await service.GetToolSetAsync(ResourceScopeRef.Parse(scopeRef), sourceUid, ct);
+            return toolSet is null ? Results.NoContent() : Results.Ok(toolSet);
+        })).Produces<ResourceReference>().Produces(204).RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapPut("/tools/set", (Guid sourceUid, string scopeRef, DataSourceQueryToolService service, CancellationToken ct) => Run(async () =>
+        {
+            var toolSet = await service.SynchronizeToolSetAsync(ResourceScopeRef.Parse(scopeRef), sourceUid, ct);
+            return toolSet is null ? Results.NoContent() : Results.Ok(toolSet);
+        })).Produces<ResourceReference>().Produces(204).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapGet("/authoring", (string sourceName, string sourceScope, string sourceNamespace, Guid sourceUid,
+            string scopeRef, string? acquisitionId, DataSourceQueryService service, CancellationToken ct) => Run(async () =>
+            Results.Ok(await service.AuthoringSourceAsync(new(sourceName, ResourceScopeRef.Parse(sourceScope), ResourceNamespace.Parse(sourceNamespace)),
+                sourceUid, ResourceScopeRef.Parse(scopeRef), acquisitionId, ct))))
+            .Produces<DataSourceDocumentDescription>().RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapGet("/record-schema", (string sourceName, string sourceScope, string sourceNamespace, Guid sourceUid,
+            string scopeRef, DataSourceQueryService service, CancellationToken ct) => Run(async () =>
+            Results.Ok(await service.DescribeRecordSchemaAsync(new(sourceName, ResourceScopeRef.Parse(sourceScope), ResourceNamespace.Parse(sourceNamespace)),
+                sourceUid, ResourceScopeRef.Parse(scopeRef), ct))))
+            .Produces<System.Text.Json.JsonElement>().RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapPost("/preview", (DataSourceQueryPreviewRequest body, DataSourceQueryService service, CancellationToken ct) => Run(async () =>
+            Results.Ok(await service.PreviewAsync(body, ct))))
+            .Produces<DataSourceQueryPreview>().RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapPost("/default", (string scopeRef, EnsureDataSourceDefaultQueryRequest body, DataSourceQueryService service, CancellationToken ct) => Run(async () =>
+        {
+            var value = await service.EnsureDefaultAsync(ResourceScopeRef.Parse(scopeRef), body.Source, body.SourceUid, ct);
+            return value is null ? Results.NoContent() : Results.Ok(value);
+        })).Produces<DataSourceQueryResource>().RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapGet("/{name}/exposure", (string name, string scopeRef, string? @namespace,
+            DataSourceQueryService service, DataSourceQueryToolService tools, CancellationToken ct) => Run(async () =>
+        {
+            var owner = await service.GetAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(@namespace), name, ct);
+            return Results.Ok(await tools.ExposureAsync(owner.Value, ct));
+        })).Produces<DataSourceQueryExposure>().RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapPut("/{name}/exposure", (string name, string scopeRef, string? @namespace, DataSourceQueryExposureRequest body,
+            DataSourceQueryService service, DataSourceQueryToolService tools, CancellationToken ct) => Run(async () =>
+        {
+            var owner = await service.GetAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(@namespace), name, ct);
+            var latest = body.Enabled && body.UpdateToLatest
+                ? (await service.VersionsAsync(owner.Value.ScopeRef!.Value, owner.Value.Namespace, owner.Value.Name, ct)).FirstOrDefault()?.Version
+                : null;
+            return Results.Ok(await tools.SetExposureAsync(owner.Value, body.Enabled, latest, ct));
+        })).Produces<DataSourceQueryExposure>().RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapGet("/{name}", (string name, string scopeRef, string? @namespace, HttpResponse response, DataSourceQueryService service, CancellationToken ct) => Run(async () =>
         {
             var saved = await service.GetAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(@namespace), name, ct);
@@ -44,6 +87,12 @@ internal static class DataSourceQueryEndpoints
             var published = await service.PublishAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(@namespace), name,
                 body.Version, request.Headers.IfMatch.FirstOrDefault(), ct);
             _ = await tools.EnsureGenericAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(@namespace), ct);
+            if (body.UpdateExposedTool)
+            {
+                var owner = await service.GetAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(@namespace), name, ct);
+                if ((await tools.ExposureAsync(owner.Value, ct)).Enabled)
+                    await tools.SetExposureAsync(owner.Value, true, published.Version, ct);
+            }
             response.Headers.ETag = published.ETag; return Results.Ok(published);
         }))
             .Produces<DataSourceQueryVersionResource>().RequireAuthorization(AgentstrationPolicies.CanWriteResources);
@@ -75,6 +124,8 @@ internal static class DataSourceQueryEndpoints
             : e.Code.EndsWith("access_denied", StringComparison.Ordinal) ? 403 : 422);
         }
         catch (DataSourceAcquisitionException e) { return Problem(e.Code, 422); }
+        catch (Agentstration.Tools.ToolDefinitionValidationException e) { return Problem(e.Code, 422); }
+        catch (Agentstration.Tools.ToolSetValidationException e) { return Problem(e.Code, 422); }
         catch (StorageException e) { return Problem(e.Code, e.StatusCode); }
         catch (ResourceConcurrencyException) { return Problem("resource_version_conflict", 409); }
         catch (ResourceScopeAccessDeniedException) { return Problem("data_source_query_access_denied", 403); }

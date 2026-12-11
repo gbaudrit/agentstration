@@ -29,15 +29,16 @@ export class SourcePoliciesPage {
     await expect(this.page.getByTestId(TestIds.sourcePolicies.ttl)).toHaveValue('01:00:00');
     await expect(this.page.getByTestId(TestIds.sourcePolicies.retention)).toHaveValue('24:00:00');
     await fixtures.knowledge(fixture, knowledge, [direct, stored]);
-    await this.openKnowledge(base, knowledge);
+    await this.openKnowledge(base, knowledge, 'definition/configuration');
+    await expect(this.page.getByTestId(TestIds.sourcePolicies.fallback).nth(0)).toBeDisabled();
+    await selectResourceSection(this.page, 'definition/storage');
     await this.page.getByTestId(TestIds.sourcePolicies.enable).check();
     await this.page.getByTestId(TestIds.sourcePolicies.ttl).fill('00:20:00');
     await this.page.getByTestId(TestIds.sourcePolicies.history).check();
     await this.page.getByTestId(TestIds.sourcePolicies.retention).fill('24:00:00');
     await expect(this.definition).toContainText(text.history);
-    await expect(this.page.getByTestId(TestIds.sourcePolicies.fallback).nth(0)).toBeDisabled();
     await this.saveKnowledge(knowledge, fixtures);
-    await this.openKnowledge(base, knowledge);
+    await this.openKnowledge(base, knowledge, 'definition/storage');
     await expect(this.page.getByTestId(TestIds.sourcePolicies.ttl)).toHaveValue('00:20:00');
     const first = await this.project(base, knowledge, fixtures);
     expect(first.inputs[0].directInput).toBeTruthy();
@@ -64,7 +65,7 @@ export class SourcePoliciesPage {
     const refused = await this.project(base, knowledge, fixtures, true);
     expect(refused.errorCode).toBe('fixture_refresh_failed');
     await this.assertActive(knowledge, third.snapshotName, fixtures);
-    await this.openKnowledge(base, knowledge);
+    await this.openKnowledge(base, knowledge, 'definition/configuration');
     await this.page.getByTestId(TestIds.sourcePolicies.fallback).nth(1).check();
     await this.page.getByTestId(TestIds.sourcePolicies.fallbackAge).fill('04:00:00');
     await this.saveKnowledge(knowledge, fixtures);
@@ -79,7 +80,7 @@ export class SourcePoliciesPage {
     await this.assertActive(knowledge, fallback.snapshotName, fixtures);
     const denied = await this.currentRead(knowledge, fixtures);
     expect(denied.state).toBe('failed');
-    await this.openKnowledge(base, knowledge);
+    await this.openKnowledge(base, knowledge, 'definition/storage');
     await this.page.getByTestId(TestIds.sourcePolicies.expiredFallback).check();
     await this.saveKnowledge(knowledge, fixtures);
     const permitted = await this.currentRead(knowledge, fixtures);
@@ -87,7 +88,7 @@ export class SourcePoliciesPage {
     expect(permitted.snapshotId).toBe(fallback.snapshotName);
     const before = (await fixtures.api('GET', `/api/knowledgesources/${knowledge}/snapshots?scopeRef=%2Finstance`)).value;
     expect(before.some((view: any) => view.snapshot.metadata.name === first.snapshotName && ![3, 'retired'].includes(view.lifecycleState))).toBe(true);
-    await this.openKnowledge(base, knowledge);
+    await this.openKnowledge(base, knowledge, 'definition/storage');
     await this.page.getByTestId(TestIds.sourcePolicies.history).uncheck();
     await this.saveKnowledge(knowledge, fixtures);
     await control.change({ advanceSeconds: 3601, reconcile: true });
@@ -178,7 +179,7 @@ export class SourcePoliciesPage {
     await expect(this.page).toHaveURL(new RegExp(`/data-sources/${name}\\?`));
     await this.openDataset(base, name);
     await expect(this.page.getByTestId(TestIds.sourcePolicies.direct)).toBeChecked();
-    await expect(this.page.getByTestId(TestIds.sourcePolicies.storage)).toHaveValue('');
+    await expect(this.page.getByTestId(TestIds.sourcePolicies.storage)).toHaveCount(0);
   }
 
   private wizardButton(step: string): Locator {
@@ -228,17 +229,17 @@ export class SourcePoliciesPage {
     expect(response.status()).toBe(404);
   }
 
-  public async openDataset(base: string, name: string, section = 'definition/configuration'): Promise<void> {
+  public async openDataset(base: string, name: string, section = 'definition/storage'): Promise<void> {
     await this.page.goto(`${base}/data-sources/${name}?context=%2Finstance&scopeRef=%2Finstance#${section}`);
     await selectResourceSection(this.page, section);
     await expect(this.page.getByTestId(TestIds.sourcePolicies.definitionFields)).toBeEnabled();
     await expect(this.page.locator(`[data-definition-section="${section}"]`)).toBeVisible();
   }
-  public async openKnowledge(base: string, name: string): Promise<void> {
-    await this.page.goto(`${base}/knowledge-sources/${name}?context=%2Finstance#definition/configuration`);
-    await selectResourceSection(this.page, "definition/configuration");
+  public async openKnowledge(base: string, name: string, section = 'definition/configuration'): Promise<void> {
+    await this.page.goto(`${base}/knowledge-sources/${name}?context=%2Finstance#${section}`);
+    await selectResourceSection(this.page, section);
     await expect(this.definition).toBeEnabled();
-    await expect(this.page.locator('[data-definition-section="definition/configuration"]')).toBeVisible();
+    await expect(this.page.locator(`[data-definition-section="${section}"]`)).toBeVisible();
   }
   public async saveDataset(base: string, name: string, fixtures: SourcePolicyFixtures): Promise<void> {
     const before = (await fixtures.api('GET', `/api/datasources/${name}?scopeRef=%2Finstance`)).value.generation;
@@ -250,7 +251,7 @@ export class SourcePoliciesPage {
   public async saveKnowledge(name: string, fixtures: SourcePolicyFixtures): Promise<void> {
     const before = (await fixtures.api('GET', `/api/knowledgesources/${name}?scopeRef=%2Finstance`)).value.generation;
     await this.page.keyboard.press('Tab');
-    await this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceSave).click();
+    await this.page.locator('.unsaved-changes-bar button[form="knowledge-source-definition"]').click();
     await expect.poll(async () => (await fixtures.api('GET', `/api/knowledgesources/${name}?scopeRef=%2Finstance`)).value.generation).toBeGreaterThan(before);
   }
   public async project(base: string, name: string, fixtures: SourcePolicyFixtures, failed = false): Promise<any> {

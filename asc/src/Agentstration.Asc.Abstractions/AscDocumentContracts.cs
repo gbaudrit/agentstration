@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Json.Pointer;
 
 namespace Agentstration.Asc.Abstractions;
 
@@ -14,9 +15,29 @@ public static class AscDocuments
 public sealed record AscQueryProfileReference(string Id, string Version, string Encoding, string ModelDigest);
 public sealed record AscQueryProfileDescriptor(AscQueryProfileReference Reference, string Specification,
     IReadOnlyList<string> Features, JsonElement InputSchema, int MaximumNodes = 64);
-public sealed record AscDocumentSelection(string Collection, string? Publication = null);
+public sealed record AscDocumentSelection(string Collection, string? Publication = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AscDataSpaceTarget? Target { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PublicationDigest { get; init; }
+}
 public sealed record AscDocumentCollectionDeclaration(string Id, JsonElement Schema, AscDocumentPolicy Policy);
 public sealed record AscDocumentInvocation<T>(AscStoreRef Store, AscDocumentSelection Selection, T Arguments);
+public sealed record AscDocumentReply<T>(string AscVersion, string RequestId, T? Data = default, AscDocumentError? Error = null);
+public sealed record AscDocumentError(string Code, string Message, AscSchemaViolation? SchemaViolation = null)
+{
+    public AscProviderFailureKind? ProviderFailure { get; init; }
+}
+
+/// <summary>First failed document schema rule and its JSON Pointer. Contains no instance values.</summary>
+public sealed record AscSchemaViolation(string Path, string Keyword)
+{
+    public bool IsValid() => Path is { Length: <= 2048 } && !Path.Any(char.IsControl) && JsonPointer.TryParse(Path, out _)
+        && Keyword is "type" or "required" or "additionalProperties" or "format" or "enum"
+            or "minimum" or "maximum" or "minLength" or "maxLength" or "minItems" or "maxItems";
+}
 
 /// <summary>A host-derived restriction, never an authorization decision supplied in business arguments.</summary>
 public sealed record AscDocumentPolicy(string Collection, bool Get = true, bool Put = false,
@@ -27,13 +48,26 @@ public sealed record AscDocumentPolicy(string Collection, bool Get = true, bool 
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? DocumentIds { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? WriteModes { get; init; }
 }
 public sealed record AscDocumentContext(AscStoreRef Store, AscDocumentSelection Selection,
-    string Subject, string AuthorizationRevision, AscDocumentPolicy Policy);
+    string Subject, string AuthorizationRevision, AscDocumentPolicy Policy)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AscModelBinding? ModelBinding { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Func<int, int, CancellationToken, Task>? ReportPublicationProgress { get; init; }
+}
 public sealed record AscDocumentDescription(string AscVersion, string Profile, AscStoreRef Store,
     AscDocumentSelection Selection, string ProviderId, string ProviderVersion, AscDocumentPolicy Policy,
     IReadOnlyList<AscQueryProfileDescriptor> QueryProfiles, JsonElement DocumentSchema,
-    string SchemaDigest, bool ImmutablePublications, JsonElement ConfigurationSchema);
+    string SchemaDigest, bool ImmutablePublications, JsonElement ConfigurationSchema)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AscStructuredDescription? Structured { get; init; }
+}
 public sealed record AscDocument(string Id, string Revision, JsonElement Value);
 public sealed record AscDocumentInput(string Id, JsonElement Value);
 public sealed record AscDocumentGet(string RequestId, string Id, string? Revision = null);
@@ -50,7 +84,11 @@ public sealed record AscDocumentPage(IReadOnlyList<AscDocument> Documents,
 public sealed record AscDocumentProviderPage(IReadOnlyList<AscDocument> Documents,
     IReadOnlyList<JsonElement> Groups, string? Position = null);
 public sealed record AscDocumentPrepare(string RequestId, DateTimeOffset NotAfter,
-    string PublicationId, IReadOnlyList<AscDocumentInput> Documents);
+    string PublicationId, IReadOnlyList<AscDocumentInput> Documents)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? IngestionDigest { get; init; }
+}
 public sealed record AscDocumentPublication(string Id, string Digest, int Count, string SchemaDigest,
     string Contract = AscDocuments.PublicationContract);
 public sealed record AscDocumentPublicationRequest(string RequestId, string PublicationId, string Digest);
