@@ -809,6 +809,10 @@ public static class AwpRuntimeWorkerEndpoints
         {
             CompletedGraphSteps = flow.CompletedGraphSteps,
             FlowScopeRef = flow.FlowScopeRef,
+            DeferredWorkflowDeadline = flow.DeferredWorkflowDeadline,
+            DeferredResume = flow.DeferredResume is { } workflowResume
+                ? new(workflowResume.CheckpointId, workflowResume.Results.Select(result => new AwpDeferredToolResult(result.CallId, result.Result)).ToArray())
+                : null,
             ProcessOrigin = flow.ProcessOrigin,
             ContractContext = flow.ContractContext is null ? null : JsonSerializer.SerializeToElement(flow.ContractContext, ContractJson)
         },
@@ -847,6 +851,7 @@ public static class AwpRuntimeWorkerEndpoints
         }).ToArray())
     {
         AgentNamespace = agent.AgentNamespace.ToString(),
+        DeferredToolIds = agent.Tools.Where(tool => tool.Execution?.Deferred == true).Select(tool => tool.Id).ToArray(),
         InputSchema = agent.InputSchema,
         OutputSchema = agent.OutputSchema,
         OutputContract = agent.OutputContract is null ? null : JsonSerializer.SerializeToElement(agent.OutputContract, ContractJson),

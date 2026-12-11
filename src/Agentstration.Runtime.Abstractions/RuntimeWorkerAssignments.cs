@@ -64,7 +64,7 @@ public sealed record RuntimeWorkerAssignment
     public RuntimeWorkerAssignment WithoutTerminalDeferredToolPayloads()
     {
         // A direct Run is already cancelled while its active attempt winds down.
-        if (DeferredBatch is not { } batch || TargetKind != RuntimeAssignmentTargetKind.RuntimeRun
+        if (DeferredBatch is not { } batch
             || (CancellationRequestedAt is null
                 && State is not (RuntimeAssignmentState.Succeeded or RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled)))
             return this;

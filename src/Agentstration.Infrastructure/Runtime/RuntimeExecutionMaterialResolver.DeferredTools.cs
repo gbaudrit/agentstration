@@ -19,9 +19,7 @@ public sealed partial class RuntimeExecutionMaterialResolver
                 throw InvalidSelection();
             if (tool.Value.Definition.Execution.Mode != ToolExecutionMode.Deferred) continue;
 
-            if (!tool.Value.Definition.Enabled
-                || tool.Value.Definition.Provider?.Name != AgentstrationToolProvider.Name
-                || !tool.Value.Definition.Metadata.ContainsKey("agentstration.toolPublicationUid"))
+            if (!IsPublishedDeferredTool(tool.Value))
                 throw new RuntimeExecutionMaterialException("deferred_tool_unavailable",
                     "A deferred Tool must be a published ToolDefinition.");
             selected.Add(reference);
@@ -45,17 +43,41 @@ public sealed partial class RuntimeExecutionMaterialResolver
             deferredIds.Add(tool.Id);
         }
 
-        RuntimeDeferredToolResume? resume = null;
-        if (assignment.DeferredBatch is { Next: null } batch)
+        return material with { DeferredToolIds = deferredIds, DeferredResume = ReadDeferredToolResume(assignment) };
+    }
+
+    private RuntimeDeferredToolResume? ReadDeferredToolResume(RuntimeWorkerAssignment assignment)
+    {
+        if (assignment.DeferredBatch is { Next: null } batch && deferredPayloads is not null)
         {
             var results = batch.Calls.Select(call => new RuntimeDeferredToolResult(call.CallId,
                 deferredPayloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id,
                     batch.CheckpointId + "/" + call.Id.ToString("N") + "/result", call.ProtectedResult!))).ToArray();
-            resume = new RuntimeDeferredToolResume(batch.CheckpointId, results);
+            return new(batch.CheckpointId, results);
         }
 
-        return material with { DeferredToolIds = deferredIds, DeferredResume = resume };
+        return null;
     }
+
+    private async Task ValidateWorkflowToolPublicationsAsync(IReadOnlyList<RuntimeExecutionAgentMaterial> agents,
+        CancellationToken cancellationToken)
+    {
+        if (resources is null) throw InvalidSelection();
+        foreach (var tool in agents.SelectMany(agent => agent.Tools).Where(tool => tool.Execution?.Deferred == true))
+        {
+            if (tool is not { ScopeRef: { } scope, Uid: { } uid, Generation: { } generation }) throw InvalidSelection();
+            var name = ToolResourceIdentity.ParseCatalogId(tool.Id).Name;
+            var stored = await resources.GetExactAsync<ToolResource>(
+                ScopedResourceAddress.Create(scope, tool.Namespace, ToolResourceKinds.Tool, name), cancellationToken);
+            if (stored?.Value is not { } exact || exact.Uid != uid || exact.Generation != generation || !IsPublishedDeferredTool(exact))
+                throw InvalidSelection();
+        }
+    }
+
+    private static bool IsPublishedDeferredTool(ToolResource tool) => tool.Definition.Enabled
+        && tool.Definition.Execution.Mode == ToolExecutionMode.Deferred
+        && tool.Definition.Provider?.Name == AgentstrationToolProvider.Name
+        && tool.Definition.Metadata.ContainsKey("agentstration.toolPublicationUid");
 
     private static RuntimeExecutionMaterialException InvalidSelection() =>
         new("deferred_tool_not_authorized", "Deferred execution requires an exact published Tool assigned to the Agent.");

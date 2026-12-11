@@ -79,6 +79,21 @@ public sealed class DeferredToolBatchTests
     }
 
     [TestMethod]
+    public void SequentialCheckpointMatchesTheExactParticipantOrderAndRevision()
+    {
+        SequentialWorkflowRevision[] revisions = [new("draft", "v1"), new("review", "v2")];
+        var state = new SequentialDeferredWorkflowState(revisions, 1, JsonSerializer.SerializeToElement("previous output"),
+            JsonSerializer.SerializeToElement(new { lastCall = "review-call" }));
+        var restored = JsonSerializer.SerializeToElement(state).Deserialize<SequentialDeferredWorkflowState>();
+        Assert.IsNotNull(restored);
+        Assert.IsTrue(restored.CanResumeOn(revisions));
+        Assert.IsFalse(restored.CanResumeOn(revisions.Reverse().ToArray()));
+        Assert.IsFalse(restored.CanResumeOn([revisions[0], revisions[1] with { RevisionId = "v3" }]));
+        Assert.IsFalse((restored with { Position = 2 }).CanResumeOn(revisions));
+        Assert.AreEqual("previous output", restored.Input.GetString());
+    }
+
+    [TestMethod]
     [DataRow(RuntimeStreamingMode.Disabled)]
     [DataRow(RuntimeStreamingMode.Enabled)]
     public async Task MixedBatchResumesInOrderAndSuspendsAgain(RuntimeStreamingMode streaming)

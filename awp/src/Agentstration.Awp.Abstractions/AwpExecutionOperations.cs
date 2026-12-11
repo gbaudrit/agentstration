@@ -36,6 +36,7 @@ public sealed record AwpExecutionAgentMaterial(
     string ModelProfileNamespace,
     IReadOnlyList<AwpExecutionToolMaterial> Tools)
 {
+    public IReadOnlyList<string> DeferredToolIds { get; init; } = [];
     public JsonElement? InputSchema { get; init; }
     public JsonElement? OutputSchema { get; init; }
     public JsonElement? OutputContract { get; init; }
@@ -96,6 +97,8 @@ public sealed record AwpRootFlowExecutionMaterial(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? CompletedGraphSteps { get; init; }
     public string? FlowScopeRef { get; init; }
+    public AwpDeferredToolResume? DeferredResume { get; init; }
+    public DateTimeOffset? DeferredWorkflowDeadline { get; init; }
     public JsonElement? ContractContext { get; init; }
     public JsonElement? ProcessOrigin { get; init; }
 }

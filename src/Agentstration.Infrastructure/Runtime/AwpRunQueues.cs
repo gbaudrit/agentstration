@@ -76,7 +76,9 @@ public sealed class AwpFlowRunQueue(
             return;
         }
 
-        var materialVersion = run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.durableGraph") == "true"
+        var materialVersion = run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault(FlowMetadataKeys.DeferredTools) == "true"
+            ? RuntimeExecutionMaterialVersions.DeferredSequentialFlow
+            : run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.durableGraph") == "true"
             ? RuntimeExecutionMaterialVersions.DurableGraph : run.Value.DefinitionSnapshot.Graph?.Steps.Any(step => step.Region() is not null
             || step is FlowCallStepDefinition or RepeatFlowStepDefinition || step.ArtifactOutput is not null) == true
                 ? RuntimeExecutionMaterialVersions.CoordinatedProcesses : RuntimeExecutionMaterialVersions.V1;

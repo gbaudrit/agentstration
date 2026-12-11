@@ -160,7 +160,17 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             && definitionScopeRef != run.DefinitionSnapshot.ScopeRef)
             throw new RuntimeExecutionMaterialException("execution_material_drift", "The Flow Run snapshot no longer matches its immutable version and hash pins.");
 
+        var deferredWorkflow = assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow;
+        if (deferredWorkflow && (run.Id != assignment.TargetRunId || run.DefinitionSnapshot.Graph is not null
+            || run.DefinitionSnapshot.Definition is not OrchestrationFlowDefinition { Pattern: SequentialOrchestrationPattern { IncludeFullHistory: false } }
+            || run.RuntimeState is not null || run.TransientPayloads || run.SecretInputs.Count > 0 || run.ArtifactProcessing is not null
+            || deferredPayloads is null))
+            throw new RuntimeExecutionMaterialException("deferred_workflow_shape_unsupported",
+                "Durable Tool batches support a standalone sequential workflow passing the previous participant output.");
+
         var references = ExecutionAgentReferences(run.DefinitionSnapshot);
+        if (deferredWorkflow && references.Any(reference => reference.Target is not { ScopeRef: not null, ResourceUid: not null, RevisionUid: not null, DefinitionHash: not null, Version: not null }))
+            throw new RuntimeExecutionMaterialException("deferred_workflow_pins_required", "Deferred workflow participants require exact published Agent revisions.");
         var resolvedAgents = new List<RuntimeExecutionAgentMaterial>(references.Count);
         foreach (var reference in references)
         {
@@ -202,6 +212,15 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             resolvedAgents.Add(material);
         }
 
+        if (deferredWorkflow && (resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.RequiresApproval))
+            || !resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true))))
+            throw new RuntimeExecutionMaterialException("deferred_workflow_tools_unsupported",
+                "A deferred sequential workflow requires a deferred Tool and does not accept external approval or input.");
+        if (deferredWorkflow) await ValidateWorkflowToolPublicationsAsync(resolvedAgents, cancellationToken);
+        else if (run.DefinitionSnapshot.Definition is OrchestrationFlowDefinition
+            && resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true)))
+            throw new RuntimeExecutionMaterialException("deferred_workflow_opt_in_required",
+                "A multi-Agent Flow using deferred Tools must select the supported durable sequential configuration.");
         RuntimeFlowResumeMaterial? resume = null;
         if (run.RuntimeState is not null)
         {
@@ -241,6 +260,9 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             CompletedGraphSteps = assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DurableGraph
                 ? JsonSerializer.SerializeToElement(run.Steps.Where(step => step.Status == FlowStepRunStatus.Succeeded), JsonOptions) : null,
             FlowScopeRef = (run.DefinitionScopeRef ?? run.DefinitionSnapshot.ScopeRef).Value,
+            DeferredResume = deferredWorkflow ? ReadDeferredToolResume(assignment) : null,
+            DeferredWorkflowDeadline = deferredWorkflow && assignment.Attempts.Count > 0
+                ? assignment.Attempts[0].AcquiredAt + flowOptions.Value.OrchestrationTimeout : null,
             ProcessOrigin = run.ProcessOrigin is null ? null : JsonSerializer.SerializeToElement(run.ProcessOrigin, JsonOptions),
             ContractContext = run.ContractContext,
             PersistToolArguments = run.PersistToolArguments,

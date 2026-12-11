@@ -9,6 +9,7 @@ public static class RuntimeExecutionMaterialVersions
     public const string V1 = "1.0";
     public const string CoordinatedProcesses = "1.1";
     public const string DurableGraph = "1.2";
+    public const string DeferredSequentialFlow = "1.5";
 }
 
 public sealed record RuntimeToolExecutionPolicy(bool Deferred, TimeSpan AttemptTimeout, TimeSpan TotalTimeout);
@@ -119,6 +120,8 @@ public sealed record RuntimeRootFlowExecutionMaterial(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? CompletedGraphSteps { get; init; }
     public string? FlowScopeRef { get; init; }
+    public RuntimeDeferredToolResume? DeferredResume { get; init; }
+    public DateTimeOffset? DeferredWorkflowDeadline { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     public bool HasSecretInputs { get; init; }

@@ -109,8 +109,15 @@ public sealed class RuntimeDeferredToolExecutor(
     {
         try
         {
-            var material = (RuntimeDirectAgentExecutionMaterial)await materials.ResolveAsync(assignment, executionToken);
-            var tool = material.Agent.Tools.Single(value => value.Id == claim.ToolId
+            var material = await materials.ResolveAsync(assignment, executionToken);
+            var agent = material switch
+            {
+                RuntimeDirectAgentExecutionMaterial direct => direct.Agent,
+                RuntimeRootFlowExecutionMaterial { SchemaVersion: RuntimeExecutionMaterialVersions.DeferredSequentialFlow } flow =>
+                    flow.Agents.Single(value => value.ParticipantId == claim.ParticipantId),
+                _ => throw new RuntimeExecutionMaterialException("deferred_tool_target_unsupported", "The deferred execution target is unavailable.")
+            };
+            var tool = agent.Tools.Single(value => value.Id == claim.ToolId
                 && value.Uid == claim.ToolUid && value.Generation == claim.ToolGeneration);
             if (tool.RequiresApproval)
             {
@@ -123,12 +130,13 @@ public sealed class RuntimeDeferredToolExecutor(
             }
             var arguments = payloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id, claim.CheckpointId + "/" + claim.Id.ToString("N") + "/arguments", protectedArguments);
             var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
-                material.Agent, tool, claim.Id, claim.TurnId, claim.TurnAttemptId, null, material.TenantId,
+                agent, tool, claim.Id, claim.TurnId, claim.TurnAttemptId, claim.StepExecutionId, material.TenantId,
                 material.WorkspaceId, material.PrincipalId, material.RunId, arguments, false)
             {
                 ExecutionScopeRef = material.ScopeRef,
                 LogicalScopeRef = material.LogicalScopeRef,
                 PersistResponse = false,
+                StepName = claim.StepExecutionId is { } stepId ? assignment.StepExecutions.Single(step => step.Id == stepId).StepDefinitionId : null,
                 DeferredInvocationId = claim.ExecutionId
             }, executionToken);
             return (result ?? JsonSerializer.SerializeToElement<object?>(null), null);

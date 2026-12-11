@@ -13,6 +13,9 @@ public static class RuntimeDeferredToolProtocol
     public const int MaximumCalls = 32;
     public const string MaterialVersion = "1.4";
     public const string CheckpointSchema = "maf-deferred-tool/1";
+    public const string WorkflowCheckpointSchema = "maf-sequential-deferred-tool/1";
+
+    public static bool IsDeferredCheckpoint(string version) => version is CheckpointSchema or WorkflowCheckpointSchema;
 }
 
 public sealed record RuntimeDeferredToolCall(string ToolId, string CallId, Guid TurnId, Guid TurnAttemptId, JsonElement Arguments);
@@ -39,6 +42,8 @@ public sealed record RuntimeDeferredToolWork(
     public bool ExpiredWithoutResult { get; init; }
     public string? OutcomeCode { get; init; }
     public bool ReplaySafe { get; init; }
+    public string? ParticipantId { get; init; }
+    public Guid? StepExecutionId { get; init; }
     public int AttemptNumber { get; init; }
 
     public bool IsEligibleForAttempt(DateTimeOffset now) =>

@@ -234,7 +234,7 @@ public sealed class RuntimeWorkerOperationGateway(
         }
     }
 
-    public async ValueTask<bool> CanReplayDeferredToolAsync(RuntimeDirectAgentExecutionMaterial material,
+    public async ValueTask<bool> CanReplayDeferredToolAsync(RuntimeExecutionMaterial material,
         RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken)
     {
         if (toolDefinitions is null || tool.ProviderId != AgentstrationToolProvider.Name
