@@ -81,7 +81,7 @@ class ContractTests(unittest.TestCase):
                 contract.validate(value)
 
     def test_durable_material_and_older_worker_deliveries_round_trip_without_protocol_upgrade(self):
-        for versions in (["1.0"], ["1.0", "1.1"], ["1.0", "1.1", "1.2"], ["1.2"]):
+        for versions in (["1.0"], ["1.0", "1.1"], ["1.0", "1.1", "1.2"], ["1.2"], ["1.0", "1.1", "1.2", "1.3"]):
             value = request()
             value["deliveries"]["worker"]["component"]["executionMaterialVersions"] = versions
             with self.subTest(versions=versions):

@@ -196,7 +196,8 @@ public sealed class AgentFrameworkRuntimeFactory(
                 var (deferredResponse, suspension) = await RunDeferredTurnAsync(agent, history!, deferred, deferredTool,
                     request.Input, runOptions, cancellationToken);
                 return new AgentExecutionResult(deferredResponse.Text, request.SessionId, model?.ContributionId, model?.ModelName,
-                    effective, tokenUsage.Snapshot()) { Suspension = suspension };
+                    effective, tokenUsage.Snapshot())
+                { Suspension = suspension };
             }
             var response = await agent.RunAsync(request.Input, options: runOptions, cancellationToken: cancellationToken);
             return new AgentExecutionResult(response.Text, request.SessionId, model?.ContributionId, model?.ModelName, effective, tokenUsage.Snapshot());

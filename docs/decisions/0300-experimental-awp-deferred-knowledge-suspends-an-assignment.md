@@ -6,7 +6,7 @@ Proposed
 
 ## Context
 
-The [MAF experiment](../../samples/maf-deferred-tool-calling/REPORT.md) verified that Microsoft.Extensions.AI exits the tool invocation loop on a declaration-only tool. A later process can restore the MAF session and return the original call result. An AWP worker normally holds its assignment while the server invokes a tool. A production-facing experiment needs to release that assignment while preserving the original Run, effective scope and governed tool invocation.
+The [MAF experiment](https://github.com/gbaudrit/agentstration/blob/main/samples/maf-deferred-tool-calling/REPORT.md) verified that Microsoft.Extensions.AI exits the tool invocation loop on a declaration-only tool. A later process can restore the MAF session and return the original call result. An AWP worker normally holds its assignment while the server invokes a tool. A production-facing experiment needs to release that assignment while preserving the original Run, effective scope and governed tool invocation.
 
 ## Decision
 

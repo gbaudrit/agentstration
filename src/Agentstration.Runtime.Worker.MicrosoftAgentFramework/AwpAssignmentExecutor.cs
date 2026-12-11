@@ -85,7 +85,8 @@ internal sealed partial class AwpAssignmentExecutor(
                 ExecutionId = material.RunId,
                 AgentGeneration = material.Agent.Generation,
                 PersistArguments = material.Execution.PersistToolArguments
-            }) { DeferredTool = deferred }, cancellationToken);
+            })
+        { DeferredTool = deferred }, cancellationToken);
         if (result.Suspension is { } suspension)
         {
             await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);

@@ -64,7 +64,7 @@ internal static class StandaloneHostCompositionExtensions
         var ownsTestingDataDirectory = isTesting
             && (string.IsNullOrWhiteSpace(configuredDataDirectory)
                 || string.Equals(configuredDataDirectory, ".agentstration", StringComparison.Ordinal));
-        var testingStorageDirectory = ownsTestingDataDirectory
+        var testingStorageDirectory = isTesting
             ? Path.Combine(Path.GetTempPath(), "agentstration-web-tests", Guid.NewGuid().ToString("N"))
             : null;
         var dataDirectory = ownsTestingDataDirectory
@@ -99,8 +99,8 @@ internal static class StandaloneHostCompositionExtensions
         string? BuildSqliteConnectionString(string setting, string fileName)
         {
             if (storageProvider == AgentstrationStorageProvider.PostgreSql) return null;
-            var path = testingStorageDirectory is not null
-                ? Path.Combine(testingStorageDirectory, fileName)
+            var path = isTesting
+                ? Path.Combine(testingStorageDirectory!, fileName)
                 : builder.Configuration[setting] ?? Path.Combine(dataDirectory, fileName);
             var directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
