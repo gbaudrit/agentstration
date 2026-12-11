@@ -159,3 +159,41 @@ dotnet asc/tests/Agentstration.Asc.Integration.Tests/bin/Release/net10.0/Agentst
 Before retiring the old data rows, the five original cases, six component cases and the new MCP case all passed. The six component cases also passed with four MSTest workers at method level. Two temporary regressions checked the separation of responsibilities. Rejecting an offset exactly at EOF caused only the `(6, omitted)` component row to fail. Dropping a positive range length in the client kept all six component cases green and failed the MCP case on the bounded read. Both changes were reverted before the final Release build.
 
 Focused Cobertura runs compared distinct covered source lines, taking the union of the component and MCP results. The old and replacement selections reached the same 219 of 278 instrumentable lines in `AscTransfers.cs`, including 134 of 156 in `ExecuteAsync`, and all nine lines of `MemoryObjectProvider.OpenReadAsync`. In `AscClient.cs` the selections reached 118 of 157 lines before and 117 after. An instrumented replay of the retained `CompleteBlobRoundTripPreservesBytesAndExactReceipt` reached the remaining line, the SHA-256 check on a whole blob. These counts apply to the selected source files and cases. The byte assertions, error mapping and mutation results above establish which regressions each level detects.
+
+## Fourth migration batch — DataSources JSON projection
+
+The five rows of `DatasetWrapsSelectedJsonValuesBeforeObjectRecordStorage` each created a DataSource, ran an acquisition and read back an object record. The selected path and the optional filter varied. The instrumented baseline observed one build and one start of `Agentstration.Web` per row. The AWP test worker participates in each workflow. The host count includes only the five starts observed by the probe.
+
+| Selected path | Filter active items | Expected value of the `selected` property in the single object record |
+| --- | --- | --- |
+| `/results/items` | No | The two objects in order, with IDs `a` and `b` and active flags `true` and `false`. |
+| `/name` | No | The JSON string `"alerts"`. |
+| `/results` | No | The object containing numeric `total: 2` and the complete two-item array. |
+| `/results/total` | No | The JSON number `2`. |
+| `/results/items` | Yes | An array containing only the active object with ID `a`. |
+
+Each Fast row resolves version `1.0.0` of the production native functions through a real `NativeFunctionRegistry`. It runs `JsonSelectFunction`, conditionally applies `CollectionFilterFunction`, then projects the root into the `selected` property using the workflow's `JsonProjectContentFunction` with a real `NativeFunctionExecutionContext`. The real record normalizer and storage encoder produce the payload compared with the literal expected JSON. The wrapper also accepts four dependencies for artifact content, durable storage, identity and scope. They are unused on this value-only path and are passed as `null!`, following the existing `JsonProjectTests` pattern. All observable behavior in this path resides in real components. It requires no Moq setup or side-effect verification.
+
+The integration witness `DatasetPersistsProjectedJsonShapesThroughThePublishedWorkflow` uses the real function registrations and scoped, versioned references in the DataSource definition. It verifies HTTP 201 for creation and 202 for acquisition, waits for the AWP execution to succeed, and checks the declared object output schema and orchestration version `2.0.0`. It then reads the content from the backing store using `DataSourceDatasetAcquisitionService.ReadAsync` and checks the entire record. The stored array, object, string and number use four different property names in this witness. The Fast rows preserve the original `selected` property and its exact values for each shape. The witness verifies the provider used by the fixture and the public workflow dispatch.
+
+Run these focused selections against a Release build. For the historical five rows, use the integration command on the baseline revision with the method filter `FullyQualifiedName=Agentstration.Management.Tests.DataSourceDatasetTests.DatasetWrapsSelectedJsonValuesBeforeObjectRecordStorage` and minimum expected count 5.
+
+```sh
+dotnet test --project tests/Agentstration.DataSources.Tests --configuration Release --no-build --filter 'FullyQualifiedName=Agentstration.DataSources.Tests.DatasetJsonProjectionTests.SelectedValuesBecomeOneObjectRecord' --minimum-expected-tests 5
+dotnet test --project tests/Agentstration.Api.DataSources.Tests --configuration Release --no-build --filter 'FullyQualifiedName=Agentstration.Management.Tests.DataSourceDatasetTests.DatasetPersistsProjectedJsonShapesThroughThePublishedWorkflow' --minimum-expected-tests 1
+```
+
+| Local measurement for this batch | Before (`233561a6`) | After | Change |
+| --- | ---: | ---: | ---: |
+| Component / integration cases | 0 / 5 | 5 / 1 | Five component variants and one shared integration witness |
+| Web hosts built / started | 5 / 5 | 1 / 1 | Four fewer builds and starts |
+| Median time to check all projection variants | 24.734 s | 0.315 s | −98.7% |
+| Median time including storage readback and HTTP | 24.734 s | 10.613 s | −14.121 s (57.1%) |
+
+The benchmark used Debian 13 x64, .NET SDK 10.0.300 and prebuilt Release assemblies. Each selection ran once with a host probe and TRX recording, then four times without instrumentation, with default MSTest settings and idle functional lanes. Timed runs invoked `dotnet <test DLL> --filter 'FullyQualifiedName~.<method>' --minimum-expected-tests <count> --progress off` in a fresh process. For the complete replacement, each observation includes two consecutive processes (component then integration). Compilation and restore are excluded.
+
+The four baseline times were 24.642, 24.762, 24.705 and 25.523 s. The component-only times were 0.319, 0.311, 0.301 and 0.333 s, with zero observed host builds or starts. Including the integration witness gave 10.697, 10.600, 10.414 and 10.625 s. All five original rows, the five replacements and the shared storage witness passed before the old rows were retired. The component cases also passed with four MSTest workers configured for method-level parallelism. CI runs other modules concurrently, so these timings describe the local projection workload.
+
+Two temporary regressions checked the split. Refusing ordinary string and numeric roots in `JsonProjectContentFunction.ProjectAsync` failed the `/name` and `/results/total` component rows while the other three rows passed. Truncating the last byte returned by `DataSourceDatasetAcquisitionService.ReadAsync` left all five component cases green and caused the integration witness to fail when parsing the stored record. The original source bytes were restored and all six cases passed again.
+
+The focused Cobertura comparison counted distinct source lines in `JsonSelectFunction.cs`, `CollectionFilterFunction.cs`, `JsonProjectFunction.cs`, `JsonProjectContentFunction.cs`, `NativeFunctions.cs`, `JsonRecordProjection.cs` and `StorageRecordSets.cs`. The original selection covered 108 of 206 instrumentable lines. The component selection covered 77. The combined selection covered all 108 original lines plus three lines that handle array indices in JSON Pointer. The five component cases reached the same nine lines of the wrapper's `ProjectAsync` value path as the original cases. In `StorageRecordSets.cs` the components reached the encoder, and the retained integration witness reached all 29 lines exercised by the original selection. These counts apply to the seven files only. The per-row assertions and the two mutation results distinguish the guarantees at each level.
