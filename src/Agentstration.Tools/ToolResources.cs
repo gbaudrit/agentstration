@@ -78,6 +78,8 @@ public sealed record ToolResourceProperties
     public string? ExternalId { get; init; }
     public ToolDiscoveryState? Discovery { get; init; }
     public ToolSchema? Schema { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UpstreamAgentInstructions { get; init; }
 }
 
 public sealed record ToolResource : Resource

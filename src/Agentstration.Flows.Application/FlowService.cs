@@ -366,6 +366,18 @@ public sealed class FlowService(
         if (graph.Steps.OfType<ToolFlowStepDefinition>().Any(step => step.FunctionBinding is not null
             || step.FunctionParameters is not null || step.FunctionSchemaSnapshots is not null || step.FunctionOutputSchema is not null))
             throw new FlowValidationException("function_binding_reserved", "Compiled function bindings are server-owned; author a Transform step instead.");
+        foreach (var tool in graph.Steps.OfType<ToolFlowStepDefinition>())
+            if (tool.UpstreamAgentInstructionsOverride?.Length > FlowDataContracts.MaximumUpstreamAgentInstructionsLength)
+                throw new FlowValidationException("flow_tool_upstream_instructions_too_long", "Upstream Agent instructions exceed the maximum length.");
+
+        foreach (var agent in graph.Steps.OfType<AgentFlowStepDefinition>())
+            if ((agent.Agent.OutputSchema ?? agent.Agent.OutputContract?.Schema) is { } output
+                && FlowDataContracts.UnconditionalSuccessTarget(graph, agent.Name) is ToolFlowStepDefinition tool
+                && FlowDataContracts.ToolHandoffInput(tool, agent.Name, tool.Tool.InputSchema) is { } input
+                && FlowDataContracts.ToolHandoffIsIncompatible(output, input))
+                throw new FlowValidationException("flow_agent_tool_contract_incompatible",
+                    $"The declared output contract for Agent step '{agent.Name}' does not guarantee the input contract for Tool step '{tool.Name}'.");
+
         var content = graph.Steps.OfType<TransformFlowStepDefinition>().Any(step => step.Mode == "Content")
             ? await new FlowContentContractService(this, schemaBindingResolver).AnalyzeAsync(new(scopeRef, id.Namespace, graph), cancellationToken)
             : new FlowContentAnalysis(graph, new Dictionary<string, SequenceStepContract>());

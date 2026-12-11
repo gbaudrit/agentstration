@@ -269,4 +269,11 @@
   <data name="InputTextInvalid" xml:space="preserve"><value>The text does not satisfy the declared input constraints.</value></data>
   <data name="InputTextCallHelp" xml:space="preserve"><value>An incoming JSON object is serialized as JSON text. Select a text property explicitly when only its content is needed.</value></data>
   <data name="InputValue" xml:space="preserve"><value>Input</value></data>
+  <data name="UpstreamAgentInstructions" xml:space="preserve"><value>Instructions for the preceding Agent</value></data>
+  <data name="InheritedUpstreamAgentInstructions" xml:space="preserve"><value>Inherited from the Tool</value></data>
+  <data name="CustomUpstreamAgentInstructions" xml:space="preserve"><value>Instructions for this step</value></data>
+  <data name="NoUpstreamAgentInstructions" xml:space="preserve"><value>No instructions configured.</value></data>
+  <data name="CustomizeUpstreamAgentInstructions" xml:space="preserve"><value>Customize instructions</value></data>
+  <data name="RestoreUpstreamAgentInstructions" xml:space="preserve"><value>Restore Tool instructions</value></data>
+  <data name="ContractSource.NextTool" xml:space="preserve"><value>Inherited from the input of {0}</value></data>
 </root>

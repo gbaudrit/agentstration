@@ -544,6 +544,21 @@ public partial class FlowDesigner
                 && (reference.ScopeRef is null || candidate.ScopeRef == reference.ScopeRef))?.Content;
         return legacy;
     }
+    private (JsonElement Schema, string ToolName)? InheritedToolHandoffOutput(AgentFlowStepDefinition agent)
+    {
+        var selected = ReadOnly ? null : ResolveAgent(agent.Agent);
+        if (agent.Agent.OutputSchema is not null || agent.Agent.OutputContract is not null
+            || selected?.OutputSchema is not null || selected?.OutputContract is not null
+            || FlowDataContracts.UnconditionalSuccessTarget(Editor.State.Resource?.Definition, agent.Name) is not ToolFlowStepDefinition tool)
+            return null;
+
+        var resource = ReadOnly ? null : tools.FirstOrDefault(candidate => ToolKey(candidate) == ToolKey(tool.Tool));
+        var input = tool.Tool.InputSchema ?? resource?.InputSchema;
+        return FlowDataContracts.ToolHandoffInput(tool, agent.Name, input) is { } schema
+            ? (schema, tool.DisplayName ?? resource?.DisplayName ?? tool.Tool.ResourceId)
+            : null;
+    }
+
     private JsonElement? ResolveStepOutputSchema(FlowStepDefinition? step)
     {
         if (Editor.State.Resource is not { } resource) return null;
@@ -552,7 +567,8 @@ public partial class FlowDesigner
             InputFlowStepDefinition input => ResolveSchema(input.SchemaBinding, input.Schema)
                 ?? ResolveSchema(resource.Definition.InputSchemaBinding, resource.Definition.InputSchema),
             ForeachArtifactsFlowStepDefinition => ArtifactTransformContracts.Manifest,
-            AgentFlowStepDefinition agent => agent.Agent.OutputSchema ?? (ReadOnly ? null : ResolveAgent(agent.Agent)?.OutputSchema),
+            AgentFlowStepDefinition agent => agent.Agent.OutputSchema ?? agent.Agent.OutputContract?.Schema
+                ?? (ReadOnly ? null : ResolveAgent(agent.Agent)?.OutputSchema) ?? InheritedToolHandoffOutput(agent)?.Schema,
             FlowCompositionPointStepDefinition point => point.OutputSchema,
             TransformFlowStepDefinition { Mode: "Content" } transform => ContentContractFor(transform.Name)?.Output?.Content,
             TransformFlowStepDefinition transform => ResolveSchema(transform.SchemaBinding, transform.Schema),

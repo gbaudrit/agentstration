@@ -85,7 +85,8 @@ public sealed class FlowDesignerResourceProvider(
             tool.Definition.RequiresApproval,
             tool.ScopeRef!.Value)
         {
-            InputSchemaReference = ToolInputSchemaReference(tool, definitions)
+            InputSchemaReference = ToolInputSchemaReference(tool, definitions),
+            UpstreamAgentInstructions = tool.Definition.UpstreamAgentInstructions
         }).ToArray();
     }
 

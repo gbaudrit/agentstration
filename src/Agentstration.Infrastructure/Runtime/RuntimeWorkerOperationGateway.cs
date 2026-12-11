@@ -591,9 +591,12 @@ public sealed class RuntimeWorkerOperationGateway(
             .Where(tool => names.Add(tool.Name))
             .Select(tool => (AITool)AIFunctionFactory.CreateDeclaration(
                 tool.Name, tool.Description, tool.Parameters)));
+        var instructions = request.Agent.Instructions;
+        if (!string.IsNullOrWhiteSpace(request.UpstreamAgentInstructions))
+            instructions += "\n\nInstructions for preparing the next Flow Tool's input:\n" + request.UpstreamAgentInstructions;
         var options = new ChatOptions
         {
-            Instructions = request.Agent.Instructions + "\n\nRuntime reference time (UTC): "
+            Instructions = instructions + "\n\nRuntime reference time (UTC): "
                 + timeProvider.GetUtcNow().ToString("O", System.Globalization.CultureInfo.InvariantCulture)
                 + ". Use this reference for today and other relative dates. Use an explicitly supplied user or source time zone when available.",
             Tools = tools

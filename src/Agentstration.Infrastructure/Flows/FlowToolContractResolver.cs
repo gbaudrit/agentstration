@@ -43,6 +43,13 @@ public sealed class FlowToolContractResolver(IResourceReferenceResolver referenc
         output = ToolInvocationContracts.OutputSchema(output, provider.Value.Definition)!.Value;
         _ = DataContracts.Declared(input, $"tool:{tool.Address}/input");
         _ = DataContracts.Declared(output, $"tool:{tool.Address}/output");
-        return reference with { Namespace = tool.Namespace, ScopeRef = scope, InputSchema = input.Clone(), OutputSchema = output.Clone() };
+        return reference with
+        {
+            Namespace = tool.Namespace,
+            ScopeRef = scope,
+            InputSchema = input.Clone(),
+            OutputSchema = output.Clone(),
+            UpstreamAgentInstructions = tool.Definition.UpstreamAgentInstructions
+        };
     }
 }

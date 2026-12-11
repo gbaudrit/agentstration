@@ -6,6 +6,29 @@ namespace Agentstration.Flows;
 /// <summary>Contract inference for an unchanged Agent result. The authority and Worker use the same rules.</summary>
 public static class FlowDataContracts
 {
+    public const int MaximumUpstreamAgentInstructionsLength = 8192;
+
+    public static FlowStepDefinition? UnconditionalSuccessTarget(FlowGraphDefinition? graph, string stepName)
+    {
+        if (graph is null) return null;
+        var edges = graph.Transitions.Where(edge => edge.FromStep == stepName && edge.Event == "success").Take(2).ToArray();
+        return edges is [var edge] && edge.Condition is null
+            ? graph.Steps.FirstOrDefault(step => step.Name == edge.ToStep)
+            : null;
+    }
+
+    public static JsonElement? ToolHandoffInput(ToolFlowStepDefinition tool, string agentStep, JsonElement? inputSchema) =>
+        tool.ArgumentsMapping is null ? SingleToolParameter(inputSchema)
+            : IsIdentity(tool.ArgumentsMapping, agentStep) ? inputSchema : null;
+
+    public static bool ToolHandoffIsIncompatible(JsonElement producer, JsonElement consumer) =>
+        FlowSchemaCompatibility.IsSupported(producer) && FlowSchemaCompatibility.IsSupported(consumer)
+        && !FlowSchemaCompatibility.IsAssignable(producer, consumer);
+
+    public static string? UpstreamAgentInstructions(FlowGraphDefinition graph, string agentStep) =>
+        UnconditionalSuccessTarget(graph, agentStep) is ToolFlowStepDefinition tool
+            ? tool.UpstreamAgentInstructionsOverride ?? tool.Tool.UpstreamAgentInstructions : null;
+
     public static ResolvedDataContract? AgentOutput(FlowGraphDefinition? graph, string stepName, string runId,
         string agentOrigin, JsonElement? declaredSchema, DataContractDefinition? declaration, InvocationDataContracts? context, JsonElement? inputSchema = null)
     {
@@ -15,14 +38,11 @@ public static class FlowDataContracts
                 ?? DataContracts.Resolve(declaration, DataContracts.Declared(inputSchema ?? AgentInput(graph, stepName), agentOrigin + "/input") ?? context?.Input, context?.ExpectedOutput, agentOrigin);
             if (declared is not null) return declared;
             if (graph is null) return context is { ArtifactDraft: false, FinalResultMapped: false } ? context.ExpectedOutput : null;
-            var edges = graph.Transitions.Where(edge => edge.FromStep == stepName && edge.Event == "success").ToArray();
-            if (edges.Length != 1 || edges[0].Condition is not null) return null;
-            var next = graph.Steps.First(step => step.Name == edges[0].ToStep);
+            if (UnconditionalSuccessTarget(graph, stepName) is not { } next) return null;
             var schema = next switch
             {
                 AgentFlowStepDefinition agent when IsIdentity(agent.InputMapping, stepName) => agent.Agent.InputSchema,
-                ToolFlowStepDefinition tool when tool.ArgumentsMapping is null => SingleToolParameter(tool.Tool.InputSchema),
-                ToolFlowStepDefinition tool when IsIdentity(tool.ArgumentsMapping, stepName) => tool.Tool.InputSchema,
+                ToolFlowStepDefinition tool => ToolHandoffInput(tool, stepName, tool.Tool.InputSchema),
                 FlowCallStepDefinition flow when IsIdentity(flow.InputMapping, stepName) => flow.Flow.InputSchema,
                 OutputFlowStepDefinition output when IsIdentity(output.OutputMapping, stepName) => graph.ResolveOutputSchema(output, out _),
                 _ => null
@@ -96,7 +116,8 @@ public static class FlowDataContracts
 
     private static JsonElement? SingleToolParameter(JsonElement? inputSchema)
     {
-        if (inputSchema is not { ValueKind: JsonValueKind.Object } schema || !schema.TryGetProperty("properties", out var properties)) return null;
+        if (inputSchema is not { ValueKind: JsonValueKind.Object } schema || !schema.TryGetProperty("properties", out var properties)
+            || properties.ValueKind != JsonValueKind.Object) return null;
         var business = properties.EnumerateObject().Where(property => property.Name != "outputContract").ToArray();
         return business.Length == 1 ? business[0].Value : null;
     }

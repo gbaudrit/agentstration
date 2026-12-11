@@ -173,4 +173,6 @@
   <data name="DefinitionYamlHelp" xml:space="preserve"><value>Read-only export of the saved ToolDefinition. Edit its supported definition fields to change it.</value></data>
   <data name="DefinitionGeneration" xml:space="preserve"><value>Generation</value></data>
   <data name="DefinitionRefreshDraftConflict" xml:space="preserve"><value>A newer saved definition is available. Your pending inputs are retained until you explicitly discard them.</value></data>
+  <data name="UpstreamAgentInstructions" xml:space="preserve"><value>Instructions for the preceding Agent</value></data>
+  <data name="UpstreamAgentInstructionsHelp" xml:space="preserve"><value>A Flow can use or customize these instructions when an Agent directly feeds this Tool.</value></data>
 </root>

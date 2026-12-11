@@ -129,6 +129,7 @@ public sealed class RuntimeWorkerExecutionService(
             RunId = material.RunId,
             TurnId = turn.Id,
             StepName = StepName(authorization.Assignment, turn.StepExecutionId),
+            UpstreamAgentInstructions = UpstreamInstructions(material, StepName(authorization.Assignment, turn.StepExecutionId)),
             AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
         }, lease.Token);
     }
@@ -162,6 +163,7 @@ public sealed class RuntimeWorkerExecutionService(
                 RunId = material.RunId,
                 TurnId = turn.Id,
                 StepName = StepName(authorization.Assignment, turn.StepExecutionId),
+                UpstreamAgentInstructions = UpstreamInstructions(material, StepName(authorization.Assignment, turn.StepExecutionId)),
                 AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
             }, lease.Token);
             return GuardStream(stream, lease, cancellationToken);
@@ -218,6 +220,10 @@ public sealed class RuntimeWorkerExecutionService(
 
     private static bool AllowToolInputCapture(RuntimeExecutionMaterial material, RuntimeWorkerAssignment assignment) =>
         !assignment.TransientPayloads && material is not RuntimeRootFlowExecutionMaterial { HasSecretInputs: true };
+
+    private static string? UpstreamInstructions(RuntimeExecutionMaterial material, string? stepName) =>
+        material is RuntimeRootFlowExecutionMaterial flow && stepName is not null
+            ? flow.UpstreamAgentInstructions.GetValueOrDefault(stepName) : null;
 
     private static string? StepName(RuntimeWorkerAssignment assignment, Guid? stepId) =>
         stepId is { } id ? assignment.StepExecutions.Single(step => step.Id == id).StepDefinitionId : null;

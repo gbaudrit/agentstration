@@ -72,6 +72,13 @@ Workspace authorization and execution-owned capability limits continue to apply.
 A provider-specific structured-output API is optional: system instructions and
 platform validation remain the portable baseline.
 
+A Flow can personalize the upstream Agent instructions published by a Tool.
+Publishing the Flow snapshots the Tool default and any step override. A unique
+unconditional Agent success transition to the Tool makes the effective text part
+of that Agent invocation. An unchanged handoff can also infer the Tool's input
+contract as the Agent's response contract. The Designer identifies the source,
+and publication checks assignability when both declared contracts are supported.
+
 Reusable browser coverage is tracked separately by native child
 [#1147](https://github.com/gbaudrit/agentstration/issues/1147), pending maintainer
 UX validation and merge. Existing regression and component checks remain required.
