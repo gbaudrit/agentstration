@@ -384,10 +384,12 @@ public sealed partial class RuntimeWorkerAssignmentTests
     [DataRow(false, "cancel-before-completion")]
     [DataRow(false, "cancel-before-publication")]
     [DataRow(false, "expire-before-completion")]
+    [DataRow(false, "cancel-before-reaper-restart")]
     [DataRow(true, "cancel-before-creation")]
     [DataRow(true, "cancel-before-completion")]
     [DataRow(true, "cancel-before-publication")]
     [DataRow(true, "expire-before-completion")]
+    [DataRow(true, "cancel-before-reaper-restart")]
     public async Task OwnedFlowHonorsItsParentInvocation(bool postgres, string scenario)
     {
         await using var database = await DeferredTestDatabase.CreateAsync(postgres);
@@ -425,13 +427,16 @@ public sealed partial class RuntimeWorkerAssignmentTests
 
         var childClaim = await fixture.ClaimRequiredAsync();
         var outcome = new RuntimeAssignmentTerminalCommand(RuntimeAssignmentTerminalOutcome.Succeeded, Guid.NewGuid(), "child output");
-        if (scenario == "expire-before-completion")
+        if (scenario is "expire-before-completion" or "cancel-before-reaper-restart")
         {
-            fixture.Clock.Advance(TimeSpan.FromMinutes(1));
-            await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() => fixture.Service.CompleteAsync(childClaim.Ownership, outcome, default));
-            var ended = (await fixture.Service.ExpireLeasesAsync(20, default)).Single();
+            var cancelledBeforeDeadline = scenario == "cancel-before-reaper-restart";
+            if (cancelledBeforeDeadline) await fixture.Service.RequestCancellationAsync(Workspace, parent.Assignment.Id, default);
+            await using var restarted = await database.OpenAsync();
+            restarted.Clock.Advance(TimeSpan.FromMinutes(1));
+            await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() => restarted.Service.CompleteAsync(childClaim.Ownership, outcome, default));
+            var ended = (await restarted.Service.ExpireLeasesAsync(20, default)).Single();
             Assert.AreEqual(child.Value.Id, ended.Assignment.Id);
-            Assert.AreEqual(RuntimeRunState.TimedOut, ended.RunState);
+            Assert.AreEqual(cancelledBeforeDeadline ? RuntimeRunState.Cancelled : RuntimeRunState.TimedOut, ended.RunState);
             return;
         }
         if (scenario == "cancel-before-publication")

@@ -658,7 +658,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             ? await RequiredRunAsync(context, assignment, cancellationToken)
             : null;
         var cancelled = assignment.CancellationRequestedAt is not null || run?.State == nameof(RuntimeRunState.Cancelled)
-            || await OwnerStoppedAsync(context, assignment, completedAt, cancellationToken);
+            || await OwnerCancelledAsync(context, assignment, completedAt, cancellationToken);
         var assignmentState = cancelled ? RuntimeAssignmentState.Cancelled : command.Outcome == RuntimeAssignmentTerminalOutcome.Succeeded
             ? RuntimeAssignmentState.Succeeded : RuntimeAssignmentState.Failed;
         var attemptState = cancelled ? RuntimeAssignmentAttemptState.Interrupted : command.Outcome == RuntimeAssignmentTerminalOutcome.Succeeded
@@ -717,8 +717,9 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         foreach (var document in documents)
         {
             var assignment = Deserialize(document).Value;
-            var timedOut = assignment.CancellationRequestedAt is null && assignment.RunDeadline <= observedAt;
-            var cancelled = assignment.CancellationRequestedAt is not null || (!timedOut && await OwnerStoppedAsync(context, assignment, observedAt, cancellationToken));
+            var cancelled = assignment.CancellationRequestedAt is not null
+                || await OwnerCancelledAsync(context, assignment, observedAt, cancellationToken);
+            var timedOut = !cancelled && assignment.RunDeadline <= observedAt;
             var runState = cancelled ? RuntimeRunState.Cancelled : timedOut ? RuntimeRunState.TimedOut : RuntimeRunState.Failed;
             var errorCode = cancelled ? null : timedOut
                 ? assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun ? "runtime_run_timed_out" : "flow_run_timed_out"
@@ -797,13 +798,15 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         return results;
     }
 
-    private async Task<bool> OwnerStoppedAsync(RuntimeRunDbContext context, RuntimeWorkerAssignment assignment,
+    private async Task<bool> OwnerCancelledAsync(RuntimeRunDbContext context, RuntimeWorkerAssignment assignment,
         DateTimeOffset observedAt, CancellationToken cancellationToken)
     {
         if (assignment.InvocationOwner is not { } owner) return false;
         var document = await context.WorkerAssignments.SingleOrDefaultAsync(value =>
             value.ScopeRef == owner.AssignmentScope.Value && value.AssignmentId == owner.AssignmentId, cancellationToken);
         var parent = document is null ? null : Deserialize(document).Value;
+        if (assignment.RunDeadline <= observedAt)
+            return parent?.CancellationRequestedAt is { } cancelledAt && cancelledAt < assignment.RunDeadline;
         return !owner.Authorizes(parent, observedAt);
     }
 
