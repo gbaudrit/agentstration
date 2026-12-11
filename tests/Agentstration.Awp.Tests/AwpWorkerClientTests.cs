@@ -3,83 +3,16 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Agentstration.Awp.Abstractions;
-using Agentstration.Http.Diagnostics;
-using Agentstration.Identity.Contracts;
 using Agentstration.Runtime.Worker.MicrosoftAgentFramework;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agentstration.Runtime.Tests;
 
 [TestClass]
-public sealed class AwpWorkerClientTests
+public sealed partial class AwpWorkerClientTests
 {
     [TestMethod]
-    public async Task EnrollmentWaitsForAuthorityStartupAndStopsOnCancellation()
-    {
-        var configured = Microsoft.Extensions.Options.Options.Create(new RuntimeWorkerOptions
-        {
-            WorkerId = Guid.NewGuid(),
-            AuthorityUrl = "https://authority.invalid",
-            CredentialStateFile = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "credential.json")
-        });
-        using var handler = new UnavailableEnrollmentHandler();
-        var factory = new EnrollmentHttpFactory(handler);
-        var provider = new AwpWorkerCredentialProvider(configured, factory, NullLogger<AwpWorkerCredentialProvider>.Instance);
-        using var service = new AwpRuntimeWorkerService(configured, provider,
-            new AwpAssignmentRunner(new AwpAssignmentExecutor(NullLoggerFactory.Instance, NullLogger<AwpAssignmentExecutor>.Instance),
-                TimeProvider.System, NullLogger<AwpRuntimeWorkerService>.Instance),
-            new RuntimeWorkerReadiness(), TimeProvider.System, factory, NullLogger<AwpRuntimeWorkerService>.Instance);
-        await service.StartAsync(default);
-        await handler.Retried.Task.WaitAsync(TimeSpan.FromSeconds(8));
-        Assert.IsFalse(service.ExecuteTask!.IsCompleted);
-        using var stopping = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await service.StopAsync(stopping.Token);
-        Assert.IsTrue(service.ExecuteTask.IsCompleted);
-    }
-
-    private sealed class EnrollmentHttpFactory(HttpMessageHandler handler) : IHttpClientFactory
-    {
-        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
-    }
-    private sealed class UnavailableEnrollmentHandler : HttpMessageHandler
-    {
-        private int requests;
-        public TaskCompletionSource Retried { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            if (Interlocked.Increment(ref requests) >= 2) Retried.TrySetResult();
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
-        }
-    }
-    [TestMethod]
-    public async Task FactoryClientPreservesAwpSignaturesWithHttpDiagnosticsEnabled()
-    {
-        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Observability:Http:Enabled"] = "true"
-        });
-        builder.AddAgentstrationHttpDiagnostics();
-        var secret = Encoding.UTF8.GetBytes("test-worker-secret-material-at-least-32-bytes");
-        using var credential = new AwpClientCredential(Guid.NewGuid(), Guid.NewGuid(), "test-instance", secret);
-        var handler = new RecordingHandler(secret, credential);
-        builder.Services.AddHttpClient("agentstration-awp").ConfigurePrimaryHttpMessageHandler(() => handler);
-        using var host = builder.Build();
-        using var client = new AwpClient(new Uri("https://authority.test"), credential,
-            new(Guid.NewGuid()), TimeProvider.System, 1, host.Services.GetRequiredService<IHttpClientFactory>().CreateClient("agentstration-awp"));
-
-        var response = await client.RegisterAsync(new([AwpProtocol.Version], new(client.WorkerId, client.SessionId,
-            "test", 1, [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0"])])), CancellationToken.None);
-
-        Assert.AreEqual(AwpProtocol.Version, response.SelectedProtocolVersion);
-        Assert.HasCount(2, handler.Requests);
-        Assert.IsTrue(handler.Requests.All(request => request.SignatureValid));
-    }
-
-    [TestMethod]
+    [TestCategory("Component")]
     public async Task RetryKeepsMessageIdentityAndUsesFreshSignedNonce()
     {
         var secret = System.Text.Encoding.UTF8.GetBytes("test-worker-secret-material-at-least-32-bytes");
@@ -101,6 +34,7 @@ public sealed class AwpWorkerClientTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public void LeaseSafetyUsesAuthorityTimeAndHasNoGraceAfterMargin()
     {
         var clock = new MutableTimeProvider(DateTimeOffset.Parse("2026-10-03T12:00:00Z",
@@ -120,6 +54,7 @@ public sealed class AwpWorkerClientTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task MutationRenewsLeaseOnDemandWhenPeriodicHeartbeatIsLate()
     {
         var clock = new MutableTimeProvider(DateTimeOffset.Parse("2026-10-03T12:00:00Z",
@@ -140,6 +75,7 @@ public sealed class AwpWorkerClientTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public void WorkerOptionsRejectClearTextUnlessExplicitlyAllowed()
     {
         var options = new RuntimeWorkerOptions
@@ -155,6 +91,7 @@ public sealed class AwpWorkerClientTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public void WorkerUsesDedicatedTelemetrySource()
     {
         Assert.AreEqual("Agentstration.Runtime.Worker.MicrosoftAgentFramework",
@@ -162,6 +99,7 @@ public sealed class AwpWorkerClientTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task EventRejectedByTransportIsReplayedWithStableIdentityBeforeNextEvent()
     {
         var clock = new MutableTimeProvider(DateTimeOffset.Parse("2026-10-03T12:00:00Z",
@@ -189,6 +127,7 @@ public sealed class AwpWorkerClientTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task GovernedOperationFailurePreservesAuthorityCodeAndMessage()
     {
         using var credential = Credential();
@@ -208,6 +147,7 @@ public sealed class AwpWorkerClientTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task AssignmentFailurePreservesAuthorityMaterialDiagnostic()
     {
         var now = DateTimeOffset.Parse("2026-10-26T12:00:00Z",
@@ -234,6 +174,7 @@ public sealed class AwpWorkerClientTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ModelStreamPreservesOrderedTypedEvents()
     {
         using var credential = Credential();
@@ -256,6 +197,7 @@ public sealed class AwpWorkerClientTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ModelStreamRejectsMissingTerminalEvent()
     {
         using var credential = Credential();
@@ -289,37 +231,6 @@ public sealed class AwpWorkerClientTests
     {
         public override DateTimeOffset GetUtcNow() => now;
         public void Advance(TimeSpan duration) => now += duration;
-    }
-
-    private sealed class RecordingHandler(byte[] secret, AwpClientCredential credential) : HttpMessageHandler
-    {
-        public List<RecordedRequest> Requests { get; } = [];
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
-            CancellationToken cancellationToken)
-        {
-            var body = await request.Content!.ReadAsByteArrayAsync(cancellationToken);
-            var envelope = JsonSerializer.Deserialize<AwpEnvelope<JsonElement>>(body, AwpProtocol.JsonOptions)!;
-            var nonce = Header(request, AwpWorkerAuthentication.NonceHeader);
-            var timestamp = long.Parse(Header(request, AwpWorkerAuthentication.TimestampHeader),
-                System.Globalization.CultureInfo.InvariantCulture);
-            var hash = Header(request, AwpWorkerAuthentication.ContentHashHeader);
-            var canonical = AwpWorkerAuthentication.Canonicalize(request.Method.Method,
-                request.RequestUri!.PathAndQuery, credential.InstanceId, credential.WorkerId,
-                Guid.Parse(Header(request, AwpWorkerAuthentication.SessionHeader)), timestamp, nonce, hash);
-            Requests.Add(new(envelope.MessageId, nonce,
-                AwpWorkerAuthentication.Verify(secret, canonical, Header(request, AwpWorkerAuthentication.SignatureHeader))));
-            if (Requests.Count == 1) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
-            var response = new AwpEnvelope<AwpWorkerRegistrationResponse>(AwpProtocol.Version, envelope.MessageId,
-                DateTimeOffset.UtcNow, new(AwpProtocol.Version, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow));
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = JsonContent.Create(response, options: AwpProtocol.JsonOptions)
-            };
-        }
-
-        private static string Header(HttpRequestMessage request, string name) =>
-            request.Headers.GetValues(name).Single();
     }
 
     private sealed class EventRecordingHandler : HttpMessageHandler
@@ -455,6 +366,4 @@ public sealed class AwpWorkerClientTests
             };
         }
     }
-
-    private sealed record RecordedRequest(Guid MessageId, string Nonce, bool SignatureValid);
 }

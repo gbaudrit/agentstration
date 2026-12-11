@@ -5,6 +5,7 @@ using Agentstration.Tools;
 namespace Agentstration.Runtime.Tests;
 
 [TestClass]
+[TestCategory("Unit")]
 public sealed class ToolInputSchemaValidatorTests
 {
     private static JsonElement CreateSchema() => JsonSerializer.SerializeToElement(new

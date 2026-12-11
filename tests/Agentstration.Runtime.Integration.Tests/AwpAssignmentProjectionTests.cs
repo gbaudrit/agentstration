@@ -14,6 +14,7 @@ using Microsoft.Extensions.Options;
 namespace Agentstration.Runtime.Tests;
 
 [TestClass]
+[TestCategory("Integration")]
 public sealed class AwpAssignmentProjectionTests
 {
     [TestMethod]

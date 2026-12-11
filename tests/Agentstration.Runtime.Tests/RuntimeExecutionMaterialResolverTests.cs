@@ -5,6 +5,7 @@ using Agentstration.Resources;
 namespace Agentstration.Runtime.Tests;
 
 [TestClass]
+[TestCategory("Unit")]
 public sealed class RuntimeExecutionMaterialResolverTests
 {
     [TestMethod]

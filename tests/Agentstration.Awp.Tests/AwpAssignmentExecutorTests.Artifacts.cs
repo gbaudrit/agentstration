@@ -3,8 +3,6 @@ using Agentstration.Flows;
 
 namespace Agentstration.Runtime.Tests;
 
-[TestClass]
-[TestCategory("Component")]
 public sealed partial class AwpAssignmentExecutorTests
 {
     [TestMethod]

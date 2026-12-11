@@ -1,9 +1,6 @@
-using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Awp.Abstractions;
 using Agentstration.Flows;
-using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Worker.MicrosoftAgentFramework;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -11,6 +8,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Agentstration.Runtime.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 public sealed partial class AwpAssignmentExecutorTests
 {
     [TestMethod]
@@ -610,14 +608,15 @@ public sealed partial class AwpAssignmentExecutorTests
         using var credential = new AwpClientCredential(Guid.NewGuid(), Guid.NewGuid(), "test-instance",
             System.Text.Encoding.UTF8.GetBytes("test-worker-secret-material-at-least-32-bytes"));
         var handler = new GraphHandler(TestNow);
+        var clock = new WorkerClock();
         using var client = new AwpClient(new Uri("https://authority.test"), credential,
-            new(Guid.NewGuid()), TimeProvider.System, 0, handler);
+            new(Guid.NewGuid()), clock, 0, handler);
         var assignment = new AwpRunAssignment(new(Guid.NewGuid()), new(Guid.NewGuid()),
             new(Guid.NewGuid(), Guid.NewGuid().ToString("D")), new AwpRootFlowRunTarget("flowrun-root"),
             new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", "1.0"),
             new("material-1", "1.0", "sha256:material"),
-            new("ownership", 1, DateTimeOffset.UtcNow.AddMinutes(5), 15));
-        var session = new AwpAssignmentSession(client, assignment, TestNow, TimeProvider.System,
+            new("ownership", 1, TestNow.AddMinutes(5), 15));
+        var session = new AwpAssignmentSession(client, assignment, TestNow, clock,
             TimeSpan.FromSeconds(5));
         var executor = new AwpAssignmentExecutor(NullLoggerFactory.Instance,
             NullLogger<AwpAssignmentExecutor>.Instance);
@@ -675,14 +674,15 @@ public sealed partial class AwpAssignmentExecutorTests
         using var credential = new AwpClientCredential(Guid.NewGuid(), Guid.NewGuid(), "test-instance",
             System.Text.Encoding.UTF8.GetBytes("test-worker-secret-material-at-least-32-bytes"));
         var handler = new GraphHandler(TestNow) { StallModel = true };
+        var clock = new WorkerClock();
         using var client = new AwpClient(new Uri("https://authority.test"), credential,
-            new(Guid.NewGuid()), TimeProvider.System, 0, handler);
+            new(Guid.NewGuid()), clock, 0, handler);
         var assignment = new AwpRunAssignment(new(Guid.NewGuid()), new(Guid.NewGuid()),
             new(Guid.NewGuid(), Guid.NewGuid().ToString("D")), new AwpRootFlowRunTarget("flowrun-timeout"),
             new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", "1.0"),
             new("material-timeout", "1.0", "sha256:material-timeout"),
-            new("ownership", 1, DateTimeOffset.UtcNow.AddMinutes(5), 15));
-        var session = new AwpAssignmentSession(client, assignment, TestNow, TimeProvider.System,
+            new("ownership", 1, TestNow.AddMinutes(5), 15));
+        var session = new AwpAssignmentSession(client, assignment, TestNow, clock,
             TimeSpan.FromSeconds(5));
         var executor = new AwpAssignmentExecutor(NullLoggerFactory.Instance,
             NullLogger<AwpAssignmentExecutor>.Instance);
@@ -761,14 +761,15 @@ public sealed partial class AwpAssignmentExecutorTests
         using var credential = new AwpClientCredential(Guid.NewGuid(), Guid.NewGuid(), "test-instance",
             System.Text.Encoding.UTF8.GetBytes("test-worker-secret-material-at-least-32-bytes"));
         var handler = new GraphHandler(TestNow);
+        var clock = new WorkerClock();
         using var client = new AwpClient(new Uri("https://authority.test"), credential,
-            new(Guid.NewGuid()), TimeProvider.System, 0, handler);
+            new(Guid.NewGuid()), clock, 0, handler);
         var assignment = new AwpRunAssignment(new(Guid.NewGuid()), new(Guid.NewGuid()),
             new(Guid.NewGuid(), Guid.NewGuid().ToString("D")), new AwpRootFlowRunTarget("flowrun-direct"),
             new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", "1.0"),
             new("material-direct", "1.0", "sha256:material-direct"),
-            new("ownership", 1, DateTimeOffset.UtcNow.AddMinutes(5), 15));
-        var session = new AwpAssignmentSession(client, assignment, TestNow, TimeProvider.System,
+            new("ownership", 1, TestNow.AddMinutes(5), 15));
+        var session = new AwpAssignmentSession(client, assignment, TestNow, clock,
             TimeSpan.FromSeconds(5));
         var executor = new AwpAssignmentExecutor(NullLoggerFactory.Instance,
             NullLogger<AwpAssignmentExecutor>.Instance);
@@ -829,14 +830,15 @@ public sealed partial class AwpAssignmentExecutorTests
         using var credential = new AwpClientCredential(Guid.NewGuid(), Guid.NewGuid(), "test-instance",
             System.Text.Encoding.UTF8.GetBytes("test-worker-secret-material-at-least-32-bytes"));
         var handler = new GraphHandler(TestNow);
+        var clock = new WorkerClock();
         using var client = new AwpClient(new Uri("https://authority.test"), credential,
-            new(Guid.NewGuid()), TimeProvider.System, 0, handler);
+            new(Guid.NewGuid()), clock, 0, handler);
         var assignment = new AwpRunAssignment(new(Guid.NewGuid()), new(Guid.NewGuid()),
             new(Guid.NewGuid(), Guid.NewGuid().ToString("D")), new AwpRootFlowRunTarget("flowrun-routing"),
             new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", "1.0"),
             new("material-routing", "1.0", "sha256:material-routing"),
-            new("ownership", 1, DateTimeOffset.UtcNow.AddMinutes(5), 15));
-        var session = new AwpAssignmentSession(client, assignment, TestNow, TimeProvider.System,
+            new("ownership", 1, TestNow.AddMinutes(5), 15));
+        var session = new AwpAssignmentSession(client, assignment, TestNow, clock,
             TimeSpan.FromSeconds(5));
         var executor = new AwpAssignmentExecutor(NullLoggerFactory.Instance,
             NullLogger<AwpAssignmentExecutor>.Instance);
@@ -985,19 +987,19 @@ public sealed partial class AwpAssignmentExecutorTests
     [TestMethod]
     public async Task GraphExecutesGovernedToolRouteCapturesArtifactAndReturnsNamedOutput()
     {
-        var now = DateTimeOffset.Parse("2026-10-10T08:00:00Z",
-            System.Globalization.CultureInfo.InvariantCulture);
+        var now = TestNow;
         using var credential = new AwpClientCredential(Guid.NewGuid(), Guid.NewGuid(), "test-instance",
             System.Text.Encoding.UTF8.GetBytes("test-worker-secret-material-at-least-32-bytes"));
         var handler = new GraphHandler(now);
+        var clock = new WorkerClock();
         using var client = new AwpClient(new Uri("https://authority.test"), credential,
-            new(Guid.NewGuid()), TimeProvider.System, 0, handler);
+            new(Guid.NewGuid()), clock, 0, handler);
         var assignment = new AwpRunAssignment(new(Guid.NewGuid()), new(Guid.NewGuid()),
             new(Guid.NewGuid(), Guid.NewGuid().ToString("D")), new AwpRootFlowRunTarget("flowrun-root"),
             new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", "1.0"),
             new("material-1", "1.0", "sha256:material"),
-            new("ownership", 1, DateTimeOffset.UtcNow.AddMinutes(5), 15));
-        var session = new AwpAssignmentSession(client, assignment, now, TimeProvider.System,
+            new("ownership", 1, TestNow.AddMinutes(5), 15));
+        var session = new AwpAssignmentSession(client, assignment, now, clock,
             TimeSpan.FromSeconds(5));
         var executor = new AwpAssignmentExecutor(NullLoggerFactory.Instance,
             NullLogger<AwpAssignmentExecutor>.Instance);
@@ -1161,19 +1163,19 @@ public sealed partial class AwpAssignmentExecutorTests
     [TestMethod]
     public async Task RepeatCreatesIndependentChildForEveryIterationAndUsesChildNamedOutput()
     {
-        var now = DateTimeOffset.Parse("2026-10-10T08:00:00Z",
-            System.Globalization.CultureInfo.InvariantCulture);
+        var now = TestNow;
         using var credential = new AwpClientCredential(Guid.NewGuid(), Guid.NewGuid(), "test-instance",
             System.Text.Encoding.UTF8.GetBytes("test-worker-secret-material-at-least-32-bytes"));
         var handler = new GraphHandler(now);
+        var clock = new WorkerClock();
         using var client = new AwpClient(new Uri("https://authority.test"), credential,
-            new(Guid.NewGuid()), TimeProvider.System, 0, handler);
+            new(Guid.NewGuid()), clock, 0, handler);
         var assignment = new AwpRunAssignment(new(Guid.NewGuid()), new(Guid.NewGuid()),
             new(Guid.NewGuid(), Guid.NewGuid().ToString("D")), new AwpRootFlowRunTarget("flowrun-root"),
             new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", "1.0"),
             new("material-1", "1.0", "sha256:material"),
-            new("ownership", 1, DateTimeOffset.UtcNow.AddMinutes(5), 15));
-        var session = new AwpAssignmentSession(client, assignment, now, TimeProvider.System,
+            new("ownership", 1, TestNow.AddMinutes(5), 15));
+        var session = new AwpAssignmentSession(client, assignment, now, clock,
             TimeSpan.FromSeconds(5));
         var executor = new AwpAssignmentExecutor(NullLoggerFactory.Instance,
             NullLogger<AwpAssignmentExecutor>.Instance);

@@ -99,11 +99,12 @@ public sealed partial class AwpAssignmentExecutorTests
     {
         using var credential = new AwpClientCredential(Guid.NewGuid(), Guid.NewGuid(), "test-instance",
             System.Text.Encoding.UTF8.GetBytes("test-worker-secret-material-at-least-32-bytes"));
-        using var client = new AwpClient(new Uri("https://authority.test"), credential, new(Guid.NewGuid()), TimeProvider.System, 0, new GraphHandler(TestNow));
+        var clock = new WorkerClock();
+        using var client = new AwpClient(new Uri("https://authority.test"), credential, new(Guid.NewGuid()), clock, 0, new GraphHandler(TestNow));
         var assignment = new AwpRunAssignment(new(Guid.NewGuid()), new(Guid.NewGuid()), new(Guid.NewGuid(), Guid.NewGuid().ToString()),
             new AwpRootFlowRunTarget("root"), new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", "1.0"),
-            new("material", "1.0", "digest"), new("ownership", 1, DateTimeOffset.UtcNow.AddMinutes(5), 15));
-        var session = new AwpAssignmentSession(client, assignment, TestNow, TimeProvider.System, TimeSpan.FromSeconds(5), 2);
+            new("material", "1.0", "digest"), new("ownership", 1, TestNow.AddMinutes(5), 15));
+        var session = new AwpAssignmentSession(client, assignment, TestNow, clock, TimeSpan.FromSeconds(5), 2);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var active = 0;
