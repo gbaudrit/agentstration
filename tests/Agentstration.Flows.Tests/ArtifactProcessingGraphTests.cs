@@ -3,13 +3,14 @@ using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Resources;
 
-namespace Agentstration.Application.Tests;
+namespace Agentstration.Flows.Tests;
 
 [TestClass]
 public sealed class ArtifactProcessingGraphTests
 {
     private static readonly JsonSerializerOptions LegacyJson = new(JsonSerializerDefaults.Web);
     [TestMethod]
+    [TestCategory("Component")]
     public void AbsentParallelismPreservesLegacyGraphSerializationAndBoundaryIdentity()
     {
         var graph = Graph();
@@ -23,6 +24,7 @@ public sealed class ArtifactProcessingGraphTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ProcessingConnectionsCanContainAnAgentToolMappingAndFlowWithoutASeparatePublication()
     {
         var graph = Graph();
@@ -38,6 +40,7 @@ public sealed class ArtifactProcessingGraphTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     [DataRow("missing-return", "artifact_processing_connections_invalid")]
     [DataRow("missing-entry", "artifact_processing_connections_invalid")]
     [DataRow("cycle", "artifact_processing_cycle")]
@@ -60,6 +63,7 @@ public sealed class ArtifactProcessingGraphTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     [DataRow(2 * 1024 * 1024, 17 * 1024 * 1024, true)]
     [DataRow(int.MaxValue, int.MaxValue, true)]
     [DataRow(0, 1, false)]

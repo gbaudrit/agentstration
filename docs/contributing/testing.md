@@ -165,7 +165,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Storage.Tests` | Fast | Storage type/version, explicit export mappings, protected resolution, drift, authorization and concurrency with deterministic in-memory ports |
 | `Agentstration.Schemas.Tests` | Fast | Schema format selection and capability validation |
 | `Agentstration.DataSources.Tests` | Fast | Raw sample conformance, RSS transformation with shipped schemas and mapping, and JSON selection, filtering and object-record encoding |
-| `Agentstration.Flows.Tests` | Fast | Draft validation, YAML export, immutable snapshots, dispatch and publication with controlled storage and resolver ports |
+| `Agentstration.Flows.Tests` | Fast | Draft validation and publication, graph and artifact processing rules, output contracts, tool steps, snapshots and dispatch |
 | `Agentstration.Extensions.Tests` | Fast | Credential pairing, tenant-scoped reference resolution and registration through a controlled resource store |
 | `Agentstration.Http.Diagnostics.Tests` | Fast | Outgoing capture, redaction and streaming through the production handler with an in-process HTTP transport stub |
 | `Agentstration.Secrets.Tests` | Fast | Secret capability authorization, expiry and single-use redemption with fakes |

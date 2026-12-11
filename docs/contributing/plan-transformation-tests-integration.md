@@ -387,3 +387,25 @@ The two retained rows of `NativeKnowledgeProjectsTwoInputsThroughAwpIntoAnIndepe
 Two temporary mutations separated the two responsibilities. Changing the inclusive freshness boundary to exclusive failed the two unit cases at exactly 60 seconds. Applying the first binding's refresh flag to both inputs left all 13 unit cases green and failed the hosted zero-age row on beta's acquisition ID. The one-hour row passed. The private mutated sources and binaries were restored before the timing runs.
 
 Reproduce with the MSTest `FullyQualifiedName~KnowledgeFreshnessTests` filter in `Agentstration.Infrastructure.Tests` and `FullyQualifiedName~NativeKnowledgeProjectsTwoInputsThroughAwpIntoAnIndependentRetainedStorage` in `Agentstration.Api.DataSources.Tests`.
+
+## Tenth migration batch — Flow graphs, contracts and tool execution
+
+All 34 cases previously ran in the Integration solution through `Agentstration.Application.Tests`. The real validators, contract resolvers, graph serializer and tool executor can all be called in process. Their class names, test methods, data rows, assertions and existing doubles remain the same. The fixture namespaces now belong to their destination modules. Before/after TRX inventories matched on every test name and set of arguments, including multiplicity. There were zero host builds or starts on either side.
+
+| Class | Cases | Behavior and destination |
+| --- | ---: | --- |
+| `ArtifactProcessingGraphTests` | 11 | Processing-region topology, valid and invalid connections, cycles, serialization and byte budgets in Flows |
+| `FlowDataContractTests` | 6 | Inherited output contracts and the expected shape passed to a child agent in Flows |
+| `FlowGraphContractResolutionTests` | 3 | Resolve schemas and output contracts from the graph in Flows |
+| `FlowOutputReferenceTests` | 3 | Accept legal output mappings and report a missing referenced step in Flows |
+| `FlowToolStepTests` | 5 | Tool step serialization, validation and diagnostics in Flows |
+| `FlowToolExecutorTests` | 6 | Managed tool invocation identities, scope, pinned routes, validation and result handling in Infrastructure |
+
+The Fast selection contains 10 unit and 24 component cases. The real managed executor uses the existing per-test memory store and recording pipeline. This batch introduces no mock, fake, project reference or production change. The remaining Application tests exercise real SQLite and application persistence. [Flow graph cases](../../tests/Agentstration.Flows.Tests/ArtifactProcessingGraphTests.cs) · [Managed executor cases](../../tests/Agentstration.Infrastructure.Tests/FlowToolExecutorTests.cs)
+
+| Focused test group, by class filter | Before, Integration | After, Fast |
+| --- | ---: | ---: |
+| Five graph and contract classes, 28 cases | 0.571 s | 0.470 s |
+| Tool executor class, 6 cases | 0.411 s | 0.413 s |
+
+Each row times one filtered test process. These were already host-free cases. The benefit is their availability in the Fast lane on every graph or contract change. The new project distribution requires two executables to run both groups on their own.

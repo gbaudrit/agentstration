@@ -7,9 +7,10 @@ using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Tools;
 
-namespace Agentstration.Application.Tests;
+namespace Agentstration.Infrastructure.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 public sealed class FlowToolExecutorTests
 {
     [TestMethod]

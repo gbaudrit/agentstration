@@ -1,12 +1,13 @@
 using System.Text.Json;
 using Agentstration.Flows;
 
-namespace Agentstration.Application.Tests;
+namespace Agentstration.Flows.Tests;
 
 [TestClass]
 public sealed class FlowDataContractTests
 {
     [TestMethod]
+    [TestCategory("Unit")]
     [DataRow("${transition.output}", true)]
     [DataRow("${steps.agent.output}", true)]
     [DataRow("${steps.agent.output.value}", false)]
@@ -23,6 +24,7 @@ public sealed class FlowDataContractTests
         Assert.AreEqual(inherited, graph.ResolveOutputSchema(output, out _) is not null);
     }
     [TestMethod]
+    [TestCategory("Component")]
     [DataRow(true, "${transition.output}", false)]
     [DataRow(true, "${steps.child.output.value}", true)]
     [DataRow(false, "${transition.output}", true)]

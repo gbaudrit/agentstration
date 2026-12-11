@@ -1,9 +1,10 @@
 using System.Text.Json;
 using Agentstration.Flows;
 
-namespace Agentstration.Application.Tests;
+namespace Agentstration.Flows.Tests;
 
 [TestClass]
+[TestCategory("Unit")]
 public sealed class FlowGraphContractResolutionTests
 {
     [TestMethod]

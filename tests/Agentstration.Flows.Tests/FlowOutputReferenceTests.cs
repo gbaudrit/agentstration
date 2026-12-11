@@ -3,9 +3,10 @@ using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Resources;
 
-namespace Agentstration.Application.Tests;
+namespace Agentstration.Flows.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 public sealed class FlowOutputReferenceTests
 {
     [TestMethod]
