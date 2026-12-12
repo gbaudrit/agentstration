@@ -4,7 +4,7 @@ This rollout starts with the repository instructions, then moves one family of t
 
 The [report for batches 15–19](backend-hosted-test-migration-50.md) traces 50 hosted backend cases, their replacements and the remaining review work.
 
-The [host-free backend reassignment](backend-host-free-routing.md) records the disposition of all 470 remaining host-free candidates.
+The [host-free backend reassignment](backend-host-free-routing.md) records the disposition of all 470 remaining host-free candidates. The [review of the 555 remaining integration candidates](backend-integration-review-555.md) includes the case inventory, proposed split priorities and retained integration witnesses.
 
 ## Audited baseline
 
