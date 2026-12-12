@@ -146,3 +146,45 @@ Three Release runs per selected project used the same Debian 13 machine and repo
 | After, ModelProviders Fast | 1 | 0.423 s | 0 |
 
 All targeted replays passed. The sum of the medians fell from 16.778 s to 10.488 s, a gain of **6.290 s (37.5%)**. Four of five observed host starts were eliminated. The eleven Fast cases account for 1.775 s across four runners. The remaining host verifies the exact Storage envelope through the real integration.
+
+## Flow composition and draft migration
+
+Ten SQLite-backed cases from `Agentstration.Api.Flows.Tests` now run as twelve component cases in `Agentstration.Flows.Tests`. The two additional rows make the original combined parameter, cycle and input-contract test independently diagnosable. Seven historical priorities remain after this batch. The Work/Runtime and Trigger pairs are candidates for Fast. The OIDC selector, audit endpoint and server-side AEP options are integration witnesses.
+
+| Original behavior | Replacement evidence | Retained integration evidence |
+| --- | --- | --- |
+| An undeclared operation output is rejected for indirect calls with or without a supplied contract, and for direct calls without a supplied contract. | `FlowCompositionTests.UndeclaredOperationOutputRequiresDirectInputAndAnExplicitContract` checks the same three combinations and the original diagnostic. | `CompositionPinsOrderedCallsAndLiteralParametersWithoutRemovingFixedSteps` covers the persisted template, active-version changes and exact-version readback. |
+| Direct input with an explicit compatible contract compiles and carries the schema in the receipt. An array explicitly declared by the child still rejects the object contract. | `DirectOperationKeepsTheSuppliedContractInItsReceiptAndCompiledGraph` checks the exact JSON in the receipt and schema of the compiled boundary. `SuppliedContractCannotOverrideAnIncompatibleDeclaredOperationOutput` checks the original diagnostic. | The pinned composition witness checks the real publish and resolve path. The treatment of the declared and supplied schemas is local to the compiler. |
+| The literal budget rejects the 65,536-character label. | `CompositionParametersKeepTheirSmallerLiteralBudget` checks the diagnostic with a strict repository. Resolving a child before rejecting the literal fails the test. | The pinned composition witness checks readback of accepted literal parameters. |
+| A reference to a foreign workspace maps to `flow_composition_child_unavailable`. | `CompositionTranslatesOutsideScopeReferencesIntoValidationFailures` resolves the visible version, rejects the explicit foreign homonym and verifies that the foreign resource is never read. | `ExactFlowReadsOutsideTheWorkspaceHierarchyReturnNotFoundWithoutSubstitutingAHomonym` covers the real HTTP and hierarchy boundary in four workspace and namespace combinations. |
+| A numeric label, a call back to the template and an incompatible child input have distinct diagnostics. | Two rows of `CompositionRejectsInvalidParametersOrAnIncompatibleChildInput` and `CompositionRejectsAChildCallBackToThePublishedTemplate` assert the original diagnostic of each behavior. | The pinned composition witness covers the same persisted template and child loading path for accepted inputs. |
+| An empty `oneOf` and an unknown JSON Schema type reject a transformation without creating a Flow resource or draft. | `FlowTransformationDraftValidationTests.InvalidTransformationContractsCreateNeitherResourceNorDraft` checks both diagnostic rows and verifies that neither creation operation reaches the repository. | `TransformationDraftCreatesAndPublishesTheDirectContentContractInItsOwnerScope` and `TransformationDraftPreservesAndPublishesUnconstrainedAndDerivedContracts` check real draft creation and scoped publication. |
+
+The compiler, Flow service, draft service, contract rules and hashing are production code. Each replacement case creates one Moq double at `IFlowRepository`. The lookup setups address exact scope, namespace, name and version. The budget test uses the strict behavior to detect a forbidden lookup. The other cases use loose behavior and assert outcomes, with explicit checks for forbidden reads and writes where relevant. These tests reuse the existing repository contract and centrally pinned Moq reference. No new fake or production refactoring was needed.
+
+### Focused Flow replay
+
+The before revision is `82cab819`. Each column is three fresh .NET 10 MSTest runs in Release on the same Debian 13 machine. The runner executes the filtered cases in one project per invocation with the same parallelism settings. Wall time includes runner startup, fixture and test execution. Restore and compilation are outside the timed interval. The host startup hook observed both construction and start events. SQLite use is determined from each case's fixture, which calls `SqliteFlowRepository.InitializeAsync` through the real Flow service before every original case.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Integration cases in the focused selection | 10 | 0 |
+| Component cases in the focused selection | 0 | 12 |
+| Cases requiring a SQLite database | 10 | 0 |
+| Hosts built and started | 0 | 0 |
+| Wall time per replay | 1.907 s, 1.511 s, 1.473 s | 0.576 s, 0.603 s, 0.574 s |
+| Median wall time | 1.511 s | 0.576 s |
+
+All replays passed. The median fell by **0.935 s (61.9%)** for the selected cases. A shared suite process can amortize runner and provider initialization, so the focused reduction does not estimate overall CI savings. The twelve component cases also passed with four MSTest workers running in method-level parallel mode. The ten retained publication, resolution and HTTP scope witness cases passed separately. The complete Flows API module passed all 82 cases against its existing CI minimum of 80.
+
+To reproduce, build the selected revision with the repository .NET SDK, then run each command three times from the repository root with a fresh process and time only the `dotnet` invocation.
+
+```sh
+dotnet tests/Agentstration.Api.Flows.Tests/bin/Release/net10.0/Agentstration.Api.Flows.Tests.dll \
+  --filter 'FullyQualifiedName~OnlyGovernedBoundaryCallsCanSupplyAnUndeclaredOperationOutputContract|FullyQualifiedName~CompositionParametersKeepTheirSmallerLiteralBudget|FullyQualifiedName~CompositionTranslatesOutsideScopeReferencesIntoValidationFailures|FullyQualifiedName~CompositionRejectsCyclesInvalidParametersAndIncompatibleChildContracts|FullyQualifiedName~InvalidTransformationContractsCreateNeitherResourceNorDraft' \
+  --minimum-expected-tests 10 --progress off
+
+dotnet tests/Agentstration.Flows.Tests/bin/Release/net10.0/Agentstration.Flows.Tests.dll \
+  --filter 'FullyQualifiedName~Flows.Tests.FlowCompositionTests|FullyQualifiedName~Flows.Tests.FlowTransformationDraftValidationTests' \
+  --minimum-expected-tests 12 --progress off
+```

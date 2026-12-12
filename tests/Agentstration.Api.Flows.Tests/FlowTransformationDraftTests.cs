@@ -75,21 +75,4 @@ public sealed partial class FlowTests
             Assert.HasCount(2, composed.Receipt!.Bindings["prepare"]);
         }
     }
-
-    [TestMethod]
-    [DataRow("{\"type\":\"object\",\"oneOf\":[]}")]
-    [DataRow("{\"type\":\"invalid\"}")]
-    public async Task InvalidTransformationContractsCreateNeitherResourceNorDraft(string schema)
-    {
-        await using var fixture = await FlowFixture.CreateAsync();
-        var drafts = new FlowDraftService(fixture.Repository, fixture.Service, new FlowGraphValidator(new ExistingResourceResolver()), TimeProvider.System);
-        using var invalid = JsonDocument.Parse(schema);
-        var value = JsonSerializer.SerializeToElement(new { type = "object" });
-        var error = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => drafts.CreateAsync(TestScope.WorkspaceId,
-            new CreateFlowDraftCommand("invalid-transformation", "Invalid transformation", null, null, "EmptyFlow")
-            { Transformation = new(value, invalid.RootElement) }, default));
-        Assert.AreEqual("flow_transformation_contract_invalid", error.Code);
-        Assert.IsNull(await fixture.Repository.GetExactAsync(TestScope.ScopeRef, new("invalid-transformation"), default));
-        Assert.IsNull(await fixture.Repository.GetDraftExactAsync(TestScope.WorkspaceId, TestScope.ScopeRef, new("invalid-transformation"), default));
-    }
 }

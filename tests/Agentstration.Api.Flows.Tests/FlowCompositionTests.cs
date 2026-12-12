@@ -37,62 +37,6 @@ public sealed partial class FlowTests
     }
 
     [TestMethod]
-    [DataRow(false, false, false)]
-    [DataRow(false, true, false)]
-    [DataRow(true, false, false)]
-    [DataRow(true, true, false)]
-    [DataRow(true, true, true)]
-    public async Task OnlyGovernedBoundaryCallsCanSupplyAnUndeclaredOperationOutputContract(bool direct, bool supplyContract, bool declareIncompatibleOutput)
-    {
-        await using var fixture = await FlowFixture.CreateAsync();
-        var child = CompositionChild() with { OutputSchema = declareIncompatibleOutput ? JsonSerializer.SerializeToElement(new { type = "array" }) : null };
-        child = child with
-        {
-            Steps = [child.Steps.OfType<InputFlowStepDefinition>().Single(),
-                new TransformFlowStepDefinition { Name = "read", Schema = JsonSerializer.SerializeToElement(new { }), Mapping = JsonSerializer.SerializeToElement(new { acquired = true }) },
-                new OutputFlowStepDefinition { Name = "output", OutputMapping = JsonSerializer.SerializeToElement("${steps.read.output}") }],
-            Transitions = [new("input-read", "input", "completed", "read"), new("read-output", "read", "completed", "output")]
-        };
-        await CreatePublishedGraphAsync(fixture, "dynamic-operation", child);
-        var parent = await CreatePublishedGraphAsync(fixture, "dynamic-boundary", CompositionTemplate());
-        var template = (await fixture.Service.GetVersionAsync(TestScope.WorkspaceId, parent.Value.Id, "1.0.0", default))!.Value;
-        var bindings = new Dictionary<string, IReadOnlyList<FlowCompositionCall>>
-        {
-            ["prepare"] = [new() { Flow = new("dynamic-operation")
-                { OutputSchema = supplyContract ? JsonSerializer.SerializeToElement(new { type = "object" }) : null },
-                PassInputDirectly = direct,
-                Parameters = direct ? JsonSerializer.SerializeToElement(new { }) : JsonSerializer.SerializeToElement(new { label = "literal" }) }]
-        };
-        var compiler = new FlowCompositionService(fixture.Service);
-        if (direct && supplyContract && !declareIncompatibleOutput)
-        {
-            var compiled = await compiler.ResolveAsync(template, bindings, TestScope.AccessScopeRef, default);
-            Assert.IsNotNull(compiled.Receipt!.Bindings["prepare"].Single().Flow!.OutputSchema);
-            Assert.IsTrue(compiled.Definition.Graph!.Steps.OfType<TransformFlowStepDefinition>().Any(step => step.Name == "extensions" && step.Schema is not null));
-        }
-        else
-        {
-            var error = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => compiler.ResolveAsync(template, bindings, TestScope.AccessScopeRef, default));
-            Assert.AreEqual("flow_composition_contract_incompatible", error.Code);
-        }
-    }
-
-    [TestMethod]
-    public async Task CompositionParametersKeepTheirSmallerLiteralBudget()
-    {
-        await using var fixture = await FlowFixture.CreateAsync();
-        await CreatePublishedGraphAsync(fixture, "bounded-parameters-child", CompositionChild());
-        var parent = await CreatePublishedGraphAsync(fixture, "bounded-parameters-parent", CompositionTemplate());
-        var template = (await fixture.Service.GetVersionAsync(TestScope.WorkspaceId, parent.Value.Id, "1.0.0", default))!.Value;
-        var error = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => new FlowCompositionService(fixture.Service).ResolveAsync(template,
-            new Dictionary<string, IReadOnlyList<FlowCompositionCall>>
-            {
-                ["prepare"] = [new() { Flow = new("bounded-parameters-child"), Parameters = JsonSerializer.SerializeToElement(new { label = new string('x', 65_536) }) }]
-            }, TestScope.AccessScopeRef, default));
-        Assert.AreEqual("flow_composition_parameters_invalid", error.Code);
-    }
-
-    [TestMethod]
     public async Task ChildValidationRejectionsRemainGovernedFailuresAndAllowAValidRetry()
     {
         await using var fixture = await FlowFixture.CreateAsync();
@@ -111,18 +55,6 @@ public sealed partial class FlowTests
         var child = await gateway.CreateOrGetChildFlowAsync(TestScope.ScopeRef, TestScope.WorkspaceId, root.Value.Id, "analyze", input, "flowCall", null, default);
         Assert.IsFalse(string.IsNullOrWhiteSpace(child.RunId));
         Assert.HasCount(2, (await runs.ListAsync(null, null, 0, 20, TestScope, default)).Items);
-    }
-
-    [TestMethod]
-    public async Task CompositionTranslatesOutsideScopeReferencesIntoValidationFailures()
-    {
-        await using var fixture = await FlowFixture.CreateAsync();
-        await CreatePublishedGraphAsync(fixture, "scoped-composition-child", CompositionChild());
-        var compiler = new FlowCompositionService(fixture.Service);
-        var forbidden = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => compiler.ResolveCallAsync(
-            new("scoped-composition-child", ScopeRef: ResourceScopeRef.Workspace(Guid.NewGuid())),
-            TestScope.AccessScopeRef, ResourceNamespace.Default, default));
-        Assert.AreEqual("flow_composition_child_unavailable", forbidden.Code);
     }
 
     [TestMethod]
@@ -174,28 +106,6 @@ public sealed partial class FlowTests
         Assert.AreEqual("flow_composition_binding_required", missing.Code);
         var unknown = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => compiler.ResolveAsync(template, new Dictionary<string, IReadOnlyList<FlowCompositionCall>> { ["unknown"] = [] }, TestScope.AccessScopeRef, default));
         Assert.AreEqual("flow_composition_point_unknown", unknown.Code);
-    }
-
-    [TestMethod]
-    public async Task CompositionRejectsCyclesInvalidParametersAndIncompatibleChildContracts()
-    {
-        await using var fixture = await FlowFixture.CreateAsync();
-        await CreatePublishedGraphAsync(fixture, "composed-child", CompositionChild());
-        var parent = await CreatePublishedGraphAsync(fixture, "composed-parent", CompositionTemplate());
-        var template = (await fixture.Service.GetVersionAsync(TestScope.WorkspaceId, parent.Value.Id, "1.0.0", default))!.Value;
-        var compiler = new FlowCompositionService(fixture.Service);
-        var invalid = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => compiler.ResolveAsync(template,
-            new Dictionary<string, IReadOnlyList<FlowCompositionCall>> { ["prepare"] = [new() { Flow = new("composed-child"), Parameters = JsonSerializer.SerializeToElement(new { label = 42 }) }] }, TestScope.AccessScopeRef, default));
-        Assert.AreEqual("flow_composition_value_invalid", invalid.Code);
-        var cycle = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => compiler.ResolveAsync(template,
-            new Dictionary<string, IReadOnlyList<FlowCompositionCall>> { ["prepare"] = [new() { Flow = new("composed-parent") }] }, TestScope.AccessScopeRef, default));
-        Assert.AreEqual("flow_composition_cycle", cycle.Code);
-        var child = CompositionChild() with { InputSchema = JsonSerializer.SerializeToElement(new { type = "object", properties = new { value = new { type = "string" }, parameters = new { type = "object" } } }) };
-        child = child with { Steps = child.Steps.Select(step => step is InputFlowStepDefinition inputStep ? inputStep with { Schema = child.InputSchema } : step).ToArray() };
-        await CreatePublishedGraphAsync(fixture, "wrong-contract", child);
-        var incompatible = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => compiler.ResolveAsync(template,
-            new Dictionary<string, IReadOnlyList<FlowCompositionCall>> { ["prepare"] = [new() { Flow = new("wrong-contract") }] }, TestScope.AccessScopeRef, default));
-        Assert.AreEqual("flow_composition_contract_incompatible", incompatible.Code);
     }
 
     private static FlowGraphDefinition CompositionTemplate()
