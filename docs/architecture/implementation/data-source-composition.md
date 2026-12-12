@@ -40,12 +40,58 @@ Data Source. Discovery is not offered from the Data Source. A changed reference 
 explicitly; refresh does not rewrite saved pins. Existing profile resources,
 discoveries, targets, acquisitions, Tools and Knowledge consumers are retained.
 
+### Saved input references
+
+Acquisition inputs use `ValueBindingRequirementEditor`, including its existing
+Parameter/Secret pickers and contextual creation. The parameter region appears only
+after selecting an Operation. Service and Operation remain in the same desktop row;
+the service-discovery link does not displace either selector. Storage options reuse
+`FormCheckbox` with the shared switch styling. Data Source and Knowledge continue to
+share `SourceFlowCompositionEditor` and `FlowSequenceEditor` for ordered treatments.
+
+Literal inputs remain in `dataset.acquisition.parameters`. Declared top-level scalar
+inputs may instead appear in `parameterBindings`, for example:
+
+```yaml
+acquisition:
+  operation: # existing exact operation revision reference
+    # ...
+  parameters:
+    gl: FR
+  parameterBindings:
+    - name: q
+      parameter:
+        address: { kind: Parameter, namespace: default, name: news-query }
+        scopeRef: /instance
+    - name: ceid
+      secret:
+        address: { kind: Secret, namespace: default, name: feed-region }
+        scopeRef: /instance
+```
+
+The server adds each reference's `resourceUid`. It rejects duplicate inputs, a literal
+and reference for the same input, missing/replaced resources and unauthorized use.
+Parameters resolve at acquisition admission; accepted values remain stable while a
+new acquisition sees current Parameter values. Secrets remain symbolic in accepted
+acquisition/Flow inputs and resolve only at the server's operation boundary. Rotation
+is observed on the next attempt. The wizard review and YAML retain references only;
+protected output echoes are redacted and request/response body diagnostics are
+suppressed for protected calls. See [ADR-0301](../../decisions/0301-dataset-operation-inputs-use-exact-value-bindings.md).
+
 When transformations are configured, the governed acquisition boundary uses the
 selected Operation's validated output schema if its adapter Flow has no declared
 success schema (for example the dynamic OpenAPI adapter). The schema is pinned
 in the accepted composition. A declared adapter schema still takes precedence;
 ordinary transformation Flows must declare their own output contracts. The
 boundary validates its result before the transformation sequence executes.
+
+Nested object properties use the same per-value editor. A binding keeps the root
+input in `name` and lists exact child property names in an optional `propertyPath`
+array (for example `name: query` with `propertyPath: [where]`). Literal siblings
+remain in `parameters`. Dots and slashes in property names are not path separators.
+Duplicate or overlapping targets, literal collisions, undeclared properties and
+non-object ancestors are rejected. The complete prepared input still passes the
+Operation schema validation. Existing top-level bindings remain unchanged.
 
 Standard DataSource orchestration version `1.0.0` accepts arbitrary business JSON inside its transformation sequence. Raw responses retain their separately pinned Operation contract. At the final JSON storage handoff, an object becomes a singleton collection with its root record contract. `json.explode` explicitly selects a non-empty object array and an exact item Schema, retaining one logical Artifact with multiple immutable members. A derived array contract describes whole content; item Schema evidence belongs to the record contract. Document Storage publishes one row per member, and builtin local Storage writes one physical JSON file per member. Plain arrays and scalars require explicit normalization before JSON storage. The canonical collection is bounded to 100 records and 64 KiB, with narrower Storage limits preserved. Prepared Data Source membership and its deadline are persisted before sealing so recovery retains the same publication identity. See [ADR-0235](../../decisions/0235-json-record-projection.md).
 

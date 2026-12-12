@@ -16,16 +16,19 @@ try {
 var mode = Environment.GetEnvironmentVariable("AGENTSTRATION_DIAGNOSTICS_TEST_MODE");
 string Argument(string name) => args[Array.IndexOf(args, name) + 1];
 var report = Path.Combine(Argument("--results-directory"), Argument("--report-trx-filename"));
+var passed = mode is "failed" or "skipped-minimum" or "skipped" or "unexpected-skip" or "missing-test" ? 1 : 2;
+var total = mode == "missing-test" ? 1 : 2;
 if (mode != "missing")
 {
     File.WriteAllText(report, mode == "invalid" ? "<invalid" : mode == "no-counters" ? "<TestRun />" :
         mode == "invalid-counters" ? "<TestRun><Counters total=\"2\" failed=\"0\" /></TestRun>" :
-        $"<TestRun xmlns=\"http://microsoft.com/schemas/VisualStudio/TeamTest/2010\"><ResultSummary><Counters total=\"2\" passed=\"{(mode is "failed" or "skipped-minimum" ? 1 : 2)}\" failed=\"{(mode == "failed" ? 1 : 0)}\" /></ResultSummary></TestRun>");
+        $"<TestRun xmlns=\"http://microsoft.com/schemas/VisualStudio/TeamTest/2010\"><ResultSummary><Counters total=\"{total}\" passed=\"{passed}\" failed=\"{(mode == "failed" ? 1 : 0)}\" /></ResultSummary></TestRun>");
 }
 Console.WriteLine("PRIVATE_TEST_OUTPUT_SENTINEL");
 Console.Error.WriteLine("PRIVATE_TEST_ERROR_SENTINEL");
 Thread.Sleep(400);
-return mode == "exit" ? 7 : mode == "skipped-minimum" ? 9 : 0;
+return mode == "exit" ? 7 : mode == "skipped-minimum" ||
+    (mode == "skipped" && passed < int.Parse(Argument("--minimum-expected-tests"))) ? 9 : 0;
 '@ | Set-Content (Join-Path $temp 'Program.cs')
     $assemblyRoot = Join-Path $temp 'tests'
     $output = Join-Path $assemblyRoot 'Fixture/bin/Release/net10.0'
@@ -34,19 +37,21 @@ return mode == "exit" ? 7 : mode == "skipped-minimum" ? 9 : 0;
     $summary = Join-Path $temp 'summary.md'
     $env:GITHUB_STEP_SUMMARY = $summary
     $report = Join-Path $temp 'report.json'
-    function Run-Case([string] $Mode, [string[]] $Reasons, [int] $Minimum = 2, [int] $Warning = 0, [int] $Failure = 0) {
+    function Run-Case([string] $Mode, [string[]] $Reasons, [int] $Minimum = 2, [int] $Warning = 0, [int] $Failure = 0, [int] $ExecutedMinimum = 0) {
         $env:AGENTSTRATION_DIAGNOSTICS_TEST_MODE = $Mode
         $caught = $false
         try {
             & (Join-Path $PSScriptRoot 'run-test-module-with-diagnostics.ps1') `
                 -AssemblyPath (Join-Path $output 'Fixture.dll') -ReportPath $report `
-                -MinimumExpectedTests $Minimum -WarningWorkingSetMiB $Warning -FailureWorkingSetMiB $Failure
+                -MinimumExpectedTests $Minimum -MinimumExecutedTests $ExecutedMinimum -WarningWorkingSetMiB $Warning -FailureWorkingSetMiB $Failure
         }
         catch { $caught = $true }
         $result = Get-Content $report -Raw | ConvertFrom-Json
         Require ($caught -eq ($Reasons.Count -gt 0)) "Unexpected failure for $Mode"
         Require (($result.failureReasons -join ',') -eq ($Reasons -join ',')) "Wrong classification for $Mode"
         Require ($result.minimumExpectedTests -eq $Minimum -and $result.warningWorkingSetMiB -eq $Warning -and $result.failureWorkingSetMiB -eq $Failure) 'Budgets or inventory were changed.'
+        $expectedExecutedMinimum = if ($ExecutedMinimum -eq 0) { $Minimum } else { $ExecutedMinimum }
+        Require ($result.minimumExecutedTests -eq $expectedExecutedMinimum -and $result.executedTestCount -eq ($result.passedTestCount + $result.failedTestCount)) 'Executed-test requirement or count was lost.'
         Require ($result.sourceRevision -eq $env:GITHUB_SHA -and $result.runId -eq $env:GITHUB_RUN_ID) 'Run provenance was lost.'
         Require (-not (Get-ChildItem $temp -Filter '*.trx')) 'Raw TRX was retained.'
         Require ((Get-Content $report -Raw) -notmatch 'PRIVATE_TEST_') 'Test payload leaked into diagnostics.'
@@ -64,12 +69,26 @@ return mode == "exit" ? 7 : mode == "skipped-minimum" ? 9 : 0;
     Require ($result.exitCode -eq 7) 'Process exit code was lost.'
     $result = Run-Case 'skipped-minimum' @('test-process-exit', 'test-count-below-minimum')
     Require ($result.testCount -eq 2 -and $result.passedTestCount -eq 1) 'Skipped cases hid the runner minimum shortfall.'
+    $result = Run-Case 'skipped' @() -ExecutedMinimum 1
+    Require ($result.testCount -eq 2 -and $result.executedTestCount -eq 1) 'Expected skips must retain the complete inventory.'
+    $null = Run-Case 'skipped' @('test-process-exit', 'test-count-below-minimum')
+    $null = Run-Case 'unexpected-skip' @('test-count-below-minimum')
+    $null = Run-Case 'missing-test' @('test-count-below-minimum') -ExecutedMinimum 1
+    $null = Run-Case 'skipped' @('test-count-below-minimum') -Minimum 3 -ExecutedMinimum 1
     $null = Run-Case 'passed' @('test-count-below-minimum') -Minimum 3
     $null = Run-Case 'missing' @('test-report-missing', 'test-count-below-minimum')
     $null = Run-Case 'invalid' @('test-report-invalid', 'test-count-below-minimum')
     $null = Run-Case 'no-counters' @('test-report-invalid', 'test-count-below-minimum')
     $null = Run-Case 'invalid-counters' @('test-report-invalid', 'test-count-below-minimum')
     $null = Run-Case 'failed' @('test-failures', 'working-set-budget-exceeded') -Failure 1
+    $caught = $false
+    try {
+        & (Join-Path $PSScriptRoot 'run-test-module-with-diagnostics.ps1') `
+            -AssemblyPath (Join-Path $output 'Fixture.dll') -ReportPath $report `
+            -MinimumExpectedTests 2 -MinimumExecutedTests 3
+    }
+    catch { $caught = $_.Exception.Message -like '*cannot exceed*' }
+    Require $caught 'An executed-test floor greater than the inventory was accepted.'
 
     # Use two copies of the fixture to verify that the first failing report is
     # retained and the following module runs before the batch throws.
@@ -96,6 +115,12 @@ return mode == "exit" ? 7 : mode == "skipped-minimum" ? 9 : 0;
     & (Join-Path $PSScriptRoot 'run-hosted-module-diagnostics.ps1') -AssemblyRoot $assemblyRoot -ReportDirectory $reports -Modules @(
         @{ Name = 'After'; Tests = 2; Warning = 0; Failure = 0 }
     )
+    $env:AGENTSTRATION_DIAGNOSTICS_TEST_MODE = 'skipped'
+    & (Join-Path $PSScriptRoot 'run-hosted-module-diagnostics.ps1') -AssemblyRoot $assemblyRoot -ReportDirectory $reports -Modules @(
+        @{ Name = 'After'; Tests = 2; ExecutedTests = 1; Warning = 0; Failure = 0 }
+    )
+    $last = Get-Content (Join-Path $reports 'After.json') -Raw | ConvertFrom-Json
+    Require ($last.status -eq 'passed' -and $last.testCount -eq 2 -and $last.executedTestCount -eq 1) 'Batch lost the separate inventory and execution requirements.'
     Require ((Get-Content $summary -Raw) -match 'working-set-budget-exceeded') 'Summary omitted failure reasons.'
     Require ((Get-Content $summary -Raw) -notmatch 'PRIVATE_TEST_') 'Test payload leaked into summary.'
     Write-Host 'Hosted diagnostic classification, budget enforcement and complete batch collection passed.'

@@ -4,6 +4,7 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<JsonSchemaInputStrings> Localizer
 
 <section class="schema-input-editor" data-testid="schema-input-editor">
+    @if (ValuePrefix is not null && !UseInlineField) { @ValuePrefix }
     @if (!IsCompactValue)
     {
     <div class="schema-input-toolbar" role="group" aria-label="@Localizer["EditorMode"]">
@@ -22,9 +23,9 @@
     }
     else if (analysis.Root is not null)
     {
-        <JsonSchemaField Schema="@(analysis.Root with { Title = analysis.Root.Title ?? ValueLabel ?? (AllowAnyRoot ? Localizer["JsonValue"].Value : null), Description = Compact ? null : analysis.Root.Description })" Value="document" ValueChanged="ChangeDocumentAsync" Disabled="@(Disabled || ReadOnly)" LockedPaths="lockedPaths" Issues="state.Issues" PreservePresence="AllowAnyRoot" IsPresent="valuePresent" ValueRemoved="RemoveDocumentAsync" Compact="IsCompactValue" />
+        <JsonSchemaField Schema="@(analysis.Root with { Title = analysis.Root.Title ?? ValueLabel ?? (AllowAnyRoot ? Localizer["JsonValue"].Value : null), Description = Compact && !Inline ? null : analysis.Root.Description })" Value="document" ValueChanged="ChangeDocumentAsync" Disabled="@(Disabled || ReadOnly)" LockedPaths="lockedPaths" Issues="state.Issues" PreservePresence="AllowAnyRoot" IsPresent="valuePresent" ValueRemoved="RemoveDocumentAsync" Compact="IsCompactValue" SingleLineText="SingleLineText" Inline="UseInlineField" ValuePrefix="ValuePrefix" ValueActions="AdvancedAction" />
     }
-    @if (IsCompactValue)
+    @if (IsCompactValue && !UseInlineField)
     {
         <div class="schema-value-toolbar">
             @if (rawMode) { <button type="button" class="button-secondary" data-testid="schema-form-mode" disabled="@Disabled" @onclick="ShowForm">@Localizer["EditField"]</button> }
@@ -44,7 +45,12 @@
     [Parameter] public bool AllowAnyRoot { get; set; }
     [Parameter] public bool Required { get; set; } = true;
     [Parameter] public bool Compact { get; set; }
+    [Parameter] public bool SingleLineText { get; set; }
     [Parameter] public string? ValueLabel { get; set; }
+    [Parameter] public bool Inline { get; set; }
+    [Parameter] public RenderFragment? ValuePrefix { get; set; }
+    private bool UseInlineField => Inline && IsCompactValue && !rawMode && analysis.Root?.Kind != JsonSchemaInputKind.Union;
+    private RenderFragment AdvancedAction => @<button type="button" class="button-secondary" data-testid="schema-raw-mode" disabled="@Disabled" @onclick="ShowRaw">@Localizer["AdvancedEditing"]</button>;
     private bool IsCompactValue => Compact && AllowAnyRoot && analysis.CanRender && analysis.Root is { } root && IsSimple(root);
     private static bool IsSimple(JsonSchemaInputNode node) => node.Kind is JsonSchemaInputKind.Text or JsonSchemaInputKind.WholeNumber
         or JsonSchemaInputKind.DecimalNumber or JsonSchemaInputKind.Toggle or JsonSchemaInputKind.NullValue

@@ -12,10 +12,12 @@ $ErrorActionPreference = 'Stop'
 $failedModules = @()
 foreach ($module in $Modules) {
     try {
+        $minimumExecuted = if ($module.ContainsKey('ExecutedTests')) { $module.ExecutedTests } else { $module.Tests }
         & (Join-Path $PSScriptRoot 'run-test-module-with-diagnostics.ps1') `
             -AssemblyPath (Join-Path $AssemblyRoot "$($module.Name)/bin/Release/net10.0/$($module.Name).dll") `
             -ReportPath (Join-Path $ReportDirectory "$($module.Name).json") `
             -MinimumExpectedTests $module.Tests `
+            -MinimumExecutedTests $minimumExecuted `
             -WarningWorkingSetMiB $module.Warning `
             -FailureWorkingSetMiB $module.Failure
     }

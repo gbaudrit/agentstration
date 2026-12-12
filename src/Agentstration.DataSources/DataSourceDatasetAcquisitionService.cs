@@ -128,7 +128,8 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             CorrelationId = string.IsNullOrWhiteSpace(correlationId) ? id : correlationId,
             IdempotencyKey = idempotencyKey,
             RequestHash = hash,
-            Parameters = dataset.Definition.Acquisition.Parameters.Clone(),
+            Parameters = dataset.InvocationParameters.ValueKind == JsonValueKind.Undefined
+                ? dataset.Definition.Acquisition.Parameters.Clone() : dataset.InvocationParameters.Clone(),
             CreatedBy = context.PrincipalId,
             TenantId = context.TenantId,
             WorkspaceId = context.WorkspaceId,
@@ -153,6 +154,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             acquisition.TenantId, acquisition.WorkspaceId, acquisition.CreatedBy)
         {
             LogicalScopeRef = acquisition.LogicalScopeRef,
+            SecretInputs = acquisition.Dataset.SecretInputs,
             Parent = acquisition.ParentFlow,
             CompositionDefinitionUseScopes = acquisition.Dataset!.Composition is not null
                 ? new Dictionary<string, ResourceScopeRef> { ["acquisition"] = acquisition.Dataset.OperationFlow!.DefinitionUseScopeRef ?? acquisition.Dataset.Operation.ScopeRef!.Value }

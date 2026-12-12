@@ -284,6 +284,19 @@
   <data name="SourceDiscard" xml:space="preserve"><value>Discard</value></data>
   <data name="SourceSettingValue" xml:space="preserve"><value>Value</value></data>
   <data name="SourceNamespaceInvalid" xml:space="preserve"><value>Enter a valid namespace.</value></data>
+  <data name="DatasetParametersTitle" xml:space="preserve"><value>Operation parameters</value></data>
+  <data name="DatasetBoundParametersHelp" xml:space="preserve"><value>Enter a value or select a Parameter or Secret.</value></data>
+  <data name="DatasetValueReferencesUnavailable" xml:space="preserve"><value>Some value references could not be loaded. You can still enter a literal value.</value></data>
+  <data name="DatasetParameterBindingInvalid" xml:space="preserve"><value>An operation parameter reference is invalid, unavailable or no longer authorized. Review the selected Parameter or Secret.</value></data>
+  <data name="DatasetParameterReference" xml:space="preserve"><value>Parameter reference</value></data>
+  <data name="DatasetSecretReference" xml:space="preserve"><value>Secret reference</value></data>
+  <data name="SequenceTransformationsTitle" xml:space="preserve"><value>Processing steps</value></data>
+  <data name="SequenceEmptyTitle" xml:space="preserve"><value>No processing steps</value></data>
+  <data name="WizardHistoryLabel" xml:space="preserve"><value>Acquisition history</value></data>
+  <data name="DatasetLiteralJson" xml:space="preserve"><value>Literal values (JSON)</value></data>
+  <data name="SequenceTextInputHelp" xml:space="preserve"><value>This function expects text from the previous step. If that step returns a JSON object, first add JSON selection to extract the text field (for an HTTP response: /content).</value></data>
+  <data name="SequenceFunctionInputIncompatible" xml:space="preserve"><value>A transformation function cannot accept the previous step’s result. Use JSON selection or projection to supply a value that matches its input contract.</value></data>
+  <data name="SequenceAcquisitionContentHelp" xml:space="preserve"><value>This transformation receives the text content of the acquisition response. This selection is fixed when saved.</value></data>
   <data name="Preview.Tree" xml:space="preserve"><value>Tree</value></data>
   <data name="Preview.JsonSource" xml:space="preserve"><value>JSON source</value></data>
   <data name="Preview.Property" xml:space="preserve"><value>Property</value></data>
@@ -353,11 +366,8 @@
   <data name="Preview.RawSampleId" xml:space="preserve"><value>Raw Data Source sample ID</value></data>
   <data name="Preview.PrepareSourceHelp" xml:space="preserve"><value>Acquire a raw sample explicitly on the Data Source, then paste its ID here. Preparation applies that saved Data Source sequence once without publishing production content.</value></data>
   <data name="Preview.PrepareSource" xml:space="preserve"><value>Prepare the Data Source result</value></data>
-<data name="SequenceTextInputHelp" xml:space="preserve"><value>This function expects text from the previous step. If that step returns a JSON object, first add JSON selection to extract the text field (for an HTTP response: /content).</value></data>
 
-<data name="SequenceFunctionInputIncompatible" xml:space="preserve"><value>A transformation function cannot accept the previous step’s result. Use JSON selection or projection to supply a value that matches its input contract.</value></data>
 
-<data name="SequenceAcquisitionContentHelp" xml:space="preserve"><value>This transformation receives the text content of the acquisition response. This selection is fixed when saved.</value></data>
 
   <data name="Preview.ReplaceSample" xml:space="preserve"><value>Replace sample</value></data>
   <data name="Preview.SampleMissing" xml:space="preserve"><value>No sample acquired</value></data>

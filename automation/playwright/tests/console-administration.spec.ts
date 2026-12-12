@@ -51,3 +51,28 @@ test('Console navigation adapts to a mobile viewport @smoke @responsive', async 
   await expect(page.getByTestId(TestIds.console.commandTrigger)).toBeHidden();
   await expect(page.getByTestId(TestIds.console.breadcrumb)).toBeHidden();
 });
+
+test('restoring language completes shell initialization before leaving profile @smoke @responsive', async ({ page, product }) => {
+  const pages = new ProductPages(page);
+  await authenticateConsole({ ...product, pages, checkpoint: ignoreCheckpoints }, {});
+  const shell = page.getByTestId(TestIds.console.shell);
+  await expect(shell).toHaveAttribute('data-preferences-ready', 'true');
+  let delayedImports = 0;
+  await page.route('**/context-selector*.js', async route => {
+    if (new URL(route.request().frame().url()).pathname === '/settings/profile') {
+      delayedImports++;
+      await new Promise(resolve => setTimeout(resolve, 1_500));
+    }
+    await route.continue();
+  });
+  try {
+    await pages.consoleAdministration.restoreLanguage(product.consoleUrl, 'fr-FR');
+    // Snapshot the helper's return state: an auto-wait here would hide its early return.
+    expect(await shell.getAttribute('data-preferences-ready')).toBe('true');
+    expect(delayedImports).toBeGreaterThan(0);
+    await pages.consoleAdministration.open(product.consoleUrl, '/settings', 'settings');
+    await pages.consoleAdministration.assertNavigationLocale(ExpectedTextByLocale['fr-FR'].navigation);
+  } finally {
+    await pages.consoleAdministration.restoreLanguage(product.consoleUrl, 'en-US');
+  }
+});

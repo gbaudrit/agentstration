@@ -242,3 +242,10 @@
     .schema-scalar-union { grid-template-columns: minmax(0, 1fr); }
     .schema-field ::deep select, .schema-discriminated ::deep input { font-size: 1rem; }
 }
+
+.schema-inline-value { display: grid; grid-template-columns: minmax(11rem, .35fr) minmax(0, 1fr) auto; gap: .5rem; align-items: start; }
+.schema-inline-control { min-width: 0; }
+@container (max-width: 480px) {
+    .schema-inline-value { grid-template-columns: minmax(0, 1fr) auto; }
+    .schema-inline-value ::deep > .clearable-field { grid-column: 1 / -1; }
+}

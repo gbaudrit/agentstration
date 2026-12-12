@@ -2,5 +2,10 @@
 .contextual-binding-target > label { display: grid; gap: 6px; }
 .contextual-binding-target > button { justify-self: start; }
 .binding-requirement > .form-grid { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
-.binding-source { max-width: 28rem; }
-.binding-value-editor { min-width: 0; }
+.binding-value-editor, .binding-inline-control { min-width: 0; }
+.binding-requirement-compact { min-width: 0; }
+.binding-inline-value { display: grid; grid-template-columns: minmax(11rem, .35fr) minmax(0, 1fr) auto; gap: .5rem; align-items: start; }
+@media (max-width: 480px) {
+    .binding-inline-value { grid-template-columns: minmax(0, 1fr) auto; }
+    .binding-inline-value ::deep > .clearable-field { grid-column: 1 / -1; }
+}
