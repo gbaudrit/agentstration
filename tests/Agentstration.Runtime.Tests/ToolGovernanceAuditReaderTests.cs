@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agentstration.Flows;
+using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Flows.Storage.Sqlite;
 using Agentstration.Identity;
@@ -333,9 +334,10 @@ public sealed class ToolGovernanceAuditReaderTests
             { Response = capture }, default);
             var modelResult = JsonSerializer.Deserialize<JsonElement>("""{"corpus":{"reference":"fixture:corpus"}}""");
             using var model = new ToolInputModel();
+            var executionScope = new RuntimeReadScope(Principal) { AllowCapture = true };
             var gateway = new RuntimeWorkerOperationGateway(model, null!, null!, states, flowRuns, null!, null!, null!, null!,
-                TimeProvider.System, requestContext, NullLogger<RuntimeWorkerOperationGateway>.Instance, null!,
-                runtimeRuns: runtimeRuns, captures: captures, captureOptions: new());
+                TimeProvider.System, requestContext, NullLogger<RuntimeWorkerOperationGateway>.Instance, executionScope,
+                runtimeRuns: runtimeRuns, captures: captures, captureOptions: new(), runtimeExecutionScope: executionScope);
             var agent = new RuntimeExecutionAgentMaterial("agent-material", "agent", Guid.NewGuid(), "agent", 1, "revision",
                 "hash", "handler", "Agent", "Agent", "Instructions", "default-reasoning", ResourceNamespace.Default, []);
             var request = new RuntimeGovernedModelRequest(agent,
@@ -346,6 +348,8 @@ public sealed class ToolGovernanceAuditReaderTests
             await gateway.InvokeModelAsync(request, default);
             await gateway.InvokeModelAsync(request with { AllowToolInputCapture = false }, default);
             await gateway.InvokeModelAsync(request with { Options = new() }, default);
+            executionScope.AllowCapture = false;
+            await gateway.InvokeModelAsync(request, default);
             Assert.IsTrue(JsonElement.DeepEquals(modelResult, model.ReceivedToolResult));
 
             Guid modelCallId;
@@ -354,7 +358,7 @@ public sealed class ToolGovernanceAuditReaderTests
             {
                 var history = await flowRuns.ListRunEventsExactAsync(scope, runId, 0, default);
                 var modelCalls = history.Select(FlowModelCall.Read).OfType<FlowModelCall>().ToArray();
-                Assert.HasCount(3, modelCalls);
+                Assert.HasCount(4, modelCalls);
                 modelCallId = modelCalls.Single(call => call.HasPrompt && call.HasToolInput).Id;
                 uncaptured = modelCalls.Where(call => call.Id != modelCallId).Select(call => call.Id).ToArray();
             }
@@ -362,7 +366,7 @@ public sealed class ToolGovernanceAuditReaderTests
             {
                 var history = await runtimeRuns.ListEventsExactAsync(scope, runId, 0, default);
                 var modelCalls = history.Select(item => item.ModelCall).OfType<RuntimeModelCall>().ToArray();
-                Assert.HasCount(3, modelCalls);
+                Assert.HasCount(4, modelCalls);
                 modelCallId = modelCalls.Single(call => call.HasPrompt && call.HasToolInput).Id;
                 uncaptured = modelCalls.Where(call => call.Id != modelCallId).Select(call => call.Id).ToArray();
             }
@@ -419,16 +423,25 @@ public sealed class ToolGovernanceAuditReaderTests
         });
     }
 
-    private sealed class RuntimeReadScope(params Guid[] readers) : IRuntimeRunExecutionScope
+    private sealed class RuntimeReadScope(params Guid[] readers) : IRuntimeRunExecutionScope, IFlowRunExecutionScope
     {
+        public bool AllowCapture { get; set; }
+
         public ValueTask ValidateReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
             readers.Contains(scope.PrincipalId) ? ValueTask.CompletedTask
                 : ValueTask.FromException(new RuntimeRunValidationException("runtime_run_authorization_denied", "Run read denied."));
 
         public ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => throw new NotSupportedException();
         public ValueTask ValidateDeleteAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public ValueTask ValidatePromptCaptureAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => CheckCapture(scope.PrincipalId);
+        public ValueTask ValidatePromptCaptureAsync(FlowRunScope scope, CancellationToken cancellationToken) => CheckCapture(scope.PrincipalId);
+        public ValueTask ValidateAsync(FlowRunScope scope, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public IDisposable Enter(RuntimeRunScope scope) => throw new NotSupportedException();
+        public IDisposable Enter(FlowRunScope scope) => throw new NotSupportedException();
+
+        private ValueTask CheckCapture(Guid principalId) => AllowCapture && readers.Contains(principalId)
+            ? ValueTask.CompletedTask : ValueTask.FromException(new AuthorizationDeniedException(DiagnosticsPayloadAccess.CapturePrompt));
     }
 
     private sealed class ToolInputModel : IChatClientResolver, IChatClient
