@@ -8,7 +8,6 @@
     <Project Path="tests/Agentstration.Management.Sources.Tests/Agentstration.Management.Sources.Tests.csproj" />
     <Project Path="tests/Agentstration.Management.Security.Tests/Agentstration.Management.Security.Tests.csproj" />
     <Project Path="tests/Agentstration.Runtime.Tests/Agentstration.Runtime.Tests.csproj" />
-    <Project Path="tests/Agentstration.Runtime.ToolCalls.Tests/Agentstration.Runtime.ToolCalls.Tests.csproj" />
     <Project Path="tests/Agentstration.Extensions.Git.Tests/Agentstration.Extensions.Git.Tests.csproj" />
     <Project Path="tests/Agentstration.Extensions.Utilities.Tests/Agentstration.Extensions.Utilities.Tests.csproj" />
     <Project Path="tests/Agentstration.Http.Diagnostics.Tests/Agentstration.Http.Diagnostics.Tests.csproj" />
