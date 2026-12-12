@@ -398,8 +398,8 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 300. [ADR-0300 — Knowledge retains exact DataSpace publications (proposed)](0300-knowledge-retains-dataspace-publications.md)
 
-300. [ADR-0300 — Experimental deferred Knowledge suspends an AWP assignment (proposed)](0300-experimental-awp-deferred-knowledge-suspends-an-assignment.md)
 301. [ADR-0301 — Tool execution policy is part of publication](0301-tool-execution-policy-is-part-of-publication.md)
+
 302. [ADR-0302 — Deferred Tools suspend direct Runtime Runs](0302-deferred-tools-suspend-direct-runtime-runs.md)
 
 303. [ADR-0303 — Suspended Tool batches resume in call order](0303-suspended-tool-batches-resume-in-call-order.md)
@@ -411,3 +411,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 306. [ADR-0306 — Sequential workflows resume a whole assignment](0306-sequential-workflows-resume-a-whole-assignment.md)
 
 307. [ADR-0307 — Durable Tool dispatch preserves Run authority](0307-durable-tool-dispatch-preserves-run-authority.md)
+
+308. [ADR-0308 — Experimental deferred Knowledge suspends an AWP assignment (proposed)](0308-experimental-awp-deferred-knowledge-suspends-an-assignment.md)

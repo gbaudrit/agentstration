@@ -1,4 +1,4 @@
-# ADR-0300 — Experimental deferred Knowledge suspends an AWP assignment
+# ADR-0308 — Experimental deferred Knowledge suspends an AWP assignment
 
 ## Status
 

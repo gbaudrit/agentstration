@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-The [experimental implementation](0300-experimental-awp-deferred-knowledge-suspends-an-assignment.md) proved that an AWP worker can relinquish an assignment while the authority invokes a Tool. The published execution policy enables the production path for compatible direct Agent Runs. See [#1558](https://github.com/gbaudrit/agentstration/issues/1558).
+The [experimental implementation](0308-experimental-awp-deferred-knowledge-suspends-an-assignment.md) proved that an AWP worker can relinquish an assignment while the authority invokes a Tool. The published execution policy enables the production path for compatible direct Agent Runs. See [#1558](https://github.com/gbaudrit/agentstration/issues/1558).
 
 ## Decision
 
