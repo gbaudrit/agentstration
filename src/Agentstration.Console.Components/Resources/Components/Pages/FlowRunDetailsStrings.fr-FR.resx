@@ -376,4 +376,10 @@
   <data name="Event.ModelCallCompleted" xml:space="preserve"><value>{0} · Appel au modèle terminé</value></data>
   <data name="CausalRunCount.One"><value>{0} exécution de Flow</value></data>
   <data name="CausalRunCount.Many"><value>{0} exécutions de Flow</value></data>
+  <data name="AgentActivity.FlowRunCreated" xml:space="preserve"><value>Exécution d’agent créée</value></data>
+  <data name="AgentActivity.FlowRunStarted" xml:space="preserve"><value>Exécution d’agent démarrée</value></data>
+  <data name="AgentActivity.FlowRunCompleted" xml:space="preserve"><value>Exécution d’agent terminée</value></data>
+  <data name="AgentActivity.FlowRunFailed" xml:space="preserve"><value>Échec de l’exécution d’agent</value></data>
+  <data name="AgentActivity.FlowRunCancelled" xml:space="preserve"><value>Exécution d’agent annulée</value></data>
+  <data name="AgentActivity.FlowRunTimedOut" xml:space="preserve"><value>Délai de l’exécution d’agent dépassé</value></data>
 </root>

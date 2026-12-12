@@ -73,6 +73,7 @@ public sealed record FlowModelCall(
     string? Provider = null, string? Model = null)
 {
     public bool HasToolInput { get; init; }
+    public bool HasPrompt { get; init; }
 
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
 
@@ -186,6 +187,7 @@ public sealed record FlowRun
     public string? CausalParentStepName { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
+    public bool PersistModelPrompt { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, ResourceScopeRef>? CompositionDefinitionUseScopes { get; init; }
     public FlowProcessRunOrigin? ProcessOrigin { get; init; }

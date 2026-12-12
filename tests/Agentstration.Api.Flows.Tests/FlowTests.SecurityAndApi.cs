@@ -413,11 +413,11 @@ public sealed partial class FlowTests
         Assert.AreEqual(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/flows", definition, JsonOptions)).StatusCode);
         Assert.AreEqual(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/flows/idempotent-api-flow/versions", new CreateFlowVersionRequest("1.0.0"))).StatusCode);
 
-        static HttpRequestMessage Request(int value, bool retainToolResponses = true)
+        static HttpRequestMessage Request(int value, bool retainToolResponses = true, bool retainModelPrompt = true)
         {
             var message = new HttpRequestMessage(HttpMethod.Post, "/api/flows/idempotent-api-flow/runs")
             {
-                Content = JsonContent.Create(new CreateFlowRunRequest(JsonSerializer.SerializeToElement(new { value })) { PersistToolArguments = retainToolResponses, PersistToolResponses = retainToolResponses }, options: JsonOptions)
+                Content = JsonContent.Create(new CreateFlowRunRequest(JsonSerializer.SerializeToElement(new { value })) { PersistToolArguments = retainToolResponses, PersistToolResponses = retainToolResponses, PersistModelPrompt = retainModelPrompt }, options: JsonOptions)
             };
             message.Headers.Add("Idempotency-Key", "api-request-42");
             message.Headers.Add("X-Causation-Id", "external-request-42");
@@ -438,6 +438,7 @@ public sealed partial class FlowTests
         Assert.AreEqual(true, first?.PersistToolArguments);
         Assert.AreEqual(true, first?.PersistToolResponses);
         Assert.AreEqual(true, second?.PersistToolResponses);
+        Assert.AreEqual(true, second?.PersistModelPrompt);
 
         var workspace = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var work = factory.Services.GetRequiredService<IWorkItemRepository>();
@@ -452,6 +453,9 @@ public sealed partial class FlowTests
         using var differingRetention = Request(1, retainToolResponses: false);
         using var retentionConflict = await client.SendAsync(differingRetention);
         Assert.AreEqual(HttpStatusCode.Conflict, retentionConflict.StatusCode);
+        using var differingPromptRetention = Request(1, retainModelPrompt: false);
+        using var promptRetentionConflict = await client.SendAsync(differingPromptRetention);
+        Assert.AreEqual(HttpStatusCode.Conflict, promptRetentionConflict.StatusCode);
     }
 
     [TestMethod]
@@ -731,13 +735,14 @@ public sealed partial class FlowTests
         Assert.AreEqual("flow-input", contractFailure.RootElement.GetProperty("contractFailure").GetProperty("boundary").GetString());
 
         using var input = JsonDocument.Parse("""{"prompt":"Review this SQL query"}""");
-        using var acceptedRun = await client.PostAsJsonAsync("/api/flows/designer-api-flow/draft/runs", new CreateFlowRunRequest(input.RootElement.Clone()) { PersistToolArguments = true, PersistToolResponses = true }, JsonOptions);
+        using var acceptedRun = await client.PostAsJsonAsync("/api/flows/designer-api-flow/draft/runs", new CreateFlowRunRequest(input.RootElement.Clone()) { PersistToolArguments = true, PersistToolResponses = true, PersistModelPrompt = true }, JsonOptions);
         Assert.AreEqual(HttpStatusCode.Accepted, acceptedRun.StatusCode);
         var run = await acceptedRun.Content.ReadFromJsonAsync<FlowRun>(JsonOptions);
         Assert.AreEqual(FlowDefinitionState.Draft, run!.DefinitionState);
         Assert.AreEqual(2L, run.DraftRevision);
         Assert.AreEqual(true, run.PersistToolArguments);
         Assert.AreEqual(true, run.PersistToolResponses);
+        Assert.IsTrue(run.PersistModelPrompt);
         Assert.IsFalse(string.IsNullOrWhiteSpace(run.DefinitionHash));
         Assert.IsFalse(string.IsNullOrWhiteSpace(run.DefinitionSnapshotId));
 

@@ -137,7 +137,8 @@ public sealed class LocalWorkExecutionWorker(
                 scope)
             {
                 PersistToolArguments = RootFlowSubmissionService.ReadToolArgumentRetention(execution.Request.Metadata),
-                PersistToolResponses = RootFlowSubmissionService.ReadToolResponseRetention(execution.Request.Metadata)
+                PersistToolResponses = RootFlowSubmissionService.ReadToolResponseRetention(execution.Request.Metadata),
+                PersistModelPrompt = RootFlowSubmissionService.ReadModelPromptRetention(execution.Request.Metadata)
             }, cancellationToken);
             created = ensured.Run;
         }

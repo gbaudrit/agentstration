@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Agentstration.Resources;
 using Agentstration.Schemas;
@@ -37,6 +39,20 @@ public sealed record RuntimeModelCall(
     string? Provider = null, string? Model = null)
 {
     public bool HasToolInput { get; init; }
+    public bool HasPrompt { get; init; }
+    public IReadOnlyList<Guid> RequestedToolCallIds { get; init; } = [];
+    public IReadOnlyList<Guid> ReceivedToolCallIds { get; init; } = [];
+}
+
+public static class RuntimeToolCallIdentity
+{
+    public static Guid FromModelCallId(string value)
+    {
+        if (Guid.TryParse(value, out var parsed) && parsed != Guid.Empty) return parsed;
+        Span<byte> hash = stackalloc byte[32];
+        SHA256.HashData(Encoding.UTF8.GetBytes(value), hash);
+        return new Guid(hash[..16]);
+    }
 }
 
 public sealed record RuntimeGovernedModelResponse(
@@ -71,6 +87,7 @@ public sealed record RuntimeGovernedToolRequest(
     JsonElement? Arguments,
     bool? PersistArguments)
 {
+    public Guid? InvocationRequestId { get; init; }
     public string? StepName { get; init; }
     public bool? PersistResponse { get; init; }
     public bool HasSecretInputs { get; init; }
