@@ -96,3 +96,42 @@ dotnet tests/Agentstration.Infrastructure.Tests/bin/Release/net10.0/Agentstratio
   --filter 'FullyQualifiedName~ProjectionSequenceFailuresFollowTheBindingPolicy|FullyQualifiedName~PreviewReusesConsumedSamplesAndAppliesRequiredPolicies' \
   --minimum-expected-tests 5 --progress off
 ```
+
+## Dataset Artifact expansion
+
+The two rows of `ProjectedRecordsExpandIntoIndependentDataSourceArtifactsAndConsumedInputs` at `eec62164` both analyzed and replayed the same authoring sequence, then exercised distinct direct and retained publication paths. The authoring and consumed-member rules now run in one Fast component case. The real deployment paths run together in one integration case with a host and an AWP worker shared by two independently named Data Sources.
+
+| Original behavior | Evidence after migration |
+| --- | --- |
+| Authoring analyzes the root array, preserves the projected item schema, including the optional property, and expands the replay into two independently identified inline Artifacts with derivation evidence. | `DataSourceArtifactExpansionTests.ProjectedSequenceExpandsAndConsumesIndependentObjectsWithDerivedContracts` invokes the real sequence analyzer, schema binding resolver, replay and native handlers for JSON explode, JSON projection and Artifact explode. It checks ordered object contents, the required and optional fields, separate identities, provenance and individual contracts. |
+| Knowledge consumes each expanded member as an individual object with its own identity and data contract. | The same Fast case exercises the real expanded-output decoder and consumed Artifact mapping for both direct handoff and stored manifest identifiers. It checks each payload and digest with no collection record contract on either member. |
+| The retained acquisition seals its publication, registers two separate Artifacts, can replay an identical registration and rejects a conflicting derivation. Its exact bytes and consumed sample are readable. | `ExpandedArtifactsFromStoredAndDirectInputsPublishTogether` acquires the retained input through HTTP. It verifies the real seal, registered receipt identities, per-member readback, register-or-replay semantics and consumed sample contract. |
+| The direct Data Source yields two objects with no stored manifest, and both acquisition modes feed Knowledge. | The same integration case resolves the direct acquisition through Knowledge, reads the actual request-bound handoff, compares it with the retained record set and checks that each binding contributes two Artifacts to the active Snapshot. The retained input reuses its already-published acquisition and the direct input runs one acquisition. |
+
+The Fast case uses two Moq doubles for the exact function catalogue and resource access decision. Production schema, JSON, replay and consumption code run in process. The combined integration scenario keeps the exact source identities and provenance of both inputs while sharing application startup.
+
+### Focused expansion replay
+
+The before revision is `eec62164`. Each selection ran in three fresh .NET 10 MSTest processes from Release builds on the same Debian 13 machine with the PostgreSQL opt-in unset. Wall time includes runner startup, fixture and execution. Restore and compilation are excluded. Each selected case passed in TRX. The hosting diagnostic hook counted both builds and starts.
+
+| Selection | Cases | Wall times | Median | Hosts built and started |
+| --- | ---: | --- | ---: | ---: |
+| Before, DataSources API | 2 | 17.778 s, 18.770 s, 18.443 s | 18.443 s | 2 |
+| After, DataSources API | 1 | 13.836 s, 12.850 s, 12.822 s | 12.850 s | 1 |
+| After, Infrastructure Fast | 1 | 0.651 s, 0.633 s, 0.638 s | 0.638 s | 0 |
+
+The sum of project medians fell from **18.443 s to 13.488 s**, a gain of **4.955 s (26.9%)** for the selected cases. The Fast result includes runner startup and the retained integration result includes both publication paths. The DataSources API assembly discovers 106 cases against its existing CI minimum of 82. The component and four adjacent schema cases passed with four MSTest workers in method-level parallel mode.
+
+From the repository root, build each revision in Release and run the matching command three times. Add `--report-trx` to capture the case results.
+
+```sh
+dotnet tests/Agentstration.Api.DataSources.Tests/bin/Release/net10.0/Agentstration.Api.DataSources.Tests.dll \
+  --filter 'FullyQualifiedName~ProjectedRecordsExpandIntoIndependentDataSourceArtifactsAndConsumedInputs' \
+  --minimum-expected-tests 2 --progress off
+dotnet tests/Agentstration.Api.DataSources.Tests/bin/Release/net10.0/Agentstration.Api.DataSources.Tests.dll \
+  --filter 'FullyQualifiedName~ExpandedArtifactsFromStoredAndDirectInputsPublishTogether' \
+  --minimum-expected-tests 1 --progress off
+dotnet tests/Agentstration.Infrastructure.Tests/bin/Release/net10.0/Agentstration.Infrastructure.Tests.dll \
+  --filter 'FullyQualifiedName~DataSourceArtifactExpansionTests' \
+  --minimum-expected-tests 1 --progress off
+```
