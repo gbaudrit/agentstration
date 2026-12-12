@@ -21,8 +21,12 @@ internal sealed class ConnectedServiceRawOperationExecutor(
     IHttpClientFactory clients, BuiltinHttpOperationExecutor httpOperations, IRequestContextScopeFactory requestScopes, IExtensionConfigurationSynchronizer? configurationSynchronizer = null)
     : ISourceOperationSampleExecutor
 {
-    public async Task<JsonElement> ExecuteAsync(Agentstration.DataSources.Contracts.DataSourceOperationAcquisitionBinding binding,
+    public Task<JsonElement> ExecuteAsync(Agentstration.DataSources.Contracts.DataSourceOperationAcquisitionBinding binding,
         ResourceScopeRef consumer, string correlationId, CancellationToken cancellationToken)
+        => ExecuteAsync(binding, consumer, correlationId, false, cancellationToken);
+
+    public async Task<JsonElement> ExecuteAsync(Agentstration.DataSources.Contracts.DataSourceOperationAcquisitionBinding binding,
+        ResourceScopeRef consumer, string correlationId, bool sensitivePayload, CancellationToken cancellationToken)
     {
         var (operation, operationContract) = await operations.ResolveAsync(binding.Operation, consumer, true, cancellationToken);
         if (operationContract.Acquisition is not { } acquisitionAdapter
@@ -53,7 +57,7 @@ internal sealed class ConnectedServiceRawOperationExecutor(
             && operationVersion.Invocation.ProviderOperationId == BuiltinHttpOperation.ProviderOperationId)
         {
             var result = await httpOperations.AcquireAsync(service, operation, binding.Parameters,
-                new(consumer, operation.Address), cancellationToken);
+                new(consumer, operation.Address), cancellationToken, sensitivePayload);
             return result;
         }
         var manager = type.Governance?.ManagedBy;
@@ -71,7 +75,9 @@ internal sealed class ConnectedServiceRawOperationExecutor(
         if (configurationSynchronizer is not null) await configurationSynchronizer.EnsureAsync(registration, cancellationToken);
         using var http = clients.CreateClient("agentstration-aep");
         http.BaseAddress = registration.Definition.Endpoint;
-        var client = new AepClient(http, AepExtensionCredentials.Create(registration, secrets),
+        using var protectedHttp = sensitivePayload
+            ? new HttpClient(new ProtectedRequestHandler(http)) { BaseAddress = http.BaseAddress, Timeout = http.Timeout } : null;
+        var client = new AepClient(protectedHttp ?? http, AepExtensionCredentials.Create(registration, secrets),
             expectedExtensionId: registration.Definition.ExpectedExtensionId);
         var manifest = await client.DiscoverAsync(cancellationToken);
         if (!manifest.Capabilities.TryGetValue(AepConnectedServiceAcquisitionProtocol.Capability, out var capability)
@@ -100,4 +106,18 @@ internal sealed class ConnectedServiceRawOperationExecutor(
         }, cancellationToken))!.Value;
     }
     private static DataSourceAcquisitionException Error(string code) => new(code, "Connected Service acquisition could not be completed.");
+
+    internal sealed class ProtectedRequestHandler(HttpClient client) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            // HttpClient marks a message sent before invoking its handler; forwarding needs a fresh envelope.
+            using var forwarded = new HttpRequestMessage(request.Method, request.RequestUri)
+            { Content = request.Content, Version = request.Version, VersionPolicy = request.VersionPolicy };
+            foreach (var header in request.Headers) forwarded.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            foreach (var option in request.Options) forwarded.Options.Set(new HttpRequestOptionsKey<object?>(option.Key), option.Value);
+            forwarded.Options.Set(new HttpRequestOptionsKey<bool>(Agentstration.Http.Diagnostics.HttpDiagnosticsExtensions.SensitivePayloadKey), true);
+            return await client.SendAsync(forwarded, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        }
+    }
 }

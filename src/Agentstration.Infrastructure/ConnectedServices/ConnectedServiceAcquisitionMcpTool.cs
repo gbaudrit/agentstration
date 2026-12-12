@@ -16,7 +16,7 @@ namespace Agentstration.Infrastructure.ConnectedServices;
 
 internal sealed class ConnectedServiceAcquisitionExecutor(DataSourceDatasetAcquisitionService acquisitions,
     ConnectedServiceRawOperationExecutor operationExecutor, ICurrentRequestContext current,
-    Agentstration.Schemas.ISchemaFormatRegistry formats)
+    Agentstration.Schemas.ISchemaFormatRegistry formats, ISecretInputResolver inputSecrets)
 {
     public async Task<JsonElement?> ExecuteAsync(InternalMcpToolInvocation invocation, CancellationToken cancellationToken)
     {
@@ -24,7 +24,8 @@ internal sealed class ConnectedServiceAcquisitionExecutor(DataSourceDatasetAcqui
             || current.AccessMode is not (ControlPlaneAccessMode.Workspace or ControlPlaneAccessMode.Instance or ControlPlaneAccessMode.TenantAdministration))
             throw new DataSourceAcquisitionException("connected_service_acquisition_execution_denied", "An accepted governed acquisition is required.");
         var context = current.Current;
-        if (context.PrincipalId != invocation.PrincipalId || context.TenantId != invocation.TenantId || context.WorkspaceId != invocation.WorkspaceId.Value)
+        if (context.PrincipalId == Guid.Empty || context.TenantId == Guid.Empty || context.WorkspaceId == Guid.Empty
+            || context.PrincipalId != invocation.PrincipalId || context.TenantId != invocation.TenantId || context.WorkspaceId != invocation.WorkspaceId.Value)
             throw new DataSourceAcquisitionException("connected_service_acquisition_execution_denied", "The execution context does not match the invocation.");
         var consumer = current.AccessMode switch
         {
@@ -33,16 +34,24 @@ internal sealed class ConnectedServiceAcquisitionExecutor(DataSourceDatasetAcqui
             _ => ResourceScopeRef.Workspace(context.WorkspaceId)
         };
         var acquisition = await acquisitions.GetExecutionAsync(invocation.Arguments.GetProperty("acquisitionId").GetString()!, invocation.RunId, cancellationToken);
+        using var resolvedInputs = await inputSecrets.ResolveAsync(acquisition.Parameters, acquisition.Dataset!.SecretInputs, cancellationToken);
         try
         {
-            var result = await operationExecutor.ExecuteAsync(acquisition.Dataset!.Definition.Acquisition, consumer, acquisition.CorrelationId, cancellationToken);
+            DataSourceDatasetCompositionService.ValidateValue(acquisition.Dataset.InputSchema, resolvedInputs.Value);
+            var result = await operationExecutor.ExecuteAsync(acquisition.Dataset.Definition.Acquisition with { Parameters = resolvedInputs.Value },
+                consumer, acquisition.CorrelationId, resolvedInputs.IsSensitive, cancellationToken);
             var adapter = acquisition.Dataset.OperationType.Acquisition!;
             DataSourceDatasetCompositionService.ValidateValue(acquisition.Dataset.Operation.Definition.Definition.GetProperty(adapter.OutputSchemaProperty), result);
-            DataSourceDatasetCompositionService.ValidateOperationOutput(acquisition.Dataset, result, invocation.RunId);
             var content = await OperationContentValidation.ValidateAsync(acquisition.Dataset.Operation.Definition.AdoptedContentContract, result, formats, cancellationToken);
             if (!content.IsValid) throw new DataSourceAcquisitionException(content.Issues[0].Code, "The native operation content does not satisfy its adopted contract.");
-            return result;
+            var protectedOutput = resolvedInputs.Protect(result);
+            var output = protectedOutput is null ? (JsonElement?)null : SecretInputs.Rewrite(protectedOutput.Value,
+                value => SecretInputs.IsReference(value, acquisition.Dataset.SecretInputs) ? JsonSerializer.SerializeToElement("[REDACTED]") : null);
+            if (output is { } safeResult) DataSourceDatasetCompositionService.ValidateOperationOutput(acquisition.Dataset, safeResult, invocation.RunId);
+            return output;
         }
+        catch (Exception exception) when (resolvedInputs.IsSensitive && exception is not OperationCanceledException)
+        { throw new DataSourceAcquisitionException("data_source_protected_acquisition_failed", "Connected Service acquisition could not be completed."); }
         catch (AepProtocolException) { throw new DataSourceAcquisitionException("connected_service_provider_acquisition_failed", "Connected Service acquisition could not be completed."); }
         catch (HttpRequestException) { throw new DataSourceAcquisitionException("connected_service_provider_unavailable", "Connected Service acquisition could not be completed."); }
     }

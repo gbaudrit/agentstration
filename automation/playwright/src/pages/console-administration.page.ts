@@ -65,19 +65,27 @@ export class ConsoleAdministrationPage {
   }
 
   public async restoreLanguage(consoleUrl: string, language: 'en-US' | 'fr-FR'): Promise<void> {
+    // Dispose the previous circuit before changing its preferences through the API.
+    // A pending preferred-culture redirect must not replace the new profile page.
+    await this.page.goto('about:blank');
     const response = await this.page.request.put(`${consoleUrl}/api/identity/preferences`, {
       data: { theme: 'Dark', language },
     });
     if (!response.ok()) throw new Error(`Preference cleanup returned HTTP ${response.status()}.`);
     const culture = await this.page.request.get(`${consoleUrl}/_culture?culture=${encodeURIComponent(language)}&returnUrl=${encodeURIComponent('/settings/profile')}`);
     if (!culture.ok()) throw new Error(`Culture cleanup returned HTTP ${culture.status()}.`);
-    try {
-      await this.page.goto(`${consoleUrl}/settings/profile`, { waitUntil: 'domcontentloaded' });
-    } catch (error) {
-      if (!(error instanceof Error) || !/net::ERR_ABORTED|interrupted by another navigation/.test(error.message)) throw error;
-      await this.page.waitForLoadState('domcontentloaded');
-    }
+    await this.page.goto(`${consoleUrl}/settings/profile`, { waitUntil: 'domcontentloaded' });
     await this.page.locator(`html[lang="${language}"]`).waitFor({ state: 'attached' });
+    // The SSR language is available before hydration normalizes the context URL.
+    // Finish that initialization before the caller starts another navigation.
+    const shell = this.page.getByTestId(TestIds.console.shell);
+    await expect(shell).toHaveAttribute('data-preferences-ready', 'true');
+    await expect(this.page.getByTestId(TestIds.consoleAdministration.profileLanguage)).toHaveValue(language);
+    await expect.poll(async () => {
+      const scope = await shell.getAttribute('data-context-scope');
+      const url = new URL(this.page.url());
+      return !!scope && url.pathname === '/settings/profile' && url.searchParams.get('context') === scope;
+    }).toBeTruthy();
   }
 
   public async assertNavigationLocale(expected: ExpectedText['navigation']): Promise<void> {

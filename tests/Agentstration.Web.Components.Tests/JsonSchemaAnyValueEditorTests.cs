@@ -191,6 +191,74 @@ public sealed class JsonSchemaAnyValueEditorTests
         Assert.AreEqual(101, state.Value!.Value.GetArrayLength());
     }
 
+    [TestMethod]
+    public void InlineScalarUsesTheSharedMenuWithoutLosingAbsentAndEmptyStringStates()
+    {
+        using var context = Context();
+        JsonSchemaInputValidationState? state = null;
+        var rendered = context.Render<JsonSchemaInputEditor>(p => p
+            .Add(c => c.Schema, Json("""{"type":"string","maxLength":8,"description":"Value description"}"""))
+            .Add(c => c.Value, default(JsonElement)).Add(c => c.AllowAnyRoot, true)
+            .Add(c => c.Compact, true).Add(c => c.Inline, true).Add(c => c.ValueLabel, "where")
+            .Add(c => c.ValidationChanged, value => state = value));
+        Assert.IsNull(state!.Value);
+        Assert.IsFalse(state.IsValid);
+        Assert.HasCount(1, rendered.FindAll(".form-field-heading label .field-required"));
+        Assert.HasCount(1, rendered.FindAll(".metric-help"));
+        Assert.IsEmpty(rendered.FindAll(".schema-input-toolbar, .schema-value-toolbar, .schema-presence-action, textarea"));
+        Assert.AreEqual("8", rendered.Find("input").GetAttribute("maxlength"));
+        rendered.Find(".resource-more-actions-menu button:not([data-testid])").Click();
+        Assert.AreEqual(string.Empty, state.Value!.Value.GetString());
+        Assert.IsTrue(state.IsValid);
+        rendered.Find(".resource-more-actions-menu button:not([data-testid])").Click();
+        Assert.IsNull(state.Value);
+        Assert.IsFalse(state.IsValid);
+        rendered.Find("[data-testid='schema-raw-mode']").Click();
+        rendered.Find("textarea").Input("\"raw\"");
+        Assert.AreEqual("raw", state.Value!.Value.GetString());
+        rendered.Find("[data-testid='schema-form-mode']").Click();
+        Assert.AreEqual("raw", rendered.Find("input").GetAttribute("value"));
+    }
+
+    [TestMethod]
+    public void InlineBooleanKeepsFalseDistinctFromAnAbsentValue()
+    {
+        using var context = Context();
+        JsonSchemaInputValidationState? state = null;
+        var rendered = context.Render<JsonSchemaInputEditor>(p => p
+            .Add(c => c.Schema, Json("""{"type":"boolean"}"""))
+            .Add(c => c.Value, default(JsonElement)).Add(c => c.AllowAnyRoot, true)
+            .Add(c => c.Compact, true).Add(c => c.Inline, true)
+            .Add(c => c.ValidationChanged, value => state = value));
+        Assert.IsNull(state!.Value);
+        rendered.Find("select").Change("false");
+        Assert.AreEqual(JsonValueKind.False, state.Value!.Value.ValueKind);
+        Assert.IsTrue(state.IsValid);
+        rendered.Find(".resource-more-actions-menu button:not([data-testid])").Click();
+        Assert.IsNull(state.Value);
+        Assert.IsFalse(state.IsValid);
+    }
+
+    [TestMethod]
+    public void InlineNullRequiresAnExplicitSetAction()
+    {
+        using var context = Context();
+        JsonSchemaInputValidationState? state = null;
+        var rendered = context.Render<JsonSchemaInputEditor>(p => p
+            .Add(c => c.Schema, Json("""{"type":"null"}"""))
+            .Add(c => c.Value, default(JsonElement)).Add(c => c.AllowAnyRoot, true)
+            .Add(c => c.Compact, true).Add(c => c.Inline, true)
+            .Add(c => c.ValidationChanged, value => state = value));
+        Assert.IsNull(state!.Value);
+        Assert.AreEqual(string.Empty, rendered.Find("input").GetAttribute("value") ?? string.Empty);
+        rendered.Find(".resource-more-actions-menu button:not([data-testid])").Click();
+        Assert.AreEqual(JsonValueKind.Null, state.Value!.Value.ValueKind);
+        Assert.IsTrue(state.IsValid);
+        rendered.Find(".resource-more-actions-menu button:not([data-testid])").Click();
+        Assert.IsNull(state.Value);
+        Assert.IsFalse(state.IsValid);
+    }
+
     private static BunitContext Context()
     {
         var context = new BunitContext();
