@@ -1,6 +1,8 @@
 @namespace Agentstration.Web.Components
 @implements IDisposable
 @using Agentstration.Web.Components.Pages
+@using Agentstration.SystemGraph.Contracts
+@using Agentstration.Web.Components.ResourceRelations
 @inject IServiceProvider Services
 @inject NavigationManager Navigation
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedUiStrings> Ui
@@ -18,7 +20,7 @@
                          DefinitionReadOnlyReason="EffectiveReadOnlyReason" ReadOnlyContextActions="@(EffectiveReadOnlyReason == ResourceReadOnlyReason.Inherited ? OwnerContextAction : null)"
                          ReadOnlyTestId="@(EffectiveReadOnlyReason == ResourceReadOnlyReason.Inherited ? "inherited-resource-notice" : null)"
                          ResourceIdentity="@EffectiveIdentity" SectionState="SectionState" SelectionChanged="SelectionChanged" SectionPresentations="SectionPresentations"
-                         DefinitionSections="DefinitionSections" AdditionalSections="AdditionalSections" AdditionalContent="@AdditionalContent"
+                         DefinitionSections="DefinitionSections" AdditionalSections="ComposedSections" AdditionalContent="@ComposedContent"
                          OverviewMetrics="@OverviewMetrics" IdentityDetails="@IdentityDetails" IdentityContent="@ExtensionProvenance" IdentityLabels="Resource?.Metadata.Tags" ResourceUid="Resource?.Uid" OverviewConfiguration="@OverviewConfiguration" OverviewContent="@OverviewContent" OverviewSummary="@OverviewSummary"
                          DefinitionContent="@DefinitionContent" AccessContent="@(Resource is null ? null : AccessContent ?? (CanManageAccess ? AccessPanel : null))" YamlContent="@YamlEditor"
                          YamlTitle="@YamlTitle" YamlDescription="@YamlDescription"
@@ -109,6 +111,27 @@
 
     private string? accessIdentity;
     private bool accessDirty;
+    private ResourceScopeRef? RelationsContext => ResourceOwnershipContext.TryGetCurrent(Services);
+    private bool HasRelations => Resource is { ScopeRef: not null } saved
+        && SupportsRelations(saved.Kind) && saved.Uid != Guid.Empty && RelationsContext is not null;
+    // Only independently inventoried resource:<uid> roots. Reference-only identities and
+    // publications addressed through a parent/version are not standalone resource roots.
+    private static bool SupportsRelations(string kind) => kind is
+        "Agent" or "AgentRevision" or "AgentDeployment" or "Flow"
+        or "ModelProfile" or "ModelProvider" or "RuntimeProfile"
+        or "ToolProvider" or "ToolDefinition" or "Tool" or "ToolSet"
+        or "Schema" or "ConnectedServiceType" or "ConnectedServiceOperationType"
+        or "ConnectedService" or "ConnectedServiceOperation" or "StorageType" or "Storage"
+        or "DataSourceProfile" or "DataSource" or "DataSourceQuery" or "KnowledgeSource"
+        or "FunctionKind" or "TransformationFunction" or "Trigger" or "System";
+    private IReadOnlyList<ResourceNavigationItem> ComposedSections => HasRelations
+        ? [.. AdditionalSections, new("relations", Ui["ResourceSection.Relations"], "hierarchy")]
+        : AdditionalSections;
+    private RenderFragment<string>? ComposedContent => HasRelations ? RenderAdditionalSection : AdditionalContent;
+    private RenderFragment RenderAdditionalSection(string path) => path == "relations"
+        ? @<ConsoleResourceRelations @key="@((EffectiveIdentity, RelationsContext, Resource!.Generation, Resource.ETag))"
+            Context="RelationsContext!.Value" Namespace="Resource!.Namespace" Root="@SystemGraphIds.Definition(Resource!.Uid)" />
+        : AdditionalContent!(path);
     private string EffectiveIdentity => Resource is null ? $"{ResourceIdentity}|pending" : $"{ResourceIdentity}|{Resource.Uid}|{Resource.ScopeRef}|{Resource.Namespace}|{Resource.Kind}|{Resource.Name}";
     private ResourceLoadState? EffectiveLoadState => LoadState is null ? null : LoadState with { HasContent = Resource is not null && LoadState.HasContent };
     private bool CanManageAccess => AllowAccess && Resource is { ScopeRef: not null } && Resource.Uid != Guid.Empty
@@ -147,6 +170,10 @@
     {
         if (Resource is null && EffectiveLoadState?.BlocksContent != true)
             throw new InvalidOperationException("A pending resource requires a blocking load state.");
+        if (HasRelations && AdditionalSections.Any(section => section.Path == "relations"))
+            throw new ArgumentException("The Console layout supplies the resource relations section.", nameof(AdditionalSections));
+        if (AdditionalSections.Count > 0 && AdditionalContent is null)
+            throw new ArgumentException("Additional sections require their content.", nameof(AdditionalContent));
         var contextScope = ConsoleContextScope ?? ResourceOwnershipContext.TryGetCurrent(Services)?.Value
             ?? (Services.GetService(typeof(ConsoleContextState)) as ConsoleContextState)?.Current?.SelectedScopeRef;
         if (navigationState is not null && contextScope is not null)

@@ -23,6 +23,18 @@ public sealed class ResourceCollectionTemplateTests
     };
 
     [TestMethod]
+    public void EmbeddedCollectionsCanOmitOnlyThePageHeader()
+    {
+        using var context = Context();
+        var cut = context.Render<ResourceCollectionTemplate<string>>(p => p.Add(c => c.Title, "Resources")
+            .Add(c => c.IdentityColumn, Identity).Add(c => c.Items, ["First"]));
+        Assert.HasCount(1, cut.FindAll(".page-header"));
+        cut.Render(p => p.Add(c => c.ShowHeader, false));
+        Assert.IsEmpty(cut.FindAll(".page-header"));
+        Assert.Contains("First", cut.Markup);
+        Assert.HasCount(1, cut.FindAll(".resource-toolbar"));
+    }
+    [TestMethod]
     public async Task ColumnAndAdditionalFiltersShareOneQueryAndResetPaginationWithoutMovingDataOwnership()
     {
         using var culture = new TestCultureScope("en-US");

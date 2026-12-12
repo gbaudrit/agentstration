@@ -1,0 +1,18 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.SystemGraph.Contracts
+@using Agentstration.Web.Components.ResourceRelations
+
+<ResourceRelations Context="Context" Namespace="Namespace" Root="@Root">
+    <SelectedResourceContent Context="selection">
+        <ConsoleGraphResourcePreview Node="selection.Node" Context="Context" RepresentedNodes="selection.RepresentedNodes">
+            @selection.Metadata
+        </ConsoleGraphResourcePreview>
+    </SelectedResourceContent>
+</ResourceRelations>
+
+@code {
+    [Parameter, EditorRequired] public ResourceScopeRef Context { get; set; }
+    [Parameter, EditorRequired] public ResourceNamespace Namespace { get; set; } = ResourceNamespace.Default;
+    [Parameter, EditorRequired] public string Root { get; set; } = string.Empty;
+
+}

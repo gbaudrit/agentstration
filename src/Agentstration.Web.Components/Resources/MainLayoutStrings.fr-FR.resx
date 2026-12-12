@@ -57,4 +57,5 @@
   <data name="ReturnToPreviousContext" xml:space="preserve"><value>Revenir au périmètre précédent</value></data>
   <data name="ContextResourceUnavailableTitle" xml:space="preserve"><value>Ressource indisponible dans ce périmètre</value></data>
   <data name="ContextResourceUnavailableMessage" xml:space="preserve"><value>Cette ressource n’est pas accessible dans le périmètre sélectionné. Vous pouvez consulter les ressources disponibles ou revenir au périmètre précédent.</value></data>
+  <data name="Nav.SystemExplorer" xml:space="preserve"><value>Explorateur de systèmes</value></data>
 </root>

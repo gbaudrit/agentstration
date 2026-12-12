@@ -12,7 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Agentstration.Web.Tests;
 
 [TestClass]
-public sealed class ConsoleResourceDetailsTemplateTests
+public sealed partial class ConsoleResourceDetailsTemplateTests
 {
     [TestMethod]
     public void ManagementSectionIsComposedAutomaticallyFromTheSavedGovernance()
@@ -141,7 +141,7 @@ public sealed class ConsoleResourceDetailsTemplateTests
     public async Task SharedFrameRegistersTheActualSavedOwnerAndReleasesItsRegistration()
     {
         var state = new ConsoleResourceNavigationState();
-        await using (var context = Context(state, new NavigationScope()))
+        await using (var context = Context(new NavigationScope(), state))
         {
             var resource = Example();
             Render(context, resource);
@@ -157,7 +157,7 @@ public sealed class ConsoleResourceDetailsTemplateTests
     {
         var state = new ConsoleResourceNavigationState();
         var scope = new NavigationScope();
-        using var context = Context(state, scope);
+        using var context = Context(scope, state);
         var resource = Example();
         var cut = Render(context, resource);
         var location = new Uri(context.Services.GetRequiredService<NavigationManager>().Uri);
@@ -176,13 +176,13 @@ public sealed class ConsoleResourceDetailsTemplateTests
         public string AddToUri(string uri) => uri;
     }
 
-    private static IRenderedComponent<ConsoleResourceDetailsTemplate> Render(BunitContext context, AgentResource resource) =>
+    private static IRenderedComponent<ConsoleResourceDetailsTemplate> Render(BunitContext context, Resource resource) =>
         context.Render<ConsoleResourceDetailsTemplate>(p => p
             .Add(c => c.Resource, resource).Add(c => c.ResourceIdentity, "example|instance")
-            .Add(c => c.Name, "Example").Add(c => c.ResourceType, "Agent")
+            .Add(c => c.Name, "Example").Add(c => c.ResourceType, resource.Kind)
             .Add(c => c.OverviewConfiguration, "<p>Saved settings</p>")
             .Add(c => c.DefinitionContent, _ => builder => builder.AddContent(0, "Definition"))
-            .Add(c => c.Yaml, "kind: Agent"));
+            .Add(c => c.Yaml, "kind: " + resource.Kind));
 
     private static AgentResource Example() => new()
     {
@@ -195,17 +195,17 @@ public sealed class ConsoleResourceDetailsTemplateTests
         Definition = new() { DisplayName = "Example", Instructions = "Example instructions", ModelProfile = new("default", ResourceScopeRef.Instance) }
     };
 
-    private static BunitContext Context(ConsoleResourceNavigationState? state = null, NavigationScope? scope = null)
+    private static BunitContext Context(IConsoleNavigationContext? navigation = null, ConsoleResourceNavigationState? state = null)
     {
         var context = new BunitContext();
         if (state is not null) context.Services.AddSingleton(state);
-        if (scope is not null) context.Services.AddSingleton<IConsoleNavigationContext>(scope);
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        if (navigation is not null) context.Services.AddSingleton(navigation);
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.ComponentFactories.AddStub<ResourceAccessPanel>();
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("http://localhost/agents/example");
         var module = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
-        foreach (var path in new[] { "overview", "definition/configuration", "access", "yaml" })
+        foreach (var path in new[] { "overview", "definition/configuration", "access", "yaml", "relations", "activity" })
         {
             var target = "http://localhost/agents/example#" + path;
             module.Setup<string>("navigate", call => Equals(call.Arguments[0], target)).SetResult(target);

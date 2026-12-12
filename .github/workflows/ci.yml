@@ -177,7 +177,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [changes, build]
     if: needs.changes.outputs.dotnet == 'true'
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.lane == 'Integration' && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -286,6 +286,7 @@ jobs:
             @{ Name = 'Agentstration.Api.DataSources.Rss.Tests'; Tests = 3; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Api.Artifacts.Tests'; Tests = 39; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Management.Api.Tests'; Tests = 124; Warning = 1920; Failure = 2560 },
+            @{ Name = 'Agentstration.SystemGraph.Api.Tests'; Tests = 33; Warning = 1920; Failure = 2560 },
             @{ Name = 'Agentstration.Management.Models.Api.Tests'; Tests = 40; Warning = 1920; Failure = 2560 },
             @{ Name = 'Agentstration.Management.Bootstrap.Tests'; Tests = 34; Warning = 500; Failure = 700 },
             @{ Name = 'Agentstration.Management.Bootstrap.Startup.Tests'; Tests = 27; Warning = 500; Failure = 700 },
@@ -296,7 +297,7 @@ jobs:
             @{ Name = 'Agentstration.Management.Aep.Tests'; Tests = 38; Warning = 832; Failure = 1024 },
             @{ Name = 'Agentstration.Management.Aep.Automatic.Tests'; Tests = 11; Warning = 832; Failure = 1024 }
           )
-          $managementApiModules = @('Agentstration.Management.Api.Tests', 'Agentstration.Management.Models.Api.Tests')
+          $managementApiModules = @('Agentstration.Management.Api.Tests', 'Agentstration.Management.Models.Api.Tests', 'Agentstration.SystemGraph.Api.Tests')
           $modules = @($modules | Where-Object { ($_.Name -in $managementApiModules) -eq ('${{ matrix.group }}' -eq 'management-api') })
           ./scripts/ci/run-hosted-module-diagnostics.ps1 -Modules $modules
       - name: Upload hosted module diagnostics
@@ -314,7 +315,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [changes, build]
     if: needs.changes.outputs.dotnet == 'true'
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.shard == 'a' && 45 || 20 }}
     strategy:
       fail-fast: false
       matrix:

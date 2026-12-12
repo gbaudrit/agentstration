@@ -1,0 +1,106 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.SystemGraph.Contracts
+@using Agentstration.Web.Components.Pages
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SystemExplorerStrings> Localizer
+
+<aside @ref="element" class="explorer-inspector" data-testid="explorer-selection" aria-label="@T(Link is null ? "Selection" : "SummaryLinkDetails")" tabindex="-1">
+    <header><h2><TablerIcon Name="@(Link is null ? "info-circle" : "link")" />@T(Link is null ? "WorkspacePreview" : "SummaryLinkDetails")</h2><div class="explorer-inspector-controls">@if (Node is not null) { <button type="button" class="icon-button" data-selection-center aria-label="@T("RelationsRecenter")" title="@T("RelationsRecenter")" @onclick="OnRecenter"><TablerIcon Name="focus-2" /></button> }<button type="button" class="icon-button" data-selection-close aria-label="@T("WorkspaceCloseSelection")" title="@T("WorkspaceCloseSelection")" @onclick="OnClose"><TablerIcon Name="x" /></button></div></header>
+    <div class="explorer-inspector-content">
+        @if (Link is { } link)
+        {
+            <section aria-label="@T("SummaryLinkDetails")">
+                <h3>@Name(link.Source) → @Name(link.Target)</h3>
+                <p class="explorer-inspector-chip">@LinkTitle(link)</p>
+                <div class="explorer-link-endpoints">
+                    @Endpoint(link.Source, "WorkspaceSource")
+                    <TablerIcon Name="arrow-down" />
+                    @Endpoint(link.Target, "WorkspaceTarget")
+                </div>
+                @foreach (var path in link.Paths)
+                {
+                    @if (path.Via is { } via) { <p><strong>@Name(via)</strong> · @via.Evidence?.Publication</p> }
+                    <dl class="explorer-link-facts">
+                        @foreach (var step in path.Steps)
+                        {
+                            <dt>@T("WorkspaceReference")</dt><dd><code>@step.SourceField</code></dd>
+                            <dt>@T("WorkspaceResolution")</dt><dd>@Resolution(step.Resolution)</dd>
+                            @if (step.SelectedPublication is { } publication) { <dt>@T("Published")</dt><dd>@publication</dd> }
+                        }
+                    </dl>
+                }
+                <details><summary>@T("SummaryExactEvidence")</summary><p>@T("SummaryPathHelp")</p>
+                    @foreach (var path in link.Paths)
+                    { <ol>@foreach (var step in path.Steps) { <li><code>@step.Source</code> — @RelationKind(step.Kind) → <code>@step.Target</code></li> }</ol> }
+                    @if (link.ToolDefinitions.Count > 0) { <h3>@T("SummaryToolDefinitions")</h3><ul>@foreach (var definition in link.ToolDefinitions) { <li>@Name(definition) · @definition.Evidence?.Publication <code>@definition.Id</code></li> }</ul> }
+                    <pre>@JsonSerializer.Serialize(link, JsonOptions)</pre>
+                </details>
+            </section>
+        }
+        else if (Node is { } node)
+        {
+            <ConsoleGraphResourcePreview Node="node" Context="Context" RepresentedNodes="RepresentedNodes">
+                @if (node.ExternalService is { } external)
+                {
+                    <div class="explorer-external-identity"><TablerIcon Name="cloud" /><h3>@Name(node)</h3><span>@T("RelationsKind.ExternalService")</span></div>
+                    <dl class="explorer-link-facts"><dt>@T("WorkspaceExternalOrigin")</dt><dd><code>@external.Origin</code></dd><dt>@T("WorkspaceDeclaredInput")</dt><dd>@external.InputId</dd></dl>
+                    <p class="muted">@T("WorkspaceExternalHelp")</p>
+                    @if (Observation.Any(value => value.Id == SystemGraphIds.Definition(node.Identity.ResourceUid))) { <button type="button" class="button-secondary" @onclick="() => NodeSelected.InvokeAsync(SystemGraphIds.Definition(node.Identity.ResourceUid))">@T("WorkspaceDeclaringService")</button> }
+                }
+                else
+                {
+                    <h3>@Name(node)</h3><p><code>@node.Id</code></p>
+                    <dl class="explorer-link-facts"><dt>@T("Kind")</dt><dd>@KindLabel(node)</dd><dt>@T("Namespace")</dt><dd>@node.Identity.Namespace.Value</dd><dt>@T("Evidence")</dt><dd>@(node.Evidence?.Publication ?? node.Evidence?.Generation?.ToString() ?? "—")</dd></dl>
+                    @if (DetailsHref is not null) { <a class="button-secondary" href="@DetailsHref">@T("OpenDetails")</a> }
+                }
+            </ConsoleGraphResourcePreview>
+            @ChildContent
+            <details><summary>@T("RelationsTechnicalDetails")</summary><p><code>@node.Id</code></p><pre>@JsonSerializer.Serialize(RepresentedNodes.Count > 0 ? RepresentedNodes : new[] { node }, JsonOptions)</pre></details>
+        }
+    </div>
+</aside>
+
+@code {
+    [Parameter] public SystemGraphNode? Node { get; set; }
+    [Parameter] public SystemExplorerLink? Link { get; set; }
+    [Parameter] public ResourceScopeRef Context { get; set; }
+    [Parameter] public IReadOnlyList<SystemGraphNode> RepresentedNodes { get; set; } = [];
+    [Parameter] public IReadOnlyList<SystemGraphNode> Observation { get; set; } = [];
+    [Parameter, EditorRequired] public Func<SystemGraphNode, string> Name { get; set; } = null!;
+    [Parameter, EditorRequired] public Func<SystemExplorerLink, string> LinkTitle { get; set; } = null!;
+    [Parameter, EditorRequired] public Func<string, string> RelationKind { get; set; } = null!;
+    [Parameter] public string? DetailsHref { get; set; }
+    [Parameter] public EventCallback OnRecenter { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<string> NodeSelected { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private ElementReference element;
+    private IJSObjectReference? module, observer;
+    private string? selection;
+    private bool disposed;
+    private string T(string key) => Localizer[key];
+    private string KindLabel(SystemGraphNode node) { var label = Localizer["RelationsKind." + (node.ExternalService is null ? node.Identity.Kind : "ExternalService")]; return label.ResourceNotFound ? node.Identity.Kind : label.Value; }
+    private string Resolution(string? value) => value switch { "recorded-pin" => T("WorkspaceRecordedPin"), "current-declaration" => T("WorkspaceCurrentDeclaration"), _ => T("WorkspaceReceivedReference") };
+    private RenderFragment Endpoint(SystemGraphNode node, string label) => @<button type="button" class="explorer-endpoint" @onclick="() => NodeSelected.InvokeAsync(node.Id)"><small>@T(label)</small><strong><TablerIcon Name="@(node.ExternalService is null ? "cube" : "cloud")" />@Name(node)</strong><span>@KindLabel(node)</span></button>;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var key = Link?.Id ?? Node?.Id;
+        if (disposed || key == selection) return;
+        selection = key;
+        module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Agentstration.Console.Components/system-explorer-selection.js");
+        if (disposed) { await module.DisposeAsync(); return; }
+        if (observer is null) observer = await module.InvokeAsync<IJSObjectReference>("observeSelection", element);
+        else await module.InvokeVoidAsync("focusSelection", element);
+        if (disposed && observer is not null) await observer.InvokeVoidAsync("dispose");
+    }
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        try { if (observer is not null) { await observer.InvokeVoidAsync("dispose"); await observer.DisposeAsync(); } if (module is not null) await module.DisposeAsync(); }
+        catch (JSDisconnectedException) { }
+        catch (OperationCanceledException) { }
+        GC.SuppressFinalize(this);
+    }
+}

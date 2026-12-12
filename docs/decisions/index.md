@@ -397,3 +397,22 @@ Use **Proposed** when implementation or repository evidence does not establish a
 299. [ADR-0299 — Knowledge Snapshot orchestration records authority-owned phases](0299-knowledge-snapshot-orchestration-records-authority-owned-phases.md)
 
 300. [ADR-0300 — Knowledge retains exact DataSpace publications (proposed)](0300-knowledge-retains-dataspace-publications.md)
+
+301. [ADR-0301 — SystemGraph is an authorized rebuildable semantic projection](0301-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
+
+302. [ADR-0302 — SystemGraph impact uses authorized family evidence](0302-system-graph-impact-uses-authorized-family-evidence.md)
+
+303. [ADR-0303 — Authored systems and replaceable Explorer rendering](0303-authored-systems-and-replaceable-explorer-rendering.md)
+
+304. [ADR-0304 — Reconciliation preview reviews selected authorized evidence](0304-reconciliation-preview-reviews-selected-authorized-evidence.md)
+
+305. [ADR-0305 — System operations is a separate authorized volatile overlay](0305-system-operations-is-a-separate-authorized-volatile-overlay.md)
+
+306. [ADR-0306 — System Explorer streams provisional authorized observations](0306-system-explorer-streams-provisional-authorized-observations.md)
+
+307. [ADR-0307 — Agent deployments record exact durable assignments](0307-agent-deployments-record-exact-durable-assignments.md)
+
+308. [ADR-0308 — Tool access summaries preserve authorized provenance](0308-tool-access-summaries-preserve-authorized-provenance.md)
+
+309. [ADR-0309 — System Explorer projects declared external service origins](0309-system-explorer-projects-declared-external-service-origins.md)
+

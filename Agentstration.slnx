@@ -41,6 +41,19 @@
     <Project Path="src/Agentstration.Functions.Builtins/Agentstration.Functions.Builtins.csproj" />
     <Project Path="src/Agentstration.Functions.Contracts/Agentstration.Functions.Contracts.csproj" />
     <Project Path="src/Agentstration.Functions/Agentstration.Functions.csproj" />
+    <Project Path="src/Agentstration.Reconciliation.Api/Agentstration.Reconciliation.Api.csproj" />
+    <Project Path="src/Agentstration.Reconciliation.Contracts/Agentstration.Reconciliation.Contracts.csproj" />
+    <Project Path="src/Agentstration.Reconciliation/Agentstration.Reconciliation.csproj" />
+    <Project Path="src/Agentstration.SystemGraph.Api/Agentstration.SystemGraph.Api.csproj" />
+    <Project Path="src/Agentstration.SystemGraph.Contracts/Agentstration.SystemGraph.Contracts.csproj" />
+    <Project Path="src/Agentstration.SystemGraph/Agentstration.SystemGraph.csproj" />
+    <Project Path="src/Agentstration.SystemOperations.Api/Agentstration.SystemOperations.Api.csproj" />
+    <Project Path="src/Agentstration.SystemOperations.Contracts/Agentstration.SystemOperations.Contracts.csproj" />
+    <Project Path="src/Agentstration.SystemOperations/Agentstration.SystemOperations.csproj" />
+    <Project Path="src/Agentstration.Systems.Api/Agentstration.Systems.Api.csproj" />
+    <Project Path="src/Agentstration.Systems.Contracts/Agentstration.Systems.Contracts.csproj" />
+    <Project Path="src/Agentstration.Systems/Agentstration.Systems.csproj" />
+    <Project Path="src/Agentstration.Web.SystemExplorer/Agentstration.Web.SystemExplorer.csproj" />
   </Folder>
   <Folder Name="/src/Agents/">
     <Project Path="src/Agentstration.Agents.Api/Agentstration.Agents.Api.csproj" />
@@ -219,6 +232,8 @@
   <Folder Name="/tests/">
     <Project Path="tests/Agentstration.DependencyGraph.Tests/Agentstration.DependencyGraph.Tests.csproj" />
     <Project Path="tests/Agentstration.ResourceGraph.Tests/Agentstration.ResourceGraph.Tests.csproj" />
+    <Project Path="tests/Agentstration.Reconciliation.Tests/Agentstration.Reconciliation.Tests.csproj" />
+    <Project Path="tests/Agentstration.SystemOperations.Tests/Agentstration.SystemOperations.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/Api/">
     <Project Path="tests/Agentstration.Api.Tests/Agentstration.Api.Tests.csproj" />
@@ -273,6 +288,7 @@
     <Project Path="tests/Agentstration.Management.Storage.Tests/Agentstration.Management.Storage.Tests.csproj" />
     <Project Path="tests/Agentstration.Management.Sources.Tests/Agentstration.Management.Sources.Tests.csproj" />
     <Project Path="tests/Agentstration.Management.Api.Tests/Agentstration.Management.Api.Tests.csproj" />
+    <Project Path="tests/Agentstration.SystemGraph.Api.Tests/Agentstration.SystemGraph.Api.Tests.csproj" />
     <Project Path="tests/Agentstration.Management.Models.Api.Tests/Agentstration.Management.Models.Api.Tests.csproj" />
     <Project Path="tests/Agentstration.Management.Bootstrap.Tests/Agentstration.Management.Bootstrap.Tests.csproj" />
     <Project Path="tests/Agentstration.Management.Bootstrap.Startup.Tests/Agentstration.Management.Bootstrap.Startup.Tests.csproj" />

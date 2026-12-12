@@ -3,7 +3,7 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 
 <section class="resource-collection-page" data-testid="@TestId" aria-busy="@IsBusy.ToString().ToLowerInvariant()">
-    <PageHeader Title="@Title" Description="@Description" Actions="HeaderActions" />
+    @if (ShowHeader) { <PageHeader Title="@Title" Description="@Description" Actions="HeaderActions" /> }
     @if (Navigation is not null) { <div class="collection-page-navigation">@Navigation</div> }
     @if (Metrics is not null) { <div class="collection-page-metrics">@Metrics</div> }
     @if (Feedback is not null) { <div class="collection-page-feedback">@Feedback</div> }
@@ -129,6 +129,7 @@
     [Parameter] public string? PageSizeId { get; set; }
     [Parameter] public string? ContextKey { get; set; }
     [Parameter] public bool Compact { get; set; }
+    [Parameter] public bool ShowHeader { get; set; } = true;
     [Parameter] public RenderFragment? PrimaryActions { get; set; }
     [Parameter] public RenderFragment? Actions { get; set; }
     [Parameter] public RenderFragment? EmptyActions { get; set; }

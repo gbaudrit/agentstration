@@ -566,7 +566,8 @@ public sealed class DependencyTests
 
         Assert.AreEqual(1, CountOccurrences(apiTransport, "AddSignalR("));
         Assert.AreEqual(1, CountOccurrences(apiTransport, "AddMcpServer("));
-        Assert.AreEqual(2, CountOccurrences(apiTransport, "MapHub<"));
+        Assert.AreEqual(3, CountOccurrences(apiTransport, "MapHub<"));
+        Assert.AreEqual(1, CountOccurrences(apiTransport, "MapHub<SystemOperationsHub>"));
         Assert.AreEqual(1, CountOccurrences(apiTransport, "MapMcp("));
 
         string RegistrationMethod(string method)
@@ -1549,7 +1550,8 @@ public sealed class DependencyTests
                 // This opt-in instrumentation is owned by the test root, not another module.
                 if (include.Replace('\\', '/') == "../TestHostMetrics.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Api.Tests" or "Agentstration.Management.Api.Tests"
-                        or "Agentstration.Management.Models.Api.Tests" or "Agentstration.Management.Security.Tests") continue;
+                        or "Agentstration.Management.Models.Api.Tests" or "Agentstration.SystemGraph.Api.Tests"
+                        or "Agentstration.Management.Security.Tests") continue;
 
                 if (include.Replace('\\', '/') == "../AepEnrollmentTestFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Aep.Tests"
@@ -1601,11 +1603,11 @@ public sealed class DependencyTests
                         or "Agentstration.Api.DataSources.Rss.Tests") continue;
 
                 // These test-root fixtures are compiled into the independently
-                // bounded Management API and Model API test processes.
+                // bounded Management, Model and System Graph API test processes.
                 if (include.Replace('\\', '/') is "../ManagementApiTestFixtures/ModelManagementApiTestBase.cs"
                         or "../ManagementApiTestFixtures/AwpTestWorker.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Api.Tests"
-                        or "Agentstration.Management.Models.Api.Tests") continue;
+                        or "Agentstration.Management.Models.Api.Tests" or "Agentstration.SystemGraph.Api.Tests") continue;
 
                 var normalized = include.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
                 var sourcePath = Path.GetFullPath(Path.Combine(projectDirectory, normalized));

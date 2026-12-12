@@ -57,4 +57,5 @@
   <data name="ReturnToPreviousContext" xml:space="preserve"><value>Return to the previous context</value></data>
   <data name="ContextResourceUnavailableTitle" xml:space="preserve"><value>Resource unavailable in this context</value></data>
   <data name="ContextResourceUnavailableMessage" xml:space="preserve"><value>This resource is not accessible in the selected context. You can browse the available resources or return to the previous context.</value></data>
+  <data name="Nav.SystemExplorer" xml:space="preserve"><value>System Explorer</value></data>
 </root>
