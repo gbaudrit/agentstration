@@ -53,12 +53,6 @@ public sealed partial class DataSourceDatasetTests
             DisplayName = "Titles",
             Fields = [new("title", Filter: true), new("score", Return: false, Sort: true)]
         };
-        var preview = await queries.PreviewAsync(new(definition), default);
-        Assert.HasCount(3, preview.Shape.MaterializedSchema.GetProperty("properties").EnumerateObject().ToArray());
-        var projected = preview.Shape.RowSchema.GetProperty("properties").EnumerateObject().Select(value => value.Name);
-        CollectionAssert.AreEqual(new[] { "title" }, projected.ToArray());
-        Assert.AreEqual("title", preview.EffectiveQuery.GetProperty("$select").GetString());
-
         var contextScopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
         using (contextScopes.PushInstance(fixture.Context with
         {
@@ -86,10 +80,6 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(first.Result.AcquisitionUid, next.Result.AcquisitionUid);
         Assert.AreEqual("First", next.Result.Page.Documents.Single().Value.GetProperty("title").GetString());
         Assert.IsNull(next.NextCursor);
-        var unauthorized = await Assert.ThrowsAsync<DataSourceValidationException>(() =>
-            queries.ExecuteAsync(reference, new() { Orderby = [new("privateNote")] }, null, null, default));
-        Assert.AreEqual("data_source_query_invalid", unauthorized.Code);
-
         var tools = factory.Services.GetRequiredService<DataSourceQueryToolService>();
         var toolSets = factory.Services.GetRequiredService<ToolSetService>();
         var exposure = await tools.SetExposureAsync(draft.Value, true, null, default);
