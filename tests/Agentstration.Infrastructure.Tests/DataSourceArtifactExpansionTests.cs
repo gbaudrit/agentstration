@@ -14,6 +14,7 @@ using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas;
+using Agentstration.Schemas.Contracts;
 using Agentstration.Storage.Contracts;
 using Moq;
 
@@ -132,6 +133,49 @@ public sealed class DataSourceArtifactExpansionTests
             Assert.AreEqual(metadata[index].Provenance!["expansionKey"], artifact.Provenance!["expansionKey"]);
             Assert.IsNull(artifact.RecordContract);
         }
+    }
+
+    [TestMethod]
+    public async Task ProjectionAnalysisReportsInvalidParametersAndKeepsDisabledStepContracts()
+    {
+        var context = new CurrentRequestContext();
+        using var requestScope = context.PushInstance(Caller);
+        var sequences = CreateSequenceService(context);
+        var item = Json("""{"type":"object","properties":{"title":{"type":"string"},"description":{"type":"string"},"discard":{"type":"integer"}},"required":["title"]}""");
+        var array = JsonSerializer.SerializeToElement(new { type = "array", items = item });
+        var schema = JsonSerializer.SerializeToElement(new { type = "object", properties = new { items = array }, required = new[] { "items" } });
+        var input = SourceSequenceService.Inline(schema, "declared/operation");
+        var itemBinding = new SchemaBinding { Inline = new() { Format = SchemaFormatIds.JsonSchema, Content = item } };
+        FlowCompositionCall[] calls =
+        [
+            new() { Disabled = true, Function = new("does-not-exist", "1.0.0", Owner) },
+            new()
+            {
+                Function = new("json-explode-builtin", "1.0.0", Owner),
+                Parameters = JsonSerializer.SerializeToElement(new { path = "/items", itemSchema = itemBinding }, JsonSerializerOptions.Web)
+            },
+            new() { Function = new("json-project-builtin", "1.0.0", Owner), Parameters = Json("""{"paths":["/title","/description"]}""") }
+        ];
+        var request = new SourceSequenceRequest(Owner, ResourceNamespace.Default, calls, input);
+
+        var incomplete = await sequences.AnalyzeAsync(request with { Calls = [calls[1] with { Parameters = Json("{}") }] }, default);
+        Assert.IsNotNull(incomplete.Steps[0].ConfigurationError);
+        Assert.IsNull(incomplete.Steps[0].Output);
+        var root = await sequences.AnalyzeAsync(request with
+        {
+            Input = SourceSequenceService.Inline(array, "declared/operation/items"),
+            Calls = [calls[1] with { Parameters = JsonSerializer.SerializeToElement(new { path = "", itemSchema = itemBinding }, JsonSerializerOptions.Web) }]
+        }, default);
+        Assert.IsNull(root.Steps[0].ConfigurationError);
+        Assert.IsNotNull(root.Steps[0].Output);
+        var malformed = await sequences.AnalyzeAsync(request with
+        { Calls = [calls[2] with { Parameters = Json("""{"target":true,"paths":["/items"]}""") }] }, default);
+        Assert.IsNotNull(malformed.Steps[0].ConfigurationError);
+        var bypassed = await sequences.AnalyzeAsync(request with { Calls = [calls[0], calls[1], calls[2] with { Disabled = true }] }, default);
+        Assert.IsTrue(bypassed.Steps[0].Disabled);
+        Assert.IsTrue(bypassed.Steps[2].Disabled);
+        Assert.HasCount(3, bypassed.Steps[2].ProjectionProperties);
+        Assert.AreEqual(bypassed.Steps[2].Input, bypassed.Steps[2].Output);
     }
 
     private static SourceSequenceService CreateSequenceService(CurrentRequestContext context)
