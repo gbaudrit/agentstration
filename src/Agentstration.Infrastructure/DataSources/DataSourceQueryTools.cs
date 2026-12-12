@@ -41,7 +41,7 @@ public sealed class DataSourceQueryToolDefinitionProvider : IInternalMcpToolDefi
             "queryUid":{"type":"string"},"version":{"type":"string","maxLength":32}},"required":["query","queryUid"],"additionalProperties":false},
           "contract":{"type":"string"},
           "acquisition":{"type":"object","properties":{"id":{"type":"string","maxLength":128},"uid":{"type":"string"}},"required":["id","uid"],"additionalProperties":false},
-          "request":{"type":"object","properties":{"pageSize":{"type":"integer","minimum":1,"maximum":100},"acquisitionId":{"type":"string","maxLength":128},"cursor":{"type":"string","maxLength":65536}},"additionalProperties":false}
+          "request":{"type":"object","properties":{"pageSize":{"type":"integer","minimum":1},"acquisitionId":{"type":"string","maxLength":128},"cursor":{"type":"string"}},"additionalProperties":false}
         },"required":["query"],"additionalProperties":false}
         """), JsonSerializer.SerializeToElement(new { type = "object" }), ExposeThroughMcp: false);
 }

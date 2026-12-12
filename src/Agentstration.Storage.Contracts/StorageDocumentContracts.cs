@@ -64,6 +64,12 @@ public sealed record StorageDocumentDescription(StorageDocumentCapabilities Capa
     public SchemaBindingSnapshot? SchemaSnapshot { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? EntitySet { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ModelVersion { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? QueryOptions { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? QueryOperations { get; init; }
 }
 
 /// <summary>Shared API/Flow/Tool boundary. Metadata inspection performs no physical I/O or Secret resolution.</summary>

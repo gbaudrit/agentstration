@@ -376,4 +376,10 @@
   <data name="Event.ModelCallCompleted" xml:space="preserve"><value>{0} · Model call completed</value></data>
   <data name="CausalRunCount.One"><value>{0} Flow run</value></data>
   <data name="CausalRunCount.Many"><value>{0} Flow runs</value></data>
+  <data name="AgentActivity.FlowRunCreated" xml:space="preserve"><value>Agent run created</value></data>
+  <data name="AgentActivity.FlowRunStarted" xml:space="preserve"><value>Agent run started</value></data>
+  <data name="AgentActivity.FlowRunCompleted" xml:space="preserve"><value>Agent run completed</value></data>
+  <data name="AgentActivity.FlowRunFailed" xml:space="preserve"><value>Agent run failed</value></data>
+  <data name="AgentActivity.FlowRunCancelled" xml:space="preserve"><value>Agent run cancelled</value></data>
+  <data name="AgentActivity.FlowRunTimedOut" xml:space="preserve"><value>Agent run timed out</value></data>
 </root>

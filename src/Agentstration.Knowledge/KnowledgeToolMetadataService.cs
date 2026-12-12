@@ -18,14 +18,15 @@ public sealed class KnowledgeToolMetadataService(IResourceStore resources,
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public const string SelectionAnnotation = "agentstration.io/knowledge-contribution";
+    public const string ProfileAnnotation = "agentstration.io/knowledge-query-profile";
     public const string UsageAnnotation = "agentstration.io/knowledge-operation-help";
-    public const string ArgumentGuidance = " Always place arguments inside request, for example {\"request\":{\"snapshotId\":\"<returned id>\"}}. Never send snapshotId beside request. Omit request.snapshotId initially; for related calls, only reuse a returned id and add this Tool's declared fields inside request. For input details, copy the describeTool and describeArguments returned by discovery. Per-input describe Tools already fix their input; do not supply request.input.";
+    public const string ArgumentGuidance = " Always place arguments inside request, for example {\"request\":{\"snapshotId\":\"<returned id>\"}}. Never send snapshotId beside request. request.snapshotId is optional. Reuse an exact returned id when selecting a Snapshot. An empty request object is valid for a describe Tool with no selector.";
 
-    public const string FlatArgumentGuidance = " Pass declared arguments directly as Tool properties; do not add a request wrapper. Omit snapshotId initially; for related calls, only reuse an exact returned snapshotId. For input details, copy the describeTool and describeArguments returned by discovery. Per-input describe Tools already fix their input and accept {}; do not supply input.";
+    public const string FlatArgumentGuidance = " Pass declared arguments directly as Tool properties; do not add a request wrapper. snapshotId is optional. Reuse an exact returned id when selecting a Snapshot. An empty object is valid for a describe Tool with no selector.";
 
-    public const string ODataQueryGuidance = " Query encoding: odata-options+json. request.query is an object whose option names include the dollar prefix: $filter, $select, $orderby or $apply, with string values. Use OData operators eq/ne/gt/ge/lt/le and and/or, not == or SQL. Example shape: {\"request\":{\"pageSize\":10,\"query\":{}}}. Use exact field paths from this Tool's dataSchema and values from the user request or observed data; do not invent business values. Preserve nesting: array item fields are not root columns. Array any/all filters select parent documents without filtering or sorting the returned array elements. If structure or values are uncertain, inspect a bounded page with query: {} first. Use request.pageSize for pages; continue with request.cursor only. The supported aggregate/groupby subset uses $apply; $top/$skip, joins and expansion are unsupported.";
+    public const string ODataQueryGuidance = " Query encoding: odata-options+json. request.query is an object whose option names include the dollar prefix: $filter, $select, $orderby or $apply, with string values. Use OData operators eq/ne/gt/ge/lt/le and and/or. Omit unused options. A filter may compare a field with a value, for example field eq value. Example shape: {\"request\":{\"pageSize\":10,\"query\":{}}}. Use exact field paths from the contribution's describe result and values from the user request or observed data; do not invent business values. Preserve nesting: array item fields are not root columns. Array any/all filters select parent documents without filtering or sorting the returned array elements. If structure or values are uncertain, inspect a bounded page with query: {} first. Use request.pageSize for pages; continue with request.cursor only. The supported aggregate/groupby subset uses $apply; $top/$skip, joins and expansion are unsupported.";
 
-    public const string FlatODataQueryGuidance = " Query encoding: odata-options+json. query is an object whose option names include the dollar prefix: $filter, $select, $orderby or $apply, with string values. Use OData operators eq/ne/gt/ge/lt/le and and/or, not == or SQL. Example shape: {\"pageSize\":10,\"query\":{}}. Use exact field paths from this Tool's dataSchema and values from the user request or observed data; do not invent business values. Preserve nesting: array item fields are not root columns. Array any/all filters select parent documents without filtering or sorting the returned array elements. If structure or values are uncertain, inspect a bounded page with query: {} first. Use pageSize for pages; continue with cursor only. The supported aggregate/groupby subset uses $apply; $top/$skip, joins and expansion are unsupported.";
+    public const string FlatODataQueryGuidance = " Query encoding: odata-options+json. query is an object whose option names include the dollar prefix: $filter, $select, $orderby or $apply, with string values. Use OData operators eq/ne/gt/ge/lt/le and and/or. Omit unused options. A filter may compare a field with a value, for example field eq value. Example shape: {\"pageSize\":10,\"query\":{}}. Use exact field paths from the contribution's describe result and values from the user request or observed data; do not invent business values. Preserve nesting: array item fields are not root columns. Array any/all filters select parent documents without filtering or sorting the returned array elements. If structure or values are uncertain, inspect a bounded page with query: {} first. Use pageSize for pages; continue with cursor only. The supported aggregate/groupby subset uses $apply; $top/$skip, joins and expansion are unsupported.";
 
     public async Task<KnowledgeSourceResource?> ResolveSourceAsync(ToolDefinitionVersionResource publication, CancellationToken ct)
     {
@@ -99,7 +100,7 @@ public sealed class KnowledgeToolMetadataService(IResourceStore resources,
         fields["query"] = new JsonObject
         {
             ["type"] = "object",
-            ["description"] = "OData options object, not a URL or query string. Use OData expressions with exact field paths from this Tool's dataSchema and values from the request or observed data. Array item fields are not root columns.",
+            ["description"] = "OData options object, not a URL or query string. Use OData expressions with exact field paths from the contribution's recordSchemas and values from the request or observed data. Array item fields are not root columns.",
             ["properties"] = new JsonObject
             {
                 ["$filter"] = Option(4096),
@@ -125,8 +126,8 @@ public sealed class KnowledgeToolMetadataService(IResourceStore resources,
     }
 
     public static StorageQueryProfilePin? Profile(ToolDefinitionVersionResource publication) =>
-        publication.Definition.Bindings.OfType<LiteralToolArgumentBinding>()
-            .SingleOrDefault(b => b.Path == "/request/profile")?.Value.Deserialize<StorageQueryProfilePin>(Json);
+        publication.Metadata.Annotations.TryGetValue(ProfileAnnotation, out var value)
+            ? JsonSerializer.Deserialize<StorageQueryProfilePin>(value, Json) : null;
 
     public static KnowledgeContributionSelection? Selection(ToolDefinitionVersionResource publication)
     {

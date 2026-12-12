@@ -24,24 +24,25 @@ public sealed partial class AepMcpTransport
     }
 
     public Task<AepManifest> DiscoverAsync(ResolvedAepExtension extension, string? expectedExtensionId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, TimeSpan? timeout = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var effectiveTimeout = timeout ?? TimeSpan.FromSeconds(15);
         var operation = discoveryOperation.Value;
         if (operation is null || operation.IsDisposed)
-            return DiscoverCoreAsync(extension, expectedExtensionId, cancellationToken);
+            return DiscoverCoreAsync(extension, expectedExtensionId, effectiveTimeout, cancellationToken);
         operation.Token.ThrowIfCancellationRequested();
 
         var registration = extension.Registration;
         var credentials = extension.AccessTokenProvider is ToolAepAccessTokenProvider token
             ? token.DiscoverySecretResolver : (object?)extension.AccessTokenProvider;
         var key = new DiscoveryKey(registration.Uid, registration.Generation, registration.ScopeRef,
-            registration.Namespace, registration.Name, registration.Definition, expectedExtensionId,
+            registration.Namespace, registration.Name, registration.Definition, expectedExtensionId, effectiveTimeout,
             requestContext?.AccessMode ?? ControlPlaneAccessMode.Unavailable,
             requestContext?.ActorPrincipalId, CurrentDiscoveryContext(),
             credentials is null ? null : new ReferenceIdentity(credentials));
-        var discovery = operation.GetOrAdd(key, () => DiscoverCoreAsync(extension, expectedExtensionId, operation.Token));
-        return discovery is null ? DiscoverCoreAsync(extension, expectedExtensionId, cancellationToken)
+        var discovery = operation.GetOrAdd(key, () => DiscoverCoreAsync(extension, expectedExtensionId, effectiveTimeout, operation.Token));
+        return discovery is null ? DiscoverCoreAsync(extension, expectedExtensionId, effectiveTimeout, cancellationToken)
             : discovery.Value.WaitAsync(cancellationToken);
     }
 
@@ -56,7 +57,7 @@ public sealed partial class AepMcpTransport
 
     private sealed record DiscoveryKey(Guid Uid, long Generation, ResourceScopeRef? ScopeRef,
         ResourceNamespace Namespace, string Name, ExtensionRegistrationProperties Definition,
-        string? ExpectedExtensionId, ControlPlaneAccessMode AccessMode, Guid? PrincipalId,
+        string? ExpectedExtensionId, TimeSpan Timeout, ControlPlaneAccessMode AccessMode, Guid? PrincipalId,
         RequestContext? Context, ReferenceIdentity? Credentials);
 
     private sealed class ReferenceIdentity(object value)

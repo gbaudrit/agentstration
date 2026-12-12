@@ -138,6 +138,37 @@ public sealed class RuntimeWorkerOperationGatewayTests
     }
 
     [TestMethod]
+    public async Task ToolCallsReusingAProviderIdInTheSameTurnHaveDistinctInvocationIds()
+    {
+        var pipeline = new RecordingToolPipeline();
+        var gateway = new RuntimeWorkerOperationGateway(null!, pipeline, null!, null!, null!, null!, null!, null!, null!,
+            TimeProvider.System, new RecordingRequestContextScopes(), NullLogger<RuntimeWorkerOperationGateway>.Instance);
+        var tool = new RuntimeExecutionToolMaterial("catalog-tool", ResourceNamespace.Default, "Catalog Tool", null,
+            JsonSerializer.SerializeToElement(new { }), null, false, "provider", ResourceNamespace.Default, "external");
+        var first = new RuntimeGovernedToolRequest(Agent(), tool, RuntimeToolCallIdentity.FromModelCallId("call-0"),
+            Guid.NewGuid(), Guid.NewGuid(), null, Guid.NewGuid(), new WorkspaceId(Guid.NewGuid()), Guid.NewGuid(),
+            "runtime-run", JsonSerializer.SerializeToElement(new { value = "first" }), null)
+        {
+            InvocationRequestId = Guid.NewGuid()
+        };
+        var second = first with
+        {
+            InvocationRequestId = Guid.NewGuid(),
+            Arguments = JsonSerializer.SerializeToElement(new { value = "second" })
+        };
+
+        await gateway.InvokeToolAsync(first, default);
+        await gateway.InvokeToolAsync(second, default);
+        await gateway.InvokeToolAsync(second, default);
+
+        var attempts = pipeline.Invocations;
+        Assert.HasCount(3, attempts);
+        Assert.IsTrue(attempts.All(attempt => attempt.ToolCallId == first.ToolCallId.ToString("D")));
+        Assert.AreNotEqual(attempts[0].InvocationId, attempts[1].InvocationId);
+        Assert.AreEqual(attempts[1].InvocationId, attempts[2].InvocationId);
+    }
+
+    [TestMethod]
     public async Task ToolFailureIsLoggedWithCorrelationAndWithoutArgumentsOrInnerException()
     {
         var logger = new RecordingLogger();
@@ -191,6 +222,17 @@ public sealed class RuntimeWorkerOperationGatewayTests
         Assert.AreEqual("tool-input", failure.ContractFailure?.Boundary);
         Assert.DoesNotContain("private-source-name", JsonSerializer.Serialize(failure.ContractFailure));
         Assert.AreEqual(ControlPlaneAccessMode.Unavailable, scopes.AccessMode);
+    }
+
+    private sealed class RecordingToolPipeline : IToolExecutionPipeline
+    {
+        public List<ToolExecutionContext> Invocations { get; } = [];
+
+        public ValueTask<JsonElement?> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken = default)
+        {
+            Invocations.Add(context);
+            return ValueTask.FromResult<JsonElement?>(null);
+        }
     }
 
     private sealed class ValidatingKnowledgePipeline : IToolExecutionPipeline

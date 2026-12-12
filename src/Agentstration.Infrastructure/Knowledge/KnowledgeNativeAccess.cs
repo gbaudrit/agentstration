@@ -26,17 +26,19 @@ public sealed class KnowledgeAccessTokenProtector(IDataProtectionProvider provid
 
 public sealed class KnowledgeSnapshotContentReader(IStoragePublicationGateway publications,
     IArtifactDurableStore durable, IResourceStore resources, ICurrentRequestContext current,
-    IRequestContextScopeFactory scopes, IAuthorizationService authorization) : IKnowledgeSnapshotContentReader
+    IRequestContextScopeFactory scopes, IAuthorizationService authorization, KnowledgeAccessOptions? options = null) : IKnowledgeSnapshotContentReader
 {
+    private readonly KnowledgeAccessOptions limits = options ?? new();
+
     public async Task<ReadOnlyMemory<byte>> ReadAsync(KnowledgeSnapshotResource snapshot, KnowledgeSnapshotArtifact artifact, CancellationToken cancellationToken)
     {
         var context = current.Current;
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.ArtifactsReadContent, cancellationToken);
         if (artifact.Content is { } evidence && (evidence.Length != artifact.Length || evidence.Sha256 != artifact.Sha256))
             throw new KnowledgeAccessException("knowledge_snapshot_content_invalid", "Snapshot content evidence is inconsistent.");
-        if (artifact.Length is < 0 or > KnowledgeAccessService.MaximumDocumentBytes)
+        if (artifact.Length < 0 || artifact.Length > limits.MaximumDocumentBytes)
             throw new KnowledgeAccessException("knowledge_access_document_limit", "The document exceeds the read limit.");
-        var maximum = Math.Min(65536, artifact.Content?.Target.Policy.MaximumReadBytes ?? 65536);
+        var maximum = Math.Min(limits.MaximumReadChunkBytes, artifact.Content?.Target.Policy.MaximumReadBytes ?? limits.MaximumReadChunkBytes);
         if (maximum < 1) throw new KnowledgeAccessException("knowledge_access_content_unavailable", "Content access is unavailable.");
         FlowRunArtifactResource? legacy = null;
         if (artifact.Content is null)
@@ -111,7 +113,7 @@ public abstract class KnowledgeAccessMcpTool(KnowledgeAccessService access, Know
             ? "Recorded Knowledge Snapshot status only. Does not check physical content availability, read content or start preparation. Source identity is fixed by its published relay Tool."
             : "Native governed Knowledge Snapshot access. Source identity is fixed by its published relay Tool.",
         KnowledgeAccessSchemas.Envelope(Operation),
-        OutputSchema: JsonSerializer.SerializeToElement(new { type = "object" }),
+        OutputSchema: KnowledgeAccessSchemas.Output(Operation),
         InitialCategory: KnowledgeBuiltinSchemas.Category, ExposeThroughMcp: false);
     private sealed record Source(string Name, string Namespace, string ScopeRef, Guid Uid);
     public async Task<JsonElement?> ExecuteAsync(InternalMcpToolInvocation invocation, CancellationToken cancellationToken)
@@ -134,17 +136,24 @@ public abstract class KnowledgeAccessMcpTool(KnowledgeAccessService access, Know
             var stored = await sources.ResolveForUseAsync(id, consumer, cancellationToken);
             if (stored.Value.Uid != source.Uid) throw new KnowledgeAccessException("knowledge_access_source_changed", "The source identity changed.");
             var request = invocation.Arguments.GetProperty("request");
+            var agent = invocation.CallerKind == ToolDefinitionCallerKind.Agent
+                || invocation.CallerKind == ToolDefinitionCallerKind.Flow && invocation.CallerId?.StartsWith("agent:", StringComparison.Ordinal) == true;
             object result = Operation switch
             {
-                KnowledgeSourceOperation.Describe => await access.DescribeAsync(id, request.Deserialize<KnowledgeDescribeRequest>(Json)!, cancellationToken, invocation.ExposedTools, invocation.CallerKind == ToolDefinitionCallerKind.Agent),
-                KnowledgeSourceOperation.StructuredQuery => await access.QueryDocumentsAsync(id, request.Deserialize<KnowledgeDocumentQueryRequest>(Json)!, cancellationToken),
+                KnowledgeSourceOperation.Describe => await access.DescribeAsync(id, request.Deserialize<KnowledgeDescribeRequest>(Json)!, cancellationToken, invocation.ExposedTools, agent),
+                KnowledgeSourceOperation.StructuredQuery => await access.QueryDocumentsAsync(id, request.Deserialize<KnowledgeDocumentQueryRequest>(Json)!,
+                    agent || invocation.CallerKind == ToolDefinitionCallerKind.Mcp, cancellationToken),
                 KnowledgeSourceOperation.Read => await access.ReadAsync(id, request.Deserialize<KnowledgeReadRequest>(Json)!, cancellationToken),
                 KnowledgeSourceOperation.SearchRegex => await access.SearchRegexAsync(id, request.Deserialize<KnowledgeRegexRequest>(Json)!, cancellationToken),
                 _ => await access.GetStatusAsync(id, request.Deserialize<KnowledgeStatusRequest>(Json)!, cancellationToken)
             };
             return JsonSerializer.SerializeToElement(result, result.GetType(), Json);
         }
-        catch (KnowledgeAccessException exception) { throw new ToolDefinitionInvocationException(exception.Code, exception.Message); }
+        catch (KnowledgeAccessException exception)
+        {
+            throw new ToolDefinitionInvocationException(exception.Code, exception.Message, exception)
+            { IsPublicDiagnostic = exception.IsPublicDiagnostic };
+        }
         catch (KnowledgeSourceNotFoundException) { throw new ToolDefinitionInvocationException("knowledge_access_source_not_found", "The Knowledge source is unavailable."); }
         catch (KnowledgeSourceValidationException exception) { throw new ToolDefinitionInvocationException(exception.Code, "The Knowledge source is unavailable."); }
         catch (KnowledgeSnapshotException exception) { throw new ToolDefinitionInvocationException(exception.Code, "The Knowledge Snapshot is unavailable."); }

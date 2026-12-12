@@ -36,7 +36,10 @@ public sealed class AscDocumentAepBindings(IAscDocumentAepBindingFactory factory
         var version = factory.Contributions.SingleOrDefault(c => c.Id == request.ContributionId)?.Versions.SingleOrDefault(v => v.Version == request.Version);
         AscValidation.Require(version?.Documents is not null && version.Asc.Profile == AscDocuments.Profile
             && AepStorageProtocol.Digest(version) == request.Digest, "incompatible_provider", "The exact document contribution is unavailable.");
-        AscValidation.Require(request.ExpiresAt > clock.GetUtcNow() && request.ExpiresAt <= clock.GetUtcNow().AddSeconds(30)
+        var now = clock.GetUtcNow();
+        var deadline = now.Add(limits.DocumentBindingLifetime);
+        var expiresAt = request.ExpiresAt < deadline ? request.ExpiresAt : deadline;
+        AscValidation.Require(expiresAt > now
             && request.AuthorizationRevision is { Length: 64 } && request.AuthorizationRevision.All(char.IsAsciiHexDigit)
             && (request.ModelBinding is null
                 ? request.DocumentCollections is { ValueKind: JsonValueKind.Array } collections && collections.GetArrayLength() is > 0 and <= 32
@@ -49,7 +52,7 @@ public sealed class AscDocumentAepBindings(IAscDocumentAepBindingFactory factory
         AscValidation.Require(AepBoundValueValidator.Validate(request.Connection, requirements, AepStorageProtocol.ContributionKind,
             request.ContributionId, requireAll: true).Count == 0, "invalid_request", "Invalid document connection requirements.");
         var store = AscValidation.Parse<AscStoreRef>(request.Store); AscValidation.Store(store);
-        var rule = AscValidation.Parse<AscDocumentPolicy>(request.DatasetRule); AscDocumentValidation.Policy(rule);
+        var rule = AscValidation.Parse<AscDocumentPolicy>(request.DatasetRule); AscDocumentValidation.Policy(rule, limits);
         var selection = request.DocumentSelection is { } fixedSelection ? AscValidation.Parse<AscDocumentSelection>(fixedSelection) : new(rule.Collection);
         AscStructuredEvidence.ValidateSelection(selection);
         AscModelBinding? model = null;
@@ -92,11 +95,11 @@ public sealed class AscDocumentAepBindings(IAscDocumentAepBindingFactory factory
         lock (gate)
         {
             foreach (var key in leases.Where(v => v.Value.Expires <= clock.GetUtcNow()).Select(v => v.Key).ToArray()) leases.Remove(key);
-            AscValidation.Require(leases.Count < 1024, "capacity_exceeded", "Document binding capacity reached.");
+            AscValidation.Require(leases.Count < limits.MaximumDocumentBindings, "capacity_exceeded", "Document binding capacity reached.");
             AscValidation.Require(selection.Collection == binding.Policy.Collection, "invalid_policy", "The selected publication target changed.");
-            leases.Add(token, new(subject, request.ExpiresAt, request.AuthorizationRevision, selection, binding));
+            leases.Add(token, new(subject, expiresAt, request.AuthorizationRevision, selection, binding));
         }
-        return new(token, request.ExpiresAt);
+        return new(token, expiresAt);
     }
     public ValueTask<AscDocumentBinding> ResolveAsync(RequestContext<CallToolRequestParams> request, AscStoreRef store,
         AscDocumentSelection selection, CancellationToken ct)

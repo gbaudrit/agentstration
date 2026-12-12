@@ -37,7 +37,7 @@ public sealed partial class DataSourceDocumentAccessService
         {
             if (request.Cursor is { } token)
             {
-                if (token.Length is < 1 or > MaximumCursorLength || request.Query is not null || request.PageSize is not null)
+                if (token.Length < 1 || token.Length > documentOptions.DocumentQueryMaximumCursorCharacters || request.Query is not null || request.PageSize is not null)
                     throw Error("data_source_document_cursor_parameters");
                 try { cursor = JsonSerializer.Deserialize<StandaloneCursor>(protector.Unprotect(token), Json) ?? throw new JsonException(); }
                 catch (Exception error) when (error is not OperationCanceledException)
@@ -51,12 +51,12 @@ public sealed partial class DataSourceDocumentAccessService
             {
                 var document = await structured!.DescribeAsync(publication, consumer, ct, selection.ReadModelRevisionUid);
                 EnsureStructuredContract(selection, document);
-                var pageSize = request.PageSize ?? Math.Min(50, document.Policy.MaximumPageSize);
-                if (request.Query is not { ValueKind: JsonValueKind.Object } query || JsonSerializer.SerializeToUtf8Bytes(query).Length > 8192
+                var pageSize = request.PageSize ?? Math.Min(documentOptions.DocumentQueryDefaultPageSize, document.Policy.MaximumPageSize);
+                if (request.Query is not { ValueKind: JsonValueKind.Object } query || JsonSerializer.SerializeToUtf8Bytes(query).Length > documentOptions.DocumentQueryMaximumBytes
                     || pageSize < 1 || pageSize > document.Policy.MaximumPageSize)
                     throw Error("data_source_document_query_invalid");
                 cursor = new(hash, caller.PrincipalId, caller.TenantId, caller.WorkspaceId, execution.ConsumerScope.Value,
-                    clock.GetUtcNow().AddMinutes(4), new(Guid.NewGuid().ToString("N"), selection.Contract.Profile, query.Clone(), pageSize));
+                    clock.GetUtcNow().Add(documentOptions.DocumentQueryCursorLifetime), new(Guid.NewGuid().ToString("N"), selection.Contract.Profile, query.Clone(), pageSize));
             }
             var page = await structured!.QueryAsync(publication, consumer, cursor.Query with { RequestId = Guid.NewGuid().ToString("N") },
                 ct, selection.ReadModelRevisionUid);
@@ -66,7 +66,7 @@ public sealed partial class DataSourceDocumentAccessService
                 throw Error("data_source_document_result_outside");
             var next = page.Cursor is null ? null : protector.Protect(JsonSerializer.Serialize(cursor with
             { Query = cursor.Query with { Cursor = page.Cursor } }, Json));
-            if (next is { Length: > MaximumCursorLength }) throw Error("data_source_document_cursor_limit");
+            if (next?.Length > documentOptions.DocumentQueryMaximumCursorCharacters) throw Error("data_source_document_cursor_limit");
             return new("", Guid.Empty, publication.PublicationId, selection.Contract, page with { Cursor = null }, next,
                 next is null ? null : cursor.Expires)
             {

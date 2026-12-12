@@ -11,8 +11,11 @@ using Microsoft.OData.Edm;
 
 namespace Agentstration.Infrastructure.DataSources;
 
-internal sealed class ODataDataSourceQueryProfile : IDataSourceQueryProfile
+internal sealed class ODataDataSourceQueryProfile(AscStructuredIngestionLimits? options = null,
+    DataSourceContentOptions? contentOptions = null) : IDataSourceQueryProfile
 {
+    private readonly AscStructuredIngestionLimits limits = options ?? new();
+    private readonly DataSourceContentOptions documentOptions = contentOptions ?? new();
     private static readonly JsonSerializerOptions Json = JsonSerializerOptions.Web;
     private static readonly string[] Equality = ["eq", "ne"];
     private static readonly string[] Comparison = ["eq", "ne", "lt", "le", "gt", "ge"];
@@ -24,10 +27,10 @@ internal sealed class ODataDataSourceQueryProfile : IDataSourceQueryProfile
             if (definition.Selection.Contract.Profile.Id != ODataDocumentProfile.Id) throw Invalid();
             var profile = Profile(model);
             var storedSchema = model.SchemaSnapshot?.Format == SchemaFormatIds.CsdlJson
-                ? ObjectSchema(profile.RootType) : JsonNode.Parse(DocumentSchema.Normalize(model.Schema).GetRawText())!.AsObject();
+                ? ODataRecordSchema.ObjectSchema(profile.RootType) : JsonNode.Parse(DocumentSchema.Normalize(model.Schema, limits).GetRawText())!.AsObject();
             var available = profile.RootType.StructuralProperties().Select(property =>
             {
-                var schema = storedSchema["properties"]?[property.Name] ?? PropertySchema(property.Type);
+                var schema = storedSchema["properties"]?[property.Name] ?? ODataRecordSchema.PropertySchema(property.Type);
                 var kind = property.Type.IsPrimitive() ? property.Type.PrimitiveKind() : EdmPrimitiveTypeKind.None;
                 var sort = kind is EdmPrimitiveTypeKind.String or EdmPrimitiveTypeKind.Date or EdmPrimitiveTypeKind.DateTimeOffset
                     or EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Int64 or EdmPrimitiveTypeKind.Decimal or EdmPrimitiveTypeKind.Boolean;
@@ -76,7 +79,7 @@ internal sealed class ODataDataSourceQueryProfile : IDataSourceQueryProfile
         if (request.Filters is not { Count: > 0 } && request.Orderby is not { Count: > 0 })
             return shape?.Query ?? definition.Query;
         if (shape is null || definition.Fields is not { } fields || shape.GroupSchema is not null
-            || request.Orderby is { Count: > 4 } || request.Filters is { Count: > 16 }) throw Invalid();
+            || request.Orderby?.Count > limits.MaximumODataSortKeys || request.Filters?.Count > limits.MaximumODataFilterClauses) throw Invalid();
         var query = JsonNode.Parse(shape.Query.GetRawText())!.AsObject();
         if (request.Filters is { Count: > 0 } filters)
         {
@@ -101,7 +104,8 @@ internal sealed class ODataDataSourceQueryProfile : IDataSourceQueryProfile
                     || !shape.AvailableFields.Any(field => field.Name == item.Field && field.CanSort))) throw Invalid();
             query["$orderby"] = string.Join(',', order.Select(item => $"{item.Field} {item.Direction}"));
         }
-        if (query["$filter"]?.GetValue<string>().Length > 4096 || query["$orderby"]?.GetValue<string>().Length > 1024) throw Invalid();
+        if (query["$filter"]?.GetValue<string>().Length > limits.MaximumODataFilterCharacters
+            || query["$orderby"]?.GetValue<string>().Length > limits.MaximumODataOrderByCharacters) throw Invalid();
         return JsonSerializer.SerializeToElement(query, Json);
     }
 
@@ -125,48 +129,12 @@ internal sealed class ODataDataSourceQueryProfile : IDataSourceQueryProfile
         catch (AscException) { throw Invalid(); }
     }
 
-    private static ODataDocumentProfile Profile(StorageDocumentDescription model)
+    private ODataDocumentProfile Profile(StorageDocumentDescription model)
     {
-        if (model.SchemaSnapshot?.Format != SchemaFormatIds.CsdlJson) return new(model.Schema);
-        var report = BuiltinCsdlJsonFormatHandler.Parse(model.Schema, model.SchemaSnapshot.Dialect, CancellationToken.None, out var edm);
+        if (model.SchemaSnapshot?.Format != SchemaFormatIds.CsdlJson) return new(model.Schema, limits);
+        var report = BuiltinCsdlJsonFormatHandler.Parse(model.SchemaSnapshot.Content, model.SchemaSnapshot.Dialect, CancellationToken.None, out var edm);
         var set = model.EntitySet is { } name ? edm?.EntityContainer?.FindEntitySet(name) : edm?.EntityContainer?.EntitySets().SingleOrDefault();
-        return report.IsValid && edm is not null && set is not null ? new(model.Schema, edm, set) : throw Invalid();
-    }
-
-    private static JsonObject ObjectSchema(IEdmStructuredType type)
-    {
-        var properties = new JsonObject();
-        var required = new JsonArray();
-        foreach (var property in type.StructuralProperties())
-        {
-            properties[property.Name] = PropertySchema(property.Type);
-            if (!property.Type.IsNullable && !property.Type.IsCollection()) required.Add(property.Name);
-        }
-        return new() { ["type"] = "object", ["properties"] = properties, ["required"] = required, ["additionalProperties"] = false };
-    }
-
-    private static JsonObject PropertySchema(IEdmTypeReference type)
-    {
-        JsonObject schema;
-        if (type.IsCollection()) return new() { ["type"] = "array", ["items"] = PropertySchema(type.AsCollection().ElementType()) };
-        if (type.Definition is IEdmStructuredType structure) schema = ObjectSchema(structure);
-        else
-        {
-            var (name, format) = type.PrimitiveKind() switch
-            {
-                EdmPrimitiveTypeKind.Boolean => ("boolean", (string?)null),
-                EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Int64 => ("integer", null),
-                EdmPrimitiveTypeKind.Decimal => ("number", null),
-                EdmPrimitiveTypeKind.Guid => ("string", "uuid"),
-                EdmPrimitiveTypeKind.Date => ("string", "date"),
-                EdmPrimitiveTypeKind.DateTimeOffset => ("string", "date-time"),
-                _ => ("string", null)
-            };
-            schema = new() { ["type"] = name };
-            if (format is not null) schema["format"] = format;
-        }
-        if (type.IsNullable) schema["type"] = new JsonArray(schema["type"]!.DeepClone(), JsonValue.Create("null"));
-        return schema;
+        return report.IsValid && edm is not null && set is not null ? new(model.SchemaSnapshot.Content, edm, set, limits) : throw Invalid();
     }
 
     private static JsonObject EmptyObject() => new() { ["type"] = "object", ["properties"] = new JsonObject(), ["additionalProperties"] = false };
@@ -200,12 +168,12 @@ internal sealed class ODataDataSourceQueryProfile : IDataSourceQueryProfile
                 current[segment] ??= EmptyObject();
                 current = current[segment]!["properties"]!.AsObject();
             }
-            current[grouping.Path[^1]] = PropertySchema(grouping.Expression.TypeReference!);
+            current[grouping.Path[^1]] = ODataRecordSchema.PropertySchema(grouping.Expression.TypeReference!);
         }
         foreach (var aggregate in parsed.Aggregates)
             properties[aggregate.Alias] = aggregate.Method == "VirtualPropertyCount" ? new JsonObject { ["type"] = "integer" }
                 : aggregate.Method == "Sum" ? new JsonObject { ["type"] = new JsonArray("number", "null") }
-                : PropertySchema(aggregate.Expression.TypeReference!);
+                : ODataRecordSchema.PropertySchema(aggregate.Expression.TypeReference!);
         return schema;
     }
 
@@ -236,20 +204,20 @@ internal sealed class ODataDataSourceQueryProfile : IDataSourceQueryProfile
         required = new[] { "result" }
     };
 
-    private static JsonObject RequestSchema(IReadOnlyList<DataSourceQueryableField> available,
+    private JsonObject RequestSchema(IReadOnlyList<DataSourceQueryableField> available,
         IReadOnlyList<DataSourceQueryField>? fields, bool direct, int maximumPageSize)
     {
         var schema = EmptyObject();
         var properties = schema["properties"]!.AsObject();
         properties["pageSize"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = maximumPageSize };
         if (!direct) properties["acquisitionId"] = new JsonObject { ["type"] = "string", ["maxLength"] = 128 };
-        properties["cursor"] = new JsonObject { ["type"] = "string", ["maxLength"] = 65536 };
+        properties["cursor"] = new JsonObject { ["type"] = "string", ["maxLength"] = documentOptions.NamedQueryMaximumCursorCharacters };
         var filters = available.Where(field => fields?.Any(option => option.Name == field.Name && option.Filter) == true).ToArray();
         var sort = available.Where(field => fields?.Any(option => option.Name == field.Name && option.Sort) == true).ToArray();
         if (filters.Length > 0) properties["filters"] = JsonSerializer.SerializeToNode(new
         {
             type = "array",
-            maxItems = 16,
+            maxItems = limits.MaximumODataFilterClauses,
             items = new
             {
                 oneOf = filters.Select(field => new
@@ -264,7 +232,7 @@ internal sealed class ODataDataSourceQueryProfile : IDataSourceQueryProfile
         if (sort.Length > 0) properties["orderby"] = JsonSerializer.SerializeToNode(new
         {
             type = "array",
-            maxItems = 4,
+            maxItems = limits.MaximumODataSortKeys,
             items = new
             {
                 type = "object",
@@ -280,7 +248,7 @@ internal sealed class ODataDataSourceQueryProfile : IDataSourceQueryProfile
         return schema;
     }
 
-    private static string Literal(JsonElement value, JsonElement schema, bool direct)
+    private string Literal(JsonElement value, JsonElement schema, bool direct)
     {
         if (!schema.TryGetProperty("type", out var type)) throw Invalid();
         var types = type.ValueKind == JsonValueKind.Array ? type.EnumerateArray().Select(item => item.GetString()).ToArray() : [type.GetString()];
@@ -290,7 +258,7 @@ internal sealed class ODataDataSourceQueryProfile : IDataSourceQueryProfile
             || (types.Contains("number") && value.TryGetDecimal(out _)))) return value.GetRawText();
         if (value.ValueKind != JsonValueKind.String || !types.Contains("string")) throw Invalid();
         var text = value.GetString()!;
-        if (text.Length > 1024 || text.Any(char.IsControl)) throw Invalid();
+        if (text.Length > limits.MaximumODataFilterValueCharacters || text.Any(char.IsControl)) throw Invalid();
         var format = schema.TryGetProperty("format", out var declared) ? declared.GetString() : null;
         var temporalOrGuid = format switch
         {

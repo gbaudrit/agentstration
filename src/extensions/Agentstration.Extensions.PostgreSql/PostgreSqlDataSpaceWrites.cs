@@ -20,7 +20,7 @@ public sealed partial class PostgreSqlDocumentProvider
             "forbidden", "The write target or operation is unavailable.");
         var unit = request.Mode is AscDataSpaceWriteModes.Create or AscDataSpaceWriteModes.Update or AscDataSpaceWriteModes.Delete;
         var existing = request.Mode is AscDataSpaceWriteModes.Update or AscDataSpaceWriteModes.Delete;
-        AscValidation.Require(request.Records is { Count: <= 100 } && (!unit || request.Records.Count == (request.Mode == AscDataSpaceWriteModes.Delete ? 0 : 1))
+        AscValidation.Require(request.Records is not null && request.Records.Count <= limits.MaximumRecordsPerWrite && (!unit || request.Records.Count == (request.Mode == AscDataSpaceWriteModes.Delete ? 0 : 1))
             && (existing ? request.RecordId is not null && AscStructuredEvidence.IsDigest(request.ExpectedRevision)
                 : request.RecordId is null && request.ExpectedRevision is null)
             && (request.ExpectedHead is null || AscStructuredEvidence.IsDigest(request.ExpectedHead)),
@@ -28,7 +28,7 @@ public sealed partial class PostgreSqlDocumentProvider
         if (request.RecordId is not null) AscDocumentValidation.Identity(request.RecordId);
         var records = request.Records.Select(value =>
         {
-            AscDocumentValidation.Document(value, context.Policy.MaximumDocumentBytes);
+            AscDocumentValidation.Document(value, context.Policy.MaximumDocumentBytes, limits);
             return model!.ValidateTargetRecord(value);
         }).ToArray();
         AscValidation.Require(records.Select(record => record.Id).Distinct(StringComparer.Ordinal).Count() == records.Length
@@ -63,7 +63,7 @@ public sealed partial class PostgreSqlDocumentProvider
             await using var reader = await query.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
-                AscValidation.Require(values.Count < 100, "limit_exceeded", "The mutable head exceeds the record limit.");
+                AscValidation.Require(values.Count < limits.MaximumRecordsPerMutableHead, "limit_exceeded", "The mutable head exceeds the record limit.");
                 var value = ReadDocument(reader);
                 values.Add(value.Id, value);
             }
@@ -95,7 +95,7 @@ public sealed partial class PostgreSqlDocumentProvider
             }, AscContract.JsonOptions));
             values[record.Id] = new(record.Id, revision, record.Value);
         }
-        AscValidation.Require(values.Count <= 100 && affected.Count <= 100, "limit_exceeded", "The write exceeds the reference provider's capacity.");
+        AscValidation.Require(values.Count <= limits.MaximumRecordsPerMutableHead && affected.Count <= limits.MaximumRecordsPerWrite, "limit_exceeded", "The write exceeds the reference provider's capacity.");
         var digest = AscStructuredEvidence.Digest(JsonSerializer.SerializeToElement(new
         {
             context.Store,

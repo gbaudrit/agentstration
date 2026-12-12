@@ -42,7 +42,7 @@ public sealed partial class PostgreSqlDocumentProvider
         AscValidation.Require(parentIds.Count == parents.Count && children.Select(row => row.Id).Distinct(StringComparer.Ordinal).Count() == children.Count
             && children.All(row => row.Value.TryGetProperty(relation.ForeignKey, out var key) && parentIds.Contains(AscStructuredEvidence.Digest(key))),
             "invalid_relation", "A related publication contains duplicate keys or a missing required target.");
-        foreach (var record in children.Concat(parents)) AscDocumentValidation.Document(record.Value, context.Policy.MaximumDocumentBytes);
+        foreach (var record in children.Concat(parents)) AscDocumentValidation.Document(record.Value, context.Policy.MaximumDocumentBytes, limits);
         var digest = AscStructuredEvidence.Digest(JsonSerializer.SerializeToElement(new
         {
             context.Store,
@@ -122,7 +122,7 @@ public sealed partial class PostgreSqlDocumentProvider
     private static AscMaterializationReference Member(AscDataSpaceTarget target, AscDocumentInput record) =>
         new(target.EntitySetId, record.Id, AscStructuredEvidence.Digest(record.Value));
 
-    private static async Task<AscDocumentPublication> StoreRelatedAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    private async Task<AscDocumentPublication> StoreRelatedAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         AscDocumentContext context, string id, string digest, IReadOnlyList<AscDocumentInput> records, CancellationToken ct)
     {
         var target = context with { Selection = context.Selection with { Publication = id, PublicationDigest = digest } };

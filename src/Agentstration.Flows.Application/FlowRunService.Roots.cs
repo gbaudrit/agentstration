@@ -32,6 +32,7 @@ public sealed record EnsureRootFlowRunCommand(
     public bool TransientPayloads { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
+    public bool PersistModelPrompt { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool AcceptedCompositionSchemas { get; init; }
     public IReadOnlyDictionary<string, IReadOnlyList<FlowCompositionCall>> Compositions { get; init; } = new Dictionary<string, IReadOnlyList<FlowCompositionCall>>();
@@ -80,6 +81,7 @@ public sealed partial class FlowRunService
             TransientPayloads = command.TransientPayloads,
             PersistToolArguments = command.PersistToolArguments,
             PersistToolResponses = command.PersistToolResponses,
+            PersistModelPrompt = command.PersistModelPrompt,
             WorkspaceId = command.Scope.WorkspaceId,
             Id = command.RunId,
             FlowId = command.FlowId,
@@ -153,6 +155,7 @@ public sealed partial class FlowRunService
             || run.TransientPayloads != command.TransientPayloads || run.Scope != command.Scope
             || run.PersistToolArguments != command.PersistToolArguments
             || run.PersistToolResponses != command.PersistToolResponses
+            || run.PersistModelPrompt != command.PersistModelPrompt
             || run.FlowId != command.FlowId
             || run.RootFlowRunId is not null
             || run.NestingDepth != 0

@@ -11,6 +11,8 @@ public sealed record InspectionToolCall(
     int? EstimatedResultTokens, bool HasResponse, string? Arguments, string? Error, int Attempt = 1,
     string? Provider = null, string? ToolResource = null);
 
+internal sealed record InspectionModelCausality(RuntimeModelCall Call, InspectionToolCall[] Requested, InspectionToolCall[] Received);
+
 public readonly record struct InspectionTokens(long? Input, long? Output, long? Total)
 {
     public bool HasCounts => Input is not null || Output is not null || Total is not null;
@@ -27,7 +29,7 @@ public sealed record InspectionTokenRow(
     string Key, string Label, DateTimeOffset At, InspectionTokens Tokens = default,
     string? Agent = null, string? Status = null, string? Link = null,
     IReadOnlyList<InspectionToolCall>? ToolAttempts = null, IReadOnlyList<InspectionTokenRow>? Children = null,
-    bool LocalizeLabel = false, bool ExpectsUsage = false, string? Model = null, Guid? ModelToolInput = null)
+    bool LocalizeLabel = false, bool ExpectsUsage = false, string? Model = null, Guid? ModelToolInput = null, Guid? ModelPrompt = null)
 {
     public long? Cumulative { get; init; }
 }
@@ -40,13 +42,64 @@ public static class ExecutionInspectionProjection
             .Select(group => group.ToArray());
 
     public static IReadOnlyList<InspectionToolCall> RuntimeTools(RuntimeRun run, IReadOnlyList<RuntimeRunEvent> events) =>
+        RuntimeAttempts(run, events).Select(tool => InspectRuntimeTool(run, tool)).ToArray();
+
+    private static IEnumerable<RuntimeToolCall> RuntimeAttempts(RuntimeRun run, IReadOnlyList<RuntimeRunEvent> events) =>
         run.Status.ToolCalls.Concat(events.Select(value => value.ToolCall).OfType<RuntimeToolCall>())
             .GroupBy(tool => (tool.Id, tool.InvocationId)).Select(group => group.Last())
-            .OrderBy(tool => tool.StartedAt)
-            .Select(tool => new InspectionToolCall(tool.Id, tool.InvocationId, tool.Name,
-                tool.AgentName ?? run.Properties.Agent.ResourceId, null, tool.State.ToString(),
-                tool.StartedAt, tool.DurationMilliseconds, tool.EstimatedResultTokens, tool.HasResponse,
-                tool.Arguments, tool.Error, tool.Attempt, tool.ProviderId, tool.ToolId)).ToArray();
+            .OrderBy(tool => tool.StartedAt);
+
+    private static InspectionToolCall InspectRuntimeTool(RuntimeRun run, RuntimeToolCall tool) =>
+        new(tool.Id, tool.InvocationId, tool.Name, tool.AgentName ?? run.Properties.Agent.ResourceId, null,
+            tool.State.ToString(), tool.StartedAt, tool.DurationMilliseconds, tool.EstimatedResultTokens, tool.HasResponse,
+            tool.Arguments, tool.Error, tool.Attempt, tool.ProviderId, tool.ToolId);
+
+    internal static (InspectionModelCausality[] Calls, InspectionToolCall[] Unlinked) RuntimeCausality(
+        RuntimeRun run, IReadOnlyList<RuntimeRunEvent> events)
+    {
+        var ordered = events.OrderBy(entry => entry.Sequence).ThenBy(entry => entry.Timestamp).ToArray();
+        var models = ordered.Where(entry => entry.ModelCall is not null).DistinctBy(entry => entry.ModelCall!.Id).ToArray();
+        var toolEvents = ordered.Where(entry => entry.ToolCall is not null)
+            .ToLookup(entry => (entry.ToolCall!.Id, entry.ToolCall.InvocationId));
+        var attempts = RuntimeAttempts(run, ordered).Select(tool =>
+        {
+            var lifecycle = toolEvents[(tool.Id, tool.InvocationId)];
+            var start = lifecycle.FirstOrDefault(entry => entry.Kind == RuntimeRunEventKind.ToolCallStarted)?.Sequence;
+            var end = lifecycle.LastOrDefault(entry => entry.Kind is RuntimeRunEventKind.ToolCallCompleted or RuntimeRunEventKind.ToolCallFailed);
+            return (Tool: tool, CallId: Guid.TryParse(tool.Id, out var id) ? (Guid?)id : null, Start: start,
+                CompletedAt: tool.CompletedAt ?? end?.Timestamp ?? tool.StartedAt, CompletedSequence: end?.Sequence ?? start);
+        }).OrderBy(attempt => attempt.Tool.StartedAt).ThenBy(attempt => attempt.Start).ToArray();
+        var linked = new HashSet<(string CallId, string InvocationId)>();
+        var calls = new List<InspectionModelCausality>(models.Length);
+        for (var index = 0; index < models.Length; index++)
+        {
+            var entry = models[index];
+            var call = entry.ModelCall!;
+            var next = models.ElementAtOrDefault(index + 1);
+            // A provider can reuse a call ID in a later round. Assign attempts using the
+            // recorded invocation start and the boundaries of this model response.
+            var requested = attempts.Where(attempt => attempt.CallId is { } id && call.RequestedToolCallIds.Contains(id)
+                && (attempt.Start is > 0 && entry.Sequence > 0
+                    ? attempt.Start > entry.Sequence && (next is null || attempt.Start < next.Sequence)
+                    : attempt.Tool.StartedAt >= entry.Timestamp && (next is null || attempt.Tool.StartedAt < next.ModelCall!.StartedAt)))
+                .Select(attempt => InspectRuntimeTool(run, attempt.Tool)).ToArray();
+
+            var received = attempts.Where(attempt => attempt.CallId is { } id && call.ReceivedToolCallIds.Contains(id)
+                && attempt.Tool.State.IsTerminal()
+                && attempt.CompletedAt <= call.StartedAt
+                && (attempt.CompletedSequence is not { } sequence || entry.Sequence == 0 || sequence < entry.Sequence))
+                .GroupBy(attempt => attempt.CallId)
+                .Select(group => InspectRuntimeTool(run, group.MaxBy(attempt => (attempt.CompletedAt, attempt.CompletedSequence)).Tool))
+                .ToArray();
+
+            foreach (var tool in requested.Concat(received)) linked.Add((tool.CallId, tool.InvocationId));
+            calls.Add(new(call, requested, received));
+        }
+
+        var unlinked = attempts.Where(attempt => !linked.Contains((attempt.Tool.Id, attempt.Tool.InvocationId)))
+            .Select(attempt => InspectRuntimeTool(run, attempt.Tool)).ToArray();
+        return (calls.OrderBy(model => model.Call.StartedAt).ToArray(), unlinked);
+    }
 
     public static IReadOnlyList<InspectionToolCall> FlowTools(IReadOnlyList<FlowRunEvent> events) =>
         events.Where(entry => entry.Type is FlowRunEventType.ToolCallStarted or FlowRunEventType.ToolCallGovernanceEvaluated
@@ -91,7 +144,7 @@ public static class ExecutionInspectionProjection
             {
                 var call = entry.ModelCall!;
                 return ModelRow(call.Id, entry.Timestamp, call.AgentName, call.RequestedTools, call.ReceivedToolResults,
-                    call.Succeeded, new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput);
+                    call.Succeeded, new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput, call.HasPrompt);
             }).Concat(GroupToolAttempts(tools).Select(ToolRow)).ToList();
         rows.Add(new("start", "RunStarted", run.Status.StartedAt ?? run.Status.CreatedAt, LocalizeLabel: true));
         if (run.Status.CompletedAt is { } completed)
@@ -110,7 +163,7 @@ public static class ExecutionInspectionProjection
                 var call = item.Call!;
                 return (Step: item.Entry.StepId ?? string.Empty, Row: ModelRow(call.Id, item.Entry.Timestamp, call.AgentName,
                     call.RequestedTools, call.ReceivedToolResults, call.Succeeded,
-                    new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput));
+                    new(call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.TotalTokens), call.Model, call.HasToolInput, call.HasPrompt));
             });
         var details = calls.Concat(GroupToolAttempts(tools).Select(attempts => (attempts[0].Step ?? string.Empty, ToolRow(attempts))))
             .Concat(children.Where(child => child.ParentFlowRunId == run.Id).DistinctBy(child => child.FlowRunId).Select(child =>
@@ -168,6 +221,40 @@ public static class ExecutionInspectionProjection
         }).ToArray();
     }
 
+    public static IReadOnlyList<FlowRunEvent> RuntimeActivity(RuntimeRun run, IReadOnlyList<RuntimeRunEvent> events) => events
+        .Select(entry => RuntimeActivityEvent(run, entry)).OfType<FlowRunEvent>().ToArray();
+
+    private static readonly JsonSerializerOptions ActivityJson = new(JsonSerializerDefaults.Web);
+
+    private static FlowRunEvent? RuntimeActivityEvent(RuntimeRun run, RuntimeRunEvent entry)
+    {
+        var type = entry.Kind switch
+        {
+            RuntimeRunEventKind.RunCreated => FlowRunEventType.FlowRunCreated,
+            RuntimeRunEventKind.StatusChanged when entry.State == RuntimeRunState.Running => FlowRunEventType.FlowRunStarted,
+            RuntimeRunEventKind.StepStarted => FlowRunEventType.StepRunStarted,
+            RuntimeRunEventKind.StepCompleted => FlowRunEventType.StepRunCompleted,
+            RuntimeRunEventKind.ResponseDelta => FlowRunEventType.StepOutputDelta,
+            RuntimeRunEventKind.ToolCallStarted when entry.ToolCall is not null => FlowRunEventType.ToolCallStarted,
+            RuntimeRunEventKind.ToolCallGovernanceEvaluated when entry.ToolCall is not null => FlowRunEventType.ToolCallGovernanceEvaluated,
+            RuntimeRunEventKind.ToolCallCompleted when entry.ToolCall is not null => FlowRunEventType.ToolCallCompleted,
+            RuntimeRunEventKind.ToolCallFailed when entry.ToolCall is not null => FlowRunEventType.ToolCallFailed,
+            RuntimeRunEventKind.ModelCallCompleted => FlowRunEventType.ModelCallCompleted,
+            RuntimeRunEventKind.RunCompleted when entry.State == RuntimeRunState.Failed => FlowRunEventType.FlowRunFailed,
+            RuntimeRunEventKind.RunCompleted when entry.State == RuntimeRunState.Cancelled => FlowRunEventType.FlowRunCancelled,
+            RuntimeRunEventKind.RunCompleted when entry.State == RuntimeRunState.TimedOut => FlowRunEventType.FlowRunTimedOut,
+            RuntimeRunEventKind.RunCompleted => FlowRunEventType.FlowRunCompleted,
+            _ => (FlowRunEventType?)null
+        };
+        if (type is null) return null;
+        JsonElement? payload = null;
+        if (entry.ModelCall is { } model) payload = JsonSerializer.SerializeToElement(model, ActivityJson);
+        else if (entry.ToolCall is { } tool) payload = JsonSerializer.SerializeToElement(new { ToolName = tool.Name, tool.AgentName });
+        else if ((entry.Content ?? (entry.Kind == RuntimeRunEventKind.RunCompleted ? run.Status.Error : null)) is { } content)
+            payload = JsonSerializer.SerializeToElement(content);
+        return new FlowRunEvent(entry.ScopeRef, entry.RunId, entry.Sequence, type.Value, run.Properties.Agent.ResourceId, payload, entry.Timestamp);
+    }
+
     private static InspectionTokenRow ToolRow(InspectionToolCall[] attempts)
     {
         var first = attempts[0];
@@ -175,13 +262,13 @@ public static class ExecutionInspectionProjection
     }
 
     private static InspectionTokenRow ModelRow(Guid id, DateTimeOffset completedAt, string agent, bool requested, bool received,
-        bool succeeded, InspectionTokens counts, string? model, bool hasToolInput) => new($"model-{id}", (requested, received) switch
+        bool succeeded, InspectionTokens counts, string? model, bool hasToolInput, bool hasPrompt) => new($"model-{id}", (requested, received) switch
         {
             (true, true) => "ModelAfterAndRequestsTool",
             (true, false) => "ModelRequestsTool",
             (false, true) => "ModelAfterTool",
             _ => "ModelCall"
-        }, completedAt, counts, agent, succeeded ? "Succeeded" : "Failed", LocalizeLabel: true, ExpectsUsage: true, Model: model, ModelToolInput: hasToolInput ? id : null);
+        }, completedAt, counts, agent, succeeded ? "Succeeded" : "Failed", LocalizeLabel: true, ExpectsUsage: true, Model: model, ModelToolInput: hasToolInput ? id : null, ModelPrompt: hasPrompt ? id : null);
 
     private static JsonElement? Property(JsonElement? element, string name) =>
         element is { ValueKind: JsonValueKind.Object } payload && payload.TryGetProperty(name, out var value) ? value : null;

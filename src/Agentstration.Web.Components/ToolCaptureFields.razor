@@ -1,6 +1,6 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Localizer
 
-<fieldset class="tool-capture-fields">
+<fieldset class="tool-capture-fields" aria-describedby="@helpId" disabled="@Disabled">
     <legend>@Localizer["ToolCapture.Title"]</legend>
     <div class="tool-capture-switches">
         <label class="resource-enabled-toggle">
@@ -11,8 +11,12 @@
             <FormCheckbox role="switch" @bind-Value:get="Responses" @bind-Value:set="SetResponsesAsync" disabled="@Disabled" />
             <span>@Localizer["ToolCapture.Responses"]</span>
         </label>
+        <label class="resource-enabled-toggle">
+            <FormCheckbox role="switch" @bind-Value:get="Prompt" @bind-Value:set="SetPromptAsync" disabled="@Disabled" />
+            <span>@Localizer["ToolCapture.Prompt"]</span>
+        </label>
     </div>
-    <p class="muted">@Localizer["ToolCapture.Help"]</p>
+    <p class="muted" id="@helpId">@Localizer["ToolCapture.Help"]</p>
 </fieldset>
 
 @code {
@@ -20,8 +24,13 @@
     [Parameter] public EventCallback<bool> ArgumentsChanged { get; set; }
     [Parameter] public bool Responses { get; set; }
     [Parameter] public EventCallback<bool> ResponsesChanged { get; set; }
+    [Parameter] public bool Prompt { get; set; }
+    [Parameter] public EventCallback<bool> PromptChanged { get; set; }
     [Parameter] public bool Disabled { get; set; }
+
+    private readonly string helpId = $"capture-help-{Guid.NewGuid():N}";
 
     private Task SetArgumentsAsync(bool value) => ArgumentsChanged.InvokeAsync(value);
     private Task SetResponsesAsync(bool value) => ResponsesChanged.InvokeAsync(value);
+    private Task SetPromptAsync(bool value) => PromptChanged.InvokeAsync(value);
 }

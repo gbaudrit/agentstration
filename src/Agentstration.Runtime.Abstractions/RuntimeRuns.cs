@@ -78,6 +78,7 @@ public sealed record RuntimeExecutionOptions
     public RuntimeStreamingMode Streaming { get; init; } = RuntimeStreamingMode.Automatic;
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
+    public bool PersistModelPrompt { get; init; }
     public IReadOnlyDictionary<string, JsonElement> Parameters { get; init; } = new Dictionary<string, JsonElement>();
 }
 
@@ -88,6 +89,7 @@ public sealed record RuntimeRunProperties
     public required RuntimeExecutionOptions Execution { get; init; }
     public RuntimeRunOrigin Origin { get; init; } = RuntimeRunOrigin.Api;
     public string Initiator { get; init; } = "local-user";
+    public string? RetryOfRunId { get; init; }
     public RuntimeRunScope? Scope { get; init; }
 }
 

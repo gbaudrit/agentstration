@@ -104,13 +104,23 @@ internal sealed class StructuredContentIngestion(
         return new(field.SourceName, field.Children.Select(ToSelection).ToArray(), field.TargetName);
     }
 
-    public async Task<StructuredIngestionReceipt> PrepareAsync(AcceptedStructuredIngestion plan, string publicationId,
-        string mediaType, Stream data, DateTimeOffset notAfter, CancellationToken ct)
+    public Task<StructuredIngestionReceipt> PrepareAsync(AcceptedStructuredIngestion plan, string publicationId,
+        string mediaType, Stream data, DateTimeOffset notAfter, CancellationToken ct) =>
+        PrepareCoreAsync(plan, publicationId, mediaType, data, notAfter, null, ct);
+
+    public Task<StructuredIngestionReceipt> PrepareWithProgressAsync(AcceptedStructuredIngestion plan, string publicationId,
+        string mediaType, Stream data, DateTimeOffset notAfter, IProgress<(int Processed, int Total)> progress, CancellationToken ct) =>
+        PrepareCoreAsync(plan, publicationId, mediaType, data, notAfter,
+            new StorageDocumentGateway.DocumentProgress(progress, limits.MaximumRecordsPerPublication, requireExactTotal: false), ct);
+
+    private async Task<StructuredIngestionReceipt> PrepareCoreAsync(AcceptedStructuredIngestion plan, string publicationId,
+        string mediaType, Stream data, DateTimeOffset notAfter, IProgress<ModelContextProtocol.ProgressNotificationValue>? progress,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(data);
         await RequireWriteAsync(ct);
         var original = await StructuredIngestionInput.ReadAsync(data, storageLimits.TransferChunkBytes, limits.MaximumInputBytes, ct);
-        return await PrepareBytesAsync(plan, publicationId, mediaType, original, notAfter, ct);
+        return await PrepareBytesAsync(plan, publicationId, mediaType, original, notAfter, progress, ct);
     }
 
     public async Task<StructuredIngestionReceipt> PrepareRetainedAsync(AcceptedStructuredIngestion plan, string publicationId,
@@ -139,7 +149,7 @@ internal sealed class StructuredContentIngestion(
         var original = buffer.ToArray();
         if (AscValidation.Digest(original) != input.ExpectedSha256)
             throw Error("reference_changed", "The retained input digest changed.");
-        return await PrepareBytesAsync(plan, publicationId, input.MediaType, original, notAfter, ct);
+        return await PrepareBytesAsync(plan, publicationId, input.MediaType, original, notAfter, null, ct);
     }
 
     public async Task SealAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct)
@@ -151,23 +161,38 @@ internal sealed class StructuredContentIngestion(
             (client, token) => client.SealAsync(new("seal-" + receipt.PublicationId, receipt.PublicationId, receipt.Digest), token), ct);
     }
 
+    public async Task ValidateRetentionSizeAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt,
+        Action<StoragePublicationReference> validate, CancellationToken ct)
+    {
+        await RequireWriteAsync(ct);
+        var target = await spaces.ResolveAsync(plan.Destination, plan.EntitySetUid, ct);
+        // Reserve the largest encoded length and a 64-character digest before the sealed content is readable.
+        validate(RetentionReference(target, plan, receipt) with { Length = storageLimits.MaximumObjectBytes });
+    }
+
     public async Task<StoragePublicationReference> RetainAsync(
         AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct)
     {
         await RequireWriteAsync(ct);
         var target = await spaces.ResolveAsync(plan.Destination, plan.EntitySetUid, ct);
-        var reference = new DataSpaceMaterializationReference(plan.Destination.Address, plan.Destination.Uid,
-            plan.Destination.ModelRevisionUid, plan.EntitySetUid, receipt.PublicationId, receipt.Digest, receipt.ModelDigest,
-            receipt.MappingDigest, receipt.AdaptationDigest, receipt.Members.Select(member => new DataSpaceMaterializedRecord(member.Id, member.ContentDigest)).ToArray());
-        var owner = Consumer(plan);
-        var bytes = await materializations.CollectAsync(target, owner, reference, ct);
-        return new(new(target.Space.Definition.Storage, owner, new(List: false, Stat: false, Read: true)), receipt.PublicationId,
-            receipt.Digest, bytes.Length, StorageRecordSets.Digest(bytes))
-        { DataSpace = reference };
+        var reference = RetentionReference(target, plan, receipt);
+        var bytes = await materializations.CollectAsync(target, reference.Target.Consumer, reference.DataSpace!, ct);
+        return reference with { Length = bytes.Length, Sha256 = StorageRecordSets.Digest(bytes) };
     }
 
+    private StoragePublicationReference RetentionReference(DataSpaceModelTarget target, AcceptedStructuredIngestion plan,
+        StructuredIngestionReceipt receipt) =>
+        new(new(target.Space.Definition.Storage, Consumer(plan), new(List: false, Stat: false, Read: true)), receipt.PublicationId,
+            receipt.Digest, 0, receipt.Digest)
+        {
+            DataSpace = new(plan.Destination.Address, plan.Destination.Uid, plan.Destination.ModelRevisionUid,
+                plan.EntitySetUid, receipt.PublicationId, receipt.Digest, receipt.ModelDigest, receipt.MappingDigest,
+                receipt.AdaptationDigest, receipt.Members.Select(member => new DataSpaceMaterializedRecord(member.Id, member.ContentDigest)).ToArray())
+        };
+
     private async Task<StructuredIngestionReceipt> PrepareBytesAsync(AcceptedStructuredIngestion plan,
-        string publicationId, string mediaType, byte[] original, DateTimeOffset notAfter, CancellationToken ct)
+        string publicationId, string mediaType, byte[] original, DateTimeOffset notAfter,
+        IProgress<ModelContextProtocol.ProgressNotificationValue>? progress, CancellationToken ct)
     {
         var target = await spaces.ResolveAsync(plan.Destination, plan.EntitySetUid, ct);
         var logical = await StructuredIngestionInput.ToLogicalAsync(mediaType, original, limits,
@@ -190,7 +215,11 @@ internal sealed class StructuredContentIngestion(
         var receipt = await storage.ExecuteAsync(target, Consumer(plan), binding, null, true,
             async (client, token) =>
             {
-                try { return await client.IngestAsync(request, token); }
+                try
+                {
+                    var logicalDigest = AscStructuredEvidence.IngestionInputDigest(logical, plan.Mapping.GetProperty("sourcePointer").GetString()!, limits);
+                    return await client.IngestAsync(request, logicalDigest, progress, token);
+                }
                 catch (AscException error) when (error.Code == "schema_validation")
                 {
                     var path = error.SchemaViolation?.Path;
