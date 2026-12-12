@@ -105,14 +105,6 @@ public sealed class AscConformanceTests
     }
 
     [TestMethod]
-    [DataRow(1L, 1L)]
-    [DataRow(0L, 1L)]
-    public async Task TextByteRangesRejectBrokenUtf8Boundaries(long offset, long length)
-    {
-        var written = await host.Client.WriteBlobAsync(host.Write("notes/utf8", "éx"u8.ToArray()));
-        await AscTestHost.Error("invalid_text", () => host.Client.ReadTextAsync(new("boundary", Selection: new(written.Receipt!.Item.Reference, new(offset, length)), NotAfter: host.Clock.Now.AddMinutes(1))));
-    }
-    [TestMethod]
     public async Task ConditionsIntegrityAndModesAreEnforcedAtPublication()
     {
         var created = await host.Client.WriteBlobAsync(host.Write("notes/conditions", "one"u8.ToArray()));

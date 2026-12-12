@@ -39,7 +39,7 @@ public sealed class AscLargeTransferTests
         Assert.AreEqual("", result.Content); Assert.IsTrue(result.Final);
     }
     [TestMethod]
-    public async Task InvalidUtf8AndHardCharacterBoundariesCannotProduceFinalTextSuccess()
+    public async Task McpTextReadMapsInvalidUtf8ToInvalidText()
     {
         await using var host = new AscTestHost(); await host.StartAsync();
         var invalid = await host.Client.WriteBlobAsync(host.Write("notes/invalid", [0xFF]));
