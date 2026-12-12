@@ -57,3 +57,42 @@ Adding the Fast and PostgreSQL medians gives 17.890 s, a gain of 0.838 s (4.5%).
 ## Combined result
 
 The three groups retain four PostgreSQL cases and add five Fast cases. The sum of the targeted per-group medians goes from 81.423 s to 72.965 s, a gain of 8.458 s (10.4%). Across those groups application host builds and starts fall from ten to eight. The five new Fast cases account for 1.704 s of the summed medians and start zero hosts.
+
+## Projection sequence failures and authoring preview
+
+This follow-up starts at `fb46a0cf` after the [23-priority review](backend-integration-priorities-23.md). Four original hosted cases in `Agentstration.Api.DataSources.Tests` become five component cases in `Agentstration.Infrastructure.Tests` and two integration witnesses. Both sides use the default profile with the PostgreSQL opt-in unset.
+
+| Original behavior | Replacement evidence | Integration witness |
+| --- | --- | --- |
+| A failed optional input sequence leaves an issue with the binding name and original code. The other input produces a new active Snapshot and the old one remains intact. | `ProjectionSequenceFailuresFollowTheBindingPolicy` row `(false, false)` asserts the projection request contains one Input and its Artifact, the optional issue, the new active Snapshot and the unchanged original. The actual projection service writes to the existing memory store fixture. | `SequenceFailureAfterAggregationDoesNotReplaceTheActiveSnapshot` exercises the worker, exact Flow references and real Snapshot storage. `NativeDatasetAndKnowledgeExecutePinnedOrderedSequencesThroughGovernedChildren` exercises a successful published sequence through the real worker. |
+| A required input sequence failure exposes the original code, records a failed projection and leaves the active Snapshot and history intact. | Row `(false, true)` checks the transformation stage, failed projection without a Snapshot, unchanged active and historical data, and no Artifact resolution for publication. The Flow gateway accepts only the expected child sequence for this case. | The failure-after-aggregation witness exercises the real worker's failure propagation and observes persistent state through the same publication and activation path. |
+| A failure after aggregation leaves the active Snapshot and its history unchanged. | Row `(true, true)` makes the composed projection runner return the failed post-aggregation step. The service records the projection-stage failure without creating a Snapshot or resolving output Artifacts. | `SequenceFailureAfterAggregationDoesNotReplaceTheActiveSnapshot` publishes the original pair of Artifacts, changes the accepted composition, runs the failing child and reads both the active pointer and the original persisted Snapshot. |
+| Authoring preview combines two named consumed samples and reports an absent optional input. An absent required input rejects the preview. The acquisition data and production history stay intact. | Two rows of `PreviewReusesConsumedSamplesAndAppliesRequiredPolicies` run the real preview and sequence services. The positive row checks the exact two sample IDs, both original Artifact values and the optional issue. The negative row checks the required-input diagnostic and verifies that no composite sample is created. | `KnowledgePreviewReplaysAConsumedAcquisitionWithoutPublishing` uses real acquisition, JSON projection and JSON selection for one source. It reads the consumed values, checks the exact Artifact and sample ID, replays the prepared preview, and verifies that there is no Snapshot and the single acquisition is unchanged. |
+
+Moq controls the existing acquisition, exact Flow lookup, Flow dispatch, scope-write and Artifact read boundaries for projection. Each projection test row creates five mocks and reuses the existing in-memory store, request context, authorization and audit fixture. The dispatch mock uses strict behavior because an unexpected projection or child execution would violate the selected failure policy. Each preview row uses two mocks for exact Flow lookup and authoring sample storage. The new cases average **3.8 Moq doubles**, with a maximum of five. Production services, JSON and projection rules run in process. There are no new fakes or production dependencies.
+
+### Focused replay
+
+Three fresh Release MSTest processes per selection ran with the repository .NET 10 SDK on Debian 13. Wall time includes runner startup, fixture and test execution. Restore and compilation are excluded. Both sides use the same runner settings with no parallelism override. TRX verifies every selected row and the .NET startup hook records host construction and successful start. The earlier PostgreSQL benchmarks above use a separate profile.
+
+| Selection | Cases | Wall times | Median | Hosts built and started |
+| --- | ---: | --- | ---: | ---: |
+| Before, DataSources API | 4 | 31.173 s, 29.802 s, 31.926 s | 31.173 s | 4 |
+| After, DataSources API | 2 | 19.971 s, 19.531 s, 18.841 s | 19.531 s | 2 |
+| After, Infrastructure Fast | 5 | 0.689 s, 0.720 s, 0.648 s | 0.689 s | 0 |
+
+All targeted replays passed. The sum of the medians fell from **31.173 s to 20.220 s**, a gain of **10.953 s (35.1%)** for the selected cases. A suite process shares setup and initialization across many tests, so the comparison applies to this replay. The component cases also passed with four MSTest workers in method-level parallel mode. The DataSources API assembly discovers 107 cases against its existing CI minimum of 82.
+
+From the repository root, build each revision in Release and run its corresponding filter against the built assembly. Add `--report-trx` to record the individual rows.
+
+```sh
+dotnet tests/Agentstration.Api.DataSources.Tests/bin/Release/net10.0/Agentstration.Api.DataSources.Tests.dll \
+  --filter 'FullyQualifiedName~SequenceFailuresRespectOptionalInputsAndDoNotReplaceTheActiveSnapshot|FullyQualifiedName~KnowledgePreviewConsumesTransformedResultsOnceAndPreservesNamedRequiredPolicies' \
+  --minimum-expected-tests 4 --progress off
+dotnet tests/Agentstration.Api.DataSources.Tests/bin/Release/net10.0/Agentstration.Api.DataSources.Tests.dll \
+  --filter 'FullyQualifiedName~SequenceFailureAfterAggregationDoesNotReplaceTheActiveSnapshot|FullyQualifiedName~KnowledgePreviewReplaysAConsumedAcquisitionWithoutPublishing' \
+  --minimum-expected-tests 2 --progress off
+dotnet tests/Agentstration.Infrastructure.Tests/bin/Release/net10.0/Agentstration.Infrastructure.Tests.dll \
+  --filter 'FullyQualifiedName~ProjectionSequenceFailuresFollowTheBindingPolicy|FullyQualifiedName~PreviewReusesConsumedSamplesAndAppliesRequiredPolicies' \
+  --minimum-expected-tests 5 --progress off
+```
