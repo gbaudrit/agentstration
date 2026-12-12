@@ -34,6 +34,7 @@ public sealed partial class DataSourceDatasetTests
     [DataRow(6)]
     public async Task StructuredSnapshotKeepsArrivingDocumentsUpToThePublicationLimit(int limit)
     {
+        StructuredStorageFixture.RequirePostgreSql();
         await using var factory = Factory().WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
@@ -125,6 +126,7 @@ public sealed partial class DataSourceDatasetTests
     [TestMethod]
     public async Task AcquiredJsonProjectsToImmutableStructuredKnowledgeWithGovernedToolsAndHistoricalQueries()
     {
+        StructuredStorageFixture.RequirePostgreSql();
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
         await using var worker = await AwpTestWorker.StartAsync(factory);
@@ -249,6 +251,7 @@ public sealed partial class DataSourceDatasetTests
     [TestMethod]
     public async Task KnowledgePublicationFailurePreservesTheActiveSnapshot()
     {
+        StructuredStorageFixture.RequirePostgreSql();
         await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
             configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
         await using var worker = await AwpTestWorker.StartAsync(factory);
@@ -330,6 +333,7 @@ public sealed partial class DataSourceDatasetTests
 
     private async Task VerifyKnowledgeArtifactReferenceLimitAsync(int count, bool restrictReference)
     {
+        StructuredStorageFixture.RequirePostgreSql();
         var referenceLimit = restrictReference ? 8_000 : 2_500_000;
         await using var factory = Factory().WithWebHostBuilder(builder => builder
             .UseSetting($"{ArtifactStorageReferenceLimits.SectionName}:MaximumDataSpaceReferenceCharacters",

@@ -28,6 +28,7 @@ public sealed partial class DataSourceDatasetTests
     [DataRow(true)]
     public async Task MixedContributionToolsetPreviewsWithoutPublicationDescribesAndEnforcesIndependentAccess(bool workspaceExecution)
     {
+        StructuredStorageFixture.RequirePostgreSql();
         var model = new KnowledgeToolsetProbeModel();
         await using var factory = Factory().WithWebHostBuilder(b =>
         {

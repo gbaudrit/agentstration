@@ -175,3 +175,45 @@ dotnet tests/Agentstration.Infrastructure.Tests/bin/Release/net10.0/Agentstratio
   --filter 'FullyQualifiedName~KnowledgeInputFreshnessTests|FullyQualifiedName~HistoryWindowsExpireIndependentlyAndProtectTheLatestSuccess|FullyQualifiedName~CleanupSkipsAlreadyRetiredMetadataAndWaitsForTheExactReadLeaseExpiry' \
   --minimum-expected-tests 14 --progress off
 ```
+
+## Named DataSource queries and continuations
+
+At `af6f0b46`, two PostgreSQL scenarios started the application, the AWP test worker and the PostgreSQL extension fixture. The continuation scenario already injected a peer cursor through `PagedAcquisitionGateway`. Its first replay failed before pagination because the gateway fell back to the interface's default model validation methods. Forwarding those methods to the real adapter let both original cases pass before moving the assertions. The corrected gateway is still used by the retained acquisition-query integration test.
+
+| Original behavior | Evidence in Fast | Retained integration evidence |
+| --- | --- | --- |
+| A draft edit leaves its published version intact. A dynamic reference follows publication chronology, while an exact reference pins the immutable version. | `DynamicReferenceFollowsPublicationOrderAndExactReferenceIgnoresDraftEdits` publishes `9.0.0` and `1.0.0` using a fixed clock. It verifies increasing publication timestamps, a stable contract for a filter change, the exact version's original filter and the error for replacing that immutable version. | `NamedQueriesEvolveWithoutRepublishingToolsOrFlowsAndPreserveExactVersions` retains HTTP responses, discovered Tool schemas, dynamic and exact Tool results, Flow execution and unchanged published Tool and Flow identities. The same test retains real authorization, contract incompatibility and disabled or replaced query checks. |
+| An open named cursor pins its query and acquisition despite later publications. A new request resolves the new query and acquisition. | `ContinuationPinsTheQueryVersionAndAcquisitionWhileNewRequestsFollowLatest` runs the real query and acquisition document services, OData profile, cursor protection and lease updates. Both pages must match the provider-facing request for their exact publication and filter. The two cursor envelopes hide the provider cursor. | `AcquisitionQueriesAndToolsDistinguishLatestAndExactDataSpacePublications` retains PostgreSQL readback and persisted acquisition lease behavior when the chosen acquisition changes. `DocumentConformanceTests.CursorBindsProfileQueryTargetAndCurrentAuthorization` and the existing provider pagination tests exercise PostgreSQL cursors. |
+| A tampered cursor or a page-size override on continuation rejects the request. | `ContinuationRejectsTamperingOrExtraParametersBeforeRequestingAnotherPage` checks the public error code and verifies both invalid inputs leave the provider with only the first-page request. | The provider conformance suite retains its independent checks for incompatible profile, cursor and authorization at the wire boundary. |
+| The editable draft and its independently published version survive restarting the store. | Version resolution uses per-test memory records. | `QueryDraftAndIndependentImmutablePublicationSurviveARealStoreRestart` retains real SQLite persistence and reopens the store. |
+
+All four new cases are components. Each instantiates the real `DataSourceQueryService`, `DataSourceDocumentAccessService` and OData query profile. The cases reuse the memory resource store and .NET's ephemeral data protection. Each uses four independent Moq doubles for the DataSpace query port, scope resolution, authorization permissions and security audit output. Only the DataSpace effects are verified. The only new fake is a fixed `TimeProvider`. Required constructor arguments for acquisition admission and remote topology are unused by these workspace-scoped reads of already accepted acquisitions. An isolated mutation sorted versions by version string and resolved a resumed request against the latest version. The publication order and continuation cases failed, and both rejection cases passed. The ordinary binaries passed all four cases.
+
+### Focused replay and offline diagnostics
+
+Three fresh .NET 10 MSTest processes per selection ran from Release builds on the same Debian 13 machine. The integration cases used the same disposable PostgreSQL 17 database, with a new schema per fixture. Fast ran without a PostgreSQL connection. Wall time includes runner startup, fixture and execution. Restore, compilation and database startup are outside the timed interval. The before build includes the test gateway forwarding correction described above. All selected rows passed in TRX. The .NET hosting probe counted builds and starts, including the extension fixture.
+
+| Selection | Cases | Wall times | Median | Hosts built and started |
+| --- | ---: | --- | ---: | ---: |
+| Before, both PostgreSQL scenarios | 2 | 25.714 s, 24.910 s, 27.849 s | 25.714 s | 4 |
+| After, retained PostgreSQL scenario | 1 | 18.431 s, 17.282 s, 18.234 s | 18.234 s | 2 |
+| After, Infrastructure Fast | 4 | 0.686 s, 0.661 s, 0.681 s | 0.681 s | 0 |
+
+The sum of project medians fell from **25.714 s to 18.915 s**, a gain of **6.799 s (26.4%)** for the selected cases. The new Fast cases and 40 existing Knowledge metadata cases passed with four MSTest workers in method-level parallel mode.
+
+The existing hosted diagnostics script reproduced an offline shortfall of 80 executed cases against a minimum of 82. The module discovered 105 cases, skipped 25 PostgreSQL cases and reported zero assertion failures. That local run also reached 2,454.9 MiB against its 2,432 MiB failure budget. DataSources API cases that require PostgreSQL now check the opt-in before constructing a host. An instrumented offline replay of all 24 remaining opt-in cases recorded zero host builds or starts. The module's offline minimum reflects its 80 executable cases. The two retained query witnesses are included in the PostgreSQL conformance workflow, whose minimum rises from 18 to 20.
+
+The after diagnostic discovered 104 cases, passed all 80 offline cases and skipped the 24 PostgreSQL cases. The process exited successfully at 2,054.9 MiB peak working set and reported a warning at the existing 2,048 MiB threshold. The failure budget remains 2,432 MiB. The two diagnostic samples took 277.4 s and 255.1 s under different background loads. The focused median above measures the comparable iteration. All 20 PostgreSQL workflow cases passed locally, as did the four additional PostgreSQL cases and the SQLite restart witness.
+
+To replay, build the selected revision in Release. For the before integration run, apply the gateway forwarding correction from `DataSourceDatasetTests.DocumentQueries.cs`. Use the same disposable PostgreSQL connection in all integration runs and unset it for Fast. Use `--report-trx` to record individual outcomes.
+
+```sh
+dotnet tests/Agentstration.Api.DataSources.Tests/bin/Release/net10.0/Agentstration.Api.DataSources.Tests.dll \
+  --filter 'FullyQualifiedName~NamedQueriesEvolveWithoutRepublishingToolsOrFlowsAndPreserveExactVersions|FullyQualifiedName~NamedQueryContinuationPinsThePublishedQueryAndAcquisitionAcrossNewPublications' \
+  --minimum-expected-tests 2 --progress off
+dotnet tests/Agentstration.Api.DataSources.Tests/bin/Release/net10.0/Agentstration.Api.DataSources.Tests.dll \
+  --filter 'FullyQualifiedName~NamedQueriesEvolveWithoutRepublishingToolsOrFlowsAndPreserveExactVersions' \
+  --minimum-expected-tests 1 --progress off
+dotnet tests/Agentstration.Infrastructure.Tests/bin/Release/net10.0/Agentstration.Infrastructure.Tests.dll \
+  --filter 'FullyQualifiedName~DataSourceNamedQueryTests' --minimum-expected-tests 4 --progress off
+```

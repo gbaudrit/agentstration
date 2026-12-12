@@ -52,6 +52,7 @@ public sealed partial class DataSourceDatasetTests
     [TestMethod]
     public async Task AcquiredResponseEnvelopePublishesAndQueriesNestedAlertsWithoutAnInventedSplit()
     {
+        StructuredStorageFixture.RequirePostgreSql();
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
         await using var worker = await AwpTestWorker.StartAsync(factory);

@@ -76,13 +76,19 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
 
     public async ValueTask DisposeAsync() { await extension.StopAsync(); await extension.DisposeAsync(); }
 
+    internal static string RequirePostgreSql()
+    {
+        var connection = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connection)) Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the disposable local provider.");
+        return connection;
+    }
+
     internal static async Task<StructuredStorageFixture> StartAsync(IServiceProvider services, HttpClient secretClient,
         ResourceScopeRef owner, bool postgres, JsonElement? documentSchema = null,
         Agentstration.Schemas.Contracts.SchemaBinding? schemaBinding = null, bool legacyCollections = true,
         IReadOnlyDictionary<string, string?>? extensionSettings = null)
     {
-        var connectionText = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
-        if (postgres && string.IsNullOrWhiteSpace(connectionText)) Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the disposable local provider.");
+        var connectionText = postgres ? RequirePostgreSql() : Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
         var connection = new NpgsqlConnectionStringBuilder(connectionText ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;SslMode=Disable");
         if (postgres) await new PostgreSqlDocumentProvider(connection.ConnectionString, Schema).InitializeAsync(default);
         var builder = WebApplication.CreateBuilder(); builder.WebHost.UseUrls("http://127.0.0.1:0"); builder.Logging.ClearProviders();

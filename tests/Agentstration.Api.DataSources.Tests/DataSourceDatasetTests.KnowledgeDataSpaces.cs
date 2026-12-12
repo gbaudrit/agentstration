@@ -20,6 +20,7 @@ public sealed partial class DataSourceDatasetTests
     [TestMethod]
     public async Task KnowledgeRetainsDistinctDataSpaceContractsAndSortsEachContributionChronologically()
     {
+        StructuredStorageFixture.RequirePostgreSql();
         await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
             configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
         await using var worker = await AwpTestWorker.StartAsync(factory);
@@ -145,6 +146,7 @@ public sealed partial class DataSourceDatasetTests
     [DataRow(10_000)]
     public async Task StructuredDataSpaceReceiptRetainsZeroOrManyMembers(int count)
     {
+        StructuredStorageFixture.RequirePostgreSql();
         await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
             configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
         await using var worker = await AwpTestWorker.StartAsync(factory);
@@ -169,6 +171,7 @@ public sealed partial class DataSourceDatasetTests
     [TestMethod]
     public async Task ConfigurableDocumentLimitsSurviveProductAndPostgreSqlBoundaries()
     {
+        StructuredStorageFixture.RequirePostgreSql();
         const string prefix = AscStructuredIngestionLimits.SectionName + ":";
         await using var factory = Factory().WithWebHostBuilder(builder => builder
             .UseSetting(prefix + "MaximumDocumentBytes", "80000")
@@ -230,6 +233,7 @@ public sealed partial class DataSourceDatasetTests
     [DataRow(true)]
     public async Task OversizedStructuredReceiptDoesNotPrepareAndAllowsPublicationReplay(bool limitClient)
     {
+        StructuredStorageFixture.RequirePostgreSql();
         const string budgetKey = AscStructuredIngestionLimits.SectionName + ":MaximumIngestionReceiptBytes";
         await using var factory = Factory().WithWebHostBuilder(builder => builder
             .UseSetting(budgetKey, limitClient ? "2048" : "4194304")

@@ -35,6 +35,7 @@ public sealed partial class DataSourceDatasetTests
 
     private async Task VerifyJsonRecordProjectionAsync(string point, bool documentStorage, bool postgres)
     {
+        if (documentStorage && postgres) StructuredStorageFixture.RequirePostgreSql();
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
         await using var worker = await AwpTestWorker.StartAsync(factory);
