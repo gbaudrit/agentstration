@@ -249,6 +249,13 @@ export class SourceLifecyclePage {
     await choose(this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceRetrievalFlow), 'knowledge-retrieval-builtin');
     await this.configureBinding(0, f.sources[0], 'primary');
     await this.fillParameters(TestIds.sourceLifecycle.automaticParameters, { audience: 'operators', includeMetadata: true });
+    const outputMode = this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeOutputMode);
+    const fileStorage = this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeOutputStorage);
+    await expect(outputMode).toHaveValue('retain');
+    await outputMode.selectOption('content');
+    await expect(fileStorage).toBeVisible();
+    await outputMode.selectOption('retain');
+    await expect(fileStorage).toBeHidden();
     await this.saveKnowledge();
     await this.updateKnowledgeDependencies(consoleUrl, text);
     const simple = await this.runProjection(consoleUrl);

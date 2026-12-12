@@ -50,25 +50,26 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual("storage_documents_invalid_result", mismatch.Code);
     }
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task AcquiredResponseEnvelopePublishesAndQueriesNestedAlertsWithoutAnInventedSplit(bool postgres)
+    public async Task AcquiredResponseEnvelopePublishesAndQueriesNestedAlertsWithoutAnInventedSplit()
     {
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var response = StructuredStorageFixture.Json(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "nantes-alerts-response.json")));
-        var schema = StructuredStorageFixture.Json(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "nantes-alerts.schema.json")));
         var inputs = await PrepareAsync(factory.Services, operationResult: response);
         using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(inputs.Context);
         using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
-        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, postgres, schema);
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
         var source = Source("alerts-response", inputs, JsonSerializer.SerializeToElement(new { dataset = "alerts" }));
         var saved = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(source, default);
         var acquisition = await AcquireAsync(client, saved.Value.Name);
         Assert.IsNotNull(acquisition.Publication?.Records);
         var bytes = await factory.Services.GetRequiredService<DataSourceDatasetAcquisitionService>().ReadAsync(acquisition, 0, 65536, default);
         Assert.IsTrue(JsonElement.DeepEquals(response, JsonSerializer.Deserialize<JsonElement>(Convert.FromBase64String(bytes.ContentBase64))[0]));
+        var design = await storage.AdoptAsync(factory.Services, Owner, "alert-envelope",
+            StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""
+                {"type":"array","items":{"type":"object","required":["results"],"properties":{"results":{"type":"array","items":{"type":"object","properties":{"status":{"type":"string"}}}}}}}
+                """)), [], selectedFields: [new("results", [new("status")])]);
         var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
         {
             ApiVersion = source.ApiVersion,
@@ -78,7 +79,7 @@ public sealed partial class DataSourceDatasetTests
             Definition = new()
             {
                 DisplayName = "Alerts response",
-                Output = new(storage.Reference, new(Write: true)) { DocumentCollectionUid = storage.Collection },
+                StructuredOutput = design,
                 ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
                 DataSources = [new() { Name = "alerts", DataSource = new(saved.Value.Name, Owner), RefreshIfNecessary = true, MaximumAge = TimeSpan.FromHours(1) }]
             }
@@ -95,7 +96,7 @@ public sealed partial class DataSourceDatasetTests
             pending => access.QueryDocumentsAsync(id, query with { PreparationId = pending.PreparationId }, default));
         Assert.AreEqual("ready", result.State);
         Assert.HasCount(1, result.DocumentPage!.Documents);
-        Assert.IsTrue(JsonElement.DeepEquals(response, result.DocumentPage.Documents.Single().Value));
+        Assert.AreEqual(response.GetProperty("results").GetArrayLength(), result.DocumentPage.Documents.Single().Value.GetProperty("results").GetArrayLength());
     }
 
 }

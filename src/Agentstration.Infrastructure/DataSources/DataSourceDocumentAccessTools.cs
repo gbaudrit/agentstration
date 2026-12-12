@@ -71,8 +71,8 @@ public sealed class DataSourceDocumentQueryDefinitionProvider : IInternalMcpTool
         JsonSerializer.Deserialize<JsonElement>("""
             {"type":"object","properties":{"selection":{"type":"object"},"request":{"type":"object","properties":{
               "profile":{"type":"object","properties":{"id":{"type":"string"},"version":{"type":"string"},"encoding":{"type":"string"},"modelDigest":{"type":"string"}},"required":["id","version","encoding","modelDigest"],"additionalProperties":false},
-              "query":{"type":"object"},"pageSize":{"type":"integer","minimum":1,"maximum":100},
-              "acquisitionId":{"type":"string","maxLength":128},"cursor":{"type":"string","maxLength":32768}},
+              "query":{"type":"object"},"pageSize":{"type":"integer","minimum":1},
+              "acquisitionId":{"type":"string","maxLength":128},"cursor":{"type":"string"}},
               "required":["profile"],"additionalProperties":false}},"required":["selection","request"],"additionalProperties":false}
             """), JsonSerializer.SerializeToElement(new { type = "object" }), ExposeThroughMcp: false);
 

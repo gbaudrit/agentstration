@@ -51,6 +51,7 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<IKnowledgeOutputPublisher, KnowledgeOutputPublisher>();
         services.AddSingleton<Agentstration.Storage.Contracts.IStorageUsageProvider, KnowledgeStorageUsageProvider>();
         services.AddSingleton<KnowledgeRetrievalService>();
+        services.AddSingleton(context.Options.KnowledgeAccess);
         services.AddSingleton<KnowledgeAccessService>();
         services.AddSingleton<KnowledgeToolMetadataService>();
         services.AddSingleton<Agentstration.Runtime.Abstractions.IRuntimeAgentPresentationEnricher, KnowledgeAgentPresentationEnricher>();

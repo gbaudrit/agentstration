@@ -19,7 +19,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
     DataSourceDatasetAcquisitionService? datasets = null, IDataSourceQueryProfile? queryProfile = null,
     DataSourceContentOptions? contentOptions = null)
 {
-    private const int MaximumCursorLength = 32768;
+    private readonly DataSourceContentOptions documentOptions = contentOptions ?? new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly DataSourceExecutionContext execution = new(current, scopes);
 
@@ -98,7 +98,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         DataSourceAcquisitionResource acquisition;
         if (request.Cursor is { } cursor)
         {
-            if (cursor.Length is < 1 or > MaximumCursorLength || request.Query is not null || request.PageSize is not null
+            if (cursor.Length < 1 || cursor.Length > documentOptions.DocumentQueryMaximumCursorCharacters || request.Query is not null || request.PageSize is not null
                 || request.AcquisitionId is not null && (selection.Mode != DataSourceDocumentSelectionModes.Exact
                     || request.AcquisitionId != selection.AcquisitionId)) throw Error("data_source_document_cursor_parameters");
             try { session = JsonSerializer.Deserialize<CursorState>(protector.Unprotect(cursor), Json) ?? throw Error("data_source_document_cursor_invalid"); }
@@ -117,16 +117,16 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         else
         {
             if (request.Profile != selection.Contract.Profile || request.Query is not { ValueKind: JsonValueKind.Object } query
-                || JsonSerializer.SerializeToUtf8Bytes(query).Length > 8192 || request.PageSize is < 1 or > 100)
+                || JsonSerializer.SerializeToUtf8Bytes(query).Length > documentOptions.DocumentQueryMaximumBytes || request.PageSize is < 1)
                 throw Error("data_source_document_query_invalid");
             acquisition = await ResolveAcquisitionAsync(selection, request.AcquisitionId, workspace, ct);
             var capabilities = await DescribeSelectedAsync(acquisition, selection, ct);
-            var size = request.PageSize ?? Math.Min(50, capabilities.Policy.MaximumPageSize);
+            var size = request.PageSize ?? Math.Min(documentOptions.DocumentQueryDefaultPageSize, capabilities.Policy.MaximumPageSize);
             if (!capabilities.Policy.Query || !capabilities.QueryProfiles.Contains(selection.Contract.Profile)
                 || size > capabilities.Policy.MaximumPageSize) throw Error("data_source_document_query_invalid");
             var exact = selection with { Mode = DataSourceDocumentSelectionModes.Exact, AcquisitionId = acquisition.Name, AcquisitionUid = acquisition.Uid };
             session = new(exact, Hash(selection), caller.PrincipalId, caller.TenantId, caller.WorkspaceId,
-                execution.ConsumerScope.Value, clock.GetUtcNow().AddMinutes(4), "document-query-" + Guid.NewGuid().ToString("N"),
+                execution.ConsumerScope.Value, clock.GetUtcNow().Add(documentOptions.DocumentQueryCursorLifetime), "document-query-" + Guid.NewGuid().ToString("N"),
                 new(Guid.NewGuid().ToString("N"), request.Profile!, query.Clone(), size));
             await ChangeLeaseAsync(acquisition, session.LeaseId, session.Expires, false, ct);
         }
@@ -138,7 +138,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
                 throw Error("data_source_document_result_outside");
             var next = page.Cursor is null ? null : protector.Protect(JsonSerializer.Serialize(session with
             { Query = session.Query with { Cursor = page.Cursor } }, Json));
-            if (next is { Length: > MaximumCursorLength }) throw Error("data_source_document_cursor_limit");
+            if (next?.Length > documentOptions.DocumentQueryMaximumCursorCharacters) throw Error("data_source_document_cursor_limit");
             if (next is null) await ChangeLeaseAsync(acquisition, session.LeaseId, session.Expires, true, ct);
             return new(acquisition.Name, acquisition.Uid, publicationId, selection.Contract,
                 page with { Cursor = null }, next, next is null ? null : session.Expires)
@@ -207,7 +207,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
             {
                 var records = await store.ListExactAsync<DataSourceAcquisitionResource>(ResourceScopeRef.Workspace(workspace.WorkspaceId),
                     DataSourceResourceKinds.DataSourceAcquisition, 0, 10001, ct);
-                if (records.Count > 10000) throw Error("data_source_document_inventory_limit");
+                if (records.Count > documentOptions.DocumentQueryMaximumInventory) throw Error("data_source_document_inventory_limit");
                 acquisition = records.Select(r => r.Value).Where(a => Matches(a, selection, workspace)
                     && a.State == DataSourceAcquisitionState.Succeeded && a.ContentRetiredAt is null && a.ContentRetiringAt is null && a.Content is not null
                     && (!selection.PreferCompatibleModel || selection.ReadModelRevisionUid is not null

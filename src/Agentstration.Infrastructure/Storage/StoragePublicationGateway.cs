@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Agentstration.Asc.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Storage;
@@ -11,9 +12,11 @@ namespace Agentstration.Infrastructure.Storage;
 /// <summary>Retains the established Artifact publication boundary while selecting the actual representation explicitly.</summary>
 public sealed class StoragePublicationGateway(LocalStoragePublicationGateway local, IStorageDocumentGateway documents,
     IStorageResolver storages, ICurrentRequestContext current, TimeProvider? clock = null,
-    StorageContentOptions? options = null, IStorageStructuredMaterialization? structured = null) : IStoragePublicationGateway
+    StorageContentOptions? options = null, IStorageStructuredMaterialization? structured = null,
+    AscStructuredIngestionLimits? ingestionLimits = null) : IStoragePublicationGateway
 {
     private readonly StorageContentOptions limits = options ?? new();
+    private readonly AscStructuredIngestionLimits documentLimits = ingestionLimits ?? new();
     public async Task ValidateAsync(StorageContentRequest target, CancellationToken ct)
     {
         if (target.DocumentCollectionUid is not { } collection) { await local.ValidateAsync(target, ct); return; }
@@ -109,7 +112,7 @@ public sealed class StoragePublicationGateway(LocalStoragePublicationGateway loc
         }
         if (reference.Document is not { } document) return await local.ReadAsync(reference, offset, length, ct);
         if (reference.Target.Storage != document.Publication.Target.Storage || reference.Target.DocumentCollectionUid != document.Publication.Target.CollectionUid
-            || reference.Key != document.DocumentId || reference.Version != document.Revision || reference.Length is < 0 or > 65536
+            || reference.Key != document.DocumentId || reference.Version != document.Revision || reference.Length < 0 || reference.Length > documentLimits.MaximumDocumentBytes
             || offset < 0 || offset > reference.Length || length < 1)
             throw new StorageException("storage_document_reference_invalid", "The exact document materialization evidence is inconsistent.");
         var target = ReadTarget(document.Publication.Target);
@@ -132,7 +135,7 @@ public sealed class StoragePublicationGateway(LocalStoragePublicationGateway loc
 
         await documents.ValidatePublicationAsync(batch with { Target = target }, ct);
         var query = JsonSerializer.SerializeToElement(new { });
-        var maximumPageSize = description.Policy.MaximumPageSize;
+        var maximumPageSize = Math.Min(description.Policy.MaximumPageSize, documentLimits.MaximumSelectedDocumentIds);
         aggregate.WriteByte((byte)'[');
         // Keep each authorized read subset bounded and never include a sibling record set.
         foreach (var chunk in members.Chunk(maximumPageSize))

@@ -97,7 +97,7 @@ public sealed partial class DataSourceDocumentAccessService
         var contract = new DataSourceDocumentContractPin(profile, DefinitionHash: digest);
         var description = new StorageDocumentDescription(new(true, false, false, true, false,
             [new(profile.Id, profile.Version, profile.Encoding)]),
-            new(MaximumPageSize: (contentOptions ?? new()).DirectQueryMaximumPageSize), [profile], schema, digest);
+            new(MaximumPageSize: documentOptions.DirectQueryMaximumPageSize), [profile], schema, digest);
         return new(selection with { Contract = contract }, "", Guid.Empty, "", description);
     }
 
@@ -109,12 +109,12 @@ public sealed partial class DataSourceDocumentAccessService
         var description = await DescribeDirectAsync(source, selection, ct);
         if (selection.Contract != description.Selection.Contract || request.Profile is not null && request.Profile != selection.Contract.Profile)
             throw Error("data_source_document_contract_mismatch");
-        var options = contentOptions ?? new();
+        var options = documentOptions;
         DataSourceAcquisitionResource acquisition;
         DirectCursor cursor;
         if (request.Cursor is { } protectedCursor)
         {
-            if (protectedCursor.Length is < 1 or > MaximumCursorLength || request.Query is not null || request.PageSize is not null)
+            if (protectedCursor.Length < 1 || protectedCursor.Length > documentOptions.DocumentQueryMaximumCursorCharacters || request.Query is not null || request.PageSize is not null)
                 throw Error("data_source_document_cursor_parameters");
             try { cursor = JsonSerializer.Deserialize<DirectCursor>(protector.Unprotect(protectedCursor), Json)!; }
             catch (Exception exception) when (exception is not OperationCanceledException)

@@ -22,20 +22,14 @@ public sealed partial class DeclarativeBootstrapTests
         CollectionAssert.AreEqual(new[] { "Schema", "Schema", "Schema", "Schema", "Vault", "Secret", "ConnectedService",
             "Storage", "DataMaterialization", "DataSpace", "ConnectedService", "ConnectedServiceOperationDiscovery", "DataSource",
             "ConnectedService", "ConnectedServiceOperationDiscovery", "DataMaterialization", "DataSpace", "DataSource",
-            "DataSourceQueryExposure", "DataSourceQueryExposure", "Storage", "KnowledgeSource" },
+            "DataSourceQueryExposure", "DataSourceQueryExposure", "KnowledgeSource" },
             resources.Select(resource => resource.Kind).ToArray());
 
         var storage = Named("Storage", "rss-2-0-postgresql");
         var knowledge = Named("KnowledgeSource", "nantes-metropole-knowledge");
-        var snapshots = Named("Storage", "nantes-metropole-knowledge-content");
-        foreach (var target in new[] { storage, snapshots })
-            Assert.AreEqual("postgresql.jsonb", target.Definition.GetProperty("type").GetProperty("extensionContribution").GetProperty("contributionId").GetString());
-        var output = knowledge.Definition.GetProperty("output");
-        Assert.AreEqual(snapshots.Metadata.Name, output.GetProperty("storage").GetProperty("resourceRef").GetProperty("name").GetString());
-        var snapshotCollection = snapshots.Definition.GetProperty("collections").EnumerateArray().Single();
-        Assert.AreEqual(snapshotCollection.GetProperty("name").GetString(), output.GetProperty("documentCollection").GetString());
-        Assert.IsTrue(snapshotCollection.GetProperty("policy").GetProperty("publish").GetBoolean());
-        Assert.IsTrue(Array.IndexOf(resources, snapshots) < Array.IndexOf(resources, knowledge));
+        Assert.AreEqual("postgresql.jsonb", storage.Definition.GetProperty("type").GetProperty("extensionContribution").GetProperty("contributionId").GetString());
+        Assert.IsFalse(knowledge.Definition.TryGetProperty("output", out _));
+        Assert.IsEmpty(resources.Where(resource => resource.Kind == "Storage" && resource.Definition.TryGetProperty("collections", out _)));
         var inputs = knowledge.Definition.GetProperty("dataSources").EnumerateArray().ToArray();
         foreach (var (sourceName, spaceName, mappingName, discoveryName, pointer) in new[]
         {

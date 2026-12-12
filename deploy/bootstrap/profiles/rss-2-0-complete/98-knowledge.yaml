@@ -5,13 +5,6 @@ metadata:
 definition:
   displayName: Nantes - Alertes et actualités
   description: Alertes Nantes Métropole et actualités Google News issues des deux sources matérialisées.
-  output:
-    documentCollection: nantes-snapshots
-    rule:
-      write: true
-    storage:
-      resourceRef:
-        name: nantes-metropole-knowledge-content
   projectionFlow:
     scopeRef: /instance
     name: knowledge-projection-builtin

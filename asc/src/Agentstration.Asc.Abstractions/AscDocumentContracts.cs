@@ -8,8 +8,10 @@ public static class AscDocuments
 {
     public const string Profile = "asc.documents/1";
     public const string PublicationContract = "asc.document-publication/1";
-    public const int MaximumDocumentBytes = 65_536;
-    public const int MaximumResultBytes = 196_608;
+    public const int DefaultMaximumDocumentBytes = 65_536;
+    public const int DefaultMaximumResultBytes = 196_608;
+    public const int DefaultMaximumIngestionReceiptBytes = 4 * 1024 * 1024;
+    public const string IngestionReceiptLimitMetadata = "agentstration.io/maximumIngestionReceiptBytes";
 }
 
 public sealed record AscQueryProfileReference(string Id, string Version, string Encoding, string ModelDigest);
@@ -42,8 +44,8 @@ public sealed record AscSchemaViolation(string Path, string Keyword)
 /// <summary>A host-derived restriction, never an authorization decision supplied in business arguments.</summary>
 public sealed record AscDocumentPolicy(string Collection, bool Get = true, bool Put = false,
     bool Delete = false, bool Query = true, bool Publish = false, int MaximumPageSize = 50,
-    int MaximumDocumentBytes = AscDocuments.MaximumDocumentBytes,
-    int MaximumResultBytes = AscDocuments.MaximumResultBytes,
+    int MaximumDocumentBytes = AscDocuments.DefaultMaximumDocumentBytes,
+    int MaximumResultBytes = AscDocuments.DefaultMaximumResultBytes,
     IReadOnlyList<string>? QueryProfiles = null)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

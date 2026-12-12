@@ -312,7 +312,7 @@ public sealed class KnowledgeSourceManagementService(
         ValidateStructure(resource);
         if (resource.Definition.Output is { } output && publications is not null)
         {
-            try { await publications.ValidateAsync(new(output.Storage, new(RequireScope(resource), resource.Address), output.Rule) { DocumentCollectionUid = output.DocumentCollectionUid }, cancellationToken); }
+            try { await publications.ValidateAsync(new(output.Storage, new(RequireScope(resource), resource.Address), output.Rule), cancellationToken); }
             catch (StorageException exception) { throw new KnowledgeSourceValidationException(exception.Code, exception.Message); }
         }
         var composition = await ResolveCompositionAsync(resource, cancellationToken);
@@ -345,9 +345,9 @@ public sealed class KnowledgeSourceManagementService(
                 || lifecycle.HistoryRetention is { } retention && (retention <= TimeSpan.Zero || retention > TimeSpan.FromDays(3650))
                 || lifecycle.KeepHistory && lifecycle.HistoryRetention is null || !lifecycle.KeepHistory && lifecycle.HistoryRetention is not null)
                 throw new KnowledgeSourceValidationException("knowledge_source_lifecycle_invalid", "Lifecycle durations must be positive, bounded, and consistent with history.");
-            if (resource.Definition.Output is null)
-                throw new KnowledgeSourceValidationException("knowledge_output_storage_required", "Projection lifecycle requires an output Storage.");
         }
+        if (resource.Definition.Output is not null && resource.Definition.StructuredOutput is not null)
+            throw new KnowledgeSourceValidationException("knowledge_output_ambiguous", "Choose one projection output destination.");
         ValidateTarget(resource.Definition.ProjectionFlow, "projection");
         ValidateTarget(resource.Definition.RetrievalFlow, "retrieval");
         if (resource.Definition.DataSources.Count is < 1 or > KnowledgeProjectionService.MaximumInputs)
@@ -399,7 +399,7 @@ public sealed class KnowledgeSourceManagementService(
         var issues = new List<string>();
         if (resource.Definition.Output is { } output && publications is not null)
         {
-            try { await publications.ValidateAsync(new(output.Storage, new(executionScope, resource.Address), output.Rule) { DocumentCollectionUid = output.DocumentCollectionUid }, cancellationToken); }
+            try { await publications.ValidateAsync(new(output.Storage, new(executionScope, resource.Address), output.Rule), cancellationToken); }
             catch (StorageException exception)
             {
                 if (rejectInvalidBindings) throw new KnowledgeSourceValidationException(exception.Code, exception.Message);
@@ -515,7 +515,8 @@ public sealed class KnowledgeSourceManagementService(
                 {
                     var dependency = await projectionInputs.ResolveDependencyAsync(ownerScope, resource.Namespace,
                         binding, cancellationToken);
-                    if (dependency.DatasetDependencyHash is not null && resource.Definition.Output is null)
+                    if (dependency.DatasetDependencyHash is not null && dependency.DataSpace is null
+                        && resource.Definition.Output is null && resource.Definition.StructuredOutput is null)
                         throw new KnowledgeSourceValidationException("knowledge_projection_dataset_input_unsupported",
                             "Native inputs require a retained output Storage before activation.");
                     dependencies.Add(dependency);
@@ -545,6 +546,9 @@ public sealed class KnowledgeSourceManagementService(
             transformations.Add(binding.Name, transformation);
         }
         if (unsupportedDataset) return null;
+        if (resource.Definition.Lifecycle is not null && resource.Definition.Output is null
+            && resource.Definition.StructuredOutput is null && dependencies.All(input => input.DataSpace is null))
+            throw new KnowledgeSourceValidationException("knowledge_output_storage_required", "Projection lifecycle requires retained output or a DataSpace input.");
         ResolvedFlowComposition? projectionComposition = null;
         if (resource.Definition.Orchestration is not null || resource.Definition.Transformations.Count > 0 || resource.Definition.Compositions.Count > 0)
         {
