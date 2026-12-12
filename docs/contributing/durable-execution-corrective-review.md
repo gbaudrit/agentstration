@@ -26,7 +26,7 @@ Baseline `c7781ff` on `integration/durable-agent-execution`, covering [milestone
 
 Absolute deadline persistence applies when an Assignment is newly scheduled. The direct Runtime API still defaults to a 120-second Run budget and accepts values from 1 to 600 seconds. That deadline caps the effective approval window regardless of the configured input-request retention. The oldest eligibility time leads the dispatch order. Reaper projection can lag an expiry or parent cancellation by the configured heartbeat interval. Authority checks fence new work and stale completion at the durable boundary. An already committed external effect remains outside the transaction.
 
-## Validation
+## Validation before rebasing
 
 - .NET 10 solution restore and Release build completed with zero warnings and errors. The local Development executable returned `healthy` on `/health` with a disposable SQLite configuration.
 - Fast completed with 3,542 passed and no skipped tests. The new Moq cases cover the graph step boundary and immediate provider cancellation with a controlled clock.
@@ -37,3 +37,12 @@ Absolute deadline persistence applies when an Assignment is newly scheduled. The
 - `Agentstration.Management.Api.Tests` passed all 133 cases from the regular checkout. Its original Integration invocation reported four missing sample files while build outputs were temporarily relocated to free disk space. Restoring those outputs resolved all four cases, and the complete module rerun passed.
 - `Agentstration.Api.Tests` passed all 45 cases after updating the Relay publication regression. It verifies the immutable `1.1.0` bindings, refusal of direct synchronous execution, HTTP 409 through the governed Tool route and the absence of a provider call for either refusal. The initial lane still expected synchronous execution of that Deferred Relay.
 - Integration covered all 38 modules. The initial pass produced 1,887 successes, five failures and 52 skips. The two complete module reruns cleared all five failures, for 1,892 successful cases and 52 skips. The skips cover optional provider and ASC PostgreSQL fixtures, and the separately run Ollama case. The Runtime PostgreSQL qualification was enabled in the lane.
+
+## Validation after rebasing
+
+The branch was rebased onto `main` at `06a951c`. The Knowledge fixture adopts a DataSpace model and retains exact publications. The Agent Runner timeline shows deferred Tool observations alongside the model events used for causal inspection. Root submission and the local Work queue both pass the same parent invocation and deadline when either can create the Flow Run first. [DataSpace publications](https://github.com/gbaudrit/agentstration/pull/1521) · [Run inspection](https://github.com/gbaudrit/agentstration/pull/1522)
+
+- The Release build completed with zero warnings and errors. Fast passed all 3,551 cases, including the localized activity timeline.
+- Integration covered all 38 modules. The first run recorded 1,863 successes, 85 optional skips and three failures from the intermediate Knowledge fixture. The complete DataSources rerun resolved those three failures and exposed a race in the cancellation case for an owned Flow. After its correction, all six targeted AWP cases passed, including child cancellation and authority restarts. Application passed all 44 cases, including two new cases that force the queued worker to create the Flow Run first. The lane and reruns account for 1,868 passing offline cases and 85 optional skips.
+- All 36 focused Runtime cases passed on the final build across SQLite and local PostgreSQL 17.12.
+- Ollama 0.40.22 with Qwen3 1.7B Q4_K_M passed through AEP in 3m 17s. The immediate and deferred `query_documents` calls returned the same page and value `42`. The deferred Run resumed on another AWP Worker. Earlier concurrent attempts exhausted the Run deadline. The passing run used two Ollama inference threads after the DataSources workloads completed.
