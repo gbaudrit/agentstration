@@ -6,9 +6,10 @@ using Agentstration.Asc.OData;
 namespace Asc.Samples.StructuredDocuments;
 
 /// <summary>Bounded conformance fixture, not a durable production store.</summary>
-public sealed partial class MemoryDocumentProvider(JsonElement schema, TimeProvider clock) : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider, IAscStructuredMaterializer
+public sealed partial class MemoryDocumentProvider(JsonElement schema, TimeProvider clock, ODataDocumentProfile? queryProfile = null)
+    : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider, IAscStructuredMaterializer
 {
-    private readonly ODataDocumentProfile profile = new(schema);
+    private readonly ODataDocumentProfile profile = queryProfile ?? new(schema);
     private readonly object gate = new();
     private readonly Dictionary<string, AscDocument> documents = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (AscDocumentPublication Evidence, bool Sealed)> publications = new(StringComparer.Ordinal);

@@ -14,7 +14,6 @@ using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Contracts;
-using Agentstration.Schemas;
 using Agentstration.Tools;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -84,7 +83,8 @@ public sealed partial class DataSourceDatasetTests
                 ? new SwitchableTestTransport(new SocketsHttpHandler(), client.BaseAddress)
                 : restartDirectory is not null ? new SwitchableTestTransport(factory.Server.CreateHandler()) : null;
             using var secretClient = forwarding is null ? null : new HttpClient(forwarding, disposeHandler: false);
-            await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, secretClient ?? client, Owner, postgres: false);
+            await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, secretClient ?? client, Owner,
+                postgres: false, legacyCollections: false);
             var source = await CreateDeferredKnowledgeSourceAsync(factory.Services, input, storage, ct);
             var exposure = await factory.Services.GetRequiredService<KnowledgeSourceToolExposureService>()
                 .PublishAsync(source.Id, "1.0.0", false, ct);
@@ -439,7 +439,8 @@ public sealed partial class DataSourceDatasetTests
     {
         var draft = Source("deferred-structured-input", input, JsonSerializer.SerializeToElement(new { dataset = "structured" }));
         var dataSource = await services.GetRequiredService<DataSourceManagementService>().CreateAsync(draft, ct);
-        var contract = DataContracts.Declared(StructuredStorageFixture.Schema, "deferred-structured-record", "application/json")!;
+        var design = await storage.AdoptAsync(services, Owner, "deferred-knowledge-space",
+            StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Schema), ["status", "value"]);
         var normalize = await PublishAsync(services, "deferred-structured-normalize", KnowledgeFlowContracts.ArtifactTransformation,
             JsonSerializer.SerializeToElement(new
             {
@@ -448,7 +449,7 @@ public sealed partial class DataSourceDatasetTests
                     new
                     {
                         artifactId = "answer", kind = "inline", disposition = "publishable", mediaType = "application/json",
-                        dataContract = contract, contentBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("""{"status":"ready","value":42}"""))
+                        contentBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("""{"status":"ready","value":42}"""))
                     }
                 }
             }));
@@ -461,7 +462,7 @@ public sealed partial class DataSourceDatasetTests
             Definition = new()
             {
                 DisplayName = "Deferred structured knowledge",
-                Output = new(storage.Reference, new(Write: true)) { DocumentCollectionUid = storage.Collection },
+                StructuredOutput = design,
                 ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
                 DataSources = [new() { Name = "json", DataSource = new(dataSource.Value.Name, Owner), RefreshIfNecessary = true,
                     MaximumAge = TimeSpan.FromHours(1), TransformationFlow = new()
