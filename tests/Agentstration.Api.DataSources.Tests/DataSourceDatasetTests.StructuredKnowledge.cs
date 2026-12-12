@@ -18,7 +18,6 @@ using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Storage.Contracts;
-using Agentstration.Tools;
 using Agentstration.Tools.Contracts;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
@@ -248,7 +247,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(acquisition.Content!.Sha256, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Convert.FromBase64String(acquired.ContentBase64))));
     }
     [TestMethod]
-    public async Task KnowledgePreparationRetriesKeepTheirRequestAndPublicationFailurePreservesTheActiveSnapshot()
+    public async Task KnowledgePublicationFailurePreservesTheActiveSnapshot()
     {
         await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
             configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
@@ -300,53 +299,9 @@ public sealed partial class DataSourceDatasetTests
         var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
         var snapshots = factory.Services.GetRequiredService<KnowledgeSnapshotService>();
         var query = new KnowledgeDocumentQueryRequest { Query = Empty };
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        storage.Bindings.BeforeBindAsync = (request, ct) => request.ModelBinding is { } model
-            && model.TryGetProperty("mapping", out var mapping) && mapping.ValueKind == JsonValueKind.Object
-            ? release.Task.WaitAsync(ct) : Task.CompletedTask;
-        var context = factory.Services.GetRequiredService<ICurrentRequestContext>();
-        var agentQuery = new KnowledgeDocumentQueryMcpTool(access, sources, context);
-        var invocation = new InternalMcpToolInvocation(context.Current.TenantId, new(context.Current.WorkspaceId),
-            context.Current.PrincipalId, "knowledge-query", null, JsonSerializer.SerializeToElement(new
-            {
-                source = new { name = source.Value.Name, @namespace = source.Value.Namespace.Value, scopeRef = Owner.Value, uid = source.Value.Uid },
-                request = new { query = Empty }
-            }), ToolDefinitionCallerKind.Agent);
-        KnowledgeAccessResult preparing;
-        Task<JsonElement?[]> toolResults;
-        try
-        {
-            preparing = await access.QueryDocumentsAsync(id, query, default);
-            Assert.AreEqual("preparing", preparing.State);
-            Assert.IsNotNull(preparing.PreparationId);
-            Assert.IsNotNull(preparing.RetryAfterMilliseconds);
-            Assert.IsNull(preparing.SnapshotId);
-            var changed = await Assert.ThrowsAsync<KnowledgeAccessException>(() => access.QueryDocumentsAsync(id, query with
-            { PreparationId = preparing.PreparationId, PageSize = 1 }, default));
-            Assert.AreEqual("knowledge_documents_preparation_parameters", changed.Code);
-
-            var agentResult = agentQuery.ExecuteAsync(invocation, default);
-            var mcpResult = agentQuery.ExecuteAsync(invocation with { CallId = "mcp-query", CallerKind = ToolDefinitionCallerKind.Mcp }, default);
-            var flowAgentResult = agentQuery.ExecuteAsync(invocation with
-            { CallId = "flow-agent-query", CallerKind = ToolDefinitionCallerKind.Flow, CallerId = "agent:fixture" }, default);
-            toolResults = Task.WhenAll(agentResult, mcpResult, flowAgentResult);
-            await Task.WhenAny(agentResult, mcpResult, flowAgentResult, Task.Delay(TimeSpan.FromSeconds(1)));
-            Assert.IsFalse(agentResult.IsCompleted, "An Agent Query should await the in-flight preparation.");
-            Assert.IsFalse(mcpResult.IsCompleted, "An MCP Query should await the in-flight preparation.");
-            Assert.IsFalse(flowAgentResult.IsCompleted, "An Agent Query inside a Flow should await the in-flight preparation.");
-        }
-        finally { release.TrySetResult(); }
-
-        var results = await toolResults.WaitAsync(TimeSpan.FromSeconds(45));
-        var ready = await AwaitNativeAsync(preparing, pending => access.QueryDocumentsAsync(id, query with { PreparationId = pending.PreparationId }, default));
+        var ready = await AwaitNativeAsync(await access.QueryDocumentsAsync(id, query, default),
+            pending => access.QueryDocumentsAsync(id, query with { PreparationId = pending.PreparationId }, default));
         Assert.AreEqual(1, ready.DocumentPage!.Documents.Single().Value.GetProperty("value").GetInt32());
-        foreach (var result in results)
-        {
-            var automatic = result!.Value;
-            Assert.AreEqual("ready", automatic.GetProperty("state").GetString());
-            Assert.AreEqual(ready.SnapshotId, automatic.GetProperty("snapshotId").GetString());
-            Assert.AreEqual(1, automatic.GetProperty("documentPage").GetProperty("documents")[0].GetProperty("value").GetProperty("value").GetInt32());
-        }
         var failedTransform = await TransformAsync("atomic-invalid", """{"value":2}""", """{"value":"invalid"}""");
         await sources.PutAsync(id, source.Value.Definition with
         { DataSources = [source.Value.Definition.DataSources.Single() with { TransformationFlow = failedTransform }] }, source.ETag, default);

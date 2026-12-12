@@ -24,4 +24,18 @@ The 1,000-member success row exercised the same PostgreSQL readback and membersh
 | After, PostgreSQL | 2 | 37.318 s | 4 |
 | After, Fast | 3 | 0.455 s | 0 |
 
-The combined targeted replay takes a median of 37.773 s, a gain of 6.393 s (14.5%). Two of six application host starts were removed. All measured cases passed.
+Adding the Fast and PostgreSQL medians gives 37.773 s, a gain of 6.393 s (14.5%). Two of six application host starts were removed. All measured cases passed.
+
+## Knowledge preparation and retry
+
+`PreparationRetriesRejectChangedQueryAndToolCallersShareThePendingSnapshot` runs the real query handler, access service and projection service. A controllable timer expires the browser wait and the Flow gateway holds completion. The test verifies that a retry with a changed page size is rejected, the Agent, MCP and Flow agent callers wait for a single execution, and all receive the same published Snapshot and record. Exact flow, acquisition, artifact and scope inputs reach the boundary doubles. The existing in-memory store fixture serializes concurrent access so the real service can create and reuse its read sessions.
+
+`KnowledgePublicationFailurePreservesTheActiveSnapshot` still publishes valid content with the worker and PostgreSQL, rejects an invalid replacement, verifies that the original Snapshot stays active, and reads its original record. The hosted scenario can begin the first preparation directly because the concurrent wait and retry assertions run in Fast.
+
+| Replay | Cases | Median wall time | Hosts built and started per run |
+| --- | ---: | ---: | ---: |
+| Before, PostgreSQL | 1 | 18.529 s | 2 |
+| After, PostgreSQL | 1 | 16.673 s | 2 |
+| After, Fast | 1 | 0.629 s | 0 |
+
+Adding the Fast and PostgreSQL medians gives 17.302 s, a gain of 1.227 s (6.6%). The number of hosts needed to prove persistence and failure recovery is two. All measured cases passed.
