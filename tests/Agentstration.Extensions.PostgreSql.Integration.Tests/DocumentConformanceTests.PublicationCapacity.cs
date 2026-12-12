@@ -60,21 +60,6 @@ public sealed partial class DocumentConformanceTests
         await reader.SealAsync(new("seal-valid", valid.Id, valid.Digest));
         Assert.HasCount(50, (await reader.QueryAsync(host.Query("{}"))).Documents);
     }
-    [TestMethod]
-    public void MappedRecordCountUsesPublicationLimitAndNestedArraysKeepTheirBound()
-    {
-        var limits = new AscStructuredIngestionLimits { MaximumRecordsPerPublication = 3, MaximumJsonArrayItems = 2 };
-        AscDocumentValidation.ValidateIngestionInput(Json("""{"items":[{},{},{}]}"""), "/items", limits);
-        var overflow = Assert.Throws<AscException>(() => AscDocumentValidation.ValidateIngestionInput(
-            Json("""{"items":[{},{},{},{}]}"""), "/items", limits));
-        Assert.AreEqual("structured_ingestion_records_limit", overflow.Code);
-        StringAssert.Contains(overflow.Message, "received 4 documents");
-        StringAssert.Contains(overflow.Message, "limit is 3");
-        var nested = Assert.Throws<AscException>(() => AscDocumentValidation.ValidateIngestionInput(
-            Json("""{"items":[{"nested":[1,2,3]}]}"""), "/items", limits));
-        Assert.AreEqual("limit_exceeded", nested.Code);
-    }
-
     private sealed class PublicationObserver : IProgress<ProgressNotificationValue>
     {
         public ConcurrentQueue<double> Values { get; } = new();

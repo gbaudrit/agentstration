@@ -67,7 +67,7 @@ public sealed class RssStructuredIngestionTests
         Assert.IsNotNull(reply.Error);
         Assert.AreEqual("structured_ingestion_records_limit", reply.Error.Code);
         Assert.AreEqual(AscProviderFailureKind.Rejected, reply.Error.ProviderFailure);
-        Assert.Contains("DataSpace mapping: received 2", reply.Error.Message);
+        Assert.Contains("ASC structured ingestion: received 2", reply.Error.Message);
         Assert.Contains("limit is 1", reply.Error.Message);
         fixture.VerifyNoPublicationPrepared();
     }

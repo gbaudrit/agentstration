@@ -8,6 +8,24 @@ namespace Agentstration.Asc.Tests;
 public sealed class AscStructuredConformanceTests
 {
     [TestMethod]
+    [TestCategory("Unit")]
+    public void MappedRecordCountUsesPublicationLimitAndNestedArraysKeepTheirBound()
+    {
+        var limits = new AscStructuredIngestionLimits { MaximumRecordsPerPublication = 3, MaximumJsonArrayItems = 2 };
+        AscDocumentValidation.ValidateIngestionInput(Json("""{"items":[{},{},{}]}"""), "/items", limits);
+
+        var overflow = Assert.Throws<AscException>(() => AscDocumentValidation.ValidateIngestionInput(
+            Json("""{"items":[{},{},{},{}]}"""), "/items", limits));
+        Assert.AreEqual("structured_ingestion_records_limit", overflow.Code);
+        StringAssert.Contains(overflow.Message, "received 4 documents");
+        StringAssert.Contains(overflow.Message, "limit is 3");
+
+        var nested = Assert.Throws<AscException>(() => AscDocumentValidation.ValidateIngestionInput(
+            Json("""{"items":[{"nested":[1,2,3]}]}"""), "/items", limits));
+        Assert.AreEqual("limit_exceeded", nested.Code);
+    }
+
+    [TestMethod]
     [TestCategory("Component")]
     public void ProtectedBindingRoundTripsWithoutIngestionDefinitions()
     {
@@ -18,4 +36,6 @@ public sealed class AscStructuredConformanceTests
         Assert.AreEqual(binding.Model.Digest, materialized.Model.Digest);
         Assert.IsNull(materialized.Mapping);
     }
+
+    private static JsonElement Json(string value) => JsonSerializer.Deserialize<JsonElement>(value);
 }
