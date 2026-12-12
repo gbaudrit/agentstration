@@ -76,47 +76,6 @@ public sealed class TriggerTests
     }
 
     [TestMethod]
-    public async Task TriggerRejectsRawCredentialsButAllowsExplicitReferencesAsync()
-    {
-        await using var fixture = await Fixture.CreateAsync();
-        using var scope = fixture.Context.Push(fixture.Request);
-        var service = fixture.Services.GetRequiredService<TriggerManagementService>();
-
-        var rawCredential = Resource("unsafe", false) with
-        {
-            Definition = Resource("unsafe", false).Definition with { Input = JsonSerializer.SerializeToElement(new { nested = new { apiKey = "raw-value" } }) }
-        };
-        await Assert.ThrowsExactlyAsync<TriggerValidationException>(() => service.CreateAsync(rawCredential, CancellationToken.None));
-
-        var reference = Resource("safe-reference", false) with
-        {
-            Definition = Resource("safe-reference", false).Definition with { Input = JsonSerializer.SerializeToElement(new { credentialRef = "provider-owned-reference" }) }
-        };
-        var created = await service.CreateAsync(reference, CancellationToken.None);
-        Assert.AreEqual("provider-owned-reference", created.Value.Definition.Input.GetProperty("credentialRef").GetString());
-    }
-
-    [TestMethod]
-    public async Task TargetValidatorAllowsPackNamespaceWithinWorkspaceAndRejectsAnotherWorkspaceAsync()
-    {
-        await using var fixture = await FlowTargetFixture.CreateAsync();
-        using var requestScope = fixture.OpenScope();
-        var packNamespace = new ResourceNamespace("agentstration.installed-pack");
-        await fixture.CreatePublishedAsync(fixture.WorkspaceId, packNamespace, "pack-flow");
-        await fixture.CreatePublishedAsync(new WorkspaceId(Guid.NewGuid()), packNamespace, "foreign-flow");
-
-        var resolved = await fixture.Validator.ResolveAsync(ResourceNamespace.Default, Target("pack-flow", packNamespace),
-            ResourceScopeRef.Workspace(fixture.WorkspaceId.Value), false, CancellationToken.None);
-        Assert.AreEqual("1.0.0", resolved.Version);
-        Assert.IsNotNull(resolved.Uid);
-        Assert.IsFalse(string.IsNullOrWhiteSpace(resolved.DefinitionHash));
-
-        await Assert.ThrowsExactlyAsync<TriggerValidationException>(() =>
-            fixture.Validator.ResolveAsync(ResourceNamespace.Default, Target("foreign-flow", packNamespace),
-                ResourceScopeRef.Workspace(fixture.WorkspaceId.Value), false, CancellationToken.None));
-    }
-
-    [TestMethod]
     public async Task AncestorFlowRequiresDiscoverAndUseAndRejectsStaleIdentityAsync()
     {
         await using var fixture = await FlowTargetFixture.CreateAsync();
@@ -260,19 +219,15 @@ public sealed class TriggerTests
     {
         private readonly string directory;
         private readonly ServiceProvider services;
-        private readonly CurrentRequestContext context;
-        private readonly RequestContext requestContext;
-        public WorkspaceId WorkspaceId { get; } = new(Guid.NewGuid());
-        public Guid TenantId => requestContext.TenantId;
+        public Guid TenantId { get; }
         public FlowTriggerTargetValidator Validator { get; }
         public AllowAccessPolicies Access { get; }
 
-        private FlowTargetFixture(string directory, ServiceProvider services, CurrentRequestContext context, AllowAccessPolicies access, Guid tenantId)
+        private FlowTargetFixture(string directory, ServiceProvider services, AllowAccessPolicies access, Guid tenantId)
         {
             this.directory = directory;
             this.services = services;
-            this.context = context;
-            requestContext = new(Guid.NewGuid(), tenantId, WorkspaceId.Value);
+            TenantId = tenantId;
             Access = access;
             Validator = new(services.GetRequiredService<FlowService>(), access);
         }
@@ -281,7 +236,6 @@ public sealed class TriggerTests
         {
             var directory = Path.Combine(Path.GetTempPath(), $"agentstration-trigger-flow-target-{Guid.NewGuid():N}");
             Directory.CreateDirectory(directory);
-            var context = new CurrentRequestContext();
             var access = new AllowAccessPolicies();
             var tenantId = Guid.NewGuid();
             var services = new ServiceCollection()
@@ -292,19 +246,9 @@ public sealed class TriggerTests
                 .AddSingleton<ISchemaBindingResolver, TestSchemaBindingResolver>()
                 .AddSingleton<FlowService>()
                 .BuildServiceProvider();
-            var fixture = new FlowTargetFixture(directory, services, context, access, tenantId);
+            var fixture = new FlowTargetFixture(directory, services, access, tenantId);
             await services.GetRequiredService<FlowService>().InitializeAsync(CancellationToken.None);
             return fixture;
-        }
-
-        public IDisposable OpenScope() => context.Push(requestContext);
-
-        public async Task CreatePublishedAsync(WorkspaceId workspaceId, ResourceNamespace @namespace, string name)
-        {
-            var flows = services.GetRequiredService<FlowService>();
-            await flows.CreateAsync(workspaceId, new(name, null, "1.0.0", true,
-                new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "deterministic-agent"))), @namespace, CancellationToken.None);
-            await flows.PublishVersionAsync(workspaceId, new(name, @namespace), "1.0.0", true, CancellationToken.None);
         }
 
         public async Task CreatePublishedExactAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name)

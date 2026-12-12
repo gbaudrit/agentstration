@@ -207,3 +207,23 @@ Three fresh Release MSTest processes per project ran on the same Debian 13 machi
 | After, Runtime Fast | 1 | 0 | 0.437 s, 0.493 s, 0.401 s | 0.437 s |
 
 The sum of the process medians fell from 1.418 s to 0.804 s, a **43.3%** reduction for those behaviors. Launching separate Fast runners includes a process startup cost for each family. Whole-suite CI timing depends on shared initialization and module scheduling.
+
+## Trigger management and Flow target migration
+
+Two SQLite-backed cases moved from `Agentstration.Management.Storage.Tests` to three component cases in `Agentstration.Infrastructure.Tests`. The real Trigger management service uses the real request-context adapter and Quartz schedule rules. Moq provides the resource store, scheduler projection and target-resolution boundary for static input validation. The separate target test exercises the real Trigger target validator, Flow service and scope hierarchy adapter against seeded scope and Flow storage responses.
+
+| Original behavior | Replacement evidence | Retained integration evidence |
+| --- | --- | --- |
+| Reject an embedded credential in nested Trigger JSON and preserve an explicit reference when creating a Trigger. | `TriggerManagementTests.RawCredentialsInNestedTriggerInputAreRejectedBeforeStorageAndScheduling` checks the credential diagnostic and verifies that neither storage nor scheduler is called. `ExplicitCredentialReferenceIsPreservedWhenCreatingATrigger` checks the exact stored reference in the operational Workspace. | `TriggerCreateUpdateAndDisableUseEtagAndReconcileAsync` still persists and updates a Trigger through the real store and checks ETags and scheduler reconciliation. |
+| Resolve a Flow in the installed Pack namespace in the current Workspace and reject an identically namespaced Flow from another Workspace. | `FlowTriggerTargetTests.TargetValidatorAllowsPackNamespaceWithinWorkspaceAndRejectsAnotherWorkspaceAsync` asserts the exact namespace, Workspace, version, UID and hash. It asserts the rejection diagnostic and verifies that no repository lookup enters the foreign Workspace. | `AncestorFlowRequiresDiscoverAndUseAndRejectsStaleIdentityAsync` still reads a real published Flow and exercises its bound identity. `ScheduledFiringUsesExactOperationalWorkspaceForHomonymousTriggersAsync` keeps the real scoped storage guarantee. `OccurrenceStoreIsIdempotentWorkspaceScopedAndSurvivesRestartAsync` and `ScheduledFiringSubmitsAtMostOneWorkForTheOccurrenceAsync` keep recovery and deduplication evidence. |
+
+The same three-run Release protocol used for Work and Runtime compared the two original method filters on `ddb68011` with `FlowTriggerTargetTests|TriggerManagementTests` in the Fast Infrastructure project. All five retained Trigger witnesses passed separately.
+
+| Focused selection | Cases | SQLite cases | Wall times | Median |
+| --- | ---: | ---: | --- | ---: |
+| Before, Management Storage | 2 | 2 | 1.580 s, 1.566 s, 1.738 s | 1.580 s |
+| After, Infrastructure Fast | 3 | 0 | 0.549 s, 0.533 s, 0.618 s | 0.549 s |
+
+The median fell by **1.031 s (65.3%)**. Combined with Work and Runtime, the sum of project medians fell from **2.998 s to 1.353 s (54.9%)**. Both Trigger selections recorded zero host builds or starts. All five new cases use Moq, with 2.4 dependencies mocked per case on average and a maximum of three. No stateful fake or production change was needed.
+
+The original review of 23 priorities is resolved. Twenty cases were migrated or split, and three were intentionally retained. The retained cases verify the real OIDC registration, HTTP audit request handling and server-side AEP option gating.
