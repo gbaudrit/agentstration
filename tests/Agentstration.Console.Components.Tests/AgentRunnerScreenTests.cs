@@ -118,6 +118,65 @@ public sealed class AgentRunnerScreenTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Waiting for Tools", true)]
+    [DataRow("fr-FR", "En attente des outils", false)]
+    public void WaitingRunExposesCancellationAccordingToTheScopedPermission(string locale, string waiting, bool canExecute)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var handler = new Handler { RecordedState = RuntimeRunState.WaitingForTool };
+        using var context = Context(handler, canWrite: canExecute);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/runs/recorded?scopeRef=" + Uri.EscapeDataString(Execution.Value) + "#overview");
+        var rendered = context.Render<AgentRunner>(parameters => parameters.Add(page => page.RunId, "recorded"));
+        rendered.WaitForElement("[data-run-state=WaitingForTool]");
+        Assert.AreEqual(waiting, rendered.FindComponent<ResourceDetailsTemplate>().Instance.StatusText);
+        Assert.AreEqual(!canExecute, rendered.Find(".resource-header .resource-action-bar button.button-danger").HasAttribute("disabled"));
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Worker released while waiting for 1 Tool call(s)", "Model call completed", "Tool call 1 of 1 failed")]
+    [DataRow("fr-FR", "Worker libéré pendant l’attente de 1 appel(s) d’outil", "Appel au modèle terminé", "Échec de l’appel d’outil 1 sur 1")]
+    public void ActivityShowsDeferredToolsAndModelCallsInSequence(string locale, string waiting, string model, string failed)
+    {
+        using var culture = new TestCultureScope(locale);
+        var batchId = Guid.NewGuid();
+        RuntimeRunEvent Entry(long sequence, RuntimeRunEventKind kind) => new()
+        {
+            ScopeRef = Execution, RunId = "recorded", Sequence = sequence, Kind = kind,
+            EventId = Guid.NewGuid(), Timestamp = DateTimeOffset.UnixEpoch.AddSeconds(sequence)
+        };
+        using var handler = new Handler
+        {
+            Events =
+            [
+                Entry(1, RuntimeRunEventKind.StatusChanged) with
+                {
+                    State = RuntimeRunState.WaitingForTool, DeferredTool = new(batchId, 1, 1)
+                },
+                Entry(2, RuntimeRunEventKind.ModelCallCompleted) with
+                {
+                    ModelCall = new(Guid.NewGuid(), "runner", null, DateTimeOffset.UnixEpoch.AddSeconds(2), true, false, false, new())
+                },
+                Entry(3, RuntimeRunEventKind.StatusChanged) with
+                {
+                    DeferredTool = new(batchId, 1, 1, 1, "query_documents", "fixture_error")
+                }
+            ]
+        };
+        using var context = Context(handler);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/runs/recorded?scopeRef=" + Uri.EscapeDataString(Execution.Value) + "#execution/activity");
+        var rendered = context.Render<AgentRunner>(parameters => parameters.Add(page => page.RunId, "recorded"));
+        rendered.WaitForAssertion(() =>
+        {
+            var rows = rendered.FindAll(".flow-timeline-item");
+            Assert.HasCount(3, rows);
+            Assert.AreEqual(waiting, rows[0].QuerySelector("strong")!.TextContent);
+            StringAssert.Contains(rows[1].QuerySelector("strong")!.TextContent, model);
+            Assert.AreEqual(failed, rows[2].QuerySelector("strong")!.TextContent);
+            Assert.AreEqual("query_documents · fixture_error", rows[2].QuerySelector("p")!.TextContent);
+        });
+    }
+
+    [TestMethod]
     public async Task AnOldAgentReplyCannotReplaceTheNextResource()
     {
         var pending = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -233,9 +292,18 @@ public sealed class AgentRunnerScreenTests
             Generation = 7,
             Definition = new() { DisplayName = "Fixture Agent", Description = "Current definition", Instructions = "Respond deterministically", ModelProfile = new("current-profile", Owner), RuntimeProfile = new("maf-builtin", Owner) }
         };
-        public RuntimeRun Stored => Run("recorded", new("runner", 2) { Namespace = new("team"), ScopeRef = Owner, ResourceUid = Agent.Uid });
+        public RuntimeRunState RecordedState { get; init; } = RuntimeRunState.Succeeded;
+        public RuntimeRun Stored
+        {
+            get
+            {
+                var run = Run("recorded", new("runner", 2) { Namespace = new("team"), ScopeRef = Owner, ResourceUid = Agent.Uid });
+                return run with { Status = run.Status with { State = RecordedState } };
+            }
+        }
         public CreateRuntimeRunRequest? Created { get; private set; }
         public bool DenyObservation { get; init; }
+        public IReadOnlyList<RuntimeRunEvent> Events { get; init; } = [];
         public int AgentReads { get; private set; }
         public int RunReads { get; private set; }
         public int Prepares { get; private set; }
@@ -250,7 +318,11 @@ public sealed class AgentRunnerScreenTests
             if (path.EndsWith("/readiness", StringComparison.Ordinal)) { ReadinessOwner = query["scopeRef"].ToString(); return Reply(new AgentRuntimeReadinessResponse("runner", 7, true, "Ready", null, null, null)); }
             if (path.EndsWith("/prepare", StringComparison.Ordinal)) { Prepares++; return Reply(new PrepareAgentRuntimeResponse("runner", 7, "deployment", "revision", "Ready")); }
             if (path.EndsWith("/events", StringComparison.Ordinal) && DenyObservation) return new(HttpStatusCode.Forbidden) { Content = JsonContent.Create(new { title = "event_read_denied" }) };
-            if (path.EndsWith("/events", StringComparison.Ordinal)) return new(HttpStatusCode.OK) { Content = new StringContent(string.Empty, System.Text.Encoding.UTF8, "text/event-stream") };
+            if (path.EndsWith("/events", StringComparison.Ordinal)) return new(HttpStatusCode.OK)
+            {
+                Content = new StringContent(string.Concat(Events.Select(item => $"data: {JsonSerializer.Serialize(item, Json)}\n\n")),
+                    System.Text.Encoding.UTF8, "text/event-stream")
+            };
             if (path == "/api/runtime/runs" && request.Method == HttpMethod.Post) { Created = await request.Content!.ReadFromJsonAsync<CreateRuntimeRunRequest>(Json, cancellationToken); var created = Run("created", Created!.Agent); return Reply(DenyObservation ? created with { Status = created.Status with { State = RuntimeRunState.Running } } : created); }
             if (path == "/api/runtime/runs") return Reply(new RuntimeRunPageResponse([Stored]));
             if (path == "/api/runtime/runs/recorded") { RunReads++; return Reply(Stored); }

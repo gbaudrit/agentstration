@@ -146,16 +146,19 @@ public sealed partial class ToolRelayTests
             {
                 DisplayName = "Relay",
                 InputEnvelope = "store",
+                Execution = new() { Mode = ToolExecutionMode.Deferred, AttemptTimeout = TimeSpan.FromSeconds(30) },
                 Target = new() { Name = "source", ScopeRef = scope, Uid = Guid.NewGuid(), Generation = 7 },
                 Bindings = [Literal("/store/id", "\"hr\""), new OmittedToolArgumentBinding { Path = "/optional" }]
             }
         };
         var yaml = ResourceManifestSerializer.ToYaml(resource);
         StringAssert.Contains(yaml, "toolKind: relay");
+        StringAssert.Contains(yaml, "mode: deferred");
         var parsed = ResourceManifestSerializer.FromYaml<ToolDefinitionResource>(yaml);
         Assert.AreEqual("store", Assert.IsInstanceOfType<RelayToolDefinitionProperties>(parsed.Definition).InputEnvelope);
         Assert.IsInstanceOfType<LiteralToolArgumentBinding>(parsed.Definition.Bindings[0]);
         Assert.IsInstanceOfType<OmittedToolArgumentBinding>(parsed.Definition.Bindings[1]);
+        Assert.AreEqual(resource.Definition.Execution, parsed.Definition.Execution);
         Assert.IsFalse(yaml.Contains("implementation:", StringComparison.Ordinal));
     }
 

@@ -1,0 +1,165 @@
+using System.Text.Json;
+using Agentstration.Runtime.Abstractions;
+using Microsoft.Extensions.Logging;
+
+namespace Agentstration.Runtime.Core;
+
+/// <summary>Executes admitted governed Tools under a lease independent of the worker.</summary>
+public sealed class RuntimeDeferredToolExecutor(
+    IRuntimeWorkerAssignmentStore store,
+    IRuntimeExecutionMaterialResolver materials,
+    IRuntimeWorkerOperationGateway operations,
+    IRuntimeDeferredPayloadProtector payloads,
+    RuntimeAssignmentAvailabilitySignal availability,
+    RuntimeAssignmentLeaseGuardRegistry leases,
+    IRuntimeRunExecutionScope executionScopes,
+    TimeProvider clock,
+    ILogger<RuntimeDeferredToolExecutor> logger)
+{
+    public async Task DrainAsync(CancellationToken cancellationToken)
+    {
+        var candidates = await store.ListDueDeferredToolsAsync(clock.GetUtcNow(), 50, cancellationToken);
+        await Parallel.ForEachAsync(candidates, new ParallelOptions
+        {
+            CancellationToken = cancellationToken,
+            MaxDegreeOfParallelism = 4
+        }, async (candidate, token) => await ExecuteOneAsync(candidate, token));
+    }
+
+    private async Task ExecuteOneAsync(StoredRuntimeWorkerAssignment candidate, CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow();
+        if (candidate.Value.DeferredBatch?.Next is not { ProtectedResult: null, ProtectedArguments: { } arguments } work
+            || work.GetDispatchAt() > now)
+            return;
+
+        if (!work.IsEligibleForAttempt(now))
+        {
+            if (work.Approval?.CanAnswer(now) == true) return;
+            var expiration = work.GetApprovalFailure(now) ?? (work.ExecutionId is null
+                ? "deferred_tool_total_timeout" : "deferred_tool_outcome_uncertain");
+            await CompleteAsync(candidate, work, Error(expiration), expiration, true, cancellationToken);
+            return;
+        }
+
+        var budget = work.AttemptTimeout;
+        var deadlineAt = work.GetAttemptDeadline(now);
+        if (deadlineAt is { } deadline && deadline - now < budget)
+            budget = deadline - now;
+        var executionId = Guid.NewGuid();
+        var leaseExpiresAt = now + budget + TimeSpan.FromSeconds(15);
+        var claim = work with
+        {
+            ExecutionId = executionId,
+            DeadlineAt = deadlineAt,
+            AttemptNumber = checked(work.AttemptNumber + 1),
+            LeaseExpiresAt = leaseExpiresAt
+        };
+        if (!await store.TryUpdateDeferredToolAsync(candidate, claim, RuntimeAssignmentState.WaitingForTool, now, cancellationToken))
+            return;
+
+        var assignment = candidate.Value;
+        if (logger.IsEnabled(LogLevel.Information))
+            logger.LogInformation("Claimed deferred Tool. Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, CallId {CallId}, execution {ExecutionId}",
+                assignment.TargetRunId, assignment.Id.Value, claim.TurnId, claim.CallId, claim.ExecutionId);
+        using var guard = leases.RegisterDeferred(assignment.WorkspaceId, assignment.Id, executionId, leaseExpiresAt, cancellationToken);
+        var owned = await store.GetExactAsync(assignment.ExecutionScopeRef, assignment.Id, cancellationToken);
+        if (owned?.Value is not { State: RuntimeAssignmentState.WaitingForTool, CancellationRequestedAt: null } current
+            || current.DeferredBatch?.Next?.ExecutionId != claim.ExecutionId || current.RunDeadline <= clock.GetUtcNow()
+            || claim.LeaseExpiresAt <= clock.GetUtcNow()
+            || claim.DeadlineAt <= clock.GetUtcNow())
+            return;
+
+        var attemptDeadline = now + budget;
+        var remaining = attemptDeadline - clock.GetUtcNow();
+        if (remaining <= TimeSpan.Zero) return;
+        using var limit = new CancellationTokenSource(remaining, clock);
+        using var execution = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, guard.Token);
+        var (result, code) = await InvokeAsync(current, claim, arguments, attemptDeadline, execution.Token, cancellationToken);
+        if (result.GetRawText().Length > 1_048_576)
+        {
+            code = "deferred_tool_result_too_large";
+            result = Error(code);
+        }
+        await CompleteAsync(owned, claim, result, code, false, cancellationToken);
+    }
+
+    private async Task CompleteAsync(StoredRuntimeWorkerAssignment owned, RuntimeDeferredToolWork work,
+        JsonElement result, string? code, bool expired, CancellationToken cancellationToken)
+    {
+        var assignment = owned.Value;
+        var completed = work with
+        {
+            ProtectedResult = payloads.Protect(assignment.ExecutionScopeRef, assignment.Id, work.CheckpointId + "/" + work.Id.ToString("N") + "/result", result),
+            LeaseExpiresAt = null,
+            ExpiredWithoutResult = expired,
+            OutcomeCode = code
+        };
+        if (await store.TryUpdateDeferredToolAsync(owned, completed, RuntimeAssignmentState.Pending,
+            clock.GetUtcNow(), cancellationToken))
+        {
+            availability.Pulse();
+            if (logger.IsEnabled(LogLevel.Information))
+                logger.LogInformation("Recorded deferred Tool result and readmitted Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, CallId {CallId}, checkpoint {CheckpointId}",
+                    assignment.TargetRunId, assignment.Id.Value, work.TurnId, work.CallId, work.CheckpointId);
+        }
+    }
+
+    private async Task<(JsonElement Result, string? Code)> InvokeAsync(RuntimeWorkerAssignment assignment, RuntimeDeferredToolWork claim, string protectedArguments,
+        DateTimeOffset attemptDeadline, CancellationToken executionToken, CancellationToken stoppingToken)
+    {
+        try
+        {
+            var material = await materials.ResolveAsync(assignment, executionToken);
+            var agent = material switch
+            {
+                RuntimeDirectAgentExecutionMaterial direct => direct.Agent,
+                RuntimeRootFlowExecutionMaterial { SchemaVersion: RuntimeExecutionMaterialVersions.DeferredSequentialFlow } flow =>
+                    flow.Agents.Single(value => value.ParticipantId == claim.ParticipantId),
+                _ => throw new RuntimeExecutionMaterialException("deferred_tool_target_unsupported", "The deferred execution target is unavailable.")
+            };
+            var tool = agent.Tools.Single(value => value.Id == claim.ToolId
+                && value.Uid == claim.ToolUid && value.Generation == claim.ToolGeneration);
+            if (tool.RequiresApproval)
+            {
+                if (claim.Approval?.Decision is not { Approved: true } decision)
+                    throw new RuntimeRunValidationException("deferred_tool_approval_required", "An approval is required for this Tool.");
+                var scope = new RuntimeRunScope(material.TenantId, material.WorkspaceId, material.PrincipalId)
+                { LogicalScopeRef = material.LogicalScopeRef };
+                await executionScopes.ValidateAsync(scope, executionToken);
+                await executionScopes.ValidateAsync(scope with { PrincipalId = decision.PrincipalId }, executionToken);
+            }
+            var arguments = payloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id, claim.CheckpointId + "/" + claim.Id.ToString("N") + "/arguments", protectedArguments);
+            if (claim.AttemptNumber > 1 && !await operations.CanReplayDeferredToolAsync(material, tool, arguments, executionToken))
+                return (Error("deferred_tool_outcome_uncertain"), "deferred_tool_outcome_uncertain");
+            var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
+                agent, tool, claim.Id, claim.TurnId, claim.TurnAttemptId, claim.StepExecutionId, material.TenantId,
+                material.WorkspaceId, material.PrincipalId, material.RunId, arguments, false)
+            {
+                ExecutionScopeRef = material.ScopeRef,
+                LogicalScopeRef = material.LogicalScopeRef,
+                PersistResponse = false,
+                StepName = claim.StepExecutionId is { } stepId ? assignment.StepExecutions.Single(step => step.Id == stepId).StepDefinitionId : null,
+                DeferredInvocationId = claim.ExecutionId,
+                InvocationOwner = new(assignment.ExecutionScopeRef, assignment.Id.Value, claim.Id, claim.ExecutionId!.Value, attemptDeadline)
+            }, executionToken);
+            return (result ?? JsonSerializer.SerializeToElement<object?>(null), null);
+        }
+        catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
+        {
+            var code = exception switch
+            {
+                OperationCanceledException => claim.ReplaySafe ? "deferred_tool_timed_out" : "deferred_tool_outcome_uncertain",
+                RuntimeRunValidationException => "deferred_tool_approval_unauthorized",
+                RuntimeGovernedOperationException => "deferred_tool_failed",
+                _ => "deferred_tool_execution_denied_or_unavailable"
+            };
+            if (logger.IsEnabled(LogLevel.Warning))
+                logger.LogWarning("Deferred Tool execution returned {Code} for Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, CallId {CallId}",
+                    code, assignment.TargetRunId, assignment.Id.Value, claim.TurnId, claim.CallId);
+            return (Error(code), code);
+        }
+    }
+
+    private static JsonElement Error(string code) => JsonSerializer.SerializeToElement(new { state = "error", code });
+}

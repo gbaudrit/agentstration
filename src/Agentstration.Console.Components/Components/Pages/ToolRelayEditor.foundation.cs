@@ -29,13 +29,13 @@ public partial class ToolRelayEditor
     private string? historyError, contextKey;
     private long operationVersion;
     private string SavedYaml => snapshot is null ? string.Empty : ResourceManifestSerializer.ToYaml(snapshot.Value);
-    private string PersistentConfigFingerprint => JsonSerializer.Serialize(new { selected = SelectedKey, model.RequiresApproval, model.Timeout, rows = rows.Select(r => new { r.Path, r.Kind, r.Resource, r.Literal }) });
+    private string PersistentConfigFingerprint => JsonSerializer.Serialize(new { selected = SelectedKey, model.RequiresApproval, model.ExecutionMode, model.Timeout, model.TotalTimeoutSeconds, rows = rows.Select(r => new { r.Path, r.Kind, r.Resource, r.Literal }) });
     private IReadOnlyList<ResourceNavigationItem> RelayDefinitionSections => [new("definition/bindings", T("FixedInputBindings"), "adjustments"), new("definition/contracts", T("Contracts"), "file-code")];
     private IReadOnlyList<ResourceNavigationItem> RelayAdditionalSections => [new("versions", T("RelayVersions"), "history"), new("usages", T("RelayUsages"), "list-check")];
     private IReadOnlyDictionary<string, ResourceSectionPresentation> RelayPresentations => new Dictionary<string, ResourceSectionPresentation>(StringComparer.Ordinal)
     {
         ["definition/identity"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Name), nameof(model.Namespace), nameof(model.DisplayName), nameof(model.Description), nameof(model.Tags)] },
-        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Version), nameof(model.RequiresApproval), nameof(model.Timeout), nameof(model.SourceKey), nameof(model.Enabled)] },
+        ["definition/configuration"] = new() { ReadOnly = !CanMutate, HasRequiredFields = true, Fields = [nameof(model.Version), nameof(model.RequiresApproval), nameof(model.ExecutionMode), nameof(model.Timeout), nameof(model.TotalTimeoutSeconds), nameof(model.SourceKey), nameof(model.Enabled)] },
         ["definition/bindings"] = new() { ReadOnly = !CanMutate, Fields = [nameof(model.Bindings), nameof(model.InputEnvelope)] },
         ["definition/contracts"] = new() { ReadOnly = !CanMutate },
         ["yaml"] = new() { ReadOnly = true, ReadOnlyMessage = T("DefinitionYamlHelp") }
@@ -44,7 +44,9 @@ public partial class ToolRelayEditor
     {
         [nameof(model.DisplayName)] = T("DisplayName"),
         [nameof(model.Version)] = T("RelayVersion"),
-        [nameof(model.Timeout)] = T("TimeoutSeconds")
+        [nameof(model.ExecutionMode)] = T("ExecutionMode"),
+        [nameof(model.Timeout)] = T("TimeoutSeconds"),
+        [nameof(model.TotalTimeoutSeconds)] = T("TotalTimeoutSeconds")
     };
     private void SelectSection(string? value) { }
     private void NavigateSection(string path) => Navigation.NavigateTo(Navigation.Uri.Split('#')[0] + "#" + path);
@@ -218,6 +220,11 @@ public partial class ToolRelayEditor
             if (selected is null && relayMessages is not null) { relayMessages.Add(savedEditContext.Field(nameof(model.SourceKey)), T("SelectSourceTool")); savedEditContext.NotifyValidationStateChanged(); }
             BridgeBindingValidation(); if (definitionForm is not null) await definitionForm.RevealValidationAsync(); return;
         }
+        if (model.TotalTimeoutSeconds < model.Timeout || model.TotalTimeoutSeconds > 3600)
+        {
+            error = T("ExecutionBudgetInvalid");
+            return;
+        }
         busy = true; error = null; var version = operationVersion; var original = snapshot?.Value;
         try
         {
@@ -229,7 +236,12 @@ public partial class ToolRelayEditor
                 Version = model.Version,
                 Enabled = snapshot?.Value.Definition.Enabled ?? model.Enabled,
                 RequiresApproval = model.RequiresApproval,
-                InvocationTimeoutSeconds = model.Timeout,
+                Execution = new()
+                {
+                    Mode = model.ExecutionMode,
+                    AttemptTimeout = TimeSpan.FromSeconds(model.Timeout),
+                    TotalTimeout = TimeSpan.FromSeconds(model.TotalTimeoutSeconds)
+                },
                 Bindings = BuildBindings(),
                 InputEnvelope = model.InputEnvelope,
                 Target = source

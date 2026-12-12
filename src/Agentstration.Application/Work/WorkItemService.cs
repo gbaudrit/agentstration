@@ -24,6 +24,8 @@ public sealed record SubmitWorkItemCommand(
     WorkItemId? Id = null)
 {
     public ResourceScopeRef? ExecutionScopeRef { get; init; }
+    internal ToolInvocationOwner? RootToolInvocationOwner { get; init; }
+    internal DateTimeOffset? RootToolExecutionDeadline { get; init; }
 }
 
 public sealed class WorkItemService(
@@ -81,7 +83,11 @@ public sealed class WorkItemService(
 
         var accepted = await executionGateway.RequestExecutionAsync(new WorkExecutionRequest(
             item.Id, item.WorkspaceId, item.CorrelationId, item.Type, item.Instruction, item.RequestedAgentId, item.Inputs, item.Attachments, item.Metadata, item.Flow,
-            executionScope), cancellationToken);
+            executionScope)
+        {
+            RootToolInvocationOwner = command.RootToolInvocationOwner,
+            RootToolExecutionDeadline = command.RootToolExecutionDeadline
+        }, cancellationToken);
         var expectedVersion = item.Version;
         item.MarkQueued(accepted.ExecutionId, accepted.SelectedAgentId, accepted.EventId, accepted.AcceptedAt);
         var stored = await repository.SaveAsync(item, expectedVersion, cancellationToken);

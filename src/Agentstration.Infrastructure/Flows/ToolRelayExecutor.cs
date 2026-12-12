@@ -35,9 +35,9 @@ public sealed class ToolRelayExecutor(
             || current.Current.TenantId != invocation.TenantId
             || current.Current.WorkspaceId != invocation.WorkspaceId.Value || current.Current.PrincipalId != invocation.PrincipalId)
             throw Error("tool_definition_scope_mismatch", "A relay requires the current trusted invocation scope.");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(relay.InvocationTimeoutSeconds));
-        var token = timeout.Token;
+        using var timeout = simulate ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
+        timeout?.CancelAfter(relay.Execution.AttemptTimeout);
+        var token = timeout?.Token ?? cancellationToken;
         try
         {
             ToolRelayArguments.ValidateCaller(invocation.Arguments, relay.Bindings, relay.InputEnvelope);
@@ -114,6 +114,8 @@ public sealed class ToolRelayExecutor(
                 WorkspaceId = invocation.WorkspaceId,
                 PrincipalId = invocation.PrincipalId,
                 RunId = execution?.RuntimeRunId ?? execution?.FlowRunId,
+                RunDeadline = execution?.ExecutionDeadline,
+                InvocationOwner = execution?.InvocationOwner,
                 FlowStepId = execution?.FlowStepId,
                 ExposedTools = execution?.ExposedTools,
                 AgentId = execution?.AgentId,
@@ -153,7 +155,7 @@ public sealed class ToolRelayExecutor(
         catch (SecretResolutionException) { throw Error("tool_definition_binding_unavailable", "A bound Secret is unavailable or unauthorized."); }
         catch (ResourceScopeAccessDeniedException) { throw Error("tool_definition_scope_mismatch", "The source is outside the authorized execution scope."); }
         catch (ResourceReferenceOutsideScopeException) { throw Error("tool_definition_scope_mismatch", "The source is outside the authorized execution scope."); }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (timeout?.IsCancellationRequested == true && !cancellationToken.IsCancellationRequested)
         { throw Error("tool_definition_timed_out", "The relay exceeded its invocation timeout."); }
         catch (Exception exception) when (exception is not OperationCanceledException
             && (invocation.ExecutionContext?.HasSensitiveArguments == true || relay.Bindings.Any(binding => binding is SecretToolArgumentBinding)))

@@ -85,11 +85,13 @@
         <ol class="flow-timeline-list" aria-live="polite">
             @foreach (var item in Activity)
             {
+                var hasActivityLabels = ActivityLabels.TryGetValue(item.FirstSequence, out var labels);
+                var detail = hasActivityLabels ? labels.Detail : item.Detail;
                 <li @key="(item.Scope, item.RunId, item.FirstSequence, item.Type)" class="flow-timeline-item @Tone(item)">
                     <time datetime="@item.Timestamp.ToString("O", CultureInfo.InvariantCulture)">@item.Timestamp.ToLocalTime().ToString("T", CultureInfo.CurrentCulture)</time>
                     <span class="flow-timeline-node"></span>
                     <div class="flow-timeline-content">
-                        <strong>@Title(item)</strong>
+                        <strong>@(hasActivityLabels ? labels.Title : Title(item))</strong>
                         @if (item.IsTurn)
                         {
                             <div class="flow-turn-message @(item.IsCompleted ? "completed" : "streaming")">
@@ -111,8 +113,11 @@
                                     <span>@item.HandoffFrom</span><b aria-hidden="true">→</b><span>@item.HandoffTo</span>
                                 </div>
                             }
-                            @if (!string.IsNullOrWhiteSpace(item.Detail)) { <p>@item.Detail</p> }
-                            <small>#@item.FirstSequence · @EventTypeLabel(item.Type)</small>
+                            @if (!string.IsNullOrWhiteSpace(detail)) { <p>@detail</p> }
+                            <small>
+                                #@item.FirstSequence
+                                @if (!hasActivityLabels) { <text> · @EventTypeLabel(item.Type)</text> }
+                            </small>
                             @if (item.ModelPrompt is { } promptId)
                             {
                                 <ToolResponseViewer ModelCallId="promptId" ShowPrompt="true" Owner="Owner" Scope="item.Scope" RunId="@item.RunId" />
@@ -188,6 +193,7 @@
     private int rawLimit = RawPageSize;
 
     [Parameter] public IReadOnlyList<FlowRunEvent> Events { get; set; } = [];
+    [Parameter] public IReadOnlyDictionary<long, (string Title, string Detail)> ActivityLabels { get; set; } = new Dictionary<long, (string, string)>();
     [Parameter] public bool IsLive { get; set; }
     [Parameter] public bool InferParticipantHandoffs { get; set; }
     [Parameter] public TimelineView? View { get; set; }

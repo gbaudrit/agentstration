@@ -4,12 +4,15 @@ using Agentstration.Runtime.Abstractions;
 
 namespace Agentstration.Runtime.Core;
 
-public sealed class RuntimeWorkerExecutionService(
+public sealed partial class RuntimeWorkerExecutionService(
     RuntimeWorkerAssignmentService assignments,
     IRuntimeExecutionMaterialResolver materials,
     IRuntimeWorkerOperationGateway operations,
     RuntimeWorkerLeaseOptions leaseOptions,
-    RuntimeAssignmentLeaseGuardRegistry leaseGuards)
+    RuntimeAssignmentLeaseGuardRegistry leaseGuards,
+    IRuntimeDeferredPayloadProtector? deferredPayloads = null,
+    TimeProvider? clock = null,
+    RuntimeDeferredToolOptions? deferredOptions = null)
 {
     private const int MaximumToolArgumentsLength = 2 * 1024 * 1024;
 
@@ -91,6 +94,8 @@ public sealed class RuntimeWorkerExecutionService(
         JsonElement payload,
         CancellationToken cancellationToken)
     {
+        if (RuntimeDeferredToolProtocol.IsDeferredCheckpoint(schemaVersion))
+            throw new RuntimeExecutionMaterialException("deferred_tool_checkpoint_requires_suspension", "Use the deferred Tool suspension operation.");
         var authorization = await assignments.AuthorizeAsync(proof, cancellationToken);
         if (!string.Equals(compatibilityKey, authorization.Assignment.ExecutionMaterialDigest, StringComparison.Ordinal))
             throw new RuntimeExecutionMaterialException("checkpoint_incompatible", "The checkpoint compatibility key does not match the assigned execution material.");
@@ -99,10 +104,20 @@ public sealed class RuntimeWorkerExecutionService(
             ?? throw new InvalidOperationException("The persisted checkpoint could not be read back.");
     }
 
-    public Task<RuntimeAssignmentCheckpoint?> GetCheckpointAsync(
+    public async Task<RuntimeAssignmentCheckpoint?> GetCheckpointAsync(
         RuntimeAssignmentOwnershipProof proof,
         string checkpointId,
-        CancellationToken cancellationToken) => assignments.GetCheckpointAsync(proof, checkpointId, cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        var checkpoint = await assignments.GetCheckpointAsync(proof, checkpointId, cancellationToken);
+        return checkpoint is not null && RuntimeDeferredToolProtocol.IsDeferredCheckpoint(checkpoint.SchemaVersion)
+            ? checkpoint with
+            {
+                Payload = DeferredPayloads.Unprotect(proof.ExecutionScopeRef, proof.AssignmentId,
+                    checkpointId, checkpoint.Payload.GetString()!)
+            }
+            : checkpoint;
+    }
 
     public async Task<RuntimeGovernedModelResponse> InvokeModelAsync(
         RuntimeAssignmentOwnershipProof proof,
@@ -192,6 +207,10 @@ public sealed class RuntimeWorkerExecutionService(
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Tool call does not reference an authorized Turn and TurnAttempt.");
         var tool = agent.Tools.SingleOrDefault(value => string.Equals(value.Id, toolId, StringComparison.Ordinal))
             ?? throw new RuntimeExecutionMaterialException("tool_not_authorized", "The Tool is not declared by the assigned Agent revision.");
+        if (tool.Execution?.Deferred == true
+            || (tool.RequiresApproval && (material is RuntimeDirectAgentExecutionMaterial { DeferredToolIds.Count: > 0 }
+                || material is RuntimeRootFlowExecutionMaterial { SchemaVersion: RuntimeExecutionMaterialVersions.DeferredSequentialFlow })))
+            throw new RuntimeExecutionMaterialException("tool_batch_required", "The Tool must be executed through its durable batch.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
         return await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
             agent, tool, toolCallId, turnId, turnAttemptId, turn.StepExecutionId,
@@ -205,6 +224,7 @@ public sealed class RuntimeWorkerExecutionService(
         {
             InvocationRequestId = invocationRequestId,
             TransientPayloads = authorization.Assignment.TransientPayloads,
+            RunDeadline = authorization.Assignment.RunDeadline,
             PersistResponse = material switch
             {
                 RuntimeDirectAgentExecutionMaterial directRun => directRun.Execution.PersistToolResponses,
@@ -406,7 +426,7 @@ public sealed class RuntimeWorkerExecutionService(
         var attempt = authorization.Assignment.CurrentAttempt
             ?? throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.NotOwned,
                 "The assignment has no active attempt.");
-        var guard = leaseGuards.Register(proof, attempt.LeaseExpiresAt, cancellationToken);
+        var guard = leaseGuards.Register(proof, attempt.LeaseExpiresAt, cancellationToken, authorization.Assignment.RunDeadline);
         try
         {
             var refreshed = await AuthorizeSideEffectAsync(proof, cancellationToken);

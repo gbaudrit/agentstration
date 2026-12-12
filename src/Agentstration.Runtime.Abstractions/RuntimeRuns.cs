@@ -10,7 +10,7 @@ public static class RuntimeResourceTypes
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<RuntimeRunState>))]
-public enum RuntimeRunState { Pending, Running, Succeeded, Failed, Cancelled, TimedOut }
+public enum RuntimeRunState { Pending, Running, Succeeded, Failed, Cancelled, TimedOut, WaitingForTool }
 [JsonConverter(typeof(JsonStringEnumConverter<RuntimeExecutionMode>))]
 public enum RuntimeExecutionMode { Interactive }
 [JsonConverter(typeof(JsonStringEnumConverter<RuntimeRunOrigin>))]
@@ -87,6 +87,7 @@ public sealed record RuntimeRunProperties
     public required RuntimeAgentReference Agent { get; init; }
     public required RuntimeRunInput Input { get; init; }
     public required RuntimeExecutionOptions Execution { get; init; }
+    public IReadOnlyList<RuntimeToolReference> DeferredTools { get; init; } = [];
     public RuntimeRunOrigin Origin { get; init; } = RuntimeRunOrigin.Api;
     public string Initiator { get; init; } = "local-user";
     public string? RetryOfRunId { get; init; }
@@ -162,6 +163,9 @@ public sealed record RuntimeRun
     public ResourceScopeRef ExecutionScopeRef => Scope.ScopeRef;
 }
 
+public sealed record RuntimeDeferredToolObservation(Guid BatchId, int AssignmentAttempt, int CallCount,
+    int? CallNumber = null, string? ToolId = null, string? ErrorCode = null);
+
 public sealed record RuntimeRunEvent
 {
     public required ResourceScopeRef ScopeRef { get; init; }
@@ -180,6 +184,7 @@ public sealed record RuntimeRunEvent
     public RuntimeRunState? State { get; init; }
     public RuntimeToolCall? ToolCall { get; init; }
     public RuntimeModelCall? ModelCall { get; init; }
+    public RuntimeDeferredToolObservation? DeferredTool { get; init; }
 }
 
 public sealed record StoredRuntimeRun(RuntimeRun Value, string ETag, DateTimeOffset UpdatedAt);

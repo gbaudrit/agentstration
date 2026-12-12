@@ -49,6 +49,8 @@ public sealed class RootFlowRunGateway(FlowRunService runs) : IRootFlowRunGatewa
         {
             DefinitionScopeRef = request.Target.ScopeRef,
             SecretInputs = request.SecretInputs,
+            ToolInvocationOwner = request.ToolInvocationOwner,
+            ToolExecutionDeadline = request.ToolExecutionDeadline,
             PersistToolArguments = request.PersistToolArguments,
             PersistToolResponses = request.PersistToolResponses,
             PersistModelPrompt = request.PersistModelPrompt

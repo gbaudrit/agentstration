@@ -9,7 +9,10 @@ public static class RuntimeExecutionMaterialVersions
     public const string V1 = "1.0";
     public const string CoordinatedProcesses = "1.1";
     public const string DurableGraph = "1.2";
+    public const string DeferredSequentialFlow = "1.5";
 }
+
+public sealed record RuntimeToolExecutionPolicy(bool Deferred, TimeSpan AttemptTimeout, TimeSpan TotalTimeout);
 
 public sealed record RuntimeExecutionToolMaterial(
     string Id,
@@ -29,6 +32,7 @@ public sealed record RuntimeExecutionToolMaterial(
     public ResourceScopeRef? ProviderScopeRef { get; init; }
     public Guid? ProviderUid { get; init; }
     public long? ProviderGeneration { get; init; }
+    public RuntimeToolExecutionPolicy? Execution { get; init; }
 }
 
 public sealed record RuntimeExecutionAgentMaterial(
@@ -85,7 +89,12 @@ public sealed record RuntimeDirectAgentExecutionMaterial(
     RuntimeRunInput Input,
     RuntimeExecutionOptions Execution,
     RuntimeExecutionAgentMaterial Agent)
-    : RuntimeExecutionMaterial(MaterialId, SchemaVersion, Digest, RuntimeAssignmentTargetKind.RuntimeRun, WorkspaceId, TenantId, PrincipalId, RunId);
+    : RuntimeExecutionMaterial(MaterialId, SchemaVersion, Digest, RuntimeAssignmentTargetKind.RuntimeRun, WorkspaceId, TenantId, PrincipalId, RunId)
+{
+    public DateTimeOffset? RunDeadline { get; init; }
+    public IReadOnlyList<string> DeferredToolIds { get; init; } = [];
+    public RuntimeDeferredToolResume? DeferredResume { get; init; }
+}
 
 public sealed record RuntimeRootFlowExecutionMaterial(
     string MaterialId,
@@ -112,6 +121,9 @@ public sealed record RuntimeRootFlowExecutionMaterial(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? CompletedGraphSteps { get; init; }
     public string? FlowScopeRef { get; init; }
+    public RuntimeDeferredToolResume? DeferredResume { get; init; }
+    public DateTimeOffset? DeferredWorkflowDeadline { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     public bool PersistModelPrompt { get; init; }
@@ -144,6 +156,9 @@ public sealed record RuntimeFlowStepMaterial(
 
 public interface IRuntimeExecutionMaterialResolver
 {
+    Task<IReadOnlyList<RuntimeToolReference>> ResolveDeferredToolsAsync(ResolvedRuntimeAgent agent, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<RuntimeToolReference>>([]);
+
     Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken);
     Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(
         RuntimeWorkerAssignment assignment,

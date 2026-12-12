@@ -46,6 +46,7 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="OllamaSharp" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../ApiResourceTestFixtures/DataSourceDatasetTestFixture.cs" Link="Fixtures/DataSourceDatasetTestFixture.cs" />

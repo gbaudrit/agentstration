@@ -277,8 +277,13 @@ public static class AwpRuntimeWorkerEndpoints
         var request = envelope.Payload
             ?? throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The checkpoint is required.");
         ValidateCommand(identity, request.Context, dispatch);
-        var checkpoint = await execution.StoreCheckpointAsync(ToProof(request.Context), request.CheckpointId,
-            request.SchemaVersion, request.CompatibilityKey, request.Payload, cancellationToken);
+        var proof = ToProof(request.Context);
+        var checkpoint = request.DeferredTools is { Count: > 0 } calls
+            ? await execution.SuspendForToolAsync(proof, request.CheckpointId, request.SchemaVersion, request.CompatibilityKey,
+                request.Payload, calls.Select(call => new RuntimeDeferredToolCall(
+                    call.ToolId, call.CallId, call.TurnId.Value, call.TurnAttemptId.Value, call.Arguments)).ToArray(), cancellationToken)
+            : await execution.StoreCheckpointAsync(proof, request.CheckpointId,
+                request.SchemaVersion, request.CompatibilityKey, request.Payload, cancellationToken);
         var now = timeProvider.GetUtcNow();
         return Envelope(envelope.MessageId, now, ToContract(now, checkpoint));
     }, principal);
@@ -602,6 +607,7 @@ public static class AwpRuntimeWorkerEndpoints
         {
             var code = exception.Code switch
             {
+                RuntimeAssignmentErrorCodes.RunDeadlineExpired => RuntimeAssignmentErrorCodes.RunDeadlineExpired,
                 RuntimeAssignmentErrorCodes.LeaseExpired => AwpErrorCodes.AssignmentLeaseExpired,
                 RuntimeAssignmentErrorCodes.FencingRejected => AwpErrorCodes.AssignmentFenced,
                 RuntimeAssignmentErrorCodes.TerminalConflict => AwpErrorCodes.TerminalConflict,
@@ -781,7 +787,14 @@ public static class AwpRuntimeWorkerEndpoints
             direct.Input.Context,
             new AwpExecutionOptions(direct.Execution.TimeoutSeconds, direct.Execution.Streaming.ToString(),
                 direct.Execution.PersistToolArguments, direct.Execution.Parameters),
-            ToContract(direct.Agent)),
+            ToContract(direct.Agent))
+        {
+            RunDeadline = direct.RunDeadline,
+            DeferredToolIds = direct.DeferredToolIds,
+            DeferredResume = direct.DeferredResume is { } resume
+                ? new(resume.CheckpointId, resume.Results.Select(result => new AwpDeferredToolResult(result.CallId, result.Result)).ToArray())
+                : null
+        },
         RuntimeRootFlowExecutionMaterial flow => new AwpRootFlowExecutionMaterial(
             flow.MaterialId,
             flow.SchemaVersion,
@@ -807,6 +820,11 @@ public static class AwpRuntimeWorkerEndpoints
         {
             CompletedGraphSteps = flow.CompletedGraphSteps,
             FlowScopeRef = flow.FlowScopeRef,
+            DeferredWorkflowDeadline = flow.DeferredWorkflowDeadline,
+            RunDeadline = flow.RunDeadline,
+            DeferredResume = flow.DeferredResume is { } workflowResume
+                ? new(workflowResume.CheckpointId, workflowResume.Results.Select(result => new AwpDeferredToolResult(result.CallId, result.Result)).ToArray())
+                : null,
             ProcessOrigin = flow.ProcessOrigin,
             ContractContext = flow.ContractContext is null ? null : JsonSerializer.SerializeToElement(flow.ContractContext, ContractJson)
         },
@@ -845,6 +863,7 @@ public static class AwpRuntimeWorkerEndpoints
         }).ToArray())
     {
         AgentNamespace = agent.AgentNamespace.ToString(),
+        DeferredToolIds = agent.Tools.Where(tool => tool.Execution?.Deferred == true).Select(tool => tool.Id).ToArray(),
         InputSchema = agent.InputSchema,
         OutputSchema = agent.OutputSchema,
         OutputContract = agent.OutputContract is null ? null : JsonSerializer.SerializeToElement(agent.OutputContract, ContractJson),

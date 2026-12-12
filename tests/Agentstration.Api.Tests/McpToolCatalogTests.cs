@@ -66,6 +66,44 @@ public sealed class McpToolCatalogTests
     }
 
     [TestMethod]
+    public async Task GovernedMcpInvocationDiscoversAndCallsARealStdioProcess()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var cancellationToken = deadline.Token;
+        var executable = typeof(Agentstration.TestFixtures.McpStdio.Program).Assembly.Location;
+        var host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+        var baseline = Provider();
+        var provider = baseline with
+        {
+            ScopeRef = WorkspaceScope,
+            Definition = baseline.Definition with
+            {
+                Mcp = new() { Transport = McpToolProviderTransport.Stdio, Command = host, Arguments = [executable] }
+            }
+        };
+        var adapter = new ToolProviderAdapter(new StubAepExtensionRegistrationResolver(),
+            new ConfigurationToolProviderEnvironmentResolver(new ConfigurationBuilder().Build()),
+            new TestHttpMessageHandlerFactory(() => throw new InvalidOperationException("The STDIO provider must not open HTTP.")), NullLoggerFactory.Instance);
+        var discovered = (await adapter.DiscoverAsync(provider, cancellationToken)).Tools.Single();
+        Assert.AreEqual("echo_message", discovered.ExternalId);
+        var tool = Tool(provider.Name) with
+        {
+            ScopeRef = WorkspaceScope,
+            Definition = Tool(provider.Name).Definition with
+            {
+                Provider = new(provider.Name, WorkspaceScope),
+                ExternalId = discovered.ExternalId,
+                Schema = new() { Input = discovered.InputSchema, Output = discovered.OutputSchema }
+            }
+        };
+        var store = new FakeStore(provider, tool);
+        var descriptor = (await new McpToolCatalog(store, adapter).ResolveAsync([tool.Name], cancellationToken)).Single();
+        var context = Context(descriptor) with { Arguments = JsonSerializer.SerializeToElement(new { text = "offline echo" }) };
+        var result = await new ToolExecutionPipeline(new McpToolInvoker(store, adapter)).ExecuteAsync(context, cancellationToken);
+        Assert.AreEqual("offline echo", result?.GetProperty("structuredContent").GetProperty("text").GetString());
+    }
+
+    [TestMethod]
     public async Task AepSchemaFormatContributionValidatesThroughGovernedMcpWithoutBecomingAnAgentTool()
     {
         await using var host = new WebApplicationFactory<UtilitiesExtension::Program>();

@@ -1,7 +1,9 @@
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
+using Agentstration.Runtime.Storage.PostgreSql;
 using Agentstration.Runtime.Storage.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Runtime.Tests;
@@ -700,7 +702,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         public string RunId { get; } = $"run-{Guid.NewGuid():N}";
         public RuntimeAssignmentId AssignmentId { get; private set; }
 
-        public static async Task<AssignmentFixture> CreateAsync(string? databasePath = null, IRuntimeAssignmentAdmission? admission = null)
+        public static async Task<AssignmentFixture> CreateAsync(string? databasePath = null, IRuntimeAssignmentAdmission? admission = null,
+            string? postgresConnectionString = null)
         {
             var ownsDatabase = databasePath is null;
             databasePath ??= Path.Combine(Path.GetTempPath(), $"agentstration-runtime-assignment-{Guid.NewGuid():N}.db");
@@ -719,15 +722,24 @@ public sealed partial class RuntimeWorkerAssignmentTests
             services.AddSingleton<IRuntimeWorkerOperationGateway>(provider =>
                 provider.GetRequiredService<ControlledOperationGateway>());
             services.AddSingleton<RuntimeWorkerExecutionService>();
-            services.AddSqliteRuntimeRuns($"Data Source={databasePath};Pooling=False");
+            if (postgresConnectionString is null)
+                services.AddSqliteRuntimeRuns($"Data Source={databasePath};Pooling=False");
+            else
+                services.AddPostgreSqlRuntimeRuns(postgresConnectionString);
             var provider = services.BuildServiceProvider();
+            if (postgresConnectionString is not null)
+            {
+                var factory = provider.GetRequiredService<IDbContextFactory<Agentstration.Runtime.Storage.PostgreSql.RuntimeRunDbContext>>();
+                await using var context = await factory.CreateDbContextAsync();
+                await context.Database.MigrateAsync();
+            }
             var fixture = new AssignmentFixture(provider, clock, databasePath, ownsDatabase);
             await fixture.Runs.InitializeAsync(default);
             await fixture.Service.InitializeAsync(default);
             return fixture;
         }
 
-        public async Task CreateAssignmentAsync(string? runId = null)
+        public async Task CreateAssignmentAsync(string? runId = null, DateTimeOffset? runDeadline = null)
         {
             runId ??= RunId;
             await Runs.CreateAsync(new RuntimeRun
@@ -744,8 +756,9 @@ public sealed partial class RuntimeWorkerAssignmentTests
                 },
                 Status = new RuntimeRunStatus { State = RuntimeRunState.Pending, CreatedAt = Clock.GetUtcNow() }
             }, default);
-            var assignment = await Service.CreateAsync(Workspace, runId, "microsoft-agent-framework", "1.0", "1.0",
-                $"material-{runId}", "sha256:test", default);
+            var assignment = await Service.CreateExactAsync(ResourceScopeRef.Workspace(Workspace.Value), null,
+                RuntimeAssignmentTargetKind.RuntimeRun, runId, "microsoft-agent-framework", "1.0", "1.0",
+                $"material-{runId}", "sha256:test", default, runDeadline);
             AssignmentId = assignment.Value.Id;
         }
 

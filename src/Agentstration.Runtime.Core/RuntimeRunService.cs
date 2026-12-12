@@ -13,7 +13,8 @@ public sealed class RuntimeRunService(
     IRuntimeAgentResolver agents,
     IRuntimeAgentAccessValidator agentAccess,
     RuntimeRunStateManager stateManager,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IRuntimeExecutionMaterialResolver? materials = null)
 {
     public static readonly ActivitySource ActivitySource = new("Agentstration.Runtime");
 
@@ -54,6 +55,7 @@ public sealed class RuntimeRunService(
         try { _ = scope.Exact; }
         catch (ArgumentException exception) { throw new RuntimeRunValidationException("execution_scope_invalid", exception.Message); }
         ResolvedRuntimeAgent resolved;
+        IReadOnlyList<RuntimeToolReference> deferredTools = [];
         try
         {
             await executionScopes.ValidateAsync(scope, cancellationToken);
@@ -66,8 +68,11 @@ public sealed class RuntimeRunService(
                 cancellationToken);
             resolved = await agents.ResolveAsync(agentReference, cancellationToken);
             await agentAccess.ValidateUseAsync(resolved, scope.AccessScopeRef, cancellationToken);
+            if (materials is not null)
+                deferredTools = await materials.ResolveDeferredToolsAsync(resolved, cancellationToken);
         }
         catch (RuntimeAgentResolutionException exception) { throw new RuntimeRunValidationException(exception.Code, exception.Message); }
+        catch (RuntimeExecutionMaterialException exception) { throw new RuntimeRunValidationException(exception.Code, exception.Message); }
 
         var name = $"run-{Guid.NewGuid():N}";
         var now = timeProvider.GetUtcNow();
@@ -82,6 +87,7 @@ public sealed class RuntimeRunService(
                 Agent = agentReference,
                 Input = input,
                 Execution = execution,
+                DeferredTools = deferredTools,
                 Origin = origin,
                 Initiator = initiator,
                 RetryOfRunId = retryOfRunId,

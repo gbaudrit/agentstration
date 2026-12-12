@@ -149,12 +149,20 @@ public sealed class AgentFrameworkRuntimeFactory(
             var chatClient = await chatClients.ResolveAsync(definition.ModelProfileNamespace, modelProfileId, cancellationToken);
             var model = chatClient.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
             var tokenUsage = new ModelTokenUsage();
-            AIAgent agent = AgentFrameworkRuntimeFactory.Observe(new ChatClientAgent(
-                tokenUsage.Track(chatClient),
-                instructions: instructions,
-                name: AgentId,
-                description: description,
-                tools: tools.Select(tool => MapTool(tool, toolExecution, ToolContext(definition, RevisionId, null, request.ToolExecution))).ToList()), observabilityEnabled);
+            var deferred = request.DeferredTool;
+            var history = deferred is null ? null : new InMemoryChatHistoryProvider();
+            var mappedTools = tools.Select(tool => deferred is not null && (tool.RequiresApproval || deferred.ToolIds.Contains(tool.Id, StringComparer.Ordinal))
+                    ? AIFunctionFactory.CreateDeclaration(tool.Name, tool.Description ?? string.Empty, tool.InputSchema, tool.OutputSchema)
+                    : MapTool(tool, toolExecution, ToolContext(definition, RevisionId, null, request.ToolExecution)))
+                .ToList();
+            AIAgent agent = AgentFrameworkRuntimeFactory.Observe(new ChatClientAgent(tokenUsage.Track(chatClient),
+                new ChatClientAgentOptions
+                {
+                    Name = AgentId,
+                    Description = description,
+                    ChatHistoryProvider = history,
+                    ChatOptions = new ChatOptions { Instructions = instructions, Tools = mappedTools }
+                }), observabilityEnabled);
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(
@@ -178,12 +186,84 @@ public sealed class AgentFrameworkRuntimeFactory(
             var effective = new ModelExecutionOptions(
                 request.Options?.Temperature ?? (generation?.Temperature is double temperature ? checked((float)temperature) : null),
                 request.Options?.MaxOutputTokens ?? generation?.MaxOutputTokens,
-                Streaming: RuntimeStreamingMode.Disabled);
+                Streaming: deferred is not null && request.Execution?.Streaming == RuntimeStreamingMode.Enabled
+                    ? RuntimeStreamingMode.Enabled : RuntimeStreamingMode.Disabled);
             ValidateCompatibility(model, effective);
             var chatOptions = AgentFrameworkChatOptionsMapper.Map(model, request.Options);
             var runOptions = new ChatClientAgentRunOptions(chatOptions);
+            if (deferred is not null)
+            {
+                var (deferredResponse, suspension) = await RunDeferredTurnAsync(agent, history!, deferred,
+                    request.Input, runOptions, effective.Streaming, cancellationToken);
+                return new AgentExecutionResult(deferredResponse.Text, request.SessionId, model?.ContributionId, model?.ModelName,
+                    effective, tokenUsage.Snapshot())
+                { Suspension = suspension };
+            }
             var response = await agent.RunAsync(request.Input, options: runOptions, cancellationToken: cancellationToken);
             return new AgentExecutionResult(response.Text, request.SessionId, model?.ContributionId, model?.ModelName, effective, tokenUsage.Snapshot());
+        }
+
+        private async Task<(AgentResponse Response, AgentDeferredToolSuspension? Suspension)> RunDeferredTurnAsync(
+            AIAgent agent, InMemoryChatHistoryProvider history, AgentDeferredToolSession deferred,
+            string input, ChatClientAgentRunOptions options, RuntimeStreamingMode streaming, CancellationToken cancellationToken)
+        {
+            AgentSession session;
+            IReadOnlyList<ChatMessage> messages;
+            if (deferred.Session is { } saved)
+            {
+                session = await agent.DeserializeSessionAsync(saved, cancellationToken: cancellationToken);
+                var savedCalls = UnansweredCalls(history.GetMessages(session));
+                if (savedCalls.Count == 0 || deferred.Results is not { } results
+                    || !savedCalls.Select(call => call.CallId).SequenceEqual(results.Select(result => result.CallId), StringComparer.Ordinal))
+                    throw new InvalidOperationException("The deferred checkpoint does not match the saved Tool-call batch.");
+                messages = results.Select(result => new ChatMessage(ChatRole.Tool,
+                    [new FunctionResultContent(result.CallId, result.Result)])).ToArray();
+            }
+            else
+            {
+                session = await agent.CreateSessionAsync(cancellationToken);
+                messages = [new ChatMessage(ChatRole.User, input)];
+            }
+
+            var response = streaming == RuntimeStreamingMode.Enabled
+                ? await agent.RunStreamingAsync(messages, session, options, cancellationToken).ToAgentResponseAsync(cancellationToken: cancellationToken)
+                : await agent.RunAsync(messages, session, options, cancellationToken);
+            var calls = UnansweredCalls(history.GetMessages(session));
+            if (calls.Count == 0) return (response, null);
+            if (calls.Count > RuntimeDeferredToolProtocol.MaximumCalls)
+                throw new InvalidOperationException("The deferred Tool batch exceeds the supported number of calls.");
+
+            var batch = new List<AgentDeferredToolInvocation>(calls.Count);
+            foreach (var call in calls)
+            {
+                var tool = tools.SingleOrDefault(tool => tool.Name == call.Name);
+                if (tool is null || call.Exception is not null)
+                    throw new InvalidOperationException("The model returned an unsupported Tool invocation in a deferred batch.");
+                batch.Add(new(tool.Id, call.CallId, JsonSerializer.SerializeToElement(call.Arguments)));
+            }
+            if (!batch.Any(call => deferred.ToolIds.Contains(call.ToolId, StringComparer.Ordinal)
+                || tools.Any(tool => tool.RequiresApproval && tool.Id == call.ToolId)))
+                throw new InvalidOperationException("The pending batch contains no deferred Tool call.");
+
+            var checkpoint = await agent.SerializeSessionAsync(session, cancellationToken: cancellationToken);
+            return (response, new AgentDeferredToolSuspension(batch, checkpoint));
+        }
+
+        private static List<FunctionCallContent> UnansweredCalls(IEnumerable<ChatMessage> messages)
+        {
+            var pending = new List<FunctionCallContent>();
+            foreach (var content in messages.SelectMany(message => message.Contents))
+            {
+                if (content is FunctionResultContent result)
+                    pending.RemoveAll(call => call.CallId == result.CallId);
+                else if (content is FunctionCallContent call)
+                {
+                    if (pending.Any(existing => existing.CallId == call.CallId))
+                        throw new InvalidOperationException("The pending Tool batch contains duplicate call IDs.");
+                    pending.Add(call);
+                }
+            }
+            return pending;
         }
 
         public async IAsyncEnumerable<AgentExecutionEvent> ExecuteEventsAsync(

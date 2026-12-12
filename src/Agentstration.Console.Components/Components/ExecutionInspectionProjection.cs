@@ -230,6 +230,12 @@ public static class ExecutionInspectionProjection
     {
         var type = entry.Kind switch
         {
+            _ when entry.DeferredTool is not null => entry.State switch
+            {
+                RuntimeRunState.WaitingForTool => FlowRunEventType.StepProgressChanged,
+                RuntimeRunState.Running => FlowRunEventType.FlowRunResumed,
+                _ => entry.DeferredTool.ErrorCode is null ? FlowRunEventType.ToolCallCompleted : FlowRunEventType.ToolCallFailed
+            },
             RuntimeRunEventKind.RunCreated => FlowRunEventType.FlowRunCreated,
             RuntimeRunEventKind.StatusChanged when entry.State == RuntimeRunState.Running => FlowRunEventType.FlowRunStarted,
             RuntimeRunEventKind.StepStarted => FlowRunEventType.StepRunStarted,

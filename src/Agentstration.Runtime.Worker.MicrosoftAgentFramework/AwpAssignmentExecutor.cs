@@ -19,12 +19,30 @@ internal sealed partial class AwpAssignmentExecutor(
     public async Task<AwpAssignmentExecutionResult> ExecuteAsync(AwpAssignmentSession session, AwpExecutionMaterial material,
         CancellationToken cancellationToken) => material switch
         {
-            AwpDirectAgentExecutionMaterial direct => new(await ExecuteDirectAsync(session, direct, cancellationToken)),
+            AwpDirectAgentExecutionMaterial direct => await ExecuteWithinRunDeadlineAsync(session, direct.RunDeadline,
+                token => ExecuteDirectAsync(session, direct, token), true, cancellationToken),
+            AwpRootFlowExecutionMaterial flow when flow.SchemaVersion != RuntimeExecutionMaterialVersions.DeferredSequentialFlow =>
+                await ExecuteWithinRunDeadlineAsync(session, flow.RunDeadline,
+                    token => ExecuteFlowAsync(session, flow, token), false, cancellationToken),
             AwpRootFlowExecutionMaterial flow => await ExecuteFlowAsync(session, flow, cancellationToken),
             _ => throw new AwpExecutionNotSupportedException("material_kind_unsupported", "The execution material kind is unsupported.")
         };
 
-    private async Task<JsonElement?> ExecuteDirectAsync(AwpAssignmentSession session,
+    private static async Task<AwpAssignmentExecutionResult> ExecuteWithinRunDeadlineAsync(AwpAssignmentSession session,
+        DateTimeOffset? deadline, Func<CancellationToken, Task<AwpAssignmentExecutionResult>> execute, bool direct,
+        CancellationToken cancellationToken)
+    {
+        if (deadline is null) return await execute(cancellationToken);
+        var remaining = deadline.Value - session.AuthorityTime;
+        if (remaining <= TimeSpan.Zero) throw new AwpExecutionTimedOutException(direct);
+        using var limit = new CancellationTokenSource(remaining, session.TimeProvider);
+        using var execution = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, cancellationToken);
+        try { return await execute(execution.Token); }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        { throw new AwpExecutionTimedOutException(direct); }
+    }
+
+    private async Task<AwpAssignmentExecutionResult> ExecuteDirectAsync(AwpAssignmentSession session,
         AwpDirectAgentExecutionMaterial material, CancellationToken cancellationToken)
     {
         var turn = (await session.Client.OpenTurnAsync(new(session.Context, material.RunId, ParticipantId: material.Agent.ParticipantId),
@@ -60,10 +78,28 @@ internal sealed partial class AwpAssignmentExecutor(
         };
         var runtime = await factory.CreateAsync(definition, material.Agent.RevisionId,
             new AgentRuntimeContext(new AwpToolCatalog(material.Agent.Tools), toolPipeline), cancellationToken);
+        AgentDeferredToolSession? deferred = material.DeferredToolIds.Count > 0 ? new(material.DeferredToolIds) : null;
+        if (deferred is not null && material.DeferredResume is { } resume)
+        {
+            var checkpoint = await session.Client.GetCheckpointAsync(new(session.Context, resume.CheckpointId), cancellationToken);
+            if (checkpoint.SchemaVersion != RuntimeDeferredToolProtocol.CheckpointSchema || checkpoint.CompatibilityKey != material.Digest)
+                throw new AwpExecutionNotSupportedException("deferred_tool_checkpoint_incompatible", "The deferred Tool checkpoint does not match the assigned material.");
+            deferred = deferred with
+            {
+                Session = checkpoint.Payload,
+                Results = resume.Results.Select(result => new RuntimeDeferredToolResult(result.CallId, result.Result)).ToArray()
+            };
+            if (logger.IsEnabled(LogLevel.Information))
+                logger.LogInformation("Restoring deferred Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, checkpoint {CheckpointId}",
+                    material.RunId, session.Assignment.AssignmentId.Value, turn.TurnId.Value, resume.CheckpointId);
+        }
+        var streaming = deferred is not null && material.Execution.Streaming == nameof(RuntimeStreamingMode.Enabled)
+            ? RuntimeStreamingMode.Enabled
+            : RuntimeStreamingMode.Disabled;
         var result = await runtime.ExecuteAsync(new AgentExecutionRequest(
             FormatInput(material),
             material.RunId,
-            Execution: new AgentExecutionOptions { Streaming = RuntimeStreamingMode.Disabled },
+            Execution: new AgentExecutionOptions { Streaming = streaming },
             ToolExecution: new ToolExecutionScope
             {
                 OwnerKind = ToolExecutionOwnerKind.RuntimeRun,
@@ -73,12 +109,8 @@ internal sealed partial class AwpAssignmentExecutor(
                 ExecutionId = material.RunId,
                 AgentGeneration = material.Agent.Generation,
                 PersistArguments = material.Execution.PersistToolArguments
-            }), cancellationToken);
-        WarnIfEmptyResponse(material.RunId, material.Agent.ParticipantId, result, chatClient);
-        if (!string.IsNullOrEmpty(result.Output))
-            await session.AppendEventAsync(AwpExecutionEventKind.ResponseDelta, location,
-                JsonSerializer.SerializeToElement(new { content = result.Output }), null, cancellationToken);
-        await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
+            })
+        { DeferredTool = deferred }, cancellationToken);
         await session.AppendEventAsync(AwpExecutionEventKind.Diagnostic, location,
             JsonSerializer.SerializeToElement(new
             {
@@ -90,8 +122,29 @@ internal sealed partial class AwpAssignmentExecutor(
                 responseTextLength = chatClient.LastResponseTextLength,
                 totalTokens = result.Usage?.TotalTokens
             }), null, cancellationToken);
+        if (result.Suspension is { } suspension)
+        {
+            await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
+            var checkpointId = Guid.NewGuid().ToString("N");
+            await session.Client.StoreCheckpointAsync(new(session.Context, checkpointId,
+                RuntimeDeferredToolProtocol.CheckpointSchema, material.Digest, suspension.Session)
+            {
+                DeferredTools = suspension.Calls.Select(call => new AwpDeferredToolCall(
+                    call.ToolId, call.CallId, turn.TurnId, turn.Attempt.TurnAttemptId, call.Arguments)).ToArray()
+            }, cancellationToken);
+            if (logger.IsEnabled(LogLevel.Information))
+                logger.LogInformation("Suspended deferred Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, checkpoint {CheckpointId}, calls {CallCount}",
+                    material.RunId, session.Assignment.AssignmentId.Value, turn.TurnId.Value, checkpointId, suspension.Calls.Count);
+            return new AwpAssignmentExecutionResult(null) { SuspendedForTool = true };
+        }
+        WarnIfEmptyResponse(material.RunId, material.Agent.ParticipantId, result, chatClient);
+        if (!string.IsNullOrEmpty(result.Output))
+            await session.AppendEventAsync(AwpExecutionEventKind.ResponseDelta, location,
+                JsonSerializer.SerializeToElement(new { content = result.Output }), null, cancellationToken);
+        await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
         EnsureFinalResponse(result, chatClient);
-        return AgentResultValue(material.Agent, result.Output ?? string.Empty, responseContract, material.RunId, material.Agent.ParticipantId);
+        return new AwpAssignmentExecutionResult(AgentResultValue(material.Agent, result.Output ?? string.Empty,
+            responseContract, material.RunId, material.Agent.ParticipantId));
     }
 
     private async Task<AwpAssignmentExecutionResult> ExecuteFlowAsync(AwpAssignmentSession session,
@@ -99,6 +152,8 @@ internal sealed partial class AwpAssignmentExecutor(
     {
         var version = material.Definition.Deserialize<FlowVersion>(JsonOptions)
             ?? throw new AwpExecutionNotSupportedException("flow_material_invalid", "The assigned Flow definition is invalid.");
+        if (material.SchemaVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow)
+            return await ExecuteDeferredSequentialAsync(session, material, version, cancellationToken);
         if (version.Graph is not null)
             return await ExecuteGraphAsync(session, material, version.Graph, cancellationToken);
         var output = version.Definition switch
@@ -929,7 +984,8 @@ internal sealed partial class AwpAssignmentExecutor(
 
     private async Task<AgentExecutionResult> ExecuteFlowAgentAsync(AwpAssignmentSession session,
         AwpRootFlowExecutionMaterial material, AwpExecutionAgentMaterial agent,
-        AwpFlowStepLocation step, JsonElement input, CancellationToken cancellationToken, ResolvedDataContract? expected = null)
+        AwpFlowStepLocation step, JsonElement input, CancellationToken cancellationToken, ResolvedDataContract? expected = null,
+        AgentDeferredToolSession? deferred = null, SequentialDeferredWorkflowState? workflowCheckpoint = null)
     {
         var turn = (await session.Client.OpenTurnAsync(new(session.Context, material.RunId, step, agent.ParticipantId),
             Guid.NewGuid(), cancellationToken)).Turn;
@@ -957,7 +1013,20 @@ internal sealed partial class AwpAssignmentExecutor(
                 ExecutionId = material.RunId,
                 FlowStepId = step.StepExecutionId.Value.ToString("D"),
                 AgentGeneration = agent.Generation
-            }), cancellationToken);
+            }) { DeferredTool = deferred }, cancellationToken);
+        if (result.Suspension is { } suspension && workflowCheckpoint is not null)
+        {
+            await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);
+            var checkpointId = Guid.NewGuid().ToString("N");
+            await session.Client.StoreCheckpointAsync(new(session.Context, checkpointId,
+                RuntimeDeferredToolProtocol.WorkflowCheckpointSchema, material.Digest,
+                JsonSerializer.SerializeToElement(workflowCheckpoint with { AgentSession = suspension.Session }, JsonOptions))
+            {
+                DeferredTools = suspension.Calls.Select(call => new AwpDeferredToolCall(
+                    call.ToolId, call.CallId, turn.TurnId, turn.Attempt.TurnAttemptId, call.Arguments)).ToArray()
+            }, cancellationToken);
+            return result;
+        }
         WarnIfEmptyResponse(material.RunId, agent.ParticipantId, result, chatClient);
         if (!string.IsNullOrEmpty(result.Output))
             await session.AppendEventAsync(AwpExecutionEventKind.ResponseDelta, location,
@@ -1292,8 +1361,9 @@ internal class AwpExecutionNotSupportedException(string code, string message) : 
     public FlowFailureOrigin? Origin { get; init; }
 }
 
-internal sealed class AwpExecutionTimedOutException()
-    : AwpExecutionNotSupportedException("flow_run_timed_out", "The Flow Run exceeded its execution timeout.");
+internal sealed class AwpExecutionTimedOutException(bool direct = false)
+    : AwpExecutionNotSupportedException(direct ? "runtime_run_timed_out" : "flow_run_timed_out",
+        "The Run exceeded its execution timeout.");
 
 internal sealed record AwpAssignmentExecutionResult(
     JsonElement? Output,
@@ -1302,7 +1372,10 @@ internal sealed record AwpAssignmentExecutionResult(
     string? ErrorCode = null,
     string? ErrorMessage = null,
     string? ErrorDetails = null,
-    FlowFailureOrigin? ErrorOrigin = null);
+    FlowFailureOrigin? ErrorOrigin = null)
+{
+    public bool SuspendedForTool { get; init; }
+}
 
 internal sealed record AwpChildExecutionResult(
     string RunId,

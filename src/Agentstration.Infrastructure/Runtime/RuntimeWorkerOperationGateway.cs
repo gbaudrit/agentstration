@@ -33,7 +33,8 @@ public sealed class RuntimeWorkerOperationGateway(
     IRuntimeRunStore? runtimeRuns = null,
     IFlowRunEventSink? flowEvents = null,
     ToolResponseCaptures? captures = null,
-    ToolExecutionCaptureOptions? captureOptions = null) : IRuntimeWorkerOperationGateway
+    ToolExecutionCaptureOptions? captureOptions = null,
+    IEnumerable<IDeferredToolReplayVerifier>? replayVerifiers = null) : IRuntimeWorkerOperationGateway
 {
     private static readonly JsonSerializerOptions ProcessJson = new(JsonSerializerDefaults.Web);
     private static readonly JsonSerializerOptions CaptureJson = new(JsonSerializerDefaults.Web)
@@ -271,6 +272,30 @@ public sealed class RuntimeWorkerOperationGateway(
     private static int? AddCount(int? current, int? next) => current is null ? next : next is null ? current
         : (int)Math.Min(int.MaxValue, (long)current.Value + next.Value);
 
+    public void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments)
+    {
+        try { ToolInputSchemaValidator.Validate(tool.InputSchema, arguments); }
+        catch (ToolInputValidationException exception)
+        {
+            throw new RuntimeGovernedOperationException(exception.Code, "Deferred Tool arguments do not satisfy the published input contract.");
+        }
+    }
+
+    public async ValueTask<bool> CanReplayDeferredToolAsync(RuntimeExecutionMaterial material,
+        RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken)
+    {
+        if (replayVerifiers is null) return false;
+
+        using var requestScope = material.ScopeRef.Kind == ResourceScopeKind.Workspace
+            && material.ScopeRef.TargetId == material.WorkspaceId.Value
+            ? EnterScope(new FlowRunScope(material.TenantId, material.WorkspaceId, material.PrincipalId)
+                { LogicalScopeRef = material.LogicalScopeRef })
+            : EnterScope(material.ScopeRef, material.TenantId, material.PrincipalId);
+        foreach (var verifier in replayVerifiers)
+            if (await verifier.CanReplayAsync(tool, arguments, cancellationToken)) return true;
+        return false;
+    }
+
     public async Task<JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken)
     {
         using var requestScope = request.ExecutionScopeRef.Kind == ResourceScopeKind.Workspace
@@ -296,7 +321,7 @@ public sealed class RuntimeWorkerOperationGateway(
             {
                 OwnerKind = request.StepExecutionId is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun,
                 ToolCallId = request.ToolCallId.ToString("D"),
-                InvocationId = invocationId,
+                InvocationId = request.DeferredInvocationId is { } deferred ? $"awp-deferred:{deferred:D}" : invocationId,
                 ToolId = request.Tool.Id,
                 ToolNamespace = request.Tool.Namespace,
                 ToolName = request.Tool.Name,
@@ -325,6 +350,10 @@ public sealed class RuntimeWorkerOperationGateway(
                 AgentRevisionId = request.Agent.RevisionId,
                 TransientPayloads = request.TransientPayloads,
                 HasSensitiveArguments = request.TransientPayloads || request.HasSecretInputs,
+                RedactFailureDetails = request.DeferredInvocationId is not null,
+                InvocationOwner = request.InvocationOwner,
+                UsesAuthorityAttemptBudget = request.InvocationOwner is not null,
+                RunDeadline = request.RunDeadline,
                 PersistArguments = request.TransientPayloads ? false : request.PersistArguments,
                 PersistResponse = request.PersistResponse,
                 Arguments = request.Arguments?.Clone()
@@ -342,7 +371,8 @@ public sealed class RuntimeWorkerOperationGateway(
         catch (ToolDefinitionInvocationException exception)
         {
             logger.LogWarning("Governed Tool invocation failed with {ErrorCode}: {ErrorDetail}. ExecutionScope {ExecutionScopeRef}, LogicalScope {LogicalScopeRef}, Run {RunId}, Agent {AgentId}, Tool {ToolId}, ToolCall {ToolCallId}, TurnAttempt {TurnAttemptId}",
-                exception.Code, request.TransientPayloads ? "Ephemeral execution failed." : exception.Message, request.ExecutionScopeRef.Value, request.LogicalScopeRef?.Value,
+                exception.Code, request.TransientPayloads || request.DeferredInvocationId is not null ? exception.Code : exception.Message,
+                request.ExecutionScopeRef.Value, request.LogicalScopeRef?.Value,
                 request.RunId, request.Agent.AgentId, request.Tool.Id, request.ToolCallId, request.TurnAttemptId);
             throw new RuntimeGovernedOperationException(exception.Code, request.TransientPayloads ? "Ephemeral execution failed." : exception.Message, exception)
             { IsPublicDiagnostic = exception.IsPublicDiagnostic && !request.TransientPayloads && !request.HasSecretInputs };

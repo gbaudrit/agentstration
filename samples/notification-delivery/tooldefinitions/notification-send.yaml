@@ -27,4 +27,7 @@ definition:
   flow:
     name: notification-delivery
     useActiveVersion: true
-  invocationTimeoutSeconds: 90
+  execution:
+    mode: immediate
+    attemptTimeout: '00:01:30'
+    totalTimeout: '00:15:00'

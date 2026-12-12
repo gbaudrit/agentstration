@@ -48,7 +48,10 @@ definition:
   displayName: Read HR documents
   version: 1.0.0
   publish: false
-  invocationTimeoutSeconds: 30
+  execution:
+    mode: immediate
+    attemptTimeout: '00:00:30'
+    totalTimeout: '00:15:00'
   target:
     name: documents.read
     namespace: default

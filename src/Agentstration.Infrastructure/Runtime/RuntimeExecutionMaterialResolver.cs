@@ -3,6 +3,7 @@ using Agentstration.Agents;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas;
@@ -10,7 +11,7 @@ using Microsoft.Extensions.Options;
 
 namespace Agentstration.Infrastructure.Runtime;
 
-public sealed class RuntimeExecutionMaterialResolver(
+public sealed partial class RuntimeExecutionMaterialResolver(
     IRuntimeRunStore runtimeRuns,
     IFlowRepository flowRuns,
     IRuntimeRunExecutionScope runtimeScopes,
@@ -20,7 +21,9 @@ public sealed class RuntimeExecutionMaterialResolver(
     IToolCatalog tools,
     IOptions<FlowRunExecutionOptions> flowOptions,
     Agentstration.DataSources.DataSourceDatasetAcquisitionService? datasetAcquisitions = null,
-    IEnumerable<IRuntimeAgentPresentationEnricher>? presentationEnrichers = null) : IRuntimeExecutionMaterialResolver
+    IEnumerable<IRuntimeAgentPresentationEnricher>? presentationEnrichers = null,
+    IRuntimeDeferredPayloadProtector? deferredPayloads = null,
+    IResourceStore? resources = null) : IRuntimeExecutionMaterialResolver
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -103,7 +106,7 @@ public sealed class RuntimeExecutionMaterialResolver(
         var directOutput = FlowDataContracts.AgentOutput(null, agent.ParticipantId, assignment.TargetRunId,
             $"agent:{agent.AgentNamespace}/{agent.AgentName}@{agent.Generation}/output", agent.OutputSchema, agent.OutputContract, null, agent.InputSchema);
         agent = agent with { Instructions = FlowDataContracts.AgentInstructions(agent.Instructions, agent.InputSchema, directOutput, null) };
-        return new RuntimeDirectAgentExecutionMaterial(
+        var material = new RuntimeDirectAgentExecutionMaterial(
             assignment.ExecutionMaterialId,
             assignment.ExecutionMaterialVersion,
             assignment.ExecutionMaterialDigest,
@@ -116,8 +119,15 @@ public sealed class RuntimeExecutionMaterialResolver(
             agent)
         {
             ScopeRef = stored.Value.ExecutionScopeRef,
+            RunDeadline = assignment.RunDeadline ?? stored.Value.Status.CreatedAt.AddSeconds(stored.Value.Properties.Execution.TimeoutSeconds),
             LogicalScopeRef = stored.Value.Scope.LogicalScopeRef
         };
+        if (assignment.ExecutionMaterialVersion == RuntimeDeferredToolProtocol.MaterialVersion)
+            return ResolveDeferredTools(assignment, material, stored.Value.Properties.DeferredTools);
+        if (agent.Tools.Any(tool => tool.Execution?.Deferred == true))
+            throw new RuntimeExecutionMaterialException("deferred_tool_unavailable",
+                "The assigned worker material does not support a published deferred Tool.");
+        return material;
     }
 
     public async Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(
@@ -151,7 +161,17 @@ public sealed class RuntimeExecutionMaterialResolver(
             && definitionScopeRef != run.DefinitionSnapshot.ScopeRef)
             throw new RuntimeExecutionMaterialException("execution_material_drift", "The Flow Run snapshot no longer matches its immutable version and hash pins.");
 
+        var deferredWorkflow = assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow;
+        if (deferredWorkflow && (run.Id != assignment.TargetRunId || run.DefinitionSnapshot.Graph is not null
+            || run.DefinitionSnapshot.Definition is not OrchestrationFlowDefinition { Pattern: SequentialOrchestrationPattern { IncludeFullHistory: false } }
+            || run.RuntimeState is not null || run.TransientPayloads || run.SecretInputs.Count > 0 || run.ArtifactProcessing is not null
+            || deferredPayloads is null))
+            throw new RuntimeExecutionMaterialException("deferred_workflow_shape_unsupported",
+                "Durable Tool batches support a standalone sequential workflow passing the previous participant output.");
+
         var references = ExecutionAgentReferences(run.DefinitionSnapshot);
+        if (deferredWorkflow && references.Any(reference => reference.Target is not { ScopeRef: not null, ResourceUid: not null, RevisionUid: not null, DefinitionHash: not null, Version: not null }))
+            throw new RuntimeExecutionMaterialException("deferred_workflow_pins_required", "Deferred workflow participants require exact published Agent revisions.");
         var resolvedAgents = new List<RuntimeExecutionAgentMaterial>(references.Count);
         foreach (var reference in references)
         {
@@ -193,6 +213,14 @@ public sealed class RuntimeExecutionMaterialResolver(
             resolvedAgents.Add(material);
         }
 
+        if (deferredWorkflow && (resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.RequiresApproval))
+            || !resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true))))
+            throw new RuntimeExecutionMaterialException("deferred_workflow_tools_unsupported",
+                "A deferred sequential workflow requires a deferred Tool and does not accept external approval or input.");
+        if (deferredWorkflow) await ValidateWorkflowToolPublicationsAsync(resolvedAgents, cancellationToken);
+        else if (resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true)))
+            throw new RuntimeExecutionMaterialException("deferred_flow_execution_unsupported",
+                "The assigned Flow includes an Agent with a deferred Tool. Use a supported durable sequential orchestration.");
         RuntimeFlowResumeMaterial? resume = null;
         if (run.RuntimeState is not null)
         {
@@ -232,6 +260,10 @@ public sealed class RuntimeExecutionMaterialResolver(
             CompletedGraphSteps = assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DurableGraph
                 ? JsonSerializer.SerializeToElement(run.Steps.Where(step => step.Status == FlowStepRunStatus.Succeeded), JsonOptions) : null,
             FlowScopeRef = (run.DefinitionScopeRef ?? run.DefinitionSnapshot.ScopeRef).Value,
+            DeferredResume = deferredWorkflow ? ReadDeferredToolResume(assignment) : null,
+            DeferredWorkflowDeadline = deferredWorkflow
+                ? assignment.RunDeadline ?? run.CreatedAt + flowOptions.Value.OrchestrationTimeout : null,
+            RunDeadline = assignment.RunDeadline,
             ProcessOrigin = run.ProcessOrigin is null ? null : JsonSerializer.SerializeToElement(run.ProcessOrigin, JsonOptions),
             ContractContext = run.ContractContext,
             PersistToolArguments = run.PersistToolArguments,
@@ -408,7 +440,8 @@ public sealed class RuntimeExecutionMaterialResolver(
             Generation = tool.Generation,
             ProviderScopeRef = tool.ProviderScopeRef,
             ProviderUid = tool.ProviderUid,
-            ProviderGeneration = tool.ProviderGeneration
+            ProviderGeneration = tool.ProviderGeneration,
+            Execution = tool.Execution
         }).ToArray();
         return new RuntimeExecutionAgentMaterial(
             $"agent:{resolved.AgentId:N}:{resolved.Generation}",

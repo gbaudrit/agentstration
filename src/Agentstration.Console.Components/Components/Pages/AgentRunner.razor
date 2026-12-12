@@ -24,7 +24,7 @@
                              LoadState="loadState" OnRetry="RetryLoadAsync" OnRefresh="RefreshAsync" Busy="@(loading || creating || preparing)" SectionTestIdPrefix="agent-runner"
                              Sections="Sections" ResourceIdentity="@loadedKey" DefaultSection="@(string.IsNullOrWhiteSpace(RunId) ? "run" : "execution/response")" SelectionChanged="SelectSection">
         <Metadata>@if (agent is not null) { <span>@T("Generation", state.Run?.Properties.Agent.Version ?? agent.Generation)</span> }@if (section == "run") { <span class="required-fields-note"><span aria-hidden="true">*</span> @Shared["RequiredFields"]</span> }</Metadata>
-        <Actions><button class="button-secondary" type="button" @onclick="PrepareRuntimeAsync" disabled="@(preparing || creating || agent?.ScopeRef is null || !ContextState.HasPermission("resources/write"))">@(preparing ? T("Reconciling") : T("ReconcileRuntime"))</button>@if (agent is not null) { <a class="button-secondary" href="@BackUrl">@T("BackToAgent")</a> }</Actions>
+        <Actions>@if (state.Run is not null && !state.State.IsTerminal()) { <button class="button-danger" type="button" @onclick="CancelAsync" disabled="@(!CanCancel)">@T("Stop")</button> }<button class="button-secondary" type="button" @onclick="PrepareRuntimeAsync" disabled="@(preparing || creating || agent?.ScopeRef is null || !ContextState.HasPermission("resources/write"))">@(preparing ? T("Reconciling") : T("ReconcileRuntime"))</button>@if (agent is not null) { <a class="button-secondary" href="@BackUrl">@T("BackToAgent")</a> }</Actions>
         <Feedback>
     @if (newerAgent is not null) { <div class="form-alert form-alert-warning" role="status">@T("NewerDefinition") <button type="button" class="button-secondary" disabled="@(loading || creating || preparing)" @onclick="DiscardRunDraftAsync">@Shared["Discard"]</button></div> }
     @if (!string.IsNullOrWhiteSpace(errorMessage))
@@ -77,7 +77,6 @@
             </FormGrid>
             <div class="runner-actions">
                 <button class="button-primary" type="submit" disabled="@(IsBusy || creating || !CanRun || invalidInput)" data-testid="agent-run-submit">@(IsBusy ? T("Running") : T("Run"))</button>
-                <button class="button-danger" type="button" @onclick="CancelAsync" disabled="@(!CanCancel)">@T("Stop")</button>
                 <button class="button-secondary" type="button" @onclick="RetryAsync" disabled="@(state.Run is null || IsBusy || creating || !ContextState.HasPermission("runs/execute"))">@T("Retry")</button>
             </div>
         </ChildContent></FormSection>
@@ -139,7 +138,10 @@
                 }
                 else if (tab == "Activity" && section == RunSection(tab))
                 {
-                    <FlowRunTimeline Events="ExecutionInspectionProjection.RuntimeActivity(state.Run, state.Events)" IsLive="@(!state.State.IsTerminal())"
+                    var deferredLabels = state.Events.Where(item => item.DeferredTool is not null).ToDictionary(item => item.Sequence,
+                        item => (DeferredTraceLabel(item, item.DeferredTool!),
+                            string.Join(" · ", new[] { item.DeferredTool!.ToolId, item.DeferredTool.ErrorCode }.OfType<string>())));
+                    <FlowRunTimeline ActivityLabels="deferredLabels" Events="ExecutionInspectionProjection.RuntimeActivity(state.Run, state.Events)" IsLive="@(!state.State.IsTerminal())"
                         View="FlowRunTimeline.TimelineView.Activity" ShowHeader="false" ShowNavigation="false" Owner="ToolExecutionOwnerKind.RuntimeRun" />
                 }
                 else if (tab == "Causality" && section == RunSection(tab))
@@ -196,7 +198,7 @@
 
     private static readonly string[] Tabs = ["Response", "Execution", "Messages", "Tools", "Tokens", "Activity", "Causality", "Raw"];
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
-    private string I(string key) => InspectorLocalizer[key];
+    private string I(string key, params object[] arguments) => InspectorLocalizer[key, arguments];
     private string TabLabel(string tab) => tab == "Tokens" ? Inspection["Tokens"] : InspectorLocalizer[$"Tab.{tab}"];
     private readonly CancellationTokenSource cancellation = new();
     private AgentRunnerState state = new();
@@ -263,7 +265,14 @@
     private bool IsBusy => state.Run is not null && !state.State.IsTerminal();
     private bool CanRun => !disposed && !loading && ContextState.HasPermission("runs/execute") && modelResolution is not null
         && modelResolution.Status is not ("providerUnavailable" or "modelUnavailable" or "invalidConfiguration");
-    private bool CanCancel => !disposed && !loading && ContextState.HasPermission("runs/execute") && state.Run is not null && state.State is RuntimeRunState.Pending or RuntimeRunState.Running;
+    private string DeferredTraceLabel(RuntimeRunEvent item, RuntimeDeferredToolObservation deferred) => item.State switch
+    {
+        RuntimeRunState.WaitingForTool => I("DeferredBatchWaiting", deferred.CallCount),
+        RuntimeRunState.Running => I("DeferredBatchResumed", deferred.AssignmentAttempt),
+        _ => I(deferred.ErrorCode is null ? "DeferredCallSucceeded" : "DeferredCallFailed", deferred.CallNumber ?? 0, deferred.CallCount)
+    };
+
+    private bool CanCancel => !disposed && !loading && ContextState.HasPermission("runs/execute") && state.Run is not null && state.State is RuntimeRunState.Pending or RuntimeRunState.Running or RuntimeRunState.WaitingForTool;
     private ResourceScopeRef SelectedExecutionScope => state.Run?.ExecutionScopeRef ?? throw new InvalidOperationException(T("ScopeUnavailable"));
     private ResourceScopeRef AgentDefinitionScope => agent?.ScopeRef ?? throw new InvalidOperationException(T("ScopeUnavailable"));
     private string? EffectiveNavigationScope => ResourceOwnershipContext.TryGetCurrent(Services)?.Value ?? ContextState.Current?.SelectedScopeRef;

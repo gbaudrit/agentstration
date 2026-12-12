@@ -530,6 +530,8 @@ public sealed class ManagedFlowToolExecutor(
             throw Error("tool_disabled", $"Tool resource '{tool.Address}' is disabled.");
         if (tool.Definition.Discovery?.Available != true)
             throw Error("tool_unavailable", $"Tool resource '{tool.Address}' is no longer available from its provider.");
+        if (tool.Definition.Execution.Mode == ToolExecutionMode.Deferred)
+            throw Error("deferred_flow_step_unsupported", $"Tool resource '{tool.Address}' requires durable dispatch, which this Flow step does not support.");
         if (tool.Definition.RequiresApproval)
             throw Error("tool_approval_required", $"Tool resource '{tool.Address}' requires approval and cannot be invoked without an approval response.");
         var providerId = tool.Definition.Provider?.Name
