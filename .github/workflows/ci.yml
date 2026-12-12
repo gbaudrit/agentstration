@@ -16,38 +16,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  branch-conflict:
-    name: confirm-branch-merge-conflict
-    if: github.event_name == 'push' && github.ref != 'refs/heads/main' && !github.event.deleted
+  changes:
+    name: classify-changes
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
-    outputs:
-      base-sha: ${{ steps.confirm.outputs.base-sha }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          sparse-checkout: scripts/ci/branch_conflict.py
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - name: Confirm a merge conflict for the pushed commit
-        id: confirm
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/branch_conflict.py
-
-  changes:
-    name: classify-changes
-    needs: branch-conflict
-    if: >-
-      !cancelled() &&
-      (github.event_name != 'push' || github.ref == 'refs/heads/main' ||
-       (needs.branch-conflict.result == 'success' && needs.branch-conflict.outputs.base-sha != ''))
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
     outputs:
       dotnet: ${{ steps.classify.outputs.dotnet }}
       aep: ${{ steps.classify.outputs.aep }}
@@ -55,17 +30,34 @@ jobs:
       storage: ${{ steps.classify.outputs.storage }}
       extension-images: ${{ steps.classify.outputs.extensionImages }}
       image-matrix: ${{ steps.classify.outputs.imageMatrix }}
+      fallback-base-sha: ${{ steps.confirm.outputs.base-sha }}
       fallback-diff-base: ${{ steps.classify.outputs.fallback-diff-base }}
     steps:
+      - name: Check out the conflict probe
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main' && !github.event.deleted
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/ci/branch_conflict.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Confirm a merge conflict for the pushed commit
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main' && !github.event.deleted
+        id: confirm
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/branch_conflict.py
       - name: Check out repository
+        if: github.event_name != 'push' || github.ref == 'refs/heads/main' || steps.confirm.outputs.base-sha != ''
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Classify changed paths
+        if: github.event_name != 'push' || github.ref == 'refs/heads/main' || steps.confirm.outputs.base-sha != ''
         id: classify
         shell: pwsh
         env:
-          CONFLICT_BASE_SHA: ${{ needs.branch-conflict.outputs.base-sha }}
+          CONFLICT_BASE_SHA: ${{ steps.confirm.outputs.base-sha }}
         run: |
           $event = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
           $runEverything = '${{ github.event_name }}' -eq 'workflow_dispatch'
@@ -278,7 +270,7 @@ jobs:
     name: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && 'branch-build-and-test' || 'build-and-test' }}
     runs-on: ubuntu-latest
     needs: [changes, build, functional-tests, aep-tests, extension-images]
-    if: always() && (github.event_name != 'push' || github.ref == 'refs/heads/main' || needs.changes.result != 'skipped')
+    if: always() && (github.event_name != 'push' || github.ref == 'refs/heads/main' || needs.changes.outputs.fallback-base-sha != '')
     steps:
       - uses: actions/checkout@v7
       - name: Require the selected build and tests to pass

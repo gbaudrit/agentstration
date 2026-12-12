@@ -90,5 +90,18 @@ class BranchConflictTests(unittest.TestCase):
             self.assertEqual(f'base-sha={BASE_SHA}\n', output.read_text())
 
 
+class WorkflowContractTests(unittest.TestCase):
+    def test_conflict_probe_is_a_step_in_the_normal_classification_job(self):
+        root = Path(__file__).resolve().parents[2]
+        source = (root / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        changes = source.split('\n  changes:\n', 1)[1].split('\n  windows-host-lifecycle:\n', 1)[0]
+        job, _, steps = changes.partition('\n    steps:\n')
+        self.assertNotIn('\n    needs:', job)
+        self.assertNotIn('\n    if:', job)
+        self.assertIn('id: confirm', steps)
+        self.assertIn('run: python3 scripts/ci/branch_conflict.py', steps)
+        self.assertIn('CONFLICT_BASE_SHA: ${{ steps.confirm.outputs.base-sha }}', steps)
+
+
 if __name__ == '__main__':
     unittest.main()
