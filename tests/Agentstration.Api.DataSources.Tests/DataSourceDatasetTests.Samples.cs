@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Agentstration.ConnectedServices;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
@@ -53,92 +52,6 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
-    public async Task InvalidRawSampleIsInspectableButCannotBecomeAConformantPreview()
-    {
-        var operation = new SampleExecutor { Invalid = true };
-        await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-            services.Replace(ServiceDescriptor.Singleton<ISourceOperationSampleExecutor>(operation))));
-        await using var worker = await AwpTestWorker.StartAsync(factory);
-        var fixture = await PrepareAsync(factory.Services);
-        using var owner = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        var samples = factory.Services.GetRequiredService<SourceSampleService>();
-        var sample = await samples.AcquireAsync(new(new(fixture.OperationReference, JsonSerializer.SerializeToElement(new { dataset = "raw" }))), default);
-        await samples.ProcessNextAsync(default);
-        var raw = await samples.GetAsync(sample.Id, default);
-        Assert.AreEqual(SourceSampleState.Invalid, raw.State);
-        Assert.IsNotNull(raw.Value);
-        var error = await Assert.ThrowsExactlyAsync<DataSourceAcquisitionException>(() => samples.ReplayAsync(sample.Id, new(ResourceNamespace.Default, []), default));
-        Assert.AreEqual("source_sample_not_conformant", error.Code);
-        Assert.AreEqual(1, operation.Calls);
-    }
-
-    [TestMethod]
-    public async Task SampleIdentityCannotCrossWorkspaceOrPrincipalAndDeletePreventsQueuedExecution()
-    {
-        var operation = new SampleExecutor();
-        await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-            services.Replace(ServiceDescriptor.Singleton<ISourceOperationSampleExecutor>(operation))));
-        await using var worker = await AwpTestWorker.StartAsync(factory);
-        var fixture = await PrepareAsync(factory.Services);
-        var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
-        using var owner = scopes.PushInstance(fixture.Context);
-        var samples = factory.Services.GetRequiredService<SourceSampleService>();
-        var sample = await samples.AcquireAsync(new(new(fixture.OperationReference, JsonSerializer.SerializeToElement(new { dataset = "raw" }))), default);
-        using (scopes.Push(fixture.Context))
-        {
-            var error = await Assert.ThrowsExactlyAsync<DataSourceAcquisitionException>(() => samples.GetAsync(sample.Id, default));
-            Assert.AreEqual("source_sample_unavailable", error.Code);
-        }
-        var otherWorkspace = await GetBootstrapContextAsync(factory);
-        using (scopes.PushInstance(otherWorkspace))
-        {
-            Assert.AreNotEqual(fixture.Context.WorkspaceId, otherWorkspace.WorkspaceId);
-            var foreign = await Assert.ThrowsExactlyAsync<DataSourceAcquisitionException>(() => samples.GetAsync(sample.Id, default));
-            Assert.AreEqual("source_sample_unavailable", foreign.Code);
-        }
-        var sampleStore = factory.Services.GetRequiredService<ISourceSampleStore>();
-        sampleStore.Put(sample with { PrincipalId = Guid.NewGuid() });
-        var foreignPrincipal = await Assert.ThrowsExactlyAsync<DataSourceAcquisitionException>(() => samples.GetAsync(sample.Id, default));
-        Assert.AreEqual("source_sample_unavailable", foreignPrincipal.Code);
-        sampleStore.Put(sample);
-        await samples.DeleteAsync(sample.Id, default);
-        await samples.ProcessNextAsync(default);
-        Assert.AreEqual(0, operation.Calls);
-        var missing = await Assert.ThrowsExactlyAsync<DataSourceAcquisitionException>(() => samples.GetAsync(sample.Id, default));
-        Assert.AreEqual("source_sample_unavailable", missing.Code);
-        var cancelled = await samples.AcquireAsync(new(sample.Acquisition), default);
-        await samples.CancelAsync(cancelled.Id, default);
-        await samples.ProcessNextAsync(default);
-        Assert.AreEqual(0, operation.Calls);
-        Assert.AreEqual(SourceSampleState.Cancelled, (await samples.GetAsync(cancelled.Id, default)).State);
-        var cancelledReplay = await Assert.ThrowsExactlyAsync<DataSourceAcquisitionException>(() => samples.ReplayAsync(cancelled.Id,
-            new(ResourceNamespace.Default, []), default));
-        Assert.AreEqual("source_sample_not_conformant", cancelledReplay.Code);
-    }
-
-    [TestMethod]
-    public async Task ExpiredSamplesCannotBeReadOrReplayedAndDoNotReacquireData()
-    {
-        var operation = new SampleExecutor();
-        var clock = new NativeAccessClock(TimeProvider.System.GetUtcNow());
-        await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<ISourceOperationSampleExecutor>(operation));
-            services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock));
-        }));
-        await using var worker = await AwpTestWorker.StartAsync(factory);
-        var fixture = await PrepareAsync(factory.Services);
-        using var owner = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        var samples = factory.Services.GetRequiredService<SourceSampleService>();
-        var sample = await samples.AcquireAsync(new(new(fixture.OperationReference, JsonSerializer.SerializeToElement(new { dataset = "raw" }))), default);
-        await samples.ProcessNextAsync(default);
-        clock.Now += SourceSampleService.Lifetime + TimeSpan.FromSeconds(1);
-        var error = await Assert.ThrowsExactlyAsync<DataSourceAcquisitionException>(() => samples.GetAsync(sample.Id, default));
-        Assert.AreEqual("source_sample_unavailable", error.Code);
-        Assert.AreEqual(1, operation.Calls);
-    }
-
-    [TestMethod]
     public async Task PreparingDirectKnowledgeInputUsesTheRawSampleAndTransformsOnceWithoutProductionAcquisition()
     {
         var operation = new SampleExecutor();
@@ -180,12 +93,11 @@ public sealed partial class DataSourceDatasetTests
     private sealed class SampleExecutor : ISourceOperationSampleExecutor
     {
         public int Calls { get; private set; }
-        public bool Invalid { get; init; }
         public Task<JsonElement> ExecuteAsync(DataSourceOperationAcquisitionBinding binding, ResourceScopeRef consumer, string correlationId, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             Calls++;
-            return Task.FromResult(Invalid ? JsonSerializer.SerializeToElement(new { dataset = 42 }) : binding.Parameters.Clone());
+            return Task.FromResult(binding.Parameters.Clone());
         }
     }
 }

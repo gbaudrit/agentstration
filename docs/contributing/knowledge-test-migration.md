@@ -217,3 +217,43 @@ dotnet tests/Agentstration.Api.DataSources.Tests/bin/Release/net10.0/Agentstrati
 dotnet tests/Agentstration.Infrastructure.Tests/bin/Release/net10.0/Agentstration.Infrastructure.Tests.dll \
   --filter 'FullyQualifiedName~DataSourceNamedQueryTests' --minimum-expected-tests 4 --progress off
 ```
+
+## DataSource authoring sample lifecycle
+
+The five hosted cases at `48d524e2` use the real sample service and store with a simulated acquisition executor. The new Fast cases compose the same sample service, bounded in-process store, authorization context, operation resolution, schema validation and sequence replay. The API and Knowledge cases retain the host, dependency injection, seeded resources and real transformation functions.
+
+| Original behavior | Evidence in Fast | Retained integration evidence |
+| --- | --- | --- |
+| An invalid response stays inspectable, cannot be replayed and does not trigger a second acquisition. | `InvalidResponseRemainsInspectableButReplayDoesNotCallTheOperationAgain` captures the actual invalid JSON through `ProcessNextAsync`, checks the stored value and diagnostic, and verifies that the executor ran only once. The existing `SourceSampleResponseTests` cover the response policy directly. | `RawSampleCallsOnlyTheOperationAndReplaysTheSameInputWithoutProductionHistory` keeps the public HTTP responses, actual value transformation, stable replay fingerprint, single acquisition and empty production acquisition history. |
+| An unrelated caller cannot read a sample. Deleting or cancelling a queued sample prevents execution. A cancelled sample cannot replay. | `ReadRejectsAContextOutsideTheSampleOwner` checks consumer scope, Workspace, principal and tenant independently. `CancellingOrDeletingAQueuedSamplePreventsItsOperation` drains the real bounded queue after each action and verifies the absence of an external invocation. | The HTTP witness keeps the authenticated authoring path and normal request scope. The tests of the real sample lifecycle run directly in Fast. |
+| A sample expires without reacquiring data. | `ReadAndReplayRejectTheSampleAtItsExactExpiryWithoutReacquiring` checks successful reads and replay one tick before the deadline, then both refusals at the exact deadline. A separate controlled store clock keeps the sample readable from storage long enough to prove the service's own expiry check. Advancing the store clock then proves the same boundary in storage. | The retained preparation witness keeps the configured resources and actual transformation across the Knowledge boundary. |
+| Preparing a direct Knowledge input transforms the raw response once and creates no production acquisition. | The Fast cases cover the raw response and replay prerequisites. | `PreparingDirectKnowledgeInputUsesTheRawSampleAndTransformsOnceWithoutProductionAcquisition` checks the exact raw sample identity and decodes the transformed bytes. |
+
+The eight new component cases instantiate three independent Moq doubles each. The acquisition executor supplies a fixed JSON response or observes the absence of calls. Authorization fixtures allow the selected request context and pinned resource identities. The actual operation service resolves the real resource records in the existing memory resource store. The sample store and its underlying payload persistence are production implementations. The only new fake is the controlled `TimeProvider`.
+
+### Focused sample replay
+
+Three fresh .NET 10 MSTest processes per selection ran from Release builds on the same Debian 13 machine with the PostgreSQL opt-in unset and no parallelism override. Wall time includes runner startup, fixture and execution. Restore and compilation are excluded. TRX confirms all selected rows passed. The .NET hosting probe counted constructions and starts.
+
+| Selection | Cases | Wall times | Median | Hosts built and started |
+| --- | ---: | --- | ---: | ---: |
+| Before, all hosted sample cases | 5 | 22.486 s, 19.965 s, 20.362 s | 20.362 s | 5 |
+| After, retained HTTP and Knowledge cases | 2 | 12.980 s, 14.679 s, 12.900 s | 12.980 s | 2 |
+| After, Infrastructure Fast | 8 | 0.540 s, 0.603 s, 0.544 s | 0.544 s | 0 |
+
+The sum of project medians fell from **20.362 s to 13.524 s**, a gain of **6.838 s (33.6%)** for the selected cases. The Fast result includes runner startup.
+
+The eight component cases and three adjacent payload persistence cases passed with four MSTest workers in method-level parallel mode. Both existing response policy cases passed. A temporary isolated build admitted a different principal, accepted the sample at its expiry tick and dispatched a cancelled sample. The corresponding three cases failed and the five other cases passed. The ordinary builds passed all eight cases. The scoped offline DataSources module minimum moves from 80 to 77 to account for the three migrated cases.
+
+To replay, build the selected revision in Release and run the matching commands three times from the repository root. Add `--report-trx` to record individual outcomes.
+
+```sh
+dotnet tests/Agentstration.Api.DataSources.Tests/bin/Release/net10.0/Agentstration.Api.DataSources.Tests.dll \
+  --filter 'FullyQualifiedName~RawSampleCallsOnlyTheOperationAndReplaysTheSameInputWithoutProductionHistory|FullyQualifiedName~InvalidRawSampleIsInspectableButCannotBecomeAConformantPreview|FullyQualifiedName~SampleIdentityCannotCrossWorkspaceOrPrincipalAndDeletePreventsQueuedExecution|FullyQualifiedName~ExpiredSamplesCannotBeReadOrReplayedAndDoNotReacquireData|FullyQualifiedName~PreparingDirectKnowledgeInputUsesTheRawSampleAndTransformsOnceWithoutProductionAcquisition' \
+  --minimum-expected-tests 5 --progress off
+dotnet tests/Agentstration.Api.DataSources.Tests/bin/Release/net10.0/Agentstration.Api.DataSources.Tests.dll \
+  --filter 'FullyQualifiedName~RawSampleCallsOnlyTheOperationAndReplaysTheSameInputWithoutProductionHistory|FullyQualifiedName~PreparingDirectKnowledgeInputUsesTheRawSampleAndTransformsOnceWithoutProductionAcquisition' \
+  --minimum-expected-tests 2 --progress off
+dotnet tests/Agentstration.Infrastructure.Tests/bin/Release/net10.0/Agentstration.Infrastructure.Tests.dll \
+  --filter 'FullyQualifiedName~SourceSampleLifecycleTests' --minimum-expected-tests 8 --progress off
+```
