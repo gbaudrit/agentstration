@@ -19,13 +19,9 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    [DataRow("before-prepare")]
-    [DataRow("after-source")]
-    [DataRow("mid-transform")]
-    [DataRow("child-source")]
-    [DataRow("after-register")]
-    [DataRow("after-output")]
-    public async Task WorkerLeaseLossResumesAcceptedPublicationAcrossTheTerminalAcknowledgementBoundary(string checkpoint)
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task WorkerLeaseLossResumesAcceptedPublicationAcrossTheTerminalAcknowledgementBoundary(bool publicationAccepted)
     {
         var clock = new RecoveryClock();
         PublicationBarrier? publication = null;
@@ -42,9 +38,21 @@ public sealed partial class DataSourceDatasetTests
         Fixture fixture;
         await using (var preparationWorker = await AwpTestWorker.StartAsync(factory))
             fixture = await PrepareAsync(factory.Services);
+        string[] checkpoints = publicationAccepted ? ["after-register", "after-output"] : ["before-prepare", "after-source", "mid-transform", "child-source"];
+        foreach (var checkpoint in checkpoints)
+            await VerifyCheckpointRecoveryAsync(checkpoint, factory, fixture, clock, publication!, registrar!);
+    }
+
+    private static async Task VerifyCheckpointRecoveryAsync(string checkpoint,
+        Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory, Fixture fixture, RecoveryClock clock,
+        PublicationBarrier publication, RegistrationInterruption registrar)
+    {
+        var preparesBefore = publication.Prepares;
+        var sealsBefore = publication.Seals;
+        var registrationsBefore = registrar.Calls;
         var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
         using var scope = scopes.PushInstance(fixture.Context);
-        var desired = Source("worker-recovery", fixture, JsonSerializer.SerializeToElement(new { dataset = "checkpoint" }));
+        var desired = Source("worker-recovery-" + checkpoint, fixture, JsonSerializer.SerializeToElement(new { dataset = "checkpoint" }));
         if (checkpoint == "mid-transform")
         {
             var call = new FlowCompositionCall
@@ -156,9 +164,9 @@ public sealed partial class DataSourceDatasetTests
         var completed = await WaitAsync(client, failed.Name);
         Assert.AreEqual(accepted.Value.Uid, completed.Uid);
         Assert.AreEqual(accepted.Value.FlowRunId, completed.FlowRunId);
-        Assert.AreEqual(1, publication!.Prepares);
-        Assert.AreEqual(1, publication.Seals);
-        Assert.AreEqual(1, registrar!.Calls);
+        Assert.AreEqual(1, publication.Prepares - preparesBefore);
+        Assert.AreEqual(1, publication.Seals - sealsBefore);
+        Assert.AreEqual(1, registrar.Calls - registrationsBefore);
         if (registeredArtifact is not null) Assert.AreEqual(registeredArtifact, completed.Manifest!.Artifacts.Single().ArtifactId);
         Assert.AreEqual("checkpoint", await ReadDatasetAsync(client, completed.Name));
         using (scopes.Push(fixture.Context))
