@@ -15,17 +15,39 @@ public sealed class ODataDocumentProfile
     public const string Id = "odata/4.01";
     public const string Version = "1.0";
     public const string Encoding = "odata-options+json";
-    private readonly EdmModel model = new();
-    private readonly EdmComplexType root;
+    private readonly IEdmModel model;
+    private readonly AscStructuredIngestionLimits limits;
+    private readonly IEdmStructuredType root;
+    private readonly IEdmNavigationSource? source;
     public JsonElement Schema { get; }
+    public IEdmStructuredType RootType => root;
     public AscQueryProfileDescriptor Descriptor { get; }
 
-    public ODataDocumentProfile(JsonElement schema)
+    public ODataDocumentProfile(JsonElement schema, AscStructuredIngestionLimits? limits = null)
     {
-        DocumentModel.ValidateSchema(schema);
+        this.limits = limits ?? new();
+        DocumentModel.ValidateSchema(schema, limits: this.limits);
         Schema = schema.Clone();
-        root = BuildType(DocumentSchema.Normalize(schema), "Document", 0);
-        Descriptor = new(new(Id, Version, Encoding, AscDocumentValidation.Digest(schema)),
+        var legacy = new EdmModel();
+        model = legacy;
+        root = BuildType(legacy, DocumentSchema.Normalize(schema, this.limits), "Document", 0);
+        Descriptor = Describe(AscDocumentValidation.Digest(schema));
+    }
+
+    public ODataDocumentProfile(JsonElement csdl, IEdmModel model, IEdmEntitySet entitySet, AscStructuredIngestionLimits? limits = null)
+    {
+        this.limits = limits ?? new();
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(entitySet);
+        Schema = csdl.Clone();
+        this.model = model;
+        root = entitySet.EntityType;
+        source = entitySet;
+        Descriptor = Describe(AscStructuredEvidence.Digest(csdl));
+    }
+
+    private AscQueryProfileDescriptor Describe(string modelDigest) =>
+        new(new(Id, Version, Encoding, modelDigest),
             "OData 4.01 URL conventions; Data Aggregation 4.0",
             ["filter", "orderby", "select", "any", "all", "in", "count", "sum", "min", "max", "groupby", "unicode-codepoint-order"],
             JsonSerializer.SerializeToElement(new
@@ -34,51 +56,63 @@ public sealed class ODataDocumentProfile
                 additionalProperties = false,
                 properties = new Dictionary<string, object>
                 {
-                    ["$filter"] = new { type = "string", maxLength = 4096 },
-                    ["$orderby"] = new { type = "string", maxLength = 1024 },
-                    ["$select"] = new { type = "string", maxLength = 1024 },
-                    ["$apply"] = new { type = "string", maxLength = 2048 }
+                    ["$filter"] = new { type = "string", maxLength = limits.MaximumODataFilterCharacters },
+                    ["$orderby"] = new { type = "string", maxLength = limits.MaximumODataOrderByCharacters },
+                    ["$select"] = new { type = "string", maxLength = limits.MaximumODataSelectCharacters },
+                    ["$apply"] = new { type = "string", maxLength = limits.MaximumODataApplyCharacters }
                 }
-            }));
-    }
+            }), limits.MaximumODataExpressionNodes);
 
     public ODataDocumentQuery Parse(JsonElement value)
     {
-        AscValidation.Require(value.ValueKind == JsonValueKind.Object && value.GetRawText().Length <= 8192,
+        AscValidation.Require(value.ValueKind == JsonValueKind.Object && value.GetRawText().Length <= limits.MaximumODataQueryCharacters,
             "invalid_query", "OData options must be a bounded object.");
-        AscDocumentValidation.ValidateJson(value);
+        try { AscDocumentValidation.ValidateJson(value, limits); }
+        catch (AscException error) when (error.Code is "invalid_request" or "unsupported_value")
+        {
+            throw new AscException("invalid_query", "OData options must be unique names with supported string values.");
+        }
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var property in value.EnumerateObject())
         {
-            AscValidation.Require(property.Name is "$filter" or "$orderby" or "$select" or "$apply"
-                && property.Value.ValueKind == JsonValueKind.String && property.Value.GetString()!.Length <= 4096,
-                "unsupported_query", "The requested OData option is unsupported.");
+            var maximum = property.Name switch
+            {
+                "$filter" => limits.MaximumODataFilterCharacters,
+                "$orderby" => limits.MaximumODataOrderByCharacters,
+                "$select" => limits.MaximumODataSelectCharacters,
+                "$apply" => limits.MaximumODataApplyCharacters,
+                _ => throw new AscException("unsupported_query", "Supported OData options are $filter, $orderby, $select and $apply.")
+            };
+            AscValidation.Require(property.Value.ValueKind == JsonValueKind.String,
+                "invalid_query", $"{property.Name} must be a string. Omit an unused option.");
+            AscValidation.Require(property.Value.GetString()!.Length is > 0 && property.Value.GetString()!.Length <= maximum,
+                "invalid_query", $"{property.Name} must be a non-empty expression within its size limit.");
             options.Add(property.Name, property.Value.GetString()!);
         }
         try
         {
-            var parser = new ODataQueryOptionParser(model, root, null, options);
+            var parser = new ODataQueryOptionParser(model, root, source, options);
             parser.Settings.MaximumExpansionDepth = 0;
             parser.Settings.MaximumExpansionCount = 0;
-            var filter = parser.ParseFilter()?.Expression;
+            var filter = ParseOption("$filter", parser.ParseFilter)?.Expression;
             var sort = new List<ODataSort>();
-            for (var order = parser.ParseOrderBy(); order is not null; order = order.ThenBy)
+            for (var order = ParseOption("$orderby", parser.ParseOrderBy); order is not null; order = order.ThenBy)
             {
-                AscValidation.Require(sort.Count < 4, "limit_exceeded", "At most four sort keys are supported.");
+                AscValidation.Require(sort.Count < limits.MaximumODataSortKeys, "limit_exceeded", $"At most {limits.MaximumODataSortKeys} sort keys are supported.");
                 sort.Add(new(order.Expression, order.Direction == OrderByDirection.Descending));
             }
             var selected = new List<string[]>();
-            var select = parser.ParseSelectAndExpand();
+            var select = ParseOption("$select", parser.ParseSelectAndExpand);
             if (select is not null)
                 foreach (var item in select.SelectedItems)
                 {
                     AscValidation.Require(item is PathSelectItem, "unsupported_query", "Only explicit property selection is supported.");
                     var path = ((PathSelectItem)item).SelectedPath.Select(segment => segment.Identifier).ToArray();
-                    AscValidation.Require(selected.Count < 16 && path.Length <= 8, "limit_exceeded", "Selection exceeds its limits.");
+                    AscValidation.Require(selected.Count < limits.MaximumODataSelectedFields && path.Length <= limits.MaximumODataSelectionDepth, "limit_exceeded", "Selection exceeds its limits.");
                     selected.Add(path);
                 }
             var groups = new List<ODataGroup>(); var aggregates = new List<ODataAggregate>();
-            var apply = parser.ParseApply();
+            var apply = ParseOption("$apply", parser.ParseApply);
             if (apply is not null)
             {
                 AscValidation.Require(sort.Count == 0 && selected.Count == 0, "unsupported_query", "Aggregate ordering/selection is not implemented.");
@@ -91,23 +125,35 @@ public sealed class ODataDocumentProfile
                     aggregate = grouped.ChildTransformations as AggregateTransformationNode;
                 }
                 else aggregate = transforms[0] as AggregateTransformationNode;
-                AscValidation.Require(aggregate is not null && groups.Count <= 4, "unsupported_query", "A bounded aggregate is required.");
+                AscValidation.Require(aggregate is not null && groups.Count <= limits.MaximumODataGroupKeys, "unsupported_query", "A bounded aggregate is required.");
                 foreach (var expression in aggregate.AggregateExpressions)
                 {
                     AscValidation.Require(expression is AggregateExpression, "unsupported_query", "Unsupported aggregate expression.");
                     var expressionValue = (AggregateExpression)expression;
                     AscValidation.Require(expressionValue.Method is AggregationMethod.VirtualPropertyCount or AggregationMethod.Sum
                         or AggregationMethod.Min or AggregationMethod.Max, "unsupported_query", "Unsupported aggregation method.");
-                    AscValidation.Require(aggregates.Count < 8 && expressionValue.Alias.Length <= 64,
+                    AscValidation.Require(aggregates.Count < limits.MaximumODataAggregates && expressionValue.Alias.Length <= limits.MaximumODataAggregateAliasCharacters,
                         "limit_exceeded", "Aggregate count/alias exceeds its bound.");
                     aggregates.Add(new(expressionValue.Alias, expressionValue.Method.ToString(), expressionValue.Expression));
                 }
             }
             var result = new ODataDocumentQuery(filter, sort, selected, groups, aggregates);
-            result.Validate();
+            result.Validate(limits);
             return result;
         }
         catch (ODataException) { throw new AscException("invalid_query", "The query is invalid for the declared OData model/profile."); }
+    }
+
+    private static T ParseOption<T>(string option, Func<T> parse)
+    {
+        try { return parse(); }
+        catch (ODataException)
+        {
+            var help = option == "$filter"
+                ? "Use a Boolean expression on declared fields, for example field eq value. Omit an unused filter."
+                : "Use the declared fields and operations of the selected entity set.";
+            throw new AscException("invalid_query", $"{option} is invalid for the adopted OData model. {help}");
+        }
     }
 
     private static void AddGroups(GroupByPropertyNode node, string[] parent, List<ODataGroup> groups)
@@ -118,7 +164,7 @@ public sealed class ODataDocumentProfile
         else groups.Add(new(path, node.Expression));
     }
 
-    private EdmComplexType BuildType(JsonElement schema, string name, int depth)
+    private static EdmComplexType BuildType(EdmModel model, JsonElement schema, string name, int depth)
     {
         AscValidation.Require(depth <= 8 && schema.ValueKind == JsonValueKind.Object, "invalid_schema", "The query schema exceeds its supported shape.");
         var type = new EdmComplexType("Asc", name, null, false, true); model.AddElement(type);
@@ -132,18 +178,18 @@ public sealed class ODataDocumentProfile
                     && (char.IsAsciiLetter(property.Name[0]) || property.Name[0] == '_')
                     && property.Name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'),
                     "invalid_schema", "OData declared property names must be identifiers.");
-                type.AddStructuralProperty(property.Name, TypeReference(property.Value, name + "_" + property.Name, depth + 1));
+                type.AddStructuralProperty(property.Name, TypeReference(model, property.Value, name + "_" + property.Name, depth + 1));
             }
         }
         return type;
     }
-    private IEdmTypeReference TypeReference(JsonElement schema, string name, int depth)
+    private static IEdmTypeReference TypeReference(EdmModel model, JsonElement schema, string name, int depth)
     {
         var kind = DocumentModel.Type(schema);
         return kind switch
         {
-            "object" => new EdmComplexTypeReference(BuildType(schema, name, depth), true),
-            "array" when schema.TryGetProperty("items", out var item) => new EdmCollectionTypeReference(new EdmCollectionType(TypeReference(item, name + "Item", depth + 1))),
+            "object" => new EdmComplexTypeReference(BuildType(model, schema, name, depth), true),
+            "array" when schema.TryGetProperty("items", out var item) => new EdmCollectionTypeReference(new EdmCollectionType(TypeReference(model, item, name + "Item", depth + 1))),
             "number" or "integer" => EdmCoreModel.Instance.GetDecimal(true),
             "boolean" => EdmCoreModel.Instance.GetBoolean(true),
             "string" => EdmCoreModel.Instance.GetString(true),
@@ -162,17 +208,19 @@ public sealed record ODataDocumentQuery(SingleValueNode? Filter, IReadOnlyList<O
     IReadOnlyList<string[]> Select, IReadOnlyList<ODataGroup> GroupBy, IReadOnlyList<ODataAggregate> Aggregates)
 {
     public bool IsAggregate => Aggregates.Count > 0;
-    public void Validate()
+    public void Validate(AscStructuredIngestionLimits? options = null)
     {
+        var limits = options ?? new();
         var nodes = 0;
         string? activeRange = null;
         void Visit(QueryNode node, int depth)
         {
-            AscValidation.Require(++nodes <= 64 && depth <= 12, "limit_exceeded", "The query expression exceeds its complexity bound.");
+            AscValidation.Require(++nodes <= limits.MaximumODataExpressionNodes && depth <= limits.MaximumODataExpressionDepth, "limit_exceeded", "The query expression exceeds its complexity bound.");
             switch (node)
             {
                 case ConstantNode constant:
-                    AscValidation.Require(constant.Value is null or string or bool or decimal or int or long or double or float,
+                    AscValidation.Require(constant.Value is null or string or bool or decimal or int or long or double or float or Guid or DateTimeOffset
+                        || constant.TypeReference?.PrimitiveKind() == EdmPrimitiveTypeKind.Date,
                         "unsupported_query", "Unsupported literal type."); break;
                 case ConvertNode convert:
                     AscValidation.Require(convert.TypeReference.IsPrimitive(), "unsupported_query", "Unsupported conversion.");
@@ -207,22 +255,25 @@ public sealed record ODataDocumentQuery(SingleValueNode? Filter, IReadOnlyList<O
                     foreach (var parameter in function.Parameters) Visit(parameter, depth + 1); break;
                 case InNode inside: Visit(inside.Left, depth + 1); Visit(inside.Right, depth + 1); break;
                 case CollectionConstantNode constants:
-                    AscValidation.Require(constants.Collection.Count <= 32, "limit_exceeded", "The in-list exceeds its bound.");
+                    AscValidation.Require(constants.Collection.Count <= limits.MaximumODataInListItems, "limit_exceeded", "The in-list exceeds its bound.");
                     foreach (var constant in constants.Collection) Visit(constant, depth + 1); break;
                 default: throw new AscException("unsupported_query", "The OData construct is not implemented by this profile.");
             }
         }
         if (Filter is not null) Visit(Filter, 0);
         static bool ScalarType(SingleValueNode node) => node.TypeReference?.IsPrimitive() == true
-            && node.TypeReference.PrimitiveKind() is EdmPrimitiveTypeKind.String or EdmPrimitiveTypeKind.Decimal or EdmPrimitiveTypeKind.Boolean;
+            && node.TypeReference.PrimitiveKind() is EdmPrimitiveTypeKind.String or EdmPrimitiveTypeKind.Decimal or EdmPrimitiveTypeKind.Boolean
+                or EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Int64 or EdmPrimitiveTypeKind.Guid or EdmPrimitiveTypeKind.Date
+                or EdmPrimitiveTypeKind.DateTimeOffset;
         foreach (var sort in Sort) { Visit(sort.Expression, 0); _ = Path(sort.Expression); AscValidation.Require(ScalarType(sort.Expression), "unsupported_query", "Sorting requires a declared scalar field."); }
         foreach (var group in GroupBy) { Visit(group.Expression, 0); _ = Path(group.Expression); AscValidation.Require(ScalarType(group.Expression), "unsupported_query", "Grouping requires a declared scalar field."); }
         foreach (var aggregate in Aggregates)
             if (aggregate.Method != nameof(AggregationMethod.VirtualPropertyCount))
             {
                 Visit(aggregate.Expression, 0); _ = Path(aggregate.Expression);
-                AscValidation.Require(ScalarType(aggregate.Expression) && (aggregate.Method != nameof(AggregationMethod.Sum)
-                    || aggregate.Expression.TypeReference.PrimitiveKind() == EdmPrimitiveTypeKind.Decimal), "unsupported_query", "Aggregates require a declared scalar; sum requires a number.");
+                AscValidation.Require(ScalarType(aggregate.Expression) && aggregate.Expression.TypeReference.PrimitiveKind() != EdmPrimitiveTypeKind.Guid
+                    && (aggregate.Method != nameof(AggregationMethod.Sum)
+                    || aggregate.Expression.TypeReference.PrimitiveKind() is EdmPrimitiveTypeKind.Decimal or EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Int64), "unsupported_query", "Aggregates require a declared scalar; sum requires a number.");
             }
         AscValidation.Require(!GroupBy.Any(g => Aggregates.Any(a => a.Alias == g.Path[0])), "invalid_query", "Aggregate aliases must not collide with group roots.");
         AscValidation.Require(GroupBy.Select(g => string.Join('/', g.Path)).Concat(Aggregates.Select(a => a.Alias)).Distinct(StringComparer.Ordinal).Count()

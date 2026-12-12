@@ -58,8 +58,9 @@ public sealed class SchemaCollectionBindingTests : ResourceManagementApiTestBase
         _ = await schemas.PutAsync(owner, schema.Value.Namespace, schema.Value.Name, schema.Value.Definition with
         { Content = StructuredStorageFixture.Json("""{"type":"object","properties":{"results":{"type":"array","items":{"type":"object","required":["new_field"]}}}}""") }, schema.ETag, default);
         _ = await schemas.PublishAsync(owner, schema.Value.Namespace, schema.Value.Name, "B", default);
-        var target = await product.Services.GetRequiredService<StorageDocumentService>().ResolveTargetAsync(owner,
-            adopted.Value.Namespace, adopted.Value.Name, collection.Uid, default);
+        var reference = new StorageRevisionReference(new(owner, adopted.Value.Namespace, adopted.Value.Kind, adopted.Value.Name),
+            adopted.Value.Uid, adopted.Value.Generation, StorageDigests.Binding(adopted.Value.Definition));
+        var target = new StorageDocumentTarget(reference, new(owner, adopted.Value.Address), collection.Uid, collection.Policy);
         var gateway = product.Services.GetRequiredService<IStorageDocumentGateway>();
         var description = await gateway.DescribeAsync(target, default);
         Assert.AreEqual("status", description.Schema.GetProperty("required")[0].GetString());

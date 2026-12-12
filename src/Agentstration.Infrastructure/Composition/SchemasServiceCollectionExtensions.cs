@@ -13,6 +13,7 @@ internal static class SchemasServiceCollectionExtensions
         services.AddSingleton(context.Options.XmlContent);
         services.AddSingleton<ISchemaFormatHandler, BuiltinJsonSchemaFormatHandler>();
         services.AddSingleton<ISchemaFormatHandler, BuiltinXmlSchemaFormatHandler>();
+        services.AddSingleton<ISchemaFormatHandler, BuiltinCsdlJsonFormatHandler>();
         services.AddSingleton(new AepSchemaFormatOptions());
         services.AddSingleton<AepSchemaFormatHandlerSource>();
         services.AddSingleton<ISchemaFormatHandlerSource>(provider => new StartupSchemaFormatHandlerSource(
@@ -20,6 +21,7 @@ internal static class SchemasServiceCollectionExtensions
         services.AddSingleton<ISchemaFormatRegistry, SchemaFormatRegistry>();
         services.AddSingleton<SchemaManagementService>();
         services.AddSingleton<ISchemaBindingResolver, ManagementSchemaBindingResolver>();
+        services.AddSingleton<IStructuredModelAuthoring, StructuredModelAuthoring>();
         return services;
     }
 }

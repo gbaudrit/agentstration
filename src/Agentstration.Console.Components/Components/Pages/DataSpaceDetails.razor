@@ -1,0 +1,507 @@
+@page "/data-spaces/new"
+@page "/data-spaces/{Name}"
+@using System.ComponentModel.DataAnnotations
+@using Agentstration.DataSpaces
+@using Agentstration.Schemas
+@using Agentstration.Schemas.Contracts
+@implements IDisposable
+@inject IDataSpacesClient Client
+@inject IStoragesClient Storages
+@inject ISchemasClient Schemas
+@inject ConsoleContextState Context
+@inject IServiceProvider Services
+@inject NavigationManager Navigation
+@inject Microsoft.Extensions.Localization.IStringLocalizer<StorageStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Forms
+
+@{ var presentations = Presentations; }
+
+<PageTitle>@(space?.Value.Definition.DisplayName ?? Name ?? T("DataSpace.Create")) · Agentstration</PageTitle>
+@if (Name is null)
+{
+    <PageHeader CollectionHref="/data-spaces" CollectionLabel="@T("DataSpaces")" Title="@T("DataSpace.Create")" />
+    @Feedback
+    <ResourceDefinitionForm Id="data-space-create-form" EditContext="CreationContext" FieldLabels="CreationLabels"
+        Busy="busy" ReadOnly="@(!CanWrite)">
+        <p class="required-fields-note"><span aria-hidden="true">*</span> @Forms["RequiredFields"]</p>
+        <CreationWizard Steps="CreationSteps" OnFinish="CreateAsync" Busy="busy" Disabled="@(!CanWrite)"
+            FinishLabel="@T("DataSpace.Create")" FinishTestId="data-space-create-submit" />
+    </ResourceDefinitionForm>
+}
+else
+{
+    <ConsoleResourceDetailsTemplate CollectionHref="/data-spaces" CollectionLabel="@T("DataSpaces")" Resource="@(space?.Value)"
+        ResourceIdentity="@($"{ScopeQuery}|{NamespaceQuery}|{Name}|{space?.Value.Uid}")"
+        Name="@(space?.Value.Definition.DisplayName ?? Name)" ResourceType="@T("DataSpace")" Domain="data-space" IconName="database"
+        SectionState="sections" SectionPresentations="presentations" AdditionalSections="ModelSections"
+        LoadState="load" OnRetry="LoadAsync" OnRefresh="LoadAsync" Busy="busy" Yaml="@ResourceYaml"
+        Description="@space?.Value.Definition.Description" HasAdditionalDraft="HasAdoptionDraft"
+        Feedback="@Feedback" RequestedAddress="@requestedAddress" SectionTestIdPrefix="data-space" TestId="data-space-details">
+        <OverviewContent>@if (space is { Value: var saved }) { @ModelOverview(saved) }</OverviewContent>
+        <OverviewConfiguration>@if (space is { Value: var saved }) { @ConfigurationSummary(saved) }</OverviewConfiguration>
+        <DefinitionContent Context="section">
+            @if (space is { Value: var saved })
+            {
+                <ResourceDefinitionForm @key="saved.Uid" Id="data-space-definition-form" EditContext="DefinitionContext"
+                    FieldLabels="DefinitionLabels" Sections="presentations" SectionState="sections" SectionContent="path => DefinitionFields(path, saved)" ReadOnly="true" />
+            }
+        </DefinitionContent>
+        <AdditionalContent Context="section">
+            @if (section == "model" && space is { Value: var saved }) { @ModelContent(saved) }
+        </AdditionalContent>
+    </ConsoleResourceDetailsTemplate>
+}
+
+@code {
+    [Parameter] public string? Name { get; set; }
+    [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "namespace")] public string? NamespaceQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "context")] public string? ContextQuery { get; set; }
+
+    private readonly CancellationTokenSource cancellation = new();
+    private readonly ResourceSectionState sections = new();
+    private ResourceSnapshot<DataSpaceResource>? space;
+    private IReadOnlyList<StorageResource> storages = [];
+    private IReadOnlyList<SchemaResource> models = [];
+    private IReadOnlyList<SchemaVersionResource> versions = [];
+    private ResourceLoadState load = new(ResourceLoadStatus.Loading);
+    private ResourceAddress? requestedAddress;
+    private (string? Name, string? Namespace, string? Owner, string? Context)? loadedRoute;
+    private int loadRevision;
+    private bool busy, adoptionOpen, catalogLoading, versionsLoading;
+    private int adoptionRequest;
+    private Guid? inspectedRevisionUid;
+    private string? adoptionError, adoptedVersion;
+    private readonly CreationDraft creation = new();
+    private AdoptionDraft adoption = new();
+    private EditContext? creationContext, adoptionContext;
+    private EditContext CreationContext => creationContext ??= new(creation);
+    private static readonly IReadOnlyDictionary<string, string> DefinitionLabels = new Dictionary<string, string>();
+    private EditContext DefinitionContext { get; } = new(new object());
+    private EditContext AdoptionContext => adoptionContext ??= new(adoption);
+    private string? feedback;
+    private ResourceScopeRef Scope => ResourceScopeRef.Parse(ScopeQuery ?? Context.Current?.SelectedScopeRef ?? "/instance");
+    private bool CanWrite => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
+        && (Name is null || space is not null && ResourceOwnershipContext.CanManage(space.Value.ScopeRef, Services));
+    private IReadOnlyList<CreationWizardStep> CreationSteps => [new("definition", T("DataSpace"), CreationForm) { IsComplete = ReadyToCreate }];
+    private bool ReadyToCreate => !string.IsNullOrWhiteSpace(creation.Name) && !string.IsNullOrWhiteSpace(creation.DisplayName) && creation.StorageUid is not null;
+    private IReadOnlyDictionary<string, string> CreationLabels => new Dictionary<string, string>
+    {
+        [nameof(creation.Name)] = T("DataSpace.Name"), [nameof(creation.DisplayName)] = T("DataSpace.DisplayName"),
+        [nameof(creation.StorageUid)] = T("Storage"), [nameof(creation.Namespace)] = T("DataSpace.Namespace")
+    };
+    private IReadOnlyDictionary<string, string> AdoptionLabels => new Dictionary<string, string>
+    {
+        [nameof(adoption.SchemaUid)] = T("DataSpace.Schema"), [nameof(adoption.SchemaVersion)] = T("DataSpace.PublishedSchemaVersion"),
+        [nameof(adoption.ModelVersion)] = T("DataSpace.ModelVersion")
+    };
+    private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>
+    {
+        ["definition/identity"] = new() { ReadOnly = true },
+        ["definition/configuration"] = new() { ReadOnly = true },
+        ["model"] = new() { ReadOnly = !CanWrite || !adoptionOpen, HasRequiredFields = CanWrite && adoptionOpen && models.Count > 0 },
+        ["yaml"] = new() { ReadOnly = true }
+    };
+    private string T(string key) => Localizer[key].Value;
+    private RenderFragment Feedback => @<div>@if (feedback is not null) { <p role="alert" class="field-error">@feedback</p> }</div>;
+    private string ResourceYaml => space is { Value: var saved }
+        ? ResourceManifestSerializer.ToYaml(new { saved.ApiVersion, saved.Kind, saved.Metadata, saved.ScopeRef, saved.Definition })
+        : string.Empty;
+    private IReadOnlyList<ResourceNavigationItem> ModelSections => [new("model", T("DataSpace.Model"), "file-text")];
+    private string ModelUrl => Navigation.Uri.Split('#')[0] + "#model";
+    private SchemaVersionResource? Candidate => versions.SingleOrDefault(version => version.Version == adoption.SchemaVersion);
+    private bool ModelVersionExists => space?.Value.ModelRevisions.Any(revision => revision.Version == adoption.ModelVersion.Trim()) == true;
+    private bool CanAdopt => CanWrite && adoptionOpen && !busy && !catalogLoading && !versionsLoading && Candidate is not null
+        && !string.IsNullOrWhiteSpace(adoption.ModelVersion) && !ModelVersionExists;
+    private bool HasAdoptionDraft => adoptionOpen && (adoption.SchemaUid is not null || AdoptionContext.IsModified());
+
+    private RenderFragment ConfigurationSummary(DataSpaceResource saved) => @<CollectionView TItem="(string Label, string Value)"
+        Items="@SavedConfiguration(saved)" IdentityLabel="@Forms["Configuration"]" InformationLabels="@(new[] { Forms["Saved"].Value })" ShowViewSwitch="false">
+        <Identity Context="entry"><strong class="configuration-key">@entry.Label</strong></Identity>
+        <Information Context="entry"><CollectionValue Label="@Forms["Saved"]"><span class="configuration-value">@entry.Value</span></CollectionValue></Information>
+    </CollectionView>;
+
+    private IReadOnlyList<(string Label, string Value)> SavedConfiguration(DataSpaceResource saved) =>
+    [
+        (T("Storage"), StorageLabel(saved))
+    ];
+
+    private static string StorageLabel(DataSpaceResource saved) =>
+        $"{saved.Definition.Storage.Storage.Namespace}/{saved.Definition.Storage.Storage.Name}";
+
+    private string SchemaLabel(DataSpaceModelRevision revision) => revision.Model.Source is { } source
+        ? $"{source.Namespace ?? ResourceNamespace.Default}/{source.Name} · {source.Version}" : T("DataSpace.InlineSchema");
+
+    private RenderFragment ModelOverview(DataSpaceResource saved) => @<FormSection Title="@T("DataSpace.CurrentModel")">
+        @if (saved.ModelRevisions.LastOrDefault() is { } current)
+        {
+            <dl class="data-space-model-facts">
+                <div><dt>@T("DataSpace.ModelVersion")</dt><dd><code>@current.Version</code></dd></div>
+                <div><dt>@T("DataSpace.Schema")</dt><dd>@SchemaLabel(current)</dd></div>
+                <div><dt>@T("Storage")</dt><dd>@StorageLabel(saved)</dd></div>
+            </dl>
+            <div class="data-space-overview-sets">
+                <strong>@T("DataSpace.EntitySets")</strong>
+                <ul>
+                    @foreach (var set in current.EntitySets) { <li><code>@set.Name</code></li> }
+                </ul>
+            </div>
+            <FormActions><a class="button-secondary" href="@ModelUrl" @onclick="() => inspectedRevisionUid = null">@T("DataSpace.ViewSchema")</a></FormActions>
+        }
+        else
+        {
+            <p>@T("DataSpace.NoAdoptedModel")</p>
+            @if (CanWrite)
+            {
+                <FormActions><a class="button-secondary" href="@ModelUrl">@T("DataSpace.OpenModel")</a></FormActions>
+            }
+        }
+    </FormSection>;
+
+    private RenderFragment ModelContent(DataSpaceResource saved) => @<text>
+        @if (saved.ModelRevisions.LastOrDefault() is { } current)
+        {
+            var selected = saved.ModelRevisions.FirstOrDefault(revision => revision.Uid == inspectedRevisionUid) ?? current;
+            <FormSection Title="@T("DataSpace.AdoptedModels")">
+                <FormField Label="@T("DataSpace.ModelVersion")">
+                    <ClearableSelect TValue="Guid" Value="@selected.Uid" ValueChanged="@((Guid uid) => inspectedRevisionUid = uid)"
+                        ValueExpression="@(() => selected.Uid)" data-testid="data-space-model-revision" AllowClear="false" aria-label="@T("DataSpace.ModelVersion")">
+                        @foreach (var revision in saved.ModelRevisions.Reverse())
+                        {
+                            <option value="@revision.Uid">@(revision.Uid == current.Uid ? Localizer["DataSpace.CurrentVersion", revision.Version].Value : revision.Version)</option>
+                        }
+                    </ClearableSelect>
+                </FormField>
+                <dl class="data-space-model-facts">
+                    <div><dt>@T("DataSpace.Schema")</dt><dd>@SchemaLabel(selected)</dd></div>
+                    <div><dt>@T("DataSpace.ModelFormat")</dt><dd>CSDL JSON <code>@selected.Model.Dialect</code></dd></div>
+                </dl>
+            </FormSection>
+            <DataSpaceModelSchema @key="selected.Uid" Content="selected.Model.Content" Dialect="@selected.Model.Dialect" />
+        }
+        else
+        {
+            <FormSection Title="@T("DataSpace.AdoptedModels")"><p>@T("DataSpace.NoAdoptedModel")</p></FormSection>
+        }
+        @if (CanWrite)
+        {
+            <FormSection Title="@T("DataSpace.AdoptNew")">
+                @if (adoptedVersion is { } version)
+                {
+                    <p role="status">@Localizer["DataSpace.Adopted", version]</p>
+                }
+                @if (adoptionOpen)
+                {
+                    <p class="form-field-help">@T("DataSpace.AdoptionHelp")</p>
+                    @if (adoptionError is not null) { <p role="alert" class="field-error">@adoptionError</p> }
+                    @if (catalogLoading) { <LoadingState Message="@T("DataSpace.LoadingSchemas")" /> }
+                    else if (models.Count == 0 && adoptionError is null) { <p>@T("DataSpace.NoSchemas")</p> }
+                    @if (models.Count > 0) { @AdoptionForm }
+                    else
+                    {
+                        <FormActions>
+                            <button class="button-secondary" type="button" @onclick="CloseAdoption">@Forms["Cancel"]</button>
+                            @if (adoptionError is not null)
+                            { <button class="button-secondary" type="button" @onclick="OpenAdoptionAsync">@T("DataSpace.RetrySchemas")</button> }
+                        </FormActions>
+                    }
+                }
+                else
+                {
+                    <FormActions>
+                        <button class="button-primary" type="button" @onclick="OpenAdoptionAsync" data-testid="data-space-open-adoption">@T("DataSpace.StartAdoption")</button>
+                    </FormActions>
+                }
+            </FormSection>
+        }
+    </text>;
+
+    private RenderFragment AdoptionForm => @<ResourceDefinitionForm @key="adoption" Id="data-space-adoption-form" EditContext="AdoptionContext"
+        FieldLabels="AdoptionLabels" OnValidSubmit="_ => AdoptAsync()" Busy="busy" ReadOnly="@(!CanWrite)">
+        <FormGrid>
+            <FormField Label="@T("DataSpace.Schema")" Required="true">
+                <ChildContent><ClearableSelect TValue="Guid?" @bind-Value="adoption.SchemaUid" @bind-Value:after="ReadVersionsAsync" data-testid="data-space-adoption-schema">
+                    <option value="">@T("DataSpace.Select")</option>
+                    @foreach (var schema in models)
+                    {
+                        <option value="@schema.Uid">@schema.Definition.DisplayName · @schema.Namespace/@schema.Name · @schema.ScopeRef</option>
+                    }
+                </ClearableSelect></ChildContent>
+                <Validation><ValidationMessage For="@(() => adoption.SchemaUid)" /></Validation>
+            </FormField>
+            <FormField Label="@T("DataSpace.PublishedSchemaVersion")" Required="true">
+                <ChildContent><ClearableSelect TValue="string" @bind-Value="adoption.SchemaVersion" disabled="@(versionsLoading || versions.Count == 0)" data-testid="data-space-adoption-schema-version">
+                    <option value="">@T(versionsLoading ? "DataSpace.LoadingVersions" : "DataSpace.Select")</option>
+                    @foreach (var version in versions) { <option value="@version.Version">@version.Version</option> }
+                </ClearableSelect></ChildContent>
+                <Validation><ValidationMessage For="@(() => adoption.SchemaVersion)" /></Validation>
+            </FormField>
+            <FormField Label="@T("DataSpace.ModelVersion")" Required="true">
+                <ChildContent><ClearableText @bind-Value="adoption.ModelVersion" data-testid="data-space-adoption-model-version" /></ChildContent>
+                <Validation>
+                    <ValidationMessage For="@(() => adoption.ModelVersion)" />
+                    @if (ModelVersionExists) { <span class="field-error">@T("DataSpace.ModelVersionExists")</span> }
+                </Validation>
+            </FormField>
+        </FormGrid>
+        @if (adoption.SchemaUid is not null && !versionsLoading && versions.Count == 0 && adoptionError is null)
+        {
+            <p class="form-field-help">@T("DataSpace.NoPublishedVersions")</p>
+        }
+        @if (Candidate is { } candidate)
+        {
+            <FormSection @key="candidate.Uid" Title="@T("DataSpace.CandidateSchema")" Collapsible="true" InitiallyCollapsed="true">
+                <DataSpaceModelSchema Content="candidate.Content" Dialect="@candidate.Dialect" />
+            </FormSection>
+        }
+        <FormActions Busy="busy">
+            <button type="button" class="button-secondary" @onclick="CloseAdoption" disabled="@busy">@Forms["Cancel"]</button>
+            <button type="submit" class="button-primary" disabled="@(!CanAdopt)" data-testid="data-space-adopt-submit">@T("DataSpace.Adopt")</button>
+        </FormActions>
+    </ResourceDefinitionForm>;
+
+    private RenderFragment CreationForm => @<FormSection Title="@T("DataSpace")">
+        <FormGrid>
+            <ResourceIdentityFields @bind-DisplayName="creation.DisplayName" @bind-TechnicalName="creation.Name" IsNew="true"
+                DisplayNameTestId="data-space-display-name" TechnicalNameTestId="data-space-name" />
+            <FormField Label="@T("DataSpace.Namespace")">
+                <ChildContent><ClearableText @bind-Value="creation.Namespace" /></ChildContent>
+                <Validation><ValidationMessage For="@(() => creation.Namespace)" /></Validation>
+            </FormField>
+            <FormField Label="@T("Storage")" Required="true">
+                <ChildContent><ClearableSelect TValue="Guid?" @bind-Value="creation.StorageUid" data-testid="data-space-storage">
+                    <option value="">@T("DataSpace.Select")</option>
+                    @foreach (var storage in storages)
+                    {
+                        <option value="@storage.Uid">@storage.Definition.DisplayName</option>
+                    }
+                </ClearableSelect></ChildContent>
+                <Validation><ValidationMessage For="@(() => creation.StorageUid)" /></Validation>
+            </FormField>
+        </FormGrid>
+    </FormSection>;
+
+    private RenderFragment DefinitionFields(string path, DataSpaceResource saved) => @<text>
+        @if (path == "definition/identity")
+        {
+            var resourceNamespace = saved.Namespace.Value;
+            var labels = string.Join(Environment.NewLine, saved.Metadata.Tags.OrderBy(tag => tag.Key, StringComparer.Ordinal).Select(tag => $"{tag.Key}={tag.Value}"));
+            <ResourceIdentityEditor ResourceKind="@saved.Kind" ScopeRef="@saved.ScopeRef" ReadOnly="true" TestId="data-space-identity-editor"
+                DisplayName="@saved.Definition.DisplayName" DisplayNameExpression="@(() => saved.Definition.DisplayName)"
+                TechnicalName="@saved.Name" TechnicalNameExpression="@(() => saved.Name)"
+                Namespace="@resourceNamespace" NamespaceExpression="@(() => resourceNamespace)"
+                Description="@saved.Definition.Description" DescriptionExpression="@(() => saved.Definition.Description)"
+                Labels="@labels" LabelsExpression="@(() => labels)" LabelsReadOnly="true" />
+        }
+        else if (path == "definition/configuration")
+        {
+            <FormSection Title="@Forms["Configuration"]" Class="resource-configuration-summary">@ConfigurationSummary(saved)</FormSection>
+            <FormActions><a class="button-secondary" href="@ModelUrl">@T("DataSpace.OpenModel")</a></FormActions>
+        }
+    </text>;
+
+    protected override Task OnParametersSetAsync()
+    {
+        var route = (Name, NamespaceQuery, ScopeQuery, ContextQuery);
+        if (loadedRoute == route) return Task.CompletedTask;
+        loadedRoute = route;
+        requestedAddress = null;
+        space = null;
+        creation.StorageUid = null;
+        inspectedRevisionUid = null;
+        adoptedVersion = null;
+        CloseAdoption();
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var revision = ++loadRevision;
+        feedback = null;
+        load = space is null ? new(ResourceLoadStatus.Loading) : new(ResourceLoadStatus.Refreshing) { HasContent = true };
+        try
+        {
+            await Context.EnsureLoadedAsync(cancellation.Token);
+            if (revision != loadRevision) return;
+            if (!Context.HasPermission(AuthorizationPermissions.ResourcesRead))
+            {
+                space = null;
+                load = new(ResourceLoadStatus.Forbidden);
+                return;
+            }
+            if (Name is null)
+            {
+                var available = await Storages.GetStoragesAsync(Scope, cancellation.Token);
+                if (revision != loadRevision) return;
+                storages = available.Where(storage => storage.Definition.Enabled && storage.ScopeRef is not null).ToArray();
+            }
+            else
+            {
+                var address = new ScopedResourceAddress(Scope, ResourceNamespace.Parse(NamespaceQuery), DataSpaceResourceKinds.DataSpace, Name);
+                requestedAddress = address.Address;
+                var saved = await Client.GetAsync(address, cancellation.Token);
+                if (revision != loadRevision) return;
+                if (saved.Value.ScopeRef != address.ScopeRef || saved.Value.Address != address.Address)
+                {
+                    space = null;
+                    load = new(ResourceLoadStatus.NotFound);
+                    return;
+                }
+                space = saved;
+            }
+            load = new(ResourceLoadStatus.Ready) { HasContent = space is not null };
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or ArgumentException or FormatException or OperationCanceledException or InvalidOperationException)
+        {
+            if (revision != loadRevision) return;
+            space = null;
+            feedback = T("DataSpace.Error");
+            load = new(exception is AgentstrationApiException api ? api.StatusCode switch
+            {
+                System.Net.HttpStatusCode.NotFound => ResourceLoadStatus.NotFound,
+                System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden => ResourceLoadStatus.Forbidden,
+                _ => ResourceLoadStatus.Failed
+            } : ResourceLoadStatus.Failed);
+        }
+    }
+
+    private async Task OpenAdoptionAsync()
+    {
+        if (!CanWrite || catalogLoading) return;
+        CloseAdoption();
+        adoptionOpen = true;
+        adoptedVersion = null;
+        adoption.ModelVersion = space?.Value.ModelRevisions.Count == 0 ? "1.0.0" : "";
+        catalogLoading = true;
+        var request = ++adoptionRequest;
+        try
+        {
+            var available = await Schemas.GetSchemasAsync(cancellation.Token);
+            if (request == adoptionRequest)
+                models = available.Where(schema => schema.Definition.Format == SchemaFormatIds.CsdlJson)
+                    .OrderBy(schema => schema.Definition.DisplayName, StringComparer.CurrentCulture).ToArray();
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or OperationCanceledException)
+        {
+            if (request == adoptionRequest) adoptionError = T("DataSpace.CatalogUnavailable");
+        }
+        finally { if (request == adoptionRequest) catalogLoading = false; }
+    }
+
+    private void CloseAdoption()
+    {
+        adoptionRequest++;
+        adoptionOpen = catalogLoading = versionsLoading = false;
+        models = [];
+        versions = [];
+        adoption = new();
+        adoptionContext = null;
+        adoptionError = null;
+    }
+
+    private async Task CreateAsync(CreationWizardFinish _)
+    {
+        if (busy || !CanWrite || !ReadyToCreate || creation.StorageUid is not { } selected || !CreationContext.Validate()) return;
+        var storage = storages.SingleOrDefault(value => value.Uid == selected);
+        if (storage?.ScopeRef is not { } storageScope) return;
+        busy = true;
+        try
+        {
+            var reference = new StorageRevisionReference(new(storageScope, storage.Namespace, storage.Kind, storage.Name),
+                storage.Uid, storage.Generation, StorageDigests.Binding(storage.Definition));
+            var resource = await Client.CreateAsync(new(creation.Name.Trim(), new(creation.DisplayName.Trim(), reference), Scope,
+                ResourceNamespace.Parse(creation.Namespace)), cancellation.Token);
+            Navigation.NavigateTo(ResourceOwnershipContext.Resource(Services, "/data-spaces", resource.Value.Name, resource.Value.Namespace, resource.Value.ScopeRef));
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or ArgumentException)
+        { feedback = T("DataSpace.Error"); }
+        finally { busy = false; }
+    }
+
+    private async Task ReadVersionsAsync()
+    {
+        var request = ++adoptionRequest;
+        versions = [];
+        versionsLoading = false;
+        adoptionError = null;
+        adoption.SchemaVersion = "";
+        var schema = models.SingleOrDefault(model => model.Uid == adoption.SchemaUid);
+        if (schema?.ScopeRef is not { } owner) return;
+        versionsLoading = true;
+        try
+        {
+            var available = await Schemas.GetVersionsAsync(owner, schema.Namespace, schema.Name, cancellation.Token);
+            if (request == adoptionRequest)
+                versions = available.Where(version => version.SchemaUid == schema.Uid && version.Format == SchemaFormatIds.CsdlJson).ToArray();
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or OperationCanceledException)
+        {
+            if (request == adoptionRequest) adoptionError = T("DataSpace.VersionsUnavailable");
+        }
+        finally { if (request == adoptionRequest) versionsLoading = false; }
+    }
+
+    private async Task AdoptAsync()
+    {
+        if (!CanAdopt || space?.Value.ScopeRef is not { } owner || Candidate is not { } published) return;
+        var observed = space;
+        var request = adoptionRequest;
+        busy = true;
+        adoptionError = null;
+        try
+        {
+            var reference = new SchemaBinding { Reference = new()
+            {
+                Name = published.SchemaName, Version = published.Version, Namespace = published.SchemaNamespace, ScopeRef = published.ScopeRef
+            } };
+            var requested = new AdoptDataSpaceModelRequest(adoption.ModelVersion.Trim(), published.Format, reference, published.DefinitionHash);
+            var saved = await Client.AdoptAsync(new(owner, observed.Value.Namespace, observed.Value.Kind, observed.Value.Name), requested,
+                observed.ETag, cancellation.Token);
+            if (request != adoptionRequest) return;
+            space = saved;
+            inspectedRevisionUid = saved.Value.ModelRevisions.LastOrDefault()?.Uid;
+            adoptedVersion = requested.Version;
+            CloseAdoption();
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or OperationCanceledException)
+        {
+            if (request == adoptionRequest)
+                adoptionError = T(exception is AgentstrationApiException { IsConcurrencyConflict: true }
+                    ? "DataSpace.AdoptionConflict" : "DataSpace.AdoptionFailed");
+        }
+        finally { busy = false; }
+    }
+
+    private sealed class CreationDraft
+    {
+        [Required, StringLength(128), RegularExpression("[A-Za-z0-9][A-Za-z0-9._-]*")]
+        public string Name { get; set; } = "";
+        [Required, StringLength(200)]
+        public string DisplayName { get; set; } = "";
+        public string Namespace { get; set; } = "";
+        [Required]
+        public Guid? StorageUid { get; set; }
+    }
+
+    private sealed class AdoptionDraft
+    {
+        [Required]
+        public Guid? SchemaUid { get; set; }
+        [Required]
+        public string SchemaVersion { get; set; } = "";
+        [Required]
+        public string ModelVersion { get; set; } = "";
+    }
+
+    public void Dispose()
+    {
+        loadRevision++;
+        cancellation.Cancel();
+        cancellation.Dispose();
+    }
+}

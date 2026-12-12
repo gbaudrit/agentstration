@@ -1,0 +1,29 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
+
+<CollectionView TItem="Setting" Items="Settings" IdentityLabel="@Shared["Configuration"]" InformationLabels="@(new[] { Shared["Saved"].Value })">
+    <Identity Context="setting"><strong class="configuration-key">@setting.Label</strong></Identity>
+    <Information Context="setting">
+        <CollectionValue Label="@Shared["Saved"]">
+            @if (setting.Href is { } href) { <a href="@href" class="resource-name-link">@setting.Value</a> }
+            else { <span class="configuration-value">@setting.Value</span> }
+        </CollectionValue>
+    </Information>
+</CollectionView>
+
+@code {
+    [Parameter] public string? SourceName { get; set; }
+    [Parameter] public string? SourceUrl { get; set; }
+    [Parameter] public DataSourceQueryVersionResource? LatestVersion { get; set; }
+
+    private IReadOnlyList<Setting> Settings =>
+    [
+        new(Localizer["Queries.Source"], SourceName ?? "—", SourceName is null ? null : SourceUrl),
+        new(Localizer["Queries.OutputSchema"], LatestVersion?.Shape?.RowSchema.TryGetProperty("properties", out var fields) == true
+            ? string.Join(", ", fields.EnumerateObject().Select(property => property.Name)) : "—")
+    ];
+
+    private sealed record Setting(string Label, string Value, string? Href = null);
+}

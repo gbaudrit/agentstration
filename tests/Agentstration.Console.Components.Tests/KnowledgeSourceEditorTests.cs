@@ -413,20 +413,26 @@ public sealed partial class KnowledgeSourceEditorTests
         rendered.WaitForAssertion(() =>
         {
             var tabs = rendered.FindAll(".resource-navigation-rail [data-resource-section]");
-            Assert.HasCount(9, tabs);
+            Assert.HasCount(10, tabs);
             CollectionAssert.AreEqual(
-                new[] { "Overview", "Identity", "Configuration", "Projections", "Snapshots", "Retrieval", "Tools", "Access", "YAML" },
+                new[] { "Overview", "Identity", "Configuration", "Storage", "Projections", "Snapshots", "Retrieval", "Tools", "Access", "YAML" },
                 tabs.Select(tab => tab.TextContent).ToArray());
             Assert.AreEqual("page", rendered.Find(".resource-navigation-rail [data-resource-section='overview']").GetAttribute("aria-current"));
-            Assert.HasCount(1, rendered.FindAll(".metric-grid"));
+            Assert.HasCount(4, rendered.FindAll(".resource-overview-metrics .metric-card"));
             Assert.IsEmpty(rendered.FindAll("[data-testid='knowledge-acquisitions']"));
             Assert.AreEqual("/flows/knowledge-projection-builtin?namespace=default", rendered.Find("[data-testid='knowledge-projection-flow-link']").GetAttribute("href"));
             Assert.AreEqual("/flows/knowledge-retrieval-builtin?namespace=default", rendered.Find("[data-testid='knowledge-retrieval-flow-link']").GetAttribute("href"));
-            Assert.IsTrue(rendered.Find("[data-testid='knowledge-projection-flow-link']").ClassList.Contains("knowledge-flow-card"));
+            var panels = rendered.FindAll(".resource-overview [data-testid]").Select(element => element.GetAttribute("data-testid")).ToList();
+            Assert.IsTrue(panels.IndexOf("knowledge-composition") < panels.IndexOf("knowledge-source-identity-summary"));
+            Assert.IsTrue(panels.IndexOf("knowledge-source-identity-summary") < panels.IndexOf("knowledge-source-configuration-summary"));
             Assert.IsEmpty(rendered.FindAll("[data-testid='knowledge-source-profile-link']"));
             Assert.AreEqual("Delete", rendered.Find("[data-testid='knowledge-source-delete']").TextContent);
             Assert.IsEmpty(rendered.FindAll("a[href$='/edit']"));
         });
+
+        DataSourceScreenTestSupport.Select(rendered, "definition/storage");
+        rendered.WaitForElement(".resource-details-section:not([hidden]) [data-testid=knowledge-output-mode]");
+        Assert.AreEqual("page", rendered.Find("[data-resource-section='definition/storage']").GetAttribute("aria-current"));
 
         rendered.Find("[data-testid='knowledge-source-delete']").Click();
         rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll("[data-testid='knowledge-source-delete-dialog']")));
@@ -631,7 +637,7 @@ public sealed partial class KnowledgeSourceEditorTests
             .Add(component => component.Name, "agentstration-documentation"));
 
 
-        rendered.WaitForAssertion(() => Assert.HasCount(9, rendered.FindAll(".resource-navigation-rail [data-resource-section]")));
+        rendered.WaitForAssertion(() => Assert.HasCount(10, rendered.FindAll(".resource-navigation-rail [data-resource-section]")));
         DataSourceScreenTestSupport.Select(rendered, "definition/configuration");
         DataSourceScreenTestSupport.Select(rendered, "definition/identity");
         rendered.WaitForAssertion(() =>
@@ -742,7 +748,7 @@ public sealed partial class KnowledgeSourceEditorTests
     [DataRow("fr-FR", false)]
     [DataRow("en-US", true)]
     [DataRow("fr-FR", true)]
-    public async Task DocumentKnowledgeRequiresAnExplicitPublishableCollection(string cultureName, bool hasCollection)
+    public async Task KnowledgeStorageOnlyOffersContentDestinations(string cultureName, bool hasCollection)
     {
         using var culture = new TestCultureScope(cultureName);
         using var documents = new StructuredStorageUiFixture(hasCollection);
@@ -753,19 +759,21 @@ public sealed partial class KnowledgeSourceEditorTests
         context.Services.AddSingleton<IStoragesClient>(new StoragesApiClient(http));
         var page = context.Render<KnowledgeSourceEditor>();
         page.Find("[data-wizard-step=configuration]").Click();
-        page.WaitForElement("[data-testid=knowledge-output-storage]");
+        page.WaitForElement("[data-testid=knowledge-output-mode]");
         await page.Find("[data-testid=knowledge-source-display-name]").ChangeAsync("Alerts");
         await page.Find("[data-testid=knowledge-source-data-source-bindings] select").ChangeAsync($"{DataSourceScope.Value}|default|documentation");
-        var storageKey = page.Find("[data-testid=knowledge-output-storage] option:last-child").GetAttribute("value");
-        await page.Find("[data-testid=knowledge-output-storage]").ChangeAsync(storageKey);
+        await page.Find("[data-testid=knowledge-output-mode]").ChangeAsync("content");
+        Assert.HasCount(1, page.FindAll("[data-testid=knowledge-output-storage] option"));
         Assert.IsTrue(page.Find("[data-testid=knowledge-source-save]").HasAttribute("disabled"));
-        Assert.IsNotNull(page.Find("[data-testid=knowledge-output-collection-required] a[href$='#definition/configuration']"));
-        Assert.IsNull(client.CreatedRequest);
-        if (!hasCollection) return;
-        await page.Find("[data-testid=knowledge-output-collection]").ChangeAsync(documents.Collection.ToString());
+        await page.Find("[data-testid=knowledge-output-mode]").ChangeAsync("retain");
+        Assert.IsEmpty(page.FindAll("[data-testid=knowledge-output-collection]"));
         Assert.IsFalse(page.Find("[data-testid=knowledge-source-save]").HasAttribute("disabled"));
         await page.Find("form").SubmitAsync();
-        page.WaitForAssertion(() => Assert.AreEqual(documents.Collection, client.CreatedRequest?.Properties.Output?.DocumentCollectionUid));
+        page.WaitForAssertion(() =>
+        {
+            Assert.IsNotNull(client.CreatedRequest);
+            Assert.IsNull(client.CreatedRequest.Properties.Output);
+        });
     }
 
     private static BunitContext CreateContext(IKnowledgeSourcesClient knowledge, IDataSourcesClient? dataSourcesClient = null, IFlowApiClient? flows = null)
@@ -1036,6 +1044,9 @@ public sealed partial class KnowledgeSourceEditorTests
         public Task<IReadOnlyList<KnowledgeSnapshotView>> GetSnapshotsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default) => Task.FromResult(Snapshots);
         public Task<KnowledgeSnapshotView> SelectActiveSnapshotAsync(ResourceNamespace @namespace, string name, string snapshotName, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public string? NativeSourceName { get; private set; }
+        public Func<KnowledgeDocumentQueryRequest, Task<KnowledgeAccessResult>>? DocumentQuery { get; init; }
+        public Task<KnowledgeAccessResult> QueryDocumentsAsync(ResourceNamespace ns, string name, KnowledgeDocumentQueryRequest request, CancellationToken ct = default) =>
+            DocumentQuery?.Invoke(request) ?? throw new NotSupportedException();
         public KnowledgeAccessStatus? ContentStatus { get; init; }
         public Task<KnowledgeAccessStatus> GetContentStatusAsync(ResourceNamespace @namespace, string name, KnowledgeStatusRequest request, CancellationToken cancellationToken = default) =>
             ContentStatus is null ? throw new NotSupportedException() : Task.FromResult(ContentStatus);

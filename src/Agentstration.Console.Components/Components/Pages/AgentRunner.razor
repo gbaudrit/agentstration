@@ -52,7 +52,7 @@
             @if (state.Run is { } saved)
             {
                 <section class="metric-grid runner-metrics"><MetricCard Label="@I("Status")" Value="@I($"RunState.{state.State}")" Status="@PlatformDashboardService.ToStatus(state.State.ToString())" /><MetricCard Label="@I("Duration")" Value="@Duration(saved)" Status="UiStatus.Neutral" /></section>
-                <ResourceIdentitySummary DisplayName="@saved.Name" TechnicalName="@saved.Id"><AdditionalDetails><dt>@T("RecordedAgent")</dt><dd><a href="@BackUrl"><code>@saved.Properties.Agent.Namespace.Value/@saved.Properties.Agent.ResourceId</code></a></dd><dt>@T("DefinitionScope")</dt><dd>@(saved.Properties.Agent.ScopeRef?.Value ?? T("NotRecorded"))</dd><dt>@T("ExecutionScope")</dt><dd><code>@saved.ExecutionScopeRef.Value</code></dd></AdditionalDetails></ResourceIdentitySummary>
+                <ResourceIdentitySummary DisplayName="@saved.Name" TechnicalName="@saved.Id"><AdditionalDetails><dt>@T("RecordedAgent")</dt><dd><a href="@BackUrl"><code>@saved.Properties.Agent.Namespace.Value/@saved.Properties.Agent.ResourceId</code></a></dd><dt>@T("DefinitionScope")</dt><dd>@(saved.Properties.Agent.ScopeRef?.Value ?? T("NotRecorded"))</dd><dt>@T("ExecutionScope")</dt><dd><ResourceScopeBadge ScopeRef="saved.Scope.AccessScopeRef" /></dd></AdditionalDetails></ResourceIdentitySummary>
             }
             else
             {
@@ -71,7 +71,7 @@
                     <FormField Label="@T("TimeoutSeconds")"><Validation><ValidationMessage For="() => model.TimeoutSeconds" /></Validation><ChildContent><ClearableNumber @bind-Value="model.TimeoutSeconds" /></ChildContent></FormField>
                     <FormField Label="@T("Streaming")"><HelpContent>@T("StreamingHelp")</HelpContent><ChildContent><ClearableSelect @bind-Value="model.Streaming">@foreach (var value in Enum.GetValues<StreamingMode>()) { <option value="@value">@T($"Streaming.{value}")</option> }</ClearableSelect></ChildContent></FormField>
                     <div class="form-span-2">
-                        <ToolCaptureFields @bind-Arguments="retainToolArguments" @bind-Responses="model.PersistToolResponses" Disabled="@(IsBusy || creating)" />
+                        <ToolCaptureFields @bind-Arguments="retainToolArguments" @bind-Responses="model.PersistToolResponses" @bind-Prompt="model.PersistModelPrompt" Disabled="@(IsBusy || creating)" />
                     </div>
                 </FormGrid></div>
             </FormGrid>
@@ -90,7 +90,7 @@
         <section class="runner-inspector" hidden="@(!Tabs.Any(tab => RunSection(tab) == section))" data-testid="agent-run-details" data-run-id="@state.Run.Id" data-run-state="@state.State">
             @foreach (var tab in Tabs)
             {
-            <div class="runner-tab-content" hidden="@(section != RunSection(tab))">
+            <div class="@(tab is "Activity" or "Causality" ? null : "runner-tab-content")" hidden="@(section != RunSection(tab))">
                 @if (tab == "Response")
                 {
                     <div class="runner-response"><pre>@(string.IsNullOrWhiteSpace(state.Response) ? I("WaitingResponse") : state.Response)</pre></div>
@@ -137,27 +137,14 @@
                         Partial="@(measured.Any(row => !row.Tokens.IsComplete) || (totals.HasCounts && !totals.IsComplete))"
                         Owner="ToolExecutionOwnerKind.RuntimeRun" Scope="state.Run.ExecutionScopeRef" RunId="@state.Run.Id" />
                 }
-                else if (tab == "Trace")
+                else if (tab == "Activity" && section == RunSection(tab))
                 {
-                    @if (state.Events.Count == 0) { <EmptyState Title="@I("NoTraceEvents")" Message="@I("NoTraceEventsMessage")" /> }
-                    else
-                    {
-                        <ol class="runner-trace">
-                            @foreach (var item in state.Events)
-                            {
-                                <li @key="item.EventId">
-                                    <time>@item.Timestamp.LocalDateTime.ToString("T")</time>
-                                    <strong>@(item.ModelCall is not null ? Inspection["ModelCall"].Value : item.Step ?? item.Kind.ToString())</strong>
-                                    <span>@item.Message</span>
-                                    @if (item.ModelCall is { HasToolInput: true } modelCall)
-                                    {
-                                        <ToolResponseViewer ModelCallId="modelCall.Id" Owner="ToolExecutionOwnerKind.RuntimeRun"
-                                            Scope="state.Run.ExecutionScopeRef" RunId="@state.Run.Id" />
-                                    }
-                                </li>
-                            }
-                        </ol>
-                    }
+                    <FlowRunTimeline Events="ExecutionInspectionProjection.RuntimeActivity(state.Run, state.Events)" IsLive="@(!state.State.IsTerminal())"
+                        View="FlowRunTimeline.TimelineView.Activity" ShowHeader="false" ShowNavigation="false" Owner="ToolExecutionOwnerKind.RuntimeRun" />
+                }
+                else if (tab == "Causality" && section == RunSection(tab))
+                {
+                    <AgentRunCausality Run="state.Run" Events="state.Events" RetrySourceUrl="@RetrySourceUrl" />
                 }
                 else if (tab == "Raw")
                 {
@@ -189,7 +176,7 @@
             <CollectionValue Label="@T("GenerationLabel")">@run.Properties.Agent.Version</CollectionValue>
             <CollectionValue Label="@I("Prompt")">@PromptPreview(run)</CollectionValue>
             <CollectionValue Label="@I("Origin")">@run.Properties.Origin</CollectionValue>
-            <CollectionValue Label="@T("ExecutionScope")"><code>@run.ExecutionScopeRef.Value</code></CollectionValue>
+            <CollectionValue Label="@T("ExecutionScope")"><ResourceScopeBadge ScopeRef="run.Scope.AccessScopeRef" /></CollectionValue>
             <CollectionValue Label="@T("RecordedAgent")"><code>@run.Properties.Agent.Namespace.Value/@run.Properties.Agent.ResourceId</code><span>@(run.Properties.Agent.ScopeRef?.Value ?? T("NotRecorded"))</span></CollectionValue>
         </Information>
     </CollectionView>
@@ -207,7 +194,7 @@
     [SupplyParameterFromQuery(Name = "namespace")] public string? NamespaceValue { get; set; }
     private ResourceNamespace RequestedNamespace => ResourceNamespace.Parse(NamespaceValue);
 
-    private static readonly string[] Tabs = ["Response", "Execution", "Messages", "Tools", "Tokens", "Trace", "Raw"];
+    private static readonly string[] Tabs = ["Response", "Execution", "Messages", "Tools", "Tokens", "Activity", "Causality", "Raw"];
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
     private string I(string key) => InspectorLocalizer[key];
     private string TabLabel(string tab) => tab == "Tokens" ? Inspection["Tokens"] : InspectorLocalizer[$"Tab.{tab}"];
@@ -222,7 +209,7 @@
     private bool invalidInput, creating, workerVisited, disposed;
     private ResourceLoadState loadState = new(ResourceLoadStatus.Loading);
     private AgentResource? newerAgent;
-    private IReadOnlyDictionary<string, string> RunFieldLabels => new Dictionary<string, string> { [nameof(model.Prompt)] = T("Prompt"), [nameof(model.Context)] = T("Context"), [nameof(model.RuntimeParameters)] = T("RuntimeParameterOverrides"), [nameof(model.TimeoutSeconds)] = T("TimeoutSeconds"), [nameof(model.Streaming)] = T("Streaming"), [nameof(model.ToolArgumentRetention)] = T("ToolArguments"), [nameof(model.PersistToolResponses)] = Inspection["ToolResponses"] };
+    private IReadOnlyDictionary<string, string> RunFieldLabels => new Dictionary<string, string> { [nameof(model.Prompt)] = T("Prompt"), [nameof(model.Context)] = T("Context"), [nameof(model.RuntimeParameters)] = T("RuntimeParameterOverrides"), [nameof(model.TimeoutSeconds)] = T("TimeoutSeconds"), [nameof(model.Streaming)] = T("Streaming"), [nameof(model.ToolArgumentRetention)] = T("ToolArguments"), [nameof(model.PersistToolResponses)] = Inspection["ToolResponses"], [nameof(model.PersistModelPrompt)] = Inspection["ModelPrompt"] };
     private string? loadedKey, baseline;
     private long loadVersion;
     private string Fingerprint => JsonSerializer.Serialize(model);
@@ -239,7 +226,8 @@
             "Messages" => "messages",
             "Tools" => "tools",
             "Tokens" => "hash",
-            "Trace" => "route",
+            "Activity" => "activity",
+            "Causality" => "sitemap",
             _ => "list"
         }) { Visible = state.Run is not null }),
         new("execution/worker", T("Worker"), "server") { Visible = state.Run is not null },
@@ -310,7 +298,7 @@
                 var id = RunId;
                 var loaded = requestedOwner is { } scope ? await RuntimeClient.GetRunAsync(id, scope, cancellation.Token) : await RuntimeClient.GetRunAsync(id, cancellation.Token);
                 if (revision != loadVersion) return;
-                if (loaded.Id != id || requestedOwner is { } expected && loaded.ExecutionScopeRef != expected) throw new InvalidOperationException(T("IdentityMismatch"));
+                if (loaded.Id != id || requestedOwner is { } expected && loaded.ExecutionScopeRef != expected && loaded.Scope.AccessScopeRef != expected) throw new InvalidOperationException(T("IdentityMismatch"));
                 state.Reset(loaded);
                 var reference = loaded.Properties.Agent;
                 var definition = reference.ScopeRef is { } owner
@@ -546,7 +534,11 @@
         catch (AgentstrationApiException exception) { if (revision == loadVersion) errorMessage = exception.Message; }
         finally { if (revision == loadVersion) preparing = false; }
     }
-    private string RunUrl(RuntimeRun run) => ResourceOwnershipContext.PreserveNavigation($"/runs/{Uri.EscapeDataString(run.Id)}?scopeRef={Uri.EscapeDataString(run.ExecutionScopeRef.Value)}{(run.Scope.LogicalScopeRef is { } logical ? "&context=" + Uri.EscapeDataString(logical.Value) : string.Empty)}", Services);
+    private string? RetrySourceUrl => state.Run is { Properties.RetryOfRunId: { } source } run
+        ? ScopedRunUrl(run, source)
+        : null;
+    private string RunUrl(RuntimeRun run) => ScopedRunUrl(run, run.Id);
+    private string ScopedRunUrl(RuntimeRun run, string runId) => ResourceOwnershipContext.PreserveNavigation($"/runs/{Uri.EscapeDataString(runId)}?scopeRef={Uri.EscapeDataString(run.ExecutionScopeRef.Value)}{(run.Scope.LogicalScopeRef is { } logical ? "&context=" + Uri.EscapeDataString(logical.Value) : string.Empty)}", Services);
 
     private ValueTask CopyAsync(string value) => JavaScript.InvokeVoidAsync("navigator.clipboard.writeText", value);
     private static string ResourceName(string id) => id;

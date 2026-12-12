@@ -228,11 +228,12 @@ public sealed class ToolDetailsComponentTests
         Assert.IsTrue(form.ReadOnly); Assert.IsTrue(cut.FindComponent<ResourceIdentityEditor>().Instance.ReadOnly);
         Assert.AreSame(adapter.SectionState, form.SectionState); Assert.AreSame(adapter.SectionPresentations, form.Sections);
         await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/configuration"));
+        Assert.IsNull(cut.Find("[data-testid=tool-definition-configuration] .collection-view-switch").Closest("fieldset[disabled]"));
         await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("yaml"));
         Assert.IsNotNull(cut.Find(".resource-yaml-editor textarea[readonly]"));
         Assert.Contains("create-notification", cut.Find(".resource-yaml-editor textarea").GetAttribute("value")!);
         await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/identity"));
-        Assert.AreSame(form.EditContext, cut.FindComponent<ResourceDefinitionForm>().Instance.EditContext);
+        Assert.AreSame(form, cut.FindComponent<ResourceDefinitionForm>().Instance);
         Assert.IsEmpty(cut.FindAll(".unsaved-changes-bar"));
     }
 

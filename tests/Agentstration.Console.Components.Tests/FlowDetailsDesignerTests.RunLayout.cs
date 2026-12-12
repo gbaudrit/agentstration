@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Flows.Contracts;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Web.Components;
 using Agentstration.Web.Components.Flows;
 using Agentstration.Web.Components.Pages;
@@ -14,6 +15,59 @@ namespace Agentstration.Web.Tests;
 
 public sealed partial class FlowDetailsDesignerTests
 {
+    [TestMethod]
+    public void FlowRunToolsGroupRecordedAttemptsAndTokenStepsKeepSeparateGraphLinks()
+    {
+        using var context = RunLayoutContext();
+        const string step = "call-agent";
+        var run = LayoutRun("tool-execution") with
+        {
+            Steps = [new FlowStepRun { StepName = step, StepType = "agent", Status = FlowStepRunStatus.Succeeded, StartedAt = FlowClientStub.Now }]
+        };
+        FlowRunEvent Attempt(long sequence, FlowRunEventType type, string outcome) => new(
+            run.ExecutionScopeRef, run.Id, sequence, type, step, JsonSerializer.SerializeToElement(new
+            {
+                ToolCallId = "logical-call",
+                InvocationId = $"attempt-{sequence}",
+                ToolName = "fixture.lookup",
+                AgentName = "agent-a",
+                Outcome = outcome
+            }), FlowClientStub.Now.AddSeconds(sequence));
+        context.Services.AddSingleton<IFlowApiClient>(new FlowClientStub(run: run)
+        {
+            RunEventLoader = _ => Task.FromResult<IReadOnlyList<FlowRunEvent>>([
+                Attempt(1, FlowRunEventType.ToolCallFailed, "failed"),
+                Attempt(2, FlowRunEventType.ToolCallCompleted, "succeeded")
+            ])
+        });
+        var rendered = context.Render<FlowRunDetails>(p => p.Add(value => value.RunId, run.Id));
+
+        SelectFlowSection(context, "tools");
+        var tools = rendered.FindComponent<ExecutionToolCalls>();
+        Assert.AreEqual(ToolExecutionOwnerKind.FlowRun, tools.Instance.Owner);
+        Assert.AreEqual(run.ExecutionScopeRef, tools.Instance.Scope);
+        Assert.AreEqual(run.Id, tools.Instance.RunId);
+        Assert.Contains(step, tools.Find("tbody tr").TextContent);
+        var call = tools.Find("tbody button");
+        Assert.Contains("fixture.lookup", call.TextContent);
+        Assert.Contains("2 attempts", call.TextContent);
+        call.Click();
+        Assert.HasCount(2, tools.FindAll(".tool-attempt-title"));
+
+        SelectFlowSection(context, "tokens");
+        var heading = rendered.Find(".token-group .token-step-heading");
+        var graphLink = heading.QuerySelector("a.resource-name-link")!;
+        Assert.Contains($"step={step}", graphLink.GetAttribute("href")!);
+        Assert.EndsWith("#overview", graphLink.GetAttribute("href")!);
+        var toggle = heading.QuerySelector("button")!;
+        Assert.AreEqual("true", toggle.GetAttribute("aria-expanded"));
+        Assert.HasCount(1, rendered.FindAll(".token-child"));
+        toggle.Click();
+        Assert.IsEmpty(rendered.FindAll(".token-child"));
+        Assert.AreEqual("false", rendered.Find(".token-step-heading button").GetAttribute("aria-expanded"));
+        Assert.AreEqual(graphLink.GetAttribute("href"), rendered.Find(".token-step-heading a").GetAttribute("href"));
+    }
+
     [TestMethod]
     public void RunSectionsRetainTheTopologyAndAvoidReloadingTheExecutionForFragments()
     {

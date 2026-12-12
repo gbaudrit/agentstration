@@ -11,7 +11,7 @@ public sealed record CreateSchemaRequest(
     ResourceScopeRef? ScopeRef = null);
 
 public sealed record PutSchemaRequest(SchemaProperties Properties);
-public sealed record PublishSchemaVersionRequest(string Version);
+public sealed record PublishSchemaVersionRequest(string Version, Guid? ExpectedSchemaUid = null, long? ExpectedGeneration = null);
 
 public sealed record ValidateSchemaDefinitionRequest(
     string Format,

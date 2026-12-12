@@ -366,8 +366,20 @@
   <data name="ContractXml.Actual.syntax" xml:space="preserve"><value>XML illisible ou construction interdite</value></data>
   <data name="ContractXml.Actual.definition" xml:space="preserve"><value>Définition XSD invalide ou non prise en charge</value></data>
   <data name="ContractXml.LineOnly" xml:space="preserve"><value>Ligne {0}</value></data>
+  <data name="ContractSummary.IngestionSchema" xml:space="preserve"><value>Les données à ingérer ne respectent pas le schéma source déclaré.</value></data>
+  <data name="ContractSummary.IngestionRule" xml:space="preserve"><value>Chemin JSON {0}. Règle en échec : {1}.</value></data>
+  <data name="ContractAdvice.IngestionSchema" xml:space="preserve"><value>Vérifiez cette propriété dans les données reçues et dans le schéma source épinglé à la source de données.</value></data>
+  <data name="ContractValue.IngestionSchema" xml:space="preserve"><value>Valeur conforme au schéma source déclaré</value></data>
+  <data name="ContractValue.InvalidIngestionValue" xml:space="preserve"><value>Valeur non conforme</value></data>
+  <data name="ContractLevel.IngestionInput" xml:space="preserve"><value>Entrée de l’ingestion</value></data>
   <data name="EventType.ModelCallCompleted" xml:space="preserve"><value>Appel au modèle terminé</value></data>
   <data name="Event.ModelCallCompleted" xml:space="preserve"><value>{0} · Appel au modèle terminé</value></data>
   <data name="CausalRunCount.One"><value>{0} exécution de Flow</value></data>
   <data name="CausalRunCount.Many"><value>{0} exécutions de Flow</value></data>
+  <data name="AgentActivity.FlowRunCreated" xml:space="preserve"><value>Exécution d’agent créée</value></data>
+  <data name="AgentActivity.FlowRunStarted" xml:space="preserve"><value>Exécution d’agent démarrée</value></data>
+  <data name="AgentActivity.FlowRunCompleted" xml:space="preserve"><value>Exécution d’agent terminée</value></data>
+  <data name="AgentActivity.FlowRunFailed" xml:space="preserve"><value>Échec de l’exécution d’agent</value></data>
+  <data name="AgentActivity.FlowRunCancelled" xml:space="preserve"><value>Exécution d’agent annulée</value></data>
+  <data name="AgentActivity.FlowRunTimedOut" xml:space="preserve"><value>Délai de l’exécution d’agent dépassé</value></data>
 </root>

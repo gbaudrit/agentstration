@@ -35,6 +35,13 @@ public sealed partial class SecurityApiTests
         using var activateAllowed = await activator.PostAsync(versions + "/1.0.0/activate", null);
         Assert.AreEqual(HttpStatusCode.NotFound, activateAllowed.StatusCode);
 
+        var scope = Uri.EscapeDataString($"/workspaces/{console.Context.WorkspaceId:D}");
+        using var dataWriteDenied = await editor.PostAsJsonAsync($"/api/data-spaces/absent-space/writes?scopeRef={scope}&dataSpaceUid={Guid.NewGuid():D}",
+            new { requestId = "write-permission-test", modelRevisionUid = Guid.NewGuid(), entitySetUid = Guid.NewGuid(), mode = "append", records = Array.Empty<object>() });
+        Assert.AreEqual(HttpStatusCode.Forbidden, dataWriteDenied.StatusCode);
+        using var problem = JsonDocument.Parse(await dataWriteDenied.Content.ReadAsStringAsync());
+        Assert.AreEqual("data_space_access_denied", problem.RootElement.GetProperty("code").GetString());
+
         async Task<HttpClient> ClientAsync(string permission)
         {
             using var issued = await owner.PostAsJsonAsync("/api/identity/pat", new

@@ -42,9 +42,16 @@ public sealed class PackagingTests
             Assert.AreEqual(AepProtocol.Version, manifest.ProtocolVersion);
             var storage = manifest.Contributions.StorageTypes!.Single();
             Assert.AreEqual("postgresql.jsonb", storage.Id);
-            Assert.AreEqual("1.0.0", storage.PreferredVersion);
-            var version = storage.Versions.Single();
-            Assert.AreEqual("1.0.0", version.Version);
+            Assert.AreEqual("1.1.0", storage.PreferredVersion);
+            var version = storage.Versions.Single(v => v.Version == storage.PreferredVersion);
+            var legacy = storage.Versions.Single(v => v.Version == "1.0.0");
+            var legacyProperties = legacy.EnvelopeSchema.GetProperty("properties");
+            var properties = version.EnvelopeSchema.GetProperty("properties");
+            foreach (var name in new[] { "maximumPageSize", "maximumDocumentBytes", "maximumResultBytes" })
+            {
+                Assert.IsTrue(legacyProperties.GetProperty(name).TryGetProperty("maximum", out _));
+                Assert.IsFalse(properties.GetProperty(name).TryGetProperty("maximum", out _));
+            }
             Assert.AreEqual(AscDocuments.Profile, version.Asc.Profile);
             Assert.AreEqual(AscContract.Identity, version.Asc.Contract);
             Assert.AreEqual(AscContract.Version, version.Asc.Revision);

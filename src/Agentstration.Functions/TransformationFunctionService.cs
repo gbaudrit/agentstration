@@ -170,6 +170,11 @@ public sealed partial class TransformationFunctionService(IResourceStore store, 
             input = JsonSerializer.SerializeToElement(values);
             ValidateValue(resolved.InputSchema, input, "function-input", (options ?? new()).MaximumValueBytes);
         }
+        return await ExecuteResolvedAsync(resolved, input, ct);
+    }
+
+    private async Task<JsonElement> ExecuteResolvedAsync(ResolvedTransformationFunction resolved, JsonElement input, CancellationToken ct)
+    {
         var implementation = registry.Resolve(resolved.ImplementationId, resolved.ImplementationVersion);
         if (resolved.Transformation is { } mapping)
         {

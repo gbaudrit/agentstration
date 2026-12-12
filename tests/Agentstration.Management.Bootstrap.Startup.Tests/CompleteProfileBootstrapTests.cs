@@ -195,7 +195,7 @@ public sealed partial class DeclarativeBootstrapTests
 
     [TestMethod]
     [Timeout(90_000)]
-    public async Task MissingWrongKindAndCollectionReferencesFailPreviewBeforeAnyDiscovery()
+    public async Task MissingWrongKindAndRetiredCollectionReferencesFailPreviewBeforeAnyDiscovery()
     {
         using var directory = new TemporaryDirectory();
         await WriteCompleteFixtureAsync(directory.Path);
@@ -210,6 +210,7 @@ public sealed partial class DeclarativeBootstrapTests
         foreach (var text in new[] { original.Replace("name: fixture-content", "name: absent", StringComparison.Ordinal),
                      original.Replace("name: fixture-content", "name: fixture-content, kind: ConnectedService", StringComparison.Ordinal),
                      original.Replace("    rule:", "    documentCollection: absent\n    rule:", StringComparison.Ordinal),
+                     original.Replace("    rule:", "    documentCollectionUid: 0280e64c-f4be-421c-b8d5-149f300a1b66\n    rule:", StringComparison.Ordinal),
                      original.Replace("output: data", "output: absent", StringComparison.Ordinal) })
         {
             await File.WriteAllTextAsync(data, text);

@@ -376,6 +376,11 @@ const baseApplicationSurfaces: readonly ApplicationSurface[] = [
   lifecycleSurface('data-source-profile-editor', 'DataSourceProfileEditor', ['/data-source-profiles/new', '/data-source-profiles/{Name}'], 731, ['name']),
   lifecycleSurface('data-sources', 'DataSources', ['/data-sources'], 731),
   lifecycleSurface('data-source-editor', 'DataSourceEditor', ['/data-sources/new', '/data-sources/{Name}'], 731, ['name']),
+  planned('data-source-query-details', `${consolePages}/DataSourceQueryDetails.razor`, ['/data-source-queries/new', '/data-source-queries/{Name}'], 1180, ['name']),
+  planned('data-spaces', `${consolePages}/DataSpaces.razor`, ['/data-spaces'], 1457),
+  planned('data-space-details', `${consolePages}/DataSpaceDetails.razor`, ['/data-spaces/new', '/data-spaces/{Name}'], 1457, ['name']),
+  planned('data-materializations', `${consolePages}/DataMaterializations.razor`, ['/data-materializations'], 1471),
+  planned('data-materialization-details', `${consolePages}/DataMaterializationDetails.razor`, ['/data-materializations/new', '/data-materializations/{Name}'], 1471, ['name']),
   {
     id: 'artifacts', host: 'console', source: `${consolePages}/Artifacts.razor`, routes: ['/artifacts'], fixtureKeys: [],
     pageObject: 'src/pages/artifact-administration.page.ts', journey: 'inspect-artifact-content',

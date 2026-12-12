@@ -87,6 +87,7 @@ public sealed record FlowModelCall(
     string? Provider = null, string? Model = null)
 {
     public bool HasToolInput { get; init; }
+    public bool HasPrompt { get; init; }
 
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
 
@@ -148,7 +149,14 @@ public sealed record FlowToolRouteResolution(
     long ToolGeneration,
     string ProviderName,
     ResourceNamespace ProviderNamespace);
-public sealed record FlowOperationProgress(string State, int Attempt, DateTimeOffset UpdatedAt, string? ErrorCode = null);
+public sealed record FlowOperationProgress(string State, int Attempt, DateTimeOffset UpdatedAt, string? ErrorCode = null)
+{
+    public string? ErrorMessage { get; init; }
+    public int? ProcessedItems { get; init; }
+    public int? TotalItems { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? OmittedItems { get; init; }
+}
 
 public sealed record FlowStepRun
 {
@@ -183,10 +191,17 @@ public sealed record FlowStepRun
     public string? ArtifactStorageFlowRunId { get; init; }
 }
 
+public sealed record FlowRunParent(string RunId, string StepName);
+
 public sealed record FlowRun
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AuthorityCoordinated { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CausalParentStepName { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
+    public bool PersistModelPrompt { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, ResourceScopeRef>? CompositionDefinitionUseScopes { get; init; }
     public FlowProcessRunOrigin? ProcessOrigin { get; init; }

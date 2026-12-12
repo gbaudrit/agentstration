@@ -85,9 +85,9 @@
 <data name="VersionState.Active"><value>Active</value></data><data name="VersionState.Published"><value>Published</value></data>  <data name="PublishedVersion" xml:space="preserve"><value>Published version</value></data>
   <data name="DatasetStorageOrProfile" xml:space="preserve"><value>Storage / profile</value></data>
   <data name="DatasetHelp" xml:space="preserve"><value>A logical dataset acquired from a governed operation into an existing Storage.</value></data>
-  <data name="DatasetStorage" xml:space="preserve"><value>Storage</value></data>
+  <data name="DatasetStorage" xml:space="preserve"><value>Content Storage</value></data>
   <data name="DatasetPinnedUnavailable" xml:space="preserve"><value>Pinned revision unavailable — select a current revision explicitly.</value></data>
-  <data name="DatasetStorageHelp" xml:space="preserve"><value>The selected Storage owns its connection, mappings and fixed envelope.</value></data>
+  <data name="DatasetStorageHelp" xml:space="preserve"><value>Select a Storage that can retain and read acquired content.</value></data>
   <data name="DatasetPrefix" xml:space="preserve"><value>Dataset prefix</value></data>
   <data name="DatasetPrefixHelp" xml:space="preserve"><value>Optional relative directory ending with /. The datasets segment is reserved; a unique dataset partition is always added.</value></data>
   <data name="DatasetOperation" xml:space="preserve"><value>Operation</value></data>
@@ -100,6 +100,8 @@
   <data name="DatasetNotReady" xml:space="preserve"><value>The saved composition is unavailable. Review its exact revisions, activation and access before acquiring.</value></data>
   <data name="DatasetContent" xml:space="preserve"><value>Acquired content</value></data>
   <data name="DatasetReadContent" xml:space="preserve"><value>Read content</value></data>
+  <data name="DatasetStructuredRecordLimit" xml:space="preserve"><value>The ingestion exceeds the configured number of records per publication.</value></data>
+  <data name="DatasetStructuredInputTooLarge" xml:space="preserve"><value>The acquired content exceeds the structured ingestion size limit.</value></data>
   <data name="DatasetExecutionFailed" xml:space="preserve"><value>Acquisition failed.</value></data>
   <data name="DatasetContentUntrusted" xml:space="preserve"><value>Content is displayed as data and is never executed.</value></data>
   <data name="DatasetContentTruncated" xml:space="preserve"><value>This preview is limited to the first content segment.</value></data>
@@ -123,7 +125,7 @@
   <data name="DatasetCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="DatasetSections" xml:space="preserve"><value>Data Source sections</value></data>
   <data name="DatasetContentTab" xml:space="preserve"><value>Content</value></data>
-  <data name="DatasetComposition" xml:space="preserve"><value>Dataset composition</value></data>
+  <data name="DatasetComposition" xml:space="preserve"><value>Acquisition pipeline</value></data>
   <data name="DatasetDataSource" xml:space="preserve"><value>Data Source</value></data>
   <data name="DatasetBytes" xml:space="preserve"><value>{0:N0} bytes</value></data>
   <data name="DatasetViewFlowRun" xml:space="preserve"><value>View Flow Run</value></data>
@@ -186,12 +188,7 @@
   <data name="SequenceOpenVersion" xml:space="preserve"><value>Open this Flow version</value></data>
   <data name="BeforePublicationTitle" xml:space="preserve"><value>Transformations before publication</value></data>
   <data name="BeforePublicationHelp" xml:space="preserve"><value>These transformations process the results gathered from all input sources before the Snapshot is created and published.</value></data>
-  <data name="DatasetDocumentCollection" xml:space="preserve"><value>Acquisition document collection</value></data>
-  <data name="DatasetDocumentSelect" xml:space="preserve"><value>Select a collection</value></data>
-  <data name="DatasetContentStorage" xml:space="preserve"><value>Content storage (no document collection)</value></data>
-  <data name="DatasetDocumentHelp" xml:space="preserve"><value>Each acquired JSON object is retained in an immutable publication. Use a transformation Flow to normalize other result shapes.</value></data>
-  <data name="DatasetDocumentRequired" xml:space="preserve"><value>Select an enabled collection allowing read, query and immutable publication. If none is available, configure one on the Storage.</value></data>
-  <data name="DatasetConfigureStorage" xml:space="preserve"><value>Configure Storage collections</value></data>
+  <data name="DatasetStructuredMappingRequired" xml:space="preserve"><value>Confirm the DataSpace mapping before saving the Data Source.</value></data>
   <data name="SequenceFunction" xml:space="preserve"><value>Function and version</value></data>
   <data name="SequenceAddFunction" xml:space="preserve"><value>Add a function</value></data>
   <data name="AcquisitionOutputSchema" xml:space="preserve"><value>Adopted operation response schema</value></data>
@@ -215,7 +212,7 @@
   <data name="Documents.QueryFailed" xml:space="preserve"><value>The acquisition query or Tool publication failed. Check the selected acquisition, query profile and permissions.</value></data>
   <data name="Queries" xml:space="preserve"><value>Queries</value></data>
   <data name="Tools" xml:space="preserve"><value>Tools</value></data>
-  <data name="Queries.SaveDraft" xml:space="preserve"><value>Save Query draft</value></data>
+  <data name="Queries.SaveDraft" xml:space="preserve"><value>Save draft</value></data>
   <data name="Queries.SaveHelp" xml:space="preserve"><value>Save this JSON query under its own identity, then publish and expose it from Queries and Tools.</value></data>
   <data name="Queries.Saved" xml:space="preserve"><value>Query draft saved. Open Queries to publish it.</value></data>
   <data name="Queries.Help" xml:space="preserve"><value>Queries have independent drafts and immutable published versions. Save a query from acquired Content to create one.</value></data>
@@ -234,7 +231,7 @@
   <data name="Queries.State" xml:space="preserve"><value>State</value></data>
   <data name="Queries.Edit" xml:space="preserve"><value>Open draft</value></data>
   <data name="Queries.Json" xml:space="preserve"><value>Query JSON</value></data>
-  <data name="Queries.Publish" xml:space="preserve"><value>Save and publish Query</value></data>
+  <data name="Queries.Publish" xml:space="preserve"><value>Save and publish</value></data>
   <data name="Queries.Published" xml:space="preserve"><value>Execute a published version</value></data>
   <data name="Queries.Run" xml:space="preserve"><value>Execute Query</value></data>
   <data name="Queries.Next" xml:space="preserve"><value>Next page</value></data>
@@ -245,7 +242,7 @@
   <data name="Queries.Reference" xml:space="preserve"><value>Generic Tool invocation JSON</value></data>
   <data name="WizardIdentity" xml:space="preserve"><value>Identity</value></data>
   <data name="WizardAcquisition" xml:space="preserve"><value>Acquisition</value></data>
-  <data name="WizardStorage" xml:space="preserve"><value>Storage</value></data>
+  <data name="WizardStorage" xml:space="preserve"><value>Destination</value></data>
   <data name="WizardTreatments" xml:space="preserve"><value>Processing</value></data>
   <data name="WizardContracts" xml:space="preserve"><value>Contracts</value></data>
   <data name="WizardReview" xml:space="preserve"><value>Review</value></data>
@@ -255,7 +252,7 @@
   <data name="WizardEdit" xml:space="preserve"><value>Edit</value></data>
   <data name="WizardIdentityRequired" xml:space="preserve"><value>Enter a display name, technical name, valid namespace and owner scope.</value></data>
   <data name="WizardAcquisitionRequired" xml:space="preserve"><value>Select a Connected Service and an exact acquisition operation.</value></data>
-  <data name="WizardStorageRequired" xml:space="preserve"><value>Select a Storage or explicitly allow direct acquisition.</value></data>
+  <data name="WizardStorageRequired" xml:space="preserve"><value>Configure a DataSpace or select a Content Storage. You can also explicitly allow direct acquisition.</value></data>
   <data name="WizardLifecycleInvalid" xml:space="preserve"><value>Check the freshness and history durations and their Storage requirements.</value></data>
   <data name="WizardInlineContract" xml:space="preserve"><value>Inline contract</value></data>
   <data name="WizardNoContract" xml:space="preserve"><value>Not configured</value></data>
@@ -435,5 +432,79 @@
   <data name="Projection.Type.unknown" xml:space="preserve"><value>Undetermined</value></data>
   <data name="Sequence.ContractsRefreshing" xml:space="preserve"><value>Updating contracts…</value></data>
   <data name="Acquisition.ArtifactCount" xml:space="preserve"><value>{0} Artifacts</value></data>
+  <data name="Acquisition.ArtifactCount.One" xml:space="preserve"><value>1 artifact</value></data>
   <data name="Acquisition.OpenArtifact" xml:space="preserve"><value>Open Artifact</value></data>
+  <data name="DatasetIngestionSchemaMismatch" xml:space="preserve"><value>The data to ingest does not match the declared source schema.</value></data>
+  <data name="DatasetStorageSection" xml:space="preserve"><value>Storage</value></data>
+  <data name="Queries.New" xml:space="preserve"><value>Create a Query</value></data>
+  <data name="Queries.Type" xml:space="preserve"><value>Query</value></data>
+  <data name="Queries.Expose" xml:space="preserve"><value>Expose as a Tool</value></data>
+  <data name="Queries.DefaultWaiting" xml:space="preserve"><value>The get Query will appear as soon as the source has a queryable contract.</value></data>
+  <data name="Queries.Source" xml:space="preserve"><value>Data Source</value></data>
+  <data name="Queries.Unpublished" xml:space="preserve"><value>Unpublished</value></data>
+  <data name="Queries.Preview" xml:space="preserve"><value>Preview results</value></data>
+  <data name="Queries.Fields" xml:space="preserve"><value>Fields and operations</value></data>
+  <data name="Queries.Field" xml:space="preserve"><value>Field</value></data>
+  <data name="Queries.Return" xml:space="preserve"><value>Return</value></data>
+  <data name="Queries.Filter" xml:space="preserve"><value>Filter</value></data>
+  <data name="Queries.Sort" xml:space="preserve"><value>Sort</value></data>
+  <data name="Queries.OData" xml:space="preserve"><value>Effective OData query</value></data>
+  <data name="Queries.FixedOptions" xml:space="preserve"><value>Advanced OData options</value></data>
+  <data name="Queries.OutputSchema" xml:space="preserve"><value>Query output schema</value></data>
+  <data name="Queries.RecordSchema" xml:space="preserve"><value>Materialized record schema</value></data>
+  <data name="Queries.SourceSchema" xml:space="preserve"><value>Logical source schema</value></data>
+  <data name="Queries.ReadSource" xml:space="preserve"><value>Preview by reading the source</value></data>
+  <data name="Queries.NoResults" xml:space="preserve"><value>No results</value></data>
+  <data name="Queries.NoContract" xml:space="preserve"><value>A queryable acquisition or a declared logical source schema is required.</value></data>
+  <data name="Queries.Duplicate" xml:space="preserve"><value>Duplicate</value></data>
+  <data name="Queries.Discard" xml:space="preserve"><value>Discard changes</value></data>
+  <data name="Queries.UpdateExposedTool" xml:space="preserve"><value>Publish a new version of the exposed Tool if the contract changes</value></data>
+  <data name="Queries.FilterValue" xml:space="preserve"><value>Filter value</value></data>
+  <data name="Queries.FilterOperator" xml:space="preserve"><value>Operator</value></data>
+  <data name="Queries.SortDirection" xml:space="preserve"><value>Direction</value></data>
+  <data name="Queries.Ascending" xml:space="preserve"><value>Ascending</value></data>
+  <data name="Queries.Descending" xml:space="preserve"><value>Descending</value></data>
+  <data name="DirectQueryStorage" xml:space="preserve"><value>Read the source directly</value></data>
+  <data name="DirectQueryStorageHelp" xml:space="preserve"><value>Queries read the connected source when called. Save to apply this destination change to future reads.</value></data>
+  <data name="Queries.UpdateTool" xml:space="preserve"><value>Update the exposed Tool</value></data>
+  <data name="Queries.ManifestHelp" xml:space="preserve"><value>View the saved Query definition in YAML.</value></data>
+  <data name="Queries.DefaultFieldsHelp" xml:space="preserve"><value>The default Query follows the source model. Duplicate it to customize fields and operations.</value></data>
+  <data name="Queries.NextVersion" xml:space="preserve"><value>Version to publish</value></data>
+  <data name="Queries.PublishSaved" xml:space="preserve"><value>Publish the Query</value></data>
+  <data name="Queries.VersionExists" xml:space="preserve"><value>This version is already published. The next available version has been filled in.</value></data>
+  <data name="Queries.VersionPublished" xml:space="preserve"><value>Query version {0} published.</value></data>
+  <data name="Queries.FieldsHelp" xml:space="preserve"><value>Choose which fields appear in the result and which can be used to filter or sort it.</value></data>
+  <data name="Queries.Default" xml:space="preserve"><value>Default</value></data>
+  <data name="Queries.Publication" xml:space="preserve"><value>Publication</value></data>
+  <data name="Queries.Draft" xml:space="preserve"><value>Current draft</value></data>
+  <data name="Queries.Results" xml:space="preserve"><value>Results</value></data>
+  <data name="Queries.NoAcquisitions" xml:space="preserve"><value>No retained structured acquisition is available. Refresh after an acquisition succeeds.</value></data>
+  <data name="Queries.UnsupportedOperation" xml:space="preserve"><value>Unavailable for this field type</value></data>
+  <data name="Queries.CurrentDefinition" xml:space="preserve"><value>Current definition</value></data>
+  <data name="Queries.NoODataOptions" xml:space="preserve"><value>No OData options</value></data>
+  <data name="Queries.FixedOptionsJson" xml:space="preserve"><value>Fixed options (JSON)</value></data>
+  <data name="Queries.ODataProjectionHelp" xml:space="preserve"><value>Set the output projection in Fields and operations.</value></data>
+  <data name="Queries.Filters" xml:space="preserve"><value>Filters</value></data>
+  <data name="Queries.Sorts" xml:space="preserve"><value>Sort order</value></data>
+  <data name="Queries.AddFilter" xml:space="preserve"><value>Add a filter</value></data>
+  <data name="Queries.AddSort" xml:space="preserve"><value>Add a sort key</value></data>
+  <data name="Queries.RemoveFilter" xml:space="preserve"><value>Remove filter</value></data>
+  <data name="Queries.RemoveSort" xml:space="preserve"><value>Remove sort key</value></data>
+  <data name="Queries.MoveSortUp" xml:space="preserve"><value>Move sort key up</value></data>
+  <data name="Queries.MoveSortDown" xml:space="preserve"><value>Move sort key down</value></data>
+  <data name="Queries.FilterConjunction" xml:space="preserve"><value>All filters must match.</value></data>
+  <data name="Queries.SortPriority" xml:space="preserve"><value>The first key has priority. The following keys break ties.</value></data>
+  <data name="Queries.IsNull" xml:space="preserve"><value>Is null</value></data>
+  <data name="Queries.IsNotNull" xml:space="preserve"><value>Is not null</value></data>
+  <data name="Queries.True" xml:space="preserve"><value>True</value></data>
+  <data name="Queries.False" xml:space="preserve"><value>False</value></data>
+  <data name="Queries.FilterInvalidValue" xml:space="preserve"><value>Enter a value that matches the type of the field {0}.</value></data>
+  <data name="Queries.GuidHelp" xml:space="preserve"><value>UUID in the form 00000000-0000-0000-0000-000000000000.</value></data>
+  <data name="Queries.DateHelp" xml:space="preserve"><value>Date in YYYY-MM-DD format.</value></data>
+  <data name="Queries.DateTimeHelp" xml:space="preserve"><value>ISO 8601 date and time with a time zone.</value></data>
+  <data name="Queries.ErrorTitle" xml:space="preserve"><value>Query error</value></data>
+  <data name="Queries.OpenTool" xml:space="preserve"><value>Open Tool</value></data>
+  <data name="Queries.LinkedTool" xml:space="preserve"><value>Linked Tool</value></data>
+  <data name="Queries.OpenToolSet" xml:space="preserve"><value>Open the source ToolSet</value></data>
+  <data name="Queries.PreviewCriteriaChanged" xml:space="preserve"><value>These are the previous results. Run the Query again to apply the current criteria.</value></data>
 </root>

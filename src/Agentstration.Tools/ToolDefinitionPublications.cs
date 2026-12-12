@@ -29,7 +29,8 @@ public sealed partial class ToolDefinitionService
         foreach (var version in await store.ListAllAsync<ToolDefinitionVersionResource>(ToolResourceKinds.ToolDefinitionVersion, cancellationToken))
         {
             var owner = await GetExactAsync(version.Value.DefinitionName, version.Value.Namespace, version.Value.ScopeRef!.Value, cancellationToken);
-            if (owner is null || owner.Value.Uid != version.Value.DefinitionUid || !owner.Value.Definition.Enabled) continue;
+            if (owner is null || owner.Value.Uid != version.Value.DefinitionUid || !owner.Value.Definition.Enabled
+                || !await IsPublishedRelayAvailableAsync(version.Value.Definition, cancellationToken)) continue;
             result.Add(new(new ToolDefinitionResource
             {
                 ApiVersion = version.Value.ApiVersion,
@@ -69,6 +70,8 @@ public sealed partial class ToolDefinitionService
         var owner = await GetExactAsync(version.DefinitionName, @namespace, version.ScopeRef!.Value, cancellationToken);
         if (owner is null || owner.Value.Uid != version.DefinitionUid || !owner.Value.Definition.Enabled)
             throw new ToolDefinitionInvocationException("tool_definition_disabled", "The owning ToolDefinition is disabled, removed or replaced.");
+        if (!await IsPublishedRelayAvailableAsync(version.Definition, cancellationToken))
+            throw new ToolDefinitionInvocationException("tool_definition_not_found", "The Tool dependency is unavailable or not authorized.");
         return new(new ToolDefinitionResource
         {
             ApiVersion = version.ApiVersion,
@@ -110,12 +113,13 @@ public sealed partial class ToolDefinitionService
         if (properties is RelayToolDefinitionProperties relay)
         {
             source = await ResolveRelaySourceAsync(relay.Target, scope, cancellationToken);
+            var (input, output) = await RelayContractAsync(relay, source, cancellationToken);
             properties = relay with
             {
                 Publish = false,
                 Enabled = true,
-                InputSchema = ToolRelayArguments.PublicSchema(source.Tool.Definition.Schema!.Input, relay.Bindings, relay.InputEnvelope),
-                OutputSchema = source.Tool.Definition.Schema.Output?.Clone(),
+                InputSchema = input,
+                OutputSchema = output,
                 RequiresApproval = relay.RequiresApproval || source.Tool.Definition.RequiresApproval
             };
         }

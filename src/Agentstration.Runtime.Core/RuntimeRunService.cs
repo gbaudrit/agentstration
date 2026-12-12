@@ -50,7 +50,8 @@ public sealed class RuntimeRunService(
         RuntimeExecutionOptions execution,
         RuntimeRunOrigin origin,
         string initiator,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? retryOfRunId = null)
     {
         Validate(agentReference, input, execution, initiator);
         try { _ = scope.Exact; }
@@ -86,6 +87,7 @@ public sealed class RuntimeRunService(
                 Execution = execution,
                 Origin = origin,
                 Initiator = initiator,
+                RetryOfRunId = retryOfRunId,
                 Scope = scope
             },
             Status = new RuntimeRunStatus
@@ -110,8 +112,9 @@ public sealed class RuntimeRunService(
             source.Value.Properties.Input,
             source.Value.Properties.Execution,
             source.Value.Properties.Origin,
-            source.Value.Properties.Initiator,
-            cancellationToken);
+            scope.PrincipalId.ToString("D"),
+            cancellationToken,
+            retryOfRunId: source.Value.Id);
     }
 
     public Task<StoredRuntimeRun?> GetAsync(WorkspaceId workspaceId, string runId, CancellationToken cancellationToken) => runs.GetAsync(workspaceId, runId, cancellationToken);

@@ -330,12 +330,13 @@ query profile/model when its provider implements governed document subsets.
 Discovery is part of the same ToolSet assigned to an Agent. Calling `describe`
 with an empty request lists inputs and their business
 purpose with compact assigned Tool references. Each input exposes its `name`,
-`input` identifier and exact `describeTool`/`describeArguments`. Calling that
-input-level Tool with `{ "request": {} }` retrieves its schemas and detailed
-contracts; its input is fixed and cannot be overridden. Older exposures may use
-the source-wide describe with an exact exposed input identifier or unambiguous
-binding name. `request.snapshotId` selects exact retained Snapshot evidence. The
-system prompt lists assigned discovery Tools, guides the Agent through discovery
+`input` identifier and exact `describeTool`/`describeArguments`. Calling a
+newly published contribution Tool with `{}` retrieves its schemas and data
+Tools. The contribution's identity is fixed. Older exposures may use the
+source-wide describe with an exact exposed input identifier or unambiguous
+binding name. The optional `snapshotId` selects exact retained Snapshot
+evidence. The system prompt lists source overviews and contribution describes
+separately, guides the Agent through discovery
 before first data access, and requires consulting every available input before
 synthesis while reporting coverage gaps. Discovery alone is not data consultation.
 It reuses metadata already obtained for the same version/Snapshot. Invocation

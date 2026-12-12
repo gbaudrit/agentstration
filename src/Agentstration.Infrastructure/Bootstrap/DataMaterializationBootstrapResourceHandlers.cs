@@ -1,0 +1,177 @@
+using System.Text.Json;
+using Agentstration.DataSpaces;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.Schemas.Contracts;
+using Agentstration.Storage;
+using Agentstration.Storage.Contracts;
+
+namespace Agentstration.Infrastructure.Bootstrap;
+
+internal sealed record BootstrapResourceName(string Name, ResourceNamespace? Namespace = null, ResourceScopeRef? ScopeRef = null)
+{
+    internal ScopedResourceAddress Address(string kind, ResourceScopeRef scope, ResourceNamespace ns) =>
+        new(ScopeRef ?? scope, Namespace ?? ns, kind, Name);
+}
+
+internal sealed record BootstrapMaterializationName(string Name, string Version, ResourceNamespace? Namespace = null, ResourceScopeRef? ScopeRef = null)
+{
+    internal ScopedResourceAddress Address(ResourceScopeRef scope, ResourceNamespace ns) =>
+        new(ScopeRef ?? scope, Namespace ?? ns, DataMaterializationKinds.DataMaterialization, Name);
+}
+
+internal sealed class DataMaterializationBootstrapResourceHandler(DataMaterializationService service, ISchemaBindingResolver bindings)
+    : IBootstrapResourceHandler
+{
+    private static readonly JsonSerializerOptions Json = JsonSerializerOptions.Web;
+    public string Kind => DataMaterializationKinds.DataMaterialization;
+    public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
+    public bool SupportsProfileScope(BootstrapProfileScope profileScope) => true;
+
+    public async Task<BootstrapResourcePlanResult> PlanAsync(BootstrapResourceDocument resource,
+        BootstrapResourceOperationContext operation, BootstrapPlanningContext planning, CancellationToken ct)
+    {
+        var declared = Parse(resource);
+        var scope = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
+        var ns = resource.Metadata.Namespace;
+        if (await FindVersionAsync(declared, scope, ns, resource.Metadata.Name, ct) is not null)
+            return new(BootstrapResourceDisposition.Skip);
+        var resolver = new BootstrapPlannedSchemaBindings(bindings, planning, operation);
+        var result = declared.Effective is { } effective
+            ? await service.PreviewEffectiveAsync(effective, scope, ns, resolver, ct)
+            : await service.PreviewAsync(new(declared.Draft!, scope, ns), resolver, ct);
+        if (result.Fingerprint is null || result.Mapping is null || result.Target is null)
+            return new(BootstrapResourceDisposition.Invalid, result.Diagnostics.Select(issue => new BootstrapResourcePlanDetail(
+                Kind, resource.Metadata.Name, BootstrapResourceDisposition.Invalid, $"{issue.SchemaPointer} {issue.Code}: {issue.Message}")).ToArray());
+        _ = WorkspaceBootstrapResource.Created(planning, Kind, resource.Metadata.Name, ns, resource);
+        return new(BootstrapResourceDisposition.Create, [new(Kind, resource.Metadata.Name, BootstrapResourceDisposition.Create,
+            JsonSerializer.Serialize(new { declared.Version, Model = result.Target.Content, result.Mapping, result.Fingerprint }, Json))]);
+    }
+
+    public async Task<BootstrapResourceApplyResult> ApplyAsync(BootstrapResourceDocument resource,
+        BootstrapResourceOperationContext operation, CancellationToken ct)
+    {
+        var declared = Parse(resource);
+        var scope = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
+        var ns = resource.Metadata.Namespace;
+        if (await FindVersionAsync(declared, scope, ns, resource.Metadata.Name, ct) is not null)
+            return BootstrapResourceApplyResult.Skipped;
+        var existing = await service.FindAsync(scope, ns, resource.Metadata.Name, ct);
+        if (declared.Effective is { } effective)
+        {
+            await service.PublishEffectiveAsync(resource.Metadata.Name, declared.DisplayName, declared.Version, effective,
+                scope, ns, existing?.ETag, null, ct);
+            return BootstrapResourceApplyResult.Created;
+        }
+        var design = new DataMaterializationPreviewRequest(declared.Draft!, scope, ns);
+        var preview = await service.PreviewAsync(design, ct);
+        if (preview.Fingerprint is null)
+            throw new InvalidOperationException("bootstrap_materialization_invalid");
+        await service.PublishAsync(new(resource.Metadata.Name, declared.DisplayName, declared.Version, design, preview.Fingerprint, existing?.ETag), ct);
+        return BootstrapResourceApplyResult.Created;
+    }
+
+    private async Task<DataMaterializationVersion?> FindVersionAsync(Declaration declared, ResourceScopeRef scope, ResourceNamespace ns,
+        string name, CancellationToken ct)
+    {
+        var resource = await service.FindAsync(scope, ns, name, ct);
+        var version = resource?.Value.Versions.SingleOrDefault(value => value.Version == declared.Version);
+        if (version is not null && version.AuthoringDigest != (declared.Effective is { } effective
+            ? DataMaterializationService.AuthoringDigest(effective) : DataMaterializationService.AuthoringDigest(declared.Draft)))
+            throw new InvalidOperationException("bootstrap_materialization_version_conflict");
+        return version;
+    }
+
+    private static Declaration Parse(BootstrapResourceDocument resource)
+    {
+        var declaration = resource.Definition.Deserialize<Declaration>(Json);
+        return declaration is not null && (declaration.Draft is null) != (declaration.Effective is null)
+            ? declaration : throw new InvalidOperationException("bootstrap_materialization_required");
+    }
+
+    internal sealed record Declaration(string DisplayName, string Version,
+        DataMaterializationDraft? Draft = null, DataMaterializationEffectiveDefinition? Effective = null);
+}
+
+internal sealed class DataSpaceBootstrapResourceHandler(DataSpaceService spaces, DataMaterializationService materializations,
+    DataMaterializationBindingService bindings, StorageManagementService storages) : IBootstrapResourceHandler
+{
+    public string Kind => DataSpaceResourceKinds.DataSpace;
+    public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
+    public bool SupportsProfileScope(BootstrapProfileScope profileScope) => true;
+
+    public async Task<BootstrapResourcePlanResult> PlanAsync(BootstrapResourceDocument resource,
+        BootstrapResourceOperationContext operation, BootstrapPlanningContext planning, CancellationToken ct)
+    {
+        var declared = Parse(resource);
+        var scope = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
+        var ns = resource.Metadata.Namespace;
+        var storage = declared.Storage.Address(StorageResourceKinds.Storage, scope, ns);
+        var model = declared.Materialization.Address(scope, ns);
+        if (await storages.GetExactAsync(storage.ScopeRef, storage.Namespace, storage.Name, ct) is null && !Planned(planning, storage, scope))
+            throw new InvalidOperationException("bootstrap_data_space_storage_unavailable");
+        var definition = await materializations.FindAsync(model.ScopeRef, model.Namespace, model.Name, ct);
+        var version = definition?.Value.Versions.SingleOrDefault(candidate => candidate.Version == declared.Materialization.Version);
+        if (version is null && !Planned(planning, model, scope))
+            throw new InvalidOperationException("bootstrap_data_space_materialization_unavailable");
+        var previous = await FindAsync(scope, ns, resource.Metadata.Name, ct);
+        var revision = previous?.ModelRevisions.SingleOrDefault(candidate => candidate.Version == declared.ModelVersion);
+        if (revision is not null)
+        {
+            if (version is null || !DataMaterializationService.SameDefinition(revision.Model, version.Target)
+                || previous!.Definition.Storage.Storage != storage)
+                return new(BootstrapResourceDisposition.Conflict);
+            return new(BootstrapResourceDisposition.Skip);
+        }
+        if (previous is { ModelRevisions.Count: > 0 })
+            return new(BootstrapResourceDisposition.Conflict);
+        _ = WorkspaceBootstrapResource.Created(planning, Kind, resource.Metadata.Name, ns, resource);
+        return new(BootstrapResourceDisposition.Create, [new(Kind, resource.Metadata.Name, BootstrapResourceDisposition.Create,
+            $"Adopt {model.Name} {declared.Materialization.Version} as {declared.ModelVersion} on {storage.Name}.")]);
+    }
+
+    public async Task<BootstrapResourceApplyResult> ApplyAsync(BootstrapResourceDocument resource,
+        BootstrapResourceOperationContext operation, CancellationToken ct)
+    {
+        var declared = Parse(resource);
+        var scope = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
+        var ns = resource.Metadata.Namespace;
+        var storage = declared.Storage.Address(StorageResourceKinds.Storage, scope, ns);
+        var physical = (await storages.GetExactAsync(storage.ScopeRef, storage.Namespace, storage.Name, ct))?.Value
+            ?? throw new InvalidOperationException("bootstrap_data_space_storage_unavailable");
+        var reference = new StorageRevisionReference(storage, physical.Uid, physical.Generation, StorageDigests.Binding(physical.Definition));
+        var previous = await FindAsync(scope, ns, resource.Metadata.Name, ct);
+        var materialization = await ResolveReferenceAsync(materializations, declared.Materialization, scope, ns, ct);
+        var create = new CreateDataSpaceRequest(resource.Metadata.Name, new(declared.DisplayName, reference, declared.Description), scope, ns);
+        await bindings.BindAsync(new(materialization, NewSpace: create, ModelVersion: declared.ModelVersion,
+            SharedSchema: declared.SharedSchema), ct);
+        return previous?.ModelRevisions.Any(version => version.Version == declared.ModelVersion) == true
+            ? BootstrapResourceApplyResult.Skipped : BootstrapResourceApplyResult.Created;
+    }
+
+    internal static async Task<DataMaterializationReference> ResolveReferenceAsync(DataMaterializationService materializations,
+        BootstrapMaterializationName reference, ResourceScopeRef scope, ResourceNamespace ns, CancellationToken ct)
+    {
+        var address = reference.Address(scope, ns);
+        var definition = (await materializations.FindAsync(address.ScopeRef, address.Namespace, address.Name, ct))?.Value
+            ?? throw new InvalidOperationException("bootstrap_materialization_unavailable");
+        var version = definition.Versions.SingleOrDefault(candidate => candidate.Version == reference.Version)
+            ?? throw new InvalidOperationException("bootstrap_materialization_version_unavailable");
+        return DataMaterializationService.Reference(definition, version);
+    }
+
+    internal static bool Planned(BootstrapPlanningContext planning, ScopedResourceAddress address, ResourceScopeRef scope) =>
+        address.ScopeRef == scope && WorkspaceBootstrapResource.IsAvailable(planning, address.Kind, address.Name, address.Namespace);
+
+    private async Task<DataSpaceResource?> FindAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct)
+    {
+        try { return (await spaces.GetAsync(scope, ns, name, ct)).Value; }
+        catch (DataSpaceException error) when (error.Code == "data_space_not_found") { return null; }
+    }
+
+    private static Declaration Parse(BootstrapResourceDocument resource) => resource.Definition.Deserialize<Declaration>(JsonSerializerOptions.Web)
+        ?? throw new InvalidOperationException("bootstrap_data_space_required");
+
+    private sealed record Declaration(string DisplayName, BootstrapResourceName Storage, BootstrapMaterializationName Materialization,
+        string ModelVersion, string? Description = null, CreateMaterializationSchema? SharedSchema = null);
+}

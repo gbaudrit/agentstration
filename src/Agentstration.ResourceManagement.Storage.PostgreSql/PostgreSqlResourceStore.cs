@@ -195,7 +195,7 @@ public sealed class PostgreSqlResourceStore(
         return new(document.Uid, ResourceScopeRef.Parse(document.Scope.Ref),
             ResourceNamespace.Parse(document.Namespace), document.Kind, document.Name, generation, version, document.ETag)
         {
-            AccessPolicySource = (await LoadOperationAccessSourcesAsync(context, [document], cancellationToken))
+            AccessPolicySource = (await LoadAccessPolicySourcesAsync(context, [document], cancellationToken))
                 .GetValueOrDefault(document.Uid).Identity
         };
     }
@@ -691,7 +691,7 @@ public sealed class PostgreSqlResourceStore(
         };
         if (targetRef == default) return candidates;
         var tenantRef = ResourceScopeRef.Tenant(requestContext.Current.TenantId);
-        var sources = await LoadOperationAccessSourcesAsync(context,
+        var sources = await LoadAccessPolicySourcesAsync(context,
             candidates.Where(value => value.Scope.Ref != targetRef.Value), cancellationToken);
         var ancestorUids = candidates.Where(value => value.Scope.Ref != targetRef.Value)
             .Select(value => sources.TryGetValue(value.Uid, out var source) ? source.Document.Uid : value.Uid)
@@ -710,23 +710,37 @@ public sealed class PostgreSqlResourceStore(
     }
 
     private static async Task<Dictionary<Guid, (ControlPlaneDocument Document, ResourceAccessIdentity Identity)>>
-        LoadOperationAccessSourcesAsync(ResourceManagementDbContext context,
+        LoadAccessPolicySourcesAsync(ResourceManagementDbContext context,
             IEnumerable<ControlPlaneDocument> documents, CancellationToken cancellationToken)
     {
-        var operations = documents.Where(value => value.Kind == ConnectedServiceResourceKinds.ConnectedServiceOperation)
+        var candidates = documents.ToArray();
+        var operations = candidates.Where(value => value.Kind == ConnectedServiceResourceKinds.ConnectedServiceOperation)
             .Select(value => Deserialize<ConnectedServiceOperationResource>(value).Value).ToArray();
+        var projections = candidates.Where(value => value.Kind is "Tool" or "ToolDefinition" or "ToolDefinitionVersion")
+            .Select(value => (Document: value, Source: ResourceAccessPolicyLink.Read(value.Payload)))
+            .Where(value => value.Source.HasValue).ToArray();
         var result = new Dictionary<Guid, (ControlPlaneDocument, ResourceAccessIdentity)>();
-        if (operations.Length == 0) return result;
-        var serviceUids = operations.Select(value => value.Definition.Service.ServiceUid).Distinct().ToArray();
-        var services = await context.Documents.AsNoTracking().Include(value => value.Scope)
-            .Where(value => value.Kind == ConnectedServiceResourceKinds.ConnectedService && serviceUids.Contains(value.Uid))
-            .ToDictionaryAsync(value => value.Uid, cancellationToken);
+        if (operations.Length == 0 && projections.Length == 0) return result;
+        var sourceUids = operations.Select(value => value.Definition.Service.ServiceUid)
+            .Concat(projections.Select(value => value.Source!.Value.Uid)).Distinct().ToArray();
+        var sources = await context.Documents.AsNoTracking().Include(value => value.Scope)
+            .Where(value => sourceUids.Contains(value.Uid)).ToDictionaryAsync(value => value.Uid, cancellationToken);
         foreach (var operation in operations)
         {
-            if (services.TryGetValue(operation.Definition.Service.ServiceUid, out var document)
+            if (sources.TryGetValue(operation.Definition.Service.ServiceUid, out var document)
+                && document.Kind == ConnectedServiceResourceKinds.ConnectedService
                 && ConnectedServiceOperationAccessPolicy.GetSource(operation,
                     Deserialize<ConnectedServiceResource>(document).Value) is { } identity)
                 result.Add(operation.Uid, (document, identity));
+        }
+        foreach (var (projection, link) in projections)
+        {
+            var (uid, kind) = link!.Value;
+            if (sources.TryGetValue(uid, out var source) && source.Uid != projection.Uid
+                && source.Kind == kind && source.Kind is not ("Tool" or "ToolDefinition" or "ToolDefinitionVersion")
+                && source.Scope.Ref == projection.Scope.Ref && source.Namespace == projection.Namespace)
+                result.Add(projection.Uid, (source, new(uid, ResourceScopeRef.Parse(source.Scope.Ref),
+                    ResourceNamespace.Parse(source.Namespace), source.Kind)));
         }
         return result;
     }

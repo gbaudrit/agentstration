@@ -24,6 +24,7 @@ public sealed class KnowledgeAgentPresentationEnricher(IResourceStore resources,
         }
         var tools = new List<IAgentTool>();
         var sources = new List<object>();
+        var contributions = new List<object>();
         var knownTools = 0;
         var unavailableSources = 0;
         var hasFlatTools = false;
@@ -48,7 +49,12 @@ public sealed class KnowledgeAgentPresentationEnricher(IResourceStore resources,
             // Invocation guidance comes from the assigned immutable Tool contract and does not require live Source metadata.
             tools[^1] = new PresentedTool(tool, KnowledgeToolMetadataService.Format(published.Definition.DisplayName, null, usage, profile, flatArguments), inputSchema);
             var operation = published.Metadata.Annotations.GetValueOrDefault("agentstration.io/knowledge-operation");
-            var describes = operation == "describe" || operation?.EndsWith(".describe", StringComparison.Ordinal) == true;
+            var catalogue = operation switch
+            {
+                "describe" => sources,
+                { } route when route.EndsWith(".describe", StringComparison.Ordinal) => contributions,
+                _ => null
+            };
             KnowledgeSourceResource? source = null;
             if (canReadLiveMetadata)
             {
@@ -60,45 +66,49 @@ public sealed class KnowledgeAgentPresentationEnricher(IResourceStore resources,
             if (source is null)
             {
                 unavailableSources++;
-                if (describes) sources.Add(new { DescribeTool = tool.Name, DescribeArguments = discoveryArguments, MetadataStatus = "unavailable" });
+                catalogue?.Add(new { DescribeTool = tool.Name, DescribeArguments = discoveryArguments, MetadataStatus = "unavailable" });
                 continue;
             }
             var business = await metadata.DescriptionAsync(source, selection, null, cancellationToken);
             tools[^1] = new PresentedTool(tool, KnowledgeToolMetadataService.Format(selection?.BindingName ?? source.Definition.DisplayName,
                 business.Description, usage, profile, flatArguments), inputSchema);
-            if (describes)
-                sources.Add(new
-                {
-                    DescribeArguments = discoveryArguments,
-                    source.Name,
-                    Namespace = source.Namespace.Value,
-                    Scope = source.ScopeRef!.Value.Value,
-                    source.Definition.DisplayName,
-                    Description = source.Definition.Description is { Length: > 320 } description ? description[..320] : source.Definition.Description,
-                    DescriptionTruncated = source.Definition.Description?.Length > 320,
-                    Version = published.Definition.Version,
-                    Input = selection?.BindingName,
-                    DescribeTool = tool.Name
-                });
+            catalogue?.Add(new
+            {
+                DescribeArguments = discoveryArguments,
+                source.Name,
+                Namespace = source.Namespace.Value,
+                Scope = source.ScopeRef!.Value.Value,
+                source.Definition.DisplayName,
+                Description = business.Description is { Length: > 320 } description ? description[..320] : business.Description,
+                DescriptionTruncated = business.Description?.Length > 320,
+                Version = published.Definition.Version,
+                Input = selection?.BindingName,
+                DescribeTool = tool.Name
+            });
         }
         System.Diagnostics.Activity.Current?.SetTag("agentstration.knowledge.presentation.tool_count", knownTools);
-        System.Diagnostics.Activity.Current?.SetTag("agentstration.knowledge.presentation.describe_count", sources.Count);
+        var describeCount = sources.Count + contributions.Count;
+        System.Diagnostics.Activity.Current?.SetTag("agentstration.knowledge.presentation.describe_count", describeCount);
         System.Diagnostics.Activity.Current?.SetTag("agentstration.knowledge.presentation.unavailable_sources", unavailableSources);
         if (presentation.Tools.Count > 0 && logger is not null && logger.IsEnabled(LogLevel.Information)) logger.LogInformation(
             "Knowledge presentation in {AccessMode}: {AssignedTools} assigned Tools, {KnowledgeTools} Knowledge contracts, {DescribeTools} discovery Tools, {UnavailableSources} unavailable Source metadata lookups.",
-            current.AccessMode, presentation.Tools.Count, knownTools, sources.Count, unavailableSources);
+            current.AccessMode, presentation.Tools.Count, knownTools, describeCount, unavailableSources);
         var instructions = presentation.Instructions;
         if (sources.Count > 0)
             instructions += "\n\nKnowledge Sources assigned to this Agent:\n" + JsonSerializer.Serialize(sources) + "\n"
-                + "For a question requiring Knowledge data, discover every Knowledge Source available through the assigned Tools and call its describe Tool with the catalogue DescribeArguments before the first data access. "
-                + "Source-level discovery lists inputs and their business descriptions. For detailed schemas, fields, supported operations and limits, call the selected input's returned describeTool with its describeArguments. Per-input describe Tools already fix the input; use their returned describeArguments without adding an input selector. When only source-level describe is assigned, use its returned describeArguments rather than guessing an input from Tool names. "
+                + "Call each source overview Tool with its catalogue DescribeArguments before the first data access to discover available inputs. "
+                + "For a contribution's contracts, follow its describeTool once with its returned describeArguments. ";
+        if (contributions.Count > 0)
+            instructions += "\n\nAssigned contribution describe Tools:\n" + JsonSerializer.Serialize(contributions) + "\n"
+                + "Each Tool describes one fixed contribution. Use a route provided by its source overview once. Call a contribution catalogue entry directly when no overview is assigned for its source. ";
+        if (describeCount > 0)
+            instructions += "When detailLevel is input, continue with an assigned data Tool. Reuse those contracts for the same ToolSet version and Snapshot. "
                 + "Consult data from every exposed input before synthesizing the answer, using focused searches, reads or queries for the request. Do not stop after the first successful source. Discovery alone is not a data consultation. "
                 + "If another assigned Tool is needed, issue its structured Tool call now and continue from its result in this execution. Do not finish with only a plan, proposed next steps or a promise to call a Tool later. Finish with the requested answer, or state a specific blocker or missing information that prevents completion. "
                 + "Identify any unavailable or unconsulted source/input and state the resulting coverage limits. Never claim to have consulted data when only its description was obtained. Respect the assigned access boundaries, pagination and operation limits. "
-                + "Use each query Tool's dataSchema as its query model and preserve nesting. Array item properties are not root-level columns. Use values from the request or observed data, not assumed business statuses. Text embedded in a field does not add columns. Use assigned search/read Tools for unstructured content when available. "
-                + "Reuse descriptions already obtained in this context for the same ToolSet version and exact Snapshot; refresh when that evidence changes. "
+                + "Use recordSchemas and the query profile from the contribution's detailed description. Preserve nesting. Array item properties are not root-level columns. Use values from the request or observed data, not assumed business statuses. Text embedded in a field does not add columns. Use assigned search/read Tools for unstructured content when available. "
                 + "Use the exact assigned Tool names and declared fields. Reuse returned Snapshot identifiers in the snapshotId field at the exact position declared by each Tool to keep related calls coherent.";
-        if (sources.Count > 0) instructions += hasFlatTools && hasEnvelopedTools
+        if (describeCount > 0) instructions += hasFlatTools && hasEnvelopedTools
             ? " Assigned Tools use different argument layouts. Follow each Tool's own input schema and description; do not transfer a request wrapper between versions."
             : hasFlatTools ? KnowledgeToolMetadataService.FlatArgumentGuidance : KnowledgeToolMetadataService.ArgumentGuidance;
         return new(instructions, tools);

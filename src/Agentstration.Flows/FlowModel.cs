@@ -7,6 +7,7 @@ namespace Agentstration.Flows;
 public static class FlowMetadataKeys
 {
     public const string Contract = "flow.contract";
+    public const string AuthorityCoordinated = "flow.authorityCoordinated";
 }
 
 public readonly record struct FlowId(string Value, ResourceNamespace Namespace = default)

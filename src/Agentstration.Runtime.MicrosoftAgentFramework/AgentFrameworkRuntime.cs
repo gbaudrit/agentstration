@@ -312,18 +312,27 @@ public sealed class AgentFrameworkRuntimeFactory(
                 .Select(value => value.CallContent.CallId)
                 .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
             var callId = nativeCallId ?? StableCallId(template, tool, serializedArguments);
-            return await pipeline.ExecuteAsync(template with
+            try
             {
-                ToolCallId = callId,
-                InvocationId = Guid.NewGuid().ToString("N"),
-                ToolId = tool.Id,
-                ToolNamespace = tool.Namespace,
-                ToolName = tool.Name,
-                ToolProviderId = tool.ProviderId,
-                ToolProviderNamespace = tool.ProviderNamespace,
-                ExternalToolId = tool.ExternalId,
-                Arguments = serializedArguments
-            }, cancellationToken);
+                return await pipeline.ExecuteAsync(template with
+                {
+                    ToolCallId = callId,
+                    InvocationId = Guid.NewGuid().ToString("N"),
+                    ToolId = tool.Id,
+                    ToolNamespace = tool.Namespace,
+                    ToolName = tool.Name,
+                    ToolProviderId = tool.ProviderId,
+                    ToolProviderNamespace = tool.ProviderNamespace,
+                    ExternalToolId = tool.ExternalId,
+                    Arguments = serializedArguments
+                }, cancellationToken);
+            }
+            catch (Exception exception) when (exception is IPublicToolDiagnostic { IsPublicDiagnostic: true }
+                && !template.TransientPayloads && !template.HasSensitiveArguments)
+            {
+                var diagnostic = (IPublicToolDiagnostic)exception;
+                return new { state = "failed", error = new { code = diagnostic.Code, message = diagnostic.Message } };
+            }
         }
 
         private static string StableCallId(

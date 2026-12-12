@@ -1,0 +1,22 @@
+.data-space-model-schema {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    min-inline-size: 0;
+}
+
+.data-space-model-schema ::deep .form-section {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.data-space-schema-json {
+    max-block-size: 32rem;
+    max-inline-size: 100%;
+    overflow: auto;
+    margin: 0;
+    padding: 1rem;
+    border-radius: .5rem;
+    background: var(--surface-2);
+    font-size: .875rem;
+    line-height: 1.5;
+}

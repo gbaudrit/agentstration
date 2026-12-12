@@ -38,7 +38,7 @@
         "definition/configuration" => @<ToolSetResourceSummary Resource="toolSet!" ShowIdentity="false" ConfigurationInitiallyCollapsed="false" />,
         _ => throw new ArgumentOutOfRangeException(nameof(path))
     };
-    private RenderFragment Versions => @<div>
+    private RenderFragment Versions => @<div class="resource-editor-view toolset-versions">
     <FormSection Title="@T("PublishedVersions")" Eyebrow="@T("Publication")" Description="@T("PinnedHelp")" TestId="toolset-versions"><ChildContent>
         @if (versions.Count == 0) { <p class="muted">@T("NoVersions")</p> }
         @foreach (var version in versions.OrderByDescending(value => value.PublishedAt))

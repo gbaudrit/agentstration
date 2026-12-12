@@ -20,6 +20,13 @@ public sealed partial class FlowRunService
         var root = string.Equals(rootId, requested.Value.Id, StringComparison.Ordinal)
             ? requested
             : await RequiredAsync(rootId, scope, cancellationToken);
+        if (root.Value.CausalParentStepName is { } owner && root.Value.ParentFlowRunId is { } parentId)
+        {
+            var parent = await GetAsync(parentId, scope, cancellationToken);
+            if (parent?.Value.AuthorityCoordinated == true && SameCoordinationScope(parent.Value.Scope, root.Value.Scope)
+                && parent.Value.Steps.Any(step => step.StepName == owner && step.ChildFlowRunIds.Contains(root.Value.Id)))
+                root = parent;
+        }
         var flattened = await FlattenCausalityAsync(root.Value, scope, cancellationToken);
         var page = flattened.Skip(skip).Take(take).ToArray();
         return new FlowRunCausalityPage(
@@ -42,16 +49,16 @@ public sealed partial class FlowRunService
         CancellationToken cancellationToken)
     {
         var result = new List<FlowRunCausalityNode>();
-        var queue = new Queue<(FlowRun Run, string? ParentStepName)>();
+        var queue = new Queue<(FlowRun Run, string? ParentStepName, int Depth)>();
         var visited = new HashSet<string>(StringComparer.Ordinal);
-        queue.Enqueue((root, null));
+        queue.Enqueue((root, null, 0));
 
         while (queue.TryDequeue(out var current))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!visited.Add(current.Run.Id)) continue;
             var events = await ListEventsAsync(scope, current.Run.Id, 0, cancellationToken);
-            result.Add(ProjectCausalityNode(current.Run, current.ParentStepName, events));
+            result.Add(ProjectCausalityNode(current.Run, current.ParentStepName, events) with { NestingDepth = current.Depth });
 
             foreach (var step in current.Run.Steps)
             {
@@ -61,12 +68,15 @@ public sealed partial class FlowRunService
                 foreach (var childRunId in childRunIds)
                 {
                     var child = await GetAsync(childRunId!, scope, cancellationToken);
-                    if (child is null
-                        || child.Value.ParentFlowRunId != current.Run.Id
-                        || child.Value.RootFlowRunId != root.Id
-                        || child.Value.NestingDepth != current.Run.NestingDepth + 1)
+                    if (child is null || child.Value.ParentFlowRunId != current.Run.Id)
                         continue;
-                    queue.Enqueue((child.Value, step.StepName));
+                    var authorityChild = current.Run.AuthorityCoordinated && child.Value.CausalParentStepName == step.StepName
+                        && child.Value.RootFlowRunId is null && child.Value.NestingDepth == 0
+                        && SameCoordinationScope(child.Value.Scope, current.Run.Scope);
+                    var engineChild = child.Value.RootFlowRunId == (current.Run.RootFlowRunId ?? current.Run.Id)
+                        && child.Value.NestingDepth == current.Run.NestingDepth + 1;
+                    if (!authorityChild && !engineChild) continue;
+                    queue.Enqueue((child.Value, step.StepName, current.Depth + 1));
                 }
             }
         }

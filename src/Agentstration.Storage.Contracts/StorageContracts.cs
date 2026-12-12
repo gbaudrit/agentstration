@@ -169,6 +169,9 @@ public interface IStorageUsageProvider
 {
     Task<IReadOnlyList<StorageUsage>> GetUsagesAsync(ScopedResourceAddress storage,
         CancellationToken cancellationToken = default);
+
+    async Task<bool> IsInUseAsync(ScopedResourceAddress storage, CancellationToken cancellationToken) =>
+        (await GetUsagesAsync(storage, cancellationToken)).Count > 0;
 }
 
 public sealed record CreateStorageRequest(string Name, StorageProperties Properties,

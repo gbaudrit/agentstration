@@ -11,46 +11,56 @@
 @{ var presentations = Presentations; }
 <ConsoleResourceDetailsTemplate CollectionHref="/knowledge-sources" CollectionLabel="@T("Title")" Resource="source" RequestedAddress="@ResourceAddress.Create(SourceNamespace, KnowledgeResourceKinds.KnowledgeSource, Name)"
     ResourceIdentity="@($"{loadedKey}|{source?.Uid}")" Name="@(source?.Definition.DisplayName ?? Name)" ResourceType="@T("KnowledgeSource")" Domain="knowledge" IconName="database"
-    Description="@source?.Definition.Description" SectionState="sectionState" SectionPresentations="presentations" AdditionalSections="BusinessSections" LoadState="loadState"
+    Description="@source?.Definition.Description" SectionState="sectionState" SectionPresentations="presentations" DefinitionSections="DefinitionSections" AdditionalSections="BusinessSections" LoadState="loadState"
     OnRetry="RefreshResourceAsync" OnRefresh="RefreshResourceAsync" HasDraft="HasDraft" HasAdditionalDraft="businessTouched" Busy="@(busy || resourceRefreshing)"
     DefinitionReadOnlyReason="@(CanEdit ? null : ResourceReadOnlyReason.InsufficientPermissions)" Feedback="Feedback"
     Enabled="source?.Definition.Enabled" EnabledChanged="ToggleEnabledAsync" EnabledDisabled="@(!CanEdit || busy || resourceRefreshing)" EnabledTestId="knowledge-source-enabled"
     Yaml="@rawYaml" YamlChanged="value => rawYaml = value" YamlReadOnly="@(!CanEdit || DefinitionDirty)" YamlError="@rawError" YamlInputTestId="knowledge-source-yaml-source"
     YamlTitle="@T("KnowledgeSourceYaml")" YamlDescription="@T("KnowledgeSourceYamlHelp")" TestId="resource-knowledge-source-details" SectionTestIdPrefix="knowledge-source">
     <Actions>@if (CanEdit) { <button class="button-danger" type="button" disabled="@busy" data-testid="knowledge-source-delete" @onclick="() => confirmDelete = true">@T("Delete")</button> }</Actions>
-    <OverviewMetrics>@if (source is not null && readiness is not null) {         <section class="metric-grid" aria-label="@T("Readiness")">
+    <OverviewMetrics>@if (source is not null && readiness is not null) {
             <MetricCard Label="@T("Readiness")" Value="@T(readiness.Ready ? "Ready" : "NotReady")" Detail="@(IsUnresolvedDraft ? T("DisabledDraftNotReady") : readiness.Issues.Count == 0 ? T("NoIssues") : string.Join(" · ", readiness.Issues))" Status="@(readiness.Ready ? UiStatus.Success : UiStatus.Warning)" />
             <MetricCard Label="@T("Generation")" Value="@source.Generation.ToString()" Detail="@T(source.Definition.Enabled ? "Enabled" : "Disabled")" Status="@(source.Definition.Enabled ? UiStatus.Info : UiStatus.Warning)" />
-            <MetricCard Label="@T("ActiveSnapshot")" Value="@(ActiveSnapshot is null ? T("None") : ShortMetricIdentifier(ActiveSnapshot.Snapshot.Name))" Detail="@T("SnapshotCount", snapshots.Count)" HelpText="@ActiveSnapshot?.Snapshot.Name" Status="@(ActiveSnapshot is null ? UiStatus.Warning : UiStatus.Success)" Url="@(ActiveSnapshot is null ? null : SnapshotsUrl)" />
+            <MetricCard Label="@T("ActiveSnapshot")" Value="@(ActiveSnapshot?.Snapshot.Name ?? T("None"))" TruncateValue Detail="@T("SnapshotCount", snapshots.Count)" HelpText="@ActiveSnapshot?.Snapshot.Name" Status="@(ActiveSnapshot is null ? UiStatus.Warning : UiStatus.Success)" Url="@(ActiveSnapshot is null ? null : SnapshotsUrl)" />
             <MetricCard Label="@T("ToolExposure")" Value="@(exposure is null ? T("NotPublished") : exposure.ToolSetVersion)" Detail="@(exposure is null ? T("ExposureHelp") : $"{exposure.ToolSet.Name} · {exposure.Operations.Count} {T("Operations")}")" Status="@(exposure is null ? UiStatus.Neutral : UiStatus.Success)" />
-        </section> }</OverviewMetrics>
-    <OverviewSummary Context="identity">@if (source is not null) { <KnowledgeSourceResourceSummary Resource="source" Identity="identity"><AdditionalContent>@if (source is not null && readiness is not null) {
-        <section class="panel form-section knowledge-flow-composition">
-            <div class="panel-header"><div><p class="eyebrow">@T("FlowBindings")</p><h2>@T("ResolvedFlows")</h2><p>@T("ResolvedFlowsHelp")</p></div></div>
-            <div class="knowledge-flow-grid">
-                @if (readiness.Projection is { } projection)
-                {
-                    <a class="knowledge-flow-card" href="@FlowUrl(projection)" data-testid="knowledge-projection-flow-link"><span class="knowledge-composition-icon"><UiIcon Name="workflow" /></span><span><small>@T("ProjectionFlow")</small><strong>@projection.Name</strong><code>@FlowIdentity(projection)</code></span><UiIcon Name="arrow-right" /></a>
-                }
-                @if (readiness.Retrieval is { } retrieval)
-                {
-                    <a class="knowledge-flow-card" href="@FlowUrl(retrieval)" data-testid="knowledge-retrieval-flow-link"><span class="knowledge-composition-icon"><UiIcon Name="search" /></span><span><small>@T("RetrievalFlow")</small><strong>@retrieval.Name</strong><code>@FlowIdentity(retrieval)</code></span><UiIcon Name="arrow-right" /></a>
-                }
-            </div>
-            @if (readiness.DataSources is { Count: > 0 } inputReadiness)
-            {
-                <CollectionView TItem="KnowledgeDataSourceBindingReadiness" Items="inputReadiness" InformationLabels="@(new string[] { T("DataSource"), T("TransformationFlowOptional") })" IdentityLabel="@T("BindingName")" StateLabel="@T("State")">
-        <Identity Context="item">
-<strong>@item.Name</strong></Identity>
-        <State Context="item">
-<StatusBadge Text="@T(item.Ready ? "Ready" : "NotReady")" Status="@(item.Ready ? UiStatus.Success : UiStatus.Warning)" />@if (item.Issue is not null) { <small>@(IsUnresolvedDraft ? T("DisabledDraftNotReady") : item.Issue)</small> }</State>
-        <Information Context="item">
-            <CollectionValue Label="@T("DataSource")"><code>@(item.DataSourceUid?.ToString("D") ?? "—")</code></CollectionValue>
-            <CollectionValue Label="@T("TransformationFlowOptional")">@TransformationLabel(item)</CollectionValue>
-        </Information>
-    </CollectionView>
-            }
-        </section> }</AdditionalContent></KnowledgeSourceResourceSummary> }</OverviewSummary>
+        }</OverviewMetrics>
+    <OverviewSummary Context="identity">
+        @if (source is not null)
+        {
+            <KnowledgeSourceResourceSummary Resource="source" Identity="identity">
+                <AdditionalContent>
+                    <SourcePipeline Title="@T("KnowledgeComposition")" Stages="ProjectionStages" TestId="knowledge-composition" />
+                    @if (readiness?.DataSources is { Count: > 0 } inputs)
+                    {
+                        <FormSection Title="@T("DataSourceBindings")" TestId="knowledge-input-bindings">
+                            <CollectionView TItem="KnowledgeDataSourceBindingReadiness" Items="inputs" Compact
+                                IdentityLabel="@T("BindingName")" StateLabel="@T("State")"
+                                InformationLabels="@(new[] { T("DataSource"), T("TransformationFlowOptional") })">
+                                <Identity Context="item"><strong>@item.Name</strong></Identity>
+                                <State Context="item">
+                                    <StatusBadge Text="@T(item.Ready ? "Ready" : "NotReady")" Status="@(item.Ready ? UiStatus.Success : UiStatus.Warning)" />
+                                    @if (item.Issue is not null) { <small>@(IsUnresolvedDraft ? T("DisabledDraftNotReady") : item.Issue)</small> }
+                                </State>
+                                <Information Context="item">
+                                    <CollectionValue Label="@T("DataSource")">
+                                        @if (source.Definition.DataSources.FirstOrDefault(value => value.Name == item.Name)?.DataSource is { } reference)
+                                        {
+                                            @if ((item.DataSourceScopeRef ?? reference.ScopeRef) is { } owner)
+                                            {
+                                                <a class="resource-name-link" href="@ResourceOwnershipContext.Resource(Services, "/data-sources", reference.Name, reference.Namespace ?? source.Namespace, owner)">@reference.Name</a>
+                                            }
+                                            else { <span>@reference.Name</span> }
+                                        }
+                                    </CollectionValue>
+                                    <CollectionValue Label="@T("TransformationFlowOptional")">@TransformationLabel(item)</CollectionValue>
+                                </Information>
+                            </CollectionView>
+                        </FormSection>
+                    }
+                </AdditionalContent>
+            </KnowledgeSourceResourceSummary>
+        }
+    </OverviewSummary>
 
     <DefinitionContent Context="path"><KnowledgeSourceEditor @ref="editor" Name="@Name" Namespace="@Namespace" ScopeRef="@ScopeRef" Embedded="true" Snapshot="snapshot" SectionState="sectionState" SectionPresentations="presentations"
         SectionRequested="ShowSection" DraftChanged="value => definitionDirty = value" ReadOnly="@(!CanEdit || resourceRefreshing)" Saved="SourceProjectionSaved" ResourceUnavailable="EditorUnavailable" DiscardRevision="discardRevision" /></DefinitionContent>
@@ -86,14 +96,23 @@
     private FlowRun? projectionRun, projectionFailureRun;
     private IReadOnlyList<FlowRun> activeProjectionRuns = [], projectionFailureOrigins = [];
     private string? projectionFailureCode, projectionFailureDetails, projectionFailureMessage;
+    private KnowledgeProjectionStage? projectionFailureStage;
+    private FlowStepRun? ActiveProjectionStep => projectionRun?.AuthorityCoordinated == true
+        ? projectionRun.Steps.FirstOrDefault(step => step.Status == FlowStepRunStatus.Running) : null;
     private KnowledgeProjectionResource? LiveProjection => projections.FirstOrDefault(value => value.IdempotencyKey == projectionRequestId && projectionRequestId is not null)
         ?? projections.FirstOrDefault(value => IsActiveProjection(value.State));
     private bool HasActiveProjection => projections.Any(value => IsActiveProjection(value.State));
     private static bool IsActiveProjection(KnowledgeProjectionState state) => state is KnowledgeProjectionState.Pending or KnowledgeProjectionState.Running or KnowledgeProjectionState.WaitingForChild or KnowledgeProjectionState.WaitingForInput;
     private string ProjectionProgressLabel => LiveProjection is null ? T("ProjectionStarting")
-        : projectionRun?.Status == FlowRunStatus.Succeeded ? T("ProjectionPublishing")
+        : ActiveProjectionStep?.StepName switch
+        {
+            "acquisition" => T("ProjectionAcquiring"),
+            "transformation" => T("ProjectionPreparing"),
+            "publication" => T("ProjectionPublishing"),
+            _ => projectionRun?.Status == FlowRunStatus.Succeeded ? T("ProjectionPublishing")
         : projectionRun is not null ? T("ProjectionRunning")
-        : LiveProjection.Inputs.Count == 0 ? T("ProjectionAcquiring") : T("ProjectionPreparing");
+        : LiveProjection.Inputs.Count == 0 ? T("ProjectionAcquiring") : T("ProjectionPreparing")
+        };
     private bool loading = true, busy, failed, requiresApproval, confirmDelete, interactive, projectionParametersValid = true;
 
     private string version = "1.0.0",
@@ -158,6 +177,21 @@
     }
     private RenderFragment YamlActions => @<button class="button-secondary" type="button" @onclick="ApplyRawYamlAsync" disabled="@(busy || resourceRefreshing || DefinitionDirty || !CanEdit)">@T("ApplyToForm")</button>;
     private RenderFragment ReturnToDefinition => @<button class="button-secondary" type="button" @onclick='() => ShowSection("definition/identity")' >@T("Tab.Definition")</button>;
+    private ResourceNavigationItem StorageNavigation => new("definition/storage", T("Tab.Storage"), "database");
+    private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [StorageNavigation];
+    private IReadOnlyList<SourcePipeline.Stage> ProjectionStages =>
+    [
+        new("database", T("ProjectionInputs"), T(source!.Definition.DataSources.Count == 1 ? "InputCount.One" : "InputCount", source.Definition.DataSources.Count),
+            source.Definition.DataSources.Count <= 3 ? string.Join(" · ", source.Definition.DataSources.Select(input => input.DataSource.Name)) : null),
+        new("workflow", T("ProjectionFlow"), readiness?.Projection?.Name ?? source.Definition.ProjectionFlow?.Name ?? "—",
+            readiness?.Projection is { } projection ? FlowIdentity(projection) : null,
+            readiness?.Projection is { } flow ? FlowUrl(flow) : null, "knowledge-projection-flow-link", Domain: "flow"),
+        new(StorageNavigation.Icon, StorageNavigation.Label, source.Definition.Output?.Storage.Storage.Name ?? T("ArtifactOutputDefault"),
+            Href: SectionUrl(StorageNavigation.Path)),
+        new("search", T("Tab.Retrieval"), readiness?.Retrieval?.Name ?? source.Definition.RetrievalFlow?.Name ?? T("NativeNoRetrieval"),
+            readiness?.Retrieval is { } retrieval ? FlowIdentity(retrieval) : null,
+            readiness?.Retrieval is { } retrievalFlow ? FlowUrl(retrievalFlow) : SectionUrl("retrieval"), "knowledge-retrieval-flow-link", Domain: "flow")
+    ];
     private IReadOnlyList<ResourceNavigationItem> BusinessSections => [new("projections", T("Tab.Projections"), "git-branch"), new("snapshots", T("Tab.Snapshots"), "archive"), new("retrieval", T("Tab.Retrieval"), "search"), new("tools", T("Tab.Tools"), "tool")];
     private string SectionUrl(string path) => Navigation.Uri.Split('#')[0] + "#" + path;
     private void ShowSection(string path) => Navigation.NavigateTo(SectionUrl(path));
@@ -371,11 +405,12 @@
             selectedProjection = projections.FirstOrDefault(value => value.Name == selectedName) ?? LiveProjection ?? projections.FirstOrDefault();
             projectionStartedAt = LiveProjection?.CreatedAt ?? projectionStartedAt;
             projectionRun = null; activeProjectionRuns = [];
-            if (LiveProjection is { Inputs.Count: > 0 } active)
+            if (LiveProjection is { } active && (active.OrchestrationFlowRunId is not null || active.Inputs.Count > 0)
+                && VisibleRunId(active) is { } activeRunId)
             {
                 try
                 {
-                    var liveRun = await Flows.GetFlowRunAsync(active.ProjectionFlowRunId, ResourceScopeRef.Workspace(active.WorkspaceId), cancellation.Token);
+                    var liveRun = await Flows.GetFlowRunAsync(activeRunId, ResourceScopeRef.Workspace(active.WorkspaceId), cancellation.Token);
                     if (revision != sourceRevision || cancellation.IsCancellationRequested) return;
                     var activeRuns = await FlowRunInspection.ReadActiveAsync(Flows, liveRun, cancellation.Token);
                     if (revision != sourceRevision || cancellation.IsCancellationRequested) return;
@@ -428,6 +463,7 @@
             if (started.Value.State == KnowledgeProjectionState.Failed) await ReadProjectionFailureAsync(started.Value, revision);
             if (revision != sourceRevision || disposed) return;
             message = failed ? T("ProjectionFailed", started.Value.ErrorMessage ?? started.Value.ErrorCode ?? T($"ProjectionState.{started.Value.State}"))
+                : started.Value.PublicationWarning is not null ? null
                 : T(started.Value.State == KnowledgeProjectionState.Succeeded ? "ProjectionCompleted" : "ProjectionAccepted");
         }
         catch (Exception) when (disposed || revision != sourceRevision) { }
@@ -447,25 +483,41 @@
     private async Task ReadProjectionFailureAsync(KnowledgeProjectionResource projection, int revision)
     {
         FlowRun? failedRun = null; IReadOnlyList<FlowRun> origins = [];
-        if (projection.Inputs.Count > 0)
+        if (VisibleRunId(projection) is { } runId)
         {
             try
             {
-                failedRun = await Flows.GetFlowRunAsync(projection.ProjectionFlowRunId, ResourceScopeRef.Workspace(projection.WorkspaceId), cancellation.Token);
-                origins = await FlowRunInspection.ReadErrorOriginsAsync(Flows, failedRun, cancellation.Token);
+                failedRun = await Flows.GetFlowRunAsync(runId, ResourceScopeRef.Workspace(projection.WorkspaceId), cancellation.Token);
+                if (failedRun.Status == FlowRunStatus.Failed)
+                    origins = await FlowRunInspection.ReadErrorOriginsAsync(Flows, failedRun, cancellation.Token);
             }
             catch (AgentstrationApiException) { }
             catch (NotSupportedException) { }
             catch (HttpRequestException) { }
         }
-        if (revision != sourceRevision || cancellation.IsCancellationRequested) return;
+        if (revision != sourceRevision || cancellation.IsCancellationRequested || selectedProjection?.Name != projection.Name) return;
         var diagnostic = Agentstration.Schemas.DataContracts.ParseFailure(failedRun?.Error?.Details);
         projectionFailureCode = diagnostic?.Code ?? failedRun?.Error?.Code ?? projection.ErrorCode ?? "knowledge_projection_failed";
         projectionFailureDetails = failedRun?.Error?.Details;
-        projectionFailureMessage = projection.ErrorMessage;
+        projectionFailureMessage = projection.ErrorMessage ?? T("ProjectionFailed", projectionFailureCode);
         // Authoritative execution diagnostics replace an earlier launch/transport message.
         message = null;
-        projectionFailureRun = failedRun; projectionFailureOrigins = origins;
+        projectionFailureStage = projection.FailureStage ?? (failedRun?.Status == FlowRunStatus.Succeeded
+            ? KnowledgeProjectionStage.Publication : failedRun is not null ? KnowledgeProjectionStage.Projection
+                : projection.Inputs.Count == 0 ? KnowledgeProjectionStage.Acquisition : null);
+        projectionFailureRun = failedRun?.Status == FlowRunStatus.Failed ? failedRun : null;
+        projectionFailureOrigins = origins;
+    }
+    private static string? VisibleRunId(KnowledgeProjectionResource projection) =>
+        projection.OrchestrationFlowRunId ?? (projection.State == KnowledgeProjectionState.Failed && projection.Inputs.Count == 0
+            ? null : projection.ProjectionFlowRunId);
+
+    private async Task SelectProjectionAsync(KnowledgeProjectionResource projection)
+    {
+        selectedProjection = projection;
+        projectionFailureCode = null;
+        if (projection.State == KnowledgeProjectionState.Failed)
+            await ReadProjectionFailureAsync(projection, sourceRevision);
     }
     private Task SelectSnapshotAsync(KnowledgeSnapshotView value) => RunActionAsync(async () => { await ScopedClient.SelectActiveSnapshotAsync(SourceNamespace, Name, value.Snapshot.Name, cancellation.Token); }, "SnapshotActivated");
     private Task ToggleEnabledAsync(bool value) => value == source?.Definition.Enabled || !CanEdit ? Task.CompletedTask : RunActionAsync(async () =>
@@ -493,10 +545,11 @@
         if (failure.Status is ResourceLoadStatus.Forbidden or ResourceLoadStatus.NotFound) { ClearPrivate(); loadState = failure; }
         else { failed = true; message = exception.Message; }
     }
+    private string PublicationWarningText(KnowledgePublicationLimitWarning warning) =>
+        T("PublicationDocumentLimit", warning.PublishedDocuments, warning.ReceivedDocuments, warning.OmittedDocuments, warning.MaximumDocuments);
     private static UiStatus ProjectionTone(KnowledgeProjectionState state) => state switch { KnowledgeProjectionState.Succeeded => UiStatus.Success, KnowledgeProjectionState.Failed or KnowledgeProjectionState.Cancelled or KnowledgeProjectionState.TimedOut => UiStatus.Warning, _ => UiStatus.Info };
     private static string? EmptyToNull(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
     private static string ShortIdentifier(string value) => value.Length > 28 ? $"{value[..28]}…" : value;
-    private static string ShortMetricIdentifier(string value) => value.Length > 18 ? $"{value[..18]}…" : value;
     private string OperationLabel(KnowledgeSourceOperation operation) => T($"Operation.{operation}");
     private string ProposalIssueLabel(string issue) => T(issue switch
     {
@@ -568,7 +621,7 @@
     }
 
     private RenderFragment Feedback => @<div>
-        @if (projectionFailureCode is not null) { <div class="knowledge-projection-failure" role="status"><ContractFailurePanel ErrorCode="@projectionFailureCode" Details="@projectionFailureDetails" Message="@projectionFailureMessage" Run="projectionFailureRun" RelatedRuns="projectionFailureOrigins" Compact="true" /></div> }
+        @if (projectionFailureCode is not null) { <div class="knowledge-projection-failure" role="status"><ContractFailurePanel Title="@(projectionFailureStage is { } failedStage ? T($"ProjectionFailure.{failedStage}") : T("ProjectionFailure.Projection"))" ErrorCode="@projectionFailureCode" Details="@projectionFailureDetails" Message="@projectionFailureMessage" Run="projectionFailureRun" RelatedRuns="projectionFailureOrigins" Compact="true" Collapsible="true" /></div> }
         else if (message is not null) { <div class="form-alert @(failed ? "form-alert-danger" : "form-alert-success")" role="status">@message</div> }
         @if (newerSnapshot is not null) { <div class="form-alert form-alert-warning" role="status">@T("RefreshDraftConflict")</div> }
     </div>;
@@ -580,7 +633,12 @@
                 <ExecutionProgress Label="@ProjectionProgressLabel" TestId="knowledge-projection-progress"
                     Runs="activeProjectionRuns" CompletedSteps="@(projectionRun?.Steps.Count(step => step.Status == FlowStepRunStatus.Succeeded))" TotalSteps="@(projectionRun?.Steps.Count)"
                     RunUrl="@(projectionRun is { } progressRun ? FlowRunUrl(progressRun.Id, progressRun.ExecutionScopeRef, progressRun.Scope.LogicalScopeRef) : null)"
-                    Elapsed="@(projectionStartedAt is { } started ? Clock.GetUtcNow() - started : null)" />
+                    Elapsed="@(projectionStartedAt is { } started ? Clock.GetUtcNow() - started : null)">
+                    <Details>
+                        @if (ActiveProjectionStep?.OperationProgress is { ProcessedItems: { } processed, TotalItems: { } total })
+                        { <span>@T("ProjectionDocumentsPrepared", processed, total)</span> }
+                    </Details>
+                </ExecutionProgress>
             }
             @if (projectionRefreshError is not null) { <p class="inline-warning" role="status">@projectionRefreshError</p> }
             <div class="form-actions"><button class="button-secondary" type="button" disabled="@(!interactive || refreshingProjections)" @onclick="RefreshProjectionsManuallyAsync" data-testid="knowledge-projection-refresh">@T("Refresh")</button></div>
@@ -590,12 +648,22 @@
             {
                 <CollectionView TItem="KnowledgeProjectionResource" Items="projections" InformationLabels="@(new string[] { T("Inputs"), T("FlowRun"), T("Snapshot"), T("Created") })" RowTestId="knowledge-projection-row" IdentityLabel="@T("Projection")" StateLabel="@T("State")">
         <Identity Context="item">
-<button class="text-button" type="button" title="@item.Name" @onclick="() => selectedProjection = item"><code>@ShortIdentifier(item.Name)</code></button></Identity>
+<button class="text-button" type="button" title="@item.Name" @onclick="() => SelectProjectionAsync(item)"><code>@ShortIdentifier(item.Name)</code></button></Identity>
         <State Context="item">
-<StatusBadge Text="@T($"ProjectionState.{item.State}")" Status="@ProjectionTone(item.State)" /></State>
+<StatusBadge Text="@T(item.PublicationWarning is null ? $"ProjectionState.{item.State}" : "PublicationWithWarning")" Status="@(item.PublicationWarning is null ? ProjectionTone(item.State) : UiStatus.Warning)" /></State>
         <Information Context="item">
             <CollectionValue Label="@T("Inputs")">@item.Inputs.Count</CollectionValue>
-            <CollectionValue Label="@T("FlowRun")">@if (item.State == KnowledgeProjectionState.Failed && item.Inputs.Count == 0) { <span>@T("ProjectionFlowNotStarted")</span> } else { <a class="text-button" href="@FlowRunUrl(item.ProjectionFlowRunId, ResourceScopeRef.Workspace(item.WorkspaceId), item.LogicalScopeRef)" target="@(IsActiveProjection(item.State) ? "_blank" : null)" rel="@(IsActiveProjection(item.State) ? "noopener" : null)" aria-label="@(IsActiveProjection(item.State) ? T("FlowRunNewTab", item.ProjectionFlowRunId) : null)"><code>@ShortIdentifier(item.ProjectionFlowRunId)</code></a> }</CollectionValue>
+            <CollectionValue Label="@T("FlowRun")">
+                @if (VisibleRunId(item) is { } runId)
+                {
+                    <a class="text-button" href="@FlowRunUrl(runId, ResourceScopeRef.Workspace(item.WorkspaceId), item.LogicalScopeRef)" target="@(IsActiveProjection(item.State) ? "_blank" : null)" rel="@(IsActiveProjection(item.State) ? "noopener" : null)" aria-label="@(IsActiveProjection(item.State) ? T("FlowRunNewTab", runId) : null)"><code>@ShortIdentifier(runId)</code></a>
+                    @if (item.OrchestrationFlowRunId is not null && item.FailureStage is { } stage)
+                    {
+                        <small><a class="text-button" href="@FlowRunInspection.RunUrl(runId, ResourceScopeRef.Workspace(item.WorkspaceId), item.LogicalScopeRef, stage.ToString().ToLowerInvariant())">@T($"ProjectionFailure.{stage}")</a></small>
+                    }
+                }
+                else { <span>@T("ProjectionFlowNotStarted")</span> }
+            </CollectionValue>
             <CollectionValue Label="@T("Snapshot")">@if (item.SnapshotName is not null) { <code>@item.SnapshotName</code> }</CollectionValue>
             <CollectionValue Label="@T("Created")">@item.CreatedAt.ToLocalTime().ToString("g")</CollectionValue>
         </Information>
@@ -604,12 +672,16 @@
                 {
                     <section class="knowledge-projection-provenance" data-testid="knowledge-projection-provenance">
                         <div><p class="eyebrow">@T("Provenance")</p><h3>@selected.Name</h3><p>@T("ProjectionProvenanceHelp")</p></div>
+                        @if (selected.PublicationWarning is { } warning)
+                        {
+                            <p class="inline-warning" role="status">@PublicationWarningText(warning)</p>
+                        }
                         <CollectionView TItem="KnowledgeProjectionInputEvidence" Items="selected.Inputs" InformationLabels="@(new string[] { T("DataSource"), T("Acquisition"), T("Transformation"), T("Artifacts") })" IdentityLabel="@T("BindingName")">
         <Identity Context="input">
 <strong>@input.BindingName</strong></Identity>
         <Information Context="input">
             <CollectionValue Label="@T("DataSource")"><a class="text-button" href="@DataSourceUrl(input)">@input.DataSourceName</a><small>@input.DataSourceScopeRef · g@(input.DataSourceGeneration)</small></CollectionValue>
-            <CollectionValue Label="@T("Acquisition")"><code title="@input.AcquisitionId">@ShortIdentifier(input.AcquisitionId)</code><small>@input.AcquiredAt.ToLocalTime().ToString("g")</small>@if (input.DirectInput is not null) { <small data-testid="knowledge-input-direct">@T("DirectInput")</small> }@if (input.RefreshFailure is { } refreshFailure) { <div data-testid="knowledge-input-fallback"><StatusBadge Text="@T("InputFallbackUsed")" Status="UiStatus.Warning" /><small>@T("InputRefreshFailed") <code>@refreshFailure.Code</code></small>@if (refreshFailure.AcquisitionId is { } refreshId) { <small><code title="@refreshId">@ShortIdentifier(refreshId)</code></small> }</div> }</CollectionValue>
+            <CollectionValue Label="@T("Acquisition")"><a class="text-button" href="@FlowRunUrl(input.AcquisitionFlowRunId, selected.ScopeRef, selected.LogicalScopeRef)" title="@input.AcquisitionFlowRunId"><code>@ShortIdentifier(input.AcquisitionId)</code></a><small>@input.AcquiredAt.ToLocalTime().ToString("g")</small>@if (input.DirectInput is not null) { <small data-testid="knowledge-input-direct">@T("DirectInput")</small> }@if (input.RefreshFailure is { } refreshFailure) { <div data-testid="knowledge-input-fallback"><StatusBadge Text="@T("InputFallbackUsed")" Status="UiStatus.Warning" /><small>@T("InputRefreshFailed") <code>@refreshFailure.Code</code></small>@if (refreshFailure.AcquisitionId is { } refreshId) { <small><code title="@refreshId">@ShortIdentifier(refreshId)</code></small> }</div> }</CollectionValue>
             <CollectionValue Label="@T("Transformation")">@if (input.TransformationFlow is { } transformation) { <a class="text-button" href="@FlowUrl(transformation)">@transformation.Name</a><small><a class="text-button" href="@FlowRunUrl(input.TransformationFlowRunId!, selected.ScopeRef, selected.LogicalScopeRef)">@ShortIdentifier(input.TransformationFlowRunId!)</a></small> } else { <span>@T("IdentityTransformation")</span> }</CollectionValue>
             <CollectionValue Label="@T("Artifacts")">@foreach (var artifact in input.PreparedArtifacts) { @if (artifact.Kind == KnowledgeArtifactKind.Inline) { <code>@(artifact.Name ?? ShortIdentifier(artifact.ArtifactId))</code> } else { <a class="text-button" href="@ArtifactUrl(artifact)">@(artifact.Name ?? ShortIdentifier(artifact.ArtifactId))</a> } }</CollectionValue>
         </Information>
@@ -643,10 +715,14 @@
             {
                 <section class="knowledge-snapshot-details" data-testid="knowledge-snapshot-details">
                     <div><p class="eyebrow">@T("SnapshotDetails")</p><h3>@selectedSnapshotView.Snapshot.Name</h3><p>@T("SnapshotDetailsHelp")</p></div>
+                    @if (selectedSnapshotView.Snapshot.PublicationWarning is { } warning)
+                    {
+                        <p class="inline-warning" role="status">@PublicationWarningText(warning)</p>
+                    }
                     <dl class="resource-details knowledge-snapshot-provenance">
                         <dt>@T("ContentAvailability")</dt><dd data-testid="knowledge-content-availability">@T($"ContentAvailability.{selectedSnapshotView.ContentAvailability}")</dd>
                         <dt>@T("Projection")</dt><dd><code>@selectedSnapshotView.Snapshot.ProjectionId</code></dd>
-                        <dt>@T("FlowRun")</dt><dd><a class="text-button" href="@FlowRunUrl(selectedSnapshotView.Snapshot.ProjectionFlowRunId, selectedSnapshotView.Snapshot.ScopeRef)">@selectedSnapshotView.Snapshot.ProjectionFlowRunId</a></dd>
+                        <dt>@T("FlowRun")</dt><dd><a class="text-button" href="@FlowRunUrl(selectedSnapshotView.Snapshot.OrchestrationFlowRunId ?? selectedSnapshotView.Snapshot.ProjectionFlowRunId, selectedSnapshotView.Snapshot.ScopeRef)">@(selectedSnapshotView.Snapshot.OrchestrationFlowRunId ?? selectedSnapshotView.Snapshot.ProjectionFlowRunId)</a></dd>
                     </dl>
                     <CollectionView TItem="KnowledgeSnapshotArtifact" Items="selectedSnapshotView.Snapshot.Artifacts" InformationLabels="@(new string[] { T("MediaType"), T("Size"), T("ProducerFlow"), T("OutputStorage") })" RowTestId="knowledge-snapshot-artifact-row" IdentityLabel="@T("ArtifactId")">
         <Identity Context="artifact">
@@ -662,7 +738,7 @@
             }
         }
         </section> }</div>;
-    private RenderFragment RetrievalContent => @<div class="resource-editor-view">@if (source is not null && readiness is not null) {         <KnowledgeContentAccess SourceName="@Name" OwnerScopeRef="source!.ScopeRef" SourceNamespace="SourceNamespace" Snapshots="snapshots" SupportsStructured="@(source?.Definition.Output?.DocumentCollectionUid is not null || snapshots.Any(s => s.Snapshot.Artifacts.Any(a => a.Content?.Records?.DocumentPublication is not null)))" /> }</div>;
+    private RenderFragment RetrievalContent => @<div class="resource-editor-view">@if (source is not null && readiness is not null) {         <KnowledgeContentAccess SourceName="@Name" OwnerScopeRef="source!.ScopeRef" SourceNamespace="SourceNamespace" Snapshots="snapshots" Source="source" SupportsStructured="@(source?.Definition.StructuredOutput is not null || source?.Composition?.DataSources.Any(i => i.DataSpace is not null) == true || snapshots.Any(s => s.Snapshot.Artifacts.Any(a => a.Content?.DataSpace is not null)))" /> }</div>;
     private RenderFragment ToolsContent => @<div class="resource-editor-view">@if (source is not null && readiness is not null) {         <FormSection Title="@T("ToolExposure")" Eyebrow="@T("Governance")" Description="@T("ExposureExplanation")" TestId="knowledge-source-tool-exposure"><Actions>@if (exposure is not null) { <a class="button-secondary" href="@ToolSetUrl">@T("OpenToolSet")</a> }</Actions><ChildContent>
         @if (exposure is not null)
         {

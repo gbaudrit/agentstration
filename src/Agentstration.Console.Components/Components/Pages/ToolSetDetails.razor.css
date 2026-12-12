@@ -1,0 +1,8 @@
+.toolset-versions ::deep .form-section {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.toolset-versions ::deep .data-grid-wrap {
+    contain: inline-size;
+    overflow-x: auto;
+}

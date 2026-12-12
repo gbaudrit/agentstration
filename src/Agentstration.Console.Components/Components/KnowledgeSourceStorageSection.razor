@@ -1,0 +1,107 @@
+@using Agentstration.Storage.Contracts
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Localizer
+
+<div data-testid="knowledge-storage-section">
+    <FormSection Title="@T("SnapshotDestination")">
+        <FormGrid>
+            <FormField Label="@T("SnapshotOutputMode")" Class="form-span-2">
+                <ClearableSelect TValue="string" AllowClear="false" Value="@Model.OutputMode"
+                    ValueExpression="@(() => Model.OutputMode)" ValueChanged="ChangeOutputMode" data-testid="knowledge-output-mode">
+                    <option value="retain">@T("ArtifactOutputDefault")</option>
+                    <option value="structured">@T("StructuredOutputDataSpace")</option>
+                    <option value="content">@T("OutputStorage")</option>
+                </ClearableSelect>
+            </FormField>
+            @if (Model.OutputMode == "retain")
+            {
+                <p class="form-help form-span-2">@T("RetainedDataSpaceHelp")</p>
+            }
+            @if (Model.OutputMode == "content")
+            {
+            <FormField Label="@T("OutputStorage")" Help="@T("OutputStorageHelp")" Class="form-span-2">
+                <ClearableSelect TValue="string" Value="@Model.OutputStorageKey" ValueExpression="@(() => Model.OutputStorageKey)"
+                                 ValueChanged="ChangeOutputStorage" data-testid="knowledge-output-storage">
+                    <option value="">@T("ArtifactOutputDefault")</option>
+                    @foreach (var storage in Storages)
+                    {
+                        <option value="@StorageKey(storage)">@storage.Definition.DisplayName · @storage.ScopeRef</option>
+                    }
+                    @if (SavedOutput is not null && SelectedOutputStorage is null && !string.IsNullOrEmpty(Model.OutputStorageKey))
+                    {
+                        <option value="@Model.OutputStorageKey">@SavedOutput.Storage.Storage.Name · @T("PinnedOutputStorage")</option>
+                    }
+                </ClearableSelect>
+            </FormField>
+                @if (SelectedOutputStorage is not null || SavedOutput is not null)
+                {
+                    <FormField Label="@T("OutputPrefix")" Help="@T("OutputPrefixHelp")" Class="form-span-2">
+                        <ClearableText UpdateOnInput="false" @bind-Value="Model.OutputPrefix" @bind-Value:after="NotifyChangedAsync" data-testid="knowledge-output-prefix" />
+                    </FormField>
+                }
+            }
+        </FormGrid>
+    </FormSection>
+    @if (Model.OutputMode == "structured")
+    {
+        <DataSourceStructuredDestination Value="Model.StructuredOutput" ValueChanged="ChangeStructuredOutput"
+            EditingChanged="EditingChanged" OwnerScope="OwnerScope" OwnerNamespace="OwnerNamespace" OwnerName="@Model.Name"
+            Storages="StructuredStorages" ReadOnly="ReadOnly" />
+    }
+    <SourceLifecycleEditor Title="@T("LifecycleTitle")"
+                           @bind-Enabled="Model.LifecycleEnabled" @bind-Enabled:after="NotifyChangedAsync"
+                           @bind-TimeToLiveText="Model.ProjectionTtl" @bind-TimeToLiveText:after="NotifyChangedAsync"
+                           @bind-KeepHistory="Model.KeepHistory" @bind-KeepHistory:after="NotifyChangedAsync"
+                           @bind-HistoryRetentionText="Model.HistoryRetention" @bind-HistoryRetentionText:after="NotifyChangedAsync" />
+    @if (Model.LifecycleEnabled)
+    {
+        <label class="resource-enabled-toggle">
+            <FormCheckbox role="switch" @bind-Value="Model.AllowExpiredFallback" @bind-Value:after="NotifyChangedAsync" data-testid="knowledge-expired-fallback" />
+            <span>@T("AllowExpiredFallback")</span>
+        </label>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public KnowledgeSourceEditorModel Model { get; set; } = null!;
+    [Parameter] public IReadOnlyList<StorageResource> Storages { get; set; } = [];
+    [Parameter] public KnowledgeOutputStorage? SavedOutput { get; set; }
+    [Parameter] public StorageResource? SelectedOutputStorage { get; set; }
+    [Parameter] public ResourceScopeRef? OwnerScope { get; set; }
+    [Parameter] public ResourceNamespace OwnerNamespace { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public IReadOnlyList<StorageResource> StructuredStorages { get; set; } = [];
+    [Parameter] public EventCallback<bool> EditingChanged { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    internal static string StorageKey(StorageResource storage) =>
+        $"{storage.Uid}:{storage.Generation}:{StorageDigests.Binding(storage.Definition)}";
+
+    private string T(string key) => Localizer[key];
+
+    private async Task ChangeOutputMode(string value)
+    {
+        Model.OutputMode = value;
+        if (value != "content") Model.OutputStorageKey = string.Empty;
+        if (value != "structured")
+        {
+            Model.StructuredOutput = null;
+            await EditingChanged.InvokeAsync(false);
+        }
+        await NotifyChangedAsync();
+    }
+
+    private Task ChangeStructuredOutput(Agentstration.DataSpaces.StructuredIngestionDesign? value)
+    {
+        Model.StructuredOutput = value;
+        return NotifyChangedAsync();
+    }
+
+    private Task ChangeOutputStorage(string value)
+    {
+        Model.OutputStorageKey = value;
+        return NotifyChangedAsync();
+    }
+
+    private Task NotifyChangedAsync() => OnChanged.InvokeAsync();
+}

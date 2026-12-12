@@ -1,0 +1,26 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ToolDetailsStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
+
+<CollectionView TItem="Setting" Items="Settings" IdentityLabel="@Shared["Configuration"]" InformationLabels="@(new[] { Shared["Saved"].Value })" ShowViewSwitch="ShowViewSwitch">
+    <Identity Context="setting"><strong class="configuration-key">@setting.Label</strong></Identity>
+    <Information Context="setting"><CollectionValue Label="@Shared["Saved"]"><span class="configuration-value">@setting.Value</span></CollectionValue></Information>
+</CollectionView>
+
+@code {
+    [Parameter, EditorRequired] public ToolResource Resource { get; set; } = null!;
+    [Parameter] public bool ShowViewSwitch { get; set; } = true;
+
+    private IReadOnlyList<Setting> Settings =>
+    [
+        new(Localizer["TechnicalProvider"], Resource.Definition.Provider?.ResourceId ?? "—"),
+        new(Localizer["ExternalName"], Resource.Definition.ExternalId ?? "—"),
+        new(Localizer["Enabled"], BooleanLabel(Resource.Definition.Enabled)),
+        new(Localizer["RequiresApproval"], BooleanLabel(Resource.Definition.RequiresApproval)),
+        new(Localizer["AvailableLabel"], Resource.Definition.Discovery is { } observed ? BooleanLabel(observed.Available) : "—")
+    ];
+
+    private sealed record Setting(string Label, string Value);
+    private string BooleanLabel(bool value) => Localizer[value ? "Yes" : "No"];
+}

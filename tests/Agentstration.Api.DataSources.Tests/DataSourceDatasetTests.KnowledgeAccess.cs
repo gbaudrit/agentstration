@@ -174,7 +174,7 @@ public sealed partial class DataSourceDatasetTests
         var clock = new NativeAccessClock(TimeProvider.System.GetUtcNow());
         var expiring = ActivatorUtilities.CreateInstance<KnowledgeAccessService>(factory.Services, clock);
         var shortPage = await expiring.ReadAsync(id, new() { SnapshotId = first, MaxCharacters = 1 }, default);
-        clock.Now += KnowledgeAccessService.SessionLifetime + TimeSpan.FromSeconds(1);
+        clock.Now += factory.Services.GetRequiredService<KnowledgeAccessOptions>().SessionLifetime + TimeSpan.FromSeconds(1);
         var expired = await Assert.ThrowsAsync<KnowledgeAccessException>(() => expiring.ReadAsync(id, new() { Cursor = shortPage.NextCursor }, default));
         Assert.AreEqual("knowledge_access_cursor_expired", expired.Code);
 

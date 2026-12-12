@@ -230,6 +230,7 @@ public sealed class RuntimeRunTests
         await foreach (var runEvent in fixture.Service.ObserveAsync(TestScope.WorkspaceId, original.Value.Id, 0, default)) observed.Add(runEvent);
 
         Assert.AreNotEqual(original.Value.Id, retry.Value.Id);
+        Assert.AreEqual(original.Value.Id, retry.Value.Properties.RetryOfRunId);
         CollectionAssert.AreEqual(original.Value.Properties.Input.Messages.ToArray(), retry.Value.Properties.Input.Messages.ToArray());
         Assert.AreEqual(original.Value.Properties.Input.Context, retry.Value.Properties.Input.Context);
         Assert.AreEqual(true, retry.Value.Properties.Execution.PersistToolArguments);
@@ -458,6 +459,7 @@ public sealed class RuntimeRunTests
             },
             ExecutionScopeRef = ResourceScopeRef.Instance,
             Input = Input("instance claim"),
+            Execution = new() { PersistModelPrompt = true },
             Origin = RuntimeRunOrigin.Api
         });
         Assert.AreEqual(HttpStatusCode.Accepted, runResponse.StatusCode, await runResponse.Content.ReadAsStringAsync());
@@ -488,6 +490,20 @@ public sealed class RuntimeRunTests
         var call = events.Single(entry => entry.Kind == RuntimeRunEventKind.ModelCallCompleted).ModelCall;
         Assert.IsNotNull(call);
         Assert.AreEqual("awp-instance-claim", call.AgentName);
+        Assert.IsTrue(call.HasPrompt);
+        Assert.DoesNotContain("instance claim", JsonSerializer.Serialize(call));
+        using var capture = await client.GetAsync($"/api/tool-governance/runtime/{run.Id}/model-calls/{call.Id:D}/prompt?scopeRef=%2Finstance");
+        Assert.AreEqual(HttpStatusCode.OK, capture.StatusCode, await capture.Content.ReadAsStringAsync());
+        Assert.IsTrue(capture.Headers.CacheControl?.NoStore == true);
+        var promptCapture = await capture.Content.ReadFromJsonAsync<ToolResponseCapture>();
+        Assert.IsNotNull(promptCapture);
+        Assert.Contains("instance claim", promptCapture.Content);
+        var page = await client.GetFromJsonAsync<RuntimeRunPageResponse>("/api/runtime/runs?scopeRef=%2Finstance");
+        Assert.IsNotNull(page);
+        Assert.IsTrue(page.Value.Any(entry => entry.Id == run.Id));
+        client.DefaultRequestHeaders.Remove("X-Agentstration-Context");
+        using var foreignCapture = await client.GetAsync($"/api/tool-governance/runtime/{run.Id}/model-calls/{call.Id:D}/prompt");
+        Assert.AreEqual(HttpStatusCode.NotFound, foreignCapture.StatusCode);
         Assert.AreEqual(new AgentExecutionUsage(12, 4, 16), call.Usage);
         Assert.IsTrue(call.Succeeded);
     }

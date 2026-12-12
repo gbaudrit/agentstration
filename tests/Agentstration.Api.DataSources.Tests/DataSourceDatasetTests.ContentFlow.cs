@@ -100,15 +100,13 @@ public sealed partial class DataSourceDatasetTests
         Assert.HasCount(2, replay.Values);
         Assert.AreEqual(2, replay.Values[1].GetProperty("artifacts").GetArrayLength());
         Assert.HasCount(0, await factory.Services.GetRequiredService<DataSourceAcquisitionService>().ListAsync(null, null, null, default));
-        var item = RssTransformationTestData.Json("""{"type":"object","properties":{"title":{"type":"string"},"link":{"type":"string"},"description":{"type":"string"},"publishedAt":{"type":"string"}},"required":["title","link"]}""");
-        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, false, item);
         var source = Source("rss-source", fixture, Empty);
         source = source with
         {
             Definition = source.Definition with
             {
                 Dataset = source.Definition.Dataset! with
-                { Transformations = calls, Storage = storage.Reference, DocumentCollectionUid = storage.Collection }
+                { Transformations = calls }
             }
         };
         var saved = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(source, default);

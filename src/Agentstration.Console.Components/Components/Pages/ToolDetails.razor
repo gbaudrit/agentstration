@@ -19,8 +19,18 @@
     <Feedback>@if (commandError is not null) { <p class="error-panel" role="alert">@commandError</p> }@if (InputContractChanged) { <div class="form-alert form-alert-warning" role="status">@T("InputContractChanged")</div> }</Feedback>
     <OverviewMetrics>@if (tool?.Definition.Discovery is { } observed) { <MetricCard Label="@T("LastSeen")" Value="@observed.LastSeenAt.ToString("g")" /> }</OverviewMetrics>
     <OverviewSummary Context="identity">@if (tool is not null) { <ToolResourceSummary Resource="tool" Identity="identity" Provider="provider" ManagingExtension="managingExtension" /> }</OverviewSummary>
-    <DefinitionContent Context="path"><ResourceDefinitionForm @key="model" EditContext="FormContext" FieldLabels="FieldLabels" Id="tool-inspection-form" FormName="tool-inspection"
-        SectionState="sectionState" Sections="presentations" SectionContent="DefinitionSection" ReadOnly="true" /></DefinitionContent>
+    <DefinitionContent Context="path">
+        @if (sectionState.HasVisited("definition/identity"))
+        {
+            <div hidden="@(path != "definition/identity")">
+                <ResourceDefinitionForm @key="model" EditContext="FormContext" FieldLabels="FieldLabels" Id="tool-inspection-form" FormName="tool-inspection"
+                    SectionState="sectionState" Sections="presentations" ReadOnly="true">
+                    @Identity
+                </ResourceDefinitionForm>
+            </div>
+        }
+        @if (path == "definition/configuration") { @Configuration }
+    </DefinitionContent>
     <AdditionalContent Context="path">@Execution</AdditionalContent>
 </ConsoleResourceDetailsTemplate>
 
@@ -28,12 +38,9 @@
     private RenderFragment Identity => @<ResourceIdentityEditor ResourceKind="@ToolResourceKinds.Tool" DisplayName="@model.DisplayName" DisplayNameExpression="@(() => model.DisplayName)"
         TechnicalName="@model.Name" TechnicalNameExpression="@(() => model.Name)" Namespace="@model.Namespace" NamespaceExpression="@(() => model.Namespace)" ScopeRef="model.ScopeRef"
         Description="@model.Description" DescriptionExpression="@(() => model.Description)" Labels="@model.Tags" LabelsExpression="@(() => model.Tags)" ReadOnly="true" TestId="tool-identity-editor" />;
-    private RenderFragment DefinitionSection(string path) => path switch
-    {
-        "definition/identity" => Identity,
-        "definition/configuration" => @<ToolResourceSummary Resource="tool!" ShowIdentity="false" ShowSpecificContent="false" ConfigurationInitiallyCollapsed="false" />,
-        _ => throw new ArgumentOutOfRangeException(nameof(path))
-    };
+    private RenderFragment Configuration => @<FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary" TestId="tool-definition-configuration">
+        <ToolConfigurationSummary Resource="tool!" />
+    </FormSection>;
     private RenderFragment Execution => @<div>@if (tool is not null) {
             <section class="panel tool-runner" aria-labelledby="tool-runner-heading" data-testid="tool-runner">
                 <div class="panel-header"><div><h2 id="tool-runner-heading">@T("RunTool")</h2><p class="muted">@T("RunToolHelp")</p></div></div>
@@ -77,7 +84,14 @@
                 </div>
                 @if (runError is not null)
                 {
-                    <p class="error-panel" role="alert">@runError</p>
+                    @if (runDiagnosticCode is not null)
+                    {
+                        <ContractFailurePanel ErrorCode="@runDiagnosticCode" Message="@runError" Compact="true" Collapsible="true" />
+                    }
+                    else
+                    {
+                        <p class="error-panel" role="alert">@runError</p>
+                    }
                 }
                 <div class="tool-run-actions">
                     <button class="button-primary" disabled="@(!CanSubmit)" data-testid="tool-run-submit" @onclick="SubmitRunAsync">@(submitting ? T("Running") : T(runMode == ToolRunMode.Simulate ? "Simulate" : "ExecuteNow"))</button>
@@ -86,7 +100,8 @@
             @if (runResult is not null)
             {
                 <section class="panel tool-run-result" aria-labelledby="tool-run-result-heading" data-testid="tool-run-result">
-                    <div class="panel-header"><h2 id="tool-run-result-heading">@T("RunResult")</h2><StatusBadge Text="@T($"RunStatus.{runResult.Status}")" Status="@(runResult.Status == "denied" ? UiStatus.Warning : UiStatus.Success)" /></div>
+                    <div class="panel-header"><h2 id="tool-run-result-heading">@T("RunResult")</h2><StatusBadge Text="@T($"RunStatus.{RunResultStatus}")" Status="@RunResultTone" /></div>
+                    @if (RunResultStatus == "preparing") { <p role="status">@T("RunPreparingHelp")</p> }
                     @if (runResult.Status != "denied")
                     {
                         <div class="tool-output" data-testid="tool-run-output">
@@ -166,7 +181,7 @@
         executionSnapshot = tool; inputResetIdentity = Guid.NewGuid();
         runMode = CanSimulate ? ToolRunMode.Simulate : ToolRunMode.Execute;
         runInput = CanSimulate ? ToolDryRunContract.Enable(JsonSerializer.SerializeToElement(new { })) : JsonSerializer.SerializeToElement(new { });
-        runInputValid = true; runError = null; runResult = null;
+        runInputValid = true; runError = runDiagnosticCode = null; runResult = null;
     }
     private RenderFragment ResetInputsAction => @<button type="button" class="button-secondary" disabled="@(submitting || toggling || refreshing)" @onclick="ResetRunInput">@T("ResetRunInput")</button>;
     private ToolResource? tool;
@@ -177,8 +192,27 @@
     private JsonElement runInput = JsonSerializer.SerializeToElement(new { });
     private bool runInputValid = true;
     private bool submitting;
-    private string? runError;
+    private string? runError, runDiagnosticCode;
     private RunToolResponse? runResult;
+    private string RunResultStatus
+    {
+        get
+        {
+            if (runResult is not { Status: "completed", Output: { ValueKind: JsonValueKind.Object } output }
+                || !output.TryGetProperty("state", out var state) || state.ValueKind != JsonValueKind.String
+                || !output.TryGetProperty("sourceUid", out var sourceUid) || sourceUid.ValueKind != JsonValueKind.String
+                || !sourceUid.TryGetGuid(out _))
+                return runResult?.Status ?? "completed";
+            return state.GetString() is "preparing" or "ready" or "empty" or "failed" ? state.GetString()! : runResult.Status;
+        }
+    }
+    private UiStatus RunResultTone => RunResultStatus switch
+    {
+        "preparing" or "denied" => UiStatus.Warning,
+        "failed" => UiStatus.Danger,
+        "empty" => UiStatus.Neutral,
+        _ => UiStatus.Success
+    };
     private ResourceNamespace ToolNamespace => ResourceNamespace.Parse(NamespaceValue);
     private bool CanSimulate => ToolDryRunContract.IsSupported(ExecutionSchema?.Input);
     private bool CanManage => tool is not null && tool.ScopeRef is { } owner && ResourceOwnershipContext.CanManage(owner, Services);
@@ -228,7 +262,7 @@
     private void Clear()
     {
         tool = executionSnapshot = null; provider = null; managingExtension = null; etag = commandError = null;
-        model = new(); editContext = null; runInput = JsonSerializer.SerializeToElement(new { }); runInputValid = true; runError = null; runResult = null;
+        model = new(); editContext = null; runInput = JsonSerializer.SerializeToElement(new { }); runInputValid = true; runError = runDiagnosticCode = null; runResult = null;
     }
     private void Apply(ResourceSnapshot<ToolResource> snapshot)
     {
@@ -323,7 +357,7 @@
         runMode = mode;
         if (CanSimulate)
             runInput = ToolDryRunContract.Set(runInput, mode == ToolRunMode.Simulate);
-        runError = null;
+        runError = runDiagnosticCode = null;
         runResult = null;
     }
 
@@ -343,7 +377,7 @@
         try
         {
             submitting = true;
-            runError = null;
+            runError = runDiagnosticCode = null;
             var request = new RunToolRequest(runInput.Clone(), runMode);
             var result = tool!.ScopeRef is { } owner
                 ? await Client.RunToolAsync(owner, tool.Namespace, tool.Name, request, cancellation.Token)
@@ -355,6 +389,9 @@
         {
             if (version != loadVersion) return;
             runResult = null;
+            runDiagnosticCode = exception is AgentstrationApiException diagnostic
+                && diagnostic.ProblemType?.Split('/').LastOrDefault() is "invalid_query" or "unsupported_query" or "limit_exceeded"
+                ? diagnostic.ProblemType.Split('/').Last() : null;
             runError = exception is AgentstrationApiException { ProblemType: "https://agentstration.dev/problems/data_source_acquisition_target_stale" }
                 ? T("AcquisitionTargetStale") : exception is AgentstrationApiException { ProblemTitle: { } code } api && code.StartsWith("data_source_", StringComparison.Ordinal)
                     ? T("DataSourceQueryFailed") + " " + code + " · " + api.ErrorId : exception.Message;

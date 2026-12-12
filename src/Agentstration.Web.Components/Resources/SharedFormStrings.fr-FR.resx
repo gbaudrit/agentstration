@@ -270,9 +270,10 @@
 <data name="Preview" xml:space="preserve"><value>Aperçu</value></data>
 <data name="ClosePreview" xml:space="preserve"><value>Fermer l’aperçu</value></data>
 <data name="QuickActions" xml:space="preserve"><value>Actions rapides</value></data>
-  <data name="ToolCapture.Title" xml:space="preserve"><value>Capture des données des outils</value></data>
+  <data name="ToolCapture.Title" xml:space="preserve"><value>Capture des données d’exécution</value></data>
   <data name="ToolCapture.Arguments" xml:space="preserve"><value>Conserver les arguments des outils</value></data>
   <data name="ToolCapture.Responses" xml:space="preserve"><value>Conserver les réponses des outils</value></data>
-  <data name="ToolCapture.Help" xml:space="preserve"><value>La conservation des réponses inclut les résultats transmis au modèle. Les limites de capture de l’hôte s’appliquent.</value></data>
+  <data name="ToolCapture.Help" xml:space="preserve"><value>Les prompts incluent les instructions et les messages texte envoyés à chaque appel du modèle. La conservation des réponses inclut les résultats d’outils transmis au modèle. Les limites de capture de l’hôte s’appliquent.</value></data>
   <data name="GoToResourceList" xml:space="preserve"><value>Allez à la liste des ressources</value></data>
+  <data name="ToolCapture.Prompt" xml:space="preserve"><value>Conserver les prompts du modèle</value></data>
 </root>

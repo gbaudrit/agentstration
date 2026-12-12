@@ -101,3 +101,15 @@ contracts do not depend on it or on PostgreSQL. The memory sample is
 [contract and deployment reference](../docs/reference/structured-documents.md).
 
 Protected document bindings report bounded problem codes for backend connection refusal, unavailability and timeout (`backend_connection_refused`, `backend_unavailable`, `backend_timeout`). These remain distinct from policy refusal. PostgreSQL classifies connection failures before returning the binding response; product acquisitions retain the reason and localize it without forwarding connection strings or remote exception text. Unknown or malformed peer failures fall back to the HTTP status category.
+
+### Model-driven structured ingestion
+
+The `StructuredDocuments` sample exercises an adopted target through
+`AscDocumentClient.CheckModelAsync`, `IngestAsync`, `SealAsync` and
+`QueryAsync`. `StructuredSampleAccess.ModelBinding` is the deterministic example
+of effective definitions and a trusted target. Connect with its `Target` on
+the sample entity-set selection. The input fixture
+`{"items":[{"title":"A","discard":1},{"title":"B","discard":2}]}` retains
+`title` in two independent records. Connect to the returned publication with
+its exact digest before sealing or reading. The same fixture with an empty
+`items` array seals an empty publication.

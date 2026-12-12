@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
@@ -30,8 +31,8 @@ public sealed partial class KnowledgeSourceToolExposureService(
     ICurrentRequestContext requestContext,
     IRequestContextScopeFactory requestScopes,
     ISecurityAuditWriter audit,
-    IKnowledgeAccessToolResolver? nativeTools = null, IStorageDocumentGateway? documents = null, KnowledgeSnapshotService? snapshots = null,
-    KnowledgeToolMetadataService? metadata = null)
+    IKnowledgeAccessToolResolver? nativeTools = null, KnowledgeSnapshotService? snapshots = null,
+    KnowledgeToolMetadataService? metadata = null, IDataSpacePublicationQuery? structured = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const string KnowledgeSourceUidAnnotation = "agentstration.io/knowledge-source-uid";
@@ -113,6 +114,7 @@ public sealed partial class KnowledgeSourceToolExposureService(
                     {
                         ["agentstration.io/knowledge-source"] = source.Value.Name,
                         [KnowledgeSourceUidAnnotation] = source.Value.Uid.ToString("D"),
+                        [KnowledgeToolMetadataService.ProfileAnnotation] = JsonSerializer.Serialize(candidate.Profile, Json),
                         [KnowledgeToolMetadataService.UsageAnnotation] = candidate.Usage ?? candidate.Description,
                         [KnowledgeToolMetadataService.SelectionAnnotation] = JsonSerializer.Serialize(candidate.Contribution, Json),
                         ["agentstration.io/knowledge-source-scope"] = source.Value.ScopeRef!.Value.Value,
@@ -136,8 +138,7 @@ public sealed partial class KnowledgeSourceToolExposureService(
                             name = source.Value.Name, @namespace = source.Value.Namespace.Value,
                             scopeRef = source.Value.ScopeRef!.Value.Value, uid = source.Value.Uid
                         })
-                    }, .. candidate.Profile is not null
-                        ? new ToolArgumentBinding[] { new LiteralToolArgumentBinding { Path = "/request/profile", Value = JsonSerializer.SerializeToElement(candidate.Profile, Json) } } : [],
+                    },
                     .. candidate.Contribution is not null
                         ? new ToolArgumentBinding[] { new LiteralToolArgumentBinding { Path = operation == KnowledgeSourceOperation.Describe ? "/request/input" : "/request/contribution",
                             Value = operation == KnowledgeSourceOperation.Describe ? JsonSerializer.SerializeToElement(KnowledgeContributions.InputId(candidate))

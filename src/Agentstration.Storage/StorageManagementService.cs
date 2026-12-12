@@ -263,8 +263,8 @@ public sealed class StorageManagementService(
             if ((!allowUnresolvedSchemaBindings || collection.SchemaBinding is null) && !(definitionValidators ?? []).Any(v => v.ValidatesDocumentSchemas(version)))
                 await StorageValidation.SchemaAsync(collection.Schema, token);
             var policy = collection.Policy;
-            if (policy.MaximumPageSize is < 1 or > 100 || policy.MaximumDocumentBytes is < 1 or > 65536
-                || policy.MaximumResultBytes is < 65536 or > 196608 || policy.QueryProfiles is not { Count: <= 8 } || policy.Query && policy.QueryProfiles.Count == 0
+            if (policy.MaximumPageSize is < 1 or int.MaxValue || policy.MaximumDocumentBytes < 1
+                || policy.MaximumResultBytes < policy.MaximumDocumentBytes || policy.MaximumResultBytes >= Array.MaxLength || policy.QueryProfiles is not { Count: <= 8 } || policy.Query && policy.QueryProfiles.Count == 0
                 || policy.QueryProfiles.Any(id => !version.Documents!.QueryProfiles.Any(p => p.Id == id)))
                 throw new StorageException("storage_collection_policy_invalid", "The collection requests unsupported query profiles or limits.");
         }
@@ -386,8 +386,10 @@ public sealed class StorageManagementService(
 
     private async Task EnsureUnusedAsync(StorageResource resource, CancellationToken token)
     {
-        if ((await UsagesAsync(Address(resource.ScopeRef!.Value, resource.Namespace, resource.Name), token)).Count != 0)
-            throw new StorageException("storage_in_use", "The Storage has dependencies and cannot be deactivated or rebound.", 409);
+        var address = Address(resource.ScopeRef!.Value, resource.Namespace, resource.Name);
+        foreach (var provider in usageProviders)
+            if (await provider.IsInUseAsync(address, token))
+                throw new StorageException("storage_in_use", "The Storage has dependencies and cannot be deactivated or rebound.", 409);
     }
 
     private async Task<StoredResource<StorageResource>> ObservedAsync(StoredResource<StorageResource> stored, CancellationToken token) =>

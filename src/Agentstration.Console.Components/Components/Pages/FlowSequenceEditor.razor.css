@@ -54,3 +54,7 @@
 .source-sample-details dd { margin:0 0 .5rem; overflow-wrap:anywhere; }
 .source-preview-stage > div { min-width:0; overflow-wrap:anywhere; }
 @media(max-width:600px) { .source-step-activation { min-height:2.75rem; } .source-step-actions { margin-inline-start:0; } }
+
+.source-sample-only { display: grid; gap: .5rem; }
+.source-sample-only .source-sample-panel { margin-top: .5rem; padding: .5rem; gap: .6rem; }
+.source-sample-only .source-sample-summary { gap: .4rem; }
