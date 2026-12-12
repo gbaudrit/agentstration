@@ -22,74 +22,6 @@ namespace Agentstration.Application.Tests;
 public sealed partial class FlowTests
 {
     [TestMethod]
-    public void RoutingWorkflowOrchestrationAndCompositeValidateStructure()
-    {
-        Assert.Throws<FlowValidationException>(() => FlowValidator.Validate(Definition("routing",
-            new RoutingFlowDefinition(FlowRoutingStrategy.Capabilities, []))));
-        Assert.Throws<FlowValidationException>(() => FlowValidator.Validate(Definition("workflow-entry",
-            new WorkflowFlowDefinition("missing", [new FlowNode("start", FlowNodeKind.Function)], []))));
-        Assert.Throws<FlowValidationException>(() => FlowValidator.Validate(Definition("workflow-edge",
-            new WorkflowFlowDefinition("start", [new FlowNode("start", FlowNodeKind.Function)], [new FlowEdge("start", "missing")]))));
-        Assert.Throws<FlowValidationException>(() => FlowValidator.Validate(Definition("orchestration",
-            new OrchestrationFlowDefinition([], new SequentialOrchestrationPattern()))));
-        Assert.Throws<FlowValidationException>(() => FlowValidator.Validate(Definition("self",
-            new CompositeFlowDefinition(FlowCompositionMode.Sequential, [new FlowReference(new FlowId("self"), "1.0.0", false)]))));
-    }
-
-    [TestMethod]
-    public void OrchestrationValidationEnforcesBoundsAndHandoffReachability()
-    {
-        var participants = new[] { "agent-a", "agent-b", "agent-c" }
-            .Select(id => new FlowTargetReference(FlowTargetKind.Agent, id))
-            .ToArray();
-
-        AssertValidationCode(
-            "group_chat_iterations_invalid",
-            new OrchestrationFlowDefinition(participants, new GroupChatOrchestrationPattern(FlowValidator.MaximumGroupChatIterations + 1)));
-        AssertValidationCode(
-            "handoff_participant_unreachable",
-            new OrchestrationFlowDefinition(participants, new HandoffOrchestrationPattern(
-                "agent-a",
-                [new FlowHandoff("agent-a", "agent-b")])));
-        AssertValidationCode(
-            "handoff_route_duplicate",
-            new OrchestrationFlowDefinition(participants[..2], new HandoffOrchestrationPattern(
-                "agent-a",
-                [new FlowHandoff("agent-a", "agent-b"), new FlowHandoff("agent-a", "agent-b")])));
-        AssertValidationCode(
-            "magentic_limits_invalid",
-            new OrchestrationFlowDefinition(participants[..2], new MagenticOrchestrationPattern(
-                new FlowTargetReference(FlowTargetKind.Agent, "manager"),
-                MaximumRounds: FlowValidator.MaximumMagenticRounds + 1)));
-        AssertValidationCode(
-            "orchestration_participant_duplicate",
-            new OrchestrationFlowDefinition([participants[0], participants[0]], new SequentialOrchestrationPattern()));
-    }
-
-    [TestMethod]
-    public void EveryFlowDefinitionRoundTripsWithDiscriminator()
-    {
-        FlowDefinition[] definitions =
-        [
-            new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "agent-a")),
-            new RoutingFlowDefinition(FlowRoutingStrategy.Capabilities, [new FlowTargetReference(FlowTargetKind.Agent, "expert")]),
-            new WorkflowFlowDefinition("start", [new FlowNode("start", FlowNodeKind.Function)], []),
-            new OrchestrationFlowDefinition(
-                [new FlowTargetReference(FlowTargetKind.Agent, "agent-a"), new FlowTargetReference(FlowTargetKind.Agent, "agent-b")],
-                new ConcurrentOrchestrationPattern()),
-            new CompositeFlowDefinition(FlowCompositionMode.Sequential, [new FlowReference(new FlowId("child"), "1.0.0", false)])
-        ];
-
-        foreach (var definition in definitions)
-        {
-            var json = JsonSerializer.Serialize(definition, JsonOptions);
-            StringAssert.Contains(json, "flowKind");
-            var restored = JsonSerializer.Deserialize<FlowDefinition>(json, JsonOptions);
-            Assert.AreEqual(definition.GetType(), restored!.GetType());
-        }
-    }
-
-    [TestMethod]
     public async Task FlowServicePersistsVersionsResolvesActiveAndEnforcesConcurrency()
     {
         await using var fixture = await FlowFixture.CreateAsync();
@@ -380,17 +312,6 @@ public sealed partial class FlowTests
     }
 
     [TestMethod]
-    public void WorkItemCanReferenceAnExactFlowVersionWithoutEmbeddingDefinition()
-    {
-        var reference = new FlowReference(new FlowId("technical-router"), "1.0.0", false);
-        var item = WorkItem.Create(WorkItemId.New(), TestScope.WorkspaceId, TestScope.PrincipalId, "question", "Help me", Now, flow: reference);
-        var restored = WorkItem.Restore(item.ToSnapshot());
-        Assert.AreEqual(reference, restored.Flow);
-        Assert.Throws<FlowValidationException>(() => WorkItem.Create(WorkItemId.New(), TestScope.WorkspaceId, TestScope.PrincipalId, "question", "Help", Now,
-            flow: new FlowReference(new FlowId("technical-router"), "1.0.0", true)));
-    }
-
-    [TestMethod]
     public async Task FlowRunSnapshotAndHistoryRemainAfterDeletingThePublishedFlow()
     {
         await using var fixture = await FlowFixture.CreateAsync();
@@ -427,169 +348,6 @@ public sealed partial class FlowTests
         Assert.IsNull(await fixture.Repository.GetVersionAsync(TestScope.WorkspaceId, created.Value.Id, "1.0.0", default));
         Assert.IsNotNull(await fixture.Repository.GetRunAsync(TestScope.WorkspaceId, pending.Value.Id, default));
         Assert.IsNotEmpty(await fixture.Repository.ListRunEventsAsync(TestScope.WorkspaceId, pending.Value.Id, 0, default));
-    }
-
-    [TestMethod]
-    public async Task TypedGraphValidationReportsStructuralAndExpressionIssues()
-    {
-        var graph = new FlowGraphDefinition
-        {
-            EntryStep = "input",
-            Steps =
-            [
-                new InputFlowStepDefinition { Name = "input" },
-                new ConditionFlowStepDefinition { Name = "decision", Mode = "Advanced", Expression = "${system.now()}" },
-                new OutputFlowStepDefinition { Name = "output" }
-            ],
-            Transitions =
-            [
-                new("to-decision", "input", "completed", "decision"),
-                new("cycle", "decision", "true", "input")
-            ]
-        };
-
-        var result = await new FlowGraphValidator(new ExistingResourceResolver()).ValidateAsync(graph, new FlowValidationContext(false), default);
-
-        Assert.IsFalse(result.IsValid);
-        Assert.IsTrue(result.Issues.Any(issue => issue.Code == "expression_invalid" && issue.StepId == "decision"));
-        Assert.IsTrue(result.Issues.Any(issue => issue.Code == "flow_cycle_not_supported"));
-        Assert.IsTrue(result.Issues.Any(issue => issue.Code == "step_unreachable" && issue.StepId == "output"));
-    }
-
-    [TestMethod]
-    public async Task TypedGraphValidationResolvesAnExactlyScopedAgentReferenceWithoutFallingBackToItsName()
-    {
-        var scopeRef = ResourceScopeRef.Tenant(Guid.NewGuid());
-        var resolver = new ExactAgentResourceResolver(scopeRef, "duplicate-agent");
-        var graph = new FlowGraphDefinition
-        {
-            EntryStep = "input",
-            Steps =
-            [
-                new InputFlowStepDefinition { Name = "input" },
-                new AgentFlowStepDefinition
-                {
-                    Name = "agent",
-                    Agent = new FlowResourceReference("duplicate-agent", ScopeRef: scopeRef)
-                },
-                new OutputFlowStepDefinition { Name = "completed", Outcome = FlowOutputOutcome.Success },
-                new OutputFlowStepDefinition { Name = "error", Outcome = FlowOutputOutcome.Error }
-            ],
-            Transitions =
-            [
-                new("input-agent", "input", "completed", "agent"),
-                new("agent-completed", "agent", "success", "completed"),
-                new("agent-error", "agent", "error", "error")
-            ]
-        };
-
-        var result = await new FlowGraphValidator(resolver).ValidateAsync(graph, new(), default);
-
-        Assert.IsTrue(result.IsValid);
-        Assert.AreEqual(1, resolver.ExactCalls);
-        Assert.AreEqual(0, resolver.UnscopedCalls);
-    }
-
-    [TestMethod]
-    public async Task ArtifactOutputIsValidatedAndRoundTripsAsPartOfExecutableSteps()
-    {
-        var graph = new FlowGraphDefinition
-        {
-            EntryStep = "input",
-            Steps =
-            [
-                new InputFlowStepDefinition
-                {
-                    Name = "input",
-                    ArtifactOutput = new() { FileName = "not-allowed.json" }
-                },
-                new ToolFlowStepDefinition
-                {
-                    Name = "fetch",
-                    Tool = new("http.get"),
-                    ArtifactOutput = new()
-                    {
-                        FileName = "response.json",
-                        MediaType = "application/json",
-                        ContentMapping = JsonSerializer.SerializeToElement("${step.output.body}"),
-                        StorageFlow = new("artifact-storage-filesystem-write-builtin",
-                            FlowCallVersionStrategy.Active, Namespace: ResourceNamespace.Default),
-                        Clean = FlowStepArtifactCleanupMode.Always
-                    }
-                },
-                new OutputFlowStepDefinition { Name = "output" }
-            ],
-            Transitions =
-            [
-                new("to-fetch", "input", "completed", "fetch"),
-                new("to-output", "fetch", "success", "output"),
-                new("fetch-error", "fetch", "error", "output")
-            ]
-        };
-
-        var result = await new FlowGraphValidator(new ExistingResourceResolver())
-            .ValidateAsync(graph, new FlowValidationContext(false), default);
-
-        Assert.IsTrue(result.Issues.Any(issue => issue.Code == "step_artifact_output_unsupported" && issue.StepId == "input"));
-        Assert.IsFalse(result.Issues.Any(issue => issue.Code.StartsWith("step_artifact_", StringComparison.Ordinal) && issue.StepId == "fetch"));
-        var json = JsonSerializer.Serialize(graph, JsonOptions);
-        var restored = JsonSerializer.Deserialize<FlowGraphDefinition>(json, JsonOptions)!;
-        var artifact = restored.Steps.OfType<ToolFlowStepDefinition>().Single().ArtifactOutput!;
-        Assert.AreEqual("response.json", artifact.FileName);
-        Assert.AreEqual("application/json", artifact.MediaType);
-        Assert.AreEqual("${step.output.body}", artifact.ContentMapping!.Value.GetString());
-        Assert.AreEqual("artifact-storage-filesystem-write-builtin", artifact.StorageFlow!.ResourceId);
-        Assert.AreEqual(FlowCallVersionStrategy.Active, artifact.StorageFlow.VersionStrategy);
-        Assert.AreEqual(FlowStepArtifactCleanupMode.Always, artifact.Clean);
-        var yaml = FlowDraftService.ToYaml(graph);
-        var yamlRestored = new FlowDraftService(null!, null!, null!, TimeProvider.System).ParseSource(yaml, "yaml");
-        StringAssert.Contains(yaml, "artifactOutput:");
-        StringAssert.Contains(yaml, "clean: true");
-        Assert.AreEqual(FlowDefinitionHash.Compute(graph), FlowDefinitionHash.Compute(yamlRestored));
-    }
-
-    [TestMethod]
-    public async Task TypedGraphValidationRequiresEveryDeclaredErrorOutputToBeConnected()
-    {
-        var graph = new FlowGraphDefinition
-        {
-            EntryStep = "input",
-            Steps =
-            [
-                new InputFlowStepDefinition { Name = "input" },
-                new AgentFlowStepDefinition { Name = "agent", Agent = new("sample-agent") },
-                new ToolFlowStepDefinition { Name = "tool", Tool = new("sample-tool") },
-                new FlowCallStepDefinition { Name = "child", Flow = new("sample-flow") },
-                new OutputFlowStepDefinition { Name = "output" },
-                new OutputFlowStepDefinition { Name = "failure", Outcome = FlowOutputOutcome.Error }
-            ],
-            Transitions =
-            [
-                new("input-agent", "input", "completed", "agent"),
-                new("agent-tool", "agent", "success", "tool"),
-                new("tool-output", "tool", "success", "output")
-            ]
-        };
-        var validator = new FlowGraphValidator(new ExistingResourceResolver());
-
-        var missing = await validator.ValidateAsync(graph, new FlowValidationContext(false), default);
-
-        CollectionAssert.AreEquivalent(
-            new[] { "agent", "tool" },
-            missing.Issues.Where(issue => issue.Code == "error_transition_required").Select(issue => issue.StepId).ToArray());
-
-        var connected = await validator.ValidateAsync(graph with
-        {
-            Transitions =
-            [
-                .. graph.Transitions,
-                new("agent-error", "agent", "error", "failure"),
-                new("tool-error", "tool", "error", "failure"),
-                new("child-error", "child", "error", "failure")
-            ]
-        }, new FlowValidationContext(false), default);
-
-        Assert.IsFalse(connected.Issues.Any(issue => issue.Code == "error_transition_required"));
     }
 
     [TestMethod]
@@ -644,51 +402,6 @@ public sealed partial class FlowTests
         }
     }
 
-    [TestMethod]
-    public void EveryOrchestrationPatternRoundTripsWithoutRuntimeTypes()
-    {
-        FlowOrchestrationPattern[] patterns =
-        [
-            new SequentialOrchestrationPattern(),
-            new ConcurrentOrchestrationPattern(),
-            new HandoffOrchestrationPattern("agent-a", [new FlowHandoff("agent-a", "agent-b")]),
-            new GroupChatOrchestrationPattern(),
-            new MagenticOrchestrationPattern(new FlowTargetReference(FlowTargetKind.Agent, "manager"))
-        ];
-
-        foreach (var pattern in patterns)
-        {
-            var json = JsonSerializer.Serialize(pattern, JsonOptions);
-            StringAssert.Contains(json, "strategy");
-            Assert.IsFalse(json.Contains("Microsoft.Agents", StringComparison.Ordinal));
-            var restored = JsonSerializer.Deserialize<FlowOrchestrationPattern>(json, JsonOptions);
-            Assert.AreEqual(pattern.GetType(), restored!.GetType());
-        }
-    }
-
-    private sealed class ExactAgentResourceResolver(ResourceScopeRef expectedScopeRef, string expectedName)
-        : IFlowResourceReferenceResolver
-    {
-        public int ExactCalls { get; private set; }
-        public int UnscopedCalls { get; private set; }
-
-        public Task<bool> ExistsAsync(string resourceId, ResourceNamespace? @namespace,
-            CancellationToken cancellationToken)
-        {
-            UnscopedCalls++;
-            return Task.FromResult(false);
-        }
-
-        public Task<bool> ExistsExactAsync(ResourceScopeRef scopeRef, string resourceId,
-            ResourceNamespace? @namespace, CancellationToken cancellationToken)
-        {
-            ExactCalls++;
-            return Task.FromResult(scopeRef == expectedScopeRef
-                && resourceId == expectedName
-                && (@namespace ?? ResourceNamespace.Default) == ResourceNamespace.Default);
-        }
-    }
-
     private sealed class ExactFlowAgentReferenceResolver(
         ResourceScopeRef expectedScopeRef,
         ResourceNamespace expectedNamespace,
@@ -713,6 +426,5 @@ public sealed partial class FlowTests
             });
         }
     }
-
 }
 

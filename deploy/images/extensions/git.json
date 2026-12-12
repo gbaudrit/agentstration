@@ -6,7 +6,7 @@
   "entrypoint": "Agentstration.Extensions.Git.dll",
   "dockerfile": "Dockerfile.extension",
   "versionFile": "src/extensions/Agentstration.Extensions.Git/version.txt",
-  "testProject": "tests/Agentstration.Extensions.Git.Tests/Agentstration.Extensions.Git.Tests.csproj",
+  "testProject": "tests/Agentstration.Extensions.Git.slnx",
   "testFilter": "FullyQualifiedName~Agentstration.SourceProviders.Git.Tests",
   "imageName": "extension-git",
   "platform": "linux/amd64",
@@ -15,6 +15,7 @@
   "contributionId": "git",
   "installGit": true,
   "ci": {
+    "sharedPaths": ["tests/ExtensionTestFixtures/GitSourceConfigurationFixture.cs"],
     "additionalPaths": [
       "scripts/packaging/git_smoke.py"
     ]

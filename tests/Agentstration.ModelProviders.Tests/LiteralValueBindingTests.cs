@@ -7,6 +7,7 @@ using Agentstration.Resources;
 namespace Agentstration.ModelProviders.Tests;
 
 [TestClass]
+[TestCategory("Unit")]
 public sealed class LiteralValueBindingTests
 {
     [TestMethod]

@@ -11,6 +11,7 @@ namespace Agentstration.ModelProviders.Tests;
 public sealed class LocalAiProviderTests
 {
     [TestMethod]
+    [TestCategory("Unit")]
     public void DescriptorDoesNotClaimBackendDependentStructuredOutputOrVision()
     {
         using var client = Client((_, _) => Task.FromResult(Json(HttpStatusCode.OK, "{}")));
@@ -25,6 +26,7 @@ public sealed class LocalAiProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ChatMapsCanonicalAllowlistedNativeAndToolOptions()
     {
         string? captured = null;
@@ -63,6 +65,7 @@ public sealed class LocalAiProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task NativeOptionsCannotEnableLocalAiMcpOrArbitraryPassthrough()
     {
         var invoked = false;
@@ -87,6 +90,7 @@ public sealed class LocalAiProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task StreamingMapsTextFragmentedToolCallsAndTrailingUsage()
     {
         using var client = Client(async (request, cancellationToken) =>
@@ -120,6 +124,7 @@ public sealed class LocalAiProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task DiscoveryFiltersNonChatModelsAndMapsReportedCapabilities()
     {
         using var client = Client((request, _) => Task.FromResult(request.RequestUri?.AbsolutePath == "/v1/models/capabilities"
@@ -144,6 +149,7 @@ public sealed class LocalAiProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task DiscoveryRequiresCapabilitySafeLocalAiEndpoint()
     {
         using var client = Client((_, _) => Task.FromResult(Json(HttpStatusCode.NotFound, "{}")));
@@ -154,6 +160,7 @@ public sealed class LocalAiProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task HealthUsesReadinessAndDistinguishesLoadingAndUnreachable()
     {
         string? path = null;
@@ -174,6 +181,7 @@ public sealed class LocalAiProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ApiAndNetworkFailuresUseStableAepErrors()
     {
         using var rejectedClient = Client((_, _) => Task.FromResult(Json(HttpStatusCode.BadRequest, "{\"error\":{\"message\":\"invalid request\"}}")));

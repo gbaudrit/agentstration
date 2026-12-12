@@ -165,15 +165,6 @@ public sealed partial class AepEnrollmentTests
         finally { File.Delete(firstPath); File.Delete(secondPath); }
     }
 
-    [TestMethod]
-    [DataRow("")]
-    [DataRow("/workspaces/default")]
-    [DataRow("/tenants/dev/")]
-    [DataRow("/tenants/../workspaces/default")]
-    [DataRow("/instance/anything")]
-    public void AutomaticEnrollmentRejectsMalformedTargets(string level) =>
-        Assert.ThrowsExactly<AepEnrollmentException>(() => ExtensionEnrollmentPolicyService.ValidateLevel(level));
-
     private static AepEnrollmentAnnouncement AutomaticAnnouncement() => new(
         Guid.NewGuid(), new("extension.automatic", "Automatic test", "1.0.0"),
         new Uri("https://automatic.example/"), null, AepEnrollmentMethod.SharedKeyFile);

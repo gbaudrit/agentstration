@@ -5,6 +5,7 @@ using Agentstration.Asc.Abstractions;
 namespace Agentstration.Asc.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 public sealed class AscIdentityTests
 {
     [TestMethod]

@@ -68,7 +68,7 @@ Inspect the catalogue and run the offline packaging contracts:
 ```sh
 python3 scripts/packaging/images.py describe --extension foundry
 python3 -m unittest discover -s scripts/packaging -p 'test_*.py' -v
-dotnet test --project tests/Agentstration.Extensions.Foundry.Tests --configuration Release --filter 'FullyQualifiedName!~FoundryLiveTests' --minimum-expected-tests 1
+dotnet test --solution tests/Agentstration.Extensions.Foundry.slnx --configuration Release --filter 'FullyQualifiedName!~FoundryLiveTests' --minimum-expected-tests 1
 ```
 
 ## Build once and validate
@@ -82,12 +82,7 @@ extension inputs select only their image, while common packaging and global
 `build-and-test` gate waits for the selected validations. See the
 [selection matrix](testing.md#catalogue-driven-extension-selection).
 
-The default source directory comes from `project`. A dedicated test project
-named `<extension project>.Tests` owns its entire directory, including its project
-file. Foundry now uses `Agentstration.Extensions.Foundry.Tests` and owns that
-directory. Its offline filter includes Provider, Chat and Streaming tests; live
-checks remain explicit opt-ins. See the [isolation inventory](extension-test-isolation.md)
-for the other packaging PRs' project/filter handoff.
+The default source directory comes from `project`. A dedicated `.Tests` project owns its directory. A family test solution owns both the `.Tests` and `.Integration.Tests` directories, including their project files. For example, the Foundry image runs its provider, chat, streaming and hosted contracts. Live checks require explicit configuration. [Isolation inventory](extension-test-isolation.md)
 
 Shared test projects still require explicit file ownership, for example:
 
@@ -415,11 +410,11 @@ Linux amd64 is the supported image platform.
 python3 scripts/packaging/images.py describe --extension ollama
 python3 scripts/packaging/images.py build --extension ollama \
   --repository gbaudrit/agentstration --directory artifacts/ollama
-dotnet test --project tests/Agentstration.Extensions.Ollama.Tests --configuration Release \
+dotnet test --solution tests/Agentstration.Extensions.Ollama.slnx --configuration Release \
   --filter 'FullyQualifiedName~Agentstration.ModelProviders.Tests' --minimum-expected-tests 1
 ```
 
-Ollama-only source, catalogue and dedicated `Agentstration.Extensions.Ollama.Tests`
+Ollama-only source, catalogue and dedicated Ollama test project
 changes select its targeted OCI validation. Changes to
 `tests/OllamaInferenceTestFixture.cs`, shared with product tests, select Ollama
 and retain transverse product validation. Shared AEP/enrollment fixtures select every implemented AEP image;
@@ -706,7 +701,7 @@ contains only the AEP extension, with no inference server or model. The separate
 `deploy/compose/localai.yml` source-build topology uses `localai/localai:v4.9.0`
 and an explicit model volume; its empty model catalogue does not trigger downloads.
 Deterministic HTTP fixtures and protected-discovery packaging tests run in the
-dedicated `Agentstration.Extensions.LocalAI.Tests` project. The OCI filter excludes
+dedicated `tests/Agentstration.Extensions.LocalAI.slnx` project. The OCI filter excludes
 `LocalAiIntegrationTests`, which requires an explicit live LocalAI/model opt-in.
 Shared product inference-timeout tests remain outside this extension validation;
 packaging smokes do not claim live-provider qualification.
@@ -848,7 +843,7 @@ topology using `ghcr.io/ggml-org/llama.cpp:server-b10830`; supply the GGUF file 
 model volume explicitly. No model is downloaded implicitly. Container packaging
 qualification does not qualify that companion or real GGUF inference. The affected
 provider and protected-discovery packaging tests run in the dedicated
-`Agentstration.Extensions.LlamaCpp.Tests` project with deterministic fixtures.
+`tests/Agentstration.Extensions.LlamaCpp.slnx` project with deterministic fixtures.
 The OCI filter excludes the opt-in `LlamaCppIntegrationTests`; shared product
 inference-timeout tests remain outside this extension validation.
 
@@ -912,11 +907,11 @@ The image has no provider endpoint, credential, model or external-service
 requirement. It exposes `hash.compute`, `json.compact`, `text.upper` and the existing
 `json-schema.validation` contribution through MCP server `utilities` at `/mcp`.
 The extension version is independent from schema contribution version `1.0`.
-The dedicated `Agentstration.Extensions.Utilities.Tests` project runs native
-MCP discovery/invocation, schema contracts and protected-discovery packaging tests
-without the product composition. The OCI filter selects this project namespace.
-`Agentstration.Api.Tests/McpToolCatalogTests.cs` remains product integration coverage
-and retains transverse validation; it is not claimed as extension-owned input.
+The Utilities image catalogue selects `tests/Agentstration.Extensions.Utilities.slnx`.
+The SDK runs the tool behavior tests and the MCP, AEP and protected-discovery
+integration tests in their respective projects. The common namespace filter includes
+both. `Agentstration.Api.Tests/McpToolCatalogTests.cs` covers the product consumer
+and retains transverse validation.
 
 ### Authentication, state and publication
 
@@ -1046,7 +1041,7 @@ containers are recreated. The authority fixture uses the same source, pinned
 base images, SQLite and deterministic AI. These checks require no PostgreSQL
 server or LLM. `PackagingTests` additionally starts the actual extension host and
 lists its ASC MCP tools without a database. The catalogue selects the whole
-`Agentstration.Extensions.PostgreSql.Tests` offline project; real PostgreSQL rows
+`tests/Agentstration.Extensions.PostgreSql.slnx` family solution; real PostgreSQL rows
 are explicitly inconclusive unless `AGENTSTRATION_TEST_ASC_POSTGRES` is supplied.
 
 The existing **Structured documents conformance** workflow remains the real local
@@ -1088,7 +1083,7 @@ normal policy; repository credentials/private repositories are unsupported.
 boundary smoke explicitly enables it for a disposable read-only local repository,
 limits scratch to a 32 MiB tmpfs and repository materialization to 1 MiB, and checks
 AEP resolve/materialize before and after restart without internet.
-The catalogue selects `Agentstration.Extensions.Git.Tests`, including the existing
+The catalogue selects `tests/Agentstration.Extensions.Git.slnx`, including the existing
 provider tests and protected-discovery packaging test. Their preserved
 `Agentstration.SourceProviders.Git.Tests` namespace remains the offline filter.
 

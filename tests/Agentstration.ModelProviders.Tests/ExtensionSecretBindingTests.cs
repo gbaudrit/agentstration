@@ -18,6 +18,7 @@ public sealed class ExtensionSecretBindingTests
     ];
 
     [TestMethod]
+    [TestCategory("Component")]
     public void ConsumersCanBindTheSameRequirementToDifferentScopedSecrets()
     {
         var firstScope = ResourceScopeRef.Workspace(Guid.NewGuid());
@@ -54,6 +55,7 @@ public sealed class ExtensionSecretBindingTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public void UnknownDuplicateUnscopedAndMissingRequiredBindingsFailClosed()
     {
         var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
@@ -71,6 +73,7 @@ public sealed class ExtensionSecretBindingTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public void AllowedValuesRequireAnInlineParameterBinding()
     {
         var scope = ResourceScopeRef.Workspace(Guid.NewGuid());

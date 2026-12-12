@@ -8,19 +8,6 @@ namespace Agentstration.Application.Tests;
 public sealed partial class FlowTests
 {
     [TestMethod]
-    [DataRow("empty")]
-    [DataRow("sequential")]
-    public void NewDraftTemplatesUseTheIncomingTransitionOutput(string template)
-    {
-        var graph = FlowDraftTemplates.Create(template);
-        var output = graph.Steps.OfType<OutputFlowStepDefinition>().Single(step => step.Outcome is not FlowOutputOutcome.Error);
-        var error = graph.Steps.OfType<OutputFlowStepDefinition>().Single(step => step.Outcome == FlowOutputOutcome.Error);
-
-        Assert.AreEqual("${transition.output}", output.OutputMapping?.GetString());
-        Assert.AreEqual("error", error.Name);
-    }
-
-    [TestMethod]
     public async Task DirectInputOutputKeepsTheCanonicalMappingAfterStorageReload()
     {
         await using var fixture = await FlowFixture.CreateAsync();
@@ -270,5 +257,4 @@ public sealed partial class FlowTests
             new("analyze-cancelled", "analyze", "cancelled", "failure")
         ]
     };
-
 }

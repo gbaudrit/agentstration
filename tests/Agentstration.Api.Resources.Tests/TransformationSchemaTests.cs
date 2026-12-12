@@ -4,7 +4,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Agentstration.Functions;
 using Agentstration.Functions.Abstractions;
-using Agentstration.Functions.Builtins;
 using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
@@ -100,35 +99,6 @@ public sealed class TransformationSchemaTests : ResourceManagementApiTestBase
     }
 
     [TestMethod]
-    public async Task PermissiveRssProfileTransformsLargeImagesAndItemsWithoutGuidsOrTitles()
-    {
-        await using var factory = Factory();
-        var context = await GetBootstrapContextAsync(factory);
-        using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(context);
-        var owner = ResourceScopeRef.Workspace(context.WorkspaceId);
-        await RssTransformationTestData.CreateAsync(factory.Services, owner);
-        var functions = factory.Services.GetRequiredService<TransformationFunctionService>();
-        var function = await functions.ResolveAsync(new("rss-2-0-xml-to-json", "1.0.0", owner), owner, default);
-        const string xml = """
-            <rss version="2.0"><channel>
-              <generator>Fixture</generator><title>Feed</title><link>https://example.test/</link><description>Feed description</description>
-              <image><url>https://example.test/logo.png</url><title>Logo</title><link>https://example.test/</link><width>256</width><height>256</height></image>
-              <item><description>Body without title or GUID</description></item>
-              <item><title>Headline without description or GUID</title></item>
-            </channel></rss>
-            """;
-        var result = await functions.InvokeAsync(function, owner, JsonSerializer.SerializeToElement(new { value = xml }), default);
-        var items = result.GetProperty("items");
-        Assert.AreEqual(2, items.GetArrayLength());
-        Assert.AreEqual("Body without title or GUID", items[0].GetProperty("description").GetString());
-        Assert.IsFalse(items[0].TryGetProperty("title", out _));
-        Assert.IsFalse(items[0].TryGetProperty("guid", out _));
-        Assert.AreEqual("Headline without description or GUID", items[1].GetProperty("title").GetString());
-        Assert.IsFalse(items[1].TryGetProperty("description", out _));
-        Assert.IsFalse(items[1].TryGetProperty("guid", out _));
-    }
-
-    [TestMethod]
     public async Task RealInputAndOutputContractsRejectBadContentAndCurrentSchemaRevocation()
     {
         await using var factory = Factory();
@@ -166,56 +136,5 @@ public sealed class TransformationSchemaTests : ResourceManagementApiTestBase
         var input = (await schemas.GetExactAsync(ResourceScopeRef.Instance, ResourceNamespace.Default, "rss-2-0-xml", default))!;
         await schemas.PutAsync(ResourceScopeRef.Instance, input.Value.Namespace, input.Value.Name, input.Value.Definition with { UsePolicy = new() }, input.ETag, default);
         Assert.AreEqual("schema_reference_forbidden", (await Assert.ThrowsExactlyAsync<TransformationFunctionException>(() => functions.InvokeAsync(accepted, owner, JsonSerializer.SerializeToElement(new { value = RssTransformationTestData.Feed(1) }), default))).Code);
-    }
-
-    [TestMethod]
-    public async Task GenericMappingHasNoFeedSpecificRulesAndRejectsLimitsAndInvalidConversions()
-    {
-        var function = new XmlToJsonFunction();
-        var rules = RssTransformationTestData.Json("""
-            {"root":{"path":"/catalog","type":"object","fields":{"entries":{"path":"entry","type":"array","fields":{"id":{"path":"@id","type":"string"},"note":{"path":"note","type":"string","optional":true},"when":{"path":"when","type":"dateTime","optional":true}}}}}}
-            """);
-        var result = await function.ExecuteAsync(JsonSerializer.SerializeToElement(new { value = "<catalog><entry id='opaque'><note /></entry></catalog>", rules }), default);
-        Assert.AreEqual("opaque", result.GetProperty("entries")[0].GetProperty("id").GetString());
-        Assert.AreEqual("", result.GetProperty("entries")[0].GetProperty("note").GetString());
-        Assert.IsFalse(result.GetProperty("entries")[0].TryGetProperty("when", out _));
-        foreach (var xml in new[] { "<catalog><entry id='x'><when>2026-11-17T10:30:00</when></entry></catalog>", new string('x', 65_537) })
-            await Assert.ThrowsExactlyAsync<TransformationFunctionException>(async () => await function.ExecuteAsync(JsonSerializer.SerializeToElement(new { value = xml, rules }), default));
-        using var cancelled = new CancellationTokenSource();
-        cancelled.Cancel();
-        await Assert.ThrowsExactlyAsync<OperationCanceledException>(async () => await function.ExecuteAsync(JsonSerializer.SerializeToElement(new { value = "<catalog />", rules }), cancelled.Token));
-        var scanRules = JsonSerializer.SerializeToElement(new
-        {
-            root = new
-            {
-                path = "/catalog",
-                type = "object",
-                fields = Enumerable.Range(0, 100).ToDictionary(i => "field" + i, _ => new { path = "absent", type = "string", optional = true })
-            }
-        });
-        var excessiveScan = JsonSerializer.SerializeToElement(new { value = "<catalog>" + string.Concat(Enumerable.Repeat("<unrelated />", 4000)) + "</catalog>", rules = scanRules });
-        Assert.AreEqual("xml_mapping_limit", (await Assert.ThrowsExactlyAsync<DataContractException>(async () => await function.ExecuteAsync(excessiveScan, default))).Code);
-        var provider = new TransformationSchemaFormatHandler();
-        var invalid = RssTransformationTestData.Declarations[2].Definition.GetProperty("content");
-        var changed = JsonNode.Parse(invalid.GetRawText())!;
-        changed["rules"]!["root"]!["type"] = 42;
-        Assert.IsFalse((await provider.ValidateDefinitionAsync(JsonSerializer.SerializeToElement(changed), null, default)).IsValid);
-    }
-
-    [TestMethod]
-    [DataRow("channel/title/title", "xml_path_missing")]
-    [DataRow("channel/item/title", "xml_path_ambiguous")]
-    [DataRow("channel/absent", "xml_path_missing")]
-    [DataRow("channel/title[1]", "xml_path_invalid")]
-    [DataRow("//title", "xml_path_invalid")]
-    [DataRow("channel/unknown:title", "xml_namespace_invalid")]
-    [DataRow("channel/", "xml_path_invalid")]
-    public async Task MappingRejectsUnsupportedMissingAndAmbiguousPaths(string path, string code)
-    {
-        var rules = JsonNode.Parse(RssTransformationTestData.Declarations[2].Definition.GetProperty("content").GetProperty("rules").GetRawText())!;
-        rules["root"]!["fields"]!["title"]!["path"] = path;
-        var input = JsonSerializer.SerializeToElement(new { value = RssTransformationTestData.Feed(2), rules });
-        var error = await Assert.ThrowsExactlyAsync<TransformationFunctionException>(async () => await new XmlToJsonFunction().ExecuteAsync(input, default));
-        Assert.AreEqual(code, error.Code);
     }
 }

@@ -75,15 +75,14 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
-    [DataRow(0, 0, 200_000, null)]
-    [DataRow(2, 0, 200_000, null)]
-    [DataRow(2, 80_000, 200_000, null)]
-    [DataRow(101, 0, 200_000, null)]
-    [DataRow(2, 80_000, 100_000, "structured_ingestion_input_limit")]
-    [DataRow(2, 80_000, 200_000, "structured_ingestion_logical_limit")]
-    [DataRow(2, 0, 200_000, "structured_ingestion_records_limit")]
-    public async Task RssRunsIntoDataSpaceWithoutTransformationCalls(int count, int descriptionBytes, int maximumInputBytes, string? failure)
+    [DataRow(0, 0, false)]
+    [DataRow(2, 0, false)]
+    [DataRow(2, 80_000, false)]
+    [DataRow(101, 0, false)]
+    [DataRow(2, 80_000, true)]
+    public async Task RssRunsIntoDataSpaceWithoutTransformationCalls(int count, int descriptionBytes, bool providerRejectsLogicalInput)
     {
+        const int maximumInputBytes = 200_000;
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES")))
             Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the disposable PostgreSQL provider.");
         await using var factory = Factory().WithWebHostBuilder(builder => builder
@@ -114,8 +113,8 @@ public sealed partial class DataSourceDatasetTests
         await using var storage = await StructuredStorageFixture.StartAsync(services, client, Owner, postgres: true, legacyCollections: false,
             extensionSettings: new Dictionary<string, string?>
             {
-                ["Agentstration:StructuredIngestion:MaximumLogicalBytes"] = failure == "structured_ingestion_logical_limit" ? "100000" : "200000",
-                ["Agentstration:StructuredIngestion:MaximumRecordsPerPublication"] = failure == "structured_ingestion_records_limit" ? "1" : "120",
+                ["Agentstration:StructuredIngestion:MaximumLogicalBytes"] = providerRejectsLogicalInput ? "100000" : "200000",
+                ["Agentstration:StructuredIngestion:MaximumRecordsPerPublication"] = "120",
                 ["Agentstration:StructuredIngestion:MaximumIngestionRequestBytes"] = "250000"
             });
         var sourceSchema = new SchemaBinding { Reference = new() { Name = "rss-2-0-json", Version = "1.0.0", ScopeRef = Owner } };
@@ -169,7 +168,7 @@ public sealed partial class DataSourceDatasetTests
             }
         }, default);
 
-        if (failure is not null)
+        if (providerRejectsLogicalInput)
         {
             using var response = await client.PostAsJsonAsync($"/api/datasources/{source.Value.Name}/acquisitions?scopeRef=/instance",
                 new StartDataSourceAcquisitionRequest());
@@ -177,7 +176,7 @@ public sealed partial class DataSourceDatasetTests
             var started = await response.Content.ReadFromJsonAsync<DataSourceAcquisitionResource>();
             Assert.IsNotNull(started);
             var rejected = await WaitAsync(client, started.Name, DataSourceAcquisitionState.Failed);
-            Assert.AreEqual(failure, rejected.ErrorCode, rejected.ErrorMessage);
+            Assert.AreEqual("structured_ingestion_logical_limit", rejected.ErrorCode, rejected.ErrorMessage);
             Assert.Contains("limit", rejected.ErrorMessage ?? "");
             Assert.IsNull(rejected.StructuredReceipt);
             Assert.IsNull(rejected.Publication);

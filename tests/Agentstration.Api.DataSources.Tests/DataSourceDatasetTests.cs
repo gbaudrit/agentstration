@@ -163,11 +163,9 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     }
 
     [TestMethod]
-    [DataRow(false, 0)]
-    [DataRow(false, 3600)]
-    [DataRow(true, 0)]
-    [DataRow(true, 3600)]
-    public async Task NativeKnowledgeProjectsTwoInputsThroughAwpIntoAnIndependentRetainedStorage(bool refresh, int maximumAgeSeconds)
+    [DataRow(0, true)]
+    [DataRow(3600, false)]
+    public async Task NativeKnowledgeProjectsTwoInputsThroughAwpIntoAnIndependentRetainedStorage(int maximumAgeSeconds, bool expectAlphaRefresh)
     {
         await using var factory = Factory();
         await using var worker = await AwpTestWorker.StartAsync(factory);
@@ -209,15 +207,16 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
                 RetrievalFlow = new() { Name = "knowledge-retrieval-builtin", ScopeRef = Owner },
                 Output = new(outputReference, new(Write: true)),
                 DataSources = [new() { Name = "alpha", DataSource = new(first.Value.Name, Owner),
-                    RefreshIfNecessary = refresh, MaximumAge = TimeSpan.FromSeconds(maximumAgeSeconds),
+                    RefreshIfNecessary = true, MaximumAge = TimeSpan.FromSeconds(maximumAgeSeconds),
                     TransformationFlow = new() { Name = transform.Flow.Name, ScopeRef = Owner, Version = transform.Version, UseActiveVersion = false } },
-                    new() { Name = "beta", DataSource = new(second.Value.Name, Owner) }]
+                    new() { Name = "beta", DataSource = new(second.Value.Name, Owner),
+                        RefreshIfNecessary = false, MaximumAge = TimeSpan.FromSeconds(maximumAgeSeconds) }]
             }
         }, default);
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
         var initialAcquisition = await AcquireAsync(client, first.Value.Name);
-        _ = await AcquireAsync(client, second.Value.Name);
+        var initialBeta = await AcquireAsync(client, second.Value.Name);
         Assert.IsNotNull(initialAcquisition.Manifest);
         var acquiredId = initialAcquisition.Manifest.Artifacts.Single().ArtifactId;
         var acquiredArtifact = await client.GetFromJsonAsync<FlowRunArtifactResource>($"/api/artifacts/flow-run-artifacts/{acquiredId}");
@@ -242,10 +241,17 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         var completed = overlapping[0];
         Assert.AreEqual(KnowledgeProjectionState.Succeeded, completed.Value.State, completed.Value.ErrorMessage);
         Assert.HasCount(2, completed.Value.Inputs);
-        Assert.IsNotNull(completed.Value.Inputs[0].StorageInput);
-        Assert.AreEqual(completed.Value.Inputs[0].AcquiredArtifacts[0].Digest, completed.Value.Inputs[0].StorageInput!.Sha256);
-        Assert.AreEqual(refresh && maximumAgeSeconds == 0, completed.Value.Inputs[0].AcquisitionId != initialAcquisition.Name);
-        Assert.IsNotNull(completed.Value.Inputs[0].TransformationFlowRunId);
+        var alpha = completed.Value.Inputs.Single(input => input.BindingName == "alpha");
+        var beta = completed.Value.Inputs.Single(input => input.BindingName == "beta");
+        Assert.AreEqual(first.Value.Uid, alpha.DataSourceUid);
+        Assert.AreEqual(second.Value.Uid, beta.DataSourceUid);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(alpha.AcquisitionId));
+        Assert.AreNotEqual(alpha.AcquisitionId, beta.AcquisitionId);
+        Assert.IsNotNull(alpha.StorageInput);
+        Assert.AreEqual(alpha.AcquiredArtifacts[0].Digest, alpha.StorageInput.Sha256);
+        Assert.AreEqual(expectAlphaRefresh, alpha.AcquisitionId != initialAcquisition.Name);
+        Assert.AreEqual(initialBeta.Name, beta.AcquisitionId);
+        Assert.IsNotNull(alpha.TransformationFlowRunId);
         var snapshots = factory.Services.GetRequiredService<KnowledgeSnapshotService>();
         var activeView = (await snapshots.GetActiveAsync(new(created.Value.Name, ScopeRef: Owner), default))!;
         Assert.AreEqual(KnowledgeSnapshotLifecycleState.Active, activeView.LifecycleState);
@@ -612,30 +618,14 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     }
 
     [TestMethod]
-    public async Task InvalidCompositionCannotInventParametersOverrideConnectionOrEscapeTheStorageEnvelope()
+    public async Task DatasetCannotEscapeTheResolvedStorageEnvelope()
     {
         await using var factory = Factory();
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var fixture = await PrepareAsync(factory.Services);
         using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
         var management = factory.Services.GetRequiredService<DataSourceManagementService>();
-        var source = Source("invalid", fixture, Empty);
-        var invalidParameters = await Assert.ThrowsAsync<DataSourceValidationException>(() => management.CreateAsync(source, default));
-        Assert.AreEqual("data_source_parameters_invalid", invalidParameters.Code);
-        var valid = Source("valid", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" }));
-        foreach (var prefix in new[] { "../", "/", "foreign", "a/../../", "datasets/other/" })
-            await Assert.ThrowsAsync<DataSourceValidationException>(() => management.CreateAsync(valid with
-            {
-                Definition = valid.Definition with
-                {
-                    Dataset = valid.Definition.Dataset! with
-                    { Rule = valid.Definition.Dataset.Rule with { Prefix = prefix } }
-                }
-            }, default));
-        await Assert.ThrowsAsync<DataSourceValidationException>(() => management.CreateAsync(valid with
-        { Definition = valid.Definition with { Configuration = JsonSerializer.SerializeToElement(new { credential = "override" }) } }, default));
-        await Assert.ThrowsAsync<DataSourceValidationException>(() => management.CreateAsync(valid with
-        { Definition = valid.Definition with { Profile = new("legacy") } }, default));
+        var valid = Source("bounded-input", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" }));
         var store = factory.Services.GetRequiredService<IResourceStore>();
         var originalStorage = (await store.GetExactAsync<StorageResource>(fixture.Storage.Storage, default))!.Value;
         var bounded = await factory.Services.GetRequiredService<Agentstration.Storage.StorageManagementService>().CreateAsync(originalStorage with
@@ -647,8 +637,10 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         }, default);
         var selected = new StorageRevisionReference(new(Owner, bounded.Value.Namespace, bounded.Value.Kind, bounded.Value.Name),
             bounded.Value.Uid, bounded.Value.Generation, bounded.Value.ObservedState!.BindingDigest!);
-        await Assert.ThrowsAsync<Agentstration.Storage.StorageException>(() => management.CreateAsync(valid with
+        var failure = await Assert.ThrowsExactlyAsync<Agentstration.Storage.StorageException>(() => management.CreateAsync(valid with
         { Definition = valid.Definition with { Dataset = valid.Definition.Dataset! with { Storage = selected } } }, default));
+        Assert.AreEqual("storage_content_forbidden", failure.Code);
+        Assert.AreEqual(403, failure.StatusCode);
     }
 
     [TestMethod]

@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Agentstration.Extensions.Utilities.Tests/Agentstration.Extensions.Utilities.Tests.csproj" />
+  <Project Path="Agentstration.Extensions.Utilities.Integration.Tests/Agentstration.Extensions.Utilities.Integration.Tests.csproj" />
+</Solution>

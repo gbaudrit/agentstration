@@ -28,17 +28,16 @@ foreach ($file in Get-ChildItem -LiteralPath $catalogueDirectory -Filter '*.json
             throw "Catalogue $field must identify an existing file: $($file.Name)"
         }
     }
+    $projectName = [IO.Path]::GetFileNameWithoutExtension($entry.project)
+    $splitTests = $entry.testProject -ceq "tests/$projectName.slnx"
     if ($entry.project -notmatch '^src/extensions/Agentstration\.Extensions\.[A-Za-z0-9.]+/[^/]+\.csproj$' -or
-        $entry.testProject -notmatch '^tests/[A-Za-z0-9.]+/[^/]+\.csproj$') {
-        throw "Catalogue projects must identify an autonomous extension and its test project: $($file.Name)"
+        (-not $splitTests -and $entry.testProject -notmatch '^tests/[A-Za-z0-9.]+/[^/]+\.csproj$')) {
+        throw "Catalogue projects must identify an autonomous extension and its test project or family solution: $($file.Name)"
     }
     $sourceDirectory = $entry.project.Substring(0, $entry.project.LastIndexOf('/') + 1)
     if (-not $entry.versionFile.StartsWith($sourceDirectory, [StringComparison]::Ordinal)) {
         throw "An extension version file must stay inside its source directory: $($file.Name)"
     }
-    $testDirectory = $entry.testProject.Substring(0, $entry.testProject.LastIndexOf('/') + 1)
-    $projectName = [IO.Path]::GetFileNameWithoutExtension($entry.project)
-    $dedicatedTests = [IO.Path]::GetFileNameWithoutExtension($entry.testProject) -eq "$projectName.Tests"
     $ci = if ($entry.ContainsKey('ci')) { $entry.ci } else { @{} }
     if ($ci -isnot [Collections.IDictionary]) { throw "Catalogue ci metadata must be an object: $($file.Name)" }
     foreach ($field in @('testPaths', 'additionalPaths', 'sharedPaths')) {
@@ -46,15 +45,31 @@ foreach ($file in Get-ChildItem -LiteralPath $catalogueDirectory -Filter '*.json
             throw "Catalogue ci.$field must be an array: $($file.Name)"
         }
     }
-    $testPaths = if ($ci.ContainsKey('testPaths')) { @($ci.testPaths) } elseif ($dedicatedTests) { @("$testDirectory*") } else { @() }
-    if (-not $dedicatedTests -and $testPaths.Count -eq 0) {
-        throw "A shared test project requires explicit ci.testPaths: $($file.Name)"
+    if ($splitTests) {
+        $testDirectory = "tests/$projectName.Tests/"
+        $dedicatedTests = $true
+        $expected = @("$projectName.Tests/$projectName.Tests.csproj", "$projectName.Integration.Tests/$projectName.Integration.Tests.csproj")
+        [xml] $solution = Get-Content -LiteralPath (Join-Path $RepositoryRoot $entry.testProject) -Raw
+        $members = @($solution.SelectNodes('//Project') | ForEach-Object { $_.GetAttribute('Path') })
+        if ($ci.ContainsKey('testPaths') -or $members.Count -ne 2 -or
+            @($expected | Where-Object { $_ -cnotin $members -or -not (Test-Path -LiteralPath (Join-Path $RepositoryRoot "tests/$_") -PathType Leaf) }).Count) {
+            throw "A split extension test solution must own both family test projects: $($entry.testProject)"
+        }
+        $testPaths = @($entry.testProject, "$testDirectory*", "tests/$projectName.Integration.Tests/*")
     }
-    foreach ($path in $testPaths) {
-        Assert-RelativePath $path
-        if (-not $path.StartsWith($testDirectory, [StringComparison]::Ordinal) -or
-            (-not $dedicatedTests -and $path -match '[*?\[\]]')) {
-            throw "ci.testPaths must stay inside the test project; shared projects require exact files: $path"
+    else {
+        $testDirectory = $entry.testProject.Substring(0, $entry.testProject.LastIndexOf('/') + 1)
+        $dedicatedTests = [IO.Path]::GetFileNameWithoutExtension($entry.testProject) -eq "$projectName.Tests"
+        $testPaths = if ($ci.ContainsKey('testPaths')) { @($ci.testPaths) } elseif ($dedicatedTests) { @("$testDirectory*") } else { @() }
+        if (-not $dedicatedTests -and $testPaths.Count -eq 0) {
+            throw "A shared test project requires explicit ci.testPaths: $($file.Name)"
+        }
+        foreach ($path in $testPaths) {
+            Assert-RelativePath $path
+            if (-not $path.StartsWith($testDirectory, [StringComparison]::Ordinal) -or
+                (-not $dedicatedTests -and $path -match '[*?\[\]]')) {
+                throw "ci.testPaths must stay inside the test project; shared projects require exact files: $path"
+            }
         }
     }
     $additionalPaths = if ($ci.ContainsKey('additionalPaths')) { @($ci.additionalPaths) } else { @() }

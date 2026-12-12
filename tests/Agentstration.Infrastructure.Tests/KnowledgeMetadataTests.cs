@@ -259,6 +259,7 @@ public sealed partial class KnowledgeMetadataTests
         public TimeProvider Clock { get; } = TimeProvider.System;
         public KnowledgeSnapshotService Snapshots { get; }
         public KnowledgeAccessService Access { get; }
+        public KnowledgeProjectionService Projections { get; }
         public KnowledgeSourceManagementService Sources { get; }
         public KnowledgeSourceResource Source { get; }
         public Documents Documents { get; } = new();
@@ -340,10 +341,17 @@ public sealed partial class KnowledgeMetadataTests
             var sources = new KnowledgeSourceManagementService(Store, null!, null!, null!, Context, new Audit(), Clock);
             Sources = sources;
             Snapshots = new(Store, sources, Context, Context, Authorization, Resolver, new Audit(), Clock, Publications);
-            var projections = new KnowledgeProjectionService(Store, null!, Context, Context, Authorization, sources,
+            Projections = new KnowledgeProjectionService(Store, null!, Context, Context, Authorization, sources,
                 null!, null!, null!, null!, Resolver, new Audit(), Clock, null!);
+            Access = CreateAccess();
+        }
+
+        public KnowledgeAccessService CreateAccess(KnowledgeProjectionService? projections = null, TimeProvider? clock = null,
+            IDataSpacePublicationQuery? documents = null)
+        {
             var reader = new KnowledgeSnapshotContentReader(Publications, null!, Store, Context, Context, Authorization);
-            Access = new(sources, Snapshots, projections, Store, Context, Context, Authorization, reader, new Protector(), Clock, structured: Documents);
+            return new(Sources, Snapshots, projections ?? Projections, Store, Context, Context, Authorization, reader, new Protector(),
+                clock ?? Clock, structured: documents ?? Documents);
         }
 
         public IDisposable Push() => owner switch
@@ -358,25 +366,37 @@ public sealed partial class KnowledgeMetadataTests
     {
         private readonly Dictionary<ScopedResourceAddress, Resource> values = [];
         public int Writes { get; private set; }
-        public void Add(Resource value) => values[new(value.ScopeRef!.Value, value.Namespace, value.Kind, value.Name)] = value;
+        public void Add(Resource value)
+        {
+            lock (values) values[new(value.ScopeRef!.Value, value.Namespace, value.Kind, value.Name)] = value;
+        }
         public Task<StoredResource<T>?> GetExactAsync<T>(ScopedResourceAddress address, CancellationToken ct) where T : Resource
         {
             ct.ThrowIfCancellationRequested();
-            return Task.FromResult(values.TryGetValue(address, out var value) ? Wrap((T)value) : null);
+            lock (values) return Task.FromResult(values.TryGetValue(address, out var value) ? Wrap((T)value) : null);
         }
         public Task<IReadOnlyList<StoredResource<T>>> ListExactAsync<T>(ResourceScopeRef scope, string kind, int skip, int take, CancellationToken ct) where T : Resource
         {
             ct.ThrowIfCancellationRequested();
-            IReadOnlyList<StoredResource<T>> result = values.Values.Where(value => value.ScopeRef == scope && value.Kind == kind)
-                .Cast<T>().Skip(skip).Take(take).Select(Wrap).ToArray();
-            return Task.FromResult(result);
+            lock (values)
+            {
+                IReadOnlyList<StoredResource<T>> result = values.Values.Where(value => value.ScopeRef == scope && value.Kind == kind)
+                    .Cast<T>().Skip(skip).Take(take).Select(Wrap).ToArray();
+                return Task.FromResult(result);
+            }
         }
         public Task<StoredResource<T>> PutExactAsync<T>(ResourceScopeRef scope, T resource, string? ifMatch, bool ifNoneMatch, CancellationToken ct) where T : Resource
         {
-            ct.ThrowIfCancellationRequested(); Writes++;
-            resource = (T)(resource with { ScopeRef = scope, Uid = resource.Uid == Guid.Empty ? Guid.NewGuid() : resource.Uid });
-            Add(resource);
-            return Task.FromResult(Wrap(resource));
+            ct.ThrowIfCancellationRequested();
+            lock (values)
+            {
+                var address = new ScopedResourceAddress(scope, resource.Namespace, resource.Kind, resource.Name);
+                if (ifNoneMatch && values.ContainsKey(address)) throw new ResourceConcurrencyException("Resource already exists.");
+                Writes++;
+                resource = (T)(resource with { ScopeRef = scope, Uid = resource.Uid == Guid.Empty ? Guid.NewGuid() : resource.Uid });
+                values[address] = resource;
+                return Task.FromResult(Wrap(resource));
+            }
         }
         public Task<StoredResource<T>?> GetAsync<T>(ResourceKey key, CancellationToken ct) where T : Resource =>
             GetExactAsync<T>(new(ResourceScopeRef.Workspace(context.Current.WorkspaceId), key.Namespace, key.Kind, key.Name), ct);
@@ -384,7 +404,8 @@ public sealed partial class KnowledgeMetadataTests
             ListExactAsync<T>(ResourceScopeRef.Workspace(context.Current.WorkspaceId), kind, skip, take, ct);
         public Task InitializeAsync(CancellationToken ct) => Task.CompletedTask;
         public Task<StoredResource<T>> PutAsync<T>(T resource, string? ifMatch, bool ifNoneMatch, CancellationToken ct) where T : Resource => throw new NotSupportedException();
-        public Task<StoredResource<T>> CreateImmutableAsync<T>(T resource, CancellationToken ct) where T : Resource => throw new NotSupportedException();
+        public Task<StoredResource<T>> CreateImmutableAsync<T>(T resource, CancellationToken ct) where T : Resource =>
+            PutExactAsync(resource.ScopeRef!.Value, resource, null, true, ct);
         public Task DeleteAsync(ResourceKey key, string? ifMatch, CancellationToken ct) => throw new NotSupportedException();
         private static StoredResource<T> Wrap<T>(T value) where T : Resource => new(value, "etag", DateTimeOffset.UnixEpoch);
     }
@@ -421,6 +442,7 @@ public sealed partial class KnowledgeMetadataTests
     private sealed class Documents : IDataSpacePublicationQuery
     {
         public StorageQueryProfilePin Profile { get; } = new("odata/4.01", "1.0", "odata-options+json", "schema");
+        public StorageDocumentPage? Page { get; set; }
         public List<DataSpaceMaterializationReference> Inspections { get; } = [];
         public List<DataSpaceMaterializationReference> Queries { get; } = [];
         public Task<StorageDocumentDescription> DescribeModelAsync(DataSpaceReference reference, Guid entitySetUid,
@@ -438,8 +460,8 @@ public sealed partial class KnowledgeMetadataTests
         public Task<StorageDocumentPage> QueryAsync(DataSpaceMaterializationReference publication, StorageResolutionContext consumer,
             StorageDocumentQuery request, CancellationToken ct, Guid? readModelRevisionUid = null)
         {
-            Queries.Add(publication);
-            return Task.FromResult(new StorageDocumentPage([], [], request.Cursor is null ? "provider-cursor" : null));
+            lock (Queries) Queries.Add(publication);
+            return Task.FromResult(Page ?? new StorageDocumentPage([], [], request.Cursor is null ? "provider-cursor" : null));
         }
     }
     private sealed class Audit : ISecurityAuditWriter

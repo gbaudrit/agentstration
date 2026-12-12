@@ -90,12 +90,7 @@ public sealed partial class DataSourceDatasetTests
         var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
         var selector = new KnowledgeContributionSelection("actualites", news.Acquisition.DataSourceUid);
         var request = new KnowledgeDocumentQueryRequest { Contribution = selector, PageSize = 1 };
-        var invalid = await Assert.ThrowsAsync<KnowledgeAccessException>(() => access.QueryDocumentsAsync(id,
-            request with { Query = StructuredStorageFixture.Json("""{"$filter":"eq(true)"}""") }, default));
-        Assert.AreEqual("invalid_query", invalid.Code);
-        StringAssert.Contains(invalid.Message, "$filter");
         var projections = factory.Services.GetRequiredService<KnowledgeProjectionService>();
-        Assert.IsEmpty(await projections.ListAsync(id, default));
 
         var started = await projections.StartAsync(id, new() { IdempotencyKey = "retained-nantes" }, default);
         Assert.AreEqual(KnowledgeProjectionState.Succeeded, started.Value.State, started.Value.ErrorMessage);
@@ -108,10 +103,19 @@ public sealed partial class DataSourceDatasetTests
         var overview = (await overviewResponse.Content.ReadFromJsonAsync<Agentstration.Tools.Contracts.RunToolResponse>())!.Output!.Value;
         Assert.IsEmpty(overview.GetProperty("tools").EnumerateArray());
 
-        foreach (var (name, label, date, foreign, acquisition) in new[]
+        var describeTool = exposure.Value.Operations.Single(operation => operation.Operation == KnowledgeSourceOperation.Describe
+            && operation.Proposal?.Contribution == selector).Tool;
+        using var response = await client.PostAsJsonAsync($"/api/tools/{describeTool.Name}/run?scopeRef=/instance",
+            new Agentstration.Tools.Contracts.RunToolRequest(JsonSerializer.SerializeToElement(new { snapshotId = snapshot.Name }), Agentstration.Tools.Contracts.ToolRunMode.Execute));
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+        var detail = (await response.Content.ReadFromJsonAsync<Agentstration.Tools.Contracts.RunToolResponse>())!.Output!.Value;
+        Assert.AreEqual(news.Acquisition.Publication!.DataSpace!.EntitySetUid,
+            detail.GetProperty("contributions").EnumerateArray().Single().GetProperty("publications").EnumerateArray().Single().GetProperty("entitySetUid").GetGuid());
+
+        foreach (var (name, label, date, acquisition) in new[]
         {
-            ("alertes", "titre", "debut", "title", alerts.Acquisition),
-            ("actualites", "title", "publishedAt", "titre", news.Acquisition)
+            ("alertes", "titre", "debut", alerts.Acquisition),
+            ("actualites", "title", "publishedAt", news.Acquisition)
         })
         {
             var opened = new KnowledgeContributionSelection(name, acquisition.DataSourceUid);
@@ -119,19 +123,6 @@ public sealed partial class DataSourceDatasetTests
             Assert.IsTrue(retained.BorrowedPublication);
             Assert.AreEqual(acquisition.Publication!.DataSpace!.PublicationDigest, retained.Content!.DataSpace!.PublicationDigest);
             Assert.IsTrue(retained.RecordContract!.Schema!.Value.GetProperty("properties").TryGetProperty(label, out _));
-
-            var describeTool = exposure.Value.Operations.Single(operation => operation.Operation == KnowledgeSourceOperation.Describe
-                && operation.Proposal?.Contribution == opened).Tool;
-            using var response = await client.PostAsJsonAsync($"/api/tools/{describeTool.Name}/run?scopeRef=/instance",
-                new Agentstration.Tools.Contracts.RunToolRequest(JsonSerializer.SerializeToElement(new { snapshotId = snapshot.Name }), Agentstration.Tools.Contracts.ToolRunMode.Execute));
-            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
-            var detail = (await response.Content.ReadFromJsonAsync<Agentstration.Tools.Contracts.RunToolResponse>())!.Output!.Value;
-            var input = detail.GetProperty("contributions")[0];
-            var schema = input.GetProperty("recordSchemas")[0].GetProperty("properties");
-            Assert.IsTrue(schema.TryGetProperty(label, out _));
-            Assert.IsFalse(schema.TryGetProperty(foreign, out _));
-            Assert.AreEqual("date-time", schema.GetProperty(date).GetProperty("format").GetString());
-            Assert.AreEqual(acquisition.Publication.DataSpace.EntitySetUid, input.GetProperty("publications")[0].GetProperty("entitySetUid").GetGuid());
 
             var ordered = request with
             {
@@ -146,10 +137,6 @@ public sealed partial class DataSourceDatasetTests
             var empty = await access.QueryDocumentsAsync(id, ordered with
             { Query = JsonSerializer.SerializeToElement(new Dictionary<string, string> { ["$filter"] = label + " eq 'missing'" }) }, default);
             Assert.AreEqual("empty", empty.State);
-            var unknown = await Assert.ThrowsAsync<KnowledgeAccessException>(() => access.QueryDocumentsAsync(id, ordered with
-            { Query = JsonSerializer.SerializeToElement(new Dictionary<string, string> { ["$select"] = foreign }) }, default));
-            Assert.AreEqual("invalid_query", unknown.Code);
-            StringAssert.Contains(unknown.Message, "$select");
         }
     }
     [TestMethod]

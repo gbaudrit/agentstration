@@ -6,7 +6,7 @@
   "entrypoint": "Agentstration.Extensions.LocalAI.dll",
   "dockerfile": "Dockerfile.extension",
   "versionFile": "src/extensions/Agentstration.Extensions.LocalAI/version.txt",
-  "testProject": "tests/Agentstration.Extensions.LocalAI.Tests/Agentstration.Extensions.LocalAI.Tests.csproj",
+  "testProject": "tests/Agentstration.Extensions.LocalAI.slnx",
   "testFilter": "FullyQualifiedName!~LocalAiIntegrationTests",
   "imageName": "extension-localai",
   "platform": "linux/amd64",

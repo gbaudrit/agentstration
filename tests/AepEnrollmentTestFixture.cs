@@ -143,14 +143,11 @@ public sealed partial class AepEnrollmentTests
                     !flow.Value.Enabled, flow.Value.Definition, flow.Value.Metadata, flow.Value.Graph, flow.Value.DisplayName),
                     flow.ETag, default);
             }
-            else if (drift != "manifest")
+            else if (drift is "generation" or "unrecorded")
             {
-                var changed = drift switch
-                {
-                    "definition" or "unrecorded" => original.Value with { Definition = original.Value.Definition with { DisplayName = "Changed" } },
-                    "version" => original.Value with { Definition = original.Value.Definition with { Version = "2.0.0" } },
-                    _ => original.Value with { Generation = original.Value.Generation + 1 }
-                };
+                var changed = drift == "generation"
+                    ? original.Value with { Generation = original.Value.Generation + 1 }
+                    : original.Value with { Definition = original.Value.Definition with { DisplayName = "Changed" } };
                 _ = await store.PutExactAsync(scope, changed, original.ETag, false, default);
             }
         }

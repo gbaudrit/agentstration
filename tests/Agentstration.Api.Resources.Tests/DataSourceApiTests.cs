@@ -757,13 +757,10 @@ public sealed class DataSourceApiTests : ResourceManagementApiTestBase
     }
 
     [TestMethod]
-    [DataRow(ResourceScopeKind.Workspace, false)]
-    [DataRow(ResourceScopeKind.Instance, false)]
-    [DataRow(ResourceScopeKind.Tenant, false)]
-    [DataRow(ResourceScopeKind.Workspace, true)]
-    [DataRow(ResourceScopeKind.Instance, true)]
-    [DataRow(ResourceScopeKind.Tenant, true)]
-    public async Task DiscoveryPromotesExplicitTargetsAndRediscoveryMakesThemStale(ResourceScopeKind scopeKind, bool recoverPending)
+    [DataRow(ResourceScopeKind.Workspace)]
+    [DataRow(ResourceScopeKind.Instance)]
+    [DataRow(ResourceScopeKind.Tenant)]
+    public async Task DiscoveryPromotesExplicitTargetsAndRediscoveryMakesThemStale(ResourceScopeKind scopeKind)
     {
         await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
@@ -832,16 +829,16 @@ public sealed class DataSourceApiTests : ResourceManagementApiTestBase
         StringAssert.Contains(await missingTarget.Content.ReadAsStringAsync(), "data_source_acquisition_target_required");
 
         var gateway = factory.Services.GetRequiredService<RecordingDataSourceFlowGateway>();
-        gateway.DeferStarts = recoverPending;
+        gateway.DeferStarts = true;
         var discovery = await StartAndAwaitDiscoveryAsync(client, workspace, "discover-once", async () =>
         {
-            if (!recoverPending) return;
             gateway.DeferStarts = false;
             using var system = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
             await factory.Services.GetRequiredService<DataSourceDiscoveryService>().RecoverPendingAsync(default);
         });
         Assert.AreEqual(DataSourceDiscoveryState.Succeeded, discovery.State);
         Assert.AreEqual("documents", discovery.Manifest?.Choices.Single().Id);
+        AssertAcceptedFlowData(discovery.Parameters, discovery.SourceConfiguration, discovery.Composition.Profile);
         var repeatedDiscovery = await StartAndAwaitDiscoveryAsync(client, workspace, "discover-once");
         Assert.AreEqual(discovery.Uid, repeatedDiscovery.Uid);
         using var promotedResponse = await client.PostAsJsonAsync(
@@ -851,67 +848,90 @@ public sealed class DataSourceApiTests : ResourceManagementApiTestBase
         var promoted = await promotedResponse.Content.ReadFromJsonAsync<DataSourceAcquisitionTargetResource>();
         Assert.AreEqual(discovery.Uid, promoted?.DiscoveryUid);
 
-        gateway.DeferStarts = recoverPending;
-        using var started = await client.PostAsJsonAsync(
-            $"/api/datasources/targeted-origin/acquisitions?scopeRef={Uri.EscapeDataString(workspace.Value)}",
-            new StartDataSourceAcquisitionRequest { DataSourceScopeRef = workspace, TargetName = "documents", Parameters = OpaquePayload });
-        Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode);
-        var accepted = await started.Content.ReadFromJsonAsync<DataSourceAcquisitionResource>();
-        Assert.AreEqual(promoted?.Uid, accepted?.Target?.Uid);
-        Assert.IsNotNull(accepted);
-        Assert.AreEqual(ResourceScopeRef.Workspace(executionWorkspace), accepted.ScopeRef);
-        Assert.AreEqual(workspace, accepted.LogicalScopeRef);
-        Assert.AreEqual(workspace, discovery.LogicalScopeRef);
-        Assert.AreEqual(executionWorkspace, discovery.WorkspaceId);
-        if (recoverPending)
-        {
-            gateway.DeferStarts = false;
-            using var system = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
-            await factory.Services.GetRequiredService<DataSourceAcquisitionService>().RecoverPendingAsync(default);
-        }
-        var flow = await client.GetFromJsonAsync<FlowRun>($"/api/flowRuns/{accepted.FlowRunId}");
-        Assert.IsNotNull(flow);
-        Assert.AreEqual(workspace, flow.Scope.LogicalScopeRef);
-        for (var attempt = 0; attempt < 200 && accepted.State is DataSourceAcquisitionState.Pending
-                 or DataSourceAcquisitionState.Running or DataSourceAcquisitionState.WaitingForChild; attempt++)
-        {
-            await Task.Delay(50);
-            accepted = await client.GetFromJsonAsync<DataSourceAcquisitionResource>($"/api/datasourceacquisitions/{accepted.Name}")
-                ?? throw new AssertFailedException("The acquisition response must exist.");
-        }
-        Assert.AreEqual(DataSourceAcquisitionState.Succeeded, accepted.State, $"{accepted.ErrorCode}: {accepted.ErrorMessage}");
-        var pipeline = factory.Services.GetRequiredService<RecordingFlowToolPipeline>();
-        var invocation = pipeline.Invocations.Single();
-        Assert.IsTrue(JsonElement.DeepEquals(OpaquePayload, invocation.Context.Arguments!.Value.GetProperty("selector")));
-        Assert.AreEqual("targeted", invocation.Context.Arguments.Value.GetProperty("profileName").GetString());
-        AssertFlowInputContract(gateway, discovery.FlowRunId, recoverPending, acquisition: false);
-        AssertFlowInputContract(gateway, accepted.FlowRunId, recoverPending, acquisition: true);
-        Assert.AreEqual(new WorkspaceId(executionWorkspace), invocation.Context.WorkspaceId);
-        Assert.AreEqual(context.PrincipalId, invocation.Context.PrincipalId);
-        Assert.AreEqual(workspace, invocation.Context.ToolScopeRef);
-        Assert.AreEqual(executionWorkspace, invocation.Request.WorkspaceId);
-        Assert.AreEqual(scopeKind switch
-        {
-            ResourceScopeKind.Instance => ControlPlaneAccessMode.Instance,
-            ResourceScopeKind.Tenant => ControlPlaneAccessMode.TenantAdministration,
-            _ => ControlPlaneAccessMode.Workspace
-        }, invocation.Mode);
+        AssertFlowDispatch(gateway, discovery.FlowRunId, recovered: true);
 
+        async Task<DataSourceAcquisitionResource> AcquirePromotedTargetAsync(bool recoverPending)
+        {
+            gateway.DeferStarts = recoverPending;
+            using var started = await client.PostAsJsonAsync(
+                $"/api/datasources/targeted-origin/acquisitions?scopeRef={Uri.EscapeDataString(workspace.Value)}",
+                new StartDataSourceAcquisitionRequest { DataSourceScopeRef = workspace, TargetName = "documents", Parameters = OpaquePayload });
+            Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode);
+            var accepted = await started.Content.ReadFromJsonAsync<DataSourceAcquisitionResource>();
+            Assert.AreEqual(promoted?.Uid, accepted?.Target?.Uid);
+            Assert.IsNotNull(accepted);
+            AssertAcceptedFlowData(accepted.Parameters, accepted.SourceConfiguration, accepted.Composition!.Profile);
+            Assert.AreEqual(ResourceScopeRef.Workspace(executionWorkspace), accepted.ScopeRef);
+            Assert.AreEqual(workspace, accepted.LogicalScopeRef);
+            Assert.AreEqual(workspace, discovery.LogicalScopeRef);
+            Assert.AreEqual(executionWorkspace, discovery.WorkspaceId);
+            if (recoverPending)
+            {
+                gateway.DeferStarts = false;
+                using var system = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+                await factory.Services.GetRequiredService<DataSourceAcquisitionService>().RecoverPendingAsync(default);
+            }
+            var flow = await client.GetFromJsonAsync<FlowRun>($"/api/flowRuns/{accepted.FlowRunId}");
+            Assert.IsNotNull(flow);
+            Assert.AreEqual(workspace, flow.Scope.LogicalScopeRef);
+            for (var attempt = 0; attempt < 200 && accepted.State is DataSourceAcquisitionState.Pending
+                     or DataSourceAcquisitionState.Running or DataSourceAcquisitionState.WaitingForChild; attempt++)
+            {
+                await Task.Delay(50);
+                accepted = await client.GetFromJsonAsync<DataSourceAcquisitionResource>($"/api/datasourceacquisitions/{accepted.Name}")
+                    ?? throw new AssertFailedException("The acquisition response must exist.");
+            }
+            Assert.AreEqual(DataSourceAcquisitionState.Succeeded, accepted.State, $"{accepted.ErrorCode}: {accepted.ErrorMessage}");
+            var pipeline = factory.Services.GetRequiredService<RecordingFlowToolPipeline>();
+            Assert.IsTrue(pipeline.Invocations.TryDequeue(out var invocation));
+            Assert.IsEmpty(pipeline.Invocations);
+            Assert.IsTrue(JsonElement.DeepEquals(OpaquePayload, invocation.Context.Arguments!.Value.GetProperty("selector")));
+            Assert.AreEqual("targeted", invocation.Context.Arguments.Value.GetProperty("profileName").GetString());
+            AssertFlowDispatch(gateway, accepted.FlowRunId, recoverPending);
+            Assert.AreEqual(new WorkspaceId(executionWorkspace), invocation.Context.WorkspaceId);
+            Assert.AreEqual(context.PrincipalId, invocation.Context.PrincipalId);
+            Assert.AreEqual(workspace, invocation.Context.ToolScopeRef);
+            Assert.AreEqual(executionWorkspace, invocation.Request.WorkspaceId);
+            Assert.AreEqual(scopeKind switch
+            {
+                ResourceScopeKind.Instance => ControlPlaneAccessMode.Instance,
+                ResourceScopeKind.Tenant => ControlPlaneAccessMode.TenantAdministration,
+                _ => ControlPlaneAccessMode.Workspace
+            }, invocation.Mode);
+            if (scopeKind != ResourceScopeKind.Workspace)
+            {
+                SelectConsoleContext(client, ResourceScopeRef.Workspace(context.WorkspaceId));
+                using var hiddenAcquisition = await client.GetAsync($"/api/datasourceacquisitions/{accepted.Name}");
+                Assert.AreEqual(HttpStatusCode.NotFound, hiddenAcquisition.StatusCode);
+                SelectConsoleContext(client, workspace);
+            }
+            return accepted;
+        }
+
+        var directAcquisition = await AcquirePromotedTargetAsync(recoverPending: false);
+        var recoveredAcquisition = await AcquirePromotedTargetAsync(recoverPending: true);
+        Assert.AreNotEqual(directAcquisition.Uid, recoveredAcquisition.Uid);
+
+        // Exercise completion beyond the former 50-poll wait without changing the target assertions.
+        var deferRediscovery = scopeKind == ResourceScopeKind.Workspace;
+        if (deferRediscovery) gateway.PendingReadsForNextStart = 80;
+        var rediscovery = await StartAndAwaitDiscoveryAsync(client, workspace, "rediscover-once");
+        var repeatedRediscovery = await StartAndAwaitDiscoveryAsync(client, workspace, "rediscover-once");
+        Assert.AreEqual(rediscovery.Uid, repeatedRediscovery.Uid);
+        Assert.AreEqual(workspace, rediscovery.LogicalScopeRef);
+        Assert.AreEqual(executionWorkspace, rediscovery.WorkspaceId);
+        AssertFlowDispatch(gateway, rediscovery.FlowRunId, recovered: false);
+        if (deferRediscovery) Assert.AreEqual(80, gateway.DeferredCompletionReads);
         if (scopeKind != ResourceScopeKind.Workspace)
         {
             SelectConsoleContext(client, ResourceScopeRef.Workspace(context.WorkspaceId));
-            using var hiddenAcquisition = await client.GetAsync($"/api/datasourceacquisitions/{accepted.Name}");
-            Assert.AreEqual(HttpStatusCode.NotFound, hiddenAcquisition.StatusCode);
-            using var hiddenDiscovery = await client.GetAsync($"/api/datasourcediscoveries/{discovery.Name}");
-            Assert.AreEqual(HttpStatusCode.NotFound, hiddenDiscovery.StatusCode);
+            foreach (var run in new[] { discovery, rediscovery })
+            {
+                using var hidden = await client.GetAsync($"/api/datasourcediscoveries/{run.Name}");
+                Assert.AreEqual(HttpStatusCode.NotFound, hidden.StatusCode);
+            }
             SelectConsoleContext(client, workspace);
         }
-
-        // Exercise completion beyond the former 50-poll wait without changing the target assertions.
-        var deferRediscovery = scopeKind == ResourceScopeKind.Workspace && recoverPending;
-        if (deferRediscovery) gateway.PendingReadsForNextStart = 80;
-        var rediscovery = await StartAndAwaitDiscoveryAsync(client, workspace);
-        if (deferRediscovery) Assert.AreEqual(80, gateway.DeferredCompletionReads);
         var targets = await client.GetFromJsonAsync<DataSourceAcquisitionTargetView[]>(
             $"/api/datasources/targeted-origin/acquisition-targets?scopeRef={Uri.EscapeDataString(workspace.Value)}");
         Assert.IsTrue(targets?.Single().Stale);
@@ -944,9 +964,11 @@ public sealed class DataSourceApiTests : ResourceManagementApiTestBase
         Assert.AreEqual(observedTarget.Name, reconciledTarget.Name);
         Assert.AreEqual(rediscovery.Uid, reconciledTarget.DiscoveryUid);
         Assert.IsGreaterThan(observedTarget.Generation, reconciledTarget.Generation);
-        var historicalAcquisition = await client.GetFromJsonAsync<DataSourceAcquisitionResource>(
-            $"/api/datasourceacquisitions/{accepted.Name}");
-        Assert.AreEqual(discovery.Uid, historicalAcquisition!.Target!.DiscoveryUid);
+        foreach (var acquisition in new[] { directAcquisition, recoveredAcquisition })
+        {
+            var historical = await client.GetFromJsonAsync<DataSourceAcquisitionResource>($"/api/datasourceacquisitions/{acquisition.Name}");
+            Assert.AreEqual(discovery.Uid, historical!.Target!.DiscoveryUid);
+        }
     }
 
     private static async Task<DataSourceDiscoveryResource> StartAndAwaitDiscoveryAsync(HttpClient client, ResourceScopeRef workspace,
@@ -1205,30 +1227,22 @@ public sealed class DataSourceApiTests : ResourceManagementApiTestBase
         ["UPPER_CASE"] = false
     });
 
-    private static void AssertFlowInputContract(RecordingDataSourceFlowGateway gateway, string runId, bool recovered, bool acquisition)
+    private static void AssertAcceptedFlowData(JsonElement parameters, JsonElement configuration, ResolvedDataSourceProfile profile)
+    {
+        Assert.IsTrue(JsonElement.DeepEquals(OpaquePayload, parameters));
+        Assert.IsTrue(JsonElement.DeepEquals(OpaquePayload, configuration.GetProperty("ExtensionData")));
+        Assert.IsTrue(JsonElement.DeepEquals(OpaquePayload, profile.Definition.ConfigurationSchema.GetProperty("ExtensionHints")));
+    }
+
+    private static void AssertFlowDispatch(RecordingDataSourceFlowGateway gateway, string runId, bool recovered)
     {
         var requests = gateway.Requests.Where(request => request.RunId == runId).ToArray();
-        Assert.AreEqual(recovered ? 2 : 1, requests.Length);
-        foreach (var request in requests)
+        Assert.HasCount(recovered ? 2 : 1, requests);
+        if (recovered)
         {
-            var input = request.Input;
-            var profile = input.GetProperty("profile");
-            Assert.AreEqual("targeted", profile.GetProperty("name").GetString());
-            Assert.AreEqual("target-acquire", profile.GetProperty("acquisitionFlow").GetProperty("name").GetString());
-            Assert.IsFalse(profile.TryGetProperty("Name", out _));
-            var schema = profile.GetProperty("definition").GetProperty("configurationSchema");
-            Assert.IsTrue(schema.GetProperty("properties").TryGetProperty("ExtensionData", out _));
-            Assert.IsTrue(JsonElement.DeepEquals(OpaquePayload, schema.GetProperty("ExtensionHints")));
-            Assert.IsTrue(JsonElement.DeepEquals(OpaquePayload, input.GetProperty("sourceConfiguration").GetProperty("ExtensionData")));
-            Assert.IsTrue(input.GetProperty("caller").TryGetProperty("principalId", out _));
-            Assert.IsTrue(JsonElement.DeepEquals(OpaquePayload, input.GetProperty("parameters")));
-            if (acquisition)
-            {
-                Assert.IsTrue(JsonElement.DeepEquals(OpaquePayload, input.GetProperty("target").GetProperty("selector")));
-                Assert.IsTrue(JsonElement.DeepEquals(profile, input.GetProperty("target").GetProperty("profile")));
-            }
+            Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(requests[0]), JsonSerializer.SerializeToElement(requests[1])),
+                "Recovery must dispatch the same run in the same scope with the same input.");
         }
-        if (recovered) Assert.IsTrue(JsonElement.DeepEquals(requests[0].Input, requests[1].Input));
     }
 
     private sealed class CompletedArtifactFlowGateway : IDataSourceAcquisitionFlowGateway

@@ -376,42 +376,6 @@ public sealed class McpToolCatalogTests
     }
 
     [TestMethod]
-    public async Task AepRegistrationResolutionFailsClosedForMissingDisabledOrMismatchedScope()
-    {
-        var provider = AepProvider();
-
-        await AssertResolutionCodeAsync("extension_unavailable", new FakeStore());
-        await AssertResolutionCodeAsync("extension_disabled", new FakeStore(
-            Registration("utilities-extension", "Agentstration.Extensions.Utilities") with
-            {
-                Definition = Registration("utilities-extension", "Agentstration.Extensions.Utilities").Definition with { Enabled = false }
-            }));
-        await AssertResolutionCodeAsync("extension_unavailable", new FakeStore(
-            Registration("utilities-extension", "Agentstration.Extensions.Utilities") with
-            {
-                ScopeRef = ResourceScopeRef.Workspace(Guid.Parse("22222222-2222-2222-2222-222222222222"))
-            }));
-        var siblingScope = ResourceScopeRef.Workspace(Guid.Parse("22222222-2222-2222-2222-222222222222"));
-        await AssertResolutionCodeAsync("extension_scope_mismatch", new FakeStore(), AepProvider() with
-        {
-            Definition = AepProvider().Definition with
-            {
-                Aep = new AepToolProviderConfiguration
-                {
-                    Extension = new ResourceReference("utilities-extension", siblingScope, ResourceNamespace.Default)
-                }
-            }
-        });
-
-        static async Task AssertResolutionCodeAsync(string expected, IResourceStore store, ToolProviderResource? candidate = null)
-        {
-            var exception = await Assert.ThrowsAsync<ToolResolutionException>(async () =>
-                await new ResourceAepExtensionRegistrationResolver(store).ResolveAsync(candidate ?? AepProvider(), default));
-            Assert.AreEqual(expected, exception.Code);
-        }
-    }
-
-    [TestMethod]
     public async Task AepDiscoveryRejectsAManifestWithAnotherExtensionIdentity()
     {
         await using var host = new WebApplicationFactory<UtilitiesExtension::Program>();
@@ -436,71 +400,6 @@ public sealed class McpToolCatalogTests
             await adapter.DiscoverAsync(provider, default));
 
         Assert.AreEqual("extension_identity_mismatch", exception.Code);
-    }
-
-    [TestMethod]
-    public async Task AepDiscoverySurfacesAuthenticationFailure()
-    {
-        var provider = AepProvider();
-        var registration = Registration(
-            "utilities-extension",
-            "Agentstration.Extensions.Utilities",
-            AepTransportAuthenticationMode.StaticBearer,
-            new ResourceReference("utilities-token", WorkspaceScope));
-        var store = new FakeStore(provider, registration);
-        var adapter = new ToolProviderAdapter(
-            new ResourceAepExtensionRegistrationResolver(store, new TestSecretResolver("rejected-token")),
-            new ConfigurationToolProviderEnvironmentResolver(new ConfigurationBuilder().Build()),
-            new TestHttpMessageHandlerFactory(() => new AuthenticationFailureHandler()),
-            NullLoggerFactory.Instance);
-
-        var exception = await Assert.ThrowsAsync<AepProtocolException>(async () =>
-            await adapter.DiscoverAsync(provider, default));
-
-        Assert.AreEqual("authentication_failed", exception.Code);
-    }
-
-    [TestMethod]
-    public async Task ToolInvokerUsesExactExecutionPinsAndRejectsStaleMaterial()
-    {
-        var providerUid = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
-        var toolUid = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
-        var provider = Provider() with { ScopeRef = WorkspaceScope, Uid = providerUid, Generation = 3 };
-        var tool = Tool(provider.Name) with
-        {
-            ScopeRef = WorkspaceScope,
-            Uid = toolUid,
-            Generation = 5,
-            Definition = Tool(provider.Name).Definition with
-            {
-                Provider = new ResourceReference(provider.Name, WorkspaceScope, provider.Namespace)
-            }
-        };
-        var invoker = new McpToolInvoker(new FakeStore(provider, tool), null!);
-        var context = new ToolExecutionContext
-        {
-            ToolCallId = "call-1",
-            InvocationId = "invocation-1",
-            ToolId = tool.Name,
-            ToolNamespace = tool.Namespace,
-            ToolScopeRef = WorkspaceScope,
-            ToolUid = toolUid,
-            ToolGeneration = 5,
-            ToolName = tool.Definition.ExternalId!,
-            ToolProviderId = provider.Name,
-            ToolProviderNamespace = provider.Namespace,
-            ToolProviderScopeRef = WorkspaceScope,
-            ToolProviderUid = providerUid,
-            ToolProviderGeneration = 3,
-            ExternalToolId = tool.Definition.ExternalId,
-            Arguments = JsonSerializer.SerializeToElement(new { })
-        };
-
-        await invoker.ValidateAsync(context, default);
-        var exception = await Assert.ThrowsAsync<ToolResolutionException>(async () =>
-            await invoker.ValidateAsync(context with { ToolGeneration = 4 }, default));
-
-        Assert.AreEqual("tool_stale", exception.Code);
     }
 
     private static ToolExecutionContext Context(IAgentTool tool) => new()

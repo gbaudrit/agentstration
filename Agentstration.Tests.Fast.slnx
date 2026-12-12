@@ -1,12 +1,36 @@
 <Solution>
   <Folder Name="/tests/fast/">
+    <Project Path="tests/Agentstration.Agents.Tests/Agentstration.Agents.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.Crawl4AI.Tests/Agentstration.Extensions.Crawl4AI.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.Foundry.Tests/Agentstration.Extensions.Foundry.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.Git.Tests/Agentstration.Extensions.Git.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.LlamaCpp.Tests/Agentstration.Extensions.LlamaCpp.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.LocalAI.Tests/Agentstration.Extensions.LocalAI.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.Ollama.Tests/Agentstration.Extensions.Ollama.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.OpenApi.Tests/Agentstration.Extensions.OpenApi.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.PostgreSql.Tests/Agentstration.Extensions.PostgreSql.Tests.csproj" />
+    <Project Path="tests/Agentstration.Identity.Tests/Agentstration.Identity.Tests.csproj" />
+    <Project Path="tests/Agentstration.ModelProviders.Tests/Agentstration.ModelProviders.Tests.csproj" />
+    <Project Path="tests/Agentstration.ResourcePlanning.Tests/Agentstration.ResourcePlanning.Tests.csproj" />
+    <Project Path="tests/Agentstration.Runtime.Tests/Agentstration.Runtime.Tests.csproj" />
+    <Project Path="tests/Agentstration.Sources.Tests/Agentstration.Sources.Tests.csproj" />
+    <Project Path="tests/Agentstration.Tools.Mcp.Tests/Agentstration.Tools.Mcp.Tests.csproj" />
+    <Project Path="tests/Agentstration.Web.Hosting.Tests/Agentstration.Web.Hosting.Tests.csproj" />
+    <Project Path="tests/Agentstration.Web.Ux.Tests/Agentstration.Web.Ux.Tests.csproj" />
+    <Project Path="tests/Agentstration.Work.Tests/Agentstration.Work.Tests.csproj" />
+    <Project Path="asc/tests/Agentstration.Asc.Tests/Agentstration.Asc.Tests.csproj" />
     <Project Path="tests/Agentstration.DependencyGraph.Tests/Agentstration.DependencyGraph.Tests.csproj" />
     <Project Path="tests/Agentstration.ResourceGraph.Tests/Agentstration.ResourceGraph.Tests.csproj" />
     <Project Path="tests/Agentstration.AppHost.Tests/Agentstration.AppHost.Tests.csproj" />
     <Project Path="tests/Agentstration.Storage.Tests/Agentstration.Storage.Tests.csproj" />
     <Project Path="tests/Agentstration.ResourceManagement.Tests/Agentstration.ResourceManagement.Tests.csproj" />
     <Project Path="tests/Agentstration.Schemas.Tests/Agentstration.Schemas.Tests.csproj" />
+    <Project Path="tests/Agentstration.DataSources.Tests/Agentstration.DataSources.Tests.csproj" />
+    <Project Path="tests/Agentstration.Flows.Tests/Agentstration.Flows.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.Tests/Agentstration.Extensions.Tests.csproj" />
+    <Project Path="tests/Agentstration.Extensions.Utilities.Tests/Agentstration.Extensions.Utilities.Tests.csproj" />
     <Project Path="tests/Agentstration.Secrets.Tests/Agentstration.Secrets.Tests.csproj" />
+    <Project Path="tests/Agentstration.Http.Diagnostics.Tests/Agentstration.Http.Diagnostics.Tests.csproj" />
     <Project Path="tests/Agentstration.Infrastructure.Tests/Agentstration.Infrastructure.Tests.csproj" />
 
     <Project Path="tests/Agentstration.Awp.Tests/Agentstration.Awp.Tests.csproj" />

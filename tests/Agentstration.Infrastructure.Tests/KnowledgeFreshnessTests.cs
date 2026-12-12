@@ -4,6 +4,7 @@ using Agentstration.Knowledge.Contracts;
 namespace Agentstration.Infrastructure.Tests;
 
 [TestClass]
+[TestCategory("Unit")]
 public sealed class KnowledgeFreshnessTests
 {
     [TestMethod]
@@ -23,10 +24,12 @@ public sealed class KnowledgeFreshnessTests
     [DataRow(false, 0, 86400, true, false)]
     [DataRow(false, 60, 60, true, false)]
     [DataRow(false, 60, 61, false, false)]
+    [DataRow(false, 3600, 1, true, false)]
     [DataRow(true, -1, 0, true, true)]
     [DataRow(true, 0, 0, true, true)]
     [DataRow(true, 60, 60, true, false)]
     [DataRow(true, 60, 61, false, true)]
+    [DataRow(true, 3600, 1, true, false)]
     [DataRow(false, 60, -1, false, false)]
     [DataRow(true, 60, -1, false, true)]
     public void FreshnessUsesSuccessfulCompletionAndIncludesTheExactBoundary(bool refresh, int maximumSeconds,

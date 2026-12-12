@@ -2,12 +2,68 @@
 
 Agentstration separates test execution by runtime cost and dependency type. The root `Agentstration.slnx` remains the complete build graph, while the checked-in test solutions provide explicit execution boundaries.
 
+## Choosing a test level
+
+Start with the input, action and observable result. Identify the defect that should make the test fail. Choose the lowest level that can expose that defect, in the test project owned by the affected family. Determine the level from the code invoked, including shared setup and individual data rows. The test solution selects what runs.
+
+| Level | What it proves | Typical setup |
+| --- | --- | --- |
+| Unit | One rule or algorithm, such as accepting exactly N bytes and rejecting N + 1 across multiple reads | Invoke the production rule directly with an in-memory stream or data fixture. |
+| Component | Production components cooperating in process, such as RSS mapping followed by materialization, a client's error handling, or a Razor component's response to user input | Instantiate the real services, client or UI component. Control external ports, the HTTP handler or bUnit clients respectively. |
+| Integration | A contract across a real boundary, such as API authorization and status codes, production DI registrations, SQL translation, transactions or recovery after a worker restart | Exercise the actual pipeline, container, engine or persisted state that gives the result its meaning. SQLite in memory uses a real relational engine. A storage or DI integration can run without an application host. |
+| Architecture | An established structural constraint, such as the Flow domain's permitted assembly references | Inspect the relevant references, source or metadata. |
+| End to end | A complete user journey whose outcome depends on the running application and browser | Exercise the relevant Console or Workplace journey with Playwright and deterministic prerequisites. |
+
+Unit and component tests run independently of order, without an application host, relational database, network call, or child process. Keep inputs and mutable state local to each test. A checked-in JSON or RSS fixture can supply realistic input. Use a controlled `TimeProvider` for deadlines and explicit synchronization for cancellation. When the fixture makes it hard to reach a rule directly, look for business logic coupled to transport or persistence. Extract a responsibility only when doing so improves the production design and preserves its public contracts.
+
+### Family test project naming
+
+Use the family name for ownership and the following suffixes when creating or splitting its test projects. `Fast` is the name of the execution lane.
+
+| Project | Functional lane | Example |
+| --- | --- | --- |
+| `Agentstration.<Family>.Tests` | Fast | `Agentstration.DataSources.Tests` exercises input limits and mapping in process. |
+| `Agentstration.<Family>.Integration.Tests` | Integration | `Agentstration.DataSources.Integration.Tests` verifies that an acquisition can resume and recover its persisted content after a restart. |
+
+Create each project when the family has coverage at that level. For existing mixed projects, inspect the fixtures and data rows before assigning a lane. Register each project in exactly one of the two functional test solutions and update its coverage shard when moving cases. Prefer moving repeated business variations into the family's unit or component tests while retaining a real integration test for each distinct technical contract.
+
+## Using Moq at a boundary
+
+Use Moq when an existing interface lets the test control what an external dependency returns or observe an effect requested of it. Keep the code that decides the expected outcome real. Ask whether changing that production decision would still make the test fail.
+
+| Boundary | What to control or observe | What to exercise |
+| --- | --- | --- |
+| External acquisition | Return an RSS payload, a provider error or a cancelled operation | Production reading, schema validation, transformation and failure handling |
+| Repository or DataSpace storage | Supply a known resource, capture the destination and data, or verify that an invalid request causes no write | The lookup criteria, workspace or tenant identity and decision to write. Use the actual database for query translation, constraints and transactions. |
+| Publication or event delivery | Capture the prepared batch or event, or verify that publication was never requested | The mapping, materialization, limit and decision to publish. Verify durable idempotence after a lost acknowledgement against real storage. |
+| Remote service | Supply a response when testing the service's caller | When the HTTP client itself is under test, keep it real and use a controlled `HttpMessageHandler` to exercise request construction, response parsing and cancellation. |
+
+In `RecordLimitRefusesTheBatchBeforePreparingPublication`, two RSS items exceed the limit of one. The production XML transformation, EDM conversion, CSDL materialization and ASC server produce `structured_ingestion_records_limit`. The test also verifies that `IAscDocumentPublisher` received no preparation request. Returning the limit error from a mocked materializer would bypass the rule this test protects. [RSS component test](https://github.com/gbaudrit/agentstration/blob/6a544d7c/tests/Agentstration.Infrastructure.Tests/RssStructuredIngestionTests.cs#L57)
+
+- Use a fresh mock for each test. Prefer explicit `MockBehavior.Loose` and configure the responses the scenario consumes. Use `Strict` when an unexpected call would itself violate the contract.
+- Match meaningful arguments such as workspace, destination and publication ID. Check cancellation propagation when the contract requires it. Use a broad matcher when the value is irrelevant, including when a rejected request must forbid writes to **any** destination.
+- Assert results, errors and produced data first. Use `Verify` for a contractual effect, including `Times.Never()` for a forbidden effect. Capture a complex argument for assertions. Verify call order only when the protocol requires that order.
+- Use a value or stub for fixed input and a small fake for reusable state. Keep business logic out of callbacks. Avoid partial or recursive mocks, blanket interaction checks, and new interfaces whose sole purpose is mocking. Use a real relational provider for database guarantees.
+- Keep Moq in test projects and pin its stable version centrally. When introducing or upgrading it, check target-framework compatibility, transitive packages, licenses, known vulnerabilities and unnecessary external communications.
+
+## Migrating integration tests
+
+1. Read the assertions, setup, helper calls and data rows. For each observable guarantee, decide whether to move an already autonomous case, transfer the whole case, split the business assertions from a boundary check, or retain the integration. Identify the regression each retained integration can detect.
+2. Exercise deterministic variations at unit or component level. Keep an integration test for each distinct affected contract, including transport error mapping, workspace isolation at the entry point, provider-specific behavior and durable recovery where relevant. A single representative case can cover shared wiring. Distinct HTTP error codes or provider behaviors may require separate cases.
+3. Before deleting a case or data row, run the replacement and the retained boundary tests. Record the evidence under **Validation** in the PR. Group rows only when they have the same guarantee, replacement, boundary and result. Keep the original when a required profile was skipped, failed or remains unverified. Line coverage alone cannot establish equivalence.
+
+| Original test or data row | Observable guarantee | Replacement test | Retained boundary test and profile, if applicable | Commands and results, including skips |
+| --- | --- | --- | --- | --- |
+| Name the original case and its inputs | State the expected value, error or forbidden effect | Name the unit or component test | Name the integration and its distinct guarantee, or explain why the guarantee is fully exercised in process | Record what actually ran |
+
+Run the affected project first, then the required Fast and Integration lanes before handoff. Run any specialized profile needed to establish an affected boundary guarantee. When claiming a speed or infrastructure improvement, compare the same scope, parameters and parallelism across repeated runs. Count host constructions separately from starts. Track the backend and frontend independently. Test mix is a planning measure. Review each migration on the guarantees and results above. [Integration test migration plan](plan-transformation-tests-integration.md)
+
 ## Fast lane
 
 Fast tests do not start an ASP.NET Core host, open a relational database, spawn a child process, or contact a remote provider. They cover architecture rules, component behavior, mapping, validation, and in-process command behavior.
 
 ```powershell
-dotnet test --solution Agentstration.Tests.Fast.slnx --configuration Release --no-build --minimum-expected-tests 777 --max-parallel-test-modules 4
+dotnet test --solution Agentstration.Tests.Fast.slnx --configuration Release --no-build --minimum-expected-tests 4144 --max-parallel-test-modules 4
 ```
 
 ## Integration lane
@@ -24,7 +80,7 @@ API integration tests run in six independent test assemblies: `Agentstration.Api
 
 The #1044 reconciliation moves the 12 ToolDefinition and 5 relay API cases into the existing `Agentstration.Api.Tests` assembly, retaining the existing per-assembly host/Worker fixture pattern and preserving test namespaces and method names. Each assembly owns its fixture sources; the opt-in host instrumentation remains owned by the test root. Before redistribution, all 133 Management API cases passed, but [the retained CI diagnostic](https://github.com/gbaudrit/agentstration/actions/runs/42512171729/job/128828401591) measured 2831.1 MiB against its unchanged 2560 MiB ceiling. At that baseline, redistribution preserved all 1099 Integration cases (40 API and 116 Management API). Subsequent #1079 moved five Storage execution cases into Management Storage and added one StorageType administration case, leaving 112 Management API cases. Keep the existing process/worker limits and memory ceilings, and retain new diagnostic measurements before claiming a memory improvement.
 
-By PR #1273, Management API had grown to 164 cases and again exceeded the same ceiling despite all tests passing. Its [CI investigation](ci-memory-1273.md) moves the 40 Model/Profile/Provider cases to `Agentstration.Management.Models.Api.Tests`, leaving 124 in Management API. Both compile the test-root `ManagementApiTestFixtures`, retain private per-test state and one class worker, and run separately with unchanged 1920/2560 MiB limits. Both participate in Integration and coverage shard A; the existing Management API diagnostic runner executes them sequentially. Minimum counts require the complete 124 + 40 inventory. The global module concurrency remains unchanged.
+By PR #1273, Management API had grown to 164 cases and again exceeded the same ceiling despite all tests passing. Its [CI investigation](ci-memory-1273.md) moves the 40 Model/Profile/Provider cases to `Agentstration.Management.Models.Api.Tests`, leaving 124 in Management API. Both compile the test-root `ManagementApiTestFixtures`, retain private per-test state and one class worker, and run separately with unchanged 1920/2560 MiB limits. Both participate in Integration and coverage shard A; the existing Management API diagnostic runner executes them sequentially. The original split required 124 + 40 cases. The module table below gives the current minimums after moving host-free cases. The global module concurrency remains unchanged.
 
 ### Local Storage link rejection on Windows
 
@@ -82,16 +138,18 @@ The Management budgets below use Release runs on Windows 11 10.0.26200 with .NET
 | `Agentstration.Api.Tests` | Pending after split | 2048 | 2432 | 40 |
 | `Agentstration.Api.Flows.Tests` | Pending after split | 2048 | 2432 | 80 |
 | `Agentstration.Api.Execution.Tests` | Pending after split | 2048 | 2432 | 58 |
-| `Agentstration.Api.Resources.Tests` | Pending after resource-family split | 2048 | 2432 | 111 |
-| `Agentstration.Api.DataSources.Tests` | Pending after resource-family split | 2048 | 2432 | 80 |
-| `Agentstration.Api.Artifacts.Tests` | Pending after resource-family split | 2048 | 2432 | 39 |
+| `Agentstration.Api.Resources.Tests` | Pending after resource-family split | 2048 | 2432 | 77 |
+| `Agentstration.Api.DataSources.Tests` | Pending after resource-family split | 2048 | 2432 | 82 |
+| `Agentstration.Api.Artifacts.Tests` | Pending after resource-family split | 2048 | 2432 | 38 |
 | `Agentstration.Management.Api.Tests` | Historical consolidated baseline: 1784.1 | 1920 | 2560 | 124 |
-| `Agentstration.Management.Models.Api.Tests` | Pending CI baseline after split | 1920 | 2560 | 40 |
+| `Agentstration.Management.Models.Api.Tests` | Pending CI baseline after split | 1920 | 2560 | 39 |
 | `Agentstration.Management.Bootstrap.Tests` | 355.3 | 500 | 700 | 31 |
+| `Agentstration.Management.Bootstrap.Startup.Tests` | Pending | 500 | 700 | 22 |
 | `Agentstration.Management.Bootstrap.Scenarios.Tests` | Pending CI baseline after split | 500 | 700 | 10 |
 | `Agentstration.Management.Bootstrap.Plans.Tests` | Pending CI baseline after split | 500 | 700 | 6 |
 | `Agentstration.Management.Security.Tests` | 1193.7 | 1280 | 1664 | 64 |
-| `Agentstration.Management.Aep.Tests` | 763.4 | 832 | 1024 | 29 |
+| `Agentstration.Management.Aep.Tests` | 763.4 | 832 | 1024 | 38 |
+| `Agentstration.Management.Aep.Automatic.Tests` | Pending | 832 | 1024 | 6 |
 
 The six API modules inherit the consolidated module's current CI warning/failure limits of 2048/2432 MiB. These are retained ceilings, not measured baselines for the new assemblies. In main run `41710631042`, the consolidated module passed all 235 tests but exceeded its failure ceiling at 2464.2 MiB; the preceding run measured 2417.3 MiB. Retain measurements of the split modules before recalibrating their budgets or claiming a memory or duration improvement.
 
@@ -102,18 +160,26 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | Test project | Lane | Boundary or rationale |
 | --- | --- | --- |
 | `Agentstration.ArchitectureTests` | Fast | Assembly dependency rules |
+| `Agentstration.Asc.Tests` | Fast | In-process ASC byte-range transfers, UTF-8 boundaries, malformed MCP replies over in-memory streams, SDK dependency constraints and AEP/ASC serialization |
+| `Agentstration.Awp.Tests` | Fast | AWP contracts and in-process artifact processing by the real worker executor with a fixed clock and an in-memory HTTP transport |
 | `Agentstration.Console.Client.Tests` | Fast | HTTP and SignalR mappings, pagination, errors, retries, and credential forwarding without an authoritative server |
 | `Agentstration.Console.Components.Tests` | Fast | Console Razor behavior, presentation state, permissions, localization, and static assets with mocked clients |
 | `Agentstration.ResourceManagement.Tests` | Fast | Resource access policies and descendant-use rules with in-memory ports |
 | `Agentstration.Storage.Tests` | Fast | Storage type/version, explicit export mappings, protected resolution, drift, authorization and concurrency with deterministic in-memory ports |
 | `Agentstration.Schemas.Tests` | Fast | Schema format selection and capability validation |
+| `Agentstration.DataSources.Tests` | Fast | Discovery and acquisition input contracts, target freshness, raw sample conformance, RSS transformation with shipped schemas and mapping, and JSON projection |
+| `Agentstration.Flows.Tests` | Fast | Draft validation and publication, graph and artifact processing rules, output contracts, tool steps, snapshots and dispatch |
+| `Agentstration.Extensions.Tests` | Fast | Credential pairing, tenant-scoped reference resolution and registration through a controlled resource store |
+| `Agentstration.Http.Diagnostics.Tests` | Fast | Outgoing capture, redaction and streaming through the production handler with an in-process HTTP transport stub |
 | `Agentstration.Secrets.Tests` | Fast | Secret capability authorization, expiry and single-use redemption with fakes |
-| `Agentstration.Infrastructure.Tests` | Fast | Internal date/time tools and HTTP fetch validation with a fake handler |
+| `Agentstration.Infrastructure.Tests` | Fast | Infrastructure adapters for HTTP, Flow tool execution and DataSource publication, Knowledge freshness and publication limits, AEP bundle inventory, native JSON/XML transformations and artifact schema evidence |
 | `Agentstration.Tools.Tests` | Fast | Pure tool validation and in-memory use cases |
 | `Agentstration.Tools.SourceRegistry.Tests` | Fast | In-process CLI and manifest validation |
 | `Agentstration.Web.Components.Tests` | Fast | bUnit component behavior |
 | `Agentstration.Web.FlowDesigner.Tests` | Fast | bUnit and graph projection behavior |
 | `Agentstration.Workplace.Components.Tests` | Fast | bUnit component behavior |
+| `Agentstration.Http.Diagnostics.Integration.Tests` | Integration | Outgoing handler registration and configuration binding, deployed host settings, and incoming ASP.NET Core middleware |
+| `Agentstration.Asc.Integration.Tests` | Integration | Authenticated HTTP/MCP transfers, typed client error mapping, wire-format witnesses, provider and structured-document conformance, and transfer recovery |
 | `Agentstration.Application.Tests` | Integration | Application use cases and their SQLite-backed contracts without the executable host |
 | `Agentstration.Management.Storage.Tests` | Integration | SQLite control-plane, Identity persistence, secrets, audit, and trigger storage |
 | `Agentstration.Management.Sources.Tests` | Integration | Source provider, registry transport, and Pack composition behavior without the executable host |
@@ -129,18 +195,15 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Management.Bootstrap.Scenarios.Tests` | Integration | Durable profile application/progress and versioned Assistant/documentation profile scenarios |
 | `Agentstration.Management.Bootstrap.Plans.Tests` | Integration | Ordered multi-target plans, future targets, producer bindings, cancellation and deferred validation |
 | `Agentstration.Management.Security.Tests` | Integration | Identity, authorization, local-account, and interactive Security boundaries |
-| `Agentstration.Management.Aep.Tests` | Integration | AEP enrollment lifecycle and extension inventory boundaries using the API-only test profile |
-| `Agentstration.ModelProviders.Tests` | Integration | Product model consumers, AEP/Value/Secret bindings and Worker/MAF/two-hop inference scenarios |
-| `Agentstration.Extensions.Foundry.Tests` | Integration, provider-optional | Foundry discovery, chat, streaming, security and opt-in live checks |
-| `Agentstration.Extensions.LocalAI.Tests` | Integration, provider-optional | LocalAI adapter and opt-in live checks |
-| `Agentstration.Extensions.LlamaCpp.Tests` | Integration, provider-optional | llama.cpp adapter and opt-in live checks |
-| `Agentstration.Extensions.Ollama.Tests` | Integration | Ollama mapping and native streaming deadline with fake downstream transport |
-| `Agentstration.Runtime.Tests` | Integration | Runtime business behavior and SQLite reconstruction without the executable host |
-| `Agentstration.Extensions.Git.Tests` | Integration | Extension-owned AEP contracts, real Git processes and temporary repositories |
-| `Agentstration.Extensions.Utilities.Tests` | Integration | Extension-owned AEP discovery and in-process MCP tool/schema contracts |
-| `Agentstration.Extensions.Crawl4AI.Tests` | Integration | Extension-owned acquisition contracts with fake HTTP |
-| `Agentstration.Extensions.OpenApi.Tests` | Integration | Extension-owned discovery/invocation, schema and bounded HTTP contracts |
-| `Agentstration.Extensions.PostgreSql.Tests` | Integration, provider-optional | Structured-document extension contracts and opt-in PostgreSQL checks |
+| `Agentstration.Management.Aep.Tests` | Integration | AEP enrollment lifecycle using the API-only test profile and host-free SQLite checks for governed bundle inventory |
+| `Agentstration.ModelProviders.Tests` / `Agentstration.ModelProviders.Integration.Tests` | Fast / Integration | Provider resolution and protocol rules / AEP, registered clients and two-hop inference |
+| `Agentstration.Runtime.Tests` / `Agentstration.Runtime.Integration.Tests` | Fast / Integration | Orchestration and execution rules / SQLite reconstruction, worker lifecycle and service registration |
+| Split autonomous extension families | Fast / Integration | Foundry, LocalAI, LlamaCpp, Ollama, Git, Utilities, Crawl4AI, OpenApi and PostgreSql use `Agentstration.Extensions.<Family>.Tests` for direct contracts and `Agentstration.Extensions.<Family>.Integration.Tests` for boundaries such as a hosted manifest, a subprocess or an opt-in provider. [Image test inventory](extension-test-isolation.md) |
+| `Agentstration.ResourcePlanning.Tests` / `Agentstration.ResourcePlanning.Integration.Tests` | Fast / Integration | Plan and composition rules / persistence and SQLite-backed workflows |
+| `Agentstration.Sources.Tests`, `Agentstration.Work.Tests` | Fast | Source manifest and binding validation, registry synchronization / work state and access rules |
+| `Agentstration.Agents.Tests`, `Agentstration.Identity.Tests` | Fast | Agent definition, manifest and compilation / scoped request context |
+| `Agentstration.Tools.Mcp.Tests`, `Agentstration.Web.Hosting.Tests` | Fast | MCP tool catalogue decisions / startup admission and middleware using in-process contexts |
+| `Agentstration.Web.Ux.Tests` | Fast, ServerUx | HTML served by the startup waiting page. Run this project independently for the server UX suite. |
 | `Agentstration.Extensions.OpenDal.Tests` | Integration | Official native OpenDAL filesystem/S3/Azure operators, real ASC/MCP, isolation, progressive transfer and restart |
 | `Agentstration.Web.Tests` | Integration | Combined standalone composition, startup, storage profiles, workers, and lifecycle |
 | `Agentstration.Performance.Tests` | Performance, opt-in | SQLite/PostgreSQL relational storage concurrency workloads and machine-readable reports |
@@ -224,7 +287,7 @@ and project/filter handoff to packaging PRs. Run one extension independently, fo
 example:
 
 ```powershell
-dotnet test --project tests/Agentstration.Extensions.Ollama.Tests --configuration Release --minimum-expected-tests 2
+dotnet test --solution tests/Agentstration.Extensions.Ollama.slnx --configuration Release --minimum-expected-tests 5
 ```
 
 The architecture suite traverses dedicated test project references and rejects a
@@ -233,13 +296,7 @@ inventory contract rejects missing or duplicate coverage projects. A shared Olla
 inference fixture is compiled by its extension tests and the product two-hop tests;
 changes to it retain product validation.
 
-Utilities has an independent 15-case AEP/MCP contract suite in Integration and
-Coverage B. The 13 `McpToolCatalogTests` cases remain in `Agentstration.Api.Tests`
-(44 cases total): they verify product governance, credentials, schema resolution
-and invocation through the product pipeline. Their Utilities host reference is
-still required. These are complementary consumer tests, not duplicated extension
-test sources. The dedicated project builds only Utilities and the required AEP
-SDK projects; it needs no running service, internet access or LLM.
+The Utilities image validates both family projects using the test solution in its catalogue. Eleven Fast cases exercise the tools directly. Nine hosted cases exercise the AEP manifest, protected discovery, MCP catalogue, calls and error responses. The hosted module belongs to coverage shard B. The product's `McpToolCatalogTests` in `Agentstration.Api.Tests` also use the Utilities host to verify governance, credentials, schema resolution and invocation through the product pipeline.
 
 ## Management fixture boundaries and profiling
 

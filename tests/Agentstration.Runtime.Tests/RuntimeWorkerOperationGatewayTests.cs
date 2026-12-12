@@ -16,6 +16,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Agentstration.Runtime.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 public sealed class RuntimeWorkerOperationGatewayTests
 {
     [TestMethod]

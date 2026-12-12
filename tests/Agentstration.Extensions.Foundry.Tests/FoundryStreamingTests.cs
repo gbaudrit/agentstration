@@ -8,6 +8,7 @@ using Agentstration.Extensions.Foundry;
 namespace Agentstration.ModelProviders.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 [DoNotParallelize]
 public sealed class FoundryStreamingTests
 {
@@ -148,12 +149,14 @@ public sealed class FoundryStreamingTests
     {
         await WithKeyAsync(async () =>
         {
+            var enteredTransport = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pendingResponse = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
             var calls = 0;
-            using var client = Client(async (_, token) =>
+            using var client = Client((_, token) =>
             {
                 calls++;
-                await Task.Delay(Timeout.InfiniteTimeSpan, token);
-                return Stream("");
+                enteredTransport.TrySetResult();
+                return pendingResponse.Task.WaitAsync(token);
             });
             var provider = Provider(client);
             var bad = Request() with
@@ -165,9 +168,11 @@ public sealed class FoundryStreamingTests
                 async () => await CollectAsync(provider, bad))).Code);
             Assert.AreEqual(0, calls);
             using var cancellation = new CancellationTokenSource();
-            cancellation.CancelAfter(TimeSpan.FromMilliseconds(100));
-            await Assert.ThrowsAsync<OperationCanceledException>(
-                async () => await CollectAsync(provider, Request(), cancellation.Token));
+            var streaming = CollectAsync(provider, Request(), cancellation.Token);
+            var first = await Task.WhenAny(enteredTransport.Task, streaming);
+            Assert.AreSame(enteredTransport.Task, first, "The stream must reach the transport before cancellation.");
+            await cancellation.CancelAsync();
+            await Assert.ThrowsAsync<OperationCanceledException>(async () => await streaming);
             Assert.AreEqual(1, calls);
         });
     }

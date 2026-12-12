@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
@@ -10,21 +9,18 @@ using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Local;
 using Agentstration.Runtime.MicrosoftAgentFramework;
-using Agentstration.Runtime.Storage.Sqlite;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agentstration.Runtime.Tests;
 
 [TestClass]
-public sealed class AgentFrameworkRuntimeFactoryTests
+public sealed partial class AgentFrameworkRuntimeFactoryTests
 {
-    private static readonly WorkspaceId TestWorkspaceId = new(Guid.Parse("22222222-2222-2222-2222-222222222222"));
     [TestMethod]
+    [TestCategory("Component")]
     public void FlowOrchestrationMapsToolApprovalRequestsAndResponsesAsConfirmations()
     {
         var approval = new ToolApprovalRequestContent(
@@ -60,214 +56,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
-    public async Task MafApprovalRequestResumesFromSqliteAfterCompleteReconstruction()
-    {
-        var directory = Path.Combine(Path.GetTempPath(), $"agentstration-maf-resume-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
-        var databasePath = Path.Combine(directory, "runtime.db");
-        try
-        {
-            static ServiceProvider StateProvider(string path)
-            {
-                var services = new ServiceCollection();
-                services.AddSingleton(TimeProvider.System);
-                services.AddSqliteRuntimeRuns($"Data Source={path};Pooling=False");
-                return services.BuildServiceProvider();
-            }
-
-            var definition = new OrchestrationFlowDefinition(
-                [new FlowTargetReference(FlowTargetKind.Agent, "agent-1")],
-                new SequentialOrchestrationPattern());
-            var initialEvents = new List<FlowExecutionEvent>();
-            var agentResolver = new RecordingAgentResolver();
-            FlowExternalInputRequested suspended;
-            IReadOnlyList<RuntimeExecutionBinding> bindings;
-
-            await using (var firstProvider = StateProvider(databasePath))
-            {
-                await firstProvider.GetRequiredService<IRuntimeRunStore>().InitializeAsync(default);
-                using var requestingClient = new RecordingChatClient
-                {
-                    ResponseFactory = (_, _, _) => new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                    [
-                        new ToolApprovalRequestContent(
-                            "approval-1",
-                            new FunctionCallContent("call-1", "delete_record", new Dictionary<string, object?>()))
-                    ]))
-                };
-                var factory = new AgentFrameworkRuntimeFactory(
-                    new RecordingResolver(requestingClient), NullLoggerFactory.Instance, new GenAiObservabilityOptions());
-                var executionStateStore = firstProvider.GetRequiredService<IRuntimeExecutionStateStore>();
-                var firstEngine = new AgentFrameworkFlowOrchestrationEngine(
-                    agentResolver, new EmptyToolCatalog(), factory,
-                    new DelayedRuntimeExecutionStateStore(executionStateStore, TimeSpan.FromMilliseconds(1250)));
-
-                await foreach (var item in firstEngine.ExecuteAsync(new FlowOrchestrationExecutionRequest(
-                    TestWorkspaceId, "run-maf-resume", definition, JsonSerializer.SerializeToElement(new { prompt = "Delete it" }), "correlation-1")))
-                    initialEvents.Add(item);
-                suspended = initialEvents.OfType<FlowExternalInputRequested>().Single();
-                bindings = initialEvents.OfType<FlowRuntimeBindingsResolved>().Single().Bindings;
-                Assert.AreEqual(InputRequestType.Confirmation, suspended.Type);
-                Assert.IsNotNull(await executionStateStore.GetAsync(
-                    TestWorkspaceId, "run-maf-resume", suspended.RuntimeState.RuntimeType, suspended.RuntimeState.StateId, default));
-            }
-
-            await using (var secondProvider = StateProvider(databasePath))
-            {
-                await secondProvider.GetRequiredService<IRuntimeRunStore>().InitializeAsync(default);
-                using var resumedClient = new RecordingChatClient
-                {
-                    ResponseFactory = (_, _, _) =>
-                        new ChatResponse(new ChatMessage(ChatRole.Assistant, "APPROVED_OK"))
-                };
-                var factory = new AgentFrameworkRuntimeFactory(
-                    new RecordingResolver(resumedClient), NullLoggerFactory.Instance, new GenAiObservabilityOptions());
-                var resumedEngine = new AgentFrameworkFlowOrchestrationEngine(
-                    agentResolver, new EmptyToolCatalog(), factory,
-                    secondProvider.GetRequiredService<IRuntimeExecutionStateStore>());
-                var answer = new InputRequest
-                {
-                    ScopeRef = ResourceScopeRef.Workspace(TestWorkspaceId.Value),
-                    Id = "input-1",
-                    RunId = "run-maf-resume",
-                    RuntimeRequestId = suspended.RuntimeRequestId,
-                    Prompt = suspended.Prompt,
-                    Type = InputRequestType.Confirmation,
-                    CreatedAt = DateTimeOffset.UtcNow,
-                    ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5),
-                    Status = InputRequestStatus.Answered,
-                    Response = new(DateTimeOffset.UtcNow, JsonSerializer.SerializeToElement(true), "principal-1")
-                };
-                var resumedEvents = new List<FlowExecutionEvent>();
-                await foreach (var item in resumedEngine.ExecuteAsync(new FlowOrchestrationExecutionRequest(
-                    TestWorkspaceId, "run-maf-resume", definition, JsonSerializer.SerializeToElement(new { prompt = "Delete it" }),
-                    "correlation-1", bindings, suspended.RuntimeState, answer)))
-                    resumedEvents.Add(item);
-
-                Assert.AreEqual("APPROVED_OK", resumedEvents.OfType<FlowExecutionCompleted>().Single().Result.FinalOutput.GetString());
-            }
-        }
-        finally
-        {
-            SqliteConnection.ClearAllPools();
-            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-        }
-    }
-
-    [TestMethod]
-    public async Task ApprovalRequiredAiFunctionProducesARealMafExternalRequest()
-    {
-        var directory = Path.Combine(Path.GetTempPath(), $"agentstration-maf-approval-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
-        try
-        {
-            var services = new ServiceCollection();
-            services.AddSingleton(TimeProvider.System);
-            services.AddSqliteRuntimeRuns($"Data Source={Path.Combine(directory, "runtime.db")};Pooling=False");
-            await using var provider = services.BuildServiceProvider();
-            var states = provider.GetRequiredService<IRuntimeExecutionStateStore>();
-            await provider.GetRequiredService<IRuntimeRunStore>().InitializeAsync(default);
-            using var chatClient = new RecordingChatClient
-            {
-                ResponseFactory = (call, _, options) =>
-                {
-                    if (call > 1) return new ChatResponse(new ChatMessage(ChatRole.Assistant, "APPROVED_OK"));
-                    var tool = options?.Tools?.Single(value => value.Name == ApprovalTool.ToolName)
-                        ?? throw new InvalidOperationException("The governed tool was not exposed to the Agent.");
-                    Assert.IsInstanceOfType<ApprovalRequiredAIFunction>(tool);
-                    return new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                    [
-                        new FunctionCallContent(
-                            "hash-call-1",
-                            tool.Name,
-                            new Dictionary<string, object?> { ["text"] = "durable approval" })
-                    ]));
-                }
-            };
-            var factory = new AgentFrameworkRuntimeFactory(
-                new RecordingResolver(chatClient),
-                NullLoggerFactory.Instance,
-                new GenAiObservabilityOptions());
-            var pipeline = new RecordingToolExecutionPipeline();
-            var engine = new AgentFrameworkFlowOrchestrationEngine(
-                new RecordingAgentResolver([ApprovalTool.ResourceId]),
-                new ApprovalToolCatalog(),
-                factory,
-                states,
-                configuredToolExecution: pipeline);
-            var events = new List<FlowExecutionEvent>();
-
-            await foreach (var item in engine.ExecuteAsync(new FlowOrchestrationExecutionRequest(
-                TestWorkspaceId,
-                "run-real-approval",
-                new OrchestrationFlowDefinition(
-                    [new FlowTargetReference(FlowTargetKind.Agent, "approval-agent")],
-                    new SequentialOrchestrationPattern()),
-                JsonSerializer.SerializeToElement(new { payload = "durable approval" }),
-                "correlation-real-approval")))
-            {
-                events.Add(item);
-            }
-
-            var requested = events.OfType<FlowExternalInputRequested>().Single();
-            Assert.AreEqual(InputRequestType.Confirmation, requested.Type);
-            Assert.IsNotNull(await states.GetAsync(
-                TestWorkspaceId,
-                "run-real-approval",
-                requested.RuntimeState.RuntimeType,
-                requested.RuntimeState.StateId,
-                default));
-
-            var bindings = events.OfType<FlowRuntimeBindingsResolved>().Single().Bindings;
-            var answer = new InputRequest
-            {
-                ScopeRef = ResourceScopeRef.Workspace(TestWorkspaceId.Value),
-                Id = "input-real-approval",
-                RunId = "run-real-approval",
-                RuntimeRequestId = requested.RuntimeRequestId,
-                Prompt = requested.Prompt,
-                Type = InputRequestType.Confirmation,
-                CreatedAt = DateTimeOffset.UtcNow,
-                ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5),
-                Status = InputRequestStatus.Answered,
-                Response = new(DateTimeOffset.UtcNow, JsonSerializer.SerializeToElement(true), "principal-1")
-            };
-            var resumed = new List<FlowExecutionEvent>();
-            var scope = new FlowRunScope(
-                Guid.Parse("11111111-1111-1111-1111-111111111111"),
-                TestWorkspaceId,
-                Guid.Parse("33333333-3333-3333-3333-333333333333"));
-            await foreach (var item in engine.ExecuteAsync(new FlowOrchestrationExecutionRequest(
-                TestWorkspaceId,
-                "run-real-approval",
-                new OrchestrationFlowDefinition(
-                    [new FlowTargetReference(FlowTargetKind.Agent, "approval-agent")],
-                    new SequentialOrchestrationPattern()),
-                JsonSerializer.SerializeToElement(new { payload = "durable approval" }),
-                "correlation-real-approval",
-                bindings,
-                requested.RuntimeState,
-                answer,
-                scope)))
-                resumed.Add(item);
-
-            var invocation = pipeline.Contexts.Single();
-            StringAssert.StartsWith(invocation.ToolCallId, "tool-");
-            Assert.AreEqual(TestWorkspaceId, invocation.WorkspaceId);
-            Assert.AreEqual(scope.TenantId, invocation.TenantId);
-            Assert.AreEqual(scope.PrincipalId, invocation.PrincipalId);
-            Assert.AreEqual("run-real-approval", invocation.RunId);
-            Assert.AreEqual("correlation-real-approval", invocation.CorrelationId);
-            Assert.AreEqual("APPROVED_OK", resumed.OfType<FlowExecutionCompleted>().Single().Result.FinalOutput.GetString());
-        }
-        finally
-        {
-            SqliteConnection.ClearAllPools();
-            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-        }
-    }
-
-    [TestMethod]
+    [TestCategory("Component")]
     public async Task MafToolAdapterHasNoProviderEscapeHatchAndAlwaysUsesPipeline()
     {
         var tool = new TestTool();
@@ -311,6 +100,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task DirectAgentExecutionInvokesToolThroughPipelineWithRuntimeScope()
     {
         using var chatClient = new RecordingChatClient
@@ -370,6 +160,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task StreamingAgentToolCallStillUsesGovernedPipeline()
     {
         using var chatClient = new RecordingChatClient
@@ -420,6 +211,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task MafToolAdapterPropagatesCancellationAndProviderDiagnostics()
     {
         var tool = new TestTool();
@@ -455,6 +247,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public void FlowOrchestrationMapsMafExecutorIdentityToInternalParticipantId()
     {
         using var chatClient = new RecordingChatClient();
@@ -473,6 +266,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task GroupChatWithObservabilityEmitsTurnsWithInternalParticipantIds()
     {
         using var chatClient = new RecordingChatClient();
@@ -532,6 +326,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task SequentialPassesThePreviousResponseAndReturnsTheLastParticipant()
     {
         using var chatClient = new RecordingChatClient();
@@ -545,6 +340,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ConcurrentRunsEveryParticipantAndKeepsDeclaredResultOrder()
     {
         using var chatClient = new RecordingChatClient();
@@ -558,6 +354,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task OrchestrationCountsBothModelRoundsOfAGovernedToolCallForItsParticipant()
     {
         var tool = new TestTool();
@@ -595,6 +392,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public void HandoffTerminationPhraseFilterRemovesMarkerAcrossStreamingUpdates()
     {
         var filter = new AgentFrameworkFlowOrchestrationEngine.TerminationPhraseFilter("[[HANDOFF_COMPLETE]]");
@@ -605,6 +403,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task HandoffUsesTheContinuationPromptToStopAfterAnUnmarkedAnswer()
     {
         using var chatClient = new RecordingChatClient
@@ -706,6 +505,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task MagenticRunsAutonomouslyWithoutExposingTheManagerAsAParticipant()
     {
         var ledgerCalls = 0;
@@ -786,6 +586,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task FactoryResolvesDeclaredProfileAndPassesAgentInstructionsToMaf()
     {
         using var chatClient = new RecordingChatClient
@@ -812,6 +613,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     [DataRow(false)]
     [DataRow(true)]
     public async Task RuntimePresentationEnrichesInstructionsWithoutChangingPublishedDefinition(bool composed)
@@ -850,6 +652,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task RuntimeResolvesCurrentProfileClientForEveryExecution()
     {
         using var first = new RecordingChatClient { Metadata = new ModelChatClientMetadata("profile", "deployment", "ollama", "local", "qwen3:1.7b") };
@@ -868,6 +671,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task NonStreamingRuntimePreservesModelUsageInDirectAndEventResults()
     {
         using var chatClient = new RecordingChatClient
@@ -897,6 +701,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task NonStreamingRuntimeLeavesUsageAbsentWhenProviderDoesNotReportIt()
     {
         using var chatClient = new RecordingChatClient();
@@ -915,6 +720,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task NonStreamingRuntimeBoundsProviderTokenCounts()
     {
         using var chatClient = new RecordingChatClient
@@ -935,6 +741,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task RuntimeMapsCanonicalOptionsAndNormalizesStreamingEvents()
     {
         using var schema = JsonDocument.Parse("{\"type\":\"object\"}");
@@ -980,6 +787,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task AutomaticStreamingUsesNonStreamingChatWhenTheSelectedProviderCannotStream()
     {
         using var chatClient = new RecordingChatClient
@@ -1005,6 +813,7 @@ public sealed class AgentFrameworkRuntimeFactoryTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task MafTelemetryIsEmittedWithoutPromptContent()
     {
         const string secretPrompt = "secret-customer-prompt";
@@ -1037,98 +846,6 @@ public sealed class AgentFrameworkRuntimeFactoryTests
         activity.TagObjects.Select(tag => $"{tag.Key}={tag.Value}")
             .Concat(activity.Events.SelectMany(activityEvent => activityEvent.Tags.Select(tag => $"{tag.Key}={tag.Value}")));
 
-    private static ExecutableAgentDefinition Definition(string agentKey = "sql-expert") => new()
-    {
-        AgentId = Guid.NewGuid(),
-        AgentKey = agentKey,
-        DisplayName = "SQL Expert",
-        Description = "SQL specialist",
-        AgentVersion = 1,
-        EffectiveInstructions = "Focus on SQL Server.",
-        ModelProfileName = "reasoning-default",
-        RuntimeProfileName = "maf-builtin",
-        EffectiveToolNames = [],
-        MiddlewareIds = [],
-        ContextProviderIds = [],
-        Capabilities = [],
-        Handler = "prompt-agent",
-        DefinitionHash = "hash"
-    };
-
-    private sealed class RecordingAgentResolver(
-        IReadOnlyCollection<string>? effectiveToolNames = null,
-        Func<string, string>? instructions = null) : IRuntimeAgentResolver
-    {
-        private readonly Dictionary<string, Guid> agentIds = new(StringComparer.Ordinal);
-        public List<ResourceNamespace> ResolvedNamespaces { get; } = [];
-
-        public Task<ResolvedRuntimeAgent> ResolveAsync(RuntimeAgentReference reference, CancellationToken cancellationToken) =>
-            ResolveLatestAsync(reference.ResourceId, reference.Namespace, cancellationToken);
-
-        public Task<ResolvedRuntimeAgent> ResolveLatestAsync(string resourceId, CancellationToken cancellationToken)
-            => ResolveLatestAsync(resourceId, ResourceNamespace.Default, cancellationToken);
-
-        public Task<ResolvedRuntimeAgent> ResolveLatestAsync(string resourceId, ResourceNamespace @namespace, CancellationToken cancellationToken)
-        {
-            ResolvedNamespaces.Add(@namespace);
-            if (!agentIds.TryGetValue(resourceId, out var agentId))
-            {
-                agentId = Guid.NewGuid();
-                agentIds.Add(resourceId, agentId);
-            }
-            var baseDefinition = Definition(resourceId);
-            var definition = baseDefinition with
-            {
-                AgentId = agentId,
-                EffectiveToolNames = effectiveToolNames ?? [],
-                EffectiveInstructions = instructions?.Invoke(resourceId) ?? baseDefinition.EffectiveInstructions
-            };
-            return Task.FromResult(new ResolvedRuntimeAgent(
-                definition.AgentId,
-                resourceId,
-                1,
-                $"deployment-{resourceId}",
-                $"revision-{resourceId}",
-                definition.RuntimeProfileName,
-                definition.ModelProfileName,
-                definition,
-                true,
-                "Ready",
-                null));
-        }
-    }
-
-    private sealed class ApprovalToolCatalog : IToolCatalog
-    {
-        public ValueTask<IReadOnlyCollection<IAgentTool>> ResolveAsync(
-            IEnumerable<string> toolIds,
-            CancellationToken cancellationToken = default)
-        {
-            CollectionAssert.AreEqual(new[] { ApprovalTool.ResourceId }, toolIds.ToArray());
-            return ValueTask.FromResult<IReadOnlyCollection<IAgentTool>>([new ApprovalTool()]);
-        }
-    }
-
-    private sealed class ApprovalTool : IAgentTool
-    {
-        public const string ResourceId = "utilities.hash.compute";
-        public const string ToolName = "hash_compute";
-
-        public string Id => ResourceId;
-        public string Name => ToolName;
-        public string? Description => "Compute SHA-256 after approval.";
-        public string? ProviderId => "utilities";
-        public string? ExternalId => ToolName;
-        public JsonElement InputSchema => JsonSerializer.SerializeToElement(new
-        {
-            type = "object",
-            properties = new { text = new { type = "string" } },
-            required = new[] { "text" }
-        });
-        public JsonElement? OutputSchema => null;
-        public bool RequiresApproval => true;
-    }
-
     private sealed class TestTool : IAgentTool
     {
         public string Id => "provider.tool";
@@ -1152,118 +869,11 @@ public sealed class AgentFrameworkRuntimeFactoryTests
         }
     }
 
-    private sealed class RecordingToolExecutionPipeline(
-        Func<ToolExecutionContext, CancellationToken, ValueTask<JsonElement?>>? execute = null) : IToolExecutionPipeline
-    {
-        public List<ToolExecutionContext> Contexts { get; } = [];
-
-        public ValueTask<JsonElement?> ExecuteAsync(
-            ToolExecutionContext context,
-            CancellationToken cancellationToken = default)
-        {
-            Contexts.Add(context);
-            return execute?.Invoke(context, cancellationToken)
-                ?? ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement("tool-result"));
-        }
-    }
-
-    private sealed class DelayedRuntimeExecutionStateStore(
-        IRuntimeExecutionStateStore inner,
-        TimeSpan storeDelay) : IRuntimeExecutionStateStore
-    {
-        public async Task StoreAsync(RuntimeExecutionState state, CancellationToken cancellationToken)
-        {
-            await Task.Delay(storeDelay, cancellationToken);
-            await inner.StoreAsync(state, cancellationToken);
-        }
-
-        public Task<RuntimeExecutionState?> GetAsync(
-            WorkspaceId workspaceId,
-            string runId,
-            string runtimeType,
-            string stateId,
-            CancellationToken cancellationToken) =>
-            inner.GetAsync(workspaceId, runId, runtimeType, stateId, cancellationToken);
-
-        public Task<IReadOnlyList<RuntimeExecutionState>> ListAsync(
-            WorkspaceId workspaceId,
-            string runId,
-            string runtimeType,
-            string? parentStateId,
-            CancellationToken cancellationToken) =>
-            inner.ListAsync(workspaceId, runId, runtimeType, parentStateId, cancellationToken);
-
-        public Task DeleteAsync(
-            WorkspaceId workspaceId,
-            string runId,
-            string? runtimeType,
-            CancellationToken cancellationToken) =>
-            inner.DeleteAsync(workspaceId, runId, runtimeType, cancellationToken);
-    }
-
     private sealed record TestApprovalResponse(IList<ChatMessage> Messages);
 
     private sealed record TestApprovalEnvelope(ToolApprovalRequestContent Approval) : IExternalRequestEnvelope
     {
         public AIContent GetInnerRequestContent() => Approval;
         public object CreateResponse(IList<ChatMessage> messages) => new TestApprovalResponse(messages);
-    }
-
-    private sealed class RecordingResolver(IChatClient client) : IChatClientResolver
-    {
-        public string? RequestedProfile { get; private set; }
-        public ResourceNamespace? RequestedNamespace { get; private set; }
-        public IChatClient Client { get; set; } = client;
-        public int ResolutionCount { get; private set; }
-
-        public ValueTask<IChatClient> ResolveAsync(string modelProfileResourceId, CancellationToken cancellationToken = default)
-        {
-            RequestedProfile = modelProfileResourceId;
-            ResolutionCount++;
-            return ValueTask.FromResult(Client);
-        }
-
-        public ValueTask<IChatClient> ResolveAsync(
-            ResourceNamespace @namespace,
-            string modelProfileResourceId,
-            CancellationToken cancellationToken = default)
-        {
-            RequestedNamespace = @namespace;
-            return ResolveAsync(modelProfileResourceId, cancellationToken);
-        }
-    }
-
-    private sealed class RecordingChatClient : IChatClient
-    {
-        public Func<int, IReadOnlyList<ChatMessage>, ChatOptions?, ChatResponse>? ResponseFactory { get; init; }
-        public List<IReadOnlyList<ChatMessage>> Calls { get; } = [];
-        public List<ChatOptions> CallOptions { get; } = [];
-        public IReadOnlyList<ChatMessage> Messages { get; private set; } = [];
-        public ChatOptions? Options { get; private set; }
-        public ModelChatClientMetadata? Metadata { get; init; }
-        public int StreamingCalls { get; private set; }
-
-        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
-        {
-            Messages = messages.ToArray();
-            Calls.Add(Messages);
-            Options = options;
-            CallOptions.Add(options ?? new ChatOptions());
-            return Task.FromResult(ResponseFactory?.Invoke(Calls.Count, Messages, options)
-                ?? new ChatResponse(new ChatMessage(ChatRole.Assistant, "OK")));
-        }
-
-        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
-            IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
-        {
-            StreamingCalls++;
-            var response = await GetResponseAsync(messages, options, cancellationToken);
-            foreach (var update in response.ToChatResponseUpdates()) yield return update;
-        }
-
-        public object? GetService(Type serviceType, object? serviceKey = null) => serviceType == typeof(ModelChatClientMetadata) ? Metadata : serviceType.IsInstanceOfType(this) ? this : null;
-        public void Dispose() { }
     }
 }

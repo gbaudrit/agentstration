@@ -6,7 +6,7 @@
   "entrypoint": "Agentstration.Extensions.PostgreSql.dll",
   "dockerfile": "Dockerfile.extension",
   "versionFile": "src/extensions/Agentstration.Extensions.PostgreSql/version.txt",
-  "testProject": "tests/Agentstration.Extensions.PostgreSql.Tests/Agentstration.Extensions.PostgreSql.Tests.csproj",
+  "testProject": "tests/Agentstration.Extensions.PostgreSql.slnx",
   "testFilter": "FullyQualifiedName~Agentstration.Extensions.PostgreSql.Tests",
   "imageName": "extension-postgresql",
   "platform": "linux/amd64",
@@ -27,6 +27,7 @@
   },
   "ci": {
     "sharedPaths": [
+      "tests/ExtensionTestFixtures/PostgreSqlDocumentFixture.cs",
       "asc/**"
     ]
   }

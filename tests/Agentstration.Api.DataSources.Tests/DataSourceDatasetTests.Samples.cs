@@ -117,25 +117,6 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
-    public async Task PreviewStopsBeforeAnArbitraryFlowAndKeepsItsInput()
-    {
-        var operation = new SampleExecutor();
-        await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-            services.Replace(ServiceDescriptor.Singleton<ISourceOperationSampleExecutor>(operation))));
-        await using var worker = await AwpTestWorker.StartAsync(factory);
-        var fixture = await PrepareAsync(factory.Services);
-        using var owner = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        var samples = factory.Services.GetRequiredService<SourceSampleService>();
-        var sample = await samples.AcquireAsync(new(new(fixture.OperationReference, JsonSerializer.SerializeToElement(new { dataset = "raw" }))), default);
-        await samples.ProcessNextAsync(default);
-        // A non-transformation Flow is rejected without executing any of its nodes.
-        var preview = await samples.ReplayAsync(sample.Id, new(ResourceNamespace.Default, [new() { Flow = new("fixture-acquire", FlowCallVersionStrategy.Exact, "1.0.0", ScopeRef: Owner) }]), default);
-        Assert.AreEqual("preview_flow_unsupported", preview.ErrorCode);
-        Assert.HasCount(1, preview.Values);
-        Assert.AreEqual(1, operation.Calls);
-    }
-
-    [TestMethod]
     public async Task ExpiredSamplesCannotBeReadOrReplayedAndDoNotReacquireData()
     {
         var operation = new SampleExecutor();

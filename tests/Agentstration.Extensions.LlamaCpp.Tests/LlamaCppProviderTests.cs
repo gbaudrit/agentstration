@@ -8,6 +8,7 @@ using Agentstration.Extensions.LlamaCpp;
 namespace Agentstration.ModelProviders.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 public sealed class LlamaCppProviderTests
 {
     [TestMethod]

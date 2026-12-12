@@ -33,6 +33,7 @@ public sealed class AssistantDocumentationToolTests
     }
 
     [TestMethod]
+    [TestCategory("Integration")]
     public async Task ToolRejectsUnknownArgumentsAndReportsUnavailableCatalog()
     {
         var missing = Path.Combine(Path.GetTempPath(), $"agentstration-missing-docs-{Guid.NewGuid():N}");

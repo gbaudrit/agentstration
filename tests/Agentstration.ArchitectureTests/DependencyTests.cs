@@ -74,7 +74,9 @@ public sealed class DependencyTests
         Assert.IsNotEmpty(testProjects);
         foreach (var testProject in testProjects)
         {
-            var extensionName = Path.GetFileNameWithoutExtension(testProject)[..^".Tests".Length];
+            var testName = Path.GetFileNameWithoutExtension(testProject);
+            var suffix = testName.EndsWith(".Integration.Tests", StringComparison.Ordinal) ? ".Integration.Tests" : ".Tests";
+            var extensionName = testName[..^suffix.Length];
             var expected = Path.Combine(extensionsRoot, extensionName, extensionName + ".csproj");
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var pending = new Stack<string>();
@@ -1557,8 +1559,8 @@ public sealed class DependencyTests
 
                 // The extension deadline and product two-hop scenarios share only this Ollama host fixture.
                 if (include.Replace('\\', '/') == "../OllamaInferenceTestFixture.cs"
-                    && Path.GetFileName(projectDirectory) is "Agentstration.Extensions.Ollama.Tests"
-                        or "Agentstration.ModelProviders.Tests") continue;
+                    && Path.GetFileName(projectDirectory) is "Agentstration.Extensions.Ollama.Integration.Tests"
+                        or "Agentstration.ModelProviders.Integration.Tests") continue;
 
                 // Declarative fixtures are shared only by these bounded Bootstrap modules.
                 if (include.Replace('\\', '/') == "../BootstrapDeclarativeTestFixture.cs"
@@ -1609,6 +1611,8 @@ public sealed class DependencyTests
 
                 var normalized = include.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
                 var sourcePath = Path.GetFullPath(Path.Combine(projectDirectory, normalized));
+                if (IsSharedTestFixture(repositoryRoot, projectPath, sourcePath)) continue;
+
                 var relativePath = Path.GetRelativePath(projectDirectory, sourcePath);
                 if (relativePath == ".." || relativePath.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
                 {
@@ -1618,6 +1622,38 @@ public sealed class DependencyTests
         }
 
         Assert.IsEmpty(violations, $"Projects must not compile source files owned by another project:{Environment.NewLine}{string.Join(Environment.NewLine, violations)}");
+    }
+
+    private static bool IsSharedTestFixture(string repositoryRoot, string projectPath, string sourcePath)
+    {
+        var project = Path.GetFileNameWithoutExtension(projectPath);
+        var projectLocation = Path.GetRelativePath(repositoryRoot, projectPath).Replace('\\', '/');
+        if (projectLocation != $"tests/{project}/{project}.csproj") return false;
+
+        return Path.GetRelativePath(repositoryRoot, sourcePath).Replace('\\', '/') switch
+        {
+            "tests/FlowAuthoringGraphFixtures/FlowAuthoringGraphFixtures.cs" =>
+                project is "Agentstration.Flows.Tests" or "Agentstration.Api.Flows.Tests",
+            "tests/PackArchiveFixtures/PackArchiveFixtures.cs" =>
+                project is "Agentstration.Infrastructure.Tests" or "Agentstration.Api.Resources.Tests",
+            "tests/SourceManifestFixtures/SourceManifestFixtures.cs" =>
+                project is "Agentstration.Sources.Tests" or "Agentstration.Infrastructure.Tests" or "Agentstration.Api.Resources.Tests",
+            "tests/SourceRegistryBehaviorFixtures/SourceRegistryBehaviorFixtures.cs" =>
+                project is "Agentstration.Sources.Tests" or "Agentstration.Api.Resources.Tests",
+            "tests/RuntimeTestFixtures/AgentFrameworkRuntimeFactoryTests.Fixture.cs" or
+            "tests/RuntimeTestFixtures/RuntimeExecutionScopePersistenceTests.Fixture.cs" or
+            "tests/RuntimeTestFixtures/ToolExecutionLifecycleTests.Fixture.cs" =>
+                project is "Agentstration.Runtime.Tests" or "Agentstration.Runtime.Integration.Tests",
+            "tests/RuntimeTestFixtures/AwpWorkerClientTests.Fixture.cs" =>
+                project is "Agentstration.Awp.Tests" or "Agentstration.Runtime.Integration.Tests",
+            "tests/ExtensionTestFixtures/GitSourceConfigurationFixture.cs" =>
+                project is "Agentstration.Extensions.Git.Tests" or "Agentstration.Extensions.Git.Integration.Tests",
+            "tests/ExtensionTestFixtures/OpenApiContractFixture.cs" =>
+                project is "Agentstration.Extensions.OpenApi.Tests" or "Agentstration.Extensions.OpenApi.Integration.Tests",
+            "tests/ExtensionTestFixtures/PostgreSqlDocumentFixture.cs" =>
+                project is "Agentstration.Extensions.PostgreSql.Tests" or "Agentstration.Extensions.PostgreSql.Integration.Tests",
+            _ => false
+        };
     }
 
     [TestMethod]
@@ -1651,6 +1687,7 @@ public sealed class DependencyTests
         foreach (var project in new[]
                  {
                      "Agentstration.Application.Tests",
+                     "Agentstration.DataSources.Tests",
                      "Agentstration.Runtime.Tests",
                      "Agentstration.Tools.Tests",
                      "Agentstration.ResourceManagement.Tests",

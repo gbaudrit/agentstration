@@ -34,6 +34,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 
+using static Agentstration.TestFixtures.PackArchiveFixtures;
+
 namespace Agentstration.Management.Tests;
 
 [TestClass]
@@ -88,12 +90,6 @@ public sealed class PackTests
         Assert.AreEqual(HttpStatusCode.NotFound, missing.StatusCode);
         using var invalid = await client.GetAsync("/api/packs/fixture/scope-inspection?scopeRef=invalid");
         Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
-    }
-
-    [TestMethod]
-    public void PackDefinitionDefaultsToWorkspaceScope()
-    {
-        Assert.AreEqual(ResourceScopeKind.Workspace, new PackDefinition().TargetScope);
     }
 
     [TestMethod]
@@ -199,71 +195,6 @@ public sealed class PackTests
         Assert.IsTrue(project.Definition.SourceResources.Any(resource => resource.Kind == ModelResourceKinds.ModelProfile && resource.Name == "reasoning-default"));
         Assert.IsTrue(project.Definition.SourceResources.Any(resource => resource.Kind == ModelResourceKinds.ModelProvider && resource.Name == "ollama-local"));
         Assert.IsTrue(project.Definition.SourceResources.Any(resource => resource.Kind == RuntimeProfileResourceKinds.RuntimeProfile && resource.Name == "maf-builtin"));
-    }
-
-    [TestMethod]
-    public async Task ArchiveReaderRejectsParentTraversal()
-    {
-        await using var archive = CreateZip(new Dictionary<string, string>
-        {
-            ["pack.yaml"] = Manifest("../agent.yaml"),
-            ["../agent.yaml"] = Resource("Agent", "unsafe")
-        });
-
-        var exception = await Assert.ThrowsExactlyAsync<PackValidationException>(() =>
-            new ZipPackArchiveReader().ReadAsync(archive, "unsafe.zip", default));
-
-        Assert.AreEqual("pack_archive_path_invalid", exception.Code);
-    }
-
-    [TestMethod]
-    public async Task ArchiveReaderPreservesYamlScalarTypes()
-    {
-        await using var archive = CreateZip(new Dictionary<string, string>
-        {
-            ["pack.yaml"] = Manifest("profiles/runtime.yaml"),
-            ["profiles/runtime.yaml"] = """
-                apiVersion: agentstration.io/v1
-                kind: RuntimeProfile
-                metadata:
-                  name: typed-runtime
-                definition:
-                  displayName: Typed Runtime
-                  runtimeType: microsoft-agent-framework
-                  enabled: true
-                  retryCount: 3
-                """
-        });
-
-        var parsed = await new ZipPackArchiveReader().ReadAsync(archive, "typed.zip", default);
-        var definition = parsed.Resources.Single().Manifest.GetProperty("definition");
-
-        Assert.AreEqual(JsonValueKind.True, definition.GetProperty("enabled").ValueKind);
-        Assert.AreEqual(JsonValueKind.Number, definition.GetProperty("retryCount").ValueKind);
-    }
-
-    [TestMethod]
-    public async Task ArchiveReaderRejectsLegacyPackSpecEnvelope()
-    {
-        await using var archive = CreateZip(new Dictionary<string, string>
-        {
-            ["pack.yaml"] = """
-                apiVersion: agentstration.io/v1
-                kind: Pack
-                metadata:
-                  name: legacy-pack
-                  publisher: agentstration
-                  version: 1.0.0
-                spec:
-                  resources: []
-                """
-        });
-
-        var exception = await Assert.ThrowsExactlyAsync<PackValidationException>(() =>
-            new ZipPackArchiveReader().ReadAsync(archive, "legacy.zip", default));
-
-        Assert.AreEqual("pack_definition_missing", exception.Code);
-        StringAssert.Contains(exception.Message, "legacy 'spec'");
     }
 
     [TestMethod]
@@ -1185,22 +1116,6 @@ public sealed class PackTests
         return new($"resources/{name}.json", ResourceApiVersions.CoreV1, kind, name, document);
     }
 
-    private static MemoryStream CreateZip(IReadOnlyDictionary<string, string> files)
-    {
-        var stream = new MemoryStream();
-        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            foreach (var file in files)
-            {
-                var entry = archive.CreateEntry(file.Key);
-                using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
-                writer.Write(file.Value);
-            }
-        }
-        stream.Position = 0;
-        return stream;
-    }
-
     private static MemoryStream CreateZipFromDirectory(string directory)
     {
         var stream = new MemoryStream();
@@ -1244,25 +1159,6 @@ public sealed class PackTests
         content.Add(new StringContent(JsonSerializer.Serialize(bindings), Encoding.UTF8, "application/json"), "bindings");
         return content;
     }
-
-    private static string Manifest(params string[] resources) => $$"""
-        apiVersion: agentstration.io/v1
-        kind: Pack
-        metadata:
-          name: test-pack
-          publisher: agentstration
-          version: 1.0.0
-        definition:
-          resources: [{{string.Join(", ", resources)}}]
-        """;
-
-    private static string Resource(string kind, string name) => $$"""
-        apiVersion: agentstration.io/v1
-        kind: {{kind}}
-        metadata:
-          name: {{name}}
-        definition: {}
-        """;
 
     private sealed class FakeHandler(string kind, int order, List<string> events) : IPackResourceHandler
     {

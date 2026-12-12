@@ -402,17 +402,6 @@ public sealed class ModelProviderApiTests : ModelManagementApiTestBase
     }
 
     [TestMethod]
-    public void LegacyProviderOptionsRemainReadableForExplicitMigration()
-    {
-        var options = JsonSerializer.Deserialize<VersionedExtensionOptions>("""{"minP":0.05,"repeatPenalty":1.1}""");
-
-        Assert.IsNotNull(options);
-        Assert.AreEqual(string.Empty, options.OptionSet);
-        Assert.IsNotNull(options.LegacyValues);
-        Assert.IsTrue(options.LegacyValues.ContainsKey("minP"));
-    }
-
-    [TestMethod]
     public async Task ProviderValueBindingsValidateExactParametersAndProtectTheirDeletion()
     {
         var requirements = new AepValueRequirement[]

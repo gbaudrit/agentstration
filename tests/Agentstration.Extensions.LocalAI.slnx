@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Agentstration.Extensions.LocalAI.Tests/Agentstration.Extensions.LocalAI.Tests.csproj" />
+  <Project Path="Agentstration.Extensions.LocalAI.Integration.Tests/Agentstration.Extensions.LocalAI.Integration.Tests.csproj" />
+</Solution>

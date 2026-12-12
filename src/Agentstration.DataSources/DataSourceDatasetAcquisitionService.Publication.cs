@@ -195,16 +195,16 @@ public sealed partial class DataSourceDatasetAcquisitionService
             }
             _ = await execution.InWorkspaceAsync(() => store.PutExactAsync(address.ScopeRef, acquisition, stored.ETag, false, ct));
         }
-        catch (DataSpaceException exception) when (exception.IsPublicDiagnostic || exception.Status is 503 or 504)
+        catch (DataSpaceException error)
         {
-            throw new Agentstration.Storage.StorageException(exception.Code, exception.Message, exception.Status)
-            { IsPublicDiagnostic = exception.IsPublicDiagnostic };
-        }
-        catch (DataSpaceException exception)
-        {
-            throw Invalid(exception.Code, exception.Message);
+            throw TranslatePublicationError(error);
         }
     }
+
+    internal static Exception TranslatePublicationError(DataSpaceException error) =>
+        error.IsPublicDiagnostic || error.Status is 503 or 504
+            ? new Agentstration.Storage.StorageException(error.Code, error.Message, error.Status) { IsPublicDiagnostic = error.IsPublicDiagnostic }
+            : Invalid(error.Code, error.Message);
 
     private static (string MediaType, byte[] Bytes) StructuredInput(JsonElement output, bool hasAdaptation)
     {

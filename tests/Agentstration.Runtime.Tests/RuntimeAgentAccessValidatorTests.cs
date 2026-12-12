@@ -4,6 +4,7 @@ using Agentstration.Runtime.Abstractions;
 namespace Agentstration.Runtime.Tests;
 
 [TestClass]
+[TestCategory("Unit")]
 public sealed class RuntimeAgentAccessValidatorTests
 {
     [TestMethod]

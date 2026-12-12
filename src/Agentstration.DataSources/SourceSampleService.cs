@@ -132,7 +132,8 @@ public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperati
     public async Task<SourceSample> PrepareDataSourceAsync(PrepareDataSourceSampleRequest request, CancellationToken ct)
     {
         var raw = await GetAsync(request.RawSampleId, ct);
-        if (!raw.IsRawOperationResponse || raw.State != SourceSampleState.Ready || raw.Value is not { } value) throw Error("source_sample_not_conformant");
+        if (!raw.IsRawOperationResponse) throw Error("source_sample_not_conformant");
+        var value = SourceSampleResponse.RequireConformantValue(raw);
         var source = await sources.ResolveForUseAsync(request.Source.Namespace ?? ResourceNamespace.Default, request.Source.Name,
             request.Source.ScopeRef, execution.ConsumerScope, ct);
         var definition = source.Value.Definition.Dataset;
@@ -259,7 +260,7 @@ public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperati
     public async Task<SourceSequencePreview> ReplayAsync(string id, ReplaySourceSampleRequest request, CancellationToken ct)
     {
         var sample = await GetAsync(id, ct);
-        if (sample.State != SourceSampleState.Ready || sample.Value is not { } value) throw Error("source_sample_not_conformant");
+        var value = SourceSampleResponse.RequireConformantValue(sample);
         return await sequences.ReplayAsync(new(sample.Consumer, request.Namespace, request.Calls, sample.Contract,
             sample.IsRawOperationResponse, sample.ContentContract), value, id, ct);
     }
@@ -289,26 +290,8 @@ public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperati
             var value = await executor.ExecuteAsync(sample.Acquisition, sample.Consumer, sample.Id, deadline.Token);
             if (JsonSerializer.SerializeToUtf8Bytes(value).Length > MaximumSampleBytes) throw Error("source_sample_too_large");
             var declared = operation.Definition.Definition.GetProperty(type.Acquisition!.OutputSchemaProperty);
-            var validTransport = true;
-            try
-            {
-                DataSourceDatasetCompositionService.ValidateValue(declared, value, MaximumSampleBytes);
-                if (sample.Acquisition.OutputSchemaSnapshot is { } raw)
-                    DataContracts.Validate(DataContracts.Declared(JsonSchemaSelection.Select(raw.Content), raw.Path), value, "sample-operation");
-            }
-            catch (DataSourceValidationException) { validTransport = false; }
-            catch (DataContractException) { validTransport = false; }
-            var content = await OperationContentValidation.ValidateAsync(operation.Definition.AdoptedContentContract, value, formats, deadline.Token);
-            sample = sample with
-            {
-                ContentContract = operation.Definition.AdoptedContentContract?.Schema,
-                State = validTransport && content.IsValid ? SourceSampleState.Ready : SourceSampleState.Invalid,
-                Value = value.Clone(),
-                Contract = sample.Acquisition.OutputSchemaSnapshot ?? new("operation:" + operation.Name, Agentstration.Schemas.SchemaFormatIds.JsonSchema,
-                    BuiltinJsonSchemaFormatHandler.Draft202012, declared.Clone(),
-                    JsonSchemaSelection.DefinitionHash(Agentstration.Schemas.SchemaFormatIds.JsonSchema, BuiltinJsonSchemaFormatHandler.Draft202012, declared)),
-                ErrorCode = !validTransport ? "source_sample_transport_invalid" : content.Issues.FirstOrDefault()?.Code
-            };
+            sample = await SourceSampleResponse.CaptureAsync(sample, value, declared, operation.Name,
+                operation.Definition.AdoptedContentContract, formats, deadline.Token);
         }
         catch (OperationCanceledException) { sample = sample with { State = stoppingToken.IsCancellationRequested ? SourceSampleState.Cancelled : SourceSampleState.Failed, ErrorCode = "source_sample_timeout" }; }
         catch (ConnectedServiceOperationDiscoveryException error) { sample = sample with { State = SourceSampleState.Failed, ErrorCode = error.Code }; }
@@ -328,5 +311,5 @@ public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperati
         DataSourceDatasetCompositionService.ValidateValue(operation.Definition.Definition.GetProperty(adapter.InputSchemaProperty), binding.Parameters, MaximumSampleBytes);
         return (operation, type);
     }
-    private static DataSourceAcquisitionException Error(string code) => new(code, "The authorized authoring sample is unavailable or exceeds its bounds.");
+    private static DataSourceAcquisitionException Error(string code) => DataSourceAcquisitionException.ForSample(code);
 }
