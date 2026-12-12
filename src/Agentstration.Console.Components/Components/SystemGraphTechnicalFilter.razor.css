@@ -1,0 +1,3 @@
+.graph-technical-filter { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .6rem; font-size: .8125rem; min-width: 0; }
+.graph-technical-filter label { display: inline-flex; align-items: center; gap: .45rem; cursor: pointer; }
+.graph-technical-hidden { color: var(--muted); font-size: .75rem; }

@@ -40,7 +40,7 @@ public partial class SystemExplorer
     private SystemGraphDiagramOptions EffectiveDiagramOptions => diagramOptions ??
         (resourceOptions?.Root == ActiveRoot ? resourceOptions : resourceOptions = new("resource", ActiveRoot));
     private IReadOnlyList<SystemExplorerLink> InventoryLinks => summary?.Links ??
-        (page is null ? [] : SystemExplorerSummaries.CreateTechnical(page).Links);
+        (page is null ? [] : SystemGraphResourceVisibility.Apply(SystemExplorerSummaries.CreateTechnical(page), showTechnicalResources, ActiveRoot).Links);
     private IReadOnlyList<SystemGraphNode> SelectedRepresentedNodes => selected is null ? []
         : summary?.RepresentedNodes.GetValueOrDefault(selected.Id) ?? new[] { selected };
     private string NodeExplorerUrl(SystemGraphNode node) => ExplorerUrl(node.Id, node.Identity.Namespace);
@@ -54,7 +54,7 @@ public partial class SystemExplorer
             if (diagram is not null) await diagram.FocusNodeAsync(target);
             return;
         }
-        var candidates = page.Nodes.Where(node => node.Id != ActiveRoot).ToArray();
+        var candidates = VisibleInventoryNodes.Where(node => node.Id != ActiveRoot).ToArray();
         var index = Array.FindIndex(candidates, node => node.Id == target);
         if (index < 0) return;
         windowOffset = index / WindowCapacity * WindowCapacity;

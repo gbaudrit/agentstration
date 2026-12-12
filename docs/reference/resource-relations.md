@@ -109,11 +109,29 @@ visible-resource counts, refresh and fullscreen. The page already identifies the
 resource and section, so the embedded widget does not repeat their visible titles;
 it retains an accessible heading for the fullscreen dialogue.
 
+**Show technical resources** is off by default in Relations and every Explorer
+perspective, including the resource/link inventories and fullscreen. The shared
+presentation policy masks StorageType, ConnectedServiceType,
+ConnectedServiceOperationType, FunctionKind, ModelProvider, ToolProvider and
+ExtensionRegistration by kind, regardless of owner, namespace, name or version.
+Profiles, schemas, selected versions/deployments and declared external services
+remain visible. The exact focused root is always retained. The localized counter
+reports masked nodes in the received observation, not a global count.
+
+Changing this filter never reads metadata again or modifies the received graph or
+JSON export. It preserves fullscreen, docking and search; a changed actor/resource
+resets it. A newly masked selection closes its preview. Technical nodes do not
+consume the visual window budget. Only witnessed directed paths through masked
+technical nodes may be contracted, with a localized **Via technical resources**
+label, bounded cycle-safe traversal and all original edge evidence in inspection.
+No direct executable dependency is asserted. The separate details control restores
+version/intermediate presentation independently of technical-resource visibility.
+
 Type filters apply to the graph and accessible list without another stream read.
 The focused root always stays visible. Depth is calculated before masking types,
 so an Extension at level 3 remains available when its level-2 provider is hidden.
-Hidden resources and their incident links disappear; no shortcut dependency is
-invented across them. Hidden types do not consume the 80-resource display budget.
+Individual type masks remove their resources and incident links; they do not
+invent shortcuts. The technical-resource policy described above is separate. Hidden types do not consume the 80-resource display budget.
 Counts with a denominator describe the received authorized neighborhood at the
 selected depth, never global inventory. Filters survive refresh, direction/view
 changes and fullscreen; a new actor or resource resets them. Hiding the selected
@@ -345,4 +363,4 @@ userinfo is rejected before any graph, list or export output. The edge describes
 a **current declaration**, not a historical pin, run, reachable endpoint or
 provisioned deployment. External nodes have metadata inspection and a link back
 to the declaring service; they have no managed-resource commands. See
-[ADR-0308](../decisions/0308-system-explorer-projects-declared-external-service-origins.md).
+[ADR-0309](../decisions/0309-system-explorer-projects-declared-external-service-origins.md).

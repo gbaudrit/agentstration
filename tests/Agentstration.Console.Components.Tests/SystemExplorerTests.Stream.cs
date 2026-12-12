@@ -32,6 +32,7 @@ public sealed partial class SystemExplorerTests
         homonym = homonym with { Identity = homonym.Identity with { Kind = "ToolProvider", Namespace = new("other") }, DisplayName = "Other extension" };
         await client.Push(client.Owner, new(epoch, 1, "start", DateTimeOffset.UnixEpoch, [], [], []));
         await client.Push(client.Owner, new(epoch, 2, "append", DateTimeOffset.UnixEpoch, [pin, homonym], [], []));
+        await page.WaitForElement(".graph-technical-filter input").ChangeAsync(true);
         page.WaitForAssertion(() => Assert.HasCount(2, page.FindAll("[data-testid=explorer-node]")));
         await client.Push(client.Owner, new(epoch, 3, "append", DateTimeOffset.UnixEpoch, [provider], [], []));
         page.WaitForAssertion(() => Assert.AreEqual("Friendly extension", page.FindAll("[data-testid=explorer-node]")[0].QuerySelector("button")!.TextContent));

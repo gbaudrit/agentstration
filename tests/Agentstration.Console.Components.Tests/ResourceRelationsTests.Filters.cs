@@ -21,6 +21,7 @@ public sealed partial class ResourceRelationsTests
             new(tool.Id, provider.Id, "declared-reference"), new(provider.Id, extension.Id, "declared-reference")]);
         using var context = Context(client); var page = Render(context, root, ResourceScopeRef.Instance);
         page.WaitForAssertion(() => Assert.AreEqual("false", page.Find("section.resource-relations").GetAttribute("aria-busy")));
+        await page.Find(".graph-technical-filter input").ChangeAsync(true);
         Assert.IsEmpty(page.FindAll(".relations-header, .relations-focus-name"));
         Assert.HasCount(1, page.FindAll(".relations-toolbar .relations-maximize"));
         Assert.HasCount(1, page.FindAll(".relations-toolbar .relations-count"));

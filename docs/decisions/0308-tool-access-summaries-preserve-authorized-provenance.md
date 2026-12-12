@@ -1,4 +1,4 @@
-# ADR-0307: Tool access summaries preserve authorized provenance
+# ADR-0308: Tool access summaries preserve authorized provenance
 
 ## Status
 

@@ -24,6 +24,7 @@
                 <button type="button" class="relations-icon-button" title="@T("RelationsExpand")" aria-label="@T("RelationsExpand")" disabled="@(view?.CanExpand != true)" @onclick="Expand"><TablerIcon Name="plus" /></button>
             </div>
             <button type="button" class="button-secondary relations-filter-toggle" aria-expanded="@filtersOpen.ToString().ToLowerInvariant()" aria-controls="@(titleId + "-filters")" @onclick="() => filtersOpen = !filtersOpen"><TablerIcon Name="filter" />@T("RelationsTypes")@if (hiddenKinds.Count > 0) { <span class="relations-filter-count">@hiddenKinds.Count</span> }</button>
+            <SystemGraphTechnicalFilter Value="showTechnicalResources" ValueChanged="ChangeTechnicalResources" HiddenCount="@(view?.TechnicalHiddenCount ?? 0)" />
             @if (focusRoot != Root) { <button type="button" class="button-secondary relations-return" @onclick="ResetFocusAsync"><TablerIcon Name="arrow-back-up" />@T("RelationsResetFocus")</button> }
             <div class="relations-view-actions">
                 <div role="group" aria-label="@T("RelationsPresentation")" class="relations-segmented relations-view-switch">

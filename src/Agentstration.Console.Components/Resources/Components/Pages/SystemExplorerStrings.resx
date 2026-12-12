@@ -227,7 +227,7 @@
   <data name="DeploymentOpenDefinition" xml:space="preserve"><value>View published revisions</value></data>
   <data name="DeploymentWorkspaces" xml:space="preserve"><value>Open deployment Workspace</value></data>
   <data name="DeploymentWriteRequired" xml:space="preserve"><value>Resource write access is required to record or reassign a deployment in this Workspace.</value></data>
-  <data name="SummaryTechnical" xml:space="preserve"><value>Show technical details</value></data>
+  <data name="SummaryTechnical" xml:space="preserve"><value>Show version and intermediate details</value></data>
   <data name="SummaryHelp" xml:space="preserve"><value>The summary groups generations of the same resource and places ToolSet access on the links. The list and JSON export keep exact received identities.</value></data>
   <data name="SummaryCount" xml:space="preserve"><value>{0} diagram elements.</value></data>
   <data name="SummaryLinks" xml:space="preserve"><value>Inspect diagram links</value></data>
@@ -371,4 +371,8 @@
   <data name="WorkspaceResizeInspector" xml:space="preserve"><value>Resize the information panel</value></data>
   <data name="WorkspaceResizeBottom" xml:space="preserve"><value>Resize the lower inventory</value></data>
   <data name="WorkspaceList" xml:space="preserve"><value>List</value></data>
+  <data name="TechnicalResourcesShow" xml:space="preserve"><value>Show technical resources</value></data>
+  <data name="TechnicalResourcesHelp" xml:space="preserve"><value>Includes storage and service types, function kinds, providers and extensions.</value></data>
+  <data name="TechnicalResourcesHidden" xml:space="preserve"><value>{0} technical resources hidden</value></data>
+  <data name="TechnicalResourcesVia" xml:space="preserve"><value>Via technical resources</value></data>
 </root>

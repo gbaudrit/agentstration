@@ -13,7 +13,7 @@ form { display:flex; flex-wrap:wrap; align-items:end; gap:.75rem; margin:1rem 0;
 .explorer-all { display:flex; align-items:center; gap:.4rem; border:0; padding:.4rem; color:var(--muted); background:transparent; font-size:.75rem; white-space:nowrap; }
 .explorer-all:hover { color:var(--primary); background:var(--primary-soft); border-radius:.4rem; }
 .explorer-window-count { text-align:end; color:var(--muted); font-size:.72rem; }
-.explorer-workspace-toolbar { display:flex; align-items:center; gap:.3rem; border:1px solid var(--border); border-radius:.65rem; padding:.3rem; background:var(--surface); box-shadow:var(--shadow-sm); }
+.explorer-workspace-toolbar { display:flex; flex-wrap:wrap; max-width:100%; justify-content:center; align-items:center; gap:.3rem; border:1px solid var(--border); border-radius:.65rem; padding:.3rem; background:var(--surface); box-shadow:var(--shadow-sm); }
 .explorer-workspace-toolbar button { display:flex; align-items:center; justify-content:center; gap:.4rem; min-width:2.1rem; min-height:2.1rem; border:1px solid transparent; border-radius:.4rem; padding:.35rem .5rem; background:transparent; color:var(--muted); cursor:pointer; font-size:.78rem; white-space:nowrap; }
 .explorer-workspace-toolbar button:hover,.explorer-workspace-toolbar button:focus-visible { color:var(--text); border-color:var(--border); background:var(--surface-2,var(--surface)); }
 .explorer-workspace-toolbar button[aria-pressed=true],.explorer-workspace-toolbar button[aria-expanded=true] { color:var(--primary); background:var(--primary-soft); border-color:var(--border); }
@@ -84,6 +84,7 @@ form { display:flex; flex-wrap:wrap; align-items:end; gap:.75rem; margin:1rem 0;
  .explorer-legend { max-width:55%; flex-wrap:wrap; }
 }
 @media(max-width:600px) {
+ .explorer-workspace-toolbar ::deep .graph-technical-filter { order:1; flex-basis:100%; }
  .explorer-commandbar { padding:.35rem .5rem; }
  .explorer-workspace-toolbar button { min-width:2rem; min-height:2rem; padding:.3rem; }
  .explorer-display-controls button span { font-size:.72rem; }

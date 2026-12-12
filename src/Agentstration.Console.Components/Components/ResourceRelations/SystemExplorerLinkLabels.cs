@@ -8,6 +8,12 @@ internal static class SystemExplorerLinkLabels
 {
     internal static string Title(SystemExplorerLink link, IStringLocalizer<SystemExplorerStrings> localizer, Func<Agentstration.SystemGraph.Contracts.SystemGraphNode, string>? displayName = null)
     {
+        if (link.Paths.Any(path => path.Kind == "technical-path"))
+        {
+            var direct = link.Paths.Where(path => path.Kind != "technical-path").ToArray();
+            var via = localizer["TechnicalResourcesVia"].Value;
+            return direct.Length == 0 ? via : Title(link with { Paths = direct }, localizer, displayName) + " · " + via;
+        }
         var sets = link.Paths.Where(path => path.Kind == "toolset" && path.Via is not null).Select(path => path.Via!).DistinctBy(node => node.Id).ToArray();
         var titles = new List<string>();
         if (link.Paths.Any(path => path.Kind == "direct")) titles.Add(localizer["SummaryDirectAccess"]);

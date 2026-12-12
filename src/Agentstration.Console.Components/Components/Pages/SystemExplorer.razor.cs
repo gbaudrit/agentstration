@@ -35,7 +35,7 @@ public partial class SystemExplorer
     private bool reloadRequested;
     protected override void OnParametersSet()
     {
-        localExploration = false; explorationRoot = null; explorationNamespace = null; maximized = false; inspectorOpen = false; pendingCenter = null; libraryOpen = false; inventoryBelow = false; inventoryState = new(); showDiagram = RendererQuery != "list"; technicalDiagram = TechnicalQuery; summary = null; visualPage = null; selectedLink = null;
+        localExploration = false; explorationRoot = null; explorationNamespace = null; maximized = false; inspectorOpen = false; pendingCenter = null; libraryOpen = false; inventoryBelow = false; inventoryState = new(); showDiagram = RendererQuery != "list"; technicalDiagram = TechnicalQuery; showTechnicalResources = false; summary = null; visualPage = null; selectedLink = null;
         cancellation?.Cancel();
         ++revision;
         loading = true; contextReady = false; page = null; diagramPage = null; selected = null; overlayNotes = null;
@@ -54,7 +54,7 @@ public partial class SystemExplorer
     private Task RefreshAsync() => LoadAsync();
     private bool HasRoot => page?.Nodes.Any(node => node.Id == ActiveRoot) == true;
     private int WindowCapacity => HasRoot ? 79 : 80;
-    private bool HasNextWindow => page is not null && page.Nodes.Count - (HasRoot ? 1 : 0) > windowOffset + WindowCapacity;
+    private bool HasNextWindow => page is not null && VisibleInventoryNodes.Count - (HasRoot ? 1 : 0) > windowOffset + WindowCapacity;
     private bool MutationBlocked => busy || loading || systemsLoading;
     private Task NextAsync() => ChangeWindow(WindowCapacity);
     private Task PreviousAsync() => ChangeWindow(-WindowCapacity);
@@ -70,7 +70,7 @@ public partial class SystemExplorer
     {
         if (page is null) { diagramPage = null; return; }
         var root = page.Nodes.FirstOrDefault(node => node.Id == ActiveRoot);
-        var visible = page.Nodes.Where(node => node.Id != root?.Id).Skip(windowOffset).Take(root is null ? 80 : 79).ToArray();
+        var visible = VisibleInventoryNodes.Where(node => node.Id != root?.Id).Skip(windowOffset).Take(root is null ? 80 : 79).ToArray();
         if (root is not null) visible = [root, .. visible];
         // Recorded pins keep their exact IDs/evidence. Their current authorized
         // catalogue label can be reused for presentation, including paired providers.
@@ -170,7 +170,7 @@ public partial class SystemExplorer
         catch (Exception) { if (current == revision && error is null) actionError = T("SystemsLoadFailed"); }
         finally { if (current == revision) { systemsLoading = false; await InvokeAsync(StateHasChanged); } }
     }
-    private Task Select(string id) { if (selected?.Id != id) overlayNotes = null; selected = page?.Nodes.FirstOrDefault(node => node.Id == id); selectedLink = null; inspectorOpen = selected is not null; return Task.CompletedTask; }
+    private Task Select(string id) { if (selected?.Id != id) overlayNotes = null; selected = VisibleInventoryNodes.FirstOrDefault(node => node.Id == id); selectedLink = null; inspectorOpen = selected is not null; return Task.CompletedTask; }
     private void OperationalChanged(Agentstration.SystemOperations.Contracts.SystemOperationalFacts? facts)
     {
         if (facts is null) { overlayNotes = null; return; }

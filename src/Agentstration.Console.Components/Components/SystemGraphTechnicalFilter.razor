@@ -1,0 +1,14 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SystemExplorerStrings> Localizer
+
+<div class="graph-technical-filter">
+    <label title="@Localizer["TechnicalResourcesHelp"]"><FormCheckbox Value="Value" ValueChanged="ValueChanged" /><span>@Localizer["TechnicalResourcesShow"]</span></label>
+    @if (!Value && HiddenCount > 0) { <span class="graph-technical-hidden" role="status">@Localizer["TechnicalResourcesHidden", HiddenCount]</span> }
+</div>
+
+@code {
+    [Parameter] public bool Value { get; set; }
+    [Parameter] public EventCallback<bool> ValueChanged { get; set; }
+    [Parameter] public int HiddenCount { get; set; }
+}

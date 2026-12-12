@@ -24,7 +24,7 @@ public partial class ResourceRelations
     private CancellationTokenSource? cancellation;
     private long requestVersion;
     private bool reload, disposed, loading = true, failed, truncated, diagramFailed, showDiagram = true;
-    private bool maximized, inspectorOpen, diagramLoading, filtersOpen;
+    private bool maximized, inspectorOpen, diagramLoading, filtersOpen, showTechnicalResources;
     private readonly HashSet<string> hiddenKinds = new(StringComparer.Ordinal);
     private readonly string titleId = "relations-" + Guid.NewGuid().ToString("N");
     private string? fullscreenLocation;
@@ -104,7 +104,7 @@ public partial class ResourceRelations
         var next = (Context, Namespace, Root, InitialDirection);
         if (parameters == next) return;
         parameters = next;
-        maximized = false; fullscreenLocation = null; hiddenKinds.Clear(); filtersOpen = false;
+        maximized = false; fullscreenLocation = null; hiddenKinds.Clear(); filtersOpen = false; showTechnicalResources = false;
         cancellation?.Cancel(); ++requestVersion;
         focusRoot = Root; focusNamespace = Namespace;
         direction = InitialDirection; depth = 1;
@@ -162,7 +162,7 @@ public partial class ResourceRelations
     private void RefreshView()
     {
         if (observation is null) { view = null; return; }
-        var next = ResourceRelationsPresentation.Create(observation, focusRoot, direction, depth, hiddenKinds);
+        var next = ResourceRelationsPresentation.Create(observation, focusRoot, direction, depth, hiddenKinds, showTechnicalResources);
         var labels = next.Summary.Links.ToDictionary(link => link.Id, LinkTitle, StringComparer.Ordinal);
         foreach (var node in next.Summary.Graph.Nodes) labels["kind:" + (node.ExternalService is null ? node.Identity.Kind : "ExternalService")] = KindLabel(node);
         // Heartbeats and arrivals outside the displayed neighborhood never restart layout.
@@ -191,6 +191,7 @@ public partial class ResourceRelations
         if (visible) hiddenKinds.Remove(kind); else hiddenKinds.Add(kind);
         RefreshView();
     }
+    private void ChangeTechnicalResources(bool visible) { showTechnicalResources = visible; RefreshView(); }
     private void ResetKinds() { hiddenKinds.Clear(); RefreshView(); }
     private async Task SelectNodeAsync(string id)
     {
