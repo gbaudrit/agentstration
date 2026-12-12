@@ -31,6 +31,10 @@
     {
         <div class="form-alert form-alert-danger" role="alert"><strong>@T("RuntimeError")</strong><span>@errorMessage</span></div>
     }
+    @if (state.Run?.Status.ContractFailure is { } contractFailure)
+    {
+        <ContractFailurePanel Diagnostic="@contractFailure" Compact="true" Collapsible="true" />
+    }
     @if (connectionLost)
     {
         <div class="form-alert form-alert-danger" role="alert"><strong>@T("StreamDisconnected")</strong><span>@T("StreamDisconnectedMessage")</span></div>

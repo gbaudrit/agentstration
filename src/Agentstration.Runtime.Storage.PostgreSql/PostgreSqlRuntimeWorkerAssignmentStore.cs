@@ -644,7 +644,9 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
                     cancelled ? null : command.Response,
                     cancelled ? "Cancelled by the caller." : command.Error,
                     cancellationToken,
-                    cancelled ? null : command.ErrorCode);
+                    cancelled ? null : command.ErrorCode,
+                    cancelled || assignment.TransientPayloads ? null
+                        : RuntimeToolInputFailure.FromAssignmentFailure(command.ErrorCode, command.ErrorDetails));
                 await AppendRunStateEventAsync(context, assignment, command.EventId, runState, completedAt,
                     cancelled ? "Run cancelled" : command.Error ?? "Run completed", cancellationToken);
             }
@@ -900,7 +902,8 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         string? response,
         string? error,
         CancellationToken cancellationToken,
-        string? errorCode = null)
+        string? errorCode = null,
+        Agentstration.Schemas.DataContractFailure? contractFailure = null)
     {
         var document = await RequiredRunAsync(context, assignment, cancellationToken);
         var run = JsonSerializer.Deserialize<RuntimeRun>(document.Payload, JsonOptions)
@@ -916,6 +919,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             Response = response ?? run.Status.Response,
             Error = error,
             ErrorCode = errorCode,
+            ContractFailure = contractFailure,
             InputTokens = usage?.InputTokens ?? run.Status.InputTokens,
             OutputTokens = usage?.OutputTokens ?? run.Status.OutputTokens,
             TotalTokens = usage?.TotalTokens ?? run.Status.TotalTokens

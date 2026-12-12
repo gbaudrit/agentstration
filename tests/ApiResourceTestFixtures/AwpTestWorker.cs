@@ -47,7 +47,8 @@ internal sealed class AwpTestWorker : IAsyncDisposable
         });
     }
 
-    public static async Task<AwpTestWorker> StartAsync(WebApplicationFactory<Program> factory)
+    public static async Task<AwpTestWorker> StartAsync(WebApplicationFactory<Program> factory,
+        Func<HttpMessageHandler, HttpMessageHandler>? configureTransport = null)
     {
         _ = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>()
             .EnsureInitializedAsync(default);
@@ -62,13 +63,14 @@ internal sealed class AwpTestWorker : IAsyncDisposable
             issued.CredentialId,
             issued.InstanceId,
             Encoding.UTF8.GetBytes(issued.Secret));
+        var transport = factory.Server.CreateHandler();
         var client = new AwpWorker.AwpClient(
             new Uri("https://localhost"),
             credential,
             new(Guid.NewGuid()),
             TimeProvider.System,
             0,
-            factory.Server.CreateHandler());
+            configureTransport?.Invoke(transport) ?? transport);
         await client.ActivateSessionAsync(default);
         _ = await client.RegisterAsync(new(
             [AwpProtocol.Version],

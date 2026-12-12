@@ -95,7 +95,8 @@ public sealed partial class RuntimeWorkerExecutionService
                 || string.IsNullOrWhiteSpace(call.CallId) || call.CallId.Length > 256)
                 throw new RuntimeExecutionMaterialException("deferred_tool_not_authorized", "A Tool or Turn is not authorized for this suspension.");
 
-            operations.ValidateDeferredToolArguments(tool, call.Arguments);
+            operations.ValidateDeferredToolArguments(tool, call.Arguments,
+                redactPath: material is RuntimeRootFlowExecutionMaterial { HasSecretInputs: true });
             var id = Guid.NewGuid();
             work.Add(new(id, checkpointId, tool.Id, uid, generation, call.CallId, call.TurnId, call.TurnAttemptId,
                 DeferredPayloads.Protect(proof.ExecutionScopeRef, proof.AssignmentId,

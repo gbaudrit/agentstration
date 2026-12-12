@@ -8,6 +8,27 @@ namespace Agentstration.Runtime.Tests;
 public sealed partial class RuntimeWorkerAssignmentTests
 {
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RejectedToolArgumentsAreProjectedToTheFailedRun(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        await fixture.CreateAssignmentAsync();
+        var claim = await fixture.ClaimRequiredAsync();
+        const string code = "tool_argument_unknown";
+        var failure = RuntimeToolInputFailure.Create(code, "query-documents", "$.request");
+
+        await fixture.Service.CompleteAsync(claim.Ownership,
+            new(RuntimeAssignmentTerminalOutcome.Failed, Guid.NewGuid(), ErrorCode: code,
+                ErrorDetails: JsonSerializer.Serialize(failure)), default);
+
+        var run = (await fixture.Runs.GetAsync(Workspace, fixture.RunId, default))!.Value;
+        Assert.AreEqual(RuntimeRunState.Failed, run.Status.State);
+        Assert.AreEqual(failure, run.Status.ContractFailure);
+    }
+
+    [TestMethod]
     [DataRow(false, RuntimeAssignmentTerminalOutcome.Succeeded, RuntimeRunState.Succeeded)]
     [DataRow(false, RuntimeAssignmentTerminalOutcome.Failed, RuntimeRunState.Failed)]
     [DataRow(true, RuntimeAssignmentTerminalOutcome.Succeeded, RuntimeRunState.Succeeded)]

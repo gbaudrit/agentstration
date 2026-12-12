@@ -118,6 +118,24 @@ public sealed class AgentRunnerScreenTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "query-documents · The parameter $.request is not declared in the published schema.")]
+    [DataRow("fr-FR", "query-documents · Le paramètre $.request n’est pas déclaré dans le schéma publié.")]
+    public void FailedRunDisplaysTheDeferredToolArgumentDiagnostic(string locale, string expected)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var handler = new Handler
+        {
+            RecordedState = RuntimeRunState.Failed,
+            ContractFailure = new("tool-input", "tool:query-documents", "$.request", "tool_argument_unknown",
+                "value matching the Tool input schema", "invalid", Code: "tool_argument_unknown")
+        };
+        using var context = Context(handler, canWrite: false);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/runs/recorded?scopeRef=" + Uri.EscapeDataString(Execution.Value) + "#execution/response");
+        var page = context.Render<AgentRunner>(parameters => parameters.Add(value => value.RunId, "recorded"));
+        Assert.AreEqual(expected, page.WaitForElement(".contract-failure-summary").TextContent.Trim());
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Waiting for Tools", true)]
     [DataRow("fr-FR", "En attente des outils", false)]
     public void WaitingRunExposesCancellationAccordingToTheScopedPermission(string locale, string waiting, bool canExecute)
@@ -293,12 +311,13 @@ public sealed class AgentRunnerScreenTests
             Definition = new() { DisplayName = "Fixture Agent", Description = "Current definition", Instructions = "Respond deterministically", ModelProfile = new("current-profile", Owner), RuntimeProfile = new("maf-builtin", Owner) }
         };
         public RuntimeRunState RecordedState { get; init; } = RuntimeRunState.Succeeded;
+        public Agentstration.Schemas.DataContractFailure? ContractFailure { get; init; }
         public RuntimeRun Stored
         {
             get
             {
                 var run = Run("recorded", new("runner", 2) { Namespace = new("team"), ScopeRef = Owner, ResourceUid = Agent.Uid });
-                return run with { Status = run.Status with { State = RecordedState } };
+                return run with { Status = run.Status with { State = RecordedState, ContractFailure = ContractFailure } };
             }
         }
         public CreateRuntimeRunRequest? Created { get; private set; }

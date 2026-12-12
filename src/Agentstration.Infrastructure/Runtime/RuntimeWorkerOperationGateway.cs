@@ -272,12 +272,15 @@ public sealed class RuntimeWorkerOperationGateway(
     private static int? AddCount(int? current, int? next) => current is null ? next : next is null ? current
         : (int)Math.Min(int.MaxValue, (long)current.Value + next.Value);
 
-    public void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments)
+    public void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments, bool redactPath = false)
     {
         try { ToolInputSchemaValidator.Validate(tool.InputSchema, arguments); }
         catch (ToolInputValidationException exception)
         {
-            throw new RuntimeGovernedOperationException(exception.Code, "Deferred Tool arguments do not satisfy the published input contract.");
+            throw new RuntimeGovernedOperationException(exception.Code, "Deferred Tool arguments do not satisfy the published input contract.")
+            {
+                ContractFailure = RuntimeToolInputFailure.Create(exception.Code, tool.Name, redactPath ? null : exception.Path)
+            };
         }
     }
 

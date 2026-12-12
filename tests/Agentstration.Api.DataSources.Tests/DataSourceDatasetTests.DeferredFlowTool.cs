@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Agentstration.Awp.Abstractions;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Identity.Contracts;
@@ -29,47 +30,9 @@ public sealed partial class DataSourceDatasetTests
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
         var flowId = new FlowId("delayed-echo");
-        var schema = JsonSerializer.SerializeToElement(new
-        {
-            type = "object",
-            properties = new { message = new { type = "string" } },
-            required = new[] { "message" }
-        });
-        var flows = factory.Services.GetRequiredService<FlowService>();
-        await flows.CreateExactAsync(Owner, new(flowId.Value, null, "1.0.0", true,
-            new WorkflowFlowDefinition("input", [new FlowNode("input", FlowNodeKind.Input)], []),
-            Graph: new FlowGraphDefinition
-            {
-                EntryStep = "input",
-                InputSchema = schema,
-                OutputSchema = schema,
-                Steps = [
-                    new InputFlowStepDefinition { Name = "input", DisplayName = "Input", Schema = schema },
-                    new OutputFlowStepDefinition { Name = "output", DisplayName = "Output", OutputMapping = JsonSerializer.SerializeToElement("${input}") }
-                ],
-                Transitions = [new FlowTransitionDefinition("input-output", "input", "completed", "output")]
-            }), ResourceNamespace.Default, ct);
-        await flows.PublishVersionExactAsync(Owner, flowId, "1.0.0", true, ct);
-        var definitions = factory.Services.GetRequiredService<ToolDefinitionService>();
-        await definitions.PutAsync(new ToolDefinitionResource
-        {
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = ToolResourceKinds.ToolDefinition,
-            Metadata = new() { Name = "deferred-flow-echo" },
-            ScopeRef = Owner,
-            Definition = new FlowToolDefinitionProperties
-            {
-                DisplayName = "Deferred Flow Echo",
-                Version = "1.0.0",
-                InputSchema = schema,
-                OutputSchema = schema,
-                Flow = new() { Name = flowId.Value, Version = "1.0.0", ScopeRef = Owner, UseActiveVersion = false },
-                Execution = new() { Mode = ToolExecutionMode.Deferred }
-            }
-        }, null, true, ct);
-        var published = await definitions.PublishAsync(Owner, "deferred-flow-echo", ResourceNamespace.Default, "1.0.0", ct);
+        var tool = await PublishDeferredFlowEchoAsync(factory.Services, flowId, "deferred-flow-echo", ct);
         var agent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "flow-tool-caller",
-            [new ResourceReference(AgentstrationToolProvider.ToolResourceName(published.Name), Owner)], ct);
+            [tool], ct);
         using var response = await client.PostAsJsonAsync("/api/runtime/runs", new CreateRuntimeRunRequest
         {
             Agent = new(agent.Name, agent.Generation) { ScopeRef = Owner, ResourceUid = agent.Uid },
@@ -140,5 +103,135 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(parent.Attempts[1].WorkerId, childAttempt.WorkerId);
         Assert.IsTrue(parent.Attempts[0].CompletedAt <= childAttempt.AcquiredAt);
         Assert.IsTrue(childAttempt.CompletedAt <= parent.Attempts[1].AcquiredAt);
+    }
+
+    [TestMethod]
+    public async Task DeferredToolRejectsUnknownArgumentsBeforePersistingOrInvokingTheBatch()
+    {
+        const string rejectedValue = "private-argument-value";
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var ct = limit.Token;
+        using var probe = new DeferredKnowledgeProbe();
+        await using var factory = DeferredKnowledgeFactory(probe, null, null);
+        DeferredCheckpointObserver? transport = null;
+        await using var worker = await AwpTestWorker.StartAsync(factory, inner => transport = new(inner));
+        var fixture = await PrepareAsync(factory.Services);
+        using var requestScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, Owner);
+        var flowId = new FlowId("rejected-query");
+        var tool = await PublishDeferredFlowEchoAsync(factory.Services, flowId, "query-documents", ct);
+        var agent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "invalid-tool-arguments", [tool], ct);
+
+        using var response = await client.PostAsJsonAsync("/api/runtime/runs", new CreateRuntimeRunRequest
+        {
+            Agent = new(agent.Name, agent.Generation) { ScopeRef = Owner, ResourceUid = agent.Uid },
+            ExecutionScopeRef = Owner,
+            Input = new() { Messages = [new(RuntimeMessageRole.User, "Use the assigned Tool exactly once.\nCase: invalid-request\nArguments: "
+                + JsonSerializer.Serialize(new { message = "required", request = rejectedValue }))] }
+        }, ct);
+        Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+        var run = (await response.Content.ReadFromJsonAsync<RuntimeRun>(ct))!;
+        var terminalOrCheckpoint = await Task.WhenAny(transport!.Rejected.Task, transport.Reported.Task).WaitAsync(ct);
+        Assert.AreSame(transport.Rejected.Task, terminalOrCheckpoint, "The worker ended execution without submitting a checkpoint.");
+        var rejected = await transport.Rejected.Task;
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, rejected.Status);
+        Assert.AreEqual("tool_argument_unknown", rejected.Body.GetProperty("errorCode").GetString());
+        var failure = rejected.Body.GetProperty("contractFailure");
+        Assert.AreEqual("tool_argument_unknown", failure.GetProperty("code").GetString());
+        Assert.AreEqual("$.request", failure.GetProperty("path").GetString());
+        var toolOrigin = failure.GetProperty("origin").GetString();
+        Assert.IsNotNull(toolOrigin);
+        StringAssert.StartsWith(toolOrigin, "tool:query-documents");
+        Assert.DoesNotContain(rejectedValue, rejected.Body.GetRawText());
+
+        var assignments = factory.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>();
+        var assignment = (await assignments.GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun, run.Id, ct))!.Value;
+        Assert.AreEqual(RuntimeAssignmentState.Assigned, assignment.State);
+        Assert.IsNull(assignment.DeferredBatch);
+        Assert.IsEmpty(assignment.Checkpoints);
+
+        transport.AllowWorkerToContinue.SetResult();
+        Assert.AreEqual(HttpStatusCode.OK, await transport.Reported.Task.WaitAsync(ct));
+        var failed = await client.GetFromJsonAsync<RuntimeRun>(
+            $"/api/runtime/runs/{run.Id}?scopeRef={Uri.EscapeDataString(run.ExecutionScopeRef.Value)}", ct);
+        Assert.IsNotNull(failed);
+        Assert.AreEqual(RuntimeRunState.Failed, failed.Status.State);
+        Assert.AreEqual("tool_argument_unknown", failed.Status.ErrorCode);
+        Assert.AreEqual("tool_argument_unknown", failed.Status.ContractFailure?.Code);
+        Assert.AreEqual("$.request", failed.Status.ContractFailure?.Path);
+        Assert.AreEqual(toolOrigin, failed.Status.ContractFailure?.Origin);
+        Assert.DoesNotContain(rejectedValue, JsonSerializer.Serialize(failed.Status));
+        Assert.IsEmpty(failed.Status.ToolCalls);
+        var scope = new FlowRunScope(run.Scope.TenantId, run.Scope.WorkspaceId, run.Scope.PrincipalId) { LogicalScopeRef = Owner };
+        var children = await factory.Services.GetRequiredService<FlowRunService>().ListAsync(flowId, null, 0, 10, scope, ct);
+        Assert.IsEmpty(children.Items);
+    }
+
+    private sealed class DeferredCheckpointObserver(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        public TaskCompletionSource<(HttpStatusCode Status, JsonElement Body)> Rejected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource AllowWorkerToContinue { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<HttpStatusCode> Reported { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            if (request.RequestUri?.AbsolutePath == AwpProtocol.StoreCheckpointPath)
+            {
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                Rejected.TrySetResult((response.StatusCode, JsonSerializer.Deserialize<JsonElement>(body)));
+                await AllowWorkerToContinue.Task.WaitAsync(cancellationToken);
+            }
+            if (request.RequestUri?.AbsolutePath == AwpProtocol.FailAssignmentPath)
+                Reported.TrySetResult(response.StatusCode);
+            return response;
+        }
+    }
+
+    private static async Task<ResourceReference> PublishDeferredFlowEchoAsync(IServiceProvider services, FlowId flowId,
+        string toolName, CancellationToken ct)
+    {
+        var schema = JsonSerializer.SerializeToElement(new
+        {
+            type = "object",
+            properties = new { message = new { type = "string" } },
+            required = new[] { "message" },
+            additionalProperties = false
+        });
+        var flows = services.GetRequiredService<FlowService>();
+        await flows.CreateExactAsync(Owner, new(flowId.Value, null, "1.0.0", true,
+            new WorkflowFlowDefinition("input", [new FlowNode("input", FlowNodeKind.Input)], []),
+            Graph: new FlowGraphDefinition
+            {
+                EntryStep = "input",
+                InputSchema = schema,
+                OutputSchema = schema,
+                Steps = [
+                    new InputFlowStepDefinition { Name = "input", DisplayName = "Input", Schema = schema },
+                    new OutputFlowStepDefinition { Name = "output", DisplayName = "Output", OutputMapping = JsonSerializer.SerializeToElement("${input}") }
+                ],
+                Transitions = [new FlowTransitionDefinition("input-output", "input", "completed", "output")]
+            }), ResourceNamespace.Default, ct);
+        await flows.PublishVersionExactAsync(Owner, flowId, "1.0.0", true, ct);
+        var definitions = services.GetRequiredService<ToolDefinitionService>();
+        await definitions.PutAsync(new ToolDefinitionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolDefinition,
+            Metadata = new() { Name = toolName },
+            ScopeRef = Owner,
+            Definition = new FlowToolDefinitionProperties
+            {
+                DisplayName = "Deferred Flow Echo",
+                Version = "1.0.0",
+                InputSchema = schema,
+                OutputSchema = schema,
+                Flow = new() { Name = flowId.Value, Version = "1.0.0", ScopeRef = Owner, UseActiveVersion = false },
+                Execution = new() { Mode = ToolExecutionMode.Deferred }
+            }
+        }, null, true, ct);
+        var published = await definitions.PublishAsync(Owner, toolName, ResourceNamespace.Default, "1.0.0", ct);
+        return new(AgentstrationToolProvider.ToolResourceName(published.Name), Owner);
     }
 }

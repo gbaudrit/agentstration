@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Agentstration.Resources;
+using Agentstration.Schemas;
 
 namespace Agentstration.Runtime.Abstractions;
 
@@ -128,6 +129,8 @@ public sealed record RuntimeRunStatus
     public string? Response { get; init; }
     public string? Error { get; init; }
     public string? ErrorCode { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DataContractFailure? ContractFailure { get; init; }
     public string Runtime { get; init; } = "Local";
     public string? ModelProfile { get; init; }
     public string? ResolvedModel { get; init; }

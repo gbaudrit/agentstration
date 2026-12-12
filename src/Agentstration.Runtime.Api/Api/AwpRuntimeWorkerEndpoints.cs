@@ -40,6 +40,7 @@ public static class AwpRuntimeWorkerEndpoints
             .WithSummary("Append an ordered idempotent execution-event batch");
         awp.MapPost("/assignments/checkpoints", StoreCheckpointAsync)
             .Produces<AwpEnvelope<AwpCheckpointResponse>>()
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
             .WithSummary("Persist a compatible assignment checkpoint");
         awp.MapPost("/assignments/checkpoints/get", GetCheckpointAsync)
             .Produces<AwpEnvelope<AwpCheckpointResponse>>()
