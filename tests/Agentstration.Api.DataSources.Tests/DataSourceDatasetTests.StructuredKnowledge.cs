@@ -366,10 +366,8 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
-    [DataRow(1_000)]
-    [DataRow(10_000)]
-    public Task KnowledgeArtifactReferenceLimitGuardsSnapshotPublication(int count) =>
-        VerifyKnowledgeArtifactReferenceLimitAsync(count, restrictReference: false);
+    public Task KnowledgeArtifactReferenceLimitGuardsSnapshotPublication() =>
+        VerifyKnowledgeArtifactReferenceLimitAsync(10_000, restrictReference: false);
 
     [TestMethod]
     public Task KnowledgeArtifactReferenceLimitGuardsSnapshotPublicationWhenRejected() =>

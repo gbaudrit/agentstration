@@ -1,0 +1,27 @@
+# Knowledge test migration
+
+This follow-up to the [main synchronization audit](backend-test-audit-main-sync.md) started at `e54c468f`. It covers Artifact reference budgets, Knowledge preparation retries, and contribution queries.
+
+## Measurement protocol
+
+Each row uses three Release replays in a fresh test process per filter, with the same .NET 10 SDK and MSTest settings on Debian 13. The Integration runs use a disposable PostgreSQL 17 instance through `AGENTSTRATION_TEST_ASC_POSTGRES`. The Fast runs leave that variable unset. Wall time includes runner startup, fixture setup and test execution. Restore, build and PostgreSQL startup are outside the timed interval. The .NET hosting diagnostic probe counts `HostBuilt` and `ApplicationStarted`. The before and after runs use the same local machine and test input sizes for retained scenarios. These are targeted timings and include normal scheduling and provider variation.
+
+Use `dotnet test --project tests/<project> --configuration Release --no-build --filter 'FullyQualifiedName~<method or class>' --report-trx --progress off`. For Integration select `Agentstration.Api.DataSources.Tests`, and for Fast select `Agentstration.Infrastructure.Tests`. Use the names in each section as filters.
+
+## Artifact reference limits
+
+| Guarantee | Fast coverage | Retained PostgreSQL evidence |
+| --- | --- | --- |
+| Ordinary and DataSpace references use distinct budgets. A reference at its exact threshold encodes, validates and parses. One character below it produces the expected diagnostics. | `ArtifactStorageReferenceLimitTests.EncodeAndReadUseTheExactLimitForTheReferenceKind` covers both reference kinds. The other budget stays larger to exercise selection of the applicable cap. | The host still reads the configured budget and rejects a materialization that exceeds it. |
+| A 1,000-member DataSpace reference can exceed the native storage budget and preserve its exact publication identity and member digests in the round trip. | `ArtifactStorageReferenceLimitTests.DataSpaceReferenceAboveTheOrdinaryBudgetRoundTripsAllThousandMembers` exercises the real encoder and parser. | `KnowledgeArtifactReferenceLimitGuardsSnapshotPublication` still loads an actual 10,000-member Artifact, parses the physical reference and compares every durable record and digest. |
+| A rejected replacement reports its publication-stage failure, preserves the active snapshot and leaves both prepared publications unsealed. | The direct tests cover the encoded reference rejection. | `KnowledgeArtifactReferenceLimitGuardsSnapshotPublicationWhenRejected` still queries the real publication table. |
+
+The 1,000-member success row exercised the same PostgreSQL readback and membership contract as the 10,000-member capacity witness. Its distinct size is now exercised by the direct test. The structured-documents CI filter retains both integration witnesses and expects 18 cases, down from 19.
+
+| Replay | Cases | Median wall time | Hosts built and started per run |
+| --- | ---: | ---: | ---: |
+| Before, PostgreSQL | 3 | 44.166 s | 6 |
+| After, PostgreSQL | 2 | 37.318 s | 4 |
+| After, Fast | 3 | 0.455 s | 0 |
+
+The combined targeted replay takes a median of 37.773 s, a gain of 6.393 s (14.5%). Two of six application host starts were removed. All measured cases passed.
