@@ -158,8 +158,11 @@ public sealed partial class KnowledgeSourceToolExposureService
                 Issue = issue,
                 ContractDigest = ""
             };
-            proposal = proposal with { ContractDigest = Digest(proposal with { DisplayName = "", Description = "", BusinessDescription = null, ContentEvidence = "not_checked", Issue = null }) };
-            tools.Add(proposal);
+            var contract = proposal with { DisplayName = "", Description = "", BusinessDescription = null, ContentEvidence = "not_checked", Issue = null };
+            var execution = ExecutionFor(operation);
+            // Default policies keep the previous contract identity of existing metadata Tools.
+            var contractDigest = execution == ImmediateExecution ? Digest(contract) : Digest(new { Contract = contract, Execution = execution });
+            tools.Add(proposal with { ContractDigest = contractDigest });
         }
     }
 

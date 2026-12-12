@@ -87,13 +87,14 @@ public sealed partial class DataSourceDatasetTests
                 postgres: false, legacyCollections: false);
             var source = await CreateDeferredKnowledgeSourceAsync(factory.Services, input, storage, ct);
             var exposure = await factory.Services.GetRequiredService<KnowledgeSourceToolExposureService>()
-                .PublishAsync(source.Id, "1.0.0", false, ct);
-            var queryTool = exposure.Value.Operations.Single(operation => operation.Operation == KnowledgeSourceOperation.StructuredQuery).Tool;
+                .PublishAsync(source.Id, "1.0.0", requiresApproval, ct);
             var definitions = factory.Services.GetRequiredService<ToolDefinitionService>();
             var operation = exposure.Value.Operations.Single(value => value.Operation == KnowledgeSourceOperation.StructuredQuery);
-            var toolOwner = queryTool.ScopeRef!.Value;
-            var toolNamespace = queryTool.Namespace ?? default;
+            var deferredTool = operation.Tool;
+            var toolOwner = deferredTool.ScopeRef!.Value;
+            var toolNamespace = deferredTool.Namespace ?? default;
             var originalVersion = (await definitions.GetPublicationAsync(operation.CallableName!, toolNamespace, toolOwner, ct))!.Value;
+            Assert.AreEqual(ToolExecutionMode.Deferred, originalVersion.Definition.Execution.Mode);
             var draft = (await definitions.GetExactAsync(originalVersion.DefinitionName, toolNamespace, toolOwner, ct))!;
             await definitions.PutAsync(draft.Value with
             {
@@ -101,13 +102,13 @@ public sealed partial class DataSourceDatasetTests
                 {
                     Version = "1.1.0",
                     Publish = false,
-                    RequiresApproval = requiresApproval,
-                    Execution = new() { Mode = ToolExecutionMode.Deferred }
+                    RequiresApproval = false,
+                    Execution = new() { Mode = ToolExecutionMode.Immediate }
                 }
             }, draft.ETag, false, ct);
-            var deferredVersion = await definitions.PublishAsync(toolOwner, draft.Value.Name, toolNamespace, "1.1.0", ct);
-            var deferredTool = new ResourceReference(AgentstrationToolProvider.ToolResourceName(deferredVersion.Name), toolOwner, toolNamespace);
-            var immediateAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "immediate-knowledge-reader", [queryTool], ct, ollamaModel is not null);
+            var immediateVersion = await definitions.PublishAsync(toolOwner, draft.Value.Name, toolNamespace, "1.1.0", ct);
+            var immediateTool = new ResourceReference(AgentstrationToolProvider.ToolResourceName(immediateVersion.Name), toolOwner, toolNamespace);
+            var immediateAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "immediate-knowledge-reader", [immediateTool], ct, ollamaModel is not null);
             var deferredAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "deferred-knowledge-reader", [deferredTool], ct, ollamaModel is not null);
             var assignments = factory.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>();
             var runs = factory.Services.GetRequiredService<IRuntimeRunStore>();
@@ -254,7 +255,7 @@ public sealed partial class DataSourceDatasetTests
             if (ollamaModel is null && restartDirectory is null)
             {
                 var batchAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "batch-knowledge-reader",
-                    [queryTool, deferredTool], ct);
+                    [immediateTool, deferredTool], ct);
                 var batch = await SubmitAsync("batch", source.Snapshot, batchAgent);
                 var batchRun = await FinishedAsync(batch);
                 Assert.AreEqual(RuntimeRunState.Succeeded, batchRun.Status.State, JsonSerializer.Serialize(batchRun.Status));
@@ -539,10 +540,10 @@ public sealed partial class DataSourceDatasetTests
                 var batchArguments = JsonSerializer.Deserialize<Dictionary<string, object?>>(
                     lines.Single(line => line.StartsWith("Arguments: ", StringComparison.Ordinal))[11..]);
                 var configured = options!.Tools!.OfType<AIFunctionDeclaration>().ToArray();
-                var deferredTool = configured.Single(tool => tool.Name.EndsWith("v1.1.0", StringComparison.Ordinal));
+                var deferredTool = configured.Single(tool => tool.Name.EndsWith("v1.0.0", StringComparison.Ordinal));
                 if (toolResults.Length == 0)
                 {
-                    var immediateTool = configured.Single(tool => tool.Name.EndsWith("v1.0.0", StringComparison.Ordinal));
+                    var immediateTool = configured.Single(tool => tool.Name.EndsWith("v1.1.0", StringComparison.Ordinal));
                     return new ChatResponse(new ChatMessage(ChatRole.Assistant,
                     [
                         new FunctionCallContent("batch-immediate", immediateTool.Name, batchArguments),
