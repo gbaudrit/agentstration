@@ -344,7 +344,8 @@ public sealed class RuntimeWorkerOperationGateway(
             logger.LogWarning("Governed Tool invocation failed with {ErrorCode}: {ErrorDetail}. ExecutionScope {ExecutionScopeRef}, LogicalScope {LogicalScopeRef}, Run {RunId}, Agent {AgentId}, Tool {ToolId}, ToolCall {ToolCallId}, TurnAttempt {TurnAttemptId}",
                 exception.Code, request.TransientPayloads ? "Ephemeral execution failed." : exception.Message, request.ExecutionScopeRef.Value, request.LogicalScopeRef?.Value,
                 request.RunId, request.Agent.AgentId, request.Tool.Id, request.ToolCallId, request.TurnAttemptId);
-            throw new RuntimeGovernedOperationException(exception.Code, request.TransientPayloads ? "Ephemeral execution failed." : exception.Message, exception);
+            throw new RuntimeGovernedOperationException(exception.Code, request.TransientPayloads ? "Ephemeral execution failed." : exception.Message, exception)
+            { IsPublicDiagnostic = exception.IsPublicDiagnostic && !request.TransientPayloads && !request.HasSecretInputs };
         }
     }
 

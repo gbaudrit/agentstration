@@ -10,7 +10,7 @@ definition:
     extensionContribution:
       extensionId: agentstration.extensions.postgresql
       contributionId: postgresql.jsonb
-      version: 1.0.0
+      version: 1.1.0
       kind: StorageType
   connectedService:
     resourceRef:
@@ -27,7 +27,4 @@ definition:
     delete: false
     query: true
     publish: true
-    maximumDocumentBytes: 65536
-    maximumResultBytes: 196608
-    maximumPageSize: 50
     queryProfiles: [odata/4.01]

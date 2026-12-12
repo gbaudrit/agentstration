@@ -48,7 +48,7 @@ internal sealed class CsdlDataSpaceModelFormat(AscStructuredIngestionLimits limi
 }
 
 internal sealed class StructuredDataSpaceStorage(
-    IStorageResolver storages, StorageAscRemoteAdapter remote, ICurrentRequestContext current) : IDataSpaceProviderValidation
+    IStorageResolver storages, StorageAscRemoteAdapter remote, ICurrentRequestContext current, AscStructuredIngestionLimits limits) : IDataSpaceProviderValidation
 {
     public async Task CheckAsync(DataSpaceModelTarget target, StorageResolutionContext consumer, CancellationToken cancellationToken)
     {
@@ -64,7 +64,7 @@ internal sealed class StructuredDataSpaceStorage(
         CancellationToken cancellationToken, DataSpaceModelRevision? publishedModel = null, string? writeMode = null, AscRelatedSetBinding? related = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        timeout.CancelAfter(limits.DocumentOperationTimeout);
         try
         {
             var storage = await storages.ResolveAsync(target.Space.Definition.Storage, consumer, timeout.Token);
@@ -92,15 +92,26 @@ internal sealed class StructuredDataSpaceStorage(
                     capability.SupportedConstructs.Contains("write-" + writeMode, StringComparer.Ordinal)))
                 throw new DataSpaceException("data_space_write_unsupported", "The provider does not declare the requested write operation.");
             var policy = new AscDocumentPolicy(selectionIdentity.EntitySetId, Get: publication is not null,
-                Query: true, Publish: publish, QueryProfiles: matching.Select(c => c.Query.Id).Distinct(StringComparer.Ordinal).ToArray())
+                Query: true, Publish: publish, MaximumPageSize: Math.Min(limits.DefaultPageSize, limits.MaximumPageSize),
+                MaximumDocumentBytes: limits.MaximumDocumentBytes, MaximumResultBytes: limits.MaximumResultBytes,
+                QueryProfiles: matching.Select(c => c.Query.Id).Distinct(StringComparer.Ordinal).ToArray())
             { WriteModes = writeMode is null ? null : [writeMode] };
             if (storage.Envelope.ValueKind == JsonValueKind.Object
                 && storage.Envelope.TryGetProperty("documents", out var envelope) && envelope.ValueKind == JsonValueKind.Object)
             {
                 var bounded = JsonSerializer.Deserialize<StorageDocumentPolicy>(envelope, AscContract.JsonOptions)
                     ?? throw new DataSpaceException("data_space_storage_policy_invalid", "The structured Storage limit is invalid.");
-                policy = AscDocumentValidation.Intersect(policy, StorageDocumentGateway.Map(
-                    bounded with { QueryProfiles = bounded.QueryProfiles ?? policy.QueryProfiles }, selectionIdentity.EntitySetId));
+                var requested = bounded with
+                {
+                    MaximumPageSize = envelope.TryGetProperty("maximumPageSize", out _) ? bounded.MaximumPageSize : policy.MaximumPageSize,
+                    MaximumDocumentBytes = envelope.TryGetProperty("maximumDocumentBytes", out _) ? bounded.MaximumDocumentBytes : policy.MaximumDocumentBytes,
+                    MaximumResultBytes = envelope.TryGetProperty("maximumResultBytes", out _) ? bounded.MaximumResultBytes : policy.MaximumResultBytes,
+                    QueryProfiles = bounded.QueryProfiles ?? policy.QueryProfiles
+                };
+                if (requested.MaximumDocumentBytes > requested.MaximumResultBytes)
+                    requested = requested with { MaximumDocumentBytes = requested.MaximumResultBytes };
+                policy = limits.BoundPolicy(AscDocumentValidation.Intersect(policy with { MaximumPageSize = limits.MaximumPageSize },
+                    StorageDocumentGateway.Map(requested, selectionIdentity.EntitySetId)));
             }
             var selection = new AscDocumentSelection(selectionIdentity.EntitySetId, publication?.Id)
             { Target = selectionIdentity, PublicationDigest = publication?.Digest };
@@ -114,13 +125,14 @@ internal sealed class StructuredDataSpaceStorage(
             return await remote.ExecuteDocumentsAsync(storage, legacyTarget, effective, execute, timeout.Token);
         }
         catch (AscException ex) when (ex.Code is "structured_ingestion_logical_limit" or "structured_ingestion_request_limit"
-            or "structured_ingestion_records_limit")
+            or "structured_ingestion_records_limit" or "structured_ingestion_receipt_limit")
         {
             var diagnostic = AscValidation.IsProviderDiagnostic(ex.ProviderFailure, ex.Code, ex.Message);
             var message = diagnostic ? ex.Message : ex.Code switch
             {
                 "structured_ingestion_records_limit" => "The projected collection exceeds the storage provider's configured record limit.",
                 "structured_ingestion_request_limit" => "The ingestion request exceeds the storage provider's configured request size limit.",
+                "structured_ingestion_receipt_limit" => "The ingestion receipt exceeds the storage provider's configured size limit.",
                 _ => "The logical input exceeds the storage provider's configured size limit."
             };
             throw new DataSpaceException(ex.Code, message) { IsPublicDiagnostic = diagnostic };

@@ -69,12 +69,12 @@ else
     {
         ["definition/identity"] = new() { ReadOnly = readOnly, HasRequiredFields = true, Fields = [nameof(KnowledgeSourceEditorModel.Name), nameof(KnowledgeSourceEditorModel.DisplayName), nameof(KnowledgeSourceEditorModel.Namespace), nameof(KnowledgeSourceEditorModel.Description), nameof(KnowledgeSourceEditorModel.Tags)] },
         ["definition/configuration"] = new() { ReadOnly = readOnly, Fields = [nameof(KnowledgeSourceEditorModel.Enabled), nameof(KnowledgeSourceEditorModel.ProjectionFlowKey), nameof(KnowledgeSourceEditorModel.RetrievalFlowKey), nameof(KnowledgeSourceEditorModel.AutomaticParameters), nameof(KnowledgeSourceEditorModel.Orchestration), nameof(KnowledgeSourceEditorModel.CompositionPoints), nameof(KnowledgeSourceEditorModel.Bindings)] },
-        ["definition/storage"] = new() { ReadOnly = readOnly, Fields = [nameof(KnowledgeSourceEditorModel.OutputStorageKey), nameof(KnowledgeSourceEditorModel.OutputCollectionUid), nameof(KnowledgeSourceEditorModel.OutputPrefix), nameof(KnowledgeSourceEditorModel.LifecycleEnabled), nameof(KnowledgeSourceEditorModel.ProjectionTtl), nameof(KnowledgeSourceEditorModel.KeepHistory), nameof(KnowledgeSourceEditorModel.HistoryRetention), nameof(KnowledgeSourceEditorModel.AllowExpiredFallback)] }
+        ["definition/storage"] = new() { ReadOnly = readOnly, Fields = [nameof(KnowledgeSourceEditorModel.OutputMode), nameof(KnowledgeSourceEditorModel.OutputStorageKey), nameof(KnowledgeSourceEditorModel.StructuredOutput), nameof(KnowledgeSourceEditorModel.OutputPrefix), nameof(KnowledgeSourceEditorModel.LifecycleEnabled), nameof(KnowledgeSourceEditorModel.ProjectionTtl), nameof(KnowledgeSourceEditorModel.KeepHistory), nameof(KnowledgeSourceEditorModel.HistoryRetention), nameof(KnowledgeSourceEditorModel.AllowExpiredFallback)] }
     };
     private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [new("definition/storage", T("Tab.Storage"), "database")];
     private IReadOnlyDictionary<string, ResourceSectionPresentation> OwnPresentations => DefinitionPresentations(!CanEdit);
     private IReadOnlyDictionary<string,string> FieldLabels => new Dictionary<string,string> { [nameof(model.Name)] = T("SettingName"), [nameof(model.DisplayName)] = T("DisplayName"), [nameof(model.Namespace)] = T("Namespace"), [nameof(model.ProjectionFlowKey)] = T("ProjectionFlow"), [nameof(model.LifecycleEnabled)] = T("LifecycleTitle"), [nameof(model.Description)] = T("SourceDescription") };
-    private bool ConfigurationValid => (!model.Enabled || automaticParametersValid) && LifecycleValid && OutputCollectionValid && bindings.All(value => value.ConfigurationValid && !value.TargetsLoadFailed && FallbackValid(value));
+    private bool ConfigurationValid => (!model.Enabled || automaticParametersValid) && LifecycleValid && OutputStorageValid && bindings.All(value => value.ConfigurationValid && !value.TargetsLoadFailed && FallbackValid(value));
     private IReadOnlyList<CreationWizardStep> CreationSteps => [
         new("identity", T("Identity"), IdentityContent) { IsComplete = !string.IsNullOrWhiteSpace(model.Name) && !string.IsNullOrWhiteSpace(model.DisplayName) && model.NamespaceValid },
         new("configuration", T("Configuration"), ConfigurationContent) { IsComplete = ConfigurationValid }];
@@ -86,7 +86,7 @@ else
     {
         _ = FormContext; specialErrors!.Clear();
         if (!model.NamespaceValid) specialErrors.Add(FormContext.Field(nameof(model.Namespace)), T("NamespaceInvalid"));
-        if (!OutputCollectionValid) specialErrors.Add(FormContext.Field(nameof(model.OutputCollectionUid)), T("OutputStorageInvalid"));
+        if (!OutputStorageValid) specialErrors.Add(FormContext.Field(nameof(model.OutputMode)), T("OutputStorageInvalid"));
         if (!LifecycleValid) specialErrors.Add(FormContext.Field(nameof(model.LifecycleEnabled)), T("LifecycleInvalid"));
         if (bindings.Any(value => !FallbackValid(value))) specialErrors.Add(FormContext.Field(nameof(model.Bindings)), T("FallbackInvalid"));
         if (model.Enabled && string.IsNullOrEmpty(model.ProjectionFlowKey)) specialErrors.Add(FormContext.Field(nameof(model.ProjectionFlowKey)), T("SelectProjectionFlow"));
@@ -142,20 +142,29 @@ else
     private IReadOnlyList<StorageTypeResource> storageTypes = [];
     private KnowledgeOutputStorage? savedOutput;
     private StorageResource? SelectedOutputStorage => storages.FirstOrDefault(s => KnowledgeSourceStorageSection.StorageKey(s) == model.OutputStorageKey);
-    private bool RequiresOutputCollection => SelectedOutputStorage?.Definition.Type is { } type && storageTypes
-        .FirstOrDefault(t => t.Uid == type.TypeUid)?.Definition.Versions
-        .FirstOrDefault(v => v.Version == type.Version) is { Documents: not null, Capabilities.Write: false };
-    private bool OutputCollectionValid => SelectedOutputStorage is null && savedOutput is not null
-        && model.OutputCollectionUid == savedOutput.DocumentCollectionUid.GetValueOrDefault() || (model.OutputCollectionUid == Guid.Empty ? !RequiresOutputCollection
-        : SelectedOutputStorage?.Definition.Collections.Any(c => c.Uid == model.OutputCollectionUid && KnowledgeSourceStorageSection.CanPublish(c)) == true);
+    private bool structuredEditing;
+    private bool OutputStorageValid => model.OutputMode switch
+    {
+        "structured" => model.StructuredOutput is not null && !structuredEditing,
+        "content" => savedOutput is not null
+            && model.OutputStorageKey == $"{savedOutput.Storage.StorageUid}:{savedOutput.Storage.Generation}:{savedOutput.Storage.BindingDigest}"
+            || SelectedOutputStorage is { } selected && CanWriteContent(selected),
+        _ => true
+    };
+    private IReadOnlyList<StorageResource> StructuredStorages => storages.Where(storage => storage.Definition.Enabled
+        && storageTypes.Any(type => type.Uid == storage.Definition.Type.TypeUid && type.Definition.Versions.Any(version =>
+            version.Version == storage.Definition.Type.Version && version.Documents?.Structured is { Count: > 0 }))).ToArray();
+    private bool CanWriteContent(StorageResource storage) => storageTypes
+        .FirstOrDefault(t => t.Uid == storage.Definition.Type.TypeUid)?.Definition.Versions
+        .FirstOrDefault(v => v.Version == storage.Definition.Type.Version)?.Capabilities.Write != false;
     private KnowledgeOutputStorage? OutputSelection()
     {
-        if (string.IsNullOrEmpty(model.OutputStorageKey)) return null;
+        if (model.OutputMode != "content" || string.IsNullOrEmpty(model.OutputStorageKey)) return null;
         if (savedOutput is not null && model.OutputStorageKey == $"{savedOutput.Storage.StorageUid}:{savedOutput.Storage.Generation}:{savedOutput.Storage.BindingDigest}")
-            return savedOutput with { Rule = savedOutput.Rule with { Prefix = model.OutputPrefix }, DocumentCollectionUid = model.OutputCollectionUid == Guid.Empty ? null : model.OutputCollectionUid };
+            return savedOutput with { Rule = savedOutput.Rule with { Prefix = model.OutputPrefix } };
         var selected = storages.Single(value => KnowledgeSourceStorageSection.StorageKey(value) == model.OutputStorageKey);
         return new(new(new(selected.ScopeRef!.Value, selected.Namespace, selected.Kind, selected.Name), selected.Uid,
-            selected.Generation, StorageDigests.Binding(selected.Definition)), new(Write: true, Prefix: model.OutputPrefix)) { DocumentCollectionUid = model.OutputCollectionUid == Guid.Empty ? null : model.OutputCollectionUid };
+            selected.Generation, StorageDigests.Binding(selected.Definition)), new(Write: true, Prefix: model.OutputPrefix));
     }
     private readonly Dictionary<string, IReadOnlyList<DataSourceAcquisitionTargetView>> acquisitionTargets = new(StringComparer.Ordinal);
     private IReadOnlyList<FlowOption> projectionFlows = [], retrievalFlows = [], transformationFlows = [];
@@ -166,7 +175,6 @@ else
     private static readonly FlowCallReference TransformationSequence = new("content-transformation-sequence-builtin", FlowCallVersionStrategy.Exact, "1.0.0", ScopeRef: ResourceScopeRef.Instance);
     private JsonElement? AutomaticParametersSchema => JsonSchemaInputSchema.ObjectProperty(projectionFlows.FirstOrDefault(value => value.Key == model.ProjectionFlowKey)?.InputSchema, "parameters");
     private bool busy, interactive, rebindDependencies, rebindRequested, confirmRebind, loading = true;
-    private bool HasNativeDatasetInput => bindings.Any(binding => dataSources.Any(source => source.Definition.Dataset is not null && DataSourceKey(source) == binding.DataSourceKey));
     private bool IsNew => string.IsNullOrWhiteSpace(Name);
     private ResourceNamespace ExistingNamespace => ResourceNamespace.Parse(Namespace);
     private string DetailsUrl => ResourceOwnershipContext.Resource(Services, "/knowledge-sources", Name!, ExistingNamespace, ownerScope);
@@ -186,6 +194,7 @@ else
         loadedKey = key; unavailableStatus = null; var revision = ++loadRevision;
         model = new(); formContext = null; invalidInput = touched = false; savedSource = null; bindings.Clear(); acquisitionTargets.Clear();
         loading = true;
+        structuredEditing = false;
         message = null;
         try
         {
@@ -224,7 +233,8 @@ else
                 if (snapshot.Value.Definition.Transformations.Count > 0) model.CompositionPoints = new Dictionary<string, IReadOnlyList<FlowCompositionCall>>(model.CompositionPoints) { ["postAggregate"] = snapshot.Value.Definition.Transformations };
                 model.AutomaticParameters = snapshot.Value.Definition.ProjectionParameters.Clone();
                 savedOutput = snapshot.Value.Definition.Output;
-                model.OutputCollectionUid = savedOutput?.DocumentCollectionUid ?? Guid.Empty;
+                model.StructuredOutput = snapshot.Value.Definition.StructuredOutput;
+                model.OutputMode = model.StructuredOutput is not null ? "structured" : savedOutput is not null ? "content" : "retain";
                 model.OutputStorageKey = savedOutput is null ? string.Empty : $"{savedOutput.Storage.StorageUid}:{savedOutput.Storage.Generation}:{savedOutput.Storage.BindingDigest}";
                 model.OutputPrefix = savedOutput?.Rule.Prefix ?? string.Empty;
                 model.ProjectionFlowKey = TargetKey(snapshot.Value.Definition.ProjectionFlow, snapshot.Value.Namespace);
@@ -273,7 +283,7 @@ else
     {
         ValidateSpecialized();
         if (!FormContext.Validate()) { await form!.RevealValidationAsync(); return; }
-        if (!CanEdit || busy || !interactive || !LifecycleValid || !OutputCollectionValid || (model.Enabled && !automaticParametersValid) || bindings.Any(value => !value.ConfigurationValid || value.TargetsLoadFailed || !FallbackValid(value))) return;
+        if (!CanEdit || busy || !interactive || !LifecycleValid || !OutputStorageValid || (model.Enabled && !automaticParametersValid) || bindings.Any(value => !value.ConfigurationValid || value.TargetsLoadFailed || !FallbackValid(value))) return;
         var revision = loadRevision;
         busy = true;
         message = null;
@@ -289,7 +299,7 @@ else
                 ProjectionParameters = model.AutomaticParameters.Clone(),
                 RetrievalFlow = OriginalFlow(model.RetrievalFlowKey, savedSource?.Definition.RetrievalFlow),
                 Lifecycle = model.LifecycleSelection(), Orchestration = model.Orchestration, Compositions = model.CompositionPoints,
-                Output = OutputSelection()
+                Output = OutputSelection(), StructuredOutput = model.StructuredOutput
             };
             var saved = IsNew
                 ? await ScopedClient.CreateAsync(new CreateKnowledgeSourceRequest(model.Name.Trim(), properties, model.Namespace.Trim()), cancellation.Token)
@@ -507,9 +517,10 @@ else
     </FormGrid>
     @if (!IsNew) { <FormActions><button class="button-secondary" type="button" disabled="@(!ConfigurationValid || !CanEdit || busy || !interactive)" data-testid="knowledge-rebind-dependencies" @onclick="RequestRebindAsync">@T("RebindDependencies")</button><button class="button-primary" type="submit" data-testid="knowledge-source-save" disabled="@(!ConfigurationValid || !CanEdit || busy || !interactive)">@T("Save")</button></FormActions> }
     </FormSection>;
-    private RenderFragment StorageContent => @<KnowledgeSourceStorageSection Model="model" Storages="storages" SavedOutput="savedOutput"
-        SelectedOutputStorage="SelectedOutputStorage" RequiresOutputCollection="RequiresOutputCollection"
-        OutputCollectionValid="OutputCollectionValid" HasNativeDatasetInput="HasNativeDatasetInput" OnChanged="MarkDirty" />;
+    private RenderFragment StorageContent => @<KnowledgeSourceStorageSection Model="model" Storages="storages.Where(CanWriteContent).ToArray()" SavedOutput="savedOutput"
+        SelectedOutputStorage="SelectedOutputStorage" OwnerScope="savedSource?.ScopeRef ?? ResourceOwnershipContext.TryGetCurrent(Services)"
+        OwnerNamespace="@(model.NamespaceValid ? ResourceNamespace.Parse(model.Namespace) : ResourceNamespace.Default)" ReadOnly="@(!CanEdit)" StructuredStorages="StructuredStorages"
+        EditingChanged="@(value => structuredEditing = value)" OnChanged="MarkDirty" />;
 
     private RenderFragment<string> DefinitionContent => path => path switch
     {

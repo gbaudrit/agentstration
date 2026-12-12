@@ -401,11 +401,20 @@ public static class AwpRuntimeWorkerEndpoints
         var request = envelope.Payload
             ?? throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The Tool invocation request is required.");
         ValidateCommand(identity, request.Context, dispatch);
-        var result = await execution.InvokeToolAsync(ToProof(request.Context), request.ParticipantId,
-            request.TurnId.Value, request.TurnAttemptId.Value, request.ToolCallId.Value,
-            request.ToolId, request.Arguments, envelope.MessageId, cancellationToken);
-        var now = timeProvider.GetUtcNow();
-        return Envelope(envelope.MessageId, now, new AwpInvokeToolResponse(now, result));
+        try
+        {
+            var result = await execution.InvokeToolAsync(ToProof(request.Context), request.ParticipantId,
+                request.TurnId.Value, request.TurnAttemptId.Value, request.ToolCallId.Value,
+                request.ToolId, request.Arguments, envelope.MessageId, cancellationToken);
+            var now = timeProvider.GetUtcNow();
+            return Envelope(envelope.MessageId, now, new AwpInvokeToolResponse(now, result));
+        }
+        catch (RuntimeGovernedOperationException error) when (error.IsPublicDiagnostic)
+        {
+            var now = timeProvider.GetUtcNow();
+            return Envelope(envelope.MessageId, now, new AwpInvokeToolResponse(now, null)
+            { Diagnostic = new(error.Code, error.Message) });
+        }
     }, principal);
 
     private static async Task<IResult> InvokeFlowToolAsync(

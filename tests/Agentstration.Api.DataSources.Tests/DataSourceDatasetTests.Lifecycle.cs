@@ -226,7 +226,7 @@ public sealed partial class DataSourceDatasetTests
                 RetiredSnapshots = state.Value.RetiredSnapshots.Concat(retiredHead).ToDictionary(pair => pair.Key, pair => pair.Value)
             }, state.ETag, false, default);
         }
-        clock.Now += KnowledgeAccessService.SessionLifetime;
+        clock.Now += factory.Services.GetRequiredService<KnowledgeAccessOptions>().SessionLifetime;
         await history.MaintainAsync(knowledge.Value, default);
         Assert.AreEqual(KnowledgeSnapshotLifecycleState.Retired, (await snapshots.GetAsync(new(first.Value.SnapshotName!), default)).LifecycleState);
         Assert.AreEqual(second.Value.SnapshotName, (await snapshots.GetActiveAsync(id, default))!.Snapshot.Name);

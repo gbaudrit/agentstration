@@ -241,6 +241,8 @@ internal sealed class AwpToolExecutionPipeline(
             new(toolCallId),
             context.ToolId,
             context.Arguments), cancellationToken);
+        if (response.Diagnostic is { } diagnostic)
+            throw new RuntimeGovernedOperationException(diagnostic.Code, diagnostic.Message) { IsPublicDiagnostic = true };
         return response.Result?.Clone();
     }
 }

@@ -331,7 +331,11 @@ public sealed class KnowledgeSnapshotArtifactResolver(IResourceStore store)
                 artifact.Value.Receipt.Length,
                 artifact.Value.Receipt.Sha256,
                 new Dictionary<string, string>(artifact.Value.Receipt.Provenance, StringComparer.Ordinal))
-            { DataContract = artifact.Value.Receipt.DataContract });
+            {
+                DataContract = artifact.Value.Receipt.DataContract,
+                RecordContract = artifact.Value.Receipt.Materialization?.RecordContract,
+                Content = artifact.Value.Receipt.Materialization?.Publication is { DataSpace: not null } retained ? retained : null
+            });
         }
         return result;
     }

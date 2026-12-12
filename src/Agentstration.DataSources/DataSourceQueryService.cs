@@ -14,8 +14,10 @@ namespace Agentstration.DataSources;
 public sealed partial class DataSourceQueryService(IResourceStore resources, IResourceScopeOperations scopeOperations,
     IResourceAccessPolicyService policies, DataSourceDocumentAccessService documents,
     ICurrentRequestContext current, IRequestContextScopeFactory scopes, IAuthorizationService authorization,
-    IDataSourceDocumentCursorProtector protector, TimeProvider clock, ISecurityAuditWriter audit, IDataSourceQueryProfile profile)
+    IDataSourceDocumentCursorProtector protector, TimeProvider clock, ISecurityAuditWriter audit, IDataSourceQueryProfile profile,
+    DataSourceContentOptions? contentOptions = null)
 {
+    private readonly DataSourceContentOptions limits = contentOptions ?? new();
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> publicationGates = new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly DataSourceExecutionContext execution = new(current, scopes);
@@ -248,7 +250,7 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
         var referenceHash = Digest(new { reference, expectedContract, acquisition });
         if (request.Cursor is { } cursor)
         {
-            if (cursor.Length is < 1 or > 65536 || request.PageSize is not null || request.Filters is not null || request.Orderby is not null
+            if (cursor.Length < 1 || cursor.Length > limits.NamedQueryMaximumCursorCharacters || request.PageSize is not null || request.Filters is not null || request.Orderby is not null
                 || request.AcquisitionId is not null && request.AcquisitionId != acquisition?.Id) throw Error("data_source_query_cursor_invalid");
             Continuation continuation;
             try { continuation = JsonSerializer.Deserialize<Continuation>(protector.Unprotect(cursor), Json) ?? throw new JsonException(); }

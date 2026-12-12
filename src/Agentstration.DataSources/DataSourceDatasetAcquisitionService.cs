@@ -22,7 +22,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
     TimeProvider clock,
     IStoredArtifactRegistrar artifacts, IDataSourceHistoryMaintenance? history = null,
     IStoragePublicationGateway? recordPublications = null,
-    IStructuredIngestion? structuredIngestion = null)
+    IStructuredIngestion? structuredIngestion = null, IDataSpacePublicationQuery? dataSpaceQueries = null)
 {
     private readonly DataSourceExecutionContext execution = new(current, scopes);
     private readonly SemaphoreSlim admission = new(1, 1);

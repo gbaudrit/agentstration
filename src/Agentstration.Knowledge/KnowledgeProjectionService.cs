@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
+using Agentstration.DataSpaces;
 using Agentstration.Flows;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge.Contracts;
@@ -116,7 +117,7 @@ public sealed class KnowledgeProjectionService(
     IKnowledgeSnapshotArtifactResolver artifacts,
     ISecurityAuditWriter audit,
     TimeProvider timeProvider,
-    IKnowledgeOutputPublisher outputPublisher, IKnowledgeHistoryMaintenance? history = null)
+    IKnowledgeOutputPublisher outputPublisher, IKnowledgeHistoryMaintenance? history = null, IStructuredIngestion? ingestion = null)
 {
     public const string OrchestrationFlowName = "knowledge-snapshot-orchestration-builtin";
     public const string OrchestrationVersion = "1.0.0";
@@ -259,6 +260,13 @@ public sealed class KnowledgeProjectionService(
                     throw;
                 }
             }
+            var structuredOutput = previous?.Value.StructuredOutput;
+            if (previous is null && source.Value.Definition.StructuredOutput is { } design)
+            {
+                if (ingestion is null) throw Error("knowledge_documents_unavailable", "Structured ingestion is unavailable.");
+                try { structuredOutput = await ingestion.AdmitAsync(design, new(source.Value.ScopeRef!.Value, source.Value.Namespace, source.Value.Kind, source.Value.Name), cancellationToken); }
+                catch (DataSpaceException exception) { throw Error(exception.Code, exception.Message, exception); }
+            }
             var resource = new KnowledgeProjectionResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -271,7 +279,8 @@ public sealed class KnowledgeProjectionService(
                 IdempotencyKey = idempotencyKey,
                 LogicalScopeRef = KnowledgeOperationalRead.AdministrativeScope(requestContext),
                 AcquisitionIds = request.AcquisitionIds,
-                Output = source.Value.Definition.Output,
+                Output = previous is null ? source.Value.Definition.Output : previous.Value.Output,
+                StructuredOutput = structuredOutput,
                 KnowledgeSourceUid = source.Value.Uid,
                 KnowledgeSourceScopeRef = source.Value.ScopeRef,
                 KnowledgeSourceName = source.Value.Name,
@@ -700,7 +709,7 @@ public sealed class KnowledgeProjectionService(
     private async Task<StoredResource<KnowledgeSnapshotResource>> PublishWithProgressAsync(KnowledgeSourceResource source,
         KnowledgeProjectionResource projection, KnowledgeProjectionManifest manifest, RequestContext context, CancellationToken token)
     {
-        if (projection.OrchestrationFlowRunId is null || projection.Output?.DocumentCollectionUid is null)
+        if (projection.OrchestrationFlowRunId is null || projection.StructuredOutput is null)
             return await PublishSnapshotAsync(source, projection, manifest, context, null, token);
         var progress = new PublicationProgress(timeProvider);
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -751,7 +760,10 @@ public sealed class KnowledgeProjectionService(
             {
                 Contribution = KnowledgeContributions.ForArtifact(source.Uid, projection.Inputs, value.ArtifactId),
                 ArtifactId = value.ArtifactId,
-                DataContract = value.DataContract,
+                DataContract = value.DataContract ?? declared.DataContract,
+                RecordContract = value.RecordContract ?? declared.RecordContract,
+                Content = value.Content,
+                BorrowedPublication = value.Content?.DataSpace is not null,
                 ProducerFlowRunId = value.ProducerFlowRunId,
                 ProducerFlowStepId = value.ProducerFlowStepId,
                 StorageFlowRunId = value.StorageFlowRunId,
@@ -762,11 +774,19 @@ public sealed class KnowledgeProjectionService(
             };
         }).ToArray();
         KnowledgePublicationLimitWarning? warning = null;
-        if (projection.Output is not null)
+        if (projection.Output is not null || projection.StructuredOutput is not null)
         {
-            var publishedOutput = await outputPublisher.PublishAsync(source, projection, manifest, progress, cancellationToken);
-            normalized = publishedOutput.Artifacts;
-            warning = publishedOutput.Warning;
+            var retained = normalized.Where(artifact => artifact.BorrowedPublication).ToArray();
+            var retainedIds = retained.Select(artifact => artifact.ArtifactId).ToHashSet(StringComparer.Ordinal);
+            var unpublished = manifest.Artifacts.Where(artifact => !retainedIds.Contains(artifact.ArtifactId)).ToArray();
+            normalized = retained;
+            if (unpublished.Length != 0)
+            {
+                var publishedOutput = await outputPublisher.PublishAsync(source, projection,
+                    manifest with { Artifacts = unpublished }, progress, cancellationToken);
+                normalized = [.. retained, .. publishedOutput.Artifacts];
+                warning = publishedOutput.Warning;
+            }
         }
         else if (manifest.Artifacts.Any(value => value.Kind == KnowledgeArtifactKind.Inline))
             throw Error("knowledge_output_required", "Inline content requires a retained output Storage.");

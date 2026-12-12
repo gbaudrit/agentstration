@@ -65,6 +65,20 @@ public static class AscStructuredEvidence
     public static string Digest(JsonElement data)
     {
         AscDocumentValidation.ValidateJson(data);
+        return CanonicalDigest(data);
+    }
+
+    public static string IngestionInputDigest(JsonElement data, string? sourcePointer, AscStructuredIngestionLimits limits)
+    {
+        if (sourcePointer is null)
+            AscDocumentValidation.ValidateJson(data, limits);
+        else
+            AscDocumentValidation.ValidateIngestionInput(data, sourcePointer, limits);
+        return CanonicalDigest(data);
+    }
+
+    private static string CanonicalDigest(JsonElement data)
+    {
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))
         {
@@ -182,13 +196,16 @@ public static class AscStructuredEvidence
             "invalid_model_digest", "The effective definition is invalid or its fingerprint differs.");
     }
 
-    public static string PublicationDigest(AscDocumentPrepare request)
+    public static string PublicationDigest(AscDocumentPrepare request, AscStructuredIngestionLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         var documents = request.Documents.OrderBy(document => document.Id, StringComparer.Ordinal).ToArray();
-        return request.IngestionDigest is null
-            ? AscDocumentValidation.Digest(JsonSerializer.SerializeToElement(documents))
-            : Digest(JsonSerializer.SerializeToElement(new { request.IngestionDigest, Documents = documents }, AscContract.JsonOptions));
+        if (request.IngestionDigest is null)
+            return AscDocumentValidation.Digest(JsonSerializer.SerializeToElement(documents));
+
+        var evidence = JsonSerializer.SerializeToElement(new { request.IngestionDigest, Documents = documents }, AscContract.JsonOptions);
+        AscDocumentValidation.ValidatePublicationEvidence(evidence, limits ?? new());
+        return CanonicalDigest(evidence);
     }
 
     public static bool IsDigest(string? digest) =>

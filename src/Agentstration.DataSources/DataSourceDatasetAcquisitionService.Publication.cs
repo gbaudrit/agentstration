@@ -50,6 +50,7 @@ public sealed partial class DataSourceDatasetAcquisitionService
         "structured_ingestion_logical_limit" => "The logical input exceeds the configured ingestion size limit.",
         "structured_ingestion_request_limit" => "The request exceeds the configured ingestion request size limit.",
         "structured_ingestion_records_limit" => "The projected collection exceeds the configured publication record limit.",
+        "structured_ingestion_receipt_limit" => "The structured ingestion receipt exceeds the configured size limit.",
         "data_source_write_outcome_unknown" => "The publication deadline expired before Storage confirmed the write outcome.",
         _ => DataSpaceProviderDiagnostics.Message(code)
     };
@@ -172,7 +173,10 @@ public sealed partial class DataSourceDatasetAcquisitionService
                     if (acquisition.PublicationSealedAt is null || acquisition.StructuredReceipt is not { } sealedReceipt)
                         throw Invalid("data_source_publication_not_sealed", "Artifact registration requires confirmed sealing.");
                     var publication = await ingestion.RetainAsync(plan, sealedReceipt, ct);
-                    var recordContract = DataContracts.Declared(JsonSerializer.SerializeToElement(new { type = "object" }),
+                    var schema = await (dataSpaceQueries ?? throw Invalid("data_source_structured_storage_unavailable",
+                        "Structured query contracts are unavailable.")).DescribeRecordSchemaAsync(
+                            plan.Destination, plan.EntitySetUid, ct);
+                    var recordContract = DataContracts.Declared(schema,
                         $"dataspace:{plan.Destination.Uid:N}/{plan.Destination.ModelRevisionUid:N}/{plan.EntitySetUid:N}", "application/json")!
                         with
                     { Validated = true };

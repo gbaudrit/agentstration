@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Asc.Abstractions;
 using Agentstration.Asc.OData;
@@ -9,9 +10,10 @@ public static class PostgreSqlStorageTypes
 {
     public const string ExtensionId = "agentstration.extensions.postgresql";
     public const string TypeId = "postgresql.jsonb";
-    public const string Version = "1.0.0";
+    public const string LegacyVersion = "1.0.0";
+    public const string Version = "1.1.0";
     public static JsonElement ConfigurationSchema { get; } = JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false });
-    public static JsonElement EnvelopeSchema { get; } = JsonSerializer.SerializeToElement(new
+    private static JsonElement LegacyEnvelopeSchema { get; } = JsonSerializer.SerializeToElement(new
     {
         type = "object",
         additionalProperties = false,
@@ -34,6 +36,21 @@ public static class PostgreSqlStorageTypes
             queryProfiles = new { type = "array", minItems = 1, maxItems = 8, items = new { type = "string", maxLength = 128 } }
         }
     });
+    public static JsonElement EnvelopeSchema { get; } = ConfigurableEnvelopeSchema();
+
+    private static JsonElement ConfigurableEnvelopeSchema()
+    {
+        var schema = JsonNode.Parse(LegacyEnvelopeSchema.GetRawText())!.AsObject();
+        var properties = schema["properties"]!;
+        foreach (var name in new[] { "maximumPageSize", "maximumDocumentBytes", "maximumResultBytes" })
+        {
+            var property = properties[name]!.AsObject();
+            property.Remove("maximum");
+            property["minimum"] = 1;
+        }
+        return JsonSerializer.SerializeToElement(schema);
+    }
+
     public static IReadOnlyList<AepStorageRequirement> Requirements { get; } =
     [new("host", true, AepValueType.Text, AepValueProtection.Standard),
      new("port", true, AepValueType.WholeNumber, AepValueProtection.Standard),
@@ -49,19 +66,25 @@ public static class PostgreSqlStorageTypes
     ];
     public static IReadOnlyList<AepStorageTypeContribution> Contributions { get; } =
     [new(TypeId, "PostgreSQL JSONB documents", Version,
-        [new(Version, AepSchemaDigest.Compute(ConfigurationSchema), ConfigurationSchema,
-            AepSchemaDigest.Compute(EnvelopeSchema), EnvelopeSchema, true, Requirements,
+        [Describe(LegacyVersion, LegacyEnvelopeSchema), Describe(Version, EnvelopeSchema)])];
+
+    private static AepStorageTypeVersion Describe(string version, JsonElement schema) =>
+        new(version, AepSchemaDigest.Compute(ConfigurationSchema), ConfigurationSchema,
+            AepSchemaDigest.Compute(schema), schema, true, Requirements,
             new(false, false, false, false), new(100, 65536, 65536),
-            new(AscDocuments.Profile, "documents", "ascdoc", "postgresql-jsonb", Version)
+            new(AscDocuments.Profile, "documents", "ascdoc", "postgresql-jsonb", LegacyVersion)
             { Contract = AscContract.Identity, Revision = AscContract.Version, McpProtocolVersion = AepStorageProtocol.McpProtocolVersion })
-        { Documents = new(true, true, true, true, true, [new(ODataDocumentProfile.Id, ODataDocumentProfile.Version, ODataDocumentProfile.Encoding)]) {
-            DocumentSelection = true,
-            Structured = ModelCapabilities.Select(capability => new AepStorageStructuredCapability(
-                capability.ModelFormat, capability.ModelDialect,
-                new(capability.Ingestion.Id, capability.Ingestion.Version, capability.Ingestion.Encoding),
-                new(capability.Query.Id, capability.Query.Version, capability.Query.Encoding),
-                capability.SupportedConstructs)).ToArray()
-        } }])];
+        {
+            Documents = new(true, true, true, true, true, [new(ODataDocumentProfile.Id, ODataDocumentProfile.Version, ODataDocumentProfile.Encoding)])
+            {
+                DocumentSelection = true,
+                Structured = ModelCapabilities.Select(capability => new AepStorageStructuredCapability(
+                    capability.ModelFormat, capability.ModelDialect,
+                    new(capability.Ingestion.Id, capability.Ingestion.Version, capability.Ingestion.Encoding),
+                    new(capability.Query.Id, capability.Query.Version, capability.Query.Encoding),
+                    capability.SupportedConstructs)).ToArray()
+            }
+        };
 }
 
 /// <summary>Independent service contribution; Storage binds compatible exports, never this contributor's identity.</summary>
@@ -74,12 +97,18 @@ public static class PostgreSqlConnectedServiceType
 }
 
 public sealed record PostgreSqlDocumentEnvelope(bool Get = true, bool Put = false, bool Delete = false,
-    bool Query = true, bool Publish = false, int MaximumPageSize = 50, int MaximumDocumentBytes = 65536,
-    int MaximumResultBytes = 196608, IReadOnlyList<string>? QueryProfiles = null)
+    bool Query = true, bool Publish = false, int? MaximumPageSize = null, int? MaximumDocumentBytes = null,
+    int? MaximumResultBytes = null, IReadOnlyList<string>? QueryProfiles = null)
 {
     public IReadOnlyList<string>? WriteModes { get; init; }
 
-    public AscDocumentPolicy For(string collection) => new(collection, Get, Put, Delete, Query, Publish,
-        MaximumPageSize, MaximumDocumentBytes, MaximumResultBytes, QueryProfiles ?? [ODataDocumentProfile.Id])
-    { WriteModes = WriteModes };
+    public AscDocumentPolicy For(string collection, AscStructuredIngestionLimits limits)
+    {
+        var resultBytes = MaximumResultBytes ?? limits.MaximumResultBytes;
+        return new(collection, Get, Put, Delete, Query, Publish,
+            MaximumPageSize ?? Math.Min(limits.DefaultPageSize, limits.MaximumPageSize),
+            MaximumDocumentBytes ?? Math.Min(limits.MaximumDocumentBytes, resultBytes),
+            resultBytes, QueryProfiles ?? [ODataDocumentProfile.Id])
+        { WriteModes = WriteModes };
+    }
 }

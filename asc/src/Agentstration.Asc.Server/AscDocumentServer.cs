@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agentstration.Asc.Abstractions;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -48,7 +49,8 @@ public sealed partial class AscDocumentServer(
                 ?? throw new AscException("invalid_request", "A request identity is required.");
             AscValidation.RequestId(requestId);
             id = requestId;
-            var isIngestion = parameters.Name == prefix + "_ingest" || parameters.Name == prefix + "_ingest_related";
+            var isSingleIngestion = parameters.Name == prefix + "_ingest";
+            var isIngestion = isSingleIngestion || parameters.Name == prefix + "_ingest_related";
             var isPrepare = parameters.Name == prefix + "_prepare";
             var maximumRequestBytes = isIngestion || isPrepare ? limits.MaximumIngestionRequestBytes : limits.MaximumRequestBytes;
             AscValidation.Require(System.Text.Encoding.UTF8.GetByteCount(wire.GetRawText()) <= maximumRequestBytes,
@@ -58,22 +60,22 @@ public sealed partial class AscDocumentServer(
             AscDocumentValidation.Identity(call.Selection.Collection);
             if (call.Selection.Publication is { } publication) AscDocumentValidation.Identity(publication);
             if (isPrepare) AscDocumentValidation.ValidatePublicationInvocation(wire, limits);
-            else if (isIngestion) AscDocumentValidation.ValidateJson(wire, limits);
-            else AscDocumentValidation.ValidateJson(wire);
+            else if (isSingleIngestion) AscDocumentValidation.ValidateIngestionInvocation(wire, limits);
+            else AscDocumentValidation.ValidateJson(wire, limits);
             AscValidation.Require(parameters.Name.StartsWith(prefix + "_", StringComparison.Ordinal), "unsupported_operation", "Unknown mapping.");
             var operation = parameters.Name[(prefix.Length + 1)..];
             AscValidation.Require(AscDocumentSchemas.Operations.Contains(operation, StringComparer.Ordinal), "unsupported_operation", "Unknown mapping.");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            timeout.CancelAfter(limits.DocumentOperationTimeout);
             var binding = await resolve(request, call.Store, call.Selection, timeout.Token);
             var grant = await binding.Authorize(request, timeout.Token);
             AscValidation.Require(binding.Store == call.Store && grant.Store == call.Store && grant.Selection == call.Selection,
                 "forbidden", "The authorized target differs from the request.");
             var context = grant with
             {
-                Policy = AscDocumentValidation.Intersect(binding.Policy, grant.Policy),
+                Policy = limits.BoundPolicy(AscDocumentValidation.Intersect(binding.Policy, grant.Policy)),
                 ModelBinding = binding.ModelBinding,
-                ReportPublicationProgress = isPrepare && parameters.ProgressToken is { } progressToken
+                ReportPublicationProgress = (isPrepare || isSingleIngestion) && parameters.ProgressToken is { } progressToken
                     ? (processed, total, token) => request.Server.NotifyProgressAsync(new()
                     { ProgressToken = progressToken, Progress = new() { Progress = processed, Total = total } }, token) : null
             };
@@ -81,13 +83,18 @@ public sealed partial class AscDocumentServer(
                 AscStructuredEvidence.ValidateBinding(binding.ModelBinding!, context.Selection, limits);
             if (context.ModelBinding?.PublishedModel is not null)
                 AscValidation.Require(operation is "describe" or "query" or "inspect", "forbidden", "An effective historical model is read-only.");
+            AscDocumentValidation.Policy(context.Policy, limits);
             AscDocumentValidation.Demand(context, operation);
             AscValidation.Require(context.Policy.DocumentIds is null || binding.Provider is IAscDocumentSubsetProvider,
                 "unsupported_capability", "The provider does not implement governed document subsets.");
-            var result = await ExecuteAsync(binding.Provider, context, operation, call.Arguments, timeout.Token);
+            var maximumReplyBytes = isSingleIngestion ? EffectiveReceiptLimit(parameters.Meta) : context.Policy.MaximumResultBytes;
+            var result = await ExecuteAsync(binding.Provider, context, operation, call.Arguments, maximumReplyBytes, timeout.Token);
             var reply = Reply(id, result);
-            AscValidation.Require(JsonSerializer.SerializeToUtf8Bytes(reply.StructuredContent).Length <= context.Policy.MaximumResultBytes,
-                "limit_exceeded", "Result exceeds its byte bound; request a smaller page.");
+            var receivedBytes = JsonSerializer.SerializeToUtf8Bytes(reply.StructuredContent).Length;
+            if (receivedBytes > maximumReplyBytes)
+                throw new AscException("limit_exceeded", FormattableString.Invariant(
+                    $"ASC {operation} result: received {receivedBytes} bytes; the effective result limit is {maximumReplyBytes} bytes."))
+                { ProviderFailure = AscProviderFailureKind.Rejected };
             return reply;
         }
         catch (AscException ex)
@@ -111,7 +118,17 @@ public sealed partial class AscDocumentServer(
         }
     }
 
-    private async ValueTask<object> ExecuteAsync(IAscDocumentProvider provider, AscDocumentContext context, string operation, JsonElement args, CancellationToken ct)
+    private int EffectiveReceiptLimit(JsonObject? metadata)
+    {
+        if (metadata is null || !metadata.TryGetPropertyValue(AscDocuments.IngestionReceiptLimitMetadata, out var value))
+            return limits.MaximumIngestionReceiptBytes;
+        if (value is not JsonValue json || !json.TryGetValue<int>(out var requested) || requested < 1)
+            throw new AscException("invalid_request", "The requested ingestion receipt limit must be a positive byte count.");
+        return Math.Min(limits.MaximumIngestionReceiptBytes, requested);
+    }
+
+    private async ValueTask<object> ExecuteAsync(IAscDocumentProvider provider, AscDocumentContext context, string operation,
+        JsonElement args, int maximumReplyBytes, CancellationToken ct)
     {
         switch (operation)
         {
@@ -145,13 +162,13 @@ public sealed partial class AscDocumentServer(
                 AscValidation.Require(provider is IAscDataSpaceWriter && ((IAscDataSpaceWriter)provider).WriteModes.Contains(write.Mode, StringComparer.Ordinal),
                     "unsupported_capability", "The provider does not implement this write operation.");
                 AscValidation.RequestId(write.RequestId);
-                AscValidation.Deadline(write.NotAfter, clock);
-                AscValidation.Require(write.Records is { Count: <= 100 }, "limit_exceeded", "The write contains too many records.");
-                foreach (var record in write.Records) AscDocumentValidation.Document(record, context.Policy.MaximumDocumentBytes);
+                AscValidation.Deadline(write.NotAfter, clock, limits.DocumentRequestValidity);
+                AscValidation.Require(write.Records is { } && write.Records.Count <= limits.MaximumRecordsPerWrite, "limit_exceeded", "The write contains too many records.");
+                foreach (var record in write.Records) AscDocumentValidation.Document(record, context.Policy.MaximumDocumentBytes, limits);
                 var receipt = await ((IAscDataSpaceWriter)provider).WriteAsync(context, write, ct);
                 AscValidation.Require(receipt.Target == context.Selection.Target && receipt.Mode == write.Mode
                     && receipt.Producer == context.Subject && receipt.Publication.SchemaDigest == context.Selection.Target!.ModelDigest
-                    && AscStructuredEvidence.IsDigest(receipt.Publication.Digest) && receipt.AffectedRecords is { Count: <= 100 },
+                    && AscStructuredEvidence.IsDigest(receipt.Publication.Digest) && receipt.AffectedRecords is { } && receipt.AffectedRecords.Count <= limits.MaximumRecordsPerWrite,
                     "invalid_result", "The provider returned inconsistent write evidence.");
                 return receipt;
             case "follow_related":
@@ -174,7 +191,7 @@ public sealed partial class AscDocumentServer(
                     ?? throw new AscException("unsupported_capability", "The provider cannot publish related sets.");
                 var relatedInput = AscValidation.Parse<AscStructuredIngest>(args);
                 CheckLogicalInputSize(relatedInput.LogicalData);
-                AscValidation.Deadline(relatedInput.NotAfter, clock);
+                AscValidation.Deadline(relatedInput.NotAfter, clock, limits.DocumentRequestValidity);
                 AscDocumentValidation.Identity(relatedInput.PublicationId);
                 var group = await related.PublishRelatedAsync(context, relatedInput, ct);
                 AscValidation.Require(group.ChildTarget == context.Selection.Target
@@ -190,7 +207,7 @@ public sealed partial class AscDocumentServer(
                 return group;
             case "ingest":
                 AscValidation.Require(context.ModelBinding?.RelatedSet is null, "invalid_request", "Use atomic related publication for this binding.");
-                return await IngestAsync(provider, context, AscValidation.Parse<AscStructuredIngest>(args), ct);
+                return await IngestAsync(provider, context, AscValidation.Parse<AscStructuredIngest>(args), maximumReplyBytes, ct);
             case "get":
                 await VerifyPublicationAsync(provider, context, ct);
                 var get = AscValidation.Parse<AscDocumentGet>(args);
@@ -198,11 +215,11 @@ public sealed partial class AscDocumentServer(
                 return Check(await provider.GetAsync(context, get, ct), context, get.Id, get.Revision);
             case "put":
                 var put = AscValidation.Parse<AscDocumentPut>(args); AscDocumentValidation.Identity(put.Id);
-                AscValidation.Deadline(put.NotAfter, clock); AscDocumentValidation.Document(put.Value, context.Policy.MaximumDocumentBytes);
+                AscValidation.Deadline(put.NotAfter, clock, limits.DocumentRequestValidity); AscDocumentValidation.Document(put.Value, context.Policy.MaximumDocumentBytes, limits);
                 return Check(await provider.PutAsync(context, put, ct), context, put.Id);
             case "delete":
                 var delete = AscValidation.Parse<AscDocumentDelete>(args); AscDocumentValidation.Identity(delete.Id);
-                AscDocumentValidation.Identity(delete.ExpectedRevision); AscValidation.Deadline(delete.NotAfter, clock);
+                AscDocumentValidation.Identity(delete.ExpectedRevision); AscValidation.Deadline(delete.NotAfter, clock, limits.DocumentRequestValidity);
                 var deleted = await provider.DeleteAsync(context, delete, ct);
                 AscValidation.Require(deleted.Id == delete.Id && deleted.Revision == delete.ExpectedRevision, "invalid_result", "Invalid deletion receipt.");
                 return deleted;
@@ -233,7 +250,7 @@ public sealed partial class AscDocumentServer(
                 return new AscDocumentPage(page.Documents, page.Groups, page.Position is null ? null : Seal(authority, page.Position));
             case "prepare":
                 var prepare = AscValidation.Parse<AscDocumentPrepare>(args);
-                AscDocumentValidation.Identity(prepare.PublicationId); AscValidation.Deadline(prepare.NotAfter, clock);
+                AscDocumentValidation.Identity(prepare.PublicationId); AscValidation.Deadline(prepare.NotAfter, clock, limits.DocumentRequestValidity);
                 AscValidation.Require(context.Selection.Target is null, "unsupported_operation", "Adopted targets require model-driven ingestion.");
                 AscValidation.Require(prepare.IngestionDigest is null && prepare.Documents is not null,
                     "invalid_request", "Publication requires documents and cannot claim model-driven ingestion evidence.");
@@ -242,7 +259,7 @@ public sealed partial class AscDocumentServer(
                 {
                     ct.ThrowIfCancellationRequested();
                     AscDocumentValidation.Identity(document.Id);
-                    AscDocumentValidation.Document(document.Value, context.Policy.MaximumDocumentBytes);
+                    AscDocumentValidation.Document(document.Value, context.Policy.MaximumDocumentBytes, limits);
                     logicalBytes += System.Text.Encoding.UTF8.GetByteCount(document.Value.GetRawText());
                     AscValidation.Require(logicalBytes <= limits.MaximumLogicalBytes, "structured_ingestion_logical_limit",
                         "ASC prepare: document values exceed the configured logical byte limit.");
@@ -263,25 +280,25 @@ public sealed partial class AscDocumentServer(
 
     private static IAscDocumentPublisher Publisher(IAscDocumentProvider provider) => provider as IAscDocumentPublisher
         ?? throw new AscException("unsupported_capability", "This provider does not implement immutable publications.");
-    private static AscDocument Check(AscDocument value, AscDocumentContext context, string? id = null, string? revision = null)
+    private AscDocument Check(AscDocument value, AscDocumentContext context, string? id = null, string? revision = null)
     {
         AscDocumentValidation.Identity(value.Id); AscDocumentValidation.Identity(value.Revision);
-        AscDocumentValidation.Document(value.Value, context.Policy.MaximumDocumentBytes);
+        AscDocumentValidation.Document(value.Value, context.Policy.MaximumDocumentBytes, limits);
         AscValidation.Require((id is null || value.Id == id) && (revision is null || value.Revision == revision), "invalid_result", "The provider changed document identity.");
         return value;
     }
     private string Seal(string authority, string position)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Cursor(authority, position, clock.GetUtcNow().AddMinutes(5)), AscContract.JsonOptions);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Cursor(authority, position, clock.GetUtcNow().Add(limits.DocumentCursorLifetime)), AscContract.JsonOptions);
         var result = Convert.ToBase64String(bytes) + "." + Convert.ToBase64String(HMACSHA256.HashData(cursorKey, bytes));
-        AscValidation.Require(result.Length <= 4096, "limit_exceeded", "The continuation exceeds its bound.");
+        AscValidation.Require(result.Length <= limits.MaximumCursorCharacters, "limit_exceeded", "The continuation exceeds its bound.");
         return result;
     }
     private string Open(string token, string authority)
     {
         try
         {
-            AscValidation.Require(token.Length <= 4096, "invalid_reference", "Invalid continuation.");
+            AscValidation.Require(token.Length <= limits.MaximumCursorCharacters, "invalid_reference", "Invalid continuation.");
             var parts = token.Split('.');
             AscValidation.Require(parts.Length == 2, "invalid_reference", "Invalid continuation.");
             var bytes = Convert.FromBase64String(parts[0]);
@@ -294,9 +311,12 @@ public sealed partial class AscDocumentServer(
         catch (Exception ex) when (ex is FormatException or JsonException or NullReferenceException)
         { throw new AscException("invalid_reference", "Invalid continuation."); }
     }
+    private static JsonElement SerializeReply(string requestId, object? data, AscDocumentError? error = null) =>
+        JsonSerializer.SerializeToElement(new AscDocumentReply<object>(AscContract.Version, requestId, data, error), AscContract.JsonOptions);
+
     private static CallToolResult Reply(string requestId, object? data = null, AscDocumentError? error = null)
     {
-        var json = JsonSerializer.SerializeToElement(new AscDocumentReply<object>(AscContract.Version, requestId, data, error), AscContract.JsonOptions);
+        var json = SerializeReply(requestId, data, error);
         return new() { IsError = error is not null, StructuredContent = json, Content = [new TextContentBlock { Text = json.GetRawText() }] };
     }
 }

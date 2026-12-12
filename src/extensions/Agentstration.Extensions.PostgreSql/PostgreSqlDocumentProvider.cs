@@ -24,22 +24,25 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
     private readonly string? publishedModelDigest;
     private readonly JsonElement? historicalDefaults;
     private readonly AscStructuredIngestionLimits limits;
+    private readonly PostgreSqlOptions options;
 
     public PostgreSqlDocumentProvider(string connectionString, JsonElement schema, TimeProvider? timeProvider = null,
-        AscStructuredIngestionLimits? limits = null)
+        AscStructuredIngestionLimits? limits = null, PostgreSqlOptions? options = null)
     {
         this.connectionString = connectionString;
         this.limits = limits ?? new();
+        this.options = options ?? new();
         this.schema = schema.Clone();
         clock = timeProvider ?? TimeProvider.System;
-        profile = new(schema);
+        profile = new(schema, this.limits);
     }
 
     public PostgreSqlDocumentProvider(string connectionString, AscModelBinding binding, TimeProvider? timeProvider = null,
-        AscStructuredIngestionLimits? limits = null)
+        AscStructuredIngestionLimits? limits = null, PostgreSqlOptions? options = null)
     {
         this.connectionString = connectionString;
         this.limits = limits ?? new();
+        this.options = options ?? new();
         schema = binding.Model.Content.Clone();
         clock = timeProvider ?? TimeProvider.System;
         model = new(binding, limits);
@@ -136,7 +139,7 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
               RETURN body;
             END;
             $$;
-            """, connection) { CommandTimeout = 30 };
+            """, connection) { CommandTimeout = options.ProvisioningCommandTimeoutSeconds };
         try { await command.ExecuteNonQueryAsync(ct); }
         catch (NpgsqlException error) { throw PostgreSqlDocumentFailure.Translate(error); }
     }
@@ -162,11 +165,11 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
     public ValueTask<AscDocument> PutAsync(AscDocumentContext context, AscDocumentPut request, CancellationToken ct) =>
         MutateAsync(context, "put", request.RequestId, request.NotAfter, request, async (connection, transaction) =>
         {
-            AscDocumentValidation.Identity(request.Id); AscDocumentValidation.Document(request.Value, context.Policy.MaximumDocumentBytes);
-            DocumentModel.Validate(schema, request.Value);
+            AscDocumentValidation.Identity(request.Id); AscDocumentValidation.Document(request.Value, context.Policy.MaximumDocumentBytes, limits);
+            DocumentModel.Validate(schema, request.Value, limits: limits);
             await using var count = Command(connection, transaction, context, "SELECT count(*) FROM asc_jsonb.documents d WHERE " + Partition);
             var total = (long)(await count.ExecuteScalarAsync(ct))!;
-            AscValidation.Require(request.ExpectedRevision is not null || total < 10000, "capacity_exceeded", "The collection document limit was reached.");
+            AscValidation.Require(request.ExpectedRevision is not null || total < limits.MaximumRecordsPerLegacyCollection, "capacity_exceeded", "The collection document limit was reached.");
             var revision = Guid.NewGuid().ToString("N");
             var sql = request.ExpectedRevision is null
                 ? "INSERT INTO asc_jsonb.documents(store_id,binding_id,space_id,collection_id,publication_id,id,revision,body) VALUES(@store,@binding,@space,@collection,@publication,@id,@revision,@body) ON CONFLICT DO NOTHING"
@@ -287,7 +290,7 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
                 throw limits.PublicationCountExceeded(request.Documents.Count, "PostgreSQL prepare");
             AscValidation.Require(request.Documents.Select(d => d.Id).Distinct(StringComparer.Ordinal).Count() == request.Documents.Count,
                 "invalid_request", "Publication document identities must be unique.");
-            var digest = AscStructuredEvidence.PublicationDigest(request);
+            var digest = AscStructuredEvidence.PublicationDigest(request, limits);
             var selection = context with { Selection = context.Selection with { Publication = request.PublicationId } };
             await using var existing = Command(connection, transaction, selection,
                 "SELECT digest,count,model_digest FROM asc_jsonb.publications d WHERE " + PublicationPartition);
@@ -302,7 +305,7 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
             }
             await using var capacity = Command(connection, transaction, context,
                 "SELECT count(*) FROM asc_jsonb.publications d WHERE d.store_id=@store AND d.binding_id=@binding AND d.space_id=@space AND d.collection_id=@collection");
-            AscValidation.Require((long)(await capacity.ExecuteScalarAsync(ct))! < 256, "capacity_exceeded", "Retire old publications before publishing more.");
+            AscValidation.Require((long)(await capacity.ExecuteScalarAsync(ct))! < limits.MaximumPublicationsPerEntitySet, "capacity_exceeded", "Retire old publications before publishing more.");
             var inserted = 0;
             var report = context.ReportPublicationProgress;
             if (report is not null) await report(inserted, request.Documents.Count, ct);
@@ -312,8 +315,8 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
                 foreach (var item in batch)
                 {
                     ct.ThrowIfCancellationRequested();
-                    AscDocumentValidation.Identity(item.Id); AscDocumentValidation.Document(item.Value, context.Policy.MaximumDocumentBytes);
-                    if (model is null) DocumentModel.Validate(schema, item.Value);
+                    AscDocumentValidation.Identity(item.Id); AscDocumentValidation.Document(item.Value, context.Policy.MaximumDocumentBytes, limits);
+                    if (model is null) DocumentModel.Validate(schema, item.Value, limits: limits);
                 }
                 await using var insert = Command(connection, transaction, selection,
                     "INSERT INTO asc_jsonb.documents(store_id,binding_id,space_id,collection_id,publication_id,id,revision,body) "
@@ -404,7 +407,7 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
     private async ValueTask<T> MutateCoreAsync<T>(AscDocumentContext context, string operation, string requestId, DateTimeOffset notAfter,
         object request, Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> mutate, CancellationToken ct)
     {
-        AscDocumentValidation.Demand(context, operation); AscValidation.RequestId(requestId); AscValidation.Deadline(notAfter, clock);
+        AscDocumentValidation.Demand(context, operation); AscValidation.RequestId(requestId); AscValidation.Deadline(notAfter, clock, limits.DocumentRequestValidity);
         var authority = AscDocumentValidation.Digest(JsonSerializer.SerializeToElement(context, AscContract.JsonOptions));
         var digest = AscDocumentValidation.Digest(JsonSerializer.SerializeToElement(new { operation, request }, AscContract.JsonOptions));
         await using var connection = await OpenAsync(ct); await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
@@ -421,7 +424,7 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
         }
         await using var capacity = new NpgsqlCommand("SELECT count(*) FROM asc_jsonb.receipts WHERE authority=@authority", connection, transaction);
         capacity.Parameters.AddWithValue("authority", authority);
-        AscValidation.Require((long)(await capacity.ExecuteScalarAsync(ct))! < 1024, "capacity_exceeded", "The mutation receipt capacity was reached.");
+        AscValidation.Require((long)(await capacity.ExecuteScalarAsync(ct))! < limits.MaximumMutationReceiptsPerAuthority, "capacity_exceeded", "The mutation receipt capacity was reached.");
         var result = await mutate(connection, transaction);
         await using var receipt = new NpgsqlCommand("INSERT INTO asc_jsonb.receipts(authority,request_id,request_digest,result,expires_at) VALUES(@authority,@id,@digest,@result,@expires)", connection, transaction);
         receipt.Parameters.AddWithValue("authority", authority); receipt.Parameters.AddWithValue("id", requestId); receipt.Parameters.AddWithValue("digest", digest);
@@ -441,7 +444,7 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
         }
         catch { await connection.DisposeAsync(); throw; }
     }
-    private static async Task LockAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, AscDocumentContext context, CancellationToken ct)
+    private async Task LockAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, AscDocumentContext context, CancellationToken ct)
     {
         var bytes = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
@@ -449,14 +452,15 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
             DataSpace = context.Selection.Target?.DataSpaceId,
             context.Selection.Collection
         }, AscContract.JsonOptions));
-        await using var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(@key); DELETE FROM asc_jsonb.receipts WHERE (authority,request_id) IN (SELECT authority,request_id FROM asc_jsonb.receipts WHERE expires_at < now() ORDER BY expires_at LIMIT 256)", connection, transaction) { CommandTimeout = 10 };
+        await using var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(@key); DELETE FROM asc_jsonb.receipts WHERE (authority,request_id) IN (SELECT authority,request_id FROM asc_jsonb.receipts WHERE expires_at < now() ORDER BY expires_at LIMIT @batch_size)", connection, transaction) { CommandTimeout = options.CommandTimeoutSeconds };
+        command.Parameters.AddWithValue("batch_size", limits.MutationReceiptCleanupBatchSize);
         command.Parameters.AddWithValue("key", BitConverter.ToInt64(bytes)); await command.ExecuteNonQueryAsync(ct);
     }
     private const string Partition = "d.store_id=@store AND d.binding_id=@binding AND d.space_id=@space AND d.collection_id=@collection AND d.publication_id=@publication";
     private const string PublicationPartition = Partition;
-    private static NpgsqlCommand Command(NpgsqlConnection connection, NpgsqlTransaction? transaction, AscDocumentContext context, string sql)
+    private NpgsqlCommand Command(NpgsqlConnection connection, NpgsqlTransaction? transaction, AscDocumentContext context, string sql)
     {
-        var command = new NpgsqlCommand(sql, connection, transaction) { CommandTimeout = 10 };
+        var command = new NpgsqlCommand(sql, connection, transaction) { CommandTimeout = options.CommandTimeoutSeconds };
         command.Parameters.AddWithValue("store", context.Store.StoreId); command.Parameters.AddWithValue("binding", context.Store.BindingId);
         command.Parameters.AddWithValue("space", context.Selection.Target?.DataSpaceId ?? "");
         command.Parameters.AddWithValue("collection", context.Selection.Collection); command.Parameters.AddWithValue("publication", context.Selection.Publication ?? "");

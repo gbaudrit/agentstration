@@ -328,6 +328,7 @@ export const TestIds = {
     knowledgeSourcePublishTools: 'knowledge-publish-tools',
     knowledgeExposureVersion: 'knowledge-tool-exposure-version',
     knowledgeExposureCurrentVersion: 'knowledge-tool-exposure-current-version',
+    knowledgeOutputMode: 'knowledge-output-mode',
     knowledgeOutputStorage: 'knowledge-output-storage',
     knowledgeOutputCollection: 'knowledge-output-collection',
     knowledgeDocumentQueryResult: 'knowledge-document-query-result',
