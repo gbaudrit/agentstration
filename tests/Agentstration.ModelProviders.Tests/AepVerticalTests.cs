@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
@@ -6,6 +7,7 @@ using Agentstration.Aep.Client;
 using Agentstration.Extensions.Contracts;
 using Agentstration.ModelProviders;
 using Agentstration.Models;
+using Agentstration.Parameters;
 using Agentstration.Resources;
 using Agentstration.Secrets;
 using Agentstration.Secrets.Abstractions;
@@ -225,6 +227,45 @@ public sealed class AepVerticalTests
         Assert.AreEqual(1, handler.RequestCount);
     }
 
+    [TestMethod]
+    [TestCategory("Component")]
+    public async Task ProviderRejectsAParameterChangedToADisallowedValueBeforeInvocation()
+    {
+        var scope = ResourceScopeRef.Tenant(Guid.NewGuid());
+        var parameter = new ParameterReference(ResourceAddress.Create(ResourceNamespace.Default, ParameterResourceKinds.Parameter,
+            "authentication-mode"), scope);
+        var allowed = JsonSerializer.SerializeToElement("ApiKey");
+        var resolver = new MutableParameterResolver(parameter, allowed);
+        using var handler = new BoundModelDiscoveryHandler(allowed);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://extension.test/") };
+        var adapter = new AepModelProvider(new FixedHttpClientFactory(http), parameters: resolver);
+        var configuration = new ModelProviderConfiguration
+        {
+            Uid = Guid.NewGuid(),
+            Namespace = ResourceNamespace.Default,
+            ScopeRef = scope,
+            Name = "provider",
+            AdapterType = AepModelProvider.AdapterType,
+            ContributionId = "test",
+            Extension = new("extension", scope),
+            Endpoint = http.BaseAddress!,
+            ValueBindings = [ModelProviderValueBinding.FromParameter("authentication", parameter)]
+        };
+
+        var first = await adapter.ListModelsAsync(configuration);
+        Assert.AreEqual("test-model", first.Single().Name);
+        resolver.Value = JsonSerializer.SerializeToElement("Password");
+        var failure = await Assert.ThrowsExactlyAsync<ModelProviderConfigurationException>(() => adapter.ListModelsAsync(configuration).AsTask());
+
+        Assert.Contains("bound_value_not_allowed", failure.Message);
+        var expectedContext = new ParameterResolutionContext(scope, new(configuration.Namespace, ModelResourceKinds.ModelProvider, configuration.Name));
+        CollectionAssert.AreEqual(new[] { (parameter, expectedContext), (parameter, expectedContext) }, resolver.Resolutions.ToArray());
+        var sent = handler.Requests.Single().BoundValues!.Single();
+        Assert.AreEqual("authentication", sent.RequirementId);
+        Assert.AreEqual(AepBoundValueKind.Inline, sent.Kind);
+        Assert.AreEqual("ApiKey", sent.InlineValue!.Value.GetString());
+    }
+
     private static ModelProviderConfiguration AuthenticatedConfiguration(string expectedExtensionId)
     {
         var scope = ResourceScopeRef.Tenant(Guid.NewGuid());
@@ -303,6 +344,45 @@ public sealed class AepVerticalTests
                 secret.Address,
                 new ResourceAddress(secret.Address.Namespace, SecretResourceKinds.Vault, "test-vault"),
                 value));
+        }
+    }
+
+    private sealed class MutableParameterResolver(ParameterReference expected, JsonElement value) : IParameterResolver
+    {
+        public JsonElement Value { get; set; } = value;
+        public List<(ParameterReference Parameter, ParameterResolutionContext Context)> Resolutions { get; } = [];
+
+        public Task<ResolvedParameter?> ResolveAsync(ParameterReference parameter, ParameterResolutionContext context,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Resolutions.Add((parameter, context));
+            return Task.FromResult(parameter == expected ? new ResolvedParameter(parameter.Address, Value) : null);
+        }
+    }
+
+    private sealed class BoundModelDiscoveryHandler(JsonElement allowed) : HttpMessageHandler
+    {
+        public List<AepBoundValuesRequest> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Get && request.RequestUri?.AbsolutePath == AepProtocol.DiscoveryPath)
+            {
+                var manifest = new AepManifest(AepProtocol.Version, new("extension.test", "Test", "1.0.0"),
+                    new Dictionary<string, AepCapabilityDescriptor>
+                    {
+                        [AepCapabilityNames.BoundValues] = new(AepProtocol.BoundValuesCapabilityVersion)
+                    },
+                    new([new("test", "Test", new(ModelDiscovery: true))]), ValueRequirements:
+                    [new(AepContributionKinds.ModelProvider, "test", "authentication", true, AllowedValues: [allowed])]);
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(manifest, options: AepProtocol.JsonOptions) };
+            }
+            Assert.AreEqual(HttpMethod.Post, request.Method);
+            Assert.AreEqual($"{AepProtocol.ModelProvidersPath}/test/models", request.RequestUri?.AbsolutePath);
+            Requests.Add((await request.Content!.ReadFromJsonAsync<AepBoundValuesRequest>(AepProtocol.JsonOptions, cancellationToken))!);
+            return new(HttpStatusCode.OK)
+            { Content = JsonContent.Create(new[] { new AepModelDescriptor("test-model", "Test model") }, options: AepProtocol.JsonOptions) };
         }
     }
 

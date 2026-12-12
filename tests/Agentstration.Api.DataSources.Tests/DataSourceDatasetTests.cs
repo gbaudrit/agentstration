@@ -618,30 +618,14 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     }
 
     [TestMethod]
-    public async Task InvalidCompositionCannotInventParametersOverrideConnectionOrEscapeTheStorageEnvelope()
+    public async Task DatasetCannotEscapeTheResolvedStorageEnvelope()
     {
         await using var factory = Factory();
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var fixture = await PrepareAsync(factory.Services);
         using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
         var management = factory.Services.GetRequiredService<DataSourceManagementService>();
-        var source = Source("invalid", fixture, Empty);
-        var invalidParameters = await Assert.ThrowsAsync<DataSourceValidationException>(() => management.CreateAsync(source, default));
-        Assert.AreEqual("data_source_parameters_invalid", invalidParameters.Code);
-        var valid = Source("valid", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" }));
-        foreach (var prefix in new[] { "../", "/", "foreign", "a/../../", "datasets/other/" })
-            await Assert.ThrowsAsync<DataSourceValidationException>(() => management.CreateAsync(valid with
-            {
-                Definition = valid.Definition with
-                {
-                    Dataset = valid.Definition.Dataset! with
-                    { Rule = valid.Definition.Dataset.Rule with { Prefix = prefix } }
-                }
-            }, default));
-        await Assert.ThrowsAsync<DataSourceValidationException>(() => management.CreateAsync(valid with
-        { Definition = valid.Definition with { Configuration = JsonSerializer.SerializeToElement(new { credential = "override" }) } }, default));
-        await Assert.ThrowsAsync<DataSourceValidationException>(() => management.CreateAsync(valid with
-        { Definition = valid.Definition with { Profile = new("legacy") } }, default));
+        var valid = Source("bounded-input", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" }));
         var store = factory.Services.GetRequiredService<IResourceStore>();
         var originalStorage = (await store.GetExactAsync<StorageResource>(fixture.Storage.Storage, default))!.Value;
         var bounded = await factory.Services.GetRequiredService<Agentstration.Storage.StorageManagementService>().CreateAsync(originalStorage with
@@ -653,8 +637,10 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         }, default);
         var selected = new StorageRevisionReference(new(Owner, bounded.Value.Namespace, bounded.Value.Kind, bounded.Value.Name),
             bounded.Value.Uid, bounded.Value.Generation, bounded.Value.ObservedState!.BindingDigest!);
-        await Assert.ThrowsAsync<Agentstration.Storage.StorageException>(() => management.CreateAsync(valid with
+        var failure = await Assert.ThrowsExactlyAsync<Agentstration.Storage.StorageException>(() => management.CreateAsync(valid with
         { Definition = valid.Definition with { Dataset = valid.Definition.Dataset! with { Storage = selected } } }, default));
+        Assert.AreEqual("storage_content_forbidden", failure.Code);
+        Assert.AreEqual(403, failure.StatusCode);
     }
 
     [TestMethod]

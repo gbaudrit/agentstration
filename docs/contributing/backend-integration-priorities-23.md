@@ -119,3 +119,30 @@ The binding test uses the existing in-memory store. [Manifest tests](https://git
 The SQLite test `BindingSelectionIsExplicitReusableAndExcludedFromPublishedVersionsAsync` still checks stored selections, reuse across versions and ETag-based changes. `ImportedVersionsSurviveAStoreRestartAsync` still reopens the store. `SourceBindingApiRequiresPlatformAdministratorAsync` still verifies the actual HTTP authorization rule.
 
 The Resources diagnostics minimum follows its complete discovered inventory from 79 to 77. The Sources assembly has 38 cases, including the four replacement MSTest rows. The four targeted Fast cases passed without network access and registered zero host builds or starts. Both functional lanes continue to run their existing project assignments.
+
+## DataSources and AEP migration
+
+The four cases below were replayed from `5300a6da` before migration. Four application starts came from the three DataSources cases and one came from the AEP client case. The four original cases become eleven Fast cases and one focused Integration case. Seventeen of the 21 priorities listed after the Sources migration remain open.
+
+| Original behavior | Replacement evidence | Retained integration evidence |
+| --- | --- | --- |
+| Reject missing operation parameters, five invalid prefixes, inline connection configuration, a simultaneous legacy profile and an effective partition outside the Storage envelope. | `DatasetAdmissionTests` has eight direct cases against the real operation argument validator, partition rule and resource admission rules. | `DatasetCannotEscapeTheResolvedStorageEnvelope` still creates and resolves an exact Storage revision through the application. It verifies the real adapter's `storage_content_forbidden` diagnostic with status 403. |
+| Reject a pinned non-transformation Flow, keep the captured preview input and reuse the original acquisition. | `SourceSequencePreviewTests.PreviewStopsBeforeAnArbitraryFlowAndKeepsItsInput` instantiates the real Flow service and replay engine. Moq provides the exact Flow resource and published version. The test checks the rejection, its position and equality of the original JSON. | `RawSampleCallsOnlyTheOperationAndReplaysTheSameInputWithoutProductionHistory` checks the HTTP sample and replay path, a single operation invocation and empty production acquisition history. Both preview outcomes consume the stored sample through the same `SourceSampleService.ReplayAsync` path. |
+| Reconciliation rejects an unsupported `pattern` before physical configuration. | `StorageSchemaReconciliationTests.IncompatibleDocumentSchemaIsRejectedBeforePhysicalAccess` runs the real reconciler and ASC schema validator against a pinned Storage type and ETag. It verifies the full diagnostic path, and verifies that the service performs no mapping lookup, remote export inspection or Storage write. | `CollectionAdoptsExactParentSubschemaAndProviderEnforcesItWithoutRegistryLookups` still reaches the ASC binding and provider. `CollectionManagementAcceptsLocalSchemaDefinitionsAndReportsPreciseUnsupportedFields` still exercises the HTTP error mapping. |
+| Re-resolve the exact scoped parameter, reject a newly disallowed value and send one functional AEP model request. | `Agentstration.ModelProviders.Tests.AepVerticalTests.ProviderRejectsAParameterChangedToADisallowedValueBeforeInvocation` runs the real adapter, client and bound-value validator with a mutable parameter resolver and an in-process HTTP handler. It checks both exact parameter resolutions, the allowed value on the first wire request and the absence of a second model invocation. | `ServerRejectsInvalidOptionsBeforeInvokingProvider` and `ProviderParametersStayIsolatedAcrossDiscoveryChatAndStreaming` retain the real AEP server boundary, provider gating and bound-value behavior. |
+
+### Focused replay
+
+Three Release runs per selected project used the same Debian 13 machine and repository .NET 10 SDK. Each run started a fresh MSTest process. The PostgreSQL opt-in was unset. Wall time includes runner startup, fixture and test execution. Restore and build are outside the timed interval. The .NET hosting diagnostic probe captured `HostBuilt` and `ApplicationStarted`. The table uses named test filters and sums the resulting project medians. Companion integration witnesses were selected separately from the benchmark so their repeated cost does not affect the comparison.
+
+| Selected project and phase | Cases | Median wall time | Hosts built and started |
+| --- | ---: | ---: | ---: |
+| Before, DataSources API | 3 | 16.032 s | 4 |
+| Before, ModelProviders Integration | 1 | 0.746 s | 1 |
+| After, DataSources API | 1 | 8.713 s | 1 |
+| After, DataSources Fast | 8 | 0.350 s | 0 |
+| After, Flows Fast | 1 | 0.480 s | 0 |
+| After, Infrastructure Fast | 1 | 0.522 s | 0 |
+| After, ModelProviders Fast | 1 | 0.423 s | 0 |
+
+All targeted replays passed. The sum of the medians fell from 16.778 s to 10.488 s, a gain of **6.290 s (37.5%)**. Four of five observed host starts were eliminated. The eleven Fast cases account for 1.775 s across four runners. The remaining host verifies the exact Storage envelope through the real integration.
