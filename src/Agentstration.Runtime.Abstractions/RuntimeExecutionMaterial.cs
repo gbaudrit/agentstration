@@ -124,6 +124,7 @@ public sealed record RuntimeRootFlowExecutionMaterial(
     public DateTimeOffset? DeferredWorkflowDeadline { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
+    public bool PersistModelPrompt { get; init; }
     public bool HasSecretInputs { get; init; }
     public InvocationDataContracts? ContractContext { get; init; }
     public JsonElement? ProcessOrigin { get; init; }

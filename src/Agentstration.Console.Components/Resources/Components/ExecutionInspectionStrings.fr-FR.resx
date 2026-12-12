@@ -38,7 +38,8 @@
   <data name="StepOrCall" xml:space="preserve"><value>Étape ou appel</value></data>
   <data name="Cumulative" xml:space="preserve"><value>Cumul</value></data>
   <data name="RunTotal" xml:space="preserve"><value>Total de l’exécution</value></data>
-  <data name="OpenStep" xml:space="preserve"><value>Ouvrir l’étape {0} dans le graphe</value></data>
+  <data name="OpenStep" xml:space="preserve"><value>Ouvrir dans le graphe ({0})</value></data>
+  <data name="OpenInGraph" xml:space="preserve"><value>Ouvrir dans le graphe</value></data>
   <data name="EstimatedTokens" xml:space="preserve"><value>Résultat estimé à ≈ {0} tokens</value></data>
   <data name="Collecting" xml:space="preserve"><value>Collecte des compteurs en cours.</value></data>
   <data name="UsageUnavailable" xml:space="preserve"><value>La consommation de tokens est indisponible.</value></data>
@@ -78,4 +79,7 @@
   <data name="CopyCapture" xml:space="preserve"><value>Copier le texte brut</value></data>
   <data name="DownloadFailed" xml:space="preserve"><value>Le téléchargement de la capture a échoué.</value></data>
   <data name="AttemptCount" xml:space="preserve"><value>{0} tentatives</value></data>
+  <data name="ModelPrompt" xml:space="preserve"><value>Prompt transmis au modèle</value></data>
+  <data name="NoModelPrompt" xml:space="preserve"><value>Aucun prompt n’a été conservé pour cet appel au modèle.</value></data>
+  <data name="ShowPrompt" xml:space="preserve"><value>Voir le prompt</value></data>
 </root>

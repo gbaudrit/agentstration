@@ -125,6 +125,14 @@ public static class AscValidation
         Require(deadline > now && deadline <= now.Add(MaximumRequestValidity), "request_expired", "Validity must be within the next five minutes.");
     }
 
+    public static void Deadline(DateTimeOffset deadline, TimeProvider clock, TimeSpan maximumValidity)
+    {
+        var validity = deadline - clock.GetUtcNow();
+        if (validity <= TimeSpan.Zero || validity > maximumValidity)
+            throw new AscException("request_expired", FormattableString.Invariant(
+                $"Validity must be within the next {maximumValidity.TotalSeconds} seconds."));
+    }
+
     public static string Digest(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
     public static T Parse<T>(JsonElement json)

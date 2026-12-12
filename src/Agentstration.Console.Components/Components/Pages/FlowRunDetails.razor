@@ -69,6 +69,11 @@
         }
         </Feedback>
         <Content>@if (run is not null) {
+        var showTools = sectionState.HasVisited("tools");
+        var showTokens = sectionState.HasVisited("tokens");
+        var inspectionEvents = showTools || showTokens ? eventBuffer.Snapshot() : [];
+        var toolCalls = inspectionEvents.Count == 0 ? [] : ExecutionInspectionProjection.FlowTools(inspectionEvents);
+
         <div hidden="@(activeTab != RunTab.Summary)">
             <section class="metric-grid"><MetricCard Label="@T("Status")" Value="@RunStatusLabel(run)" Status="@RunStatusTone(run)" /><MetricCard Label="@T("Duration")" Value="@Duration(run.StartedAt, run.CompletedAt)" Status="UiStatus.Neutral" /></section>
             <FormSection Title="@Shared["Identity"]"><dl class="resource-details"><dt>@T("RunIdentifier")</dt><dd><CopyableValue Value="@run.Id" /></dd><dt>@T("FlowAndVersion")</dt><dd><a href="@ConsoleResourceUrls.Flow(run.FlowId, run.DefinitionScopeRef)">@run.FlowId.Namespace/@run.FlowId.Value · @run.FlowVersion</a></dd><dt>@T("CorrelationId")</dt><dd><CopyableValue Value="@run.CorrelationId" /></dd></dl></FormSection>
@@ -248,12 +253,16 @@
             }
         </div>
         }
-        @if (sectionState.HasVisited("tokens"))
+        @if (showTools)
         {
-            var entries = eventBuffer.Snapshot();
-            var tools = ExecutionInspectionProjection.FlowTools(entries);
+            <div hidden="@(activeTab != RunTab.Tools)">
+                <ExecutionToolCalls @key="run.Id" Calls="toolCalls" Owner="ToolExecutionOwnerKind.FlowRun" Scope="run.ExecutionScopeRef" RunId="@run.Id" />
+            </div>
+        }
+        @if (showTokens)
+        {
             var children = withChildTokens ? causality?.Value ?? [] : [];
-            var rows = ExecutionInspectionProjection.FlowRows(run, entries, tools, children,
+            var rows = ExecutionInspectionProjection.FlowRows(run, inspectionEvents, toolCalls, children,
                 step => CausalRunUrl(run.Id, step) + "#overview", child => CausalRunUrl(child) + "#tokens");
             var total = withChildTokens ? run.TokenUsage.Inclusive : run.TokenUsage.Direct;
             var collecting = run.TokenUsage.State == FlowRunTokenUsageState.Collecting;
@@ -286,14 +295,6 @@
         @foreach (var timelineTab in AvailableTabs.Where(value => (value is RunTab.Activity or RunTab.Handoffs or RunTab.RawEvents) && sectionState.HasVisited(SectionPath(value))))
         {
             <div @key="timelineTab" hidden="@(activeTab != timelineTab)">
-                @if (timelineTab == RunTab.Activity)
-                {
-                    var tools = ExecutionInspectionProjection.FlowTools(eventBuffer.Snapshot());
-                    if (tools.Count > 0)
-                    {
-                        <ExecutionToolCalls @key="run.Id" Calls="tools" Owner="ToolExecutionOwnerKind.FlowRun" Scope="run.ExecutionScopeRef" RunId="@run.Id" />
-                    }
-                }
                 <FlowRunTimeline Events="eventBuffer.Snapshot()" IsLive="@(!run.Status.IsTerminal())" InferParticipantHandoffs="IsHandoffRun"
                                  View="@TimelineView(timelineTab)" ShowHeader="false" ShowNavigation="false" />
             </div>
@@ -363,8 +364,8 @@
     private CancellationTokenSource? replayCancellation;
     private readonly ResourceSectionState sectionState = new();
     private RunTab activeTab => AvailableTabs.FirstOrDefault(tab => SectionPath(tab) == sectionState.CurrentPath);
-    private static readonly RunTab[] StandardTabs = [RunTab.Summary, RunTab.Worker, RunTab.Causality, RunTab.Activity, RunTab.Tokens, RunTab.InputOutput, RunTab.RawEvents];
-    private static readonly RunTab[] HandoffTabs = [RunTab.Summary, RunTab.Worker, RunTab.Causality, RunTab.Activity, RunTab.Tokens, RunTab.Handoffs, RunTab.InputOutput, RunTab.RawEvents];
+    private static readonly RunTab[] StandardTabs = [RunTab.Summary, RunTab.Worker, RunTab.Causality, RunTab.Activity, RunTab.Tools, RunTab.Tokens, RunTab.InputOutput, RunTab.RawEvents];
+    private static readonly RunTab[] HandoffTabs = [RunTab.Summary, RunTab.Worker, RunTab.Causality, RunTab.Activity, RunTab.Tools, RunTab.Tokens, RunTab.Handoffs, RunTab.InputOutput, RunTab.RawEvents];
     private IReadOnlyList<RunTab> AvailableTabs => IsHandoffRun ? HandoffTabs : StandardTabs;
     private IReadOnlyDictionary<string, string> ParticipantUrls => BuildParticipantUrls();
     private static FlowRunTimeline.TimelineView TimelineView(RunTab tab) => tab switch
@@ -387,6 +388,7 @@
         RunTab.Worker => "Worker",
         RunTab.Causality => "Causality",
         RunTab.Activity => "Activity",
+        RunTab.Tools => "Tools",
         RunTab.Handoffs => "Handoffs",
         RunTab.InputOutput => "InputOutputTab",
         RunTab.RawEvents => "RawEvents",
@@ -402,6 +404,7 @@
         RunTab.Worker => "server",
         RunTab.Causality => "git-branch",
         RunTab.Activity => "activity",
+        RunTab.Tools => "tools",
         RunTab.Tokens => "hash",
         RunTab.Handoffs => "arrows-exchange",
         RunTab.InputOutput => "switch-horizontal",
@@ -863,5 +866,5 @@
         cancellation.Dispose();
     }
 
-    private enum RunTab { Summary, Worker, Causality, Activity, Tokens, Handoffs, InputOutput, RawEvents }
+    private enum RunTab { Summary, Worker, Causality, Activity, Tools, Tokens, Handoffs, InputOutput, RawEvents }
 }

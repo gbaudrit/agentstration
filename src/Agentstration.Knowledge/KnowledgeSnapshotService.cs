@@ -29,6 +29,8 @@ public sealed record KnowledgeDurableArtifactEvidence(
     IReadOnlyDictionary<string, string> Provenance)
 {
     public ResolvedDataContract? DataContract { get; init; }
+    public ResolvedDataContract? RecordContract { get; init; }
+    public StoragePublicationReference? Content { get; init; }
 }
 
 public interface IKnowledgeSnapshotArtifactResolver

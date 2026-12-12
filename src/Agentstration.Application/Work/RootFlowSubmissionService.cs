@@ -44,6 +44,7 @@ public sealed record RootFlowRunRequest(
 {
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
+    public bool PersistModelPrompt { get; init; }
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
 }
 
@@ -84,6 +85,7 @@ public sealed record SubmitRootFlowCommand(
     public ResourceScopeRef? ExecutionScopeRef { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
+    public bool PersistModelPrompt { get; init; }
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
 }
 
@@ -106,6 +108,10 @@ public sealed class RootFlowSubmissionService(
     public const string InputHashMetadata = "flowInvocation.inputHash";
     private const string PersistToolArgumentsMetadata = "flowInvocation.persistToolArguments";
     private const string PersistToolResponsesMetadata = "flowInvocation.persistToolResponses";
+    private const string PersistModelPromptMetadata = "flowInvocation.persistModelPrompt";
+
+    public static bool ReadModelPromptRetention(IReadOnlyDictionary<string, string> metadata) =>
+        bool.TryParse(metadata.GetValueOrDefault(PersistModelPromptMetadata), out var retain) && retain;
     public const string ActiveReferenceMetadata = "flowInvocation.resolvedFromActiveReference";
 
     public static bool? ReadToolArgumentRetention(IReadOnlyDictionary<string, string> metadata) =>
@@ -185,6 +191,9 @@ public sealed class RootFlowSubmissionService(
         metadata.Remove(PersistToolResponsesMetadata);
         if (command.PersistToolResponses is { } retainResponses)
             metadata[PersistToolResponsesMetadata] = retainResponses.ToString();
+        metadata.Remove(PersistModelPromptMetadata);
+        if (command.PersistModelPrompt)
+            metadata[PersistModelPromptMetadata] = bool.TrueString;
         metadata[RootRunIdMetadata] = runId;
         metadata[OriginMetadata] = command.Origin.ToString();
         metadata[TriggerMetadata] = command.Trigger.ToString();
@@ -259,7 +268,8 @@ public sealed class RootFlowSubmissionService(
         {
             SecretInputs = command.SecretInputs,
             PersistToolArguments = ReadToolArgumentRetention(item.Metadata),
-            PersistToolResponses = ReadToolResponseRetention(item.Metadata)
+            PersistToolResponses = ReadToolResponseRetention(item.Metadata),
+            PersistModelPrompt = ReadModelPromptRetention(item.Metadata)
         }, cancellationToken);
     }
 
@@ -280,6 +290,7 @@ public sealed class RootFlowSubmissionService(
             || !string.Equals(storedInputHash, inputHash, StringComparison.Ordinal)
             || !Matches(item.Metadata, PersistToolArgumentsMetadata, command.PersistToolArguments?.ToString())
             || !Matches(item.Metadata, PersistToolResponsesMetadata, command.PersistToolResponses?.ToString())
+            || ReadModelPromptRetention(item.Metadata) != command.PersistModelPrompt
             || !Matches(item.Metadata, CausationMetadata, command.CausationId)
             || !Matches(item.Metadata, IdempotencyMetadata, command.IdempotencyKey))
             throw new WorkValidationException("flow_invocation_idempotency_conflict", "The idempotency key is already bound to another root Flow invocation.");

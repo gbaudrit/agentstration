@@ -19,6 +19,7 @@ public sealed partial class StorageAscRemoteAdapter
     public async Task<T> ExecuteDocumentsAsync<T>(ProtectedStorageContext context, StorageDocumentTarget target,
         AscDocumentContext effective, Func<AscDocumentClient, CancellationToken, Task<T>> execute, CancellationToken ct)
     {
+        var limits = ingestionLimits ?? new();
         var reference = context.Type.Type;
         var type = (await resources.GetExactAsync<StorageTypeResource>(new(reference.ScopeRef!.Value,
             reference.Namespace ?? ResourceNamespace.Default, StorageResourceKinds.StorageType, reference.Name), ct))?.Value
@@ -33,7 +34,7 @@ public sealed partial class StorageAscRemoteAdapter
             && registration.Definition.Enabled && registration.Definition.ExpectedExtensionId == type.Governance.Origin.Reference,
             "provider_stale", "The document extension registration changed.");
         var extension = new ResolvedAepExtension(registration, AepExtensionCredentials.Create(registration, secrets));
-        var manifest = await transport.DiscoverAsync(extension, registration.Definition.ExpectedExtensionId, ct);
+        var manifest = await transport.DiscoverAsync(extension, registration.Definition.ExpectedExtensionId, ct, limits.DocumentDiscoveryTimeout);
         var declared = manifest.Contributions.StorageTypes?.SingleOrDefault(c => c.Id == proof.ContributionId)?.Versions.SingleOrDefault(v => v.Version == proof.Version);
         AscValidation.Require(declared?.Documents is not null && AepStorageProtocol.Digest(declared) == proof.Digest,
             "provider_stale", "The exact document contribution changed.");
@@ -52,7 +53,7 @@ public sealed partial class StorageAscRemoteAdapter
                 JsonSerializer.SerializeToElement(effective.Store, AscContract.JsonOptions), values, context.Configuration, context.Envelope,
                 JsonSerializer.SerializeToElement(effective.Policy, AscContract.JsonOptions),
                 AscValidation.Digest(JsonSerializer.SerializeToUtf8Bytes(new { effective.Subject, effective.AuthorizationRevision }, AscContract.JsonOptions)),
-                clock.GetUtcNow().AddSeconds(30))
+                clock.GetUtcNow().Add(limits.DocumentBindingLifetime))
             {
                 DocumentCollections = effective.ModelBinding is null
                     ? JsonSerializer.SerializeToElement(declarations, AscContract.JsonOptions) : null,
@@ -60,18 +61,19 @@ public sealed partial class StorageAscRemoteAdapter
                     ? JsonSerializer.SerializeToElement(model, AscContract.JsonOptions) : null,
                 DocumentSelection = JsonSerializer.SerializeToElement(effective.Selection, AscContract.JsonOptions)
             };
-            using var http = transport.CreateConfigurationClient(extension);
+            using var http = transport.CreateConfigurationClient(extension, limits.DocumentOperationTimeout);
             using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(registration.Definition.Endpoint, mapping.BindingPath))
             { Content = JsonContent.Create(request, options: AepProtocol.JsonOptions) };
             using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
-            await EnsureDocumentBindingSuccessAsync(response, ct);
-            await response.Content.LoadIntoBufferAsync(4096, ct);
+            await EnsureDocumentBindingSuccessAsync(response, ct, limits.MaximumDocumentBindingReplyBytes);
+            await response.Content.LoadIntoBufferAsync(limits.MaximumDocumentBindingReplyBytes, ct);
             var lease = await response.Content.ReadFromJsonAsync<AepStorageBindingLease>(AepProtocol.JsonOptions, ct)
                 ?? throw new AscException("invalid_result", "No document binding lease was returned.");
             AscValidation.Require(lease.Token is { Length: >= 32 and <= 512 } && lease.Token.All(char.IsAsciiLetterOrDigit)
                 && lease.ExpiresAt > clock.GetUtcNow() && lease.ExpiresAt <= request.ExpiresAt, "invalid_result", "Invalid document binding lease.");
-            connection = await transport.ConnectAsync(extension, server, new Dictionary<string, string> { [AepStorageProtocol.BindingHeader] = lease.Token }, ct);
-            var client = await AscDocumentClient.ConnectAsync(connection, mapping.ToolPrefix, effective.Store, effective.Selection, ct);
+            connection = await transport.ConnectAsync(extension, server, new Dictionary<string, string> { [AepStorageProtocol.BindingHeader] = lease.Token }, ct, limits.DocumentOperationTimeout);
+            var client = await AscDocumentClient.ConnectAsync(connection, mapping.ToolPrefix, effective.Store, effective.Selection,
+                limits, ct);
             AscValidation.Require(client.Description.ProviderId == mapping.ProviderId && client.Description.ProviderVersion == mapping.ProviderVersion
                 && StorageDigests.Schema(client.Description.ConfigurationSchema) == version.SchemaDigest
                 && (effective.ModelBinding is { } adopted
@@ -87,7 +89,8 @@ public sealed partial class StorageAscRemoteAdapter
         }
     }
 
-    internal static async Task EnsureDocumentBindingSuccessAsync(HttpResponseMessage response, CancellationToken ct)
+    internal static async Task EnsureDocumentBindingSuccessAsync(HttpResponseMessage response, CancellationToken ct,
+        int maximumReplyBytes = AscStructuredIngestionLimits.DefaultMaximumDocumentBindingReplyBytes)
     {
         if (response.IsSuccessStatusCode) return;
         var code = response.StatusCode switch
@@ -97,11 +100,11 @@ public sealed partial class StorageAscRemoteAdapter
             _ when (int)response.StatusCode >= 500 => "provider_unavailable",
             _ => "binding_refused"
         };
-        if (code != "forbidden" && response.Content.Headers.ContentLength is null or <= 4096)
+        if (code != "forbidden" && (response.Content.Headers.ContentLength is null || response.Content.Headers.ContentLength <= maximumReplyBytes))
         {
             try
             {
-                await response.Content.LoadIntoBufferAsync(4096, ct);
+                await response.Content.LoadIntoBufferAsync(maximumReplyBytes, ct);
                 using var body = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct),
                     new JsonDocumentOptions { MaxDepth = 8 }, ct);
                 if (body.RootElement.ValueKind == JsonValueKind.Object

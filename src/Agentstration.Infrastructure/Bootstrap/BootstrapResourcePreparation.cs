@@ -190,26 +190,11 @@ public sealed class BootstrapResourcePreparation(
             {
                 var address = Address(storageSelector, "Storage");
                 var storage = (await storages.GetExactAsync(address.ScopeRef, address.Namespace, address.Name, cancellationToken))?.Value;
-                if (storage is null)
-                {
-                    Defer("Storage", address);
-                    if (resource.Kind == "KnowledgeSource" && output["documentCollection"] is JsonValue name
-                        && planning.TryGetDocument("Storage", address.Name, address.Namespace.Value, out var plannedStorage)
-                        && (!plannedStorage.Definition.TryGetProperty("collections", out var collections)
-                            || collections.EnumerateArray().Count(item => item.GetProperty("name").GetString() == name.GetValue<string>()) != 1))
-                        throw new InvalidOperationException("bootstrap_collection_not_unique");
-                }
+                if (storage is null) Defer("Storage", address);
                 else
                 {
                     output["storage"] = Node(new StorageRevisionReference(new(address.ScopeRef, storage.Namespace, storage.Kind, storage.Name), storage.Uid,
                         storage.Generation, StorageDigests.Binding(storage.Definition)));
-                    if (resource.Kind == "KnowledgeSource" && output["documentCollection"] is JsonValue collection)
-                    {
-                        var matches = storage.Definition.Collections.Where(item => item.Name == collection.GetValue<string>()).ToArray();
-                        if (matches.Length != 1) throw new InvalidOperationException("bootstrap_collection_not_unique");
-                        output.Remove("documentCollection");
-                        output["documentCollectionUid"] = JsonValue.Create(matches[0].Uid);
-                    }
                     fingerprints.Add(output["storage"]!.ToJsonString());
                 }
             }

@@ -53,11 +53,11 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
     public StorageDocumentTarget Target(ResourceScopeRef consumer) => new(Reference, new(consumer, Storage.Address), Collection,
         Storage.Definition.Collections.Single(c => c.Uid == Collection).Policy);
     internal async Task<StructuredIngestionDesign> AdoptAsync(IServiceProvider services, ResourceScopeRef owner, string name,
-        SchemaBinding schema, IReadOnlyList<string> properties, string materializationPath = "", SchemaBinding? sharedModel = null)
+        SchemaBinding schema, IReadOnlyList<string> properties, string materializationPath = "", SchemaBinding? sharedModel = null, IReadOnlyList<PropertySelection>? selectedFields = null)
     {
         var models = services.GetRequiredService<IStructuredModelAuthoring>();
         var draft = new StructuredModelPreviewRequest(schema,
-            new(materializationPath, properties.Select(property => new PropertySelection(property)).ToArray()), "Record", "Records");
+            new(materializationPath, selectedFields ?? properties.Select(property => new PropertySelection(property)).ToArray()), "Record", "Records");
         var preview = await models.PreviewAsync(draft, default);
         Assert.IsNotNull(preview.Model, JsonSerializer.Serialize(preview.Diagnostics));
         Assert.IsNotNull(preview.Mapping, JsonSerializer.Serialize(preview.Diagnostics));
@@ -178,7 +178,7 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
                             Secret = new(new(ResourceNamespace.Default, SecretResourceKinds.Secret, passwordSecret), owner) }]
                 }
             }, default)).Value;
-            var version = type.Definition.Versions.Single();
+            var version = type.Definition.Versions.Single(v => v.Version == (legacyCollections ? PostgreSqlStorageTypes.LegacyVersion : PostgreSqlStorageTypes.Version));
             var storage = (await services.GetRequiredService<StorageManagementService>().CreateAsync(new()
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -221,9 +221,12 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
         public AscDocumentError? Failure { get; set; }
         public AepStorageBindingRequest? Last { get; private set; }
         public IReadOnlyList<AepStorageTypeContribution> Contributions => PostgreSqlStorageTypes.Contributions;
+        public Func<AepStorageBindingRequest, CancellationToken, Task>? BeforeBindAsync { get; set; }
+
         public async ValueTask<AscDocumentBinding> CreateAsync(AepStorageBindingRequest request, ClaimsPrincipal caller, CancellationToken ct)
         {
             Configurations++; Last = request;
+            if (BeforeBindAsync is { } beforeBind) await beforeBind(request, ct);
             if (Failure is { } failure)
                 throw new AscException(failure.Code, failure.Message) { ProviderFailure = failure.ProviderFailure };
             var production = new PostgreSqlBindingFactory(new Options(), new Clients(secrets), limits: limits);

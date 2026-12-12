@@ -87,7 +87,7 @@ public sealed class RuntimeWorkerOperationGateway(
         }
         catch
         {
-            await RecordInterruptedModelCallAsync(request, call);
+            await RecordInterruptedModelCallAsync(request, call, messages, options);
             throw;
         }
         var contents = response.Messages.SelectMany(value => value.Contents).Select(ToContent).OfType<RuntimeGovernedModelContent>().ToArray();
@@ -104,8 +104,9 @@ public sealed class RuntimeWorkerOperationGateway(
             Succeeded = true,
             Model = result.ModelId,
             RequestedTools = contents.Any(value => value is RuntimeGovernedModelToolCall),
+            RequestedToolCallIds = RequestedToolIds(contents),
             Usage = new(result.InputTokens, result.OutputTokens, result.TotalTokens)
-        }, messages, cancellationToken);
+        }, messages, options, cancellationToken);
         return result;
     }
 
@@ -120,14 +121,17 @@ public sealed class RuntimeWorkerOperationGateway(
         var metadata = client.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
         var call = StartModelCall(request, metadata?.ContributionId);
         var messages = ToMessages(request.Messages);
+        var options = ToOptions(request);
+        var toolCallIds = new HashSet<Guid>();
         try
         {
-            await foreach (var update in client.GetStreamingResponseAsync(messages, ToOptions(request), cancellationToken))
+            await foreach (var update in client.GetStreamingResponseAsync(messages, options, cancellationToken))
             {
                 var usage = update.Contents.OfType<UsageContent>().Aggregate(new AgentExecutionUsage(),
                     (counts, report) => AddUsage(counts, new(ToInt32(report.Details.InputTokenCount),
                         ToInt32(report.Details.OutputTokenCount), ToInt32(report.Details.TotalTokenCount))));
                 var contents = update.Contents.Select(ToContent).OfType<RuntimeGovernedModelContent>().ToArray();
+                toolCallIds.UnionWith(RequestedToolIds(contents));
                 call = call with
                 {
                     Usage = AddUsage(call.Usage, usage),
@@ -137,24 +141,38 @@ public sealed class RuntimeWorkerOperationGateway(
                 yield return new RuntimeGovernedModelUpdate(contents, update.ModelId, update.FinishReason?.ToString(),
                     usage.InputTokens, usage.OutputTokens, metadata?.ContributionId, usage.TotalTokens);
             }
-            call = call with { Succeeded = true };
+            call = call with { Succeeded = true, RequestedToolCallIds = toolCallIds.ToArray() };
         }
         finally
         {
-            if (!call.Succeeded) await RecordInterruptedModelCallAsync(request, call);
+            if (!call.Succeeded) await RecordInterruptedModelCallAsync(request, call with { RequestedToolCallIds = toolCallIds.ToArray() }, messages, options);
         }
-        await RecordModelCallAsync(request, call, messages, cancellationToken);
+        await RecordModelCallAsync(request, call, messages, options, cancellationToken);
     }
 
     private RuntimeModelCall StartModelCall(RuntimeGovernedModelRequest request, string? provider) =>
         new(Guid.NewGuid(), request.Agent.AgentName, request.TurnId, timeProvider.GetUtcNow(), false, false,
             request.Messages.LastOrDefault()?.Contents.Any(value => value is RuntimeGovernedModelToolResult) == true,
-            new(), provider);
+            new(), provider)
+        {
+            ReceivedToolCallIds = request.Messages.SelectMany(message => message.Contents)
+                .OfType<RuntimeGovernedModelToolResult>().Select(result => RuntimeToolCallIdentity.FromModelCallId(result.CallId))
+                .Distinct().ToArray()
+        };
 
-    private async Task RecordModelCallAsync(RuntimeGovernedModelRequest request, RuntimeModelCall call, ChatMessage[] messages, CancellationToken cancellationToken)
+    private static Guid[] RequestedToolIds(IEnumerable<RuntimeGovernedModelContent> contents) =>
+        contents.OfType<RuntimeGovernedModelToolCall>().Select(call => RuntimeToolCallIdentity.FromModelCallId(call.CallId))
+            .Distinct().ToArray();
+
+    private async Task RecordModelCallAsync(RuntimeGovernedModelRequest request, RuntimeModelCall call, ChatMessage[] messages, ChatOptions options, CancellationToken cancellationToken)
     {
         if (request.RunId is not { } runId) return;
         var completedAt = timeProvider.GetUtcNow();
+        if (request.Options.PersistModelPrompt && request.AllowToolInputCapture)
+        {
+            var captured = await CaptureModelPromptAsync(request, runId, call.Id, messages, options, completedAt, cancellationToken);
+            call = call with { HasPrompt = captured };
+        }
         if (call.Succeeded)
         {
             var captured = await CaptureModelToolInputAsync(request, runId, call.Id, messages, completedAt, cancellationToken);
@@ -208,9 +226,39 @@ public sealed class RuntimeWorkerOperationGateway(
         }
     }
 
-    private async Task RecordInterruptedModelCallAsync(RuntimeGovernedModelRequest request, RuntimeModelCall call)
+    private async Task<bool> CaptureModelPromptAsync(RuntimeGovernedModelRequest request, string runId, Guid modelCallId,
+        ChatMessage[] messages, ChatOptions options, DateTimeOffset completedAt, CancellationToken cancellationToken)
     {
-        try { await RecordModelCallAsync(request, call, [], CancellationToken.None); }
+        if (captures is null || captureOptions is null) return false;
+
+        try
+        {
+            var prompt = JsonSerializer.Serialize(new
+            {
+                options.Instructions,
+                Messages = messages.Select(message => new
+                {
+                    Role = message.Role.Value,
+                    Content = message.Contents.OfType<TextContent>().Select(content => content.Text).ToArray()
+                }).Where(message => message.Content.Length > 0)
+            }, CaptureJson);
+            var owner = request.StepName is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun;
+            var payload = ToolResponseCapture.Bounded(prompt, captureOptions.MaximumResponseLength);
+            await captures.StoreModelPromptAsync(owner, request.ExecutionScopeRef, runId, modelCallId, payload, completedAt, cancellationToken);
+            return true;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning("Prompt for model call {ModelCallId} in run {RunId} could not be retained: {ErrorType}",
+                modelCallId, runId, exception.GetType().Name);
+            return false;
+        }
+    }
+
+    private async Task RecordInterruptedModelCallAsync(RuntimeGovernedModelRequest request, RuntimeModelCall call,
+        ChatMessage[] messages, ChatOptions options)
+    {
+        try { await RecordModelCallAsync(request, call, messages, options, CancellationToken.None); }
         catch (Exception exception)
         {
             logger.LogWarning("Model call {ModelCallId} in run {RunId} could not be recorded: {ErrorType}",
@@ -278,12 +326,15 @@ public sealed class RuntimeWorkerOperationGateway(
                 return await (artifactProcessing ?? throw new RuntimeGovernedOperationException("artifact_processing_unavailable", "Artifact processing is unavailable."))
                     .ExecuteToolAsync(run, request.Tool.ExternalId!, request.Arguments ?? JsonSerializer.SerializeToElement(new { }), cancellationToken);
             }
+            var invocationId = $"awp:{request.TurnAttemptId:D}:{request.ToolCallId:D}";
+            // AWP retains the request identity when retrying the same message.
+            if (request.InvocationRequestId is { } requestId)
+                invocationId = $"{invocationId}:{requestId:D}";
             return await toolExecution.ExecuteAsync(new ToolExecutionContext
             {
                 OwnerKind = request.StepExecutionId is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun,
                 ToolCallId = request.ToolCallId.ToString("D"),
-                InvocationId = request.DeferredInvocationId is { } deferred
-                    ? $"awp-deferred:{deferred:D}" : $"awp:{request.TurnAttemptId:D}:{request.ToolCallId:D}",
+                InvocationId = request.DeferredInvocationId is { } deferred ? $"awp-deferred:{deferred:D}" : invocationId,
                 ToolId = request.Tool.Id,
                 ToolNamespace = request.Tool.Namespace,
                 ToolName = request.Tool.Name,
@@ -333,7 +384,8 @@ public sealed class RuntimeWorkerOperationGateway(
                 exception.Code, request.TransientPayloads || request.DeferredInvocationId is not null ? exception.Code : exception.Message,
                 request.ExecutionScopeRef.Value, request.LogicalScopeRef?.Value,
                 request.RunId, request.Agent.AgentId, request.Tool.Id, request.ToolCallId, request.TurnAttemptId);
-            throw new RuntimeGovernedOperationException(exception.Code, request.TransientPayloads ? "Ephemeral execution failed." : exception.Message, exception);
+            throw new RuntimeGovernedOperationException(exception.Code, request.TransientPayloads ? "Ephemeral execution failed." : exception.Message, exception)
+            { IsPublicDiagnostic = exception.IsPublicDiagnostic && !request.TransientPayloads && !request.HasSecretInputs };
         }
     }
 

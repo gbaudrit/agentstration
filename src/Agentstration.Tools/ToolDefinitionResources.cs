@@ -276,9 +276,10 @@ public interface IToolDefinitionExecutor
 }
 
 public sealed class ToolDefinitionInvocationException(string code, string message, Exception? innerException = null)
-    : Exception(message, innerException)
+    : Exception(message, innerException), Agentstration.Runtime.Abstractions.IPublicToolDiagnostic
 {
     public string Code { get; } = code;
+    public bool IsPublicDiagnostic { get; init; }
 }
 
 public sealed record InternalMcpToolDefinition(

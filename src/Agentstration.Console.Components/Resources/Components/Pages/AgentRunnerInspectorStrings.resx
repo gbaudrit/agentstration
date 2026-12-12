@@ -60,6 +60,17 @@
   <data name="RunState.TimedOut" xml:space="preserve"><value>Timed out</value></data>
   <data name="ExecutionScope" xml:space="preserve"><value>Execution scope</value></data>
   <data name="DefinitionScope" xml:space="preserve"><value>Definition scope</value></data>
+  <data name="Tab.Activity" xml:space="preserve"><value>Activity</value></data>
+  <data name="Tab.Causality" xml:space="preserve"><value>Causality</value></data>
+  <data name="InvocationOrigin" xml:space="preserve"><value>Call origin</value></data>
+  <data name="RetrySource" xml:space="preserve"><value>Retry of run</value></data>
+  <data name="Origin.Console" xml:space="preserve"><value>Console</value></data>
+  <data name="Origin.Api" xml:space="preserve"><value>API</value></data>
+  <data name="Origin.WorkItem" xml:space="preserve"><value>Work item</value></data>
+  <data name="Origin.Flow" xml:space="preserve"><value>Flow</value></data>
+  <data name="RequestedByModel" xml:space="preserve"><value>Requested by the model</value></data>
+  <data name="ReturnedToModel" xml:space="preserve"><value>Results sent to the model</value></data>
+  <data name="OtherToolCalls" xml:space="preserve"><value>Other tool calls</value></data>
   <data name="RunState.WaitingForTool" xml:space="preserve"><value>Waiting for Tools</value></data>
   <data name="DeferredBatchWaiting" xml:space="preserve"><value>Worker released while waiting for {0} Tool call(s)</value></data>
   <data name="DeferredBatchResumed" xml:space="preserve"><value>Resumed on assignment attempt {0}</value></data>

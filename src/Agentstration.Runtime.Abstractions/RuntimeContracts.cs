@@ -568,6 +568,14 @@ public sealed class EmptyToolExecutionHookResolver : IToolExecutionHookResolver
         ValueTask.FromResult<IReadOnlyList<IToolExecutionHook>>([]);
 }
 
+/// <summary>Marks bounded invocation failures that a caller can use to correct a Tool request.</summary>
+public interface IPublicToolDiagnostic
+{
+    string Code { get; }
+    string Message { get; }
+    bool IsPublicDiagnostic { get; }
+}
+
 public sealed class ToolExecutionDeniedException(string hookId, string code, string message) : Exception(message)
 {
     public string HookId { get; } = hookId;

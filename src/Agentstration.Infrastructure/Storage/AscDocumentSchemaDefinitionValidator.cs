@@ -6,7 +6,7 @@ using Agentstration.Storage.Contracts;
 namespace Agentstration.Infrastructure.Storage;
 
 /// <summary>The versioned ASC document profile owns its schema subset, independent of product Schema resource formats.</summary>
-public sealed class AscDocumentSchemaDefinitionValidator : IStorageDefinitionValidator
+public sealed class AscDocumentSchemaDefinitionValidator(AscStructuredIngestionLimits? limits = null) : IStorageDefinitionValidator
 {
     public bool ValidatesDocumentSchemas(StorageTypeVersionDescriptor version) => version.Documents is not null && version.Asc?.Profile == AscDocuments.Profile;
 
@@ -18,11 +18,11 @@ public sealed class AscDocumentSchemaDefinitionValidator : IStorageDefinitionVal
             try
             {
                 var collection = definition.Collections[index];
-                DocumentModel.ValidateSchema(collection.Schema);
-                AscValidation.Require(DocumentModel.Type(DocumentSchema.Normalize(collection.Schema)) is null or "object",
+                DocumentModel.ValidateSchema(collection.Schema, limits: limits);
+                AscValidation.Require(DocumentModel.Type(DocumentSchema.Normalize(collection.Schema, limits)) is null or "object",
                     "unsupported_schema", "Collection documents must be JSON objects.");
                 if (collection.Policy.QueryProfiles?.Contains(ODataDocumentProfile.Id, StringComparer.Ordinal) == true)
-                    _ = new ODataDocumentProfile(collection.Schema);
+                    _ = new ODataDocumentProfile(collection.Schema, limits);
             }
             catch (AscException exception)
             {

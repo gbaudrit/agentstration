@@ -277,7 +277,12 @@ public sealed record AwpInvokeToolRequest(
     string ToolId,
     JsonElement? Arguments);
 
-public sealed record AwpInvokeToolResponse(DateTimeOffset ServerTime, JsonElement? Result);
+public sealed record AwpInvokeToolResponse(DateTimeOffset ServerTime, JsonElement? Result)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AwpToolDiagnostic? Diagnostic { get; init; }
+}
+public sealed record AwpToolDiagnostic(string Code, string Message);
 
 public sealed record AwpInvokeFlowToolRequest(
     AwpAssignmentCommandContext Context,

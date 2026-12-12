@@ -9,10 +9,9 @@ Knowledge Source in one application.
 | --- | --- |
 | `rss-2-0-actualites` | Google News RSS. Its XML adapter and materialization write one record per item to `RssItems`. |
 | `nantes-metropole-alertes` | Nantes Métropole OpenAPI. Its materialization writes one record per entry in `results` to `NantesAlerts`. |
-| `nantes-metropole-knowledge` | The Knowledge Source combines the two materialized sources and writes each snapshot to the `nantes-snapshots` collection in `nantes-metropole-knowledge-content`. |
+| `nantes-metropole-knowledge` | The Knowledge Source retains the two sealed acquisitions as separate contributions in each Snapshot. |
 
-Both Data Spaces share one PostgreSQL JSONB Storage. The Knowledge collection
-uses a separate PostgreSQL JSONB Storage on the same connection. Bootstrap
+Both DataSpaces share one PostgreSQL JSONB Storage. Bootstrap
 publishes the `get` Query against each adopted model and exposes it as a
 Tool in the source's managed ToolSet. Feed retrieval and Knowledge projection
 run when requested.
@@ -55,20 +54,18 @@ Optional keys under `Agentstration:Bootstrap:Parameters` have the following defa
    Tool and execute it with the default input to read the latest retained
    publication.
 3. Open **Nantes - Alertes et actualités** under **Knowledge Sources**.
-   **Definition → Storage** shows the JSONB destination and collection. Start a
-   projection under **Projections**, then inspect the snapshot and its provenance
-   under **Snapshots**. The projection uses recent successful acquisitions from
-   both bindings and requests a refresh when an input is missing or stale.
+   **Definition → Storage** shows that the projection retains existing publications.
+   Start a projection under **Projections**, then inspect both contributions and
+   their provenance under **Snapshots**. A missing or stale input can trigger a refresh.
+4. Under **Consultation**, select `actualites` and run
+   `{"$select":"title,publishedAt","$orderby":"publishedAt desc"}`.
+   Select `alertes` to query `titre` and order by `debut desc`. Publish the Knowledge
+   access Tools from **Tools** to use these same contributions from an Agent.
 
-Knowledge publishes both inputs together in one JSONB publication. The default
-limit is 10,000 documents per publication, subject to the applicable byte and
-execution budgets. If the combined result exceeds the count limit, the Snapshot
-retains the first documents in the order received. The projection is published
-with a warning that shows how many documents were omitted. Configure `Agentstration:StructuredIngestion:MaximumRecordsPerPublication`
-on the authority and PostgreSQL extension. Under **Projections**, open the
-global Flow as soon as the projection is admitted. It shows new acquisitions,
-transformation, projection and publication. Reused acquisitions appear under
-provenance. Where the provider reports counts, the publication step shows the
-documents prepared while sealing and Snapshot activation complete. Reapplying the same inputs skips installed resources and
-active Query exposures. Use a fresh seed to apply the JSONB Knowledge destination
-if this profile was previously installed with local Knowledge output.
+A Snapshot activates only after the projection has resolved its output. Each
+contribution retains its exact entity set, adopted revision and publication.
+Knowledge references both publications without writing or combining their rows.
+Open the global Flow from **Projections** to follow refresh and publication.
+Reused acquisitions appear under provenance. Applying this revised profile to a
+fresh database installs the DataSpace configuration. Bootstrap skip behavior on
+already-installed resources does not change their definitions.

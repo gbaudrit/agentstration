@@ -331,6 +331,7 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
         OperationCanceledException => (ToolExecutionFailureKind.Cancelled, ToolExecutionOutcomeKind.Cancelled, null),
         ToolExecutionDeniedException denied => (ToolExecutionFailureKind.Denied, ToolExecutionOutcomeKind.Denied, denied.Code),
         ToolExecutionHookException => (ToolExecutionFailureKind.Hook, ToolExecutionOutcomeKind.Failed, "tool_execution_hook_failed"),
+        IPublicToolDiagnostic { IsPublicDiagnostic: true } diagnostic => (ToolExecutionFailureKind.Provider, ToolExecutionOutcomeKind.Failed, diagnostic.Code),
         _ => (ToolExecutionFailureKind.Provider, ToolExecutionOutcomeKind.Failed, null)
     };
 

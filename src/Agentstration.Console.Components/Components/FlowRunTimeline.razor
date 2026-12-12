@@ -85,11 +85,12 @@
         <ol class="flow-timeline-list" aria-live="polite">
             @foreach (var item in Activity)
             {
-                <li class="flow-timeline-item @Tone(item)">
+                <li @key="(item.Scope, item.RunId, item.FirstSequence, item.Type)" class="flow-timeline-item @Tone(item)">
                     <time datetime="@item.Timestamp.ToString("O", CultureInfo.InvariantCulture)">@item.Timestamp.ToLocalTime().ToString("T", CultureInfo.CurrentCulture)</time>
                     <span class="flow-timeline-node"></span>
                     <div class="flow-timeline-content">
-                        <strong>@Title(item)</strong>
+                        var hasActivityLabels = ActivityLabels.TryGetValue(item.FirstSequence, out var labels);
+                        <strong>@(hasActivityLabels ? labels.Title : Title(item))</strong>
                         @if (item.IsTurn)
                         {
                             <div class="flow-turn-message @(item.IsCompleted ? "completed" : "streaming")">
@@ -111,11 +112,16 @@
                                     <span>@item.HandoffFrom</span><b aria-hidden="true">→</b><span>@item.HandoffTo</span>
                                 </div>
                             }
-                            @if (!string.IsNullOrWhiteSpace(item.Detail)) { <p>@item.Detail</p> }
-                            <small>#@item.FirstSequence · @EventTypeLabel(item.Type)</small>
+                            var detail = hasActivityLabels ? labels.Detail : item.Detail;
+                            @if (!string.IsNullOrWhiteSpace(detail)) { <p>@detail</p> }
+                            <small>#@item.FirstSequence@if (!hasActivityLabels) { <text> · @EventTypeLabel(item.Type)</text> }</small>
+                            @if (item.ModelPrompt is { } promptId)
+                            {
+                                <ToolResponseViewer ModelCallId="promptId" ShowPrompt="true" Owner="Owner" Scope="item.Scope" RunId="@item.RunId" />
+                            }
                             @if (item.ModelToolInput is { } modelCallId)
                             {
-                                <ToolResponseViewer @key="modelCallId" ModelCallId="modelCallId" Owner="ToolExecutionOwnerKind.FlowRun"
+                                <ToolResponseViewer @key="modelCallId" ModelCallId="modelCallId" Owner="Owner"
                                     Scope="item.Scope" RunId="@item.RunId" />
                             }
                         }
@@ -178,18 +184,20 @@
     private string EventCount(int count) => T(count == 1 ? "EventCount.One" : "EventCount.Many", count);
     private string DeltaCount(int count) => T(count == 1 ? "DeltaCount.One" : "DeltaCount.Many", count);
     private string HandoffCount(int count) => T(count == 1 ? "HandoffCount.One" : "HandoffCount.Many", count);
-    private string EventTypeLabel(FlowRunEventType value) => Localizer[$"EventType.{value}"];
+    private string EventTypeLabel(FlowRunEventType value) => Localizer[EventKey("EventType", value)];
     private TimelineView activeView;
     private string rawType = string.Empty;
     private int rawLimit = RawPageSize;
 
     [Parameter] public IReadOnlyList<FlowRunEvent> Events { get; set; } = [];
+    [Parameter] public IReadOnlyDictionary<long, (string Title, string Detail)> ActivityLabels { get; set; } = new Dictionary<long, (string, string)>();
     [Parameter] public bool IsLive { get; set; }
     [Parameter] public bool InferParticipantHandoffs { get; set; }
     [Parameter] public TimelineView? View { get; set; }
     [Parameter] public bool ShowHeader { get; set; } = true;
     [Parameter] public bool ShowNavigation { get; set; } = true;
     [Parameter] public bool Embedded { get; set; }
+    [Parameter] public ToolExecutionOwnerKind Owner { get; set; } = ToolExecutionOwnerKind.FlowRun;
     [Parameter] public IReadOnlyDictionary<string, string> ParticipantUrls { get; set; } = new Dictionary<string, string>(StringComparer.Ordinal);
 
     private TimelineView CurrentView => View ?? activeView;
@@ -314,8 +322,15 @@
         var subject = item.Type is FlowRunEventType.ParticipantTurnStarted or FlowRunEventType.ParticipantTurnCompleted
             ? item.StepId ?? T("Participant")
             : item.StepId ?? T("Step");
-        return T($"Event.{item.Type}", subject);
+        return T(EventKey("Event", item.Type), subject);
     }
+
+    private string EventKey(string prefix, FlowRunEventType type) =>
+        Owner == ToolExecutionOwnerKind.RuntimeRun && type is FlowRunEventType.FlowRunCreated or FlowRunEventType.FlowRunStarted
+            or FlowRunEventType.FlowRunCompleted or FlowRunEventType.FlowRunFailed
+            or FlowRunEventType.FlowRunCancelled or FlowRunEventType.FlowRunTimedOut
+            ? $"AgentActivity.{type}"
+            : $"{prefix}.{type}";
 
     private static string Tone(TimelineItem item) => item.IsTurn
         ? item.IsCompleted ? "flow-timeline-success" : "flow-timeline-info"
@@ -380,7 +395,9 @@
     {
         private readonly StringBuilder text = new();
         private TimelineItem(FlowRunEvent runEvent, bool isStream, bool isTurn, string initialText) { Type = runEvent.Type; Scope = runEvent.ScopeRef; RunId = runEvent.RunId;
-            ModelToolInput = FlowModelCall.Read(runEvent) is { HasToolInput: true } call ? call.Id : null; StepId = runEvent.StepId; Timestamp = runEvent.Timestamp; FirstSequence = runEvent.Sequence; LastSequence = runEvent.Sequence; IsStream = isStream; IsTurn = isTurn; Turn = isTurn ? PayloadInt(runEvent.Payload, "turn") : null; text.Append(initialText); Detail = isStream || isTurn ? string.Empty : initialText; HandoffFrom = PayloadString(runEvent.Payload, "from") ?? (runEvent.Type == FlowRunEventType.ParticipantHandoff ? runEvent.StepId : null); HandoffTo = PayloadString(runEvent.Payload, "to"); DeltaCount = isStream ? 1 : 0; }
+            var call = FlowModelCall.Read(runEvent);
+            ModelToolInput = call is { HasToolInput: true } ? call.Id : null;
+            ModelPrompt = call is { HasPrompt: true } ? call.Id : null; StepId = runEvent.StepId; Timestamp = runEvent.Timestamp; FirstSequence = runEvent.Sequence; LastSequence = runEvent.Sequence; IsStream = isStream; IsTurn = isTurn; Turn = isTurn ? PayloadInt(runEvent.Payload, "turn") : null; text.Append(initialText); Detail = isStream || isTurn ? string.Empty : initialText; HandoffFrom = PayloadString(runEvent.Payload, "from") ?? (runEvent.Type == FlowRunEventType.ParticipantHandoff ? runEvent.StepId : null); HandoffTo = PayloadString(runEvent.Payload, "to"); DeltaCount = isStream ? 1 : 0; }
         public FlowRunEventType Type { get; }
         public string? StepId { get; }
         public DateTimeOffset Timestamp { get; }
@@ -398,6 +415,7 @@
         public ResourceScopeRef Scope { get; }
         public string RunId { get; }
         public Guid? ModelToolInput { get; }
+        public Guid? ModelPrompt { get; }
         public static TimelineItem Stream(FlowRunEvent runEvent, string text) => new(runEvent, true, false, text);
         public static TimelineItem ParticipantTurn(FlowRunEvent runEvent) => new(runEvent, false, true, string.Empty);
         public static TimelineItem Event(FlowRunEvent runEvent, string detail) => new(runEvent, false, false, detail);

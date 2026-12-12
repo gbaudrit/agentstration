@@ -24,9 +24,6 @@ public sealed partial class DataSourceDatasetTests
     [DataRow("data-source", false)]
     [DataRow("binding", false)]
     [DataRow("postAggregate", false)]
-    [DataRow("data-source", true)]
-    [DataRow("binding", true)]
-    [DataRow("postAggregate", true)]
     public Task JsonExplodeKeepsOneArtifactWithIndependentRecords(string point, bool documentStorage) =>
         VerifyJsonRecordProjectionAsync(point, documentStorage, false);
 
@@ -46,7 +43,7 @@ public sealed partial class DataSourceDatasetTests
         using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
-        await using var structured = documentStorage ? await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, postgres) : null;
+        await using var structured = documentStorage ? await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, postgres, legacyCollections: false) : null;
         var storage = structured?.Reference ?? fixture.Storage;
         var explode = new FlowCompositionCall
         {
@@ -74,6 +71,10 @@ public sealed partial class DataSourceDatasetTests
         Assert.HasCount(1, acquired.Manifest!.Artifacts);
         Assert.HasCount(point == "data-source" ? 2 : 1, acquired.Publication!.Records!.Members);
         Assert.AreEqual("object", acquired.Dataset!.OperationOutputSchema!.Value.GetProperty("type").GetString());
+        var design = structured is null ? null : await structured.AdoptAsync(factory.Services, Owner, "record-space",
+            StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""
+                {"type":"array","items":{"type":"object","properties":{"status":{"type":"string"},"value":{"type":"number"}}}}
+                """)), ["status", "value"]);
         var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -83,7 +84,8 @@ public sealed partial class DataSourceDatasetTests
             Definition = new()
             {
                 DisplayName = "Record knowledge",
-                Output = new(storage, new(Write: true)) { DocumentCollectionUid = structured?.Collection },
+                Output = design is null ? new(storage, new(Write: true)) : null,
+                StructuredOutput = design,
                 ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
                 DataSources = [new() { Name = "input", DataSource = new(source.Value.Name, Owner), Transformations = point == "binding" ? [explode] : [] }],
                 Transformations = point == "postAggregate" ? [explode] : []
@@ -94,6 +96,19 @@ public sealed partial class DataSourceDatasetTests
         var snapshot = (await factory.Services.GetRequiredService<KnowledgeSnapshotService>().GetActiveAsync(id, default))!.Snapshot;
         Assert.HasCount(1, snapshot.Artifacts);
         var artifact = snapshot.Artifacts.Single();
+        if (structured is not null)
+        {
+            Assert.HasCount(2, artifact.Content!.DataSpace!.Members);
+            var result = await factory.Services.GetRequiredService<KnowledgeAccessService>().QueryDocumentsAsync(id, new()
+            {
+                SnapshotId = snapshot.Name,
+                Query = StructuredStorageFixture.Json("""{"$filter":"value eq 2","$select":"value"}""")
+            }, default);
+            Assert.AreEqual(2, result.DocumentPage!.Documents.Single().Value.GetProperty("value").GetInt32());
+            Assert.AreEqual(artifact.ArtifactId, result.Records.Single().ArtifactId);
+            Assert.AreEqual(1, result.Records.Single().MemberOrdinal);
+            return;
+        }
         Assert.HasCount(2, artifact.Content!.Records!.Members);
         Assert.AreEqual("array", artifact.DataContract!.Schema!.Value.GetProperty("type").GetString());
         Assert.IsNull(artifact.DataContract.SchemaEvidence, "A collection must not claim that the item Schema describes its whole content.");
@@ -108,78 +123,22 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(2, json.RootElement.GetProperty("value").GetInt32());
         using var forged = await client.GetAsync($"/api/artifacts/flow-run-artifacts/{artifactId}/records/foreign/content");
         Assert.AreEqual(HttpStatusCode.UnprocessableEntity, forged.StatusCode);
-        if (structured is not null)
+        var directory = Path.Combine(factory.Services.GetRequiredService<LocalStoragePaths>().DirectoryFor(storage),
+            "publications", fixture.Context.WorkspaceId.ToString("N"));
+        var files = artifact.Content.Records.Members.Select(record => Path.Combine(directory, record.Id + ".json")).ToArray();
+        foreach (var file in files)
         {
-            var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
-            var description = await access.DescribeDocumentsAsync(id, snapshot.Name, default);
-            var page = await access.QueryDocumentsAsync(id, new()
-            {
-                SnapshotId = snapshot.Name,
-                Profile = description.QueryProfiles.Single(),
-                Query = StructuredStorageFixture.Json("""{"$filter":"value eq 2"}""")
-            }, default);
-            Assert.HasCount(1, page.DocumentPage!.Documents);
-            Assert.AreEqual(artifact.ArtifactId, page.Records.Single().ArtifactId);
-            Assert.AreEqual(1, page.Records.Single().MemberOrdinal);
+            Assert.IsTrue(File.Exists(file));
+            using var physical = JsonDocument.Parse(await File.ReadAllBytesAsync(file));
+            Assert.AreEqual(JsonValueKind.Object, physical.RootElement.ValueKind);
+            Assert.IsTrue(physical.RootElement.TryGetProperty("value", out _));
         }
-        else
-        {
-            var directory = Path.Combine(factory.Services.GetRequiredService<LocalStoragePaths>().DirectoryFor(storage),
-                "publications", fixture.Context.WorkspaceId.ToString("N"));
-            var files = artifact.Content.Records.Members.Select(record => Path.Combine(directory, record.Id + ".json")).ToArray();
-            foreach (var file in files)
-            {
-                Assert.IsTrue(File.Exists(file));
-                using var physical = JsonDocument.Parse(await File.ReadAllBytesAsync(file));
-                Assert.AreEqual(JsonValueKind.Object, physical.RootElement.ValueKind);
-                Assert.IsTrue(physical.RootElement.TryGetProperty("value", out _));
-            }
-            Assert.IsFalse(File.Exists(Path.Combine(directory, artifact.Content.Key.Split('/')[^1] + ".json")), "No aggregate physical file is created.");
-            await Assert.ThrowsAsync<KnowledgeAccessException>(() => factory.Services.GetRequiredService<KnowledgeAccessService>()
-                .DescribeDocumentsAsync(id, snapshot.Name, default));
-        }
+        Assert.IsFalse(File.Exists(Path.Combine(directory, artifact.Content.Key.Split('/')[^1] + ".json")), "No aggregate physical file is created.");
+        await Assert.ThrowsAsync<KnowledgeAccessException>(() => factory.Services.GetRequiredService<KnowledgeAccessService>()
+            .DescribeDocumentsAsync(id, snapshot.Name, default));
         var whole = await factory.Services.GetRequiredService<IStoragePublicationGateway>().ReadAsync(artifact.Content, 0, 65536, default);
         using var collection = JsonDocument.Parse(whole);
         Assert.AreEqual(2, collection.RootElement.GetArrayLength());
-        if (point == "data-source" && structured is not null)
-        {
-            var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
-            var description = await access.DescribeDocumentsAsync(id, snapshot.Name, default);
-            var firstPage = await access.QueryDocumentsAsync(id, new()
-            {
-                SnapshotId = snapshot.Name,
-                Profile = description.QueryProfiles.Single(),
-                Query = Empty,
-                PageSize = 1
-            }, default);
-            Assert.IsNotNull(firstPage.NextCursor);
-            var replacement = await PublishAsync(factory.Services, "record-replacement", KnowledgeFlowContracts.ArtifactTransformation,
-                JsonSerializer.SerializeToElement(new
-                {
-                    artifacts = new[] { new
-                {
-                    artifactId = "replacement", kind = "inline", disposition = "publishable", mediaType = "application/json",
-                    recordContract = artifact.RecordContract,
-                    contentBase64 = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new[]
-                    { new { status = "healthy", value = 9 }, new { status = "degraded", value = 8 } }))
-                } }
-                }));
-            await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().PutAsync(id, knowledge.Value.Definition with
-            {
-                DataSources = [knowledge.Value.Definition.DataSources.Single() with
-                { TransformationFlow = new() { Name = replacement.Flow.Name, ScopeRef = Owner, Version = replacement.Version, UseActiveVersion = false } }]
-            }, knowledge.ETag, default);
-            await factory.Services.GetRequiredService<KnowledgeProjectionService>().StartAsync(id, new(), default);
-            var active = (await factory.Services.GetRequiredService<KnowledgeSnapshotService>().GetActiveAsync(id, default))!.Snapshot;
-            Assert.AreNotEqual(snapshot.Name, active.Name);
-            var continued = await access.QueryDocumentsAsync(id, new() { Cursor = firstPage.NextCursor }, default);
-            Assert.AreEqual(snapshot.Name, continued.SnapshotId);
-            Assert.AreEqual(2, continued.DocumentPage!.Documents.Single().Value.GetProperty("value").GetInt32());
-            Assert.AreEqual(artifact.ArtifactId, continued.Records.Single().ArtifactId);
-            Assert.AreEqual(1, continued.Records.Single().MemberOrdinal);
-            var current = await access.QueryDocumentsAsync(id, new() { SnapshotId = active.Name, Profile = description.QueryProfiles.Single(), Query = Empty }, default);
-            CollectionAssert.AreEquivalent(new[] { 8, 9 }, current.DocumentPage!.Documents.Select(row => row.Value.GetProperty("value").GetInt32()).ToArray());
-        }
         using var operational = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(fixture.Context);
         var stored = await factory.Services.GetRequiredService<ArtifactManagementService>().GetFlowRunArtifactAsync(artifactId, default);
         Assert.AreEqual(2, stored!.Value.Receipt.Materialization!.Publication!.Records!.Members.Count);

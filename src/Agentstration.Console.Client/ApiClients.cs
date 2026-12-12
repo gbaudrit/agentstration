@@ -110,6 +110,8 @@ public interface IToolGovernanceAuditClient
 {
     Task<ToolResponseCapture> GetModelInputAsync(ToolExecutionOwnerKind ownerKind, string runId, ResourceScopeRef scopeRef,
         Guid modelCallId, CancellationToken cancellationToken);
+    Task<ToolResponseCapture> GetModelPromptAsync(ToolExecutionOwnerKind ownerKind, string runId, ResourceScopeRef scopeRef,
+        Guid modelCallId, CancellationToken cancellationToken);
     Task<ToolResponseCapture> GetResponseAsync(ToolExecutionOwnerKind ownerKind, string runId,
         ResourceScopeRef scopeRef, string toolCallId, string invocationId, CancellationToken cancellationToken);
 
