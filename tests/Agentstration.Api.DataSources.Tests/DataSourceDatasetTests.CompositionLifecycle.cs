@@ -21,7 +21,7 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    public async Task IndependentHistoryWindowsRetainExactContentUntilTheirDeadlineAndProtectTheLatestSuccess()
+    public async Task HistoryWindowsPreserveSnapshotReadUntilTheLeaseExpires()
     {
         var clock = new NativeAccessClock(TimeProvider.System.GetUtcNow());
         await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
@@ -91,7 +91,18 @@ public sealed partial class DataSourceDatasetTests
         await history.MaintainAsync(knowledge.Value, default);
         Assert.AreEqual(KnowledgeSnapshotLifecycleState.Superseded,
             (await snapshots.GetAsync(new(firstSnapshot.Snapshot.Name), default)).LifecycleState);
+        var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
+        var page = await access.ReadAsync(id, new() { SnapshotId = firstSnapshot.Snapshot.Name, MaxCharacters = 1 }, default);
+        Assert.IsNotNull(page.NextCursor);
+
         clock.Now = started.AddHours(2);
+        await history.MaintainAsync(knowledge.Value, default);
+        Assert.AreEqual(KnowledgeSnapshotLifecycleState.Retiring,
+            (await snapshots.GetAsync(new(firstSnapshot.Snapshot.Name), default)).LifecycleState);
+        var continuation = await access.ReadAsync(id, new() { Cursor = page.NextCursor }, default);
+        Assert.AreEqual(firstSnapshot.Snapshot.Name, continuation.SnapshotId);
+
+        clock.Now += factory.Services.GetRequiredService<KnowledgeAccessOptions>().SessionLifetime;
         await history.MaintainAsync(knowledge.Value, default);
         var retiredSnapshot = await snapshots.GetAsync(new(firstSnapshot.Snapshot.Name), default);
         Assert.AreEqual(KnowledgeSnapshotLifecycleState.Retired, retiredSnapshot.LifecycleState);

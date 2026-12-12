@@ -135,3 +135,43 @@ dotnet tests/Agentstration.Infrastructure.Tests/bin/Release/net10.0/Agentstratio
   --filter 'FullyQualifiedName~DataSourceArtifactExpansionTests' \
   --minimum-expected-tests 1 --progress off
 ```
+
+## Input freshness, retention windows and read leases
+
+The three hosted scenarios at `0b23a545` cover native acquisition refresh, independent retention windows and a cursor on a replaced Snapshot. Twelve unit cases and two component cases move the deterministic decisions into Fast. Two hosted witnesses retain the Flow worker, the storage provider and the actual cursor session.
+
+| Original behavior | Evidence in Fast | Retained integration evidence |
+| --- | --- | --- |
+| A native acquisition refreshes when its own TTL expires. A failed refresh can reuse only a retained acquisition within the configured maximum fallback age. | `KnowledgeInputFreshnessTests` verifies the exact TTL and fallback boundaries, the explicit acquisition pin, direct-input exclusion and validation of a fallback ceiling against the source TTL. The existing `KnowledgeFreshnessTests` cover the legacy binding age calculation. | `SourceTtlRefreshesBeforeFallbackAndRejectsAnOverAgeFallback` keeps the real acquisition reuse and refresh, parent Flow evidence, publication failure and persisted active Snapshot. It checks refusal after the fallback window and the access policy for reading the expired active Snapshot. |
+| Acquisition and Snapshot retention have independent deadlines. Cleanup protects the latest success and keeps historical metadata after retirement. | `HistoryWindowsExpireIndependentlyAndProtectTheLatestSuccess` runs actual `SourceHistoryMaintenance` at a tick before and at each deadline. It checks the calls for the exact publication references, preservation of metadata and protection of the current acquisition and active Snapshot. | `HistoryWindowsPreserveSnapshotReadUntilTheLeaseExpires` uses real publication references and keeps the physical read checks before and after each retirement. It verifies the effective publication budget, preserved historical Snapshot and the latest active result. |
+| A read session on the old Snapshot protects its bytes during replacement. Cleanup can progress beyond an already retired batch head. | `CleanupSkipsAlreadyRetiredMetadataAndWaitsForTheExactReadLeaseExpiry` seeds sixteen retired entries, verifies the retirement claim with a live session, then verifies one retirement at the exact expiration tick. | The same hosted history witness opens a cursor on the superseded Snapshot just before its deadline, follows that cursor once cleanup has claimed the content, then confirms physical retirement after the session expires. |
+
+`KnowledgeInputFreshness` separates the timestamp and binding decisions from the resolver that performs acquisition, retry and publication I/O. It uses the existing legacy freshness policy where applicable. The two component cases keep the real history maintenance and use a controlled `TimeProvider`. They reuse the existing memory store and use four Moq doubles for flow inventory, access decisions, Storage validation and publication retirement.
+
+### Focused lifecycle replay
+
+The before revision is `0b23a545`. Each selection ran in three fresh .NET 10 MSTest processes from Release builds on the same Debian 13 machine with the PostgreSQL opt-in unset. Wall time includes runner startup, fixture and execution. Restore and compilation are excluded. TRX confirms all selected cases passed. The hosting diagnostic hook counts host builds and successful starts.
+
+| Selection | Cases | Wall times | Median | Hosts built and started |
+| --- | ---: | --- | ---: | ---: |
+| Before, DataSources API | 3 | 30.215 s, 27.158 s, 27.378 s | 27.378 s | 3 |
+| After, DataSources API | 2 | 23.465 s, 23.346 s, 23.793 s | 23.465 s | 2 |
+| After, Infrastructure Fast | 14 | 0.702 s, 0.562 s, 0.586 s | 0.586 s | 0 |
+
+The sum of project medians fell from **27.378 s to 24.051 s**, a gain of **3.327 s (12.2%)** for the selected cases. The Fast result includes runner startup. The hosted result retains both the refresh and failure path and the two physical retention windows. The 14 new Fast cases and 13 existing freshness cases passed with four MSTest workers in method-level parallel mode.
+
+A temporary build treated the native acquisition as fresh at its exact TTL and kept a read lease active at its exact expiration. The two exact-TTL cases and the exact lease expiration case failed as expected. The two neighboring TTL cases passed. The experiment used copied sources and isolated binaries outside the checkout. The ordinary Fast build passed all five cases.
+
+From the repository root, build each revision in Release and run its corresponding filter against the built assembly three times. Add `--report-trx` to capture individual cases.
+
+```sh
+dotnet tests/Agentstration.Api.DataSources.Tests/bin/Release/net10.0/Agentstration.Api.DataSources.Tests.dll \
+  --filter 'FullyQualifiedName~SourceTtlRefreshesBeforeFallbackAndRejectsAnOverAgeFallback|FullyQualifiedName~IndependentHistoryWindowsRetainExactContentUntilTheirDeadlineAndProtectTheLatestSuccess|FullyQualifiedName~ReplacementRetiresOldContentOnlyAfterTheSnapshotReadLeaseExpires' \
+  --minimum-expected-tests 3 --progress off
+dotnet tests/Agentstration.Api.DataSources.Tests/bin/Release/net10.0/Agentstration.Api.DataSources.Tests.dll \
+  --filter 'FullyQualifiedName~SourceTtlRefreshesBeforeFallbackAndRejectsAnOverAgeFallback|FullyQualifiedName~HistoryWindowsPreserveSnapshotReadUntilTheLeaseExpires' \
+  --minimum-expected-tests 2 --progress off
+dotnet tests/Agentstration.Infrastructure.Tests/bin/Release/net10.0/Agentstration.Infrastructure.Tests.dll \
+  --filter 'FullyQualifiedName~KnowledgeInputFreshnessTests|FullyQualifiedName~HistoryWindowsExpireIndependentlyAndProtectTheLatestSuccess|FullyQualifiedName~CleanupSkipsAlreadyRetiredMetadataAndWaitsForTheExactReadLeaseExpiry' \
+  --minimum-expected-tests 14 --progress off
+```
