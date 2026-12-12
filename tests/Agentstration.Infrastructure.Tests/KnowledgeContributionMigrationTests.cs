@@ -65,8 +65,14 @@ public sealed partial class KnowledgeMetadataTests
             SourceUid = source.Uid,
             DisplayName = source.Definition.DisplayName,
             Version = "1.0.0",
-            Proposal = new() { SourceUid = source.Uid, SourceGeneration = source.Generation, Digest = "proposal",
-                ToolSetName = "knowledge", Tools = [QueryTool(alertArtifact.Contribution!), QueryTool(newsArtifact.Contribution!)] }
+            Proposal = new()
+            {
+                SourceUid = source.Uid,
+                SourceGeneration = source.Generation,
+                Digest = "proposal",
+                ToolSetName = "knowledge",
+                Tools = [QueryTool(alertArtifact.Contribution!), QueryTool(newsArtifact.Contribution!)]
+            }
         });
         foreach (var (artifact, label, date, foreign) in new[]
         {
@@ -86,7 +92,8 @@ public sealed partial class KnowledgeMetadataTests
 
             var unknown = await Assert.ThrowsExactlyAsync<KnowledgeAccessException>(() => access.QueryDocumentsAsync(f.Id, new()
             {
-                SnapshotId = snapshot.Name, Contribution = selection,
+                SnapshotId = snapshot.Name,
+                Contribution = selection,
                 Query = JsonSerializer.SerializeToElement(new Dictionary<string, string> { ["$select"] = foreign })
             }, default));
             Assert.AreEqual("invalid_query", unknown.Code);
@@ -108,15 +115,26 @@ public sealed partial class KnowledgeMetadataTests
                 """);
             var address = new ScopedResourceAddress(owner, ResourceNamespace.Default, DataSpaceResourceKinds.DataSpace, input.BindingName);
             var content = artifact.Content!;
-            var publication = content.DataSpace! with { Address = address, DataSpaceUid = Guid.NewGuid(), ModelRevisionUid = Guid.NewGuid(),
-                EntitySetUid = Guid.NewGuid(), ModelDigest = AscStructuredEvidence.Digest(model) };
+            var publication = content.DataSpace! with
+            {
+                Address = address,
+                DataSpaceUid = Guid.NewGuid(),
+                ModelRevisionUid = Guid.NewGuid(),
+                EntitySetUid = Guid.NewGuid(),
+                ModelDigest = AscStructuredEvidence.Digest(model)
+            };
             var revision = new DataSpaceModelRevision(publication.ModelRevisionUid, "1.0.0",
                 new("/model", "csdl-json", "4.01", model, publication.ModelDigest), [new(publication.EntitySetUid, "Records")], f.Clock.GetUtcNow());
             f.Store.Add(new DataSpaceResource
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = address.Kind, Metadata = new() { Name = address.Name },
-                ScopeRef = owner, Uid = publication.DataSpaceUid, Generation = 1,
-                Definition = new(input.BindingName, content.Target.Storage), ModelRevisions = [revision]
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = address.Kind,
+                Metadata = new() { Name = address.Name },
+                ScopeRef = owner,
+                Uid = publication.DataSpaceUid,
+                Generation = 1,
+                Definition = new(input.BindingName, content.Target.Storage),
+                ModelRevisions = [revision]
             });
             policy.Setup(port => port.EvaluateAsync(new(publication.DataSpaceUid, owner, address.Namespace, address.Kind, 1),
                 owner, ResourceAccessAction.Use, default)).ReturnsAsync(new ResourceAccessDecision(true, ResourceAccessDecisionReasons.SameScope));
@@ -137,9 +155,14 @@ public sealed partial class KnowledgeMetadataTests
 
         static KnowledgeToolProposal QueryTool(KnowledgeContributionSelection selection) => new()
         {
-            Route = selection.BindingName + ".query", DefinitionName = selection.BindingName + "-query",
-            DisplayName = selection.BindingName, Description = "Query this contribution.", Operation = KnowledgeSourceOperation.StructuredQuery,
-            Contribution = selection, InputSchema = JsonSerializer.SerializeToElement(new { type = "object" }), ContractDigest = "contract"
+            Route = selection.BindingName + ".query",
+            DefinitionName = selection.BindingName + "-query",
+            DisplayName = selection.BindingName,
+            Description = "Query this contribution.",
+            Operation = KnowledgeSourceOperation.StructuredQuery,
+            Contribution = selection,
+            InputSchema = JsonSerializer.SerializeToElement(new { type = "object" }),
+            ContractDigest = "contract"
         };
 
         static ResolvedKnowledgeDataSourceBinding Pin(KnowledgeProjectionInputEvidence input, KnowledgeSnapshotArtifact artifact)
@@ -147,9 +170,14 @@ public sealed partial class KnowledgeMetadataTests
             var publication = artifact.Content!.DataSpace!;
             return new()
             {
-                BindingName = input.BindingName, DataSourceUid = input.DataSourceUid, DataSourceName = input.DataSourceName,
-                DataSourceNamespace = input.DataSourceNamespace, DataSourceScopeRef = input.DataSourceScopeRef, DataSourceGeneration = input.DataSourceGeneration,
-                DataSpace = new(publication.Address, publication.DataSpaceUid, publication.ModelRevisionUid), EntitySetUid = publication.EntitySetUid
+                BindingName = input.BindingName,
+                DataSourceUid = input.DataSourceUid,
+                DataSourceName = input.DataSourceName,
+                DataSourceNamespace = input.DataSourceNamespace,
+                DataSourceScopeRef = input.DataSourceScopeRef,
+                DataSourceGeneration = input.DataSourceGeneration,
+                DataSpace = new(publication.Address, publication.DataSpaceUid, publication.ModelRevisionUid),
+                EntitySetUid = publication.EntitySetUid
             };
         }
 

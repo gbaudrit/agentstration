@@ -45,7 +45,8 @@ public sealed partial class KnowledgeMetadataTests
         var binding = new KnowledgeDataSourceBinding { Name = "input", DataSource = new(dependency.DataSourceName, owner), MaximumAge = TimeSpan.FromHours(1) };
         var flow = new ResolvedKnowledgeFlowBinding("knowledge-projection-builtin", ResourceNamespace.Default, "1", false,
             JsonSerializer.SerializeToElement(new { type = "object" }), KnowledgeBuiltinSchemas.ArtifactManifestOutput,
-            KnowledgeFlowContracts.Projection) { ScopeRef = owner };
+            KnowledgeFlowContracts.Projection)
+        { ScopeRef = owner };
         var source = f.Source with
         {
             Definition = f.Source.Definition with { DataSources = [binding], ProjectionFlow = new() { Name = flow.Name, ScopeRef = owner } },
