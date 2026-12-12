@@ -18,7 +18,7 @@ namespace Agentstration.Infrastructure.Tests;
 
 [TestClass]
 [TestCategory("Component")]
-public sealed class SourceSampleLifecycleTests
+public sealed partial class SourceSampleLifecycleTests
 {
     private static readonly ReplaySourceSampleRequest Replay = new(ResourceNamespace.Default, []);
 
@@ -134,16 +134,13 @@ public sealed class SourceSampleLifecycleTests
 
     private sealed class Fixture
     {
-        private readonly Mock<IAuthorizationService> authorization = new(MockBehavior.Loose);
-        private readonly ResourceScopeRef scope;
-
-        public Fixture(TimeProvider? storageClock = null)
+        public Fixture(TimeProvider? storageClock = null, bool instance = false)
         {
-            scope = ResourceScopeRef.Workspace(Owner.WorkspaceId);
+            Scope = instance ? ResourceScopeRef.Instance : ResourceScopeRef.Workspace(Owner.WorkspaceId);
+            var scope = Scope;
             Store = new(new DirectExecutionPayloadPersistence(storageClock ?? Clock));
-            var resources = new MemoryResourceStore(Context);
+            Resources = new(Context);
             var hierarchy = new DescendantResourceUseAuthorizer(null!);
-            var access = new Mock<IResourceAccessPolicyService>(MockBehavior.Loose);
             var serviceType = new ConnectedServiceTypeResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -170,7 +167,7 @@ public sealed class SourceSampleLifecycleTests
                 },
                 ObservedState = new() { Availability = ConnectedServiceAvailability.Ready, ObservedAt = Clock.Now }
             };
-            var operationType = new ConnectedServiceOperationTypeResource
+            OperationType = new ConnectedServiceOperationTypeResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = ConnectedServiceResourceKinds.ConnectedServiceOperationType,
@@ -184,8 +181,8 @@ public sealed class SourceSampleLifecycleTests
                     PreferredVersion = "1.0.0",
                     Versions = [new("1.0.0", "operation-schema", Json("{}"), ConnectedServiceOperationInteraction.RequestResponse, new("read", "1"))
                     {
-                        Acquisition = new(new() { Flow = new("sample-acquisition", scope), FlowUid = Guid.NewGuid(), Version = "1",
-                            DefinitionHash = "acquisition-definition", Contract = "sample-acquisition" })
+                        Acquisition = new(new() { Flow = new("sample-acquisition", scope), FlowUid = Guid.NewGuid(), Version = "1.0.0",
+                            DefinitionHash = "acquisition-definition", Contract = DataSourceDatasetCompositionService.FlowContract })
                     }]
                 }
             };
@@ -205,7 +202,7 @@ public sealed class SourceSampleLifecycleTests
                     ExternalId = "read",
                     DefinitionDigest = "read-definition",
                     Service = new() { Service = new(provider.Address, scope), ServiceUid = provider.Uid, Generation = provider.Generation },
-                    Type = new() { Type = new(operationType.Name, scope, operationType.Namespace), TypeUid = operationType.Uid, Version = "1.0.0", SchemaDigest = "operation-schema" },
+                    Type = new() { Type = new(OperationType.Name, scope, OperationType.Namespace), TypeUid = OperationType.Uid, Version = "1.0.0", SchemaDigest = "operation-schema" },
                     Definition = Json("""
                         {
                           "readOnly": true,
@@ -227,28 +224,33 @@ public sealed class SourceSampleLifecycleTests
                     }
                 }
             };
-            foreach (var resource in new Resource[] { serviceType, provider, operationType, operation })
+            foreach (var resource in new Resource[] { serviceType, provider, OperationType, operation })
             {
-                resources.Add(resource);
-                access.Setup(port => port.EvaluateAsync(new(resource.Uid, scope, resource.Namespace, resource.Kind, resource.Generation),
-                    scope, ResourceAccessAction.Use, It.IsAny<CancellationToken>())).ReturnsAsync(new ResourceAccessDecision(true, ResourceAccessDecisionReasons.SameScope));
+                Resources.Add(resource);
+                GrantUse(resource);
             }
             Acquisition = new(new(new(scope, operation.Namespace, operation.Kind, operation.Name), operation.Uid, operation.Generation,
                 operation.Definition.DefinitionDigest), Json("{}"));
 
             AllowExecution(Owner);
-            var connections = new ConnectedServiceManagementService(resources, null!, hierarchy, [], null!, null!, access.Object, Clock, Context);
-            var operationTypes = new ConnectedServiceOperationTypeManagementService(resources, null!, hierarchy, null!);
-            var operations = new ConnectedServiceOperationService(resources, null!, access.Object, hierarchy, connections, operationTypes, Context);
-            var formats = new SchemaFormatRegistry([new BuiltinJsonSchemaFormatHandler()]);
+            var connections = new ConnectedServiceManagementService(Resources, null!, hierarchy, [], null!, null!, Access.Object, Clock, Context);
+            var operationTypes = new ConnectedServiceOperationTypeManagementService(Resources, null!, hierarchy, null!);
+            Operations = new(Resources, null!, Access.Object, hierarchy, connections, operationTypes, Context);
             // These scenarios only capture raw responses and replay without transformation calls.
             var sequences = new SourceSequenceService(null!, null!, null!);
-            Service = new(Store, Executor.Object, operations, Context, Context, authorization.Object, formats, sequences, Clock,
-                null!, null!, resources, null!, null!);
+            Service = new(Store, Executor.Object, Operations, Context, Context, Authorization.Object, Formats, sequences, Clock,
+                null!, null!, Resources, null!, null!);
         }
 
+        public ResourceScopeRef Scope { get; }
         public RequestContext Owner { get; } = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         public CurrentRequestContext Context { get; } = new();
+        public MemoryResourceStore Resources { get; }
+        public Mock<IAuthorizationService> Authorization { get; } = new(MockBehavior.Loose);
+        public Mock<IResourceAccessPolicyService> Access { get; } = new(MockBehavior.Loose);
+        public ConnectedServiceOperationService Operations { get; }
+        public ConnectedServiceOperationTypeResource OperationType { get; }
+        public SchemaFormatRegistry Formats { get; } = new([new BuiltinJsonSchemaFormatHandler()]);
         public SampleClock Clock { get; } = new();
         public SourceSampleStore Store { get; }
         public SourceSampleService Service { get; }
@@ -256,11 +258,15 @@ public sealed class SourceSampleLifecycleTests
         public Mock<ISourceOperationSampleExecutor> Executor { get; } = new(MockBehavior.Loose);
 
         public void AllowExecution(RequestContext context) =>
-            authorization.Setup(port => port.EnsurePermissionAsync(context, AuthorizationPermissions.RunsExecute, It.IsAny<CancellationToken>()))
+            Authorization.Setup(port => port.EnsurePermissionAsync(context, AuthorizationPermissions.RunsExecute, It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
 
+        public void GrantUse(Resource resource) =>
+            Access.Setup(port => port.EvaluateAsync(new(resource.Uid, Scope, resource.Namespace, resource.Kind, resource.Generation),
+                Scope, ResourceAccessAction.Use, It.IsAny<CancellationToken>())).ReturnsAsync(new ResourceAccessDecision(true, ResourceAccessDecisionReasons.SameScope));
+
         public void ReturnResponse(SourceSample sample, string value) =>
-            Executor.Setup(port => port.ExecuteAsync(sample.Acquisition, scope, sample.Id, It.IsAny<CancellationToken>()))
+            Executor.Setup(port => port.ExecuteAsync(sample.Acquisition, Scope, sample.Id, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Json(value));
 
         public void VerifySingleAcquisition() =>

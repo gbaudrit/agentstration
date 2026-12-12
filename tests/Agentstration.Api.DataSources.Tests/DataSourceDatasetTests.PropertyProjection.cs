@@ -61,6 +61,8 @@ public sealed partial class DataSourceDatasetTests
 
         var samples = factory.Services.GetRequiredService<SourceSampleService>();
         var consumed = await samples.PrepareConsumedAsync(new(new(saved.Value.Name, Owner), acquisition.Name, acquisition.Namespace), default);
+        Assert.AreEqual(acquisition.Uid, consumed.ConsumedInput!.AcquisitionUid);
+        Assert.AreEqual(acquisition.Content!.Sha256, consumed.ConsumedInput.Sha256);
         Assert.IsNotNull(consumed.Contract!.ArtifactContent);
         var bindingCall = new FlowCompositionCall
         {
@@ -81,6 +83,7 @@ public sealed partial class DataSourceDatasetTests
         };
         var prepared = await factory.Services.GetRequiredService<KnowledgePreviewService>().PrepareAsync(new(ResourceNamespace.Default, knowledge,
             new Dictionary<string, string> { ["news"] = consumed.Id }), default);
+        Assert.AreEqual(consumed.Id, prepared.Sample.InputSamples!["news"]);
         Assert.IsNotNull(prepared.Sample.Contract!.ArtifactContent);
         var entry = prepared.Sample.Value!.Value.GetProperty("artifacts")[0];
         var items = JsonSerializer.Deserialize<JsonElement>(Convert.FromBase64String(entry.GetProperty("contentBase64").GetString()!));
