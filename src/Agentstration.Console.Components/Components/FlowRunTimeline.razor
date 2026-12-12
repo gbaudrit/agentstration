@@ -85,11 +85,12 @@
         <ol class="flow-timeline-list" aria-live="polite">
             @foreach (var item in Activity)
             {
+                var hasActivityLabels = ActivityLabels.TryGetValue(item.FirstSequence, out var labels);
+                var detail = hasActivityLabels ? labels.Detail : item.Detail;
                 <li @key="(item.Scope, item.RunId, item.FirstSequence, item.Type)" class="flow-timeline-item @Tone(item)">
                     <time datetime="@item.Timestamp.ToString("O", CultureInfo.InvariantCulture)">@item.Timestamp.ToLocalTime().ToString("T", CultureInfo.CurrentCulture)</time>
                     <span class="flow-timeline-node"></span>
                     <div class="flow-timeline-content">
-                        var hasActivityLabels = ActivityLabels.TryGetValue(item.FirstSequence, out var labels);
                         <strong>@(hasActivityLabels ? labels.Title : Title(item))</strong>
                         @if (item.IsTurn)
                         {
@@ -112,9 +113,11 @@
                                     <span>@item.HandoffFrom</span><b aria-hidden="true">→</b><span>@item.HandoffTo</span>
                                 </div>
                             }
-                            var detail = hasActivityLabels ? labels.Detail : item.Detail;
                             @if (!string.IsNullOrWhiteSpace(detail)) { <p>@detail</p> }
-                            <small>#@item.FirstSequence@if (!hasActivityLabels) { <text> · @EventTypeLabel(item.Type)</text> }</small>
+                            <small>
+                                #@item.FirstSequence
+                                @if (!hasActivityLabels) { <text> · @EventTypeLabel(item.Type)</text> }
+                            </small>
                             @if (item.ModelPrompt is { } promptId)
                             {
                                 <ToolResponseViewer ModelCallId="promptId" ShowPrompt="true" Owner="Owner" Scope="item.Scope" RunId="@item.RunId" />
