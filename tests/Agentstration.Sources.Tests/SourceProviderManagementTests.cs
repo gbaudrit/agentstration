@@ -7,6 +7,8 @@ using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Sources;
 using Agentstration.Sources.Contracts;
+using Moq;
+using static Agentstration.TestFixtures.SourceManifestFixtures;
 
 namespace Agentstration.Management.Tests;
 
@@ -183,6 +185,40 @@ public sealed class SourceProviderManagementTests
         Assert.AreEqual("incompatible", incompatible.Status);
     }
 
+    [TestMethod]
+    public async Task BindingConfigurationRejectsDuplicateUnknownWrongKindAndMissingSelectionsAsync()
+    {
+        using var fixture = new Fixture();
+        await fixture.Registrations.CreateAsync(Extension(), default);
+        await fixture.SourceProviders.CreateAsync(SourceProvider(), default);
+        var (sources, bindings) = fixture.CreateBindingServices();
+        var imported = await sources.ImportYamlAsync(Manifest("1", "Published name", includeChannel: true), default);
+        var original = imported.Source.Configuration;
+        var selection = new SourceBindingSelection
+        {
+            Name = "git-distribution",
+            TargetKind = SourceKinds.SourceProvider,
+            Target = new ResourceReference("git-local", @namespace: ResourceNamespace.Default)
+        };
+
+        await AssertRejectedAsync("source_binding_selection_duplicate", [selection, selection]);
+        await AssertRejectedAsync("source_binding_selection_unknown", [selection with { Name = "other" }]);
+        await AssertRejectedAsync("source_binding_selection_kind_invalid", [selection with { TargetKind = "modelProvider" }]);
+        await AssertRejectedAsync("source_binding_provider_missing", [selection with { Target = new("missing") }]);
+
+        async Task AssertRejectedAsync(string code, IReadOnlyList<SourceBindingSelection> selections)
+        {
+            var error = await Assert.ThrowsExactlyAsync<SourceValidationException>(() => bindings.ConfigureAsync(
+                "agentstration", "official-samples", imported.Version.Uid, selections, original.ETag!, default));
+
+            Assert.AreEqual(code, error.Code);
+            var view = await sources.GetAsync("agentstration", "official-samples", default);
+            Assert.IsNotNull(view);
+            Assert.AreEqual(original.ETag, view.Configuration.ETag);
+            Assert.IsEmpty(view.Configuration.Definition.Bindings);
+        }
+    }
+
     private static ExtensionRegistrationResource Extension(ResourceScopeRef? scopeRef = null) => new()
     {
         ApiVersion = ResourceApiVersions.CoreV1,
@@ -217,16 +253,19 @@ public sealed class SourceProviderManagementTests
     {
         public static readonly Guid TenantId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         public static readonly Guid WorkspaceId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        private readonly CurrentRequestContext context;
+        private readonly IResourceReferenceResolver references;
+        private readonly ResourceScopeOperationService operations;
         private readonly IDisposable systemScope;
 
         public Fixture(IEnumerable<IExtensionInspector>? inspectors = null)
         {
-            var context = new CurrentRequestContext();
+            context = new CurrentRequestContext();
             systemScope = context.PushSystem();
             Store = new MemoryStore();
             var scopes = new TestScopeResolver();
-            var references = new ResourceReferenceResolver(Store, scopes);
-            var operations = new ResourceScopeOperationService(
+            references = new ResourceReferenceResolver(Store, scopes);
+            operations = new ResourceScopeOperationService(
                 context,
                 context,
                 null!,
@@ -240,6 +279,18 @@ public sealed class SourceProviderManagementTests
         public MemoryStore Store { get; }
         public ExtensionRegistrationManagementService Registrations { get; }
         public SourceProviderManagementService SourceProviders { get; }
+
+        public (SourceManagementService Sources, SourceBindingManagementService Bindings) CreateBindingServices()
+        {
+            var remoteManifests = new Mock<ISourceManifestRetriever>(MockBehavior.Strict);
+            var verificationIndex = new Mock<ISourceVerificationIndexProvider>(MockBehavior.Loose);
+            verificationIndex.Setup(index => index.GetAsync(CancellationToken.None))
+                .ReturnsAsync((VerifiedSourceIndexManifest?)null);
+            var sources = new SourceManagementService(Store, context, new SourceManifestReader(),
+                remoteManifests.Object, TimeProvider.System, operations, new SourceVerificationService(verificationIndex.Object, []));
+            return (sources, new SourceBindingManagementService(sources, Store, references, [], operations));
+        }
+
         public void Dispose() => systemScope.Dispose();
     }
 

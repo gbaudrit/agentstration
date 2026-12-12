@@ -3,6 +3,7 @@
     <Compile Include="../SourceManifestFixtures/SourceManifestFixtures.cs" Link="SourceManifestFixtures.cs" />
     <Compile Include="../SourceRegistryBehaviorFixtures/SourceRegistryBehaviorFixtures.cs" Link="SourceRegistryBehaviorFixtures.cs" />
     <ProjectReference Include="../../src/Agentstration.Sources/Agentstration.Sources.csproj" />
+    <PackageReference Include="Moq" />
     <ProjectReference Include="../../src/Agentstration.Extensions/Agentstration.Extensions.csproj" />
   </ItemGroup>
 </Project>

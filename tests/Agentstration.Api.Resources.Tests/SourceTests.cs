@@ -103,30 +103,6 @@ public sealed class SourceTests
     }
 
     [TestMethod]
-    public async Task ImportRejectsInvalidCompatibilityVersionsAndIntervalsAsync()
-    {
-        await using var fixture = await Fixture.CreateAsync();
-        using var system = fixture.Context.PushSystem();
-        var invalidVersion = Manifest("invalid", "Name", includeChannel: true)
-            .Replace("0.2.0-alpha.1", "0.02.0", StringComparison.Ordinal);
-        var versionError = await Assert.ThrowsExactlyAsync<SourceValidationException>(() =>
-            fixture.Service.ImportYamlAsync(invalidVersion, default));
-        Assert.AreEqual("source_compatibility_version_invalid", versionError.Code);
-
-        var missing = Manifest("missing", "Name", includeChannel: true)
-            .Replace("      compatibility:\n        agentstration:\n          minVersion: 0.2.0-alpha.1\n", string.Empty, StringComparison.Ordinal);
-        var missingError = await Assert.ThrowsExactlyAsync<SourceValidationException>(() =>
-            fixture.Service.ImportYamlAsync(missing, default));
-        Assert.AreEqual("source_channel_compatibility_missing", missingError.Code);
-
-        var invalidInterval = Manifest("interval", "Name", includeChannel: true)
-            .Replace("minVersion: 0.2.0-alpha.1", "minVersion: 0.2.0\n          maxVersionExclusive: 0.2.0-alpha.1", StringComparison.Ordinal);
-        var intervalError = await Assert.ThrowsExactlyAsync<SourceValidationException>(() =>
-            fixture.Service.ImportYamlAsync(invalidInterval, default));
-        Assert.AreEqual("source_compatibility_interval_invalid", intervalError.Code);
-    }
-
-    [TestMethod]
     public async Task CompatibilityIsRecalculatedAndBlocksRefreshAndCatalogConsumptionAsync()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -611,28 +587,6 @@ public sealed class SourceTests
             [Selection()], configured.Configuration.ETag!, default);
         Assert.IsFalse(unbound.Status.Ready);
         Assert.AreEqual("secret_binding_required", unbound.Status.Bindings.Single().Issues.Single().Code);
-    }
-
-    [TestMethod]
-    public async Task BindingConfigurationRejectsDuplicateUnknownWrongKindAndMissingSelectionsAsync()
-    {
-        await using var fixture = await Fixture.CreateAsync();
-        using var system = fixture.Context.PushSystem();
-        await fixture.CreateSourceProviderAsync();
-        var imported = await fixture.Service.ImportYamlAsync(Manifest("1", "Published name", includeChannel: true), default);
-        var etag = imported.Source.Configuration.ETag!;
-
-        await AssertCodeAsync("source_binding_selection_duplicate", [Selection(), Selection()]);
-        await AssertCodeAsync("source_binding_selection_unknown", [Selection() with { Name = "other" }]);
-        await AssertCodeAsync("source_binding_selection_kind_invalid", [Selection() with { TargetKind = "modelProvider" }]);
-        await AssertCodeAsync("source_binding_provider_missing", [Selection() with { Target = new("missing") }]);
-
-        async Task AssertCodeAsync(string code, IReadOnlyList<SourceBindingSelection> selections)
-        {
-            var exception = await Assert.ThrowsExactlyAsync<SourceValidationException>(() => fixture.Bindings.ConfigureAsync(
-                "agentstration", "official-samples", imported.Version.Uid, selections, etag, default));
-            Assert.AreEqual(code, exception.Code);
-        }
     }
 
     [TestMethod]

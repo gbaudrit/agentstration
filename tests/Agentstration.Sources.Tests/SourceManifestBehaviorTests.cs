@@ -73,6 +73,23 @@ public sealed class SourceManifestBehaviorTests
 
     [TestMethod]
     [TestCategory("Unit")]
+    [DataRow("0.2.0-alpha.1", "0.02.0", "source_compatibility_version_invalid")]
+    [DataRow("      compatibility:\n        agentstration:\n          minVersion: 0.2.0-alpha.1\n", "",
+        "source_channel_compatibility_missing")]
+    [DataRow("minVersion: 0.2.0-alpha.1", "minVersion: 0.2.0\n          maxVersionExclusive: 0.2.0-alpha.1",
+        "source_compatibility_interval_invalid")]
+    public void ReaderRejectsInvalidCompatibilityVersionsAndIntervals(string original, string replacement, string code)
+    {
+        var manifest = Manifest("invalid", "Name", includeChannel: true)
+            .Replace(original, replacement, StringComparison.Ordinal);
+
+        var error = Assert.ThrowsExactly<SourceValidationException>(() => new SourceManifestReader().Read(manifest));
+
+        Assert.AreEqual(code, error.Code);
+    }
+
+    [TestMethod]
+    [TestCategory("Unit")]
     public void CatalogManifestRejectsNonCanonicalAndMissingDefaultLocales()
     {
         var reader = new SourceCatalogManifestReader();

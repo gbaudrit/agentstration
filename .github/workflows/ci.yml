@@ -281,7 +281,7 @@ jobs:
             @{ Name = 'Agentstration.Api.Tests'; Tests = 40; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Api.Flows.Tests'; Tests = 80; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Api.Execution.Tests'; Tests = 58; Warning = 2048; Failure = 2432 },
-            @{ Name = 'Agentstration.Api.Resources.Tests'; Tests = 79; Warning = 2048; Failure = 2432 },
+            @{ Name = 'Agentstration.Api.Resources.Tests'; Tests = 77; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Api.DataSources.Tests'; Tests = 82; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Api.DataSources.Rss.Tests'; Tests = 3; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Api.Artifacts.Tests'; Tests = 38; Warning = 2048; Failure = 2432 },
