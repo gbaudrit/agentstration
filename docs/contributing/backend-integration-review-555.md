@@ -4,7 +4,7 @@ All **555 historical cases** were found in the Integration lane on `3e769301`. T
 
 The seven cases resolved in the protected provider and Utilities batches and the 24 split candidates addressed in the subsequent 50-case wave account for the difference between the earlier 586 and these 555. The completed 470-case host-free routing and the 11 remaining architecture decisions are tracked separately. [Migration plan](plan-transformation-tests-integration.md) · [Host-free routing](backend-host-free-routing.md)
 
-The first ASC batch resolves 20 of these decisions. The historical queue now contains **535 split candidates**, including **23 priority cases** from the original list of 43. The project and per-case tables record the baseline snapshot. [ASC batch results](#asc-batch-malformed-mcp-replies-and-utf-8)
+The ASC batch and subsequent Sources migration resolve 22 of these decisions. The historical queue now contains **533 split candidates**, including **21 priority cases** from the original list of 43. The project and per-case tables record the baseline snapshot. [ASC batch results](#asc-batch-malformed-mcp-replies-and-utf-8) · [Detailed review of the remaining 23 priorities](backend-integration-priorities-23.md)
 
 ## Proposed disposition
 

@@ -138,7 +138,7 @@ The Management budgets below use Release runs on Windows 11 10.0.26200 with .NET
 | `Agentstration.Api.Tests` | Pending after split | 2048 | 2432 | 40 |
 | `Agentstration.Api.Flows.Tests` | Pending after split | 2048 | 2432 | 80 |
 | `Agentstration.Api.Execution.Tests` | Pending after split | 2048 | 2432 | 58 |
-| `Agentstration.Api.Resources.Tests` | Pending after resource-family split | 2048 | 2432 | 79 |
+| `Agentstration.Api.Resources.Tests` | Pending after resource-family split | 2048 | 2432 | 77 |
 | `Agentstration.Api.DataSources.Tests` | Pending after resource-family split | 2048 | 2432 | 82 |
 | `Agentstration.Api.Artifacts.Tests` | Pending after resource-family split | 2048 | 2432 | 38 |
 | `Agentstration.Management.Api.Tests` | Historical consolidated baseline: 1784.1 | 1920 | 2560 | 124 |
@@ -200,7 +200,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Runtime.Tests` / `Agentstration.Runtime.Integration.Tests` | Fast / Integration | Orchestration and execution rules / SQLite reconstruction, worker lifecycle and service registration |
 | Split autonomous extension families | Fast / Integration | Foundry, LocalAI, LlamaCpp, Ollama, Git, Utilities, Crawl4AI, OpenApi and PostgreSql use `Agentstration.Extensions.<Family>.Tests` for direct contracts and `Agentstration.Extensions.<Family>.Integration.Tests` for boundaries such as a hosted manifest, a subprocess or an opt-in provider. [Image test inventory](extension-test-isolation.md) |
 | `Agentstration.ResourcePlanning.Tests` / `Agentstration.ResourcePlanning.Integration.Tests` | Fast / Integration | Plan and composition rules / persistence and SQLite-backed workflows |
-| `Agentstration.Sources.Tests`, `Agentstration.Work.Tests` | Fast | Source bindings and registry synchronization / work state and access rules |
+| `Agentstration.Sources.Tests`, `Agentstration.Work.Tests` | Fast | Source manifest and binding validation, registry synchronization / work state and access rules |
 | `Agentstration.Agents.Tests`, `Agentstration.Identity.Tests` | Fast | Agent definition, manifest and compilation / scoped request context |
 | `Agentstration.Tools.Mcp.Tests`, `Agentstration.Web.Hosting.Tests` | Fast | MCP tool catalogue decisions / startup admission and middleware using in-process contexts |
 | `Agentstration.Web.Ux.Tests` | Fast, ServerUx | HTML served by the startup waiting page. Run this project independently for the server UX suite. |

@@ -1,0 +1,121 @@
+# Targeted review of 23 priority backend integration cases
+
+These are the 23 open priorities after the 20 ASC migrations. The selection covers 18 methods in seven projects at `29a14735`. All 23 passed in a targeted Release replay. The host probe recorded **seven builds and starts across six cases**. The other 17 cases had zero host starts. Sixteen of those 17 initialize real SQLite as part of setup. The remaining case verifies the registered OIDC selector through dependency injection. [Original 555-case inventory](backend-integration-review-555.md)
+
+| Proposed action | Original cases |
+| --- | ---: |
+| Transfer the rule to Fast | **16** |
+| Split the rule and protect the real boundary with an integration witness | **4** |
+| Keep the current integration witness | **3** |
+
+The 16 transfer candidates include one direct parser and validator test and 15 in-process component cases. The four split cases contain several assertions each. The number of Fast tests and remaining hosts depends on how the integration witnesses are reused. The two retained hosted cases are the audit endpoint and server-side AEP options. OIDC is the third retained case and starts zero hosts.
+
+The two Sources cases have since moved to Fast. The original assessment below records the starting point. [Sources migration](#sources-migration)
+
+## Case-by-case assessment
+
+### Api.Flows (10 cases)
+
+**Destination** `Agentstration.Flows.Tests`.
+
+The three flags shown in the output-contract variants are direct input, caller-supplied output contract and an incompatible output already declared by the child, in that order.
+
+| Case | Action | Observable contract | Next evidence |
+| --- | --- | --- | --- |
+| [`CompositionParametersKeepTheirSmallerLiteralBudget`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Flows.Tests/FlowCompositionTests.cs#L80) | Component | The compiler rejects the literal parameter object containing a 65,536-character label. | Assert `flow_composition_parameters_invalid` at the composition entry point before child lookup. The existing generic payload-budget tests cover another limit. |
+| [`CompositionRejectsCyclesInvalidParametersAndIncompatibleChildContracts`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Flows.Tests/FlowCompositionTests.cs#L179) | Component | The real compiler distinguishes a wrong parameter type, a cycle back to the parent and an incompatible child contract. | Assert separate codes `flow_composition_value_invalid`, `flow_composition_cycle` and `flow_composition_contract_incompatible`. Parameterize the cases when the graph fixture makes the differences clear. |
+| [`CompositionTranslatesOutsideScopeReferencesIntoValidationFailures`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Flows.Tests/FlowCompositionTests.cs#L116) | Component | An explicitly referenced foreign workspace produces `flow_composition_child_unavailable`. | Use the real `FlowService` scope resolution. Supply exact Flow versions through the repository. Keep the existing route-level hierarchy and homonym tests. |
+| [`InvalidTransformationContractsCreateNeitherResourceNorDraft`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Flows.Tests/FlowTransformationDraftTests.cs#L79) unknown type | Component | An unknown JSON Schema type rejects the transformation draft. | Use the real draft service and validators. Assert `flow_transformation_contract_invalid` and observe both no Flow creation and no draft write. |
+| [`InvalidTransformationContractsCreateNeitherResourceNorDraft`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Flows.Tests/FlowTransformationDraftTests.cs#L79) empty oneOf | Component | An empty `oneOf` rejects the transformation draft. | Keep the same code and both no-write guarantees for this separate schema shape. |
+| [`OnlyGovernedBoundaryCallsCanSupplyAnUndeclaredOperationOutputContract`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Flows.Tests/FlowCompositionTests.cs#L39) (False,False,False) | Component | Indirect call without an output contract rejects the child. | Assert the real compiler emits `flow_composition_contract_incompatible`. |
+| [`OnlyGovernedBoundaryCallsCanSupplyAnUndeclaredOperationOutputContract`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Flows.Tests/FlowCompositionTests.cs#L39) (False,True,False) | Component | Giving an indirect call an output contract still rejects the child. | Use the same diagnostic. Treat the declaration and the direct-input flag as independent inputs. |
+| [`OnlyGovernedBoundaryCallsCanSupplyAnUndeclaredOperationOutputContract`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Flows.Tests/FlowCompositionTests.cs#L39) (True,False,False) | Component | Direct input alone does not supply the missing output contract. | Assert the same diagnostic with an empty literal-parameter object. |
+| [`OnlyGovernedBoundaryCallsCanSupplyAnUndeclaredOperationOutputContract`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Flows.Tests/FlowCompositionTests.cs#L39) (True,True,False) | Component | Direct input and an explicit compatible contract allow an otherwise undeclared output. | Assert the receipt retains the exact schema and the compiled `extensions` transformation has a schema. |
+| [`OnlyGovernedBoundaryCallsCanSupplyAnUndeclaredOperationOutputContract`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Flows.Tests/FlowCompositionTests.cs#L39) (True,True,True) | Component | An explicit incompatible child output still rejects the call even when the caller provides a compatible override. | Assert rejection with the child declaring an array and the caller supplying an object. |
+
+### Api.DataSources (3 cases)
+
+**Destination** `Agentstration.DataSources.Tests`, `Agentstration.Flows.Tests` for preview rules, and Infrastructure for the ASC schema/storage boundary.
+
+| Case | Action | Observable contract | Next evidence |
+| --- | --- | --- | --- |
+| [`InvalidCompositionCannotInventParametersOverrideConnectionOrEscapeTheStorageEnvelope`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.cs#L620) | Split | An operation parameter is required, five disallowed prefixes fail, inline connection settings and a legacy profile fail, and the effective prefix cannot exceed the resolved Storage envelope. | Test `ValidateValue` and `Partition` directly for their own rules. Exercise the real management service for connection/profile guards. Keep real Storage-envelope enforcement and exact scoped resolution in integration. The storage exception is a separate assertion. |
+| [`PreviewStopsBeforeAnArbitraryFlowAndKeepsItsInput`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.Samples.cs#L119) | Split | Replay rejects a non-transformation Flow with `preview_flow_unsupported`, returns a single value and makes no second sample acquisition. | Exercise the real `SourceSequenceService` with a pinned non-transformation graph and a ready sample. Compare the returned JSON with the original input and preserve the one-acquisition check at `SourceSampleService` or in its existing hosted witness. |
+| [`IncompatibleDocumentSchemaIsRejectedBeforePhysicalAccess`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.DataSources.Tests/SchemaCollectionBindingTests.cs#L74) | Split | Reconciliation refuses the unsupported `pattern` schema with `storage_collection_schema_invalid`. The real binding fixture records zero configurations. | Test `AscDocumentSchemaDefinitionValidator` directly, including the diagnostic path. Test real reconciliation ordering against a recording mapping boundary, seeded storage type/version and ETag, then assert no configure request. Keep the protected binding and provider enforcement witnesses. |
+
+### Api.Execution (2 cases)
+
+**Destination** `Agentstration.Work.Tests` and `Agentstration.Runtime.Tests`.
+
+| Case | Action | Observable contract | Next evidence |
+| --- | --- | --- | --- |
+| [`WorkIsRejectedBeforeQueueingWithoutAnExecutionScope`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Execution.Tests/WorkPlaneTests.cs#L948) | Component | Submitting without an authenticated execution scope returns `work_execution_scope_required` and the fake gateway has no request. | Construct the real `WorkItemService` with an empty collection of scope accessors. Use the existing repository and gateway ports. Assert no work is stored or queued. |
+| [`UnsupportedRuntimeParameterIsRejectedBeforeRunCreation`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Execution.Tests/RuntimeRunTests.cs#L141) | Component | The parameter `model` is rejected with `runtime_parameter_unsupported`. | Call real `RuntimeRunService.CreateAsync` with valid surrounding input. The original asserts only the code. Add explicit observations that the run store and queue receive no write. |
+
+### Api.Resources (2 cases)
+
+**Destination** `Agentstration.Sources.Tests`.
+
+| Case | Action | Observable contract | Next evidence |
+| --- | --- | --- | --- |
+| [`BindingConfigurationRejectsDuplicateUnknownWrongKindAndMissingSelectionsAsync`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Resources.Tests/SourceTests.cs#L616) | Component | Duplicate, unknown, wrong-kind and unresolved-provider selections yield four different errors. | Use the real source binding service with seeded scope, published version UID, ETag and provider resolution through existing ports. Keep the four codes distinct. Assert that rejection produces no configuration write. |
+| [`ImportRejectsInvalidCompatibilityVersionsAndIntervalsAsync`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Resources.Tests/SourceTests.cs#L105) | Unit | The import rejects a malformed version, a channel without minimum compatibility and an exclusive maximum below the minimum. | Pass the original YAML variants through `SourceManifestReader.Read` and its real validator. Verify the three codes. The current Fast evaluator checks supported ranges after parsing. |
+
+### Management.Storage (2 cases)
+
+**Destination** `Agentstration.Infrastructure.Tests` for the Flow target adapter and Trigger management.
+
+| Case | Action | Observable contract | Next evidence |
+| --- | --- | --- | --- |
+| [`TargetValidatorAllowsPackNamespaceWithinWorkspaceAndRejectsAnotherWorkspaceAsync`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Management.Storage.Tests/TriggerTests.cs#L99) | Component | A pack-namespaced Flow in the current workspace returns its exact version, UID and hash. A sibling workspace Flow is rejected. | Use the real `FlowTriggerTargetValidator` and `FlowService` with seeded versions in an `IFlowRepository` double. Preserve the visibility check and confirm the positive identity fields. |
+| [`TriggerRejectsRawCredentialsButAllowsExplicitReferencesAsync`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Management.Storage.Tests/TriggerTests.cs#L78) | Component | Nested raw credentials are rejected. An explicit `credentialRef` remains unchanged on the accepted Trigger. | Exercise real `TriggerManagementService.CreateAsync`. Seed the operational context, use a recording resource store and keep the scheduler as a controlled boundary. Verify both the rejection and accepted value. |
+
+### ModelProviders.Integration (2 cases)
+
+**Destination** `Agentstration.ModelProviders.Tests` for the client orchestration. Keep the server witness in Integration.
+
+| Case | Action | Observable contract | Next evidence |
+| --- | --- | --- | --- |
+| [`ProviderRejectsAParameterChangedToADisallowedValueBeforeInvocation`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.ModelProviders.Integration.Tests/AepVerticalTests.cs#L399) | Split | A scoped parameter resolves from an allowed value to a disallowed value. The real adapter throws a configuration error containing `bound_value_not_allowed`. The provider saw only the first invocation. | In the Fast model project, keep the real adapter, client and bound-value validator. Use an HTTP handler for the manifest and model response plus a stateful resolver with distinct values. Assert the exact lookup address and one functional request. An isolated allowed-values test alone misses rereading the parameter. |
+| [`ServerRejectsInvalidOptionsBeforeInvokingProvider`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.ModelProviders.Integration.Tests/AepVerticalTests.cs#L73) | Keep | The AEP chat endpoint receives a valid pinned option-set identity with an unsupported option and returns `invalid_options`. The registered provider invocation count stays zero. | Keep this server-side witness. The standalone AEP schema tests cover validation rules, while client-side adapter tests cannot show when the actual server gates the provider. |
+
+### Api (2 cases)
+
+**Destination** Keep in `Agentstration.Api.Tests`.
+
+| Case | Action | Observable contract | Next evidence |
+| --- | --- | --- | --- |
+| [`OidcApisPreferBearerButAcceptTheTrustedConsoleSession`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Tests/ApiAuthenticationRegistrationTests.cs#L20) | Keep | The registered OIDC policy chooses Bearer with no cookie, the trusted Console session with just a cookie and Bearer when both exist. | Keep the selector retrieved from the real options monitor after `AddAgentstrationApi`. This small DI test verifies the registration and selection together without starting the app. |
+| [`EndpointRejectsUnknownDecisionBeforeReadingAuditStore`](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Tests/ToolGovernanceAuditEndpointTests.cs#L58) | Keep | The audit endpoint returns HTTP 400 for an unknown decision and the recording reader sees no query. | Keep the actual endpoint, binding and Problem Details mapping. The predicate is private and the current test already controls the only data dependency. The positive endpoint test checks successful binding, a different contract. |
+
+## Integration witnesses and implementation order
+
+- **Start with the three hosted DataSources cases and the client-side AEP case.** They account for five observed starts across four cases. For the preview, compare the input and operation call count with `RawSampleCallsOnlyTheOperationAndReplaysTheSameInputWithoutProductionHistory`. For the schema, retain the provider enforcement of `CollectionAdoptsExactParentSubschemaAndProviderEnforcesItWithoutRegistryLookups` and the concrete HTTP error mapping of `CollectionManagementAcceptsLocalSchemaDefinitionsAndReportsPreciseUnsupportedFields`. Verify separately that reconciliation stops before configuration. For the composition case the real envelope rejection still needs a witness through the Storage adapter. [Existing sample witness](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.Samples.cs#L20) · [Existing storage binding witness](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.DataSources.Tests/SchemaCollectionBindingTests.cs#L16) · [HTTP schema witness](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.DocumentSchemas.cs#L18)
+
+- **Move Flows as one coherent batch.** The ten variants reuse graph construction and the real Flow services. Stub `IFlowRepository` on exact scope, namespace, name and version. Keep authored and resolved graphs real. Retain the published graph and exact-version readback, the real drafts publication path and HTTP scope isolation. The existing Fast `FlowCompositionValueTests` and `FlowGraphContractResolutionTests` cover value rules and schema selection, while these ten check the composition or draft pipeline. [Pinned composition witness](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Flows.Tests/FlowCompositionTests.cs#L129) · [Draft publication witness](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Flows.Tests/FlowTransformationDraftTests.cs#L12) · [Scope witness](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Flows.Tests/FlowTests.ScopeVisibilityApi.cs#L22)
+
+- **Move Work, Runtime, Sources and Triggers in small family commits.** Keep authenticated Work submission and Runtime dispatch through real API and stores. Keep real Source imports and stored bindings, including ETags and authorization. Keep persisted Trigger scheduling and real Flow visibility through SQLite. Moq is appropriate for exact repository queries and for rejecting writes or queue calls where those effects are part of the guarantee. Use a simple stateful fake for reusable stored versions or evolving parameter values. [Work API](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Execution.Tests/WorkPlaneTests.cs#L770) · [Runtime API](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Execution.Tests/RuntimeRunTests.cs#L329) · [Source binding](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Api.Resources.Tests/SourceTests.cs#L533) · [Trigger scheduling](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/tests/Agentstration.Management.Storage.Tests/TriggerTests.cs#L58)
+
+## Constraints and acceptance evidence
+
+- The DI selector, audit HTTP 400 and server-side AEP ordering tests retain their real boundaries. The actual implementations live in the identity registration module, the audit endpoint, and the registered AEP chat handler. [OIDC registration](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/src/Agentstration.Identity.Api/IdentityApiModule.cs#L114) · [Audit endpoint](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/src/Agentstration.Tools.Api/Api/ToolGovernanceAuditEndpoints.cs#L61) · [AEP chat handler](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/aep/src/Agentstration.Aep.AspNetCore/AepServer.cs#L546)
+
+- Current discovery gives `Api.Resources.Tests` **79 cases for a CI minimum of 79**. Moving its two priority cases would require a routing and count adjustment or retaining equivalent hosted assertions there. The ten Flow transfers would leave 82 against 80. The two Execution transfers would leave 65 against 58. These counts apply to the analysis revision. [Current CI thresholds](https://github.com/gbaudrit/agentstration/blob/29a147356590c9158a571894f68c1c781f3d9b90/.github/workflows/ci.yml#L281)
+
+- The replay selected all 23 exact MSTest cases by method, verified each displayed parameter row in TRX and used the .NET hosting diagnostic startup hook to count `HostBuilt` and `ApplicationStarted`. The tests ran from Release assemblies with the repository .NET SDK on Debian 13. This is a baseline and source review. No replacement case was implemented or measured.
+
+
+## Sources migration
+
+The two cases from `Agentstration.Api.Resources.Tests` now run in `Agentstration.Sources.Tests`. The current review backlog is **533 cases**, with **21 priorities** from this analysis still to resolve.
+
+| Original case | Replacement | Guarantee |
+| --- | --- | --- |
+| `ImportRejectsInvalidCompatibilityVersionsAndIntervalsAsync` | `SourceManifestBehaviorTests.ReaderRejectsInvalidCompatibilityVersionsAndIntervals` | Three rows run the production YAML reader and validator. They assert the original diagnostic for a malformed version, a missing minimum version, and an invalid exclusive upper bound. |
+| `BindingConfigurationRejectsDuplicateUnknownWrongKindAndMissingSelectionsAsync` | `SourceProviderManagementTests.BindingConfigurationRejectsDuplicateUnknownWrongKindAndMissingSelectionsAsync` | One component test runs real import, binding and resource reference resolution. Each of the four rejected selections returns the same code and leaves the stored bindings and ETag intact. |
+
+The binding test uses the existing in-memory store. [Manifest tests](https://github.com/gbaudrit/agentstration/blob/6a6a7c4e6e4131d67267dbd810df893dcb11c825/tests/Agentstration.Sources.Tests/SourceManifestBehaviorTests.cs#L81) · [Binding test](https://github.com/gbaudrit/agentstration/blob/6a6a7c4e6e4131d67267dbd810df893dcb11c825/tests/Agentstration.Sources.Tests/SourceProviderManagementTests.cs#L189) Moq provides the external manifest retrieval and verification index boundaries using the repository's centrally pinned version. The test uses a strict double for remote manifest retrieval because the supplied YAML is local. The verification index returns the absence of an external observation.
+
+The SQLite test `BindingSelectionIsExplicitReusableAndExcludedFromPublishedVersionsAsync` still checks stored selections, reuse across versions and ETag-based changes. `ImportedVersionsSurviveAStoreRestartAsync` still reopens the store. `SourceBindingApiRequiresPlatformAdministratorAsync` still verifies the actual HTTP authorization rule.
+
+The Resources diagnostics minimum follows its complete discovered inventory from 79 to 77. The Sources assembly has 38 cases, including the four replacement MSTest rows. The four targeted Fast cases passed without network access and registered zero host builds or starts. Both functional lanes continue to run their existing project assignments.
