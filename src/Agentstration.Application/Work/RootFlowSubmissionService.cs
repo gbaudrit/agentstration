@@ -223,7 +223,9 @@ public sealed class RootFlowSubmissionService(
             Flow: resolved.Reference,
             Id: workItemId)
         {
-            ExecutionScopeRef = scope.ScopeRef
+            ExecutionScopeRef = scope.ScopeRef,
+            RootToolInvocationOwner = command.ToolInvocationOwner,
+            RootToolExecutionDeadline = command.ToolExecutionDeadline
         };
 
         StoredWorkItem stored;
@@ -242,6 +244,53 @@ public sealed class RootFlowSubmissionService(
         var rootRun = await EnsureRunAsync(stored.Value, command with { Target = resolved.Reference, CorrelationId = correlation }, scope, runId, command.Target.UseActiveVersion, cancellationToken);
         return new(stored, rootRun, false);
     }
+
+    public Task<RootFlowRunResult> EnsureQueuedRunAsync(WorkExecutionRequest request, string rootRunId, JsonElement input,
+        CancellationToken cancellationToken)
+    {
+        var scope = request.ExecutionScope
+            ?? throw new WorkValidationException("work_execution_scope_required", "Work execution requires a durable exact scope.");
+        var flow = request.Flow
+            ?? throw new WorkValidationException("flow_invocation_target_missing", "The WorkItem has no root Flow target.");
+        var origin = Enum.TryParse<FlowInvocationOrigin>(request.Metadata.GetValueOrDefault(OriginMetadata), out var parsedOrigin)
+            ? parsedOrigin
+            : FlowInvocationOrigin.Api;
+        var trigger = Enum.TryParse<FlowRunTrigger>(request.Metadata.GetValueOrDefault(TriggerMetadata), out var parsedTrigger)
+            ? parsedTrigger
+            : TriggerFor(origin);
+        return runs.EnsureAsync(new RootFlowRunRequest(
+            rootRunId,
+            flow,
+            trigger,
+            origin,
+            request.Metadata.GetValueOrDefault(CallerMetadata) ?? request.RequestedAgentId ?? "local-user",
+            request.Metadata.GetValueOrDefault(CausationMetadata),
+            request.Metadata.GetValueOrDefault(IdempotencyMetadata),
+            request.CorrelationId.Value,
+            input,
+            request.WorkItemId,
+            bool.TryParse(request.Metadata.GetValueOrDefault(ActiveReferenceMetadata), out var resolvedFromActiveReference)
+                && resolvedFromActiveReference,
+            request.Metadata.GetValueOrDefault("workplace.parentFlowRunId"),
+            request.Metadata.GetValueOrDefault("workplace.interactionId"),
+            request.Metadata.GetValueOrDefault("workplace.taskId") ?? request.WorkItemId.Value.ToString("D"),
+            request.Metadata.GetValueOrDefault("workplace.triggerMessageId"),
+            scope)
+        {
+            ToolInvocationOwner = request.RootToolInvocationOwner,
+            ToolExecutionDeadline = request.RootToolExecutionDeadline,
+            PersistToolArguments = ReadToolArgumentRetention(request.Metadata),
+            PersistToolResponses = ReadToolResponseRetention(request.Metadata),
+            PersistModelPrompt = ReadModelPromptRetention(request.Metadata)
+        }, cancellationToken);
+    }
+
+    private static FlowRunTrigger TriggerFor(FlowInvocationOrigin origin) => origin switch
+    {
+        FlowInvocationOrigin.Trigger => FlowRunTrigger.Schedule,
+        FlowInvocationOrigin.Api or FlowInvocationOrigin.Console or FlowInvocationOrigin.Mcp or FlowInvocationOrigin.Agent => FlowRunTrigger.Api,
+        _ => FlowRunTrigger.WorkItem
+    };
 
     private async Task<RootFlowRunResult> EnsureRunAsync(
         WorkItem item,
