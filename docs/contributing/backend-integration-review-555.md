@@ -4,6 +4,8 @@ All **555 historical cases** were found in the Integration lane on `3e769301`. T
 
 The seven cases resolved in the protected provider and Utilities batches and the 24 split candidates addressed in the subsequent 50-case wave account for the difference between the earlier 586 and these 555. The completed 470-case host-free routing and the 11 remaining architecture decisions are tracked separately. [Migration plan](plan-transformation-tests-integration.md) · [Host-free routing](backend-host-free-routing.md)
 
+The first ASC batch resolves 20 of these decisions. The historical queue now contains **535 split candidates**, including **23 priority cases** from the original list of 43. The project and per-case tables record the baseline snapshot. [ASC batch results](#asc-batch-malformed-mcp-replies-and-utf-8)
+
 ## Proposed disposition
 
 | Disposition | Cases | What to verify before changing the test |
@@ -93,3 +95,31 @@ dotnet asc/tests/Agentstration.Asc.Integration.Tests/bin/Release/net10.0/Agentst
 ```
 
 This is a triage of the current inventory. Coverage equivalence requires running the new assertions and the retained real boundary witnesses before simplifying existing cases. Existing family project ownership, coverage routing and CI minima apply to any subsequent migration. [Repository test guidance](testing.md#family-test-project-naming)
+
+## ASC batch — Malformed MCP replies and UTF-8
+
+All 20 cases now run in `Agentstration.Asc.Tests`. The real ASC client, ASC server and MCP SDK exchange messages over two in-memory pipes. The existing memory storage provider supplies a separate store per case. A fixed clock gives the transfer a stable deadline. The peer sends the real production reply and changes only the field required by the scenario. The two retained cases traverse the authenticated HTTP endpoint. [Fast cases](https://github.com/gbaudrit/agentstration/blob/dc6f4fc63de1accec331f0922493c91a7983a0f9/asc/tests/Agentstration.Asc.Tests/AscMalformedPeerTests.cs) · [HTTP receipt](https://github.com/gbaudrit/agentstration/blob/dc6f4fc63de1accec331f0922493c91a7983a0f9/asc/tests/Agentstration.Asc.Integration.Tests/AscMalformedReplyHttpTests.cs) · [HTTP UTF-8](https://github.com/gbaudrit/agentstration/blob/dc6f4fc63de1accec331f0922493c91a7983a0f9/asc/tests/Agentstration.Asc.Integration.Tests/AscLargeTransferTests.cs#L42)
+
+| Original scenarios | Cases | Fast evidence | HTTP integration evidence |
+| --- | ---: | --- | --- |
+| Unsupported version, schema mismatch and missing mapping | 3 | Same exact ASC codes for each incompatibility | The existing catalogue and blob round-trip tests negotiate the real MCP connection and discover its mappings. |
+| Missing data, wrong type, extra field, unsupported retention, wrong request ID, mis-cased request ID, null transfer capabilities and contradictory envelope | 8 | Same ASC code for each change to the production description | Normal authenticated discovery continues through the HTTP endpoint. |
+| Wrong read digest, offset or final flag, wrong write digest or target, missing write receipt | 6 | All six variants throw `invalid_result`. For read failures, a successful write supplies the actual object reference. | `McpHttpClientRejectsCorruptWriteReceipt` checks that the real endpoint carries the corrupted target through to the client, which rejects it. The existing blob round trip verifies a valid receipt and exact bytes. |
+| Range begins or ends inside a two-byte character and raw invalid UTF-8 | 3 | Both original `éx` slices and the original `0xFF` payload return `invalid_text`. | `McpTextReadMapsInvalidUtf8ToInvalidText` checks that the actual HTTP/MCP endpoint carries the server diagnostic to the client. |
+
+| Selected profile | Cases | Host starts | Median wall time |
+| --- | ---: | ---: | ---: |
+| Original Integration selection | 20 | 20 | 1.199 s |
+| Fast selection | 20 | 0 | 0.834 s |
+| Fast and retained HTTP selections, two processes | 22 | 2 | 1.544 s |
+
+The Fast selection returns a verdict about 30% sooner. Running Fast and the HTTP witnesses sequentially takes about 29% longer for this small selection and starts 18 fewer hosts. The measurement used prebuilt Release binaries, one instrumented TRX run per selection and four uninstrumented wall-clock repetitions. It includes process startup and excludes compilation. Full ASC assemblies passed **30 Fast and 24 Integration cases**. The Fast assembly also passed with four MSTest workers at method level. The change uses the existing memory provider and standard .NET streams and introduces no dependency.
+
+Three private diagnostic mutations checked the error assertions. Changing the unsupported ASC response version code failed its single case. Changing the malformed UTF-8 diagnostic failed the leading broken range and the invalid raw byte case. Changing the incomplete-character diagnostic failed the trailing broken range case. The other 56 executions passed across the three mutated runs. The branch and the verified assemblies used the original production sources.
+
+To reproduce the targeted selections after a Release build:
+
+```bash
+dotnet asc/tests/Agentstration.Asc.Tests/bin/Release/net10.0/Agentstration.Asc.Tests.dll --filter 'FullyQualifiedName~AscMalformedPeerTests' --minimum-expected-tests 20 --progress off
+dotnet asc/tests/Agentstration.Asc.Integration.Tests/bin/Release/net10.0/Agentstration.Asc.Integration.Tests.dll --filter 'FullyQualifiedName~McpHttpClientRejectsCorruptWriteReceipt|FullyQualifiedName~McpTextReadMapsInvalidUtf8ToInvalidText' --minimum-expected-tests 2 --progress off
+```

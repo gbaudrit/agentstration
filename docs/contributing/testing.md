@@ -160,7 +160,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | Test project | Lane | Boundary or rationale |
 | --- | --- | --- |
 | `Agentstration.ArchitectureTests` | Fast | Assembly dependency rules |
-| `Agentstration.Asc.Tests` | Fast | In-process ASC byte-range transfers, SDK dependency constraints, canonical schemas and AEP/ASC serialization contracts |
+| `Agentstration.Asc.Tests` | Fast | In-process ASC byte-range transfers, UTF-8 boundaries, malformed MCP replies over in-memory streams, SDK dependency constraints and AEP/ASC serialization |
 | `Agentstration.Awp.Tests` | Fast | AWP contracts and in-process artifact processing by the real worker executor with a fixed clock and an in-memory HTTP transport |
 | `Agentstration.Console.Client.Tests` | Fast | HTTP and SignalR mappings, pagination, errors, retries, and credential forwarding without an authoritative server |
 | `Agentstration.Console.Components.Tests` | Fast | Console Razor behavior, presentation state, permissions, localization, and static assets with mocked clients |
@@ -179,7 +179,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Web.FlowDesigner.Tests` | Fast | bUnit and graph projection behavior |
 | `Agentstration.Workplace.Components.Tests` | Fast | bUnit component behavior |
 | `Agentstration.Http.Diagnostics.Integration.Tests` | Integration | Outgoing handler registration and configuration binding, deployed host settings, and incoming ASP.NET Core middleware |
-| `Agentstration.Asc.Integration.Tests` | Integration | HTTP/MCP transfers, typed client error mapping, provider and structured-document conformance, malformed peers and recovery of transfer outcomes |
+| `Agentstration.Asc.Integration.Tests` | Integration | Authenticated HTTP/MCP transfers, typed client error mapping, wire-format witnesses, provider and structured-document conformance, and transfer recovery |
 | `Agentstration.Application.Tests` | Integration | Application use cases and their SQLite-backed contracts without the executable host |
 | `Agentstration.Management.Storage.Tests` | Integration | SQLite control-plane, Identity persistence, secrets, audit, and trigger storage |
 | `Agentstration.Management.Sources.Tests` | Integration | Source provider, registry transport, and Pack composition behavior without the executable host |
