@@ -2,6 +2,7 @@
   <ItemGroup>
     <ProjectReference Include="../Agentstration.ResourceGraph.Contracts/Agentstration.ResourceGraph.Contracts.csproj" />
     <PackageReference Include="JsonSchema.Net" />
+    <PackageReference Include="Microsoft.OData.Edm" />
     <ProjectReference Include="../Agentstration.Identity.Contracts/Agentstration.Identity.Contracts.csproj" />
     <ProjectReference Include="../Agentstration.ResourceManagement/Agentstration.ResourceManagement.csproj" />
     <ProjectReference Include="../Agentstration.Resources/Agentstration.Resources.csproj" />

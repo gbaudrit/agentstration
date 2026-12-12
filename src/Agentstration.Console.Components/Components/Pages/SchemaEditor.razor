@@ -98,6 +98,7 @@ else
     private bool SavedFormatAvailable => schema is not null && FormatDescriptor(schema.Definition.Format) is not null;
     private string FormatLabel(SchemaFormatDescriptor descriptor) => descriptor.Format switch
     {
+        SchemaFormatIds.CsdlJson => T("Format.CsdlJson"),
         "xml-xsd" => T("Format.XmlXsd"),
         "xml-json-transformation" => T("Format.XmlJsonTransformation"),
         _ => descriptor.DisplayName
@@ -114,7 +115,8 @@ else
             var available = await Client.GetFormatsAsync(cancellation.Token); if (request != revision || disposed) return; formats = available;
             if (IsNew)
             {
-                var preferred = formats.FirstOrDefault(value => value.IsAvailable && value.IsDefault) ?? formats.FirstOrDefault(value => value.IsAvailable);
+                var preferred = available.FirstOrDefault(value => value.IsAvailable && value.IsDefault && value.Format == SchemaFormatIds.JsonSchema)
+                    ?? available.FirstOrDefault(value => value.IsAvailable && value.IsDefault) ?? available.FirstOrDefault(value => value.IsAvailable);
                 if (preferred is not null) { model.Format = preferred.Format; model.Dialect = preferred.Dialects.FirstOrDefault() ?? ""; }
                 baseline = JsonSerializer.Serialize(model); return;
             }
@@ -329,6 +331,10 @@ else
                                     Descriptor="@VersionFormatDescriptor(selectedVersion)" Value="@selectedVersion.Content"
                                     ReadOnly="true" DefinitionValidator="ValidateDefinitionAsync" InstanceValidator="ValidateInstanceAsync" />
                             </div>
+                            @if (selectedVersion.Format == SchemaFormatIds.JsonSchema && Services.GetService(typeof(IStructuredModelsClient)) is IStructuredModelsClient structuredClient)
+                            {
+                                <StructuredModelAuthoringPanel @key="selectedVersion.Uid" Source="selectedVersion" Client="structuredClient" ReadOnly="@(!interactive || busy || (Services.GetService(typeof(ConsoleContextState)) as ConsoleContextState)?.HasPermission("resources/write") != true)" />
+                            }
                             @if (selectedVersion.Format == "xml-json-transformation")
                             {
                                 <section class="panel form-section" data-testid="schema-exposure" @oninput="() => exposureTouched = true" @onchange="() => exposureTouched = true">

@@ -1,0 +1,32 @@
+apiVersion: agentstration.io/v1
+kind: KnowledgeSource
+metadata:
+  name: nantes-metropole-knowledge
+definition:
+  displayName: Nantes - Alertes et actualités
+  description: Alertes Nantes Métropole et actualités Google News issues des deux sources matérialisées.
+  projectionFlow:
+    scopeRef: /instance
+    name: knowledge-projection-builtin
+    version: 1.0.0
+    useActiveVersion: false
+  dataSources:
+    - name: alertes
+      refreshIfNecessary: true
+      maximumAge: 01:00:00
+      dataSource:
+        name: nantes-metropole-alertes
+        scopeRef: /instance
+      required: true
+    - name: actualites
+      refreshIfNecessary: true
+      maximumAge: 01:00:00
+      dataSource:
+        name: rss-2-0-actualites
+        scopeRef: /instance
+      required: true
+  retrievalFlow:
+    scopeRef: /instance
+    name: knowledge-retrieval-builtin
+    version: 1.0.0
+    useActiveVersion: false

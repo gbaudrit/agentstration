@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Agentstration.Awp.Abstractions;
@@ -233,7 +232,7 @@ internal sealed class AwpToolExecutionPipeline(
         CancellationToken cancellationToken = default)
     {
         await session.EnsureCanStartMutationAsync(cancellationToken);
-        var toolCallId = StableGuid(context.ToolCallId);
+        var toolCallId = RuntimeToolCallIdentity.FromModelCallId(context.ToolCallId);
         var response = await session.Client.InvokeToolAsync(new AwpInvokeToolRequest(
             session.Context,
             agent.ParticipantId,
@@ -242,14 +241,8 @@ internal sealed class AwpToolExecutionPipeline(
             new(toolCallId),
             context.ToolId,
             context.Arguments), cancellationToken);
+        if (response.Diagnostic is { } diagnostic)
+            throw new RuntimeGovernedOperationException(diagnostic.Code, diagnostic.Message) { IsPublicDiagnostic = true };
         return response.Result?.Clone();
-    }
-
-    private static Guid StableGuid(string value)
-    {
-        if (Guid.TryParse(value, out var parsed) && parsed != Guid.Empty) return parsed;
-        Span<byte> hash = stackalloc byte[32];
-        SHA256.HashData(Encoding.UTF8.GetBytes(value), hash);
-        return new Guid(hash[..16]);
     }
 }

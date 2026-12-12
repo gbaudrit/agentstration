@@ -31,22 +31,3 @@ definition:
     maximumResultBytes: 196608
     maximumPageSize: 50
     queryProfiles: [odata/4.01]
-  collections:
-    - name: documents
-      displayName: Preview documents
-      policy:
-        get: true
-        put: true
-        delete: false
-        query: true
-        publish: true
-        maximumDocumentBytes: 65536
-        maximumResultBytes: 196608
-        maximumPageSize: 50
-        queryProfiles: [odata/4.01]
-      schemaBinding:
-        reference:
-          scopeRef: /instance
-          namespace: default
-          name: preview-document-schema
-          version: 1.0.0

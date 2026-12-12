@@ -1,0 +1,107 @@
+@using Agentstration.DataSpaces
+@using Agentstration.JsonSchemaToEdm
+@using Agentstration.Web.Components.Pages
+@implements IDisposable
+@inject IDataMaterializationsClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
+
+<ResourceDefinitionForm Id="materialization-publication" EditContext="definitionForm" FieldLabels="FieldLabels" Busy="busy" ReadOnly="false">
+<FormSection Title="@T("Materialization.Definition")">
+    <fieldset disabled="@busy">
+        @if (Current is null)
+        {
+            <ResourceIdentityFields @bind-DisplayName="displayName" @bind-TechnicalName="name" IsNew="true"
+                DisplayNameTestId="materialization-display-name" TechnicalNameTestId="materialization-name" />
+        }
+        <FormField Label="@T("Materialization.PublicationVersion")" Required="true">
+            <ClearableText @bind-Value="version" />
+        </FormField>
+        <ReusableSchemaBindingEditor Title="@T("StructuredModel.LogicalSchema")" Binding="source" ValueChanged="SetSourceAsync" />
+        <FormSection Title="@T("Materialization.Advanced")" Collapsible="true" InitiallyCollapsed="true">
+            <StructuredModelSchemaPicker Value="sharedModel" ValueChanged="SelectTargetAsync" />
+            <FormGrid>
+                @if (sharedModel is null)
+                {
+                    <FormField Label="@T("StructuredModel.EntityType")"><ClearableText @bind-Value="entityType" @bind-Value:after="Invalidate" /></FormField>
+                    <FormField Label="@T("StructuredModel.EntitySet")"><ClearableText @bind-Value="entitySet" @bind-Value:after="Invalidate" /></FormField>
+                }
+                <FormField Label="@T("StructuredModel.BusinessKey")"><ClearableText @bind-Value="businessKey" @bind-Value:after="Invalidate" /></FormField>
+            </FormGrid>
+        </FormSection>
+        @if (result is { } current)
+        {
+            <StructuredSelectionPicker Schema="current.Source.Content" Value="selection" ValueChanged="SelectAsync" Candidates="current.Recommendation.Candidates" />
+            <MaterializationDiagnostics Items="current.Diagnostics" />
+            @if (current is { Target: { } target, Mapping: { } mapping })
+            {
+                <MaterializationMapping Source="current.Source" Target="target" Mapping="mapping" />
+            }
+        }
+        <button type="button" class="button-secondary" disabled="@(source is null)" @onclick="PreviewAsync">@T("StructuredModel.Preview")</button>
+        <button type="button" class="button-primary" disabled="@(!CanPublish)" @onclick="PublishAsync">@T("Materialization.Publish")</button>
+    </fieldset>
+    @if (failed) { <p role="alert">@T("StructuredModel.SaveFailed")</p> }
+</FormSection>
+</ResourceDefinitionForm>
+
+@code {
+    [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
+    [Parameter, EditorRequired] public ResourceNamespace OwnerNamespace { get; set; }
+    [Parameter] public ResourceSnapshot<DataMaterializationResource>? Current { get; set; }
+    [Parameter] public EventCallback<DataMaterializationReference> Published { get; set; }
+    private readonly EditContext definitionForm = new(new object());
+    private static IReadOnlyDictionary<string, string> FieldLabels { get; } = new Dictionary<string, string>();
+    private readonly CancellationTokenSource cancellation = new();
+    private SchemaBinding? source;
+    private StructuralSelection? selection;
+    private StructuredModelSchemaSelection? sharedModel;
+    private string entityType = "Record", entitySet = "Records", businessKey = "";
+    private DataMaterializationPreviewRequest? design;
+    private DataMaterializationPreview? result;
+    private string version = "1.0.0", name = "", displayName = "";
+    private bool busy, failed;
+    private bool CanPublish => result?.Fingerprint is not null && !string.IsNullOrWhiteSpace(version)
+        && (Current is not null || !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(displayName));
+
+    private async Task SetSourceAsync(SchemaBindingEditorValue value) { source = value.Binding; selection = null; await PreviewAsync(); }
+    private async Task SelectAsync(StructuralSelection? value) { selection = value; await PreviewAsync(); }
+    private async Task SelectTargetAsync(StructuredModelSchemaSelection? value) { sharedModel = value; selection = null; await PreviewAsync(); }
+    private void Invalidate() { result = null; design = null; }
+
+    private async Task PreviewAsync()
+    {
+        failed = false;
+        result = null;
+        if (source is null) return;
+        busy = true;
+        try
+        {
+            design = new(new(source, selection, sharedModel?.Binding, entityType.Trim(), sharedModel?.EntitySet ?? entitySet.Trim(),
+                BusinessKeySourceName: string.IsNullOrWhiteSpace(businessKey) ? null : businessKey.Trim()), Scope, OwnerNamespace);
+            result = await Client.PreviewAsync(design, cancellation.Token);
+            selection = result.Selection;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException) { failed = true; }
+        finally { busy = false; }
+    }
+
+    private async Task PublishAsync()
+    {
+        if (!CanPublish || result?.Fingerprint is not { } fingerprint || design is null) return;
+        failed = false;
+        busy = true;
+        try
+        {
+            var publication = await Client.PublishAsync(new(Current?.Value.Name ?? name.Trim(), Current?.Value.DisplayName ?? displayName.Trim(),
+                version.Trim(), design, fingerprint, Current?.ETag), cancellation.Token);
+            await Published.InvokeAsync(publication);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException) { failed = true; }
+        finally { busy = false; }
+    }
+
+    private string T(string key) => Localizer[key].Value;
+    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
+}

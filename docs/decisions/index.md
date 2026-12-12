@@ -376,6 +376,14 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 285. [ADR-0285 — Flow input shape is independent of object contracts](0285-flow-input-shape-is-independent-of-object-contracts.md)
 
+290. [ADR-0290 — ASC structured ingress binds model and publication evidence](0290-asc-structured-ingress-binds-model-and-publication-evidence.md)
+
+291. [ADR-0291 — Defer DuckLake until an embedded workload is validated](0291-defer-ducklake-until-an-embedded-workload-is-validated.md)
+
+292. [ADR-0292 — DataSpace writes seal an exact head](0292-dataspace-writes-seal-an-exact-head.md)
+
+293. [ADR-0293 — Materializations freeze reviewed schema mappings](0293-materializations-freeze-reviewed-schema-mappings.md)
+
 294. [ADR-0294 — Resource graphs project named requirements onto pure dependency algorithms](0294-resource-graphs-project-named-requirements-onto-pure-dependency-algorithms.md)
 
 295. [ADR-0295 — Source authoring keeps contracts and raw samples separate](0295-source-authoring-keeps-contracts-and-raw-samples-separate.md)
@@ -384,4 +392,10 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 297. [ADR-0297 — Tenant administration discovers explicitly shared ancestors (proposed)](0297-tenant-administration-discovers-explicitly-shared-ancestors.md)
 
-298. [ADR-0298 — Dataset operation inputs use exact value bindings](0298-dataset-operation-inputs-use-exact-value-bindings.md)
+298. [ADR-0298 — Governed Query Tools bind a reviewed result contract](0298-governed-query-tools-bind-a-reviewed-result-contract.md)
+
+299. [ADR-0299 — Knowledge Snapshot orchestration records authority-owned phases](0299-knowledge-snapshot-orchestration-records-authority-owned-phases.md)
+
+300. [ADR-0300 — Knowledge retains exact DataSpace publications (proposed)](0300-knowledge-retains-dataspace-publications.md)
+
+301. [ADR-0301 — Dataset operation inputs use exact value bindings](0301-dataset-operation-inputs-use-exact-value-bindings.md)

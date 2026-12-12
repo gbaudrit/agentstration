@@ -39,7 +39,6 @@
         new(T("Enabled"), T(saved.Definition.Enabled ? "Value.Yes" : "Value.No")),
         new(T("Configuration"), JsonSerializer.Serialize(saved.Definition.Configuration, SavedJson)),
         new(T("Envelope"), JsonSerializer.Serialize(saved.Definition.Envelope, SavedJson)),
-        new(T("Documents.Collections"), JsonSerializer.Serialize(saved.Definition.Collections, SavedJson)),
         new(T("DescendantUsePolicy"), JsonSerializer.Serialize(saved.Definition.UsePolicy, SavedJson))];
     private RenderFragment ConfigurationSummary => @<CollectionView TItem="ConfigurationRow" Items="ConfigurationRows" IdentityLabel="@Shared["Configuration"]" InformationLabels="@(new[] { T("Type.Value") })" ShowViewSwitch="ShowConfigurationViewSwitch">
         <Identity Context="row"><strong class="configuration-key">@row.Name</strong></Identity>

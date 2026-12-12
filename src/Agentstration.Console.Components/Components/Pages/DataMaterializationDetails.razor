@@ -1,0 +1,12 @@
+@page "/data-materializations/new"
+@page "/data-materializations/{Name}"
+@using Agentstration.Web.Components.Materializations
+
+<DataMaterializationResourceScreen Name="@Name" ScopeQuery="@ScopeQuery" NamespaceQuery="@NamespaceQuery" ContextQuery="@ContextQuery" />
+
+@code {
+    [Parameter] public string? Name { get; set; }
+    [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "namespace")] public string? NamespaceQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "context")] public string? ContextQuery { get; set; }
+}

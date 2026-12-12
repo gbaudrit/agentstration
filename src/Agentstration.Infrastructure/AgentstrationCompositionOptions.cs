@@ -11,7 +11,10 @@ public sealed record AgentstrationCompositionOptions
     public string? LocalStorageRootDirectory { get; init; }
     public AiProviderOptions Ai { get; init; } = new("Deterministic", new Uri("http://localhost/"), "deterministic", null);
     public AgentstrationStorageOptions Storage { get; init; } = new();
+    public Agentstration.Asc.Abstractions.AscStructuredIngestionLimits StructuredIngestion { get; init; } = new();
+    public Agentstration.Artifacts.Contracts.ArtifactStorageReferenceLimits ArtifactStorageReferences { get; init; } = new();
     public Agentstration.Storage.StorageContentOptions StorageContent { get; init; } = new();
+    public Agentstration.Knowledge.KnowledgeAccessOptions KnowledgeAccess { get; init; } = new();
     public Agentstration.DataSources.DataSourceContentOptions DataSourceContent { get; init; } = new();
     public Agentstration.Schemas.XmlContentOptions XmlContent { get; init; } = new();
     public Agentstration.Functions.FunctionContentOptions FunctionContent { get; init; } = new();

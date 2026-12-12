@@ -1,0 +1,560 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.Identity.Contracts
+@using Agentstration.Web.Console
+@using Agentstration.Web.Components.Pages
+@implements IDisposable
+@inject IDataSourcesClient Client
+@inject ConsoleContextState Context
+@inject IServiceProvider Services
+@inject NavigationManager Navigation
+@inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
+
+<PageTitle>@(saved?.Value.Definition.DisplayName ?? L("Queries.New")) · Agentstration</PageTitle>
+@if (QueryName is null)
+{
+    <PageHeader Title="@L("Queries.New")" CollectionHref="@CollectionUrl" CollectionLabel="@L("Queries")" />
+    @Feedback
+    @if (draft is not null)
+    {
+        <ResourceDefinitionForm Id="data-source-query-create" EditContext="@(editContext!)" FieldLabels="Labels" ReadOnly="@(!CanWrite)" Busy="busy">
+            <CreationWizard Steps="CreationSteps" OnFinish="SaveAsync" FinishLabel="@L("Queries.SaveDraft")"
+                FinishTestId="query-create-submit" Busy="busy" Disabled="@(!CanWrite)" />
+        </ResourceDefinitionForm>
+    }
+}
+else
+{
+    var presentations = Presentations;
+    <ConsoleResourceDetailsTemplate Resource="saved?.Value" Name="@(saved?.Value.Definition.DisplayName ?? QueryName)"
+        ResourceType="@L("Queries.Type")" Domain="data-source" IconName="search" ResourceIdentity="@($"{QueryScope}|{QueryNamespace}|{QueryName}")"
+        CollectionHref="@CollectionUrl" CollectionLabel="@L("Queries")" LoadState="load" OnRetry="LoadAsync"
+        SectionState="sections" SectionPresentations="presentations" AdditionalSections="PreviewSection" Feedback="Feedback" HasDraft="@(dirty && CanEdit)"
+        Busy="busy" Yaml="@ResourceYaml" YamlReadOnly="true" YamlTitle="@L("ResourceManifest")"
+        YamlLabel="@L("ResourceManifest")" YamlDescription="@L("Queries.ManifestHelp")" YamlInputTestId="query-yaml"
+        SectionTestIdPrefix="query" TestId="query-details">
+        <Metadata>
+            @if (IsDefault) { <ResourceMetadataBadge Value="@L("Queries.Default")" /> }
+        </Metadata>
+        <Actions>
+            @if (ExposedToolUrl is { } toolUrl)
+            {
+                <a class="button-secondary" href="@toolUrl"><UiIcon Name="arrow-up-right" />@L("Queries.OpenTool")</a>
+            }
+            @if (CanManage && saved is not null)
+            {
+                <ResourceActivationToggle Enabled="Exposed" EnabledChanged="ChangeExposureAsync"
+                    Disabled="@(busy || versions.Count == 0 || !saved.Value.Definition.Enabled && !Exposed)"
+                    Label="@L("Queries.Expose")" TestId="query-expose" />
+                @if (CanUpdateTool)
+                {
+                    <button class="button-secondary" type="button" disabled="@busy" @onclick="UpdateExposedToolAsync"
+                        data-testid="query-update-exposed-tool">@L("Queries.UpdateTool")</button>
+                }
+            }
+            @if (CanWrite && saved is not null && source is not null)
+            {
+                <a class="button-secondary" href="@DataSourceQueryNavigation.Create(source, Scope, Services, duplicate: saved.Value.Name)">@L("Queries.Duplicate")</a>
+            }
+        </Actions>
+        <OverviewMetrics>
+            <MetricCard Label="@L("Queries.Version")" Value="@(LatestVersion?.Version ?? L("Queries.Unpublished"))"
+                Status="@(LatestVersion is null ? UiStatus.Neutral : UiStatus.Success)" />
+            @if (ExposedToolUrl is { } toolUrl)
+            {
+                var name = exposure?.ToolDisplayName;
+                <MetricCard Label="@L("Queries.LinkedTool")" Value="@(name ?? L("Queries.OpenTool"))"
+                    Detail="@(name is null ? null : L("Queries.OpenTool"))" Url="@toolUrl" Status="UiStatus.Success" TruncateValue />
+            }
+        </OverviewMetrics>
+        <OverviewConfiguration>
+            <DataSourceQueryConfigurationSummary SourceName="@source?.Definition.DisplayName" SourceUrl="@CollectionUrl" LatestVersion="LatestVersion" />
+        </OverviewConfiguration>
+        <DefinitionContent Context="section">
+            @if (draft is not null)
+            {
+                @if (CanEdit)
+                {
+                    <ResourceDefinitionForm Id="data-source-query-definition" EditContext="@(editContext!)" FieldLabels="Labels"
+                        SectionState="sections" Sections="presentations" Busy="busy" SectionContent="DefinitionFields" />
+                }
+                else { @DefinitionFields(section) }
+            }
+        </DefinitionContent>
+        <AdditionalContent Context="section">
+            @if (section == "preview" && draft is not null) { @PreviewPanel }
+        </AdditionalContent>
+        <DraftActions>
+            <button type="button" class="button-secondary" disabled="@busy" @onclick="LoadAsync">@L("Queries.Discard")</button>
+            <button type="button" class="button-secondary" disabled="@(!ReadyToSave || busy)" @onclick="SaveAsync">@L("Queries.SaveDraft")</button>
+            @PublishAction
+        </DraftActions>
+    </ConsoleResourceDetailsTemplate>
+}
+
+@code {
+    [Parameter] public string? QueryName { get; set; }
+    [Parameter] public string? QueryNamespace { get; set; }
+    [Parameter] public string? QueryScope { get; set; }
+    [Parameter] public string? SourceName { get; set; }
+    [Parameter] public string? SourceNamespace { get; set; }
+    [Parameter] public string? SourceScope { get; set; }
+    [Parameter] public string? SampleAcquisition { get; set; }
+    [Parameter] public string? DuplicateOf { get; set; }
+
+    private readonly CancellationTokenSource cancellation = new();
+    private readonly ResourceSectionState sections = new();
+    private static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true };
+    private static readonly IReadOnlyDictionary<string, string> Labels = new Dictionary<string, string>();
+    private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>
+    {
+        ["definition/identity"] = new() { HasRequiredFields = CanEdit, ReadOnly = !CanEdit },
+        ["definition/configuration"] = new()
+        {
+            HasRequiredFields = CanEdit,
+            ReadOnly = !CanEdit,
+            Actions = CanEdit && !dirty ? PublishAction : null
+        },
+        ["yaml"] = new() { ReadOnly = true }
+    };
+    private ResourceScopeRef Scope => ResourceScopeRef.Parse(QueryScope ?? Context.Current?.SelectedScopeRef ?? "/instance");
+    private bool CanWrite => Context.HasPermission(AuthorizationPermissions.ResourcesWrite);
+    private bool CanManage => CanWrite && saved is { } item && ResourceOwnershipContext.CanManage(item.Value.ScopeRef, Services);
+    private bool IsDefault => saved is { } item && item.Value.Name == $"get-{item.Value.Definition.Selection.SourceUid:N}";
+    private bool CanEdit => CanManage && !IsDefault && saved?.Value.Governance.IsManaged == false;
+    private bool CanUpdateTool => Exposed && exposure?.ContractDigest is { } contract
+        && LatestVersion is { } latest && latest.ContractDigest != contract;
+    private bool CanRun => Context.HasPermission(AuthorizationPermissions.RunsExecute);
+    private bool ReadyToSave => draft is { } value && !string.IsNullOrWhiteSpace(value.Name)
+        && !string.IsNullOrWhiteSpace(value.DisplayName) && (value.Fields is null || value.Fields.Any(option => option.Return));
+    private IReadOnlyList<ResourceNavigationItem> PreviewSection => [new("preview", L("Queries.Preview"), "eye")];
+    private IReadOnlyList<CreationWizardStep> CreationSteps =>
+        [new("identity", L("Queries.Type"), IdentityFields) { IsComplete = draft is not null && draft.Name.Length > 0 && draft.DisplayName.Length > 0 },
+         new("fields", L("Queries.Fields"), Configuration) { IsComplete = ReadyToSave },
+         new("preview", L("Queries.Preview"), PreviewPanel) { IsComplete = ReadyToSave }];
+    private string CollectionUrl => source?.ScopeRef is { } owner
+        ? ResourceOwnershipContext.Resource(Services, "/data-sources", source.Name, source.Namespace, owner) + "#queries"
+        : "/data-sources";
+
+    private ResourceSnapshot<DataSourceQueryResource>? saved;
+    private DataSourceResource? source;
+    private IReadOnlyList<DataSourceAcquisitionResource> acquisitions = [];
+    private IReadOnlyList<DataSourceQueryVersionResource> versions = [];
+    private DataSourceQueryShape? shape;
+    private DataSourceDocumentQueryResult? result;
+    private JsonElement? effective;
+    private EditContext? editContext;
+    private Draft? draft;
+    private ResourceLoadState load = new(ResourceLoadStatus.Loading);
+    private bool busy, dirty, updateTool;
+    private bool criteriaChanged;
+    private DataSourceQueryExposure? exposure;
+    private string selectedAcquisition = "", publishVersion = "1.0.0";
+    private string? error, errorId, errorCode, errorDetails, notice, nextCursor;
+    private string runVersion = "";
+    private DataSourceQueryParameters? previewParameters;
+    private DataSourceQueryVersionResource? LatestVersion => versions.FirstOrDefault();
+    private bool Exposed => exposure?.Enabled == true;
+    private string? ExposedToolUrl => Exposed && exposure?.Tool is { } tool ? DataSourceQueryNavigation.Tool(tool, Services) : null;
+    private string ResourceYaml => saved is null ? "" : ResourceManifestSerializer.ToYaml(new { saved.Value.ApiVersion, saved.Value.Kind, saved.Value.Metadata, saved.Value.ScopeRef, saved.Value.Definition });
+    private string L(string key) => Localizer[key].Value;
+
+    private RenderFragment Feedback => @<div>
+        @if (error is not null && (QueryName is null || !load.BlocksContent))
+        {
+            <article class="panel run-error">
+                <ContractFailurePanel Title="@L("Queries.ErrorTitle")" Message="@error" ErrorId="@errorId"
+                    ErrorCode="@errorCode" Details="@errorDetails" Collapsible="true" />
+            </article>
+        }
+        <PageNotification Message="@notice" OnDismiss="() => notice = null" />
+    </div>;
+
+    private RenderFragment IdentityFields => @<text>
+        @{
+            var resourceNamespace = (saved?.Value.Namespace ?? source?.Namespace ?? ResourceNamespace.Default).Value;
+            string? description = null;
+            var labels = saved is null ? "" : string.Join(Environment.NewLine, saved.Value.Metadata.Tags
+                .OrderBy(tag => tag.Key, StringComparer.Ordinal).Select(tag => $"{tag.Key}={tag.Value}"));
+        }
+        <ResourceIdentityEditor ResourceKind="@DataSourceResourceKinds.DataSourceQuery"
+            @bind-DisplayName="draft!.DisplayName" @bind-TechnicalName="draft!.Name" IsNew="@(QueryName is null)"
+            ScopeRef="Scope" ScopeReadOnly="true" Namespace="@resourceNamespace" NamespaceExpression="@(() => resourceNamespace)"
+            Description="@description" DescriptionExpression="@(() => description)" DescriptionReadOnly="true"
+            Labels="@labels" LabelsExpression="@(() => labels)" LabelsReadOnly="true"
+            ReadOnly="@(QueryName is not null && !CanEdit)"
+            DisplayNameTestId="query-display-name" TechnicalNameTestId="query-name" />
+    </text>;
+
+    private RenderFragment DefinitionFields(string path) => path == "definition/identity" ? IdentityFields : Configuration;
+
+    private RenderFragment Configuration => @<div class="resource-editor-view">
+        <FormSection Title="@L("Queries.Fields")" Description="@FieldsDescription">
+            @if (shape is not null && draft is not null)
+            {
+                <DataSourceQueryFields Shape="shape" Value="draft.Fields" ValueChanged="ChangeFieldsAsync"
+                    ReadOnly="@(QueryName is not null && !CanEdit)" />
+            }
+            else { <p>@L("Queries.NoContract")</p> }
+        </FormSection>
+        @if (shape is not null && draft is not null)
+        {
+            <FormSection Title="@L("Queries.OData")" Collapsible InitiallyCollapsed>
+                <DataSourceEffectiveQuery Query="shape.Query" TestId="query-effective" />
+            </FormSection>
+            @if (QueryName is null || CanEdit)
+            {
+                <FormSection Title="@L("Queries.FixedOptions")" Collapsible InitiallyCollapsed>
+                    <FormField Label="@L("Queries.FixedOptionsJson")" Help="@(draft.Fields is null ? null : L("Queries.ODataProjectionHelp"))">
+                        <ClearableText Multiline="true" rows="3" UpdateOnInput="false" @bind-Value="draft.Options"
+                            @bind-Value:after="UpdateShapeAsync" />
+                    </FormField>
+                </FormSection>
+            }
+            <FormSection Title="@L("Queries.OutputSchema")" Collapsible InitiallyCollapsed>
+                <pre class="runner-json" data-testid="query-output-schema">@JsonText(shape.GroupSchema ?? shape.RowSchema)</pre>
+            </FormSection>
+            @if (shape.MaterializedSchema.ValueKind == JsonValueKind.Object)
+            {
+                <FormSection Title="@L(draft.Selection.Direct ? "Queries.SourceSchema" : "Queries.RecordSchema")" Collapsible InitiallyCollapsed>
+                    <pre class="runner-json">@JsonText(shape.MaterializedSchema)</pre>
+                </FormSection>
+            }
+        }
+        @if (CanEdit && saved is not null && draft is not null)
+        {
+            <FormSection Title="@L("Queries.Publication")">
+                <CascadingValue TValue="EditContext" Value="null" IsFixed="true">
+                    <FormGrid>
+                        <FormField Label="@L("Queries.NextVersion")" Required="true">
+                            <ClearableText @bind-Value="publishVersion" maxlength="32" data-testid="query-publish-version" />
+                        </FormField>
+                    </FormGrid>
+                </CascadingValue>
+                @if (Exposed)
+                {
+                    <ResourceActivationToggle Enabled="updateTool" EnabledChanged="value => updateTool = value"
+                        Disabled="busy" Label="@L("Queries.UpdateExposedTool")" />
+                }
+            </FormSection>
+        }
+    </div>;
+
+    private string? FieldsDescription => IsDefault ? L("Queries.DefaultFieldsHelp")
+        : QueryName is null || CanEdit ? L("Queries.FieldsHelp") : null;
+
+    private RenderFragment PublishAction => @<button type="button" class="button-primary"
+        disabled="@(!ReadyToSave || draft?.Enabled != true || busy || string.IsNullOrWhiteSpace(publishVersion))"
+        @onclick="PublishAsync" data-testid="query-publish">@L(dirty ? "Queries.Publish" : "Queries.PublishSaved")</button>;
+
+    private DataSourceQueryVersionResource? PreviewVersion => versions.FirstOrDefault(version => version.Version == runVersion);
+    private DataSourceDocumentSelection? PreviewSelection => PreviewVersion?.Definition.Selection ?? draft?.Selection;
+    private bool NeedsAcquisition => PreviewSelection is { Direct: false, DataSpacePublication: null };
+
+    private RenderFragment PreviewPanel => @<div class="resource-editor-view">
+        <FormSection Title="@L("Queries.Preview")">
+            @if (draft is not null)
+            {
+                @if (NeedsAcquisition && acquisitions.Count == 0)
+                {
+                    <p class="muted" role="status" data-testid="query-no-acquisitions">@L("Queries.NoAcquisitions")</p>
+                }
+                <FormGrid>
+                    @if (NeedsAcquisition && acquisitions.Count > 0)
+                    {
+                        <FormField Label="@L("DatasetContentAcquisition")" Required="true">
+                            <ClearableSelect TValue="string" AllowClear="false" @bind-Value="selectedAcquisition" @bind-Value:after="ClearPreview"
+                                disabled="@busy" data-testid="query-acquisition">
+                                @foreach (var value in acquisitions)
+                                {
+                                    <option value="@value.Name">@value.CreatedAt.ToLocalTime().ToString("g") · @value.Name</option>
+                                }
+                            </ClearableSelect>
+                        </FormField>
+                    }
+                    @if (versions.Count > 0)
+                    {
+                        <FormField Label="@L("Queries.QueryVersion")">
+                            <ClearableSelect TValue="string" AllowClear="false" @bind-Value="runVersion" @bind-Value:after="ClearPreview"
+                                disabled="@busy" data-testid="query-preview-version">
+                                <option value="">@L(CanEdit ? "Queries.Draft" : "Queries.CurrentDefinition")</option>
+                                @foreach (var version in versions) { <option value="@version.Version">@version.Version</option> }
+                            </ClearableSelect>
+                        </FormField>
+                    }
+                </FormGrid>
+                <DataSourceQueryParameters @key="runVersion" @ref="previewParameters" Shape="@(PreviewVersion is { } version ? version.Shape : shape)"
+                    Fields="@(PreviewVersion is { } published ? published.Definition.Fields : draft.Fields)" Disabled="busy" Changed="OnCriteriaChanged" />
+                <FormActions Busy="busy">
+                    @if (NeedsAcquisition)
+                    {
+                        <button type="button" class="button-secondary query-preview-command" disabled="@busy" @onclick="RefreshAcquisitionsAsync">
+                            <UiIcon Name="refresh" />@L("Refresh")
+                        </button>
+                    }
+                    <button type="button" class="button-primary query-preview-command"
+                        disabled="@(busy || !CanRun || PreviewVersion is null && !ReadyToSave || NeedsAcquisition && selectedAcquisition.Length == 0)"
+                        @onclick="PreviewAsync" data-testid="query-preview-run">
+                        <UiIcon Name="play-circle" />@L(PreviewVersion is not null ? "Queries.Run" : PreviewSelection?.Direct == true ? "Queries.ReadSource" : "Queries.Preview")
+                    </button>
+                </FormActions>
+            }
+        </FormSection>
+        @if (result is not null)
+        {
+            <FormSection Title="@L("Queries.Results")">
+                @if (criteriaChanged) { <p class="muted" role="status">@L("Queries.PreviewCriteriaChanged")</p> }
+                @if (NeedsAcquisition) { <p class="muted"><CopyableValue Value="@result.AcquisitionId" /></p> }
+                <DataSourceQueryResultTable Result="result" />
+                @if (!criteriaChanged && nextCursor is not null)
+                {
+                    <FormActions Busy="busy">
+                        <button type="button" class="button-secondary" disabled="@busy" @onclick="NextAsync">@L("Queries.Next")</button>
+                    </FormActions>
+                }
+            </FormSection>
+            @if (effective is { } executedQuery)
+            {
+                <FormSection Title="@L("Queries.OData")" Collapsible InitiallyCollapsed>
+                    <DataSourceEffectiveQuery Query="executedQuery" TestId="query-preview-effective" />
+                </FormSection>
+            }
+        }
+    </div>;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        load = new(ResourceLoadStatus.Loading);
+        ClearError();
+        try
+        {
+            if (QueryName is not null)
+            {
+                saved = await Client.GetQueryAsync(Scope, ResourceNamespace.Parse(QueryNamespace), QueryName, cancellation.Token);
+                await LoadVersionsAsync();
+                exposure = await Client.GetQueryExposureAsync(saved.Value, cancellation.Token);
+                runVersion = "";
+            }
+            var reference = saved?.Value.Definition.Selection.Source ?? new ResourceReference(
+                SourceName ?? throw new InvalidOperationException(L("Queries.NoContract")),
+                ResourceScopeRef.Parse(SourceScope ?? Scope.Value), ResourceNamespace.Parse(SourceNamespace));
+            source = (await Client.GetAsync(reference.Namespace ?? ResourceNamespace.Default, reference.Name, reference.ScopeRef ?? Scope, cancellation.Token)).Value;
+            var definition = saved?.Value.Definition;
+            if (definition is null && DuplicateOf is not null)
+                definition = (await Client.GetQueryAsync(Scope, ResourceNamespace.Parse(QueryNamespace ?? SourceNamespace), DuplicateOf, cancellation.Token)).Value.Definition;
+            if (definition is not null && definition.Selection.SourceUid != source.Uid) throw new InvalidOperationException(L("Queries.NoContract"));
+
+            await LoadAcquisitionsAsync(definition?.Selection.AcquisitionScope ?? Scope, SampleAcquisition);
+            if (definition is null)
+            {
+                var sample = acquisitions.FirstOrDefault(item => item.Name == SampleAcquisition);
+                var description = await Client.GetQueryAuthoringAsync(source, Scope, sample?.Name, cancellation.Token);
+                definition = new()
+                {
+                    DisplayName = "", Selection = description.Selection with { PreferCompatibleModel = !description.Selection.Direct },
+                    Query = JsonSerializer.SerializeToElement(new { })
+                };
+            }
+            draft = new(saved?.Value.Name ?? "", saved is null && DuplicateOf is not null ? "" : definition.DisplayName,
+                definition.Selection, definition.Enabled, JsonText(definition.Query), definition.Fields);
+            if (editContext is not null) editContext.OnFieldChanged -= MarkDirty;
+            editContext = new(draft);
+            editContext.OnFieldChanged += MarkDirty;
+            shape = LatestVersion?.Shape;
+            dirty = false;
+            result = null;
+            nextCursor = null;
+            await UpdateShapeCoreAsync();
+            if (saved is null && draft.Fields is null && shape is not null)
+                draft.Fields = shape.AvailableFields.Select(field => new DataSourceQueryField(field.Name)).ToArray();
+            load = new(ResourceLoadStatus.Ready);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            ReportError(exception);
+            load = saved is null
+                ? new(ResourceLoadStatus.Failed) { Message = errorCode is null ? error : $"{error} ({errorCode})", ErrorId = errorId }
+                : new(ResourceLoadStatus.Ready);
+        }
+    }
+
+    private DataSourceQueryProperties Definition() => new()
+    {
+        DisplayName = draft!.DisplayName.Trim(), Selection = draft.Selection, Enabled = draft.Enabled,
+        Query = JsonSerializer.Deserialize<JsonElement>(draft.Options), Fields = draft.Fields
+    };
+    private void MarkDirty(object? sender, FieldChangedEventArgs args) => dirty = true;
+    private Task ChangeFieldsAsync(IReadOnlyList<DataSourceQueryField> fields)
+    {
+        draft!.Fields = fields;
+        dirty = true;
+        return UpdateShapeAsync();
+    }
+    private Task UpdateShapeAsync() => PerformAsync(UpdateShapeCoreAsync);
+    private async Task UpdateShapeCoreAsync()
+    {
+        ClearPreview();
+        var preview = await Client.PreviewQueryAsync(new(Definition() with { DisplayName = "Query" }), cancellation.Token);
+        shape = preview.Shape;
+    }
+    private async Task LoadAcquisitionsAsync(ResourceScopeRef scope, string? preferred)
+    {
+        if (source is null) return;
+        var history = await Client.GetAcquisitionsAsync(source.Namespace, source.Name, source.ScopeRef!.Value, cancellation.Token);
+        acquisitions = history.Where(item => item.DataSourceUid == source.Uid && item.LogicalScopeRef == scope
+                && item.State == DataSourceAcquisitionState.Succeeded && item.ContentRetiredAt is null
+                && item.ContentRetiringAt is null && item.Publication?.DataSpace is not null)
+            .OrderByDescending(item => item.CompletedAt ?? item.CreatedAt).ThenByDescending(item => item.Name, StringComparer.Ordinal).ToArray();
+        selectedAcquisition = acquisitions.FirstOrDefault(item => item.Name == preferred)?.Name ?? acquisitions.FirstOrDefault()?.Name ?? "";
+    }
+
+    private Task RefreshAcquisitionsAsync() => PerformAsync(async () =>
+    {
+        await LoadAcquisitionsAsync(PreviewSelection?.AcquisitionScope ?? Scope, selectedAcquisition);
+        ClearPreview();
+    });
+
+    private void ClearPreview()
+    {
+        result = null;
+        nextCursor = null;
+        effective = null;
+        criteriaChanged = false;
+        ClearError();
+    }
+
+    private void OnCriteriaChanged()
+    {
+        criteriaChanged = result is not null;
+        ClearError();
+    }
+
+    private Task PreviewAsync() => PerformAsync(async () =>
+    {
+        var request = new DataSourceQueryExecutionRequest { AcquisitionId = NeedsAcquisition ? EmptyAsNull(selectedAcquisition) : null };
+        if (previewParameters is not null && !previewParameters.TryApply(request, out request, out error, out errorDetails)) return;
+        if (PreviewVersion is not null)
+        {
+            await RunPublishedCoreAsync(request);
+            return;
+        }
+        var preview = await Client.PreviewQueryAsync(new(Definition() with { DisplayName = "Query" }, request), cancellation.Token);
+        shape = preview.Shape;
+        effective = preview.EffectiveQuery;
+        result = preview.Result;
+        nextCursor = null;
+        criteriaChanged = false;
+    });
+    private Task ChangeExposureAsync(bool value) => PerformAsync(async () =>
+    {
+        exposure = await Client.SetQueryExposureAsync(saved!.Value, value, cancellation.Token);
+        notice = L("Queries.Done");
+    });
+    private Task UpdateExposedToolAsync() => PerformAsync(async () =>
+    {
+        exposure = await Client.SetQueryExposureAsync(saved!.Value, true, true, cancellation.Token);
+        notice = L("Queries.Done");
+    });
+    private Task NextAsync() => PerformAsync(() => RunPublishedCoreAsync(new() { Cursor = nextCursor }));
+    private async Task RunPublishedCoreAsync(DataSourceQueryExecutionRequest request)
+    {
+        var execution = await Client.ExecuteQueryAsync(saved!.Value, runVersion, request, cancellation.Token);
+        result = execution.Result;
+        effective = execution.EffectiveQuery;
+        nextCursor = execution.NextCursor;
+        criteriaChanged = false;
+    }
+    private async Task SaveCoreAsync()
+    {
+        var creation = saved is null;
+        var resource = (saved?.Value ?? new DataSourceQueryResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1, Kind = DataSourceResourceKinds.DataSourceQuery,
+            ScopeRef = Scope, Metadata = new() { Name = draft!.Name, Namespace = source!.Namespace }, Definition = Definition()
+        }) with { Definition = Definition() };
+        saved = await Client.SaveQueryAsync(resource, saved?.ETag, cancellation.Token);
+        dirty = false;
+        if (creation) Navigation.NavigateTo(DataSourceQueryNavigation.Destination(saved.Value, Services, true));
+    }
+    private Task SaveAsync() => PerformAsync(async () => { await SaveCoreAsync(); notice = L("Queries.Done"); });
+    private Task PublishAsync() => PerformAsync(async () =>
+    {
+        var version = publishVersion.Trim();
+        var automatic = version == NextVersion();
+        await LoadVersionsAsync();
+        if (automatic) version = publishVersion;
+        else if (versions.Any(item => item.Version == version))
+        {
+            error = L("Queries.VersionExists");
+            return;
+        }
+        else publishVersion = version;
+        if (dirty) await SaveCoreAsync();
+        var published = await Client.PublishQueryAsync(saved!.Value, version, saved.ETag, updateTool, cancellation.Token);
+        await LoadVersionsAsync();
+        runVersion = "";
+        ClearPreview();
+        exposure = await Client.GetQueryExposureAsync(saved.Value, cancellation.Token);
+        updateTool = false;
+        notice = Localizer["Queries.VersionPublished", published.Version];
+    });
+    private async Task LoadVersionsAsync()
+    {
+        versions = await Client.GetQueryVersionsAsync(Scope, saved!.Value.Namespace, saved.Value.Name, cancellation.Token);
+        publishVersion = NextVersion();
+    }
+    private string NextVersion()
+    {
+        var highest = versions.Select(item => Version.TryParse(item.Version.Split('-', 2)[0], out var version) ? version : null)
+            .Where(version => version is { Build: >= 0, Revision: < 0 }).Max();
+        return highest switch
+        {
+            { Build: < int.MaxValue } => $"{highest.Major}.{highest.Minor}.{highest.Build + 1}",
+            { Minor: < int.MaxValue } => $"{highest.Major}.{highest.Minor + 1}.0",
+            { Major: < int.MaxValue } => $"{highest.Major + 1}.0.0",
+            null => "1.0.0",
+            _ => ""
+        };
+    }
+    private async Task PerformAsync(Func<Task> action)
+    {
+        if (busy) return;
+        busy = true;
+        ClearError();
+        notice = null;
+        try { await action(); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) { ReportError(exception); }
+        finally { busy = false; }
+    }
+    private void ClearError() => error = errorId = errorCode = errorDetails = null;
+
+    private void ReportError(Exception exception)
+    {
+        var api = exception as AgentstrationApiException;
+        error = L("Queries.Failed");
+        errorCode = api?.ProblemTitle;
+        errorId = api?.ErrorId;
+    }
+    private static string JsonText(JsonElement? value) => value is { } element ? JsonSerializer.Serialize(element, Pretty) : "";
+    private static string? EmptyAsNull(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
+    public void Dispose()
+    {
+        if (editContext is not null) editContext.OnFieldChanged -= MarkDirty;
+        cancellation.Cancel();
+        cancellation.Dispose();
+    }
+
+    private sealed class Draft(string name, string displayName, DataSourceDocumentSelection selection, bool enabled,
+        string options, IReadOnlyList<DataSourceQueryField>? fields)
+    {
+        public string Name { get; set; } = name;
+        public string DisplayName { get; set; } = displayName;
+        public bool Enabled { get; } = enabled;
+        public DataSourceDocumentSelection Selection { get; } = selection;
+        public string Options { get; set; } = options;
+        public IReadOnlyList<DataSourceQueryField>? Fields { get; set; } = fields;
+    }
+}

@@ -82,6 +82,9 @@ public sealed class ToolGovernanceAuditEndpointTests
 
         public Guid? ModelCallId { get; private set; }
 
+        public Task<ToolResponseCapture?> GetModelPromptAsync(ToolGovernanceAuditQuery query, Guid modelCallId, CancellationToken cancellationToken = default) =>
+            GetModelInputAsync(query, modelCallId, cancellationToken);
+
         public Task<ToolResponseCapture?> GetModelInputAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
             CancellationToken cancellationToken = default)
         {

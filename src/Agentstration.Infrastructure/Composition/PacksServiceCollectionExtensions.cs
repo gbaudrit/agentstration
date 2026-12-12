@@ -18,6 +18,7 @@ internal static class PacksServiceCollectionExtensions
         services.AddSingleton<IPackResourceHandler, ToolSetPackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, AgentPackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, FlowPackResourceHandler>();
+        services.AddSingleton<IPackResourceHandler, DataMaterializationPackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, DataSourceProfilePackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, DataSourcePackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, KnowledgeSourcePackResourceHandler>();

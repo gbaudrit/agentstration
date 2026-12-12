@@ -71,7 +71,8 @@ internal static class InternalToolsServiceCollectionExtensions
             services.AddSingleton<IInternalMcpToolHandler>(provider => new DataSourcePublicationTool(phase,
                 provider.GetRequiredService<Agentstration.DataSources.DataSourceDatasetAcquisitionService>(),
                 provider.GetRequiredService<Agentstration.Flows.Storage.Abstractions.IFlowRepository>(),
-                provider.GetRequiredService<Agentstration.Identity.Contracts.ICurrentRequestContext>(), provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<Agentstration.Flows.Application.IFlowRunEventSink>()));
+                provider.GetRequiredService<Agentstration.Identity.Contracts.ICurrentRequestContext>(), provider.GetRequiredService<TimeProvider>(),
+                provider.GetRequiredService<Agentstration.Flows.Application.IFlowRunEventSink>(), provider.GetRequiredService<Agentstration.DataSources.DataSourceContentOptions>()));
             services.AddSingleton<IInternalMcpToolDefinitionProvider>(provider => new DataSourcePublicationDefinition(phase));
         }
         AddInternalTool<DataSourceArtifactImportMcpTool>(services);
@@ -80,14 +81,16 @@ internal static class InternalToolsServiceCollectionExtensions
         AddInternalTool<KnowledgeRetrievalSearchMcpTool>(services);
         AddInternalTool<KnowledgeRetrievalQueryMcpTool>(services);
         AddInternalTool<KnowledgeRetrievalReadMcpTool>(services);
-        AddInternalTool<StorageDocumentGetMcpTool>(services);
-        AddInternalTool<StorageDocumentPutMcpTool>(services);
-        AddInternalTool<StorageDocumentDeleteMcpTool>(services);
-        AddInternalTool<StorageDocumentQueryMcpTool>(services);
         services.AddSingleton<IInternalMcpToolDefinitionProvider, DataSourceDocumentQueryDefinitionProvider>();
         services.AddSingleton<IInternalMcpToolHandler, DataSourceDocumentQueryMcpTool>();
         services.AddSingleton<IInternalMcpToolDefinitionProvider, DataSourceQueryToolDefinitionProvider>();
-        services.AddSingleton<IInternalMcpToolHandler, DataSourceQueryMcpTool>();
+        services.AddSingleton<DataSourceQueryMcpTool>();
+        services.AddSingleton<IInternalMcpToolHandler>(provider => provider.GetRequiredService<DataSourceQueryMcpTool>());
+        services.AddSingleton<IInternalMcpToolDefinitionProvider, GovernedDataSourceQueryToolDefinitionProvider>();
+        services.AddSingleton<IInternalMcpToolHandler, GovernedDataSourceQueryMcpTool>();
+        services.AddSingleton<Agentstration.DataSpaces.IDataSpaceIngestionToolPublisher, DataSpaceIngestionToolPublisher>();
+        services.AddSingleton<IInternalMcpToolDefinitionProvider, DataSpaceIngestionToolDefinition>();
+        services.AddSingleton<IInternalMcpToolHandler, DataSpaceIngestionTool>();
         AddInternalTool<KnowledgeDocumentQueryMcpTool>(services);
         AddInternalTool<KnowledgeContentReadMcpTool>(services);
         AddInternalTool<KnowledgeContentRegexMcpTool>(services);

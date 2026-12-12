@@ -147,20 +147,29 @@ public sealed partial class DocumentConformanceTests
         public McpClient Mcp { get; private set; } = null!;
         public AscDocumentClient Client { get; private set; } = null!;
         public StructuredSampleAccess Access => Factory.Services.GetRequiredService<StructuredSampleAccess>();
-        public static async Task<Host> StartAsync(bool postgres, IAscDocumentProvider? fixture = null, string? profileId = null, JsonElement? schema = null)
+        public static async Task<Host> StartAsync(bool postgres, IAscDocumentProvider? fixture = null, string? profileId = null, JsonElement? schema = null,
+            AscStructuredIngestionLimits? serverLimits = null, AscStructuredIngestionLimits? providerLimits = null)
         {
             IAscDocumentProvider provider = fixture ?? new MemoryDocumentProvider(schema ?? Schema, TimeProvider.System);
             if (postgres)
             {
                 var connection = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
                 if (string.IsNullOrWhiteSpace(connection)) Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the dedicated real PostgreSQL lane.");
-                var postgresProvider = new PostgreSqlDocumentProvider(connection, schema ?? Schema); await postgresProvider.InitializeAsync(CancellationToken.None);
+                var postgresProvider = new PostgreSqlDocumentProvider(connection, schema ?? Schema, limits: providerLimits); await postgresProvider.InitializeAsync(CancellationToken.None);
                 // Each case gets a unique physical StoreId via a provider-only partition wrapper.
                 provider = new PartitionProvider(postgresProvider, Guid.NewGuid().ToString("N"));
             }
             var host = new Host();
             host.Factory = new WebApplicationFactory<StructuredSampleAccess>().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-            { services.RemoveAll<IAscDocumentProvider>(); services.AddSingleton(provider); }));
+            {
+                services.RemoveAll<IAscDocumentProvider>();
+                services.AddSingleton(provider);
+                if (serverLimits is not null)
+                {
+                    services.RemoveAll<AscStructuredIngestionLimits>();
+                    services.AddSingleton(serverLimits);
+                }
+            }));
             var http = host.Factory.CreateClient();
             if (profileId is not null) host.Access.Policy = host.Access.Policy with { QueryProfiles = [profileId] };
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", host.Access.Token);

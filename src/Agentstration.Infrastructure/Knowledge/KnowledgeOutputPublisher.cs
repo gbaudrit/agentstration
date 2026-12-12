@@ -1,7 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agentstration.Artifacts.Contracts;
+using Agentstration.Asc.Abstractions;
+using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
@@ -15,26 +18,40 @@ namespace Agentstration.Infrastructure.Knowledge;
 
 public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publications, IResourceStore resources,
     IArtifactDurableStore durable, IAuthorizationService authorization, ICurrentRequestContext current, IRequestContextScopeFactory scopes,
-    IStoredArtifactRegistrar artifacts, IStorageDocumentGateway? documents = null, IStorageResolver? storages = null,
-    TimeProvider? clock = null, StorageContentOptions? options = null) : IKnowledgeOutputPublisher
+    IStoredArtifactRegistrar artifacts, TimeProvider? clock = null, StorageContentOptions? options = null,
+    IStructuredIngestion? ingestion = null, IDataSpacePublicationQuery? queries = null, AscStructuredIngestionLimits? ingestionLimits = null,
+    ArtifactStorageReferenceLimits? referenceLimits = null, KnowledgeAccessOptions? knowledgeOptions = null) : IKnowledgeOutputPublisher
 {
-    public async Task<IReadOnlyList<KnowledgeSnapshotArtifact>> PublishAsync(KnowledgeSourceResource source,
-        KnowledgeProjectionResource projection, KnowledgeProjectionManifest manifest, CancellationToken cancellationToken)
+    private static KnowledgeProjectionException DocumentLimit(int received, int maximum) => new(
+        "knowledge_output_document_limit", FormattableString.Invariant(
+            $"Knowledge publication: received {received} documents; the effective publication limit is {maximum}."));
+
+    public async Task<KnowledgePublishedOutput> PublishAsync(KnowledgeSourceResource source,
+        KnowledgeProjectionResource projection, KnowledgeProjectionManifest manifest,
+        IProgress<(int Processed, int Total)>? progress, CancellationToken cancellationToken)
     {
-        var output = projection.Output ?? throw new KnowledgeProjectionException("knowledge_output_required", "An output Storage is required.");
+        var output = projection.Output;
+        var plan = projection.StructuredOutput;
+        if (output is null && (plan is null || ingestion is null || queries is null))
+            throw new KnowledgeProjectionException("knowledge_output_required", "An admitted output destination is required.");
         var consumer = current.AccessMode switch
         {
             ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
             ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(current.Current.TenantId),
             _ => ResourceScopeRef.Workspace(current.Current.WorkspaceId)
         };
-        var target = new StorageContentRequest(output.Storage, new(consumer, source.Address),
+        var context = new StorageResolutionContext(consumer, source.Address);
+        var target = output is null ? null : new StorageContentRequest(output.Storage, context,
             output.Rule with { Prefix = output.Rule.Prefix + "knowledge/" + source.Uid.ToString("N") + "/" });
-        var structured = new List<StorageDocumentValue>();
-        var recordMembers = new Dictionary<string, IReadOnlyList<StorageRecordMember>>(StringComparer.Ordinal);
+        var prepared = new List<(KnowledgeProjectionArtifact Artifact, StructuredIngestionReceipt Receipt)>();
+        var maximumRecords = StorageRecordSets.MaximumRecords;
+        var structuredLimit = (ingestionLimits ?? new()).MaximumRecordsPerPublication;
+        var received = 0;
+        var accepted = 0;
         var result = new List<KnowledgeSnapshotArtifact>();
         foreach (var item in manifest.Artifacts)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var contract = item.DataContract;
             var recordContract = item.RecordContract;
             ReadOnlyMemory<byte> bytes;
@@ -67,41 +84,59 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
             var digest = Convert.ToHexStringLower(SHA256.HashData(bytes.Span));
             if (item.Digest is { } expected && !string.Equals(expected.Replace("sha256:", "", StringComparison.OrdinalIgnoreCase), digest, StringComparison.OrdinalIgnoreCase))
                 throw new KnowledgeProjectionException("knowledge_output_integrity", "The output digest differs from the declared content.");
-            var sourceDigest = digest;
-            StoragePublicationReference? reference = null;
+            if (plan is not null)
+            {
+                if (plan.Adaptation is null && mediaType.Contains("json", StringComparison.OrdinalIgnoreCase))
+                {
+                    var (count, admitted) = LimitJsonInput(bytes, plan.Mapping.GetProperty("sourcePointer").GetString()!, structuredLimit - accepted);
+                    received = checked(received + count);
+                    if (admitted is null) continue;
+                    bytes = admitted.Value;
+                }
+                using var stream = new MemoryStream(bytes.ToArray(), writable: false);
+                var identity = StorageRecordSets.Digest(Encoding.UTF8.GetBytes(item.ArtifactId));
+                var deadline = (clock ?? TimeProvider.System).GetUtcNow().Add((knowledgeOptions ?? new()).PublicationWriteTimeout);
+                try
+                {
+                    var publicationId = $"knowledge-{projection.Uid:N}-{identity}";
+                    var receipt = progress is null
+                        ? await ingestion!.PrepareAsync(plan, publicationId, mediaType, stream, deadline, cancellationToken)
+                        : await ingestion!.PrepareWithProgressAsync(plan, publicationId, mediaType, stream, deadline,
+                            new PublicationProgress(progress, accepted), cancellationToken);
+                    accepted = checked(accepted + receipt.Count);
+                    if (plan.Adaptation is not null)
+                    {
+                        received = accepted;
+                        if (accepted > structuredLimit) throw DocumentLimit(accepted, structuredLimit);
+                    }
+                    prepared.Add((item, receipt));
+                }
+                catch (DataSpaceException exception) { throw PublicationError(exception); }
+                continue;
+            }
+
             JsonElement[]? records = null;
-            if (recordContract is null && (output.DocumentCollectionUid is not null || mediaType.Contains("json", StringComparison.OrdinalIgnoreCase)))
+            if (recordContract is null && mediaType.Contains("json", StringComparison.OrdinalIgnoreCase))
             {
                 using var document = JsonDocument.Parse(bytes);
                 JsonRecordProjection normalized;
                 try { normalized = JsonRecordProjection.Normalize(document.RootElement, contract); }
                 catch (ArgumentException) { throw new KnowledgeProjectionException("knowledge_output_records_required", "JSON publication requires an object or an explicit json.explode record collection."); }
                 recordContract = normalized.RecordContract;
-                bytes = StorageRecordSets.Encode(normalized.Value.EnumerateArray().ToArray());
+                bytes = StorageRecordSets.Encode(normalized.Value.EnumerateArray().ToArray(), maximumRecords);
             }
             if (recordContract is not null)
             {
                 using var document = JsonDocument.Parse(bytes);
-                var projectionRecords = new JsonRecordProjection { Value = document.RootElement.Clone(), RecordContract = recordContract, SelectionPath = "" };
-                projectionRecords.Validate(cancellationToken);
-                records = document.RootElement.EnumerateArray().Select(value => value.Clone()).ToArray();
-                bytes = StorageRecordSets.Encode(records);
-                contract = projectionRecords.CollectionContract;
+                var selected = document.RootElement;
+                if (selected.ValueKind == JsonValueKind.Array && selected.GetArrayLength() > maximumRecords)
+                    throw DocumentLimit(selected.GetArrayLength(), maximumRecords);
+                var projectionRecords = new JsonRecordProjection { Value = selected, RecordContract = recordContract, SelectionPath = "" };
+                projectionRecords.Validate(maximumRecords, cancellationToken);
+                records = selected.EnumerateArray().Select(value => value.Clone()).ToArray();
+                bytes = StorageRecordSets.Encode(records, maximumRecords);
+                contract = JsonRecordProjection.Collection(recordContract, maximumRecords: maximumRecords);
                 digest = StorageRecordSets.Digest(bytes.Span);
-                mediaType = "application/json";
-            }
-            if (output.DocumentCollectionUid is not null)
-            {
-                var id = Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(item.ArtifactId)));
-                var members = new List<StorageRecordMember>();
-                for (var index = 0; index < records!.Length; index++)
-                {
-                    var memberId = id + "-" + index.ToString("D3", System.Globalization.CultureInfo.InvariantCulture);
-                    var encoded = StorageDocumentEncoding.Encode(records[index]);
-                    structured.Add(new(memberId, string.Empty, records[index]));
-                    members.Add(new(memberId, encoded.Length, StorageRecordSets.Digest(encoded)));
-                }
-                recordMembers.Add(item.ArtifactId, members);
                 mediaType = "application/json";
             }
             if (contract is not null)
@@ -110,9 +145,9 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 _ = DataContracts.ReadText(concrete, Encoding.UTF8.GetString(bytes.Span), "snapshot-output", projection.ProjectionFlowRunId);
                 contract = concrete with { DeclaredMode = contract.DeclaredMode, Validated = true, SchemaEvidence = contract.SchemaEvidence };
             }
-            if (output.DocumentCollectionUid is null) reference = records is not null
-                ? await publications.PrepareRecordsAsync(target, projection.Name + ":" + item.ArtifactId, records, cancellationToken)
-                : await publications.PrepareAsync(target, projection.Name + ":" + item.ArtifactId, bytes, cancellationToken);
+            var reference = records is not null
+                ? await publications.PrepareRecordsAsync(target!, projection.Name + ":" + item.ArtifactId, records, cancellationToken)
+                : await publications.PrepareAsync(target!, projection.Name + ":" + item.ArtifactId, bytes, cancellationToken);
             result.Add(new()
             {
                 Contribution = KnowledgeContributions.ForArtifact(source.Uid, projection.Inputs, item.ArtifactId),
@@ -126,43 +161,46 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 ProducerFlowRunId = projection.ProjectionFlowRunId,
                 ProducerFlowStepId = string.Empty,
                 StorageFlowRunId = string.Empty,
-                Provenance = output.DocumentCollectionUid is null
-                    ? new Dictionary<string, string>(item.Provenance) { ["publication"] = projection.Name }
-                    : new Dictionary<string, string>(item.Provenance)
-                    {
-                        ["publication"] = projection.Name,
-                        ["sourceArtifactId"] = item.ArtifactId,
-                        ["sourceSha256"] = sourceDigest,
-                        ["canonicalization"] = "invariant-json/1"
-                    }
+                Provenance = new Dictionary<string, string>(item.Provenance) { ["publication"] = projection.Name }
             });
         }
-        if (output.DocumentCollectionUid is { } collection)
+        if (plan is not null)
         {
-            if (structured.Count is < 1 or > 100)
-                throw new KnowledgeProjectionException("knowledge_output_document_limit", "A structured publication contains between one and one hundred documents.");
-            if (documents is null || storages is null) throw new KnowledgeProjectionException("knowledge_documents_unavailable", "The structured publication services are unavailable.");
-            var resolved = await storages.ResolveAsync(output.Storage, target.Consumer, cancellationToken);
-            var declaration = resolved.Collections.SingleOrDefault(c => c.Uid == collection && c.Enabled)
-                ?? throw new KnowledgeProjectionException("knowledge_output_collection_unavailable", "The exact output collection is unavailable.");
-            var documentTarget = new StorageDocumentTarget(output.Storage, target.Consumer, collection, declaration.Policy);
-            var publicationId = "knowledge-" + projection.Uid.ToString("N");
-            var publication = await documents.PrepareAsync(documentTarget, publicationId, structured, Guid.NewGuid().ToString("N"),
-                (clock ?? TimeProvider.System).GetUtcNow().AddMinutes(4), cancellationToken);
-            var binding = new StoragePublicationBinding(resolved.Type, resolved.ConnectedService,
-                resolved.ConnectedServiceType, StorageDigests.Schema(JsonSerializer.SerializeToElement(resolved.Bindings)),
-                StorageDigests.Schema(JsonSerializer.SerializeToElement(resolved.Documents)), "asc.document-publication/1");
-            for (var index = 0; index < result.Count; index++)
+            try
             {
-                var members = recordMembers[result[index].ArtifactId];
-                result[index] = result[index] with
+                var schema = await queries!.DescribeRecordSchemaAsync(plan.Destination, plan.EntitySetUid, cancellationToken);
+                var record = DataContracts.Declared(schema, $"dataspace:{plan.Destination.Uid:N}/{plan.Destination.ModelRevisionUid:N}/{plan.EntitySetUid:N}", "application/json")!
+                    with
+                { Validated = true };
+                foreach (var (_, receipt) in prepared)
+                    await ingestion!.ValidateRetentionSizeAsync(plan, receipt, reference =>
+                        ArtifactStorageReferences.ValidateSize(Materialization(projection.WorkspaceId, reference), referenceLimits), cancellationToken);
+
+                var total = prepared.Sum(item => item.Receipt.Count);
+                foreach (var (item, receipt) in prepared)
                 {
-                    Content = new(target with { DocumentCollectionUid = collection },
-                            "records-" + StorageRecordSets.Digest(Encoding.UTF8.GetBytes(result[index].ArtifactId)),
-                            publication.Publication.Digest, result[index].Length, result[index].Sha256)
-                    { Binding = binding, Records = new(members, publication) }
-                };
+                    await ingestion!.SealAsync(plan, receipt, cancellationToken);
+                    var reference = await ingestion.RetainAsync(plan, receipt, cancellationToken);
+                    result.Add(new()
+                    {
+                        ArtifactId = item.ArtifactId,
+                        Contribution = KnowledgeContributions.ForArtifact(source.Uid, projection.Inputs, item.ArtifactId),
+                        Content = reference,
+                        DataContract = JsonRecordProjection.Collection(record, allowEmpty: true, maximumRecords: receipt.Count),
+                        RecordContract = record,
+                        Length = reference.Length,
+                        Sha256 = reference.Sha256,
+                        MediaType = "application/json",
+                        ProducerFlowRunId = projection.ProjectionFlowRunId,
+                        ProducerFlowStepId = string.Empty,
+                        StorageFlowRunId = string.Empty,
+                        Provenance = new Dictionary<string, string>(item.Provenance) { ["publication"] = projection.Name }
+                    });
+                }
+                progress?.Report((total, total));
             }
+            catch (DataSpaceException exception) { throw PublicationError(exception); }
+            catch (ArtifactValidationException exception) { throw new KnowledgeProjectionException(exception.Code, exception.Message, exception); }
         }
         // Validate and prepare the complete set before sealing any newly written output.
         try
@@ -171,8 +209,8 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
             foreach (var item in result)
             {
                 var reference = item.Content!;
-                var identity = StorageRecordSets.DocumentPublication(reference)?.Publication.Id ?? reference.Key;
-                if (sealedPublications.Add(identity)) await publications.SealAsync(reference, cancellationToken);
+                if (reference.DataSpace is null && sealedPublications.Add(reference.Key))
+                    await publications.SealAsync(reference, cancellationToken);
             }
         }
         catch (Agentstration.Storage.StorageException exception) when (exception.Code == "storage_publication_unavailable")
@@ -190,21 +228,69 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 using (scopes.Push(current.Current))
                     artifact = await artifacts.RegisterStoredAsync(new(ArtifactStorageReferences.PublicationIdentity(reference),
                         projection.ProjectionFlowRunId, new(source.ScopeRef!.Value, source.Namespace, source.Kind, source.Name),
-                        projection.Name, item.MediaType, new(new(projection.WorkspaceId), reference.Target,
-                            reference.Key, reference.Version, reference.Length, reference.Sha256, reference)
-                        { RecordContract = item.RecordContract },
+                        projection.Name, item.MediaType, Materialization(projection.WorkspaceId, reference) with { RecordContract = item.RecordContract },
                         ProducerUid: source.Uid, ProducerGeneration: source.Generation, DataContract: item.DataContract,
                         Provenance: item.Provenance), cancellationToken);
-                catalogued.Add(item with { ArtifactId = artifact.ArtifactId.ToString() });
+                catalogued.Add(item with
+                {
+                    ArtifactId = artifact.ArtifactId.ToString(),
+                    ProducerFlowRunId = artifact.ProducerFlowRunId,
+                    ProducerFlowStepId = artifact.ProducerFlowStepId,
+                    StorageFlowRunId = artifact.Receipt.StorageFlowRunId
+                });
             }
         }
-        catch (Exception exception) when (exception is ArtifactValidationException or Agentstration.Storage.StorageException
-            or ResourceConcurrencyException)
+        catch (ArtifactValidationException exception)
+        {
+            throw new KnowledgeProjectionException(exception.Code, exception.Message, exception);
+        }
+        catch (Exception exception) when (exception is ResourceConcurrencyException
+            or StorageException { StatusCode: 503 or 504 } or StorageException { Code: "storage_publication_unavailable" })
         {
             throw new KnowledgeProjectionException("knowledge_projection_publication_pending",
                 "Sealed output will resume Artifact registration with its original publication identities.", exception);
         }
-        return catalogued;
+        var warning = received > accepted ? new KnowledgePublicationLimitWarning(received, accepted, structuredLimit) : null;
+        return new(catalogued, warning);
     }
 
+    private static ArtifactStorageMaterialization Materialization(Guid workspaceId, StoragePublicationReference reference) =>
+        new(new(workspaceId), reference.Target, reference.Key, reference.Version, reference.Length, reference.Sha256, reference);
+
+    private sealed class PublicationProgress(IProgress<(int Processed, int Total)> progress, int completed)
+        : IProgress<(int Processed, int Total)>
+    {
+        public void Report((int Processed, int Total) value) =>
+            progress.Report((completed + value.Processed, completed + value.Total));
+    }
+
+    private static (int Count, ReadOnlyMemory<byte>? Content) LimitJsonInput(
+        ReadOnlyMemory<byte> content, string pointer, int remaining)
+    {
+        JsonNode? root;
+        try { root = JsonNode.Parse(content.Span); }
+        catch (JsonException) { return (0, content); } // The admitted ingestion reports the format failure.
+        var selected = root;
+        foreach (var segment in pointer.Split('/').Skip(1))
+        {
+            var name = segment.Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal);
+            selected = selected switch
+            {
+                JsonObject item when item.TryGetPropertyValue(name, out var value) => value,
+                JsonArray array when int.TryParse(name, out var index) && index >= 0 && index < array.Count => array[index],
+                _ => null
+            };
+        }
+        if (selected is JsonObject) return (1, remaining == 0 ? null : content);
+        if (selected is not JsonArray records) return (0, content);
+        var count = records.Count;
+        if (count <= remaining) return (count, content);
+        if (remaining == 0) return (count, null);
+        while (records.Count > remaining) records.RemoveAt(records.Count - 1);
+        return (count, JsonSerializer.SerializeToUtf8Bytes(root));
+    }
+
+    private static KnowledgeProjectionException PublicationError(DataSpaceException error) => error.Status is 503 or 504
+        ? new("knowledge_projection_publication_pending", "The DataSpace publication will resume with its original identity.", error)
+        : new(error.Code, error.Message, error);
 }

@@ -61,7 +61,9 @@ public sealed class KnowledgeProjectionInputResolver(
                 DataSourceName = source.Value.Name,
                 DataSourceUid = source.Value.Uid,
                 DataSourceGeneration = source.Value.Generation,
-                DatasetDependencyHash = DatasetHash(source.Value)
+                DatasetDependencyHash = DatasetHash(source.Value),
+                DataSpace = source.Value.Definition.Dataset.Structured?.Destination,
+                EntitySetUid = source.Value.Definition.Dataset.Structured?.EntitySetUid
             };
         var readiness = await dataSources.GetReadinessAsync(source.Value.Namespace, source.Value.Name,
             sourceScope, cancellationToken);
@@ -147,16 +149,24 @@ public sealed class KnowledgeProjectionInputResolver(
         else if (acquisition.Dataset is not null) _ = await datasets.ReadAsync(acquisition, 0, 1, cancellationToken);
     }
 
-    public async Task<KnowledgeProjectionInputEvidence> ResolveAsync(
+    public Task<KnowledgeProjectionInputEvidence> ResolveAsync(ResourceScopeRef executionScope,
+        ResourceNamespace ownerNamespace, KnowledgeDataSourceBinding binding, ResolvedKnowledgeDataSourceBinding dependency,
+        string? acquisitionId, string requestId, CancellationToken cancellationToken) =>
+        ResolveForProjectionAsync(executionScope, ownerNamespace, binding, dependency, acquisitionId,
+            requestId, requestId, null, cancellationToken);
+
+    public async Task<KnowledgeProjectionInputEvidence> ResolveForProjectionAsync(
         ResourceScopeRef executionScope,
         ResourceNamespace ownerNamespace,
         KnowledgeDataSourceBinding binding,
         ResolvedKnowledgeDataSourceBinding dependency,
         string? acquisitionId,
         string requestId,
+        string correlationId,
+        FlowRunParent? parent,
         CancellationToken cancellationToken)
     {
-        try { return await ResolveCoreAsync(executionScope, ownerNamespace, binding, dependency, acquisitionId, requestId, cancellationToken); }
+        try { return await ResolveCoreAsync(executionScope, ownerNamespace, binding, dependency, acquisitionId, requestId, correlationId, parent, cancellationToken); }
         catch (DataSourceAcquisitionException exception) { throw Error(exception.Code, exception.Message); }
         catch (DataSourceValidationException exception) { throw Error(exception.Code, exception.Message); }
         catch (StorageException exception) { throw Error(exception.Code, exception.Message); }
@@ -169,6 +179,8 @@ public sealed class KnowledgeProjectionInputResolver(
         ResolvedKnowledgeDataSourceBinding dependency,
         string? acquisitionId,
         string requestId,
+        string correlationId,
+        FlowRunParent? parent,
         CancellationToken cancellationToken)
     {
         var source = await ResolveSourceAsync(executionScope, ownerNamespace, binding, dependency, cancellationToken);
@@ -182,7 +194,7 @@ public sealed class KnowledgeProjectionInputResolver(
             ? compatible.FirstOrDefault(value => value.DirectResult is null || value.DirectResult.RequestId == requestId)
             : compatible.SingleOrDefault(value => string.Equals(value.Name, acquisitionId, StringComparison.Ordinal));
         var policy = source.Value.Definition.Dataset?.Lifecycle;
-        var directOnly = source.Value.Definition.Dataset is { Storage: null };
+        var directOnly = source.Value.Definition.Dataset is { Retained: false };
         KnowledgeInputRefreshFailure? refreshFailure = null;
         var needsRefresh = string.IsNullOrWhiteSpace(acquisitionId) && (directOnly || policy is not null
             ? directOnly || acquisition?.CompletedAt is null || policy?.TimeToLive is { } ttl && timeProvider.GetUtcNow() >= acquisition.CompletedAt + ttl
@@ -201,7 +213,7 @@ public sealed class KnowledgeProjectionInputResolver(
                 try
                 {
                     started = await acquisitions.StartAsync(source.Value.Namespace, source.Value.Name, source.Value.ScopeRef,
-                        JsonSerializer.SerializeToElement(new { }), requestId, requestId, binding.AcquisitionTarget?.Name, cancellationToken);
+                        JsonSerializer.SerializeToElement(new { }), correlationId, requestId, binding.AcquisitionTarget?.Name, parent, cancellationToken);
                 }
                 catch (DataSourceAcquisitionException exception) when (!directOnly && exception.Code == "data_source_acquisition_already_running")
                 {
@@ -287,8 +299,8 @@ public sealed class KnowledgeProjectionInputResolver(
             AcquisitionId = acquisition.Name,
             AcquisitionUid = acquisition.Uid,
             AcquisitionFlowRunId = acquisition.FlowRunId,
-            StorageInput = acquisition.Dataset is { } nativeDataset && acquisition.Content is { } content
-                ? new(nativeDataset.Definition.Storage!, content.Key, content.Version, content.Length, content.Sha256)
+            StorageInput = acquisition.Publication is { Target.Storage: { } storage } && acquisition.Content is { } content
+                ? new(storage, content.Key, content.Version, content.Length, content.Sha256)
                 : null,
             AcquiredAt = acquisition.CompletedAt.Value,
             AcquisitionComposition = JsonSerializer.SerializeToElement<object?>(acquisition.Dataset is { } native ? native : acquisition.Composition),
@@ -312,7 +324,7 @@ public sealed class KnowledgeProjectionInputResolver(
     {
         if (!binding.AllowStaleOnRefreshFailure && binding.MaximumFallbackAge is null) return;
         if (!binding.AllowStaleOnRefreshFailure || binding.MaximumFallbackAge is not { } maximum || maximum <= TimeSpan.Zero
-            || maximum > TimeSpan.FromDays(3650) || source.Definition.Dataset is { Storage: null }
+            || maximum > TimeSpan.FromDays(3650) || source.Definition.Dataset is { Retained: false }
             || source.Definition.Dataset?.Lifecycle?.TimeToLive is { } ttl && maximum < ttl)
             throw new KnowledgeSourceValidationException("knowledge_source_fallback_invalid", "Stale fallback requires a retained input and a positive age ceiling at least as long as the Data Source TTL.");
     }
@@ -341,6 +353,20 @@ public sealed class KnowledgeProjectionInputResolver(
             return ConsumedArtifacts(acquisition, value);
         }
         await datasets.AcquireProjectionLeaseAsync(acquisition, requestId, cancellationToken);
+        if (acquisition.Publication?.DataSpace is not null)
+            return acquisition.Manifest?.Artifacts.Where(artifact => artifact is
+            { Kind: DataSourceArtifactKind.Durable, Disposition: DataSourceArtifactDisposition.Publishable })
+                .Select(artifact => new KnowledgeProjectionArtifact
+                {
+                    ArtifactId = artifact.ArtifactId,
+                    Kind = KnowledgeArtifactKind.Durable,
+                    Disposition = KnowledgeArtifactDisposition.Publishable,
+                    Name = artifact.Name,
+                    MediaType = artifact.MediaType,
+                    Digest = artifact.Digest,
+                    RecordContract = acquisition.RecordContract
+                }).ToArray() ?? [];
+
         var item = acquisition.Content ?? throw Error("knowledge_projection_acquisition_empty", "The acquisition has no content.");
         if (item.Length > (options ?? new()).MaximumObjectBytes) throw Error("knowledge_projection_input_too_large", "The native input exceeds the inline Flow limit.");
         using var buffer = new MemoryStream();
@@ -448,6 +474,36 @@ public sealed class KnowledgeProjectionInputResolver(
 
 public sealed class KnowledgeProjectionFlowGateway(FlowRunService runs) : IKnowledgeProjectionFlowGateway
 {
+    public bool CoordinatesSnapshot => true;
+
+    public async Task EnsureOrchestrationAsync(KnowledgeProjectionResource projection, CancellationToken token)
+    {
+        var input = JsonSerializer.SerializeToElement(new
+        {
+            projectionId = projection.Name,
+            knowledgeSourceUid = projection.KnowledgeSourceUid,
+            generation = projection.KnowledgeSourceGeneration
+        });
+        var id = projection.OrchestrationFlowRunId!;
+        _ = await runs.EnsureRootAsync(new(id, new(KnowledgeProjectionService.OrchestrationFlowName),
+            KnowledgeProjectionService.OrchestrationVersion, "local", FlowRunTrigger.Api, FlowInvocationOrigin.Api,
+            projection.CreatedBy.ToString("D"), projection.Name, id, projection.CorrelationId, input,
+            $"knowledge-projection:{projection.Name}", false, null, null, null, null, Scope(projection))
+        {
+            DefinitionScopeRef = ResourceScopeRef.Instance,
+            AuthorityCoordinated = true
+        }, token);
+    }
+
+    public Task ReportOrchestrationAsync(KnowledgeProjectionResource projection, KnowledgeProjectionStage? stage,
+        FlowStepRunStatus status, FlowRunError? error, FlowOperationProgress? progress, JsonElement? output, CancellationToken token) =>
+        runs.ReportAuthorityStepAsync(projection.OrchestrationFlowRunId!, Scope(projection),
+            stage?.ToString().ToLowerInvariant(), status, error, progress, output, token);
+
+    private static FlowRunScope Scope(KnowledgeProjectionResource projection) =>
+        new(projection.TenantId, new WorkspaceId(projection.WorkspaceId), projection.CreatedBy)
+        { LogicalScopeRef = projection.LogicalScopeRef };
+
     public async Task<KnowledgeProjectionFlowRunResult> ExecuteAsync(
         KnowledgeProjectionFlowRunRequest request,
         CancellationToken cancellationToken)
@@ -469,13 +525,14 @@ public sealed class KnowledgeProjectionFlowGateway(FlowRunService runs) : IKnowl
                 request.Input,
                 $"knowledge-projection:{request.RunId}",
                 request.Flow.UsesActiveVersion,
-                null,
+                request.Parent?.RunId,
                 null,
                 null,
                 null,
                 scope)
             {
                 DefinitionScopeRef = request.Flow.ScopeRef,
+                CausalParentStepName = request.Parent?.StepName,
                 Compositions = request.Compositions,
                 AcceptedCompositionSchemas = true,
                 TransientPayloads = request.TransientPayloads

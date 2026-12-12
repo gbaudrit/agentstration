@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.DataSpaces;
 using Agentstration.Flows;
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
@@ -119,13 +120,14 @@ public sealed record DataSourceParameterBinding(string Name,
 }
 
 /// <summary>A logical dataset rule. Its effective UID partition is assigned by the server, never by a caller.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record DataSourceDatasetProperties(
     StorageRevisionReference? Storage, StorageContentPolicy Rule,
     DataSourceOperationAcquisitionBinding Acquisition)
 {
-    /// <summary>Explicit structured acquisition target; null retains the content profile.</summary>
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public Guid? DocumentCollectionUid { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StructuredIngestionDesign? Structured { get; init; }
+    [JsonIgnore] public bool Retained => Storage is not null || Structured is not null;
     public DataSourceAcquisitionPolicy? Lifecycle { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SchemaBinding? OutputSchemaBinding { get; init; }
@@ -152,6 +154,8 @@ public sealed record ResolvedDataSourceDataset(
     public SchemaBindingSnapshot? OutputSchemaSnapshot { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool DurablePublication { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AcceptedStructuredIngestion? StructuredIngestion { get; init; }
     public ResolvedDataSourceFlowBinding? OperationFlow { get; init; }
     public ResolvedFlowComposition? Composition { get; init; }
 }
@@ -426,7 +430,10 @@ public sealed record DataSourceAcquisitionInput
 }
 
 public sealed record DataSourceAcquisitionProgress(string StepName, string State, int Attempt,
-    DateTimeOffset? StartedAt, DateTimeOffset UpdatedAt, DateTimeOffset? CompletedAt = null, string? ErrorCode = null);
+    DateTimeOffset? StartedAt, DateTimeOffset UpdatedAt, DateTimeOffset? CompletedAt = null, string? ErrorCode = null)
+{
+    public string? ErrorMessage { get; init; }
+}
 
 /// <summary>Accepted inline output metadata; bytes live exclusively in the sealed record publication.</summary>
 public sealed record DataSourceExpandedArtifact(string Identity, string? Name,
@@ -434,10 +441,13 @@ public sealed record DataSourceExpandedArtifact(string Identity, string? Name,
 
 public sealed record DataSourceAcquisitionResource : Resource
 {
+    public Agentstration.Flows.FlowRunParent? ParentFlow { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DataSourceAcquisitionProgress? Progress { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? PublicationSealedAt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StructuredIngestionReceipt? StructuredReceipt { get; init; }
     public Agentstration.Schemas.ResolvedDataContract? RecordContract { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<DataSourceExpandedArtifact>? ExpandedArtifacts { get; init; }

@@ -322,13 +322,14 @@ public sealed class DataSourceAcquisitionFlowGateway(FlowRunService runs, IReque
                 request.Input,
                 $"data-source-acquisition:{request.RunId}",
                 request.Flow.UsesActiveVersion,
-                null,
+                request.Parent?.RunId,
                 null,
                 null,
                 null,
                 Scope(request.WorkspaceId, request.TenantId, request.PrincipalId) with { LogicalScopeRef = request.LogicalScopeRef })
             {
                 DefinitionScopeRef = request.Flow.ScopeRef,
+                CausalParentStepName = request.Parent?.StepName,
                 DefinitionUseScopeRef = request.Flow.DefinitionUseScopeRef,
                 CompositionDefinitionUseScopes = request.CompositionDefinitionUseScopes,
                 Compositions = request.Compositions,
@@ -416,7 +417,8 @@ public sealed class DataSourceAcquisitionFlowGateway(FlowRunService runs, IReque
             : step?.OperationProgress?.State ?? run.Status.ToString();
         return new(step?.StepName ?? "input", state, step?.OperationProgress?.Attempt ?? step?.Attempt ?? 0,
             step?.StartedAt, run.CompletedAt ?? step?.OperationProgress?.UpdatedAt ?? step?.StartedAt ?? run.CreatedAt,
-            step?.CompletedAt, run.Error?.Code ?? step?.Error?.Code ?? step?.OperationProgress?.ErrorCode);
+            step?.CompletedAt, run.Error?.Code ?? step?.Error?.Code ?? step?.OperationProgress?.ErrorCode)
+        { ErrorMessage = step?.OperationProgress is { } operation ? run.Error?.Message ?? step.Error?.Message ?? operation.ErrorMessage : null };
     }
 
 }

@@ -1,3 +1,4 @@
+@using Agentstration.Web.Components.Materializations
 @implements IDisposable
 @inject IDataSourcesClient Client
 @inject IStoragesClient Storages
@@ -51,7 +52,7 @@
             <OverviewSummary Context="identity">@if (source is not null) { <DataSourceResourceSummary ConfigurationTestId="dataset-configuration-summary" Resource="source" Identity="identity" ServiceDisplayName="@SavedService?.Definition.DisplayName" OperationDisplayName="@SavedOperationLabel" StorageDisplayName="@SavedStorageLabel"><AdditionalContent>@OverviewContent</AdditionalContent></DataSourceResourceSummary> }</OverviewSummary>
 
             <DefinitionContent Context="path">@form</DefinitionContent>
-            <AdditionalContent Context="path">@if (path == "acquisitions") { @AcquisitionsContent } else if (path == "content") { @ContentView } else if (source is not null) { <FormSection Title="@T(path == "tools" ? "Tools" : "Queries")"><DataSourceQueries @key="source.Uid" Source="source" PreviewRequested="OpenQueryPreview" ShowTools="@(path == "tools")" Acquisitions="history" /></FormSection> }</AdditionalContent>
+            <AdditionalContent Context="path">@if (path == "acquisitions") { @AcquisitionsContent } else if (path == "content") { @ContentView } else if (source is not null) { <DataSourceQueries @key="source.Uid" Source="source" PreviewRequested="OpenQueryPreview" ShowTools="@(path == "tools")" Acquisitions="history" /> }</AdditionalContent>
             <DraftActions><button class="text-button" type="button" disabled="@(busy || resourceRefreshing)" @onclick="CancelDefinitionAsync">@T("SourceDiscard")</button><button class="button-primary" type="submit" form="data-source-dataset-definition" data-testid="data-source-save" disabled="@(busy || resourceRefreshing)">@T("Save")</button></DraftActions>
         </ConsoleResourceDetailsTemplate>
     }
@@ -80,7 +81,8 @@
     private string? etag, error, preview, errorCode, errorId, compositionErrorCode;
     private string savedServiceKey = "";
     private bool loading = true, busy, parametersValid = true, previewTruncated;
-    private bool interactive;
+    private bool interactive, structuredDestinationEditing;
+    private bool UsesStructuredDestination => model.Structured is not null || structuredDestinationEditing;
     private DatasetTab activeTab => sectionState.CurrentPath.StartsWith("definition/", StringComparison.Ordinal) ? DatasetTab.Definition
         : Enum.TryParse<DatasetTab>(sectionState.CurrentPath, true, out var tab) ? tab : DatasetTab.Overview;
 
@@ -96,16 +98,16 @@
     private IReadOnlyList<DataSourceAcquisitionResource> VisibleHistory => (activeTab == DatasetTab.Overview ? OrderedHistory.Take(3) : OrderedHistory).ToArray();
     private IEnumerable<DataSourceAcquisitionResource> ContentAcquisitions => OrderedHistory.Where(item => item.Content is not null && item.ContentRetiredAt is null);
     private DataSourceAcquisitionResource? SelectedContentAcquisition => ContentAcquisitions.FirstOrDefault(item => item.Uid.ToString() == contentAcquisitionKey);
-    private DataSourceAcquisitionResource? LatestAcquisition => OrderedHistory.FirstOrDefault();
     private ConnectedServiceResource? SavedService => connectedServices.FirstOrDefault(item => item.Uid == savedOperation?.Definition.Service.ServiceUid
         && item.ScopeRef == savedOperation.Definition.Service.Service.ScopeRef && item.Address == savedOperation.Definition.Service.Service.Address);
     private string SavedOperationLabel => savedOperation is { } operation && source?.Definition.Dataset?.Acquisition.Operation is { } pin
         && operation.Generation == pin.Generation && operation.Definition.DefinitionDigest == pin.DefinitionDigest
         ? operation.Definition.DisplayName : source?.Definition.Dataset?.Acquisition.Operation.Operation.ToString() ?? "—";
-    private string SavedStorageLabel => source?.Definition.Dataset is { Storage: null } ? T("DirectInput") : storages.FirstOrDefault(item => source?.Definition.Dataset?.Storage is { } pin
+    private string SavedStorageLabel => source?.Definition.Dataset?.Structured?.Destination.Address.Name
+        ?? (source?.Definition.Dataset is { Storage: null } ? T("DirectInput") : storages.FirstOrDefault(item => source?.Definition.Dataset?.Storage is { } pin
         && item.Uid == pin.StorageUid && item.ScopeRef == pin.Storage.ScopeRef && item.Address == pin.Storage.Address
         && item.Generation == pin.Generation && item.ObservedState?.BindingDigest == pin.BindingDigest)?.Definition.DisplayName
-        ?? source?.Definition.Dataset?.Storage?.Storage.ToString() ?? "—";
+        ?? source?.Definition.Dataset?.Storage?.Storage.ToString() ?? "—");
     private string ResourceYaml => source is null ? "" : ResourceManifestSerializer.ToYaml(new RawSource(source.ApiVersion, source.Kind, source.Metadata, source.ScopeRef, source.Definition));
     private sealed record RawSource(string ApiVersion, string Kind, ResourceMetadata Metadata, ResourceScopeRef? ScopeRef, DataSourceProperties Definition);
     private void SelectTab(DatasetTab tab) => ShowSection(tab == DatasetTab.Definition ? "definition/identity" : tab.ToString().ToLowerInvariant());
@@ -125,14 +127,16 @@
     private void CloseContent() { preview = null; contentAcquisitionKey = ""; }
     private IReadOnlyList<StorageResource> storages = [];
     private IReadOnlyList<StorageTypeResource> storageTypes = [];
-    private StorageResource? SelectedStorage => storages.FirstOrDefault(s => StorageKey(s) == model.StorageKey);
-    private bool RequiresDocumentCollection => SelectedStorage?.Definition.Type is { } type && storageTypes
-        .FirstOrDefault(t => t.Uid == type.TypeUid)?.Definition.Versions.FirstOrDefault(v => v.Version == type.Version)
-        is { Documents: not null } version && (!version.Capabilities.List || !version.Capabilities.Read || !version.Capabilities.Write);
-    private static bool CompatibleDocumentCollection(StorageDocumentCollection c) => c.Enabled && c.Policy.Get && c.Policy.Query && c.Policy.Publish;
-    private bool DocumentCollectionValid => SelectedStorage is null && source?.Definition.Dataset?.DocumentCollectionUid is { } savedCollection
-        && model.DocumentCollectionUid == savedCollection || (model.DocumentCollectionUid == Guid.Empty ? !RequiresDocumentCollection
-        : SelectedStorage?.Definition.Collections.Any(c => c.Uid == model.DocumentCollectionUid && CompatibleDocumentCollection(c)) == true);
+    private IReadOnlyList<StorageResource> StructuredStorages => storages.Where(storage => storage.Definition.Enabled && storage.Definition.Type is { } selected
+        && storageTypes.Any(type => type.Uid == selected.TypeUid && type.Definition.Versions.Any(version =>
+            version.Version == selected.Version && version.Documents?.Structured is { Count: > 0 }))).ToArray();
+    private IEnumerable<StorageResource> ContentStorages => storages.Where(storage => storage.Definition.Enabled
+        && (storage.Definition.Type is not { } selected || storageTypes.FirstOrDefault(type => type.Uid == selected.TypeUid)
+            ?.Definition.Versions.FirstOrDefault(version => version.Version == selected.Version) is not { } descriptor
+            || descriptor.Capabilities is { List: true, Read: true, Write: true }));
+    private StorageResource? SelectedStorage => ContentStorages.FirstOrDefault(storage => StorageKey(storage) == model.StorageKey);
+    private bool HasSavedStoragePin => source?.Definition.Dataset?.Storage is { } saved
+        && model.StorageKey == $"{saved.StorageUid}:{saved.Generation}:{saved.BindingDigest}";
     private IReadOnlyList<ConnectedServiceOperationResource> operations = [];
     private IReadOnlyList<ConnectedServiceResource> connectedServices = [];
     private IReadOnlyList<ConnectedServiceOperationTypeResource> operationTypes = [];
@@ -193,11 +197,17 @@
     private bool NoConfiguration => InputSchema is { ValueKind: JsonValueKind.Object } schema && schema.TryGetProperty("additionalProperties", out var additional) && additional.ValueKind == JsonValueKind.False
         && (!schema.TryGetProperty("properties", out var properties) || properties.EnumerateObject().Any() == false)
         && (!schema.TryGetProperty("required", out var required) || required.GetArrayLength() == 0);
-    private string FailureMessage(string code)
+    private string FailureMessage(string code, string? message)
     {
+        if (code is "data_space_provider_schema_validation")
+            return T("DatasetIngestionSchemaMismatch");
+        if (code is "structured_ingestion_records_limit")
+            return T("DatasetStructuredRecordLimit");
+        if (code is "structured_ingestion_input_limit" or "structured_ingestion_logical_limit" or "structured_ingestion_request_limit")
+            return T("DatasetStructuredInputTooLarge");
         var key = StorageErrorKey.ForCode(code);
-        return key is "Error.BackendConnectionRefused" or "Error.BackendTimeout" or "Error.BackendUnavailable"
-            ? StorageLocalizer[key].Value : T("DatasetExecutionFailed");
+        return key is "Error.BackendTimeout" or "Error.BackendUnavailable"
+            ? StorageLocalizer[key].Value : message ?? T("DatasetExecutionFailed");
     }
     private string T(string key) => Localizer[key];
     private static string StorageKey(StorageResource item) => $"{item.Uid}:{item.Generation}:{item.ObservedState?.BindingDigest}";
@@ -223,6 +233,7 @@
             && item.ScopeRef == pin.Operation.ScopeRef && item.Address == pin.Operation.Address);
         savedServiceKey = savedOperation?.Definition.Service.ServiceUid.ToString() ?? "";
         model = DataSourceDatasetEditorModel.From(source, savedServiceKey);
+        structuredDestinationEditing = false;
         baseline = Fingerprint; definitionTouched = invalidInput = false;
     }
     private async Task LoadInitialAsync()
@@ -290,7 +301,7 @@
         }
         finally { if (version == loadVersion) resourceRefreshing = false; }
     }
-    private async Task ChangeScopeAsync(ResourceScopeRef? value) { if (!IsNew) return; scope = model.Scope = value; model.StorageKey = ""; model.DocumentCollectionUid = Guid.Empty; model.ServiceKey = ""; ResetOperation(); await RefreshAsync(); }
+    private async Task ChangeScopeAsync(ResourceScopeRef? value) { if (!IsNew) return; scope = model.Scope = value; model.StorageKey = ""; model.Structured = null; structuredDestinationEditing = false; model.ServiceKey = ""; ResetOperation(); await RefreshAsync(); }
     private async Task ChangeServiceAsync(ChangeEventArgs value) { model.ServiceKey = value.Value?.ToString() ?? ""; ResetOperation(); await RefreshAsync(); }
     private void ResetOperation() { ++contractVersion; operationContract = null; loadingOperationContract = false; model.OperationKey = ""; model.Parameters = JsonSerializer.SerializeToElement(new { }); model.ParameterBindings = []; parametersValid = true; preview = null; }
     private async Task ChangeOperation(ChangeEventArgs value)
@@ -320,6 +331,27 @@
         { /* Keep the existing localized unavailable-contract feedback. */ }
         finally { if (request == contractVersion && revision == loadVersion) loadingOperationContract = false; }
     }
+    private void SetStructuredDestinationEditing(bool editing)
+    {
+        structuredDestinationEditing = editing;
+        familyErrors?.Clear();
+        FormContext.NotifyValidationStateChanged();
+        if (error == T("WizardStorageRequired") || error == T("DatasetStructuredMappingRequired"))
+            error = null;
+    }
+
+    private void SetStructuredDestination(Agentstration.DataSpaces.StructuredIngestionDesign? value)
+    {
+        model.Structured = value;
+        if (value is not null)
+        {
+            model.StorageKey = "";
+            model.Prefix = "";
+            model.AllowDirect = false;
+        }
+        MarkDirty();
+    }
+
     private bool LifecycleValid => model.LifecycleValid;
     private DataSourceAcquisitionPolicy? LifecycleSelection() => model.LifecycleSelection();
     private RenderFragment IdentityContent => @<ResourceIdentityEditor ResourceKind="@DataSourceResourceKinds.DataSource"
@@ -363,36 +395,26 @@
                 </section>
     </div>;
 
-    private RenderFragment StorageContent => @<div class="dataset-step-fields">@StorageDestinationContent @StoragePolicyContent</div>;
-    private RenderFragment StorageDestinationContent => @<div class="dataset-step-fields">
-<section class="panel form-section"><h2>@T("DatasetDestination")</h2><div class="form-grid">
-                <label class="checkbox-field resource-enabled-toggle form-field-wide"><FormCheckbox @bind-Value="model.AllowDirect" role="switch" data-testid="dataset-allow-direct" /><span>@T("DirectPermission")</span><small>@T("DirectPermissionHelp")</small></label>
-                <FormField aria-invalid="@(StorageSelectionInvalid ? "true" : null)" Label="@T("DatasetStorage")" Class="form-field-wide" Help="@T("DatasetStorageHelp")" Required="@(!model.AllowDirect)"><ClearableSelect TValue="string" @bind-Value="model.StorageKey" @bind-Value:after="() => model.DocumentCollectionUid = Guid.Empty" data-testid="dataset-storage" required="@(!model.AllowDirect)">
-                    <option value="">@T(model.AllowDirect ? "DirectInput" : "Select")</option>
-                    @foreach (var storage in storages) { <option value="@StorageKey(storage)">@storage.Definition.DisplayName · @storage.ScopeRef · @storage.Namespace/@storage.Name · @storage.Generation</option> }
-                    @if (source?.Definition.Dataset is { } saved && storages.All(value => StorageKey(value) != model.StorageKey)) { <option value="@model.StorageKey">@saved.Storage?.Storage · @T("DatasetPinnedUnavailable")</option> }
-                </ClearableSelect></FormField>
-                @if (!RequiresDocumentCollection && model.DocumentCollectionUid == Guid.Empty)
-                {
-                    <FormField Label="@T("DatasetPrefix")" Class="form-field-wide" Help="@T("DatasetPrefixHelp")"><ClearableText UpdateOnInput="false" @bind-Value="model.Prefix" maxlength="256" data-testid="dataset-prefix" /></FormField>
-                }
-                    @if (SelectedStorage is { } documentStorage && (RequiresDocumentCollection || documentStorage.Definition.Collections.Count > 0))
-                    {
-                        <FormField aria-invalid="@(!DocumentCollectionValid ? "true" : null)" Label="@T("DatasetDocumentCollection")" Class="form-field-wide" Help="@T("DatasetDocumentHelp")" Required="@RequiresDocumentCollection"><ClearableSelect AllowClear="false" TValue="Guid" @bind-Value="model.DocumentCollectionUid" data-testid="dataset-document-collection"><option value="@Guid.Empty">@T(RequiresDocumentCollection ? "DatasetDocumentSelect" : "DatasetContentStorage")</option>@foreach (var collection in documentStorage.Definition.Collections.Where(CompatibleDocumentCollection)) { <option value="@collection.Uid">@collection.DisplayName · @collection.Name</option> }</ClearableSelect></FormField>
-                        @if (!DocumentCollectionValid) { <p class="form-alert form-alert-warning form-span-2" role="alert" data-testid="dataset-document-collection-required">@T("DatasetDocumentRequired") <a href="@(StorageLinks.Details(documentStorage) + "#definition/configuration")">@T("DatasetConfigureStorage")</a></p> }
-                    }
-                    </div><p class="dataset-note"><UiIcon Name="layers" />@T(model.AllowDirect && string.IsNullOrEmpty(model.StorageKey) ? "DirectPermissionHelp" : "DatasetIsolatedContent")</p></section>
-    </div>;
-    private RenderFragment StoragePolicyContent => @<div class="dataset-step-fields">
-<SourceLifecycleEditor Title="@T("LifecycleTitle")" @bind-Enabled="model.LifecycleEnabled" @bind-TimeToLiveText="model.AcquisitionTtl" @bind-KeepHistory="model.KeepHistory" @bind-HistoryRetentionText="model.HistoryRetention" />
-                @if (model.LifecycleEnabled && string.IsNullOrEmpty(model.StorageKey) && (!string.IsNullOrWhiteSpace(model.AcquisitionTtl) || model.KeepHistory)) { <p class="form-alert form-alert-danger" role="alert">@T("LifecycleStorageRequired")</p> }
-    </div>;
+    private RenderFragment StorageContent => @<DataSourceStorageSection Model="model" Scope="scope" OwnerNamespace="AuthoringNamespace"
+        ContentStorages="@ContentStorages" StructuredStorages="@StructuredStorages"
+        MissingSavedStorage="@(HasSavedStoragePin && SelectedStorage is null ? source?.Definition.Dataset?.Storage : null)"
+        StorageSelectionInvalid="StorageSelectionInvalid" StructuredEditing="structuredDestinationEditing"
+        StructuredChanged="SetStructuredDestination" EditingChanged="SetStructuredDestinationEditing" DraftChanged="MarkDirty"
+        NativeContent="@SelectedOperation?.Definition.AdoptedContentContract?.Schema"
+        NativeEnvelope="@(AcquisitionResponseSchema is { } response && FlowCompositionInputs.IsTextResponse(response))" SampleAcquisition="@PreviewAcquisition"
+        SampleContextKey="@(source is null ? null : "DataSource:" + source.Uid)" SampleOperationLabel="@SelectedOperation?.Definition.DisplayName"
+        ReadOnly="@(busy || !CanManage || !interactive)" />;
 
     private RenderFragment TreatmentsContent => @<div class="dataset-step-fields">
 <SourceFlowCompositionEditor SampleOperationLabel="@SelectedOperation?.Definition.DisplayName" SampleContextKey="@(source is null ? null : "DataSource:" + source.Uid)" AcquisitionOutputSchema="AcquisitionResponseSchema" InputBinding="model.AcquisitionOutputBinding" SampleAcquisition="@PreviewAcquisition" InputContract="@PreviewContract" ContentInput="@SelectedOperation?.Definition.AdoptedContentContract?.Schema" OwnerNamespace="AuthoringNamespace" @bind-Orchestration="model.Orchestration" @bind-Value="model.CompositionPoints" ReadOnly="@(busy || !CanManage || !interactive)" />
     </div>;
 
     private RenderFragment ContractsContent => @<div class="dataset-step-fields">
+        @if (source?.ScopeRef is { } owner && SupportsQueries)
+        {
+            <DataSourceRecordContract Source="source" Scope="@(ResourceOwnershipContext.TryGetCurrent(Services) ?? owner)"
+                Direct="@(source.Definition.Dataset?.Retained == false)" />
+        }
 <SourceContractsSummary InputBinding="model.AcquisitionOutputBinding" Input="PreviewContract" Content="@SelectedOperation?.Definition.AdoptedContentContract?.Schema" Calls="@(model.CompositionPoints.GetValueOrDefault("transformations") ?? [])" OwnerNamespace="AuthoringNamespace" />
 <ReusableSchemaBindingEditor Title="@T("AcquisitionOutputSchema")" TestId="dataset-acquisition-schema"
                     Binding="@model.AcquisitionOutputBinding" ReadOnly="@(busy || !CanManage || !interactive)"
@@ -413,7 +435,7 @@
         new("contracts", T("WizardContracts"), ContractsContent) { IsComplete = StepIssue("contracts") is null },
         new("review", T("WizardReview"), ReviewContent) { IsComplete = IdentityValid && CanSave }
     ];
-    private bool CanSave => model.CanSave(DocumentCollectionValid, HasOperationSelection, parametersValid,
+    private bool CanSave => !structuredDestinationEditing && !StorageSelectionInvalid && model.CanSave(HasOperationSelection, parametersValid,
         AcquisitionIssue is null && SelectedOperation?.Enabled == true, SelectedOperation?.Definition.Service.Generation == SelectedService?.Generation);
 
     private string DraftNamespace
@@ -433,8 +455,8 @@
         "acquisition" when model.Enabled && AcquisitionIssue is not null => AcquisitionIssue,
         "acquisition" when model.Enabled && (!parametersValid || SelectedOperation?.Enabled != true
             || SelectedOperation.Definition.Service.Generation != SelectedService?.Generation) => "DatasetParametersInvalid",
-        "storage" when !model.AllowDirect && string.IsNullOrEmpty(model.StorageKey) => "WizardStorageRequired",
-        "storage" when !DocumentCollectionValid => "DatasetDocumentRequired",
+        "storage" when structuredDestinationEditing => "DatasetStructuredMappingRequired",
+        "storage" when StorageSelectionInvalid => "WizardStorageRequired",
         "storage" when !LifecycleValid => "WizardLifecycleInvalid",
         _ => null
     };
@@ -467,7 +489,7 @@
             error = T("WizardFormInvalid");
             if (ResourceDefinitionForm.FirstInvalidSection(FormContext, Presentations) is { } invalidSection)
             {
-                finish.ReturnToStepId = invalidSection switch { "definition/identity" => "identity", "definition/contracts" => "contracts", "definition/treatments" => "treatments", _ => "acquisition" };
+                finish.ReturnToStepId = invalidSection switch { "definition/identity" => "identity", "definition/contracts" => "contracts", "definition/treatments" => "treatments", "definition/storage" => "storage", _ => "acquisition" };
                 creationValidationFocus = true;
             }
             else definitionForm?.RequestValidationFocus();
@@ -502,10 +524,9 @@
             </section>
             <section class="dataset-review-card">
                 <header><div><UiIcon Name="layers" /><h3>@T("WizardStorage")</h3></div><button type="button" class="text-button" @onclick='() => ReviewEditAsync("storage")' aria-label="@T("WizardEditStorage")">@T("WizardEdit")</button></header>
-                <strong>@(SelectedStorage?.Definition.DisplayName ?? T(model.AllowDirect ? "DirectInput" : "WizardNotSelected"))</strong>
+                <strong>@(model.Structured?.Destination.Address.Name ?? SelectedStorage?.Definition.DisplayName ?? T(model.AllowDirect ? "DirectInput" : "WizardNotSelected"))</strong>
                 @if (SelectedStorage is { } storage) { <div class="dataset-review-badges"><ResourceScopeBadge ScopeRef="storage.ScopeRef" /><small>@T("Generation") @storage.Generation</small></div> }
                 <dl>@if (!string.IsNullOrEmpty(model.Prefix)) { <dt>@T("DatasetPrefix")</dt><dd><code>@model.Prefix</code></dd> }
-                    @if (model.DocumentCollectionUid != Guid.Empty) { <dt>@T("DatasetDocumentCollection")</dt><dd>@SelectedStorage?.Definition.Collections.FirstOrDefault(item => item.Uid == model.DocumentCollectionUid)?.DisplayName</dd> }
                     <dt>@T("LifecycleTtl")</dt><dd>@(model.LifecycleEnabled && !string.IsNullOrWhiteSpace(model.AcquisitionTtl) ? model.AcquisitionTtl : T("WizardNoExpiry"))</dd>
                     <dt>@T("WizardHistoryLabel")</dt><dd>@T(model.LifecycleEnabled && model.KeepHistory ? "LifecycleHistory" : "WizardNoHistory")</dd>
                     @if (model.LifecycleEnabled && model.KeepHistory) { <dt>@T("LifecycleRetention")</dt><dd>@model.HistoryRetention</dd> }
@@ -528,7 +549,7 @@
     {
         if (!CanManage || !CanSave || IsNew && !IdentityValid) return;
         var version = loadVersion; var creating = IsNew;
-        var storage = storages.SingleOrDefault(item => StorageKey(item) == model.StorageKey);
+        var storage = SelectedStorage;
         var operation = SelectedOperation;
         var storageReference = storage is null ? (string.IsNullOrEmpty(model.StorageKey) ? null : source?.Definition.Dataset?.Storage) : new StorageRevisionReference(
             new(storage.ScopeRef!.Value, storage.Namespace, storage.Kind, storage.Name), storage.Uid, storage.Generation, storage.ObservedState!.BindingDigest!);
@@ -536,7 +557,7 @@
             new(operation.ScopeRef!.Value, operation.Namespace, operation.Kind, operation.Name), operation.Uid, operation.Generation, operation.Definition.DefinitionDigest);
         var rule = (source?.Definition.Dataset?.Rule ?? new StorageContentPolicy(Write: true)) with { Prefix = model.Prefix };
         var definition = new DataSourceProperties { DisplayName = model.DisplayName.Trim(), Description = model.Description, Enabled = model.Enabled,
-            Dataset = new(storageReference, rule, new(operationReference, model.Parameters) { ParameterBindings = model.ParameterBindings, OutputSchemaBinding = model.AcquisitionOutputBinding }) { DocumentCollectionUid = model.DocumentCollectionUid == Guid.Empty ? null : model.DocumentCollectionUid, OutputSchemaBinding = model.OutputBinding, Orchestration = model.Orchestration, Compositions = model.CompositionPoints, Lifecycle = LifecycleSelection() } };
+            Dataset = new(storageReference, rule, new(operationReference, model.Parameters) { ParameterBindings = model.ParameterBindings, OutputSchemaBinding = model.AcquisitionOutputBinding }) { Structured = model.Structured, OutputSchemaBinding = model.OutputBinding, Orchestration = model.Orchestration, Compositions = model.CompositionPoints, Lifecycle = LifecycleSelection() } };
         var saved = IsNew ? await Client.CreateAsync(new(model.Name, definition, DraftNamespace, scope), cancellation.Token)
             : await Client.UpdateAsync(source!.Namespace, source.Name, scope!.Value, new(definition), etag!, cancellation.Token);
         if (disposed || version != loadVersion) return;
@@ -623,8 +644,9 @@
         FormContext.NotifyValidationStateChanged();
     }
     private void MarkDirty() { definitionTouched = true; familyErrors?.Clear(); FormContext.NotifyValidationStateChanged(); }
-    private bool StorageSelectionInvalid => string.IsNullOrEmpty(model.StorageKey) && (!model.AllowDirect
-        || model.LifecycleEnabled && (!string.IsNullOrWhiteSpace(model.AcquisitionTtl) || model.KeepHistory));
+    private bool StorageSelectionInvalid => !UsesStructuredDestination && (model.StorageKey.Length > 0
+        ? SelectedStorage is null && !HasSavedStoragePin
+        : !model.AllowDirect || model.LifecycleEnabled && (!string.IsNullOrWhiteSpace(model.AcquisitionTtl) || model.KeepHistory));
     private void ValidateFamily()
     {
         _ = FormContext; familyErrors!.Clear();
@@ -634,7 +656,7 @@
         if (issue is null)
         {
             issue = StepIssue("storage");
-            field = !DocumentCollectionValid ? nameof(model.DocumentCollectionUid) : StorageSelectionInvalid ? nameof(model.StorageKey)
+            field = structuredDestinationEditing ? nameof(model.Structured) : StorageSelectionInvalid ? nameof(model.StorageKey)
                 : !LifecycleDuration.TryParse(model.AcquisitionTtl, out _) ? nameof(model.AcquisitionTtl) : nameof(model.HistoryRetention);
         }
         if (issue is not null && !FormContext.GetValidationMessages(FormContext.Field(field)).Any()) familyErrors.Add(FormContext.Field(field), T(issue));
@@ -650,24 +672,26 @@
         ++contractVersion; operationContract = null; loadingOperationContract = false;
         source = null; newerSnapshot = null; readiness = null; etag = null; model = new(); baseline = "";
         storages = []; storageTypes = []; connectedServices = []; operations = []; operationTypes = []; history = []; savedOperation = null;
-        preview = null; contentAcquisitionKey = ""; definitionTouched = invalidInput = false; error = errorCode = errorId = compositionErrorCode = null;
+        preview = null; contentAcquisitionKey = ""; definitionTouched = invalidInput = structuredDestinationEditing = false; error = errorCode = errorId = compositionErrorCode = null;
     }
     private IReadOnlyDictionary<string, string> FieldLabels => new Dictionary<string, string>
     { [nameof(model.Name)] = T("Name"), [nameof(model.DisplayName)] = T("DisplayName"), [nameof(model.OperationKey)] = T("DatasetOperation"), [nameof(model.Scope)] = T("Scope"), [nameof(model.Namespace)] = T("Namespace"), [nameof(model.Description)] = T("Description") };
     private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>
     {
         ["definition/identity"] = new() { HasRequiredFields = true, ReadOnly = !CanManage, Fields = [nameof(model.Name), nameof(model.DisplayName), nameof(model.Namespace), nameof(model.Description), nameof(model.Tags), nameof(model.Scope)] },
-        ["definition/configuration"] = new() { HasRequiredFields = true, ReadOnly = !CanManage, Fields = [nameof(model.OperationKey), nameof(model.ServiceKey), nameof(model.Parameters), nameof(model.StorageKey), nameof(model.Prefix), nameof(model.DocumentCollectionUid), nameof(model.Enabled), nameof(model.AllowDirect), nameof(model.LifecycleEnabled), nameof(model.AcquisitionTtl), nameof(model.KeepHistory), nameof(model.HistoryRetention)] },
+        ["definition/configuration"] = new() { HasRequiredFields = true, ReadOnly = !CanManage, Fields = [nameof(model.OperationKey), nameof(model.ServiceKey), nameof(model.Parameters), nameof(model.Enabled)] },
+        ["definition/storage"] = new() { HasRequiredFields = true, ReadOnly = !CanManage, Fields = [nameof(model.StorageKey), nameof(model.Prefix), nameof(model.Structured), nameof(model.AllowDirect), nameof(model.LifecycleEnabled), nameof(model.AcquisitionTtl), nameof(model.KeepHistory), nameof(model.HistoryRetention)] },
         ["definition/contracts"] = new() { ReadOnly = !CanManage, Fields = [nameof(model.AcquisitionOutputBinding), nameof(model.OutputBinding)] },
         ["definition/treatments"] = new() { ReadOnly = !CanManage, Fields = [nameof(model.Orchestration), nameof(model.CompositionPoints)] },
         ["yaml"] = new() { ReadOnly = true }
     };
-    private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [new("definition/contracts", T("WizardContracts"), "code"), new("definition/treatments", T("WizardTreatments"), "code")];
+    private ResourceNavigationItem StorageNavigation => new("definition/storage", T("DatasetStorageSection"), "database");
+    private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [StorageNavigation, new("definition/contracts", T("WizardContracts"), "code"), new("definition/treatments", T("WizardTreatments"), "code")];
+    private bool SupportsQueries => source?.Definition.Dataset is { Structured: not null } or { Retained: false, Lifecycle.AllowDirect: true };
     private IReadOnlyList<ResourceNavigationItem> BusinessSections => [new("acquisitions", T("Acquisitions"), "download"), new("content", T("DatasetContentTab"), "file"),
-        new("queries", T("Queries"), "search") { Visible = source?.Definition.Dataset?.DocumentCollectionUid is not null }, new("tools", T("Tools"), "tool") { Visible = source?.Definition.Dataset?.DocumentCollectionUid is not null }];
+        new("queries", T("Queries"), "search") { Visible = SupportsQueries }, new("tools", T("Tools"), "tool") { Visible = SupportsQueries }];
     private RenderFragment<string> DefinitionContent => path => path switch
-    { "definition/identity" => IdentityContent, "definition/contracts" => ContractsContent, "definition/treatments" => TreatmentsContent, _ => ConfigurationContent };
-    private RenderFragment ConfigurationContent => @<div class="resource-editor-view">@AcquisitionContent @StorageDestinationContent @StoragePolicyContent</div>;
+    { "definition/identity" => IdentityContent, "definition/contracts" => ContractsContent, "definition/treatments" => TreatmentsContent, "definition/storage" => StorageContent, _ => AcquisitionContent };
     private RenderFragment AcquisitionsContent => @<div class="resource-editor-view">            <section class="panel form-section" data-testid="dataset-acquisitions">
                 <div class="panel-header"><div><h2>@T(activeTab == DatasetTab.Overview ? "DatasetRecentAcquisitions" : "AcquisitionHistory")</h2><p>@T("DatasetFixedCallHelp")</p></div><div class="form-actions">
                     @if (activeTab == DatasetTab.Overview) { <button class="text-button" type="button" @onclick="() => SelectTab(DatasetTab.Acquisitions)">@T("DatasetAllHistory") <span aria-hidden="true">→</span></button> }
@@ -690,11 +714,13 @@
                                 @if (item.Content is not null && item.ContentRetiredAt is null) { <small>@Localizer["DatasetBytes", item.Content.Length]</small> }
                                 @if (item.Manifest?.Artifacts is { Count: > 0 } artifacts)
                                 {
-                                    <span data-testid="dataset-artifact-count">@Localizer["Acquisition.ArtifactCount", artifacts.Count]</span>
-                                    @if (artifacts.Count == 1)
-                                    { <a class="text-button" data-testid="dataset-artifact-link" href="@($"/artifacts/durable/{Uri.EscapeDataString(artifacts[0].ArtifactId)}")">@T("Acquisition.OpenArtifact")</a> }
+                                    <div class="dataset-artifact-actions">
+                                        <span data-testid="dataset-artifact-count">@Localizer[artifacts.Count == 1 ? "Acquisition.ArtifactCount.One" : "Acquisition.ArtifactCount", artifacts.Count]</span>
+                                        @if (artifacts.Count == 1)
+                                        { <a class="text-button" data-testid="dataset-artifact-link" href="@($"/artifacts/durable/{Uri.EscapeDataString(artifacts[0].ArtifactId)}")">@T("Acquisition.OpenArtifact")</a> }
+                                    </div>
                                 }
-                                @if (item.ErrorCode is not null) { <span role="status">@FailureMessage(item.ErrorCode) <code>@item.ErrorCode</code>
+                                @if (item.ErrorCode is not null) { <span role="status">@FailureMessage(item.ErrorCode, item.Progress?.ErrorMessage) <code>@item.ErrorCode</code>
                                     @if (item.ContractFailure is { } failure) { <code>@failure.Boundary · @failure.Path · @failure.Rule</code> }
                                 </span> }
                             </CollectionValue>
@@ -716,9 +742,10 @@
                 {
                     <FormField Label="@T("DatasetContentAcquisition")" Class="dataset-content-picker"><ClearableSelect TValue="string" Value="@contentAcquisitionKey" ValueExpression="@(() => contentAcquisitionKey)" ValueChanged="value => ChangeContentAcquisitionAsync(new ChangeEventArgs { Value = value })" Disabled="@(busy || !interactive)"><option value="">@T("Select")</option>@foreach (var item in ContentAcquisitions) { <option value="@item.Uid">@item.CreatedAt.ToLocalTime().ToString("g") · @item.Name</option> }</ClearableSelect></FormField>
                 }
-                @if (SelectedContentAcquisition is { Publication.Document: not null, ContentRetiredAt: null } selectedDocuments)
+                @if (SelectedContentAcquisition is { ContentRetiredAt: null } selectedDocuments
+                    && (selectedDocuments.Publication?.Document is not null || selectedDocuments.Publication?.DataSpace is not null))
                 {
-                    <DataSourceAcquisitionDocuments @key="selectedDocuments.Uid" Acquisition="selectedDocuments" QuerySaved="() => SelectTab(DatasetTab.Queries)" />
+                    <DataSourceAcquisitionDocuments @key="selectedDocuments.Uid" Acquisition="selectedDocuments" />
                 }
                 @if (preview is not null)
                 {
@@ -726,34 +753,25 @@
                 }
             </section>
 </div>;
-    private RenderFragment OverviewContent => @<div class="resource-editor-view">@AcquisitionsContent                <section class="panel dataset-composition" aria-label="@T("DatasetComposition")">
-                    <div><span>@T("DatasetService")</span>@if (SavedService is { } service) { <a href="@ServiceDiscoveryUrl(service)">@service.Definition.DisplayName</a> } else { <strong>@T("DatasetPinnedUnavailable")</strong> }</div>
-                    <span class="dataset-composition-arrow" aria-hidden="true">→</span>
-                    <div><span>@T("DatasetOperation")</span><strong>@SavedOperationLabel</strong><small>@T("Generation") @source!.Definition.Dataset!.Acquisition.Operation.Generation</small></div>
-                    <span class="dataset-composition-arrow" aria-hidden="true">→</span>
-                    <div><span>@T("DatasetDataSource")</span><strong>@source.Definition.DisplayName</strong></div>
-                    <span class="dataset-composition-arrow" aria-hidden="true">→</span>
-                    <div><span>@T("DatasetStorage")</span><strong>@SavedStorageLabel</strong></div>
-                </section>
-                <div class="dataset-summary-grid">
-                    <section class="panel form-section" data-testid="dataset-latest-acquisition">
-                        <h2>@T("LastAcquisition")</h2>
-                        @if (LatestAcquisition is { } latest)
-                        {
-                            <StatusBadge Text="@T($"AcquisitionState.{latest.State}")" Status="@AcquisitionTone(latest.State)" />
-                            <p>@latest.CreatedAt.ToLocalTime().ToString("g")</p>
-                            @if (latest.DirectResult is not null) { <p>@T("DirectResult")</p> }
-                            @if (latest.Content is { } content) { <p class="dataset-content-size">@Localizer["DatasetBytes", content.Length] · JSON</p> }
-                            <div class="form-actions">
-                                @if (latest.Content is not null) { <button class="button-secondary" type="button" disabled="@(busy || !interactive)" @onclick="() => ReadAsync(latest)">@T("DatasetReadContent")</button> }
-                                <a class="text-button" href="@FlowUrl(latest)">@T("DatasetViewFlowRun") <span aria-hidden="true">↗</span></a>
-                            </div>
-                        }
-                        else { <p class="muted">@T("NoAcquisitions")</p> }
-                    </section>
+    private IReadOnlyList<SourcePipeline.Stage> AcquisitionStages =>
+    [
+        new("plug-connected", T("DatasetService"), SavedService?.Definition.DisplayName ?? T("DatasetPinnedUnavailable"),
+            Href: SavedService is { } service ? ResourceOwnershipContext.Resource(Services, "/connected-services", service.Name, service.Namespace, service.ScopeRef) : null,
+            Domain: "source"),
+        new("puzzle", T("DatasetOperation"), SavedOperationLabel,
+            $"{T("Generation")} {source!.Definition.Dataset!.Acquisition.Operation.Generation}",
+            Href: savedOperation is { } operation ? ResourceOwnershipContext.Resource(Services, "/connected-service-operations", operation.Name, operation.Namespace, operation.ScopeRef) : null,
+            Domain: "tools"),
+        new("database", T("DatasetDataSource"), source.Definition.DisplayName),
+        new(StorageNavigation.Icon, StorageNavigation.Label, SavedStorageLabel,
+            Href: Navigation.Uri.Split('#')[0] + "#" + StorageNavigation.Path)
+    ];
 
-                </div>
-</div>;
+    private RenderFragment OverviewContent => @<div class="resource-editor-view">
+        <SourcePipeline Title="@T("DatasetComposition")" Stages="AcquisitionStages" TestId="dataset-composition" />
+        @AcquisitionsContent
+    </div>;
+
     private Task SetEnabledAsync(bool value)
     {
         if (!CanManage || busy || resourceRefreshing) return Task.CompletedTask;
