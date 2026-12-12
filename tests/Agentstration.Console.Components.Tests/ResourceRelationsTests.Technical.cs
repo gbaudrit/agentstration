@@ -8,9 +8,9 @@ namespace Agentstration.Web.Tests;
 public sealed partial class ResourceRelationsTests
 {
     [TestMethod]
-    [DataRow("en-US", "Show technical resources")]
-    [DataRow("fr-FR", "Afficher les ressources techniques")]
-    public async Task TechnicalResourcesStartHiddenAndToggleWithoutRefetchOrLosingFullscreen(string culture, string label)
+    [DataRow("en-US", "Show technical resources", "Technical resources hidden: 1")]
+    [DataRow("fr-FR", "Afficher les ressources techniques", "Ressources techniques masquées : 1")]
+    public async Task TechnicalResourcesStartHiddenAndToggleWithoutRefetchOrLosingFullscreen(string culture, string label, string count)
     {
         using var locale = new TestCultureScope(culture);
         var root = Node("storage"); root = root with { Identity = root.Identity with { Kind = "Storage" } };
@@ -19,6 +19,7 @@ public sealed partial class ResourceRelationsTests
         using var context = Context(client); var cut = Render(context, root, ResourceScopeRef.Instance);
         cut.WaitForAssertion(() => Assert.AreEqual("false", cut.Find("section.resource-relations").GetAttribute("aria-busy")));
         Assert.Contains(label, cut.Find(".graph-technical-filter").TextContent);
+        Assert.AreEqual(count, cut.Find(".graph-technical-hidden").TextContent);
         Assert.HasCount(1, cut.FindComponent<SystemGraphDiagram>().Instance.Page.Nodes);
         await cut.Find(".graph-technical-filter input").ChangeAsync(true);
         Assert.HasCount(2, cut.FindComponent<SystemGraphDiagram>().Instance.Page.Nodes);

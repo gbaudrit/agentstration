@@ -373,6 +373,6 @@
   <data name="WorkspaceList" xml:space="preserve"><value>List</value></data>
   <data name="TechnicalResourcesShow" xml:space="preserve"><value>Show technical resources</value></data>
   <data name="TechnicalResourcesHelp" xml:space="preserve"><value>Includes storage and service types, function kinds, providers and extensions.</value></data>
-  <data name="TechnicalResourcesHidden" xml:space="preserve"><value>{0} technical resources hidden</value></data>
+  <data name="TechnicalResourcesHidden" xml:space="preserve"><value>Technical resources hidden: {0}</value></data>
   <data name="TechnicalResourcesVia" xml:space="preserve"><value>Via technical resources</value></data>
 </root>
