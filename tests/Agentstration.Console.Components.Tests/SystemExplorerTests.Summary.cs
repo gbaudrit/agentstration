@@ -10,8 +10,8 @@ namespace Agentstration.Web.Tests;
 public sealed partial class SystemExplorerTests
 {
     [TestMethod]
-    [DataRow("en-US", "Link details", "Show technical details")]
-    [DataRow("fr-FR", "Détails de la liaison", "Afficher les détails techniques")]
+    [DataRow("en-US", "Link details", "Show version and intermediate details")]
+    [DataRow("fr-FR", "Détails de la liaison", "Détailler les versions et les intermédiaires")]
     public async Task ToolSetsMoveToSelectableLinksWhileTheTechnicalViewAndExactListRemainAvailable(string culture, string details, string technical)
     {
         using var locale = new TestCultureScope(culture);
