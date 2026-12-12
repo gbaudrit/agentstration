@@ -188,3 +188,22 @@ dotnet tests/Agentstration.Flows.Tests/bin/Release/net10.0/Agentstration.Flows.T
   --filter 'FullyQualifiedName~Flows.Tests.FlowCompositionTests|FullyQualifiedName~Flows.Tests.FlowTransformationDraftValidationTests' \
   --minimum-expected-tests 12 --progress off
 ```
+
+## Work and Runtime admission migration
+
+Two SQLite-backed cases moved from `Agentstration.Api.Execution.Tests` to the owning Fast projects. Each uses the production application service and two Moq doubles at the store and dispatch boundaries. Both tests verify the original diagnostic and make absence of persistence and dispatch explicit. The test projects use the centrally pinned Moq package. The Work test project references the existing Application project that owns `WorkItemService`.
+
+| Original behavior | Replacement evidence | Retained integration evidence |
+| --- | --- | --- |
+| Reject Work submission without an authenticated execution scope, before queueing. | `WorkSubmissionTests.WorkIsRejectedBeforeQueueingWithoutAnExecutionScope` passes an empty collection of execution-scope accessors to the actual Work service. It checks `work_execution_scope_required`, no item creation and no request to the execution gateway. | `WorkApiValidatesCreatesGetsAndReportsUnavailableResult` exercises valid authenticated Work submission and readback through HTTP and the real store. |
+| Reject the unsupported `model` parameter before Runtime Run creation. | `RuntimeRunAdmissionTests.UnsupportedRuntimeParameterIsRejectedBeforeRunCreation` supplies valid surrounding input to the real Runtime service. It checks `runtime_parameter_unsupported`, no run creation and no queue write. | `RuntimeApiDispatchesRunWithoutExecutingItInWebOrCreatingWorkItem` exercises real HTTP, persistence and dispatch. `CreateRequiresAgentUseAccessAtTheExactExecutionScope` verifies the separate authorization boundary. |
+
+Three fresh Release MSTest processes per project ran on the same Debian 13 machine and .NET 10 SDK. The before revision is `ddb68011`. Each replay filters by the two method names above and verifies every selected row in TRX. Wall time includes runner startup, fixture and execution. Restore and compilation are excluded. There were zero host builds or starts in both selections. The SQLite count comes from the two original fixture initializations. The three retained witnesses also passed in a separate replay.
+
+| Focused selection | Cases | SQLite cases | Wall times | Median |
+| --- | ---: | ---: | --- | ---: |
+| Before, Execution API | 2 | 2 | 1.732 s, 1.415 s, 1.418 s | 1.418 s |
+| After, Work Fast | 1 | 0 | 0.369 s, 0.367 s, 0.356 s | 0.367 s |
+| After, Runtime Fast | 1 | 0 | 0.437 s, 0.493 s, 0.401 s | 0.437 s |
+
+The sum of the process medians fell from 1.418 s to 0.804 s, a **43.3%** reduction for those behaviors. Launching separate Fast runners includes a process startup cost for each family. Whole-suite CI timing depends on shared initialization and module scheduling.

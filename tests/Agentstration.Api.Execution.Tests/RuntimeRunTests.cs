@@ -139,22 +139,6 @@ public sealed class RuntimeRunTests
     }
 
     [TestMethod]
-    public async Task UnsupportedRuntimeParameterIsRejectedBeforeRunCreation()
-    {
-        await using var fixture = await RuntimeFixture.CreateAsync();
-        using var requestScope = fixture.PushSystem();
-        var options = new RuntimeExecutionOptions
-        {
-            Parameters = new Dictionary<string, JsonElement> { ["model"] = JsonSerializer.SerializeToElement("other-model") }
-        };
-
-        var exception = await Assert.ThrowsAsync<RuntimeRunValidationException>(() => fixture.Service.CreateAsync(TestScope,
-            new RuntimeAgentReference(fixture.AgentId, 3), Input("test prompt"), options, RuntimeRunOrigin.Console, "operator", default));
-
-        Assert.AreEqual("runtime_parameter_unsupported", exception.Code);
-    }
-
-    [TestMethod]
     public async Task InitializationReenqueuesPendingAndRunningButNotTerminalRuns()
     {
         await using var fixture = await RuntimeFixture.CreateAsync();

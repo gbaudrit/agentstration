@@ -945,18 +945,6 @@ public sealed class WorkPlaneTests
         public Task ConfirmQueuedAsync(WorkExecutionAccepted accepted, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
-    [TestMethod]
-    public async Task WorkIsRejectedBeforeQueueingWithoutAnExecutionScope()
-    {
-        await using var fixture = await WorkFixture.CreateAsync(withExecutionScope: false);
-
-        var exception = await Assert.ThrowsExactlyAsync<WorkValidationException>(() => fixture.Service.SubmitAsync(
-            new SubmitWorkItemCommand(WorkplaceId, "analysis", "Run"), default));
-
-        Assert.AreEqual("work_execution_scope_required", exception.Code);
-        Assert.IsNull(fixture.Gateway.Request);
-    }
-
     private sealed class TestWorkExecutionScopeAccessor : IWorkExecutionScopeAccessor
     {
         public static FlowRunScope Scope { get; } = new(
@@ -1043,7 +1031,7 @@ public sealed class WorkPlaneTests
 
         private WorkFixture(string directory, ServiceProvider provider) { _directory = directory; _provider = provider; }
 
-        public static async Task<WorkFixture> CreateAsync(bool withExecutionScope = true, DbCommandInterceptor? commandInterceptor = null)
+        public static async Task<WorkFixture> CreateAsync(DbCommandInterceptor? commandInterceptor = null)
         {
             var directory = Path.Combine(Path.GetTempPath(), $"agentstration-work-tests-{Guid.NewGuid():N}");
             Directory.CreateDirectory(directory);
@@ -1063,7 +1051,7 @@ public sealed class WorkPlaneTests
             }
             services.AddSingleton<FakeGateway>();
             services.AddSingleton<IWorkExecutionGateway>(provider => provider.GetRequiredService<FakeGateway>());
-            if (withExecutionScope) services.AddSingleton<IWorkExecutionScopeAccessor, TestWorkExecutionScopeAccessor>();
+            services.AddSingleton<IWorkExecutionScopeAccessor, TestWorkExecutionScopeAccessor>();
             services.AddSingleton<WorkItemService>();
             var provider = services.BuildServiceProvider();
             var fixture = new WorkFixture(directory, provider);
