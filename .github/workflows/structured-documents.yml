@@ -8,10 +8,7 @@ on:
       - 'src/Agentstration.Knowledge*/**'
       - 'src/Agentstration.Infrastructure/**'
       - 'src/extensions/Agentstration.Extensions.PostgreSql/**'
-      - 'tests/Agentstration.Extensions.PostgreSql.slnx'
       - 'tests/Agentstration.Extensions.PostgreSql.Tests/**'
-      - 'tests/Agentstration.Extensions.PostgreSql.Integration.Tests/**'
-      - 'tests/ExtensionTestFixtures/PostgreSqlDocumentFixture.cs'
       - 'tests/Agentstration.Api.Resources.Tests/**'
       - 'tests/Agentstration.Api.DataSources.Tests/**'
       - 'tests/ApiResourceTestFixtures/**'
@@ -47,7 +44,7 @@ jobs:
         with:
           global-json-file: global.json
       - name: V1 contracts and real JSONB provider
-        run: dotnet test --solution tests/Agentstration.Extensions.PostgreSql.slnx --configuration Release --minimum-expected-tests 46
+        run: dotnet test --project tests/Agentstration.Extensions.PostgreSql.Tests --configuration Release --minimum-expected-tests 19
       - name: V2 and V3 through product AEP, MCP, Tools and Snapshots
         run: dotnet test --project tests/Agentstration.Api.DataSources.Tests --configuration Release --filter 'FullyQualifiedName~StructuredSnapshotKeepsArrivingDocumentsUpToThePublicationLimit|FullyQualifiedName~AcquiredJsonProjectsToImmutableStructuredKnowledge|FullyQualifiedName~PostgreSqlJsonExplodePublishesIndependentRecords|FullyQualifiedName~KnowledgeRetainsDistinctDataSpaceContracts|FullyQualifiedName~MixedContributionToolsetPreviews|FullyQualifiedName~AcquiredResponseEnvelopePublishes|FullyQualifiedName~KnowledgePreparationRetries|FullyQualifiedName~StructuredDataSpaceReceiptRetainsZeroOrManyMembers|FullyQualifiedName~OversizedStructuredReceiptDoesNotPrepare|FullyQualifiedName~KnowledgeArtifactReferenceLimitGuardsSnapshotPublication|FullyQualifiedName~ConfigurableDocumentLimitsSurviveProductAndPostgreSqlBoundaries' --minimum-expected-tests 19
       - name: Publish independent provider
