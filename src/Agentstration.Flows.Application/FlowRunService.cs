@@ -122,6 +122,8 @@ public sealed record FlowRunQueueItem(string RunId, FlowRunScope Scope);
 public interface IFlowRunExecutionScope
 {
     ValueTask ValidateAsync(FlowRunScope scope, CancellationToken cancellationToken);
+    ValueTask ValidatePromptCaptureAsync(FlowRunScope scope, CancellationToken cancellationToken) =>
+        throw new FlowValidationException("flow_prompt_capture_denied", "Prompt capture requires a diagnostic permission.");
     IDisposable Enter(FlowRunScope scope);
 }
 
@@ -199,7 +201,8 @@ public sealed partial class FlowRunService(
     IFlowStepArtifactCapture? configuredArtifactCapture = null,
     FlowService? flowDefinitions = null,
     FlowRunTokenUsageConsolidator? configuredTokenUsageConsolidator = null,
-    FlowContentOptions? contentOptions = null)
+    FlowContentOptions? contentOptions = null,
+    IFlowRunExecutionScope? authorizationScope = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly FlowRunExecutionOptions executionOptions = executionOptions is null

@@ -326,7 +326,12 @@ public sealed class DataSourceAcquisitionFlowGateway(FlowRunService runs, IReque
                 null,
                 null,
                 null,
-                Scope(request.WorkspaceId, request.TenantId, request.PrincipalId) with { LogicalScopeRef = request.LogicalScopeRef })
+                Scope(request.WorkspaceId, request.TenantId, request.PrincipalId) with
+                {
+                    LogicalScopeRef = request.LogicalScopeRef,
+                    DelegatingCredentialId = request.DelegatingCredentialId,
+                    DelegatingPermission = request.DelegatingCredentialId is null ? null : DataSourcePermissions.StartAcquisition
+                })
             {
                 DefinitionScopeRef = request.Flow.ScopeRef,
                 CausalParentStepName = request.Parent?.StepName,

@@ -28,7 +28,7 @@ public sealed partial class FlowRunService
     }
 
     private static bool SameCoordinationScope(FlowRunScope left, FlowRunScope right) =>
-        left.Exact == right.Exact && left.AccessScopeRef == right.AccessScopeRef;
+        left.Exact == right.Exact && left.AccessScopeRef == right.AccessScopeRef && left.DelegatingCredentialId == right.DelegatingCredentialId;
 
     public async Task ReportAuthorityStepAsync(string runId, FlowRunScope scope, string? stepName,
         FlowStepRunStatus status, FlowRunError? error, FlowOperationProgress? progress, JsonElement? output,

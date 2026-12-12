@@ -1,3 +1,4 @@
+using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
@@ -14,7 +15,7 @@ internal static class KnowledgeAccessEndpoints
         sources.MapPost("/{name}/content/describe", (string name, string? @namespace, string? scopeRef,
             KnowledgeDescribeRequest body, KnowledgeAccessService service, CancellationToken ct) => ExecuteAsync(async () =>
                 Results.Ok(await service.DescribeAsync(Id(name, @namespace, scopeRef), body, ct))))
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         sources.MapGet("/{name}/content/document-capabilities", (string name, string? @namespace, string? scopeRef,
             string? snapshotId, string? bindingName, Guid? dataSourceUid, string? publicationId,
             KnowledgeAccessService service, CancellationToken ct) => ExecuteAsync(async () =>
@@ -25,24 +26,24 @@ internal static class KnowledgeAccessEndpoints
                 return Results.Ok(await service.DescribeDocumentsAsync(Id(name, @namespace, scopeRef),
                     snapshotId, ct, contribution, publicationId));
             }))
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         sources.MapPost("/{name}/content/query-documents", (string name, string? @namespace, string? scopeRef,
             KnowledgeDocumentQueryRequest body, KnowledgeAccessService service, CancellationToken ct) => ExecuteAsync(async () =>
                 Content(await service.QueryDocumentsAsync(Id(name, @namespace, scopeRef), body, ct))))
-            .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         sources.MapPost("/{name}/content/read", (string name, string? @namespace, string? scopeRef,
             KnowledgeReadRequest body, KnowledgeAccessService service, CancellationToken ct) => ExecuteAsync(async () =>
                 Content(await service.ReadAsync(Id(name, @namespace, scopeRef), body, ct))))
-            .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         sources.MapPost("/{name}/content/search-regex", (string name, string? @namespace, string? scopeRef,
             KnowledgeRegexRequest body, KnowledgeAccessService service, CancellationToken ct) => ExecuteAsync(async () =>
                 Content(await service.SearchRegexAsync(Id(name, @namespace, scopeRef), body, ct))))
-            .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         sources.MapPost("/{name}/content/status", (string name, string? @namespace, string? scopeRef,
             KnowledgeStatusRequest body, KnowledgeAccessService service, CancellationToken ct) => ExecuteAsync(async () =>
                 Results.Ok(await service.GetStatusAsync(Id(name, @namespace, scopeRef), body, ct))))
             .WithSummary("Inspect recorded Knowledge status without checking physical content or starting preparation")
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
     }
     private static KnowledgeSourceId Id(string name, string? ns, string? scope) => new(name,
         ResourceNamespace.Parse(ns), string.IsNullOrWhiteSpace(scope) ? null : ResourceScopeRef.Parse(scope));
@@ -50,6 +51,7 @@ internal static class KnowledgeAccessEndpoints
     private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
     {
         try { return await action(); }
+        catch (AuthorizationDeniedException) { return Results.Problem(statusCode: 403, title: "authorization_denied"); }
         catch (KnowledgeAccessException exception) { return Problem(exception.Code, detail: exception.IsPublicDiagnostic ? exception.Message : null); }
         catch (KnowledgeSnapshotException exception) { return Problem(exception.Code); }
         catch (KnowledgeSourceValidationException exception) { return Problem(exception.Code); }

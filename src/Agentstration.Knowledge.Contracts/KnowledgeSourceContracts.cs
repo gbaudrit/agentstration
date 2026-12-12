@@ -308,6 +308,8 @@ public sealed record KnowledgePublicationLimitWarning(int ReceivedDocuments, int
 
 public sealed record KnowledgeProjectionResource : Resource
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? DelegatingCredentialId { get; init; }
     public string? OrchestrationFlowRunId { get; init; }
     public KnowledgeProjectionStage? FailureStage { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

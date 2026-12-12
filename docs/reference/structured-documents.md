@@ -21,6 +21,12 @@ has the following consumer inventory.
 
 ## Structured ingestion and document limits
 
+Console sessions and API clients use the same permissions in the selected logical Instance, Tenant or Workspace. Direct record mutations require the owning DataSpace scope. `data-spaces/ingest` covers append and create, `data-spaces/update-records` covers updates, and upsert requires both. `data-spaces/delete-records` and `data-spaces/replace-head` control the destructive operations individually. Related ingestion checks both exact entity sets. Publishing an ingestion Tool requires `data-spaces/publish-ingestion-tool` in a Workspace, and invoking the resulting Tool still requires the ingestion permission.
+
+Publishing a materialization version and binding it to a DataSpace are separate permissions. Confirming a mapping verifies all requested write permissions before publication. Creating the destination requires DataSpace creation and model adoption, and sharing a schema adds schema creation and version publication. Previewing actual captured records uses `source-samples/read-payload` on the source sample.
+
+Query version publication, execution, Tool publication, and changing exposure use distinct permissions. Updating an exposed Tool as part of version publication requires the exposure and Tool publication permissions. Publishing a version alone leaves the Tool catalog unchanged. Knowledge permissions distinguish content operations, projection launch and active Snapshot selection. A read that starts preparation also requires permission to start a projection. Acquisitions and projections retain the originating PAT identifier through recovery and their Flow Runs. They revalidate the PAT on the exact logical scope before resuming execution.
+
 Set these limits under `Agentstration:StructuredIngestion` in the Web and PostgreSQL extension settings.
 When running through AppHost, set the section in AppHost to forward overrides to both processes.
 For a process environment override, use keys such as `Agentstration__StructuredIngestion__MaximumInputBytes`.

@@ -18,6 +18,8 @@ public sealed record FlowRunScope(
     public ResourceScopeRef? LogicalScopeRef { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? DelegatingCredentialId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DelegatingPermission { get; init; }
 
     public ResourceScopeRef ScopeRef => WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)

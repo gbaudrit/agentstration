@@ -50,6 +50,16 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         string? previewAcquisitionId, CancellationToken ct)
     {
         var caller = await RequireReadAsync(ct);
+        return await ResolveCoreAsync(selection, previewAcquisitionId, caller, ct);
+    }
+
+    internal Task<DataSourceDocumentDescription> ResolveForQueryAsync(DataSourceDocumentSelection selection,
+        string? previewAcquisitionId, CancellationToken ct) => ResolveCoreAsync(selection, previewAcquisitionId,
+            execution.RequireContext("data_source_context_required"), ct);
+
+    private async Task<DataSourceDocumentDescription> ResolveCoreAsync(DataSourceDocumentSelection selection,
+        string? previewAcquisitionId, RequestContext caller, CancellationToken ct)
+    {
         if (selection.DataSpacePublication is { } standalone)
         {
             if (selection.Direct || previewAcquisitionId is not null) throw Error("data_source_query_acquisition_not_applicable");
@@ -87,6 +97,16 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
     {
         var caller = await RequireReadAsync(ct);
         await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, ct);
+        return await QueryCoreAsync(selection, request, caller, ct);
+    }
+
+    internal Task<DataSourceDocumentQueryResult> QueryForNamedQueryAsync(DataSourceDocumentSelection selection,
+        DataSourceDocumentQueryRequest request, CancellationToken ct) => QueryCoreAsync(selection, request,
+            execution.RequireContext("data_source_context_required"), ct);
+
+    private async Task<DataSourceDocumentQueryResult> QueryCoreAsync(DataSourceDocumentSelection selection,
+        DataSourceDocumentQueryRequest request, RequestContext caller, CancellationToken ct)
+    {
         if (selection.DataSpacePublication is { } standalone)
         {
             if (selection.Direct) throw Error("data_space_query_selection_invalid");
@@ -157,6 +177,9 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
 
     public async Task EnsureSourceUseAsync(DataSourceDocumentSelection selection, CancellationToken ct) =>
         _ = await AuthorizeAsync(selection, ct);
+
+    internal async Task EnsureSourceUseForQueryAsync(DataSourceDocumentSelection selection, CancellationToken ct) =>
+        _ = await AuthorizeSourceAsync(selection, execution.RequireContext("data_source_context_required"), ct);
 
     private async Task<RequestContext> RequireReadAsync(CancellationToken ct)
     {

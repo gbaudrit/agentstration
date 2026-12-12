@@ -502,13 +502,22 @@ public sealed class KnowledgeProjectionFlowGateway(FlowRunService runs) : IKnowl
 
     private static FlowRunScope Scope(KnowledgeProjectionResource projection) =>
         new(projection.TenantId, new WorkspaceId(projection.WorkspaceId), projection.CreatedBy)
-        { LogicalScopeRef = projection.LogicalScopeRef };
+        {
+            LogicalScopeRef = projection.LogicalScopeRef,
+            DelegatingCredentialId = projection.DelegatingCredentialId,
+            DelegatingPermission = projection.DelegatingCredentialId is null ? null : KnowledgePermissions.StartProjection
+        };
 
     public async Task<KnowledgeProjectionFlowRunResult> ExecuteAsync(
         KnowledgeProjectionFlowRunRequest request,
         CancellationToken cancellationToken)
     {
-        var scope = new FlowRunScope(request.TenantId, new WorkspaceId(request.WorkspaceId), request.PrincipalId) { LogicalScopeRef = request.LogicalScopeRef };
+        var scope = new FlowRunScope(request.TenantId, new WorkspaceId(request.WorkspaceId), request.PrincipalId)
+        {
+            LogicalScopeRef = request.LogicalScopeRef,
+            DelegatingCredentialId = request.DelegatingCredentialId,
+            DelegatingPermission = request.DelegatingCredentialId is null ? null : KnowledgePermissions.StartProjection
+        };
         try
         {
             var stored = await runs.EnsureRootAsync(new EnsureRootFlowRunCommand(

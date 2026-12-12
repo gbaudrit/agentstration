@@ -14,7 +14,9 @@ public sealed class DataMaterializationBindingService(DataMaterializationService
     {
         ArgumentNullException.ThrowIfNull(request);
         EnsureChoice(request.ExistingSpace, request.EntitySetUid, request.NewSpace, request.ModelVersion, request.SharedSchema);
-        var prior = await materializations.FindAsync(request.Publication.Design.ScopeRef, request.Publication.Design.Namespace,
+        await spaces.EnsureWriteAsync(DataSpacePermissions.PublishMaterialization, request.Publication.Design.ScopeRef, ct);
+        await EnsureBindingPermissionsAsync(request.NewSpace, request.SharedSchema, ct);
+        var prior = await materializations.FindExactAsync(request.Publication.Design.ScopeRef, request.Publication.Design.Namespace,
             request.Publication.Name, ct);
         if (prior?.Value.Versions.SingleOrDefault(version => version.Version == request.Publication.Version) is not { } exact
             || exact.Fingerprint != request.Publication.ExpectedFingerprint)
@@ -34,6 +36,7 @@ public sealed class DataMaterializationBindingService(DataMaterializationService
     {
         ArgumentNullException.ThrowIfNull(request);
         EnsureChoice(request.ExistingSpace, request.EntitySetUid, request.NewSpace, request.ModelVersion, request.SharedSchema);
+        await EnsureBindingPermissionsAsync(request.NewSpace, request.SharedSchema, ct);
         var consumer = scopes.DefaultScopeRef(DataSpaceResourceKinds.DataSpace);
         var version = await materializations.ResolveAsync(request.Materialization, consumer, ct);
         DataSpaceModelTarget target;
@@ -80,6 +83,19 @@ public sealed class DataMaterializationBindingService(DataMaterializationService
         return new(new(new(target.Space.ScopeRef!.Value, target.Space.Namespace, target.Space.Kind, target.Space.Name), target.Space.Uid, target.Revision.Uid), target.EntitySet.Uid,
             TechnicalAdaptation: request.TechnicalAdaptation)
         { Materialization = request.Materialization };
+    }
+
+    private async Task EnsureBindingPermissionsAsync(CreateDataSpaceRequest? newSpace, CreateMaterializationSchema? sharedSchema, CancellationToken ct)
+    {
+        var consumer = scopes.DefaultScopeRef(DataSpaceResourceKinds.DataSpace);
+        await spaces.EnsureAsync(DataSpacePermissions.BindMaterialization, consumer, ct);
+        if (newSpace is null) return;
+        var owner = newSpace.ScopeRef ?? consumer;
+        await spaces.EnsureWriteAsync(DataSpacePermissions.Create, owner, ct);
+        await spaces.EnsureWriteAsync(DataSpacePermissions.AdoptModel, owner, ct);
+        if (sharedSchema is null) return;
+        await spaces.EnsureWriteAsync(SchemaManagementService.CreatePermission, owner, ct);
+        await spaces.EnsureWriteAsync(SchemaManagementService.PublishPermission, owner, ct);
     }
 
     private async Task<DataSpaceModelTarget> ResolveTargetAsync(DataSpaceReference reference, Guid entitySet,
@@ -134,7 +150,7 @@ public sealed class DataMaterializationBindingService(DataMaterializationService
 
     private async Task<StoredResource<DataSpaceResource>?> FindSpaceAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct)
     {
-        try { return await spaces.GetAsync(scope, ns, name, ct); }
+        try { return await spaces.GetExactAsync(scope, ns, name, ct); }
         catch (DataSpaceException exception) when (exception.Code == "data_space_not_found") { return null; }
     }
 

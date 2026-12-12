@@ -276,6 +276,8 @@ public interface IRuntimeRunQueue
 public interface IRuntimeRunExecutionScope
 {
     ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken);
+    ValueTask ValidatePromptCaptureAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
+        throw new RuntimeRunValidationException("runtime_prompt_capture_denied", "Prompt capture requires a diagnostic permission.");
     ValueTask ValidateReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
         ValidateAsync(scope, cancellationToken);
     ValueTask ValidateDeleteAsync(RuntimeRunScope scope, CancellationToken cancellationToken);

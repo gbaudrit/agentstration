@@ -19,7 +19,7 @@ namespace Agentstration.Infrastructure.Storage;
 internal sealed class StructuredContentIngestion(
     DataSpaceService spaces, DataMaterializationService definitions, StructuredDataSpaceStorage storage, ISchemaBindingResolver bindings,
     TransformationFunctionService transformations, IStorageContentGateway content, DataSpaceMaterialization materializations, IResourceScopeOperations scopes,
-    ICurrentRequestContext current, IAuthorizationService authorization, AscStructuredIngestionLimits limits,
+    ICurrentRequestContext current, IScopedAuthorizationService authorization, AscStructuredIngestionLimits limits,
     StorageContentOptions storageLimits) : IStructuredIngestion
 {
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
@@ -29,6 +29,12 @@ internal sealed class StructuredContentIngestion(
     {
         ArgumentNullException.ThrowIfNull(design);
         await RequireWriteAsync(ct);
+        return await ResolveDesignAsync(design, producer, ct);
+    }
+
+    internal async Task<AcceptedStructuredIngestion> ResolveDesignAsync(
+        StructuredIngestionDesign design, ScopedResourceAddress producer, CancellationToken ct)
+    {
         var consumer = scopes.DefaultScopeRef(DataSpaceResourceKinds.DataSpace);
         var target = await spaces.ResolveAsync(design.Destination, design.EntitySetUid, ct);
         var mapping = design.Mapping;
@@ -272,8 +278,7 @@ internal sealed class StructuredContentIngestion(
     {
         if (current.AccessMode != ControlPlaneAccessMode.System)
         {
-            await authorization.EnsurePermissionAsync(current.Current, AuthorizationPermissions.RunsExecute, ct);
-            await authorization.EnsurePermissionAsync(current.Current, AuthorizationPermissions.ResourcesWrite, ct);
+            await authorization.EnsureAsync(DataSpacePermissions.Ingest, scopes.DefaultScopeRef(DataSpaceResourceKinds.DataSpace), ct);
         }
     }
 

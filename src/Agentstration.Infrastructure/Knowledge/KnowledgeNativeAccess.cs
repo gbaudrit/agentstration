@@ -26,14 +26,13 @@ public sealed class KnowledgeAccessTokenProtector(IDataProtectionProvider provid
 
 public sealed class KnowledgeSnapshotContentReader(IStoragePublicationGateway publications,
     IArtifactDurableStore durable, IResourceStore resources, ICurrentRequestContext current,
-    IRequestContextScopeFactory scopes, IAuthorizationService authorization, KnowledgeAccessOptions? options = null) : IKnowledgeSnapshotContentReader
+    IRequestContextScopeFactory scopes, KnowledgeAccessOptions? options = null) : IKnowledgeSnapshotContentReader
 {
     private readonly KnowledgeAccessOptions limits = options ?? new();
 
     public async Task<ReadOnlyMemory<byte>> ReadAsync(KnowledgeSnapshotResource snapshot, KnowledgeSnapshotArtifact artifact, CancellationToken cancellationToken)
     {
         var context = current.Current;
-        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.ArtifactsReadContent, cancellationToken);
         if (artifact.Content is { } evidence && (evidence.Length != artifact.Length || evidence.Sha256 != artifact.Sha256))
             throw new KnowledgeAccessException("knowledge_snapshot_content_invalid", "Snapshot content evidence is inconsistent.");
         if (artifact.Length < 0 || artifact.Length > limits.MaximumDocumentBytes)

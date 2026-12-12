@@ -1,3 +1,4 @@
+using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
@@ -16,15 +17,15 @@ internal static class KnowledgeProjectionEndpoints
         sources.MapPost("/{name}/projections", StartAsync)
             .WithSummary("Project exact Data Source acquisitions into an immutable Knowledge Snapshot")
             .Produces<KnowledgeProjectionResource>(StatusCodes.Status202Accepted)
-            .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         sources.MapGet("/{name}/projections", ListAsync)
             .WithSummary("List Knowledge projection history")
             .Produces<IEnumerable<KnowledgeProjectionResource>>()
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         projections.MapGet("/{id}", GetAsync)
             .WithSummary("Get a Knowledge projection")
             .Produces<KnowledgeProjectionResource>()
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
     }
 
     private static Task<IResult> StartAsync(
@@ -68,6 +69,7 @@ internal static class KnowledgeProjectionEndpoints
     private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
     {
         try { return await action(); }
+        catch (AuthorizationDeniedException) { return Results.Problem(statusCode: 403, title: "authorization_denied"); }
         catch (KnowledgeProjectionException exception)
         {
             var status = exception.Code switch

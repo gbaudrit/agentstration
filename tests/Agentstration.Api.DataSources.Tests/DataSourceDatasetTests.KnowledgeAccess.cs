@@ -150,16 +150,17 @@ public sealed partial class DataSourceDatasetTests
 
         var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
         var policies = factory.Services.GetRequiredService<IResourceAccessPolicyService>();
+        var businessContext = await GetBootstrapContextAsync(factory);
         var sourcePolicy = await policies.PutAsync(new(new(source.Value.Uid, Owner, source.Value.Namespace, source.Value.Kind),
-            [new(ResourceScopeRef.Tenant(fixture.Context.TenantId), [ResourceAccessAction.Discover, ResourceAccessAction.Use], true)]), null, default);
-        using (scopes.Push(fixture.Context))
+            [new(ResourceScopeRef.Workspace(businessContext.WorkspaceId), [ResourceAccessAction.Discover, ResourceAccessAction.Use], false)]), null, default);
+        using (scopes.Push(businessContext))
         {
             var wrongConsumer = await Assert.ThrowsAsync<KnowledgeAccessException>(() => access.ReadAsync(id,
                 new() { Cursor = page.NextCursor }, default));
             Assert.AreEqual("knowledge_access_cursor_invalid", wrongConsumer.Code);
         }
         _ = await policies.PutAsync(new(new(source.Value.Uid, Owner, source.Value.Namespace, source.Value.Kind), []), sourcePolicy.ETag, default);
-        using (scopes.Push(fixture.Context))
+        using (scopes.Push(businessContext))
         {
             var revoked = await Assert.ThrowsAsync<KnowledgeAccessException>(() => access.ReadAsync(id,
                 new() { Cursor = page.NextCursor }, default));

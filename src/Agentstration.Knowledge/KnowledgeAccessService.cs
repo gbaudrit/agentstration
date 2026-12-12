@@ -37,7 +37,7 @@ public interface IKnowledgeSnapshotContentReader
 public sealed partial class KnowledgeAccessService(
     KnowledgeSourceManagementService sources, KnowledgeSnapshotService snapshots, KnowledgeProjectionService projections,
     IResourceStore resources, ICurrentRequestContext current, IRequestContextScopeFactory scopes,
-    IAuthorizationService authorization, IKnowledgeSnapshotContentReader content,
+    IScopedAuthorizationService authorization, IKnowledgeSnapshotContentReader content,
     IKnowledgeAccessTokenProtector protector, TimeProvider clock, IKnowledgeAccessLifetime? lifetime = null, ISecurityAuditWriter? audit = null,
     KnowledgeToolMetadataService? metadata = null, IDataSpacePublicationQuery? structured = null, KnowledgeAccessOptions? options = null)
 {
@@ -53,6 +53,7 @@ public sealed partial class KnowledgeAccessService(
         public int Version { get; init; } = 1;
         public required string Kind { get; init; }
         public required Guid Principal { get; init; }
+        public Guid? CredentialId { get; init; }
         public required Guid Tenant { get; init; }
         public required Guid Workspace { get; init; }
         public required Guid Source { get; init; }
@@ -86,9 +87,9 @@ public sealed partial class KnowledgeAccessService(
         using var scope = scopes.Push(Context());
         return await operation();
     }
-    private async Task<KnowledgeSourceResource> SourceAsync(KnowledgeSourceId id, bool execute, CancellationToken ct)
+    private async Task<KnowledgeSourceResource> SourceAsync(KnowledgeSourceId id, string permission, bool execute, CancellationToken ct)
     {
-        await authorization.EnsurePermissionAsync(Context(), execute ? AuthorizationPermissions.RunsExecute : AuthorizationPermissions.RunsRead, ct);
+        await authorization.EnsureAsync(permission, Consumer(), ct);
         try
         {
             var source = (await sources.ResolveForUseAsync(id, Consumer(), ct)).Value;
@@ -116,6 +117,7 @@ public sealed partial class KnowledgeAccessService(
         { throw Error("knowledge_access_cursor_invalid"); }
         var context = Context();
         if (token.Version != 1 || token.Kind != kind || token.Principal != context.PrincipalId
+            || token.CredentialId != context.Restriction?.PersonalAccessTokenId
             || token.Tenant != context.TenantId || token.Workspace != context.WorkspaceId || token.Source != source.Uid || token.Consumer != Consumer().Value)
             throw Error("knowledge_access_cursor_invalid");
         if (token.Expires <= clock.GetUtcNow()) throw Error("knowledge_access_cursor_expired");
@@ -125,6 +127,7 @@ public sealed partial class KnowledgeAccessService(
     {
         Kind = kind,
         Principal = Context().PrincipalId,
+        CredentialId = Context().Restriction?.PersonalAccessTokenId,
         Tenant = Context().TenantId,
         Workspace = Context().WorkspaceId,
         Source = source.Uid,
@@ -134,7 +137,7 @@ public sealed partial class KnowledgeAccessService(
     };
     private async Task<KnowledgeSnapshotResource> ExactAsync(KnowledgeSourceResource source, string name, CancellationToken ct)
     {
-        try { return await snapshots.ResolveForRetrievalAsync(Id(source), name, ct); }
+        try { return await snapshots.ResolveAuthorizedAsync(Id(source), name, ct); }
         catch (KnowledgeSnapshotException exception) { throw Error(exception.Code); }
     }
     private static KnowledgeAccessException Error(string code) => new(code, "The Knowledge content operation is unavailable or invalid.");
@@ -164,21 +167,25 @@ public sealed partial class KnowledgeAccessService(
         AccessToken? pending = preparationId is null ? null : Open(preparationId, "preparation", source);
         if (pending is null)
         {
-            var active = await snapshots.GetActiveAsync(Id(source), ct);
+            var active = await snapshots.GetActiveAuthorizedAsync(Id(source), ct);
             if (active?.LifecycleState is not (KnowledgeSnapshotLifecycleState.Unavailable or KnowledgeSnapshotLifecycleState.Retired) && !NeedsPreparation(source, active?.Snapshot))
                 return (active!.Snapshot, null);
-            var previous = (await projections.ListAsync(Id(source), ct))
-                .Where(value => value.KnowledgeSourceGeneration == source.Generation && value.CreatedBy == Context().PrincipalId)
+            var credentialId = Context().Restriction?.PersonalAccessTokenId;
+            var previous = (await projections.ListAuthorizedAsync(Id(source), ct))
+                .Where(value => value.KnowledgeSourceGeneration == source.Generation && value.CreatedBy == Context().PrincipalId
+                    && value.DelegatingCredentialId == credentialId)
                 .OrderByDescending(value => value.CreatedAt).FirstOrDefault();
             var key = previous is { State: KnowledgeProjectionState.Running, IdempotencyKey: { } running }
                 && running.StartsWith("access-", StringComparison.Ordinal) ? running
-                : "access-" + Hash($"{source.Uid:N}:{source.Generation}:{active?.Snapshot.Uid}:{Context().PrincipalId:N}:{(previous?.State == KnowledgeProjectionState.Failed ? (Guid?)previous.Uid : null)}");
+                : "access-" + Hash($"{source.Uid:N}:{source.Generation}:{active?.Snapshot.Uid}:{Context().PrincipalId:N}:{(previous?.State == KnowledgeProjectionState.Failed ? (Guid?)previous.Uid : null)}"
+                    + (credentialId is { } id ? $":{id:N}" : string.Empty));
             pending = Token("preparation", source) with { RequestKey = key };
         }
         if (pending.SourceGeneration != source.Generation || pending.RequestKey is null) throw Error("knowledge_access_configuration_changed");
         var caller = Context();
         var consumer = Consumer();
-        var taskKey = $"{caller.WorkspaceId:N}:{source.Uid:N}:{caller.PrincipalId:N}:{pending.RequestKey}";
+        await authorization.EnsureAsync(KnowledgePermissions.StartProjection, consumer, ct);
+        var taskKey = $"{caller.WorkspaceId:N}:{source.Uid:N}:{caller.PrincipalId:N}:{caller.Restriction?.PersonalAccessTokenId:N}:{pending.RequestKey}";
         if (preparations.Count >= limits.MaximumConcurrentPreparations && !preparations.ContainsKey(taskKey)) throw Error("knowledge_access_capacity");
         var work = preparations.GetOrAdd(taskKey, _ => new(() => PrepareAsync(source, pending.RequestKey, caller, consumer, taskKey)));
         var task = work.Value;
@@ -221,7 +228,7 @@ public sealed partial class KnowledgeAccessService(
     private async Task<KnowledgeSnapshotResource?> ExpiredFallbackAsync(KnowledgeSourceResource source, CancellationToken ct)
     {
         if (source.Definition.Lifecycle?.AllowExpiredOnRefreshFailure != true) return null;
-        var active = await snapshots.GetActiveAsync(Id(source), ct);
+        var active = await snapshots.GetActiveAuthorizedAsync(Id(source), ct);
         return active is not null && active.LifecycleState is not (KnowledgeSnapshotLifecycleState.Unavailable or KnowledgeSnapshotLifecycleState.Retired)
             ? await ExactAsync(source, active.Snapshot.Name, ct) : null;
     }

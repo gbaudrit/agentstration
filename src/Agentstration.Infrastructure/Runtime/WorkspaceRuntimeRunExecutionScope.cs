@@ -12,7 +12,7 @@ public sealed class WorkspaceRuntimeRunExecutionScope(
     IRequestContextScopeFactory scopeFactory,
     IPersonalAccessTokenStore tokens,
     IScopedAuthorizationService scopedAuthorization,
-    TimeProvider timeProvider) : IRuntimeRunExecutionScope
+    TimeProvider timeProvider, IPersonalAccessTokenExecutionAuthorizer delegatedExecution) : IRuntimeRunExecutionScope
 {
     public async ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken)
         => await ValidateAsync(scope, AuthorizationPermissions.RunsExecute, cancellationToken);
@@ -22,6 +22,16 @@ public sealed class WorkspaceRuntimeRunExecutionScope(
 
     public async ValueTask ValidateDeleteAsync(RuntimeRunScope scope, CancellationToken cancellationToken)
         => await ValidateAsync(scope, AuthorizationPermissions.RunsDelete, cancellationToken);
+
+    public async ValueTask ValidatePromptCaptureAsync(RuntimeRunScope scope, CancellationToken cancellationToken)
+    {
+        const string permission = DiagnosticsPayloadAccess.CapturePrompt;
+        if (scope.DelegatingCredentialId is { } credentialId)
+            _ = await delegatedExecution.RestoreAsync(credentialId, new(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value),
+                scope.AccessScopeRef, permission, cancellationToken);
+        else if (!await scopedAuthorization.HasPrincipalPermissionAsync(scope.PrincipalId, permission, scope.AccessScopeRef, cancellationToken))
+            throw new AuthorizationDeniedException(permission);
+    }
 
     private async ValueTask ValidateAsync(
         RuntimeRunScope scope,

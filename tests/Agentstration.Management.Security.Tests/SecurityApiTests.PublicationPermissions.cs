@@ -42,6 +42,24 @@ public sealed partial class SecurityApiTests
         using var problem = JsonDocument.Parse(await dataWriteDenied.Content.ReadAsStringAsync());
         Assert.AreEqual("data_space_access_denied", problem.RootElement.GetProperty("code").GetString());
 
+        using var ingestor = await ClientAsync("data-spaces/ingest");
+        using var maintainer = await ClientAsync("data-spaces/update-records");
+        var dataWriteUri = $"/api/data-spaces/absent-space/writes?scopeRef={scope}&dataSpaceUid={Guid.NewGuid():D}";
+        var mutation = new { requestId = "write-permission-test", modelRevisionUid = Guid.NewGuid(), entitySetUid = Guid.NewGuid(), mode = "append", records = Array.Empty<object>() };
+        using var appendAllowed = await ingestor.PostAsJsonAsync(dataWriteUri, mutation);
+        Assert.AreEqual(HttpStatusCode.NotFound, appendAllowed.StatusCode);
+        using var deleteDenied = await ingestor.PostAsJsonAsync(dataWriteUri, mutation with { mode = "delete" });
+        Assert.AreEqual(HttpStatusCode.Forbidden, deleteDenied.StatusCode);
+        using var upsertDenied = await maintainer.PostAsJsonAsync(dataWriteUri, mutation with { mode = "upsert" });
+        Assert.AreEqual(HttpStatusCode.Forbidden, upsertDenied.StatusCode);
+
+        using var queryPublisher = await ClientAsync("data-source-queries/publish-version");
+        var queryVersions = $"/api/datasourcequeries/absent-query/versions?scopeRef={scope}";
+        using var queryAllowed = await queryPublisher.PostAsJsonAsync(queryVersions, new { version = "1.0.0" });
+        Assert.AreEqual(HttpStatusCode.NotFound, queryAllowed.StatusCode);
+        using var exposureDenied = await queryPublisher.PostAsJsonAsync(queryVersions, new { version = "1.0.0", updateExposedTool = true });
+        Assert.AreEqual(HttpStatusCode.Forbidden, exposureDenied.StatusCode);
+
         async Task<HttpClient> ClientAsync(string permission)
         {
             using var issued = await owner.PostAsJsonAsync("/api/identity/pat", new

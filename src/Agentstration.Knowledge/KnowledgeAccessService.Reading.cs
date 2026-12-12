@@ -38,7 +38,7 @@ public sealed partial class KnowledgeAccessService
         if (request.Range is { } range && (range.Start < 0 || range.End < range.Start || range.End > limits.MaximumDocumentBytes))
             throw Error("knowledge_access_range_invalid");
         if (request.MaxCharacters < 1 || request.MaxCharacters > limits.MaximumCharacters) throw Error("knowledge_access_read_limit");
-        var source = await SourceAsync(id, true, ct);
+        var source = await SourceAsync(id, KnowledgePermissions.Read, true, ct);
         AccessToken token;
         KnowledgeSnapshotResource snapshot;
         if (request.Cursor is not null)
@@ -108,7 +108,7 @@ public sealed partial class KnowledgeAccessService
         if (request.Limit < 1 || request.Limit > limits.MaximumRegexMatches
             || request.ContextCharacters < 0 || request.ContextCharacters > limits.MaximumRegexContextCharacters)
             throw Error("knowledge_access_search_limit");
-        var source = await SourceAsync(id, true, ct);
+        var source = await SourceAsync(id, KnowledgePermissions.SearchRegex, true, ct);
         AccessToken token;
         KnowledgeSnapshotResource snapshot;
         if (request.Cursor is not null)

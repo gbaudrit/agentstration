@@ -78,7 +78,12 @@ public sealed class KnowledgeRetrievalFlowGateway(FlowRunService runs) : IKnowle
         KnowledgeRetrievalFlowRequest request,
         CancellationToken cancellationToken)
     {
-        var scope = new FlowRunScope(request.TenantId, new WorkspaceId(request.WorkspaceId), request.PrincipalId) { LogicalScopeRef = request.LogicalScopeRef };
+        var scope = new FlowRunScope(request.TenantId, new WorkspaceId(request.WorkspaceId), request.PrincipalId)
+        {
+            LogicalScopeRef = request.LogicalScopeRef,
+            DelegatingCredentialId = request.DelegatingCredentialId,
+            DelegatingPermission = request.DelegatingPermission
+        };
         var origin = request.Origin switch
         {
             KnowledgeRetrievalInvocationOrigin.Tool => FlowInvocationOrigin.Mcp,

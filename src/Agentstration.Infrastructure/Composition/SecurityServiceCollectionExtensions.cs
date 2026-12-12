@@ -79,6 +79,7 @@ internal static class SecurityServiceCollectionExtensions
         services.AddSingleton<IdentityExperienceService>();
         services.AddSingleton<PrincipalPreferencesService>();
         services.AddSingleton<PersonalAccessTokenService>();
+        services.AddSingleton<IPersonalAccessTokenExecutionAuthorizer, PersonalAccessTokenExecutionAuthorizer>();
         services.AddSingleton(PersonalAccessTokenService.IssueSelfPermission);
         return services;
     }

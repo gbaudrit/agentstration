@@ -86,11 +86,10 @@ public sealed partial class DataSourceDatasetTests
         var sample = await samples.AcquireAsync(new(new(fixture.OperationReference, JsonSerializer.SerializeToElement(new { dataset = "raw" }))), default);
         using (scopes.Push(fixture.Context))
         {
-            var error = await Assert.ThrowsExactlyAsync<DataSourceAcquisitionException>(() => samples.GetAsync(sample.Id, default));
-            Assert.AreEqual("source_sample_unavailable", error.Code);
+            await Assert.ThrowsExactlyAsync<AuthorizationDeniedException>(() => samples.GetAsync(sample.Id, default));
         }
         var otherWorkspace = await GetBootstrapContextAsync(factory);
-        using (scopes.PushInstance(otherWorkspace))
+        using (scopes.Push(otherWorkspace))
         {
             Assert.AreNotEqual(fixture.Context.WorkspaceId, otherWorkspace.WorkspaceId);
             var foreign = await Assert.ThrowsExactlyAsync<DataSourceAcquisitionException>(() => samples.GetAsync(sample.Id, default));

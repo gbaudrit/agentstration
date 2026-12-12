@@ -15,6 +15,17 @@ public sealed partial class DataSourceDocumentAccessService
     public async Task<DataSourceDocumentDescription> AuthoringSourceAsync(ResourceReference source, Guid sourceUid,
         ResourceScopeRef scope, string? acquisitionId, CancellationToken ct)
     {
+        var caller = await RequireReadAsync(ct);
+        return await DescribeForQueryAsync(source, sourceUid, scope, acquisitionId, caller, modelOnly: false, ct);
+    }
+
+    internal Task<DataSourceDocumentDescription> AuthoringForQueryAsync(ResourceReference source, Guid sourceUid,
+        ResourceScopeRef scope, string? acquisitionId, bool modelOnly, CancellationToken ct) =>
+        DescribeForQueryAsync(source, sourceUid, scope, acquisitionId, execution.RequireContext("data_source_context_required"), modelOnly, ct);
+
+    private async Task<DataSourceDocumentDescription> DescribeForQueryAsync(ResourceReference source, Guid sourceUid,
+        ResourceScopeRef scope, string? acquisitionId, RequestContext caller, bool modelOnly, CancellationToken ct)
+    {
         var selection = new DataSourceDocumentSelection
         {
             Source = source,
@@ -22,8 +33,8 @@ public sealed partial class DataSourceDocumentAccessService
             AcquisitionScope = scope,
             Contract = new(new("", "", "", ""))
         };
-        var (resource, workspace) = await AuthorizeAsync(selection, ct);
-        if (acquisitionId is null && resource.Definition.Dataset is
+        var (resource, workspace) = await AuthorizeSourceAsync(selection, caller, ct);
+        if (modelOnly || acquisitionId is null && resource.Definition.Dataset is
         { Retained: false, Lifecycle.AllowDirect: true } or { Structured: not null })
             return await DescribeSourceModelAsync(resource, selection, ct);
 
@@ -33,20 +44,6 @@ public sealed partial class DataSourceDocumentAccessService
         var profile = description.QueryProfiles.FirstOrDefault() ?? throw Error("data_source_document_contract_mismatch");
         return new(selection with { Contract = StructuredContract(description, profile) }, acquisition.Name,
             acquisition.Uid, retained.PublicationId, description);
-    }
-
-    internal async Task<DataSourceDocumentDescription> DescribeSourceModelAsync(ResourceReference source, Guid sourceUid,
-        ResourceScopeRef scope, CancellationToken ct)
-    {
-        var selection = new DataSourceDocumentSelection
-        {
-            Source = source,
-            SourceUid = sourceUid,
-            AcquisitionScope = scope,
-            Contract = new(new("", "", "", ""))
-        };
-        var (resource, _) = await AuthorizeAsync(selection, ct);
-        return await DescribeSourceModelAsync(resource, selection, ct);
     }
 
     private async Task<DataSourceDocumentDescription> DescribeSourceModelAsync(DataSourceResource resource,
@@ -133,6 +130,7 @@ public sealed partial class DataSourceDocumentAccessService
             if (size < 1 || size > description.Documents.Policy.MaximumPageSize) throw Error("data_source_document_page_size_invalid");
             // Validate the bounded plan locally before the connector is invoked.
             _ = queryProfile.Evaluate(description.Documents, query, JsonSerializer.SerializeToElement(Array.Empty<object>()), 0, size);
+            await acquisitions.EnsureReadPermissionAsync(ct);
             var started = await acquisitions.StartAsync(source.Namespace, source.Name, source.ScopeRef,
                 JsonSerializer.SerializeToElement(new { }), null, null, ct);
             var deadline = clock.GetUtcNow().Add(options.DirectQueryTimeout);

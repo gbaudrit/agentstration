@@ -25,11 +25,24 @@ public sealed class WorkspaceFlowRunExecutionScope(
     IRequestContextScopeFactory scopeFactory,
     IPersonalAccessTokenStore tokens,
     IScopedAuthorizationService scopedAuthorization,
-    TimeProvider timeProvider) : IFlowRunExecutionScope, IWorkExecutionScopeAccessor
+    TimeProvider timeProvider, IPersonalAccessTokenExecutionAuthorizer? delegatedExecution = null) : IFlowRunExecutionScope, IWorkExecutionScopeAccessor
 {
     private readonly AsyncLocal<FlowRunScope?> current = new();
 
     public FlowRunScope? Current => current.Value;
+
+    public async ValueTask ValidatePromptCaptureAsync(FlowRunScope scope, CancellationToken cancellationToken)
+    {
+        const string permission = DiagnosticsPayloadAccess.CapturePrompt;
+        if (scope.DelegatingCredentialId is { } credentialId)
+        {
+            if (delegatedExecution is null) throw new AuthorizationDeniedException(permission);
+            _ = await delegatedExecution.RestoreAsync(credentialId, new(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value),
+                scope.AccessScopeRef, permission, cancellationToken);
+        }
+        else if (!await scopedAuthorization.HasPrincipalPermissionAsync(scope.PrincipalId, permission, scope.AccessScopeRef, cancellationToken))
+            throw new AuthorizationDeniedException(permission);
+    }
 
     public async ValueTask ValidateAsync(FlowRunScope scope, CancellationToken cancellationToken)
     {
@@ -37,6 +50,17 @@ public sealed class WorkspaceFlowRunExecutionScope(
         if (principal?.Status != PrincipalStatus.Active) throw Denied();
         if (scope.DelegatingCredentialId is { } credentialId)
         {
+            if (scope.DelegatingPermission is { } permission)
+            {
+                if (delegatedExecution is null) throw Denied();
+                try
+                {
+                    _ = await delegatedExecution.RestoreAsync(credentialId, new(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value),
+                        scope.AccessScopeRef, permission, cancellationToken);
+                }
+                catch (AuthorizationDeniedException) { throw Denied(); }
+                return;
+            }
             var token = (await tokens.GetCredentialAsync(credentialId, cancellationToken))?.Token;
             if (token is null || token.PrincipalId != scope.PrincipalId || token.WorkspaceId != scope.WorkspaceId.Value
                 || token.Scope != scope.AccessScopeRef || scope.AccessScopeRef.Kind != ResourceScopeKind.Workspace

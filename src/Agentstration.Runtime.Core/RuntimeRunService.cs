@@ -60,6 +60,7 @@ public sealed class RuntimeRunService(
         try
         {
             await executionScopes.ValidateAsync(scope, cancellationToken);
+            if (execution.PersistModelPrompt) await executionScopes.ValidatePromptCaptureAsync(scope, cancellationToken);
             using var requestScope = executionScopes.Enter(scope);
             _ = await preparation.PrepareAsync(
                 agentReference.Namespace,

@@ -22,6 +22,10 @@ public sealed class ToolGovernanceAuditReader(
         [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace],
         AuthorizationPermissions.AuthorizationRead, AllowLegacyTokenGrant: false);
 
+    public static ScopedPermissionDefinition CapturePrompt { get; } = new(DiagnosticsPayloadAccess.CapturePrompt,
+        [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace],
+        AuthorizationPermissions.AuthorizationRead, AllowLegacyTokenGrant: false);
+
     public async Task<ToolResponseCapture?> GetResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken = default)
     {
         Validate(query);

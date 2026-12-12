@@ -7,7 +7,10 @@ public sealed record ScopedPermissionDefinition(
     string Name,
     IReadOnlyList<ResourceScopeKind> Scopes,
     string? BuiltInGrant = null,
-    bool AllowLegacyTokenGrant = true);
+    bool AllowLegacyTokenGrant = true)
+{
+    public string? AdditionalBuiltInGrant { get; init; }
+}
 
 public interface IScopedAuthorizationService
 {
@@ -16,9 +19,21 @@ public interface IScopedAuthorizationService
     Task<bool> HasPrincipalPermissionAsync(Guid principalId, string permission, ResourceScopeRef scope, CancellationToken cancellationToken);
 }
 
+public static class OperationalAuthorizationScope
+{
+    public static IDisposable PushExecution(this IRequestContextScopeFactory scopes, RequestContext caller, ResourceScopeRef scope) =>
+        scope.Kind switch
+        {
+            ResourceScopeKind.Instance => scopes.PushInstance(caller),
+            ResourceScopeKind.Tenant => scopes.PushTenantAdministration(caller),
+            _ => scopes.Push(caller)
+        };
+}
+
 public static class DiagnosticsPayloadAccess
 {
     public const string Permission = "observability-diagnostics/read-payload";
+    public const string CapturePrompt = "observability-diagnostics/capture-prompt";
 
     public static async Task<bool> IsAllowedAsync(IScopedAuthorizationService authorization, ResourceScopeRef scope,
         CancellationToken cancellationToken) =>

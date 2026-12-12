@@ -51,6 +51,7 @@ public sealed partial class FlowRunService
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
+        if (command.PersistModelPrompt) await ValidatePromptCaptureAsync(command.Scope, cancellationToken);
         var existing = await repository.GetRunExactAsync(command.Scope.ScopeRef, command.RunId, cancellationToken);
         if (existing is not null)
         {

@@ -16,6 +16,7 @@ public sealed partial class DataSourceQueryToolService
 
     public async Task<ResourceReference?> GetToolSetAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct)
     {
+        await queries.EnsureVisibleAsync(DataSourcePermissions.ListQueries, scope, ct);
         var source = await FindSourceReferenceAsync(scope, sourceUid, ct);
         if (source is null) return null;
         var toolSet = await FindSourceToolSetAsync(scope, source.Namespace!.Value, sourceUid, ct);
@@ -40,12 +41,13 @@ public sealed partial class DataSourceQueryToolService
 
     public async Task<ResourceReference?> SynchronizeToolSetAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct)
     {
-        await authorization.EnsurePermissionAsync(execution.RequireContext("data_source_context_required"), AuthorizationPermissions.ResourcesWrite, ct);
+        await queries.EnsureOwnerAsync(DataSourcePermissions.SetQueryExposure, scope, ct);
         var source = await FindSourceReferenceAsync(scope, sourceUid, ct);
-        return source is null ? null : await SynchronizeToolSetAsync(scope, sourceUid, source, ct);
+        return source is null ? null : await SynchronizeToolSetAsync(scope, sourceUid, source, DataSourcePermissions.SetQueryExposure, ct);
     }
 
-    private async Task<ResourceReference?> SynchronizeToolSetAsync(ResourceScopeRef scope, Guid sourceUid, ResourceReference source, CancellationToken ct)
+    private async Task<ResourceReference?> SynchronizeToolSetAsync(ResourceScopeRef scope, Guid sourceUid, ResourceReference source,
+        string permission, CancellationToken ct)
     {
         var gate = toolSetGates.GetOrAdd((scope, sourceUid), _ => new(1, 1));
         await gate.WaitAsync(ct);
@@ -86,17 +88,17 @@ public sealed partial class DataSourceQueryToolService
                         Governance = authority,
                         Metadata = new() { Name = name, Namespace = ns, Annotations = new Dictionary<string, string> { [SourceAnnotation] = sourceUid.ToString("D") } },
                         Definition = definition
-                    }, ct);
+                    }, ct, permission);
                 }
                 else
                 {
-                    existing = await toolSets.PutExactAsync(scope, ns, name, definition, existing.ETag, ct);
+                    existing = await toolSets.PutExactAsync(scope, ns, name, definition, existing.ETag, ct, permission);
                 }
             }
 
             var draftVersion = existing!.Value.Definition.Version;
             if (enabled && await toolSets.GetVersionExactAsync(scope, ns, name, draftVersion, ct) is null)
-                await toolSets.PublishExactAsync(scope, ns, name, draftVersion, ct);
+                await toolSets.PublishExactAsync(scope, ns, name, draftVersion, ct, permission);
             return new(name, scope, ns);
         }
         finally { gate.Release(); }
@@ -104,7 +106,7 @@ public sealed partial class DataSourceQueryToolService
 
     private async Task<IReadOnlyList<ToolSetMember>> ToolSetMembersAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct)
     {
-        var tools = await ListAsync(scope, sourceUid, ct);
+        var tools = await ListCoreAsync(scope, sourceUid, ct);
         var candidates = tools.Where(item => item.QueryUid != Guid.Empty && item.Exposed && item.Tool.ScopeRef == scope)
             .OrderBy(item => item.Tool.Namespace?.Value, StringComparer.Ordinal).ThenBy(item => item.Tool.Name, StringComparer.Ordinal);
         List<ToolSetMember> members = [];
@@ -120,7 +122,7 @@ public sealed partial class DataSourceQueryToolService
 
     private async Task<ResourceReference?> FindSourceReferenceAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct)
     {
-        var sourceQueries = await queries.ListAsync(scope, sourceUid, ct);
+        var sourceQueries = await queries.ListVisibleAsync(scope, sourceUid, ct);
         return sourceQueries.FirstOrDefault()?.Value.Definition.Selection.Source;
     }
 

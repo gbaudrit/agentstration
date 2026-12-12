@@ -34,7 +34,9 @@ public sealed class RuntimeWorkerOperationGateway(
     IRuntimeRunStore? runtimeRuns = null,
     IFlowRunEventSink? flowEvents = null,
     ToolResponseCaptures? captures = null,
-    ToolExecutionCaptureOptions? captureOptions = null) : IRuntimeWorkerOperationGateway
+    ToolExecutionCaptureOptions? captureOptions = null,
+    IPersonalAccessTokenExecutionAuthorizer? delegatedExecution = null,
+    IRuntimeRunExecutionScope? runtimeExecutionScope = null) : IRuntimeWorkerOperationGateway
 {
     private static readonly JsonSerializerOptions ProcessJson = new(JsonSerializerDefaults.Web);
     private static readonly JsonSerializerOptions CaptureJson = new(JsonSerializerDefaults.Web)
@@ -169,7 +171,8 @@ public sealed class RuntimeWorkerOperationGateway(
     {
         if (request.RunId is not { } runId) return;
         var completedAt = timeProvider.GetUtcNow();
-        if (request.Options.PersistModelPrompt && request.AllowToolInputCapture)
+        if (request.Options.PersistModelPrompt && request.AllowToolInputCapture
+            && await CanCapturePromptAsync(request, runId, cancellationToken))
         {
             var captured = await CaptureModelPromptAsync(request, runId, call.Id, messages, options, completedAt, cancellationToken);
             call = call with { HasPrompt = captured };
@@ -198,6 +201,28 @@ public sealed class RuntimeWorkerOperationGateway(
                 ModelCall = call
             }, cancellationToken);
         }
+    }
+
+    private async Task<bool> CanCapturePromptAsync(RuntimeGovernedModelRequest request, string runId, CancellationToken token)
+    {
+        try
+        {
+            if (request.StepName is not null)
+            {
+                var scope = await flowRunRepository.GetRunScopeExactAsync(request.ExecutionScopeRef, runId, token);
+                if (scope is null) return false;
+                await flowExecutionScope.ValidatePromptCaptureAsync(scope, token);
+            }
+            else
+            {
+                if (runtimeRuns is null || runtimeExecutionScope is null) return false;
+                var scope = await runtimeRuns.GetScopeExactAsync(request.ExecutionScopeRef, runId, token);
+                if (scope is null) return false;
+                await runtimeExecutionScope.ValidatePromptCaptureAsync(scope, token);
+            }
+            return true;
+        }
+        catch (AuthorizationDeniedException) { return false; }
     }
 
     private async Task<bool> CaptureModelToolInputAsync(RuntimeGovernedModelRequest request, string runId, Guid modelCallId,
@@ -383,8 +408,8 @@ public sealed class RuntimeWorkerOperationGateway(
         var stored = await flowRunRepository.GetRunExactAsync(executionScopeRef, flowRunId, cancellationToken)
             ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Flow Run was not found.");
         var run = stored.Value;
-        await EnsureFlowPatAsync(run.Scope, cancellationToken);
-        using var requestScope = EnterScope(run.Scope);
+        var restriction = await EnsureFlowPatAsync(run.Scope, cancellationToken);
+        using var requestScope = EnterScope(run.Scope, restriction);
         var step = run.DefinitionSnapshot.Graph?.Steps.SingleOrDefault(value =>
             string.Equals(value.Name, stepDefinitionId, StringComparison.Ordinal))
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid",
@@ -704,13 +729,24 @@ public sealed class RuntimeWorkerOperationGateway(
                 "The StepDefinition is not present in the assigned Flow snapshot.");
         return (stored.Value, step);
     }
-    private async Task EnsureFlowPatAsync(FlowRunScope scope, CancellationToken cancellationToken)
+    private async Task<AuthorizationRestriction?> EnsureFlowPatAsync(FlowRunScope scope, CancellationToken cancellationToken)
     {
-        if (scope.DelegatingCredentialId is null) return;
-        try { await flowExecutionScope.ValidateAsync(scope, cancellationToken); }
+        if (scope.DelegatingCredentialId is not { } id) return null;
+        try
+        {
+            if (scope.DelegatingPermission is { } permission && delegatedExecution is not null)
+                return await delegatedExecution.RestoreAsync(id, new(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value),
+                    scope.AccessScopeRef, permission, cancellationToken);
+            await flowExecutionScope.ValidateAsync(scope, cancellationToken);
+            return null;
+        }
         catch (FlowValidationException exception)
         {
             throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+        }
+        catch (AuthorizationDeniedException)
+        {
+            throw new RuntimeExecutionMaterialException("flow_run_authorization_denied", "The Flow Run delegation is no longer authorized.");
         }
     }
 
@@ -723,9 +759,9 @@ public sealed class RuntimeWorkerOperationGateway(
             _ => throw new RuntimeExecutionMaterialException("execution_scope_invalid", "The execution scope is invalid.")
         };
 
-    private IDisposable EnterScope(FlowRunScope scope)
+    private IDisposable EnterScope(FlowRunScope scope, AuthorizationRestriction? restriction = null)
     {
-        var operational = new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value);
+        var operational = new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value, restriction);
         return scope.AccessScopeRef.Kind switch
         {
             ResourceScopeKind.Instance => requestScopes.PushInstance(operational),

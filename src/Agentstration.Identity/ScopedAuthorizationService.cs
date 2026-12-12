@@ -69,7 +69,8 @@ public sealed class ScopedAuthorizationService(
             var direct = scope == tenantScope ? inherited : grantsByScope[scope.Value]
                 .SelectMany(grant => grant.Role.Permissions).ToHashSet(StringComparer.Ordinal);
             return direct.Contains(permission) || definition.BuiltInGrant is { } legacy
-                && (direct.Contains(legacy) || inherited.Contains(legacy));
+                && (direct.Contains(legacy) || inherited.Contains(legacy))
+                && (definition.AdditionalBuiltInGrant is not { } additional || direct.Contains(additional) || inherited.Contains(additional));
         }).Select(scope => scope.Value).ToArray();
     }
 
@@ -115,9 +116,11 @@ public sealed class ScopedAuthorizationService(
         if (effective.Count == 0) return [];
         return permissions.Values.Where(definition => definition.Scopes.Contains(scope.Kind)
                 && (direct.Contains(definition.Name)
-                    || definition.BuiltInGrant is { } builtIn && effective.Contains(builtIn))
+                    || definition.BuiltInGrant is { } builtIn && effective.Contains(builtIn)
+                        && (definition.AdditionalBuiltInGrant is not { } additional || effective.Contains(additional)))
                 && (restriction is null || restriction.Permissions.Contains(definition.Name)
-                    || definition.AllowLegacyTokenGrant && definition.BuiltInGrant is { } delegated && restriction.Permissions.Contains(delegated)))
+                    || definition.AllowLegacyTokenGrant && definition.BuiltInGrant is { } delegated && restriction.Permissions.Contains(delegated)
+                        && (definition.AdditionalBuiltInGrant is not { } additionalDelegated || restriction.Permissions.Contains(additionalDelegated))))
             .Select(definition => definition.Name).Order(StringComparer.Ordinal).ToArray();
     }
 

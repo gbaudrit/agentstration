@@ -41,6 +41,12 @@ public interface IPersonalAccessTokenStore
     Task RecordUseAsync(Guid tokenId, DateTimeOffset usedAt, TimeSpan minimumInterval, CancellationToken cancellationToken);
 }
 
+public interface IPersonalAccessTokenExecutionAuthorizer
+{
+    Task<AuthorizationRestriction> RestoreAsync(Guid credentialId, RequestContext caller, ResourceScopeRef scope,
+        string permission, CancellationToken cancellationToken);
+}
+
 public sealed record AuthorizationRestriction(
     Guid PersonalAccessTokenId,
     Guid WorkspaceId,

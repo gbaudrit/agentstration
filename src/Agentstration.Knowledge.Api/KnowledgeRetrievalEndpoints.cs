@@ -1,3 +1,4 @@
+using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
@@ -16,15 +17,15 @@ internal static class KnowledgeRetrievalEndpoints
         sources.MapPost("/{name}/search", SearchAsync)
             .WithSummary("Search a KnowledgeSource through its retrieval Flow")
             .Produces<KnowledgeRetrievalResult>()
-            .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         sources.MapPost("/{name}/query", QueryAsync)
             .WithSummary("Query a KnowledgeSource through its retrieval Flow")
             .Produces<KnowledgeRetrievalResult>()
-            .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         sources.MapPost("/{name}/read", ReadAsync)
             .WithSummary("Read KnowledgeSource content through its retrieval Flow")
             .Produces<KnowledgeRetrievalResult>()
-            .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
     }
 
     private static Task<IResult> SearchAsync(
@@ -57,6 +58,7 @@ internal static class KnowledgeRetrievalEndpoints
     private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
     {
         try { return await action(); }
+        catch (AuthorizationDeniedException) { return Results.Problem(statusCode: 403, title: "authorization_denied"); }
         catch (KnowledgeRetrievalException exception)
         {
             var status = exception.Code is "knowledge_retrieval_source_not_found"

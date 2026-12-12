@@ -6,13 +6,13 @@ public sealed partial class KnowledgeAccessService
 {
     public async Task<KnowledgeAccessStatus> GetStatusAsync(KnowledgeSourceId id, KnowledgeStatusRequest request, CancellationToken ct)
     {
-        var source = await SourceAsync(id, false, ct);
-        var views = await snapshots.ListAsync(Id(source), ct);
-        var active = await snapshots.GetActiveAsync(Id(source), ct);
+        var source = await SourceAsync(id, KnowledgePermissions.ReadStatus, false, ct);
+        var views = await snapshots.ListAuthorizedAsync(Id(source), ct);
+        var active = await snapshots.GetActiveAuthorizedAsync(Id(source), ct);
         var latest = views.OrderByDescending(value => value.Snapshot.PublishedAt).ThenBy(value => value.Snapshot.Name, StringComparer.Ordinal).FirstOrDefault();
         if (request.SnapshotId is not null && !views.Any(value => value.Snapshot.Name == request.SnapshotId))
             throw Error("knowledge_access_snapshot_not_found");
-        var history = (await projections.ListAsync(Id(source), ct)).OrderByDescending(value => value.CreatedAt).FirstOrDefault();
+        var history = (await projections.ListAuthorizedAsync(Id(source), ct)).OrderByDescending(value => value.CreatedAt).FirstOrDefault();
         var inputStatus = source.Definition.DataSources.Select(binding =>
         {
             var evidence = active?.Snapshot.ProjectionInputs.SingleOrDefault(value => value.BindingName == binding.Name);

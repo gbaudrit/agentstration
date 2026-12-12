@@ -16,18 +16,27 @@ public sealed partial class DataSpaceService(
     IStorageResolver storages,
     IResourceAccessPolicyService access,
     IDataSpaceProviderValidation provider,
+    ICurrentRequestContext current,
+    IScopedAuthorizationService authorization,
     IEnumerable<IDataSpaceModelFormat> formats,
     TimeProvider clock)
 {
-    public Task<IReadOnlyList<StoredResource<DataSpaceResource>>> ListAsync(int skip, int take, CancellationToken ct)
+    public async Task<IReadOnlyList<StoredResource<DataSpaceResource>>> ListAsync(int skip, int take, CancellationToken ct)
     {
         if (skip < 0 || take is < 1 or > 101)
             throw new DataSpaceException("data_space_page_invalid", "The requested page is invalid.");
-        return resources.ListVisibleAsync<DataSpaceResource>(scopes.DefaultScopeRef(DataSpaceResourceKinds.DataSpace),
-            DataSpaceResourceKinds.DataSpace, skip, take, ct);
+        var scope = scopes.DefaultScopeRef(DataSpaceResourceKinds.DataSpace);
+        await EnsureAsync(DataSpacePermissions.List, scope, ct);
+        return await resources.ListVisibleAsync<DataSpaceResource>(scope, DataSpaceResourceKinds.DataSpace, skip, take, ct);
     }
 
-    public async Task<StoredResource<DataSpaceResource>> GetAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct) =>
+    public async Task<StoredResource<DataSpaceResource>> GetAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct)
+    {
+        await EnsureAsync(DataSpacePermissions.Read, scopes.DefaultScopeRef(DataSpaceResourceKinds.DataSpace), ct);
+        return await GetExactAsync(scope, ns, name, ct);
+    }
+
+    internal async Task<StoredResource<DataSpaceResource>> GetExactAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct) =>
         await resources.GetExactAsync<DataSpaceResource>(Address(scope, ns, name), ct)
         ?? throw new DataSpaceException("data_space_not_found", "DataSpace not found.", 404);
 
@@ -51,7 +60,7 @@ public sealed partial class DataSpaceService(
             Status = new() { ProvisioningState = ProvisioningState.Succeeded }
         };
         ResourceScopePolicy.EnsureAllowed(resource, scope);
-        return scopes.WriteAsync(resource, scope, AuthorizationPermissions.ResourcesWrite, async token =>
+        return scopes.WriteAsync(resource, scope, DataSpacePermissions.Create, async token =>
         {
             var storage = await storages.ResolveAsync(resource.Definition.Storage, new(scope, resource.Address), token);
             if (storage.Documents?.Structured is not { Count: > 0 })
@@ -65,11 +74,12 @@ public sealed partial class DataSpaceService(
         AdoptDataSpaceModelRequest request, string? etag, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var existing = await GetAsync(scope, ns, name, ct);
+        await EnsureWriteAsync(DataSpacePermissions.AdoptModel, scope, ct);
+        var existing = await GetExactAsync(scope, ns, name, ct);
         if (etag is null || existing.ETag != etag)
             throw new DataSpaceException("data_space_revision_conflict", "Refresh the DataSpace before adoption.", 409);
         SchemaManagementService.ValidatePublicationVersion(request.Version);
-        return await scopes.WriteAsync(existing.Value, scope, AuthorizationPermissions.ResourcesWrite, async token =>
+        return await scopes.WriteAsync(existing.Value, scope, DataSpacePermissions.AdoptModel, async token =>
         {
             var space = existing.Value;
             if (!space.Definition.Enabled)
@@ -107,13 +117,14 @@ public sealed partial class DataSpaceService(
 
     public async Task DeleteAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, string? etag, CancellationToken ct)
     {
-        var existing = await GetAsync(scope, ns, name, ct);
+        await EnsureWriteAsync(DataSpacePermissions.Delete, scope, ct);
+        var existing = await GetExactAsync(scope, ns, name, ct);
         if (etag is null || existing.ETag != etag)
             throw new DataSpaceException("data_space_revision_conflict", "Refresh the DataSpace before deleting it.", 409);
         if (existing.Value.ModelRevisions.Count != 0)
             throw new DataSpaceException("data_space_adoption_retained", "A DataSpace with retained model adoptions cannot be deleted.", 409);
         var address = Address(scope, ns, name);
-        await scopes.WriteAsync(existing.Value, scope, AuthorizationPermissions.ResourcesDelete, async token =>
+        await scopes.WriteAsync(existing.Value, scope, DataSpacePermissions.Delete, async token =>
         {
             await resources.DeleteExactAsync(address, etag, token);
             return true;
@@ -127,7 +138,7 @@ public sealed partial class DataSpaceService(
             throw new DataSpaceException("data_space_reference_invalid", "An exact DataSpace and model revision are required.");
         var consumer = scopes.DefaultScopeRef(DataSpaceResourceKinds.DataSpace);
         var address = reference.Address;
-        var space = (await GetAsync(address.ScopeRef, address.Namespace, address.Name, ct)).Value;
+        var space = (await GetExactAsync(address.ScopeRef, address.Namespace, address.Name, ct)).Value;
         if (!space.Definition.Enabled || space.Uid != reference.Uid)
             throw new DataSpaceException("data_space_unavailable", "The exact DataSpace is disabled or replaced.", 403);
         var authorization = await access.EvaluateAsync(new(space.Uid, address.ScopeRef, address.Namespace,
@@ -143,6 +154,16 @@ public sealed partial class DataSpaceService(
 
     private static ScopedResourceAddress Address(ResourceScopeRef scope, ResourceNamespace ns, string name) =>
         new(scope, ns, DataSpaceResourceKinds.DataSpace, name);
+
+    internal Task EnsureAsync(string permission, ResourceScopeRef scope, CancellationToken ct) =>
+        current.AccessMode == ControlPlaneAccessMode.System ? Task.CompletedTask : authorization.EnsureAsync(permission, scope, ct);
+
+    internal Task EnsureWriteAsync(string permission, ResourceScopeRef scope, CancellationToken ct)
+    {
+        if (current.AccessMode != ControlPlaneAccessMode.System && scope != scopes.DefaultScopeRef(DataSpaceResourceKinds.DataSpace))
+            throw new ResourceScopeAccessDeniedException(scope);
+        return EnsureAsync(permission, scope, ct);
+    }
 
     [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex TechnicalName();

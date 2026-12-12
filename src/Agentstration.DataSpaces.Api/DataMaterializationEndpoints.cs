@@ -12,30 +12,30 @@ internal static class DataMaterializationEndpoints
         var group = endpoints.MapGroup("/api/data-materializations").WithTags("DataMaterializations");
         group.MapGet("/", ListAsync)
             .Produces<PagedResponse<DataMaterializationResource>>().WithSummary("List visible data materializations")
-            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         group.MapGet("/{name}", GetAsync)
             .Produces<DataMaterializationResource>().WithSummary("Get an exact data materialization")
-            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         group.MapPost("/preview", (DataMaterializationPreviewRequest body, DataMaterializationService service, CancellationToken ct) =>
-            ExecuteAsync(async () => Results.Ok(await service.PreviewAsync(body, ct))))
+            ExecuteAsync(async () => Results.Ok(await service.PreviewForAuthoringAsync(body, ct))))
             .Produces<DataMaterializationPreview>().WithSummary("Preview a materialization mapping")
-            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         group.MapPost("/preview-sample", (PreviewDataMaterializationSampleRequest body, IDataMaterializationSamples samples, CancellationToken ct) =>
             ExecuteAsync(async () => Results.Ok(await samples.PreviewAsync(body, ct))))
             .Produces<DataMaterializationSamplePreview>().WithSummary("Preview materialized records from a captured sample")
-            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         group.MapPost("/publish", (PublishDataMaterializationRequest body, DataMaterializationService service, CancellationToken ct) =>
             ExecuteAsync(async () => Results.Ok(await service.PublishAsync(body, ct))))
             .Produces<DataMaterializationReference>().WithSummary("Publish a reviewed materialization version")
-            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         group.MapPost("/bind", (BindDataMaterializationRequest body, DataMaterializationBindingService service, CancellationToken ct) =>
             ExecuteAsync(async () => Results.Ok(await service.BindAsync(body, ct))))
             .Produces<StructuredIngestionDesign>().WithSummary("Bind a materialization version to a DataSpace")
-            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         group.MapPost("/confirm", (ConfirmDataMaterializationRequest body, DataMaterializationBindingService service, CancellationToken ct) =>
             ExecuteAsync(async () => Results.Ok(await service.ConfirmAsync(body, ct))))
             .Produces<StructuredIngestionDesign>().WithSummary("Confirm a materialization preview and its destination")
-            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
     }
 
     private static Task<IResult> ListAsync(int? skip, int? take, HttpRequest http, DataMaterializationService service,

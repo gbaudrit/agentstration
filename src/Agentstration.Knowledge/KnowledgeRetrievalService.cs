@@ -46,6 +46,8 @@ public sealed record KnowledgeRetrievalFlowRequest(
     KnowledgeRetrievalExecutionContext? ExecutionContext = null)
 {
     public ResourceScopeRef? LogicalScopeRef { get; init; }
+    public Guid? DelegatingCredentialId { get; init; }
+    public string? DelegatingPermission { get; init; }
 }
 
 public sealed record KnowledgeRetrievalFlowResult(
@@ -64,7 +66,7 @@ public sealed class KnowledgeRetrievalService(
     KnowledgeSnapshotService snapshots,
     IKnowledgeRetrievalFlowGateway flowRuns,
     ICurrentRequestContext requestContext,
-    IAuthorizationService authorization,
+    IScopedAuthorizationService authorization,
     ISecurityAuditWriter audit)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -186,7 +188,15 @@ public sealed class KnowledgeRetrievalService(
         CancellationToken cancellationToken)
     {
         var context = RequireContext();
-        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsExecute, cancellationToken);
+        var permission = operation switch
+        {
+            KnowledgeSourceOperation.Search => KnowledgePermissions.Search,
+            KnowledgeSourceOperation.Query => KnowledgePermissions.Query,
+            KnowledgeSourceOperation.Read => KnowledgePermissions.Read,
+            _ => throw Error("knowledge_retrieval_operation_invalid", "Choose a supported Knowledge operation.")
+        };
+        var logicalScope = KnowledgeOperationalRead.AdministrativeScope(requestContext);
+        await authorization.EnsureAsync(permission, logicalScope ?? ResourceScopeRef.Workspace(context.WorkspaceId), cancellationToken);
         try
         {
             StoredResource<KnowledgeSourceResource> source;
@@ -206,7 +216,7 @@ public sealed class KnowledgeRetrievalService(
             if (!source.Value.Definition.Enabled)
                 throw Error("knowledge_retrieval_source_disabled", $"KnowledgeSource '{source.Value.Address}' is disabled.");
             KnowledgeSnapshotResource snapshot;
-            try { snapshot = await snapshots.ResolveForRetrievalAsync(sourceId, snapshotName, cancellationToken); }
+            try { snapshot = await snapshots.ResolveAuthorizedAsync(sourceId, snapshotName, cancellationToken); }
             catch (KnowledgeSnapshotException exception)
             {
                 throw Error(exception.Code, exception.Message, exception);
@@ -297,7 +307,11 @@ public sealed class KnowledgeRetrievalService(
                     origin,
                     input,
                     executionContext)
-                { LogicalScopeRef = KnowledgeOperationalRead.AdministrativeScope(requestContext) }, cancellationToken);
+                {
+                    LogicalScopeRef = logicalScope,
+                    DelegatingCredentialId = context.Restriction?.PersonalAccessTokenId,
+                    DelegatingPermission = context.Restriction is null ? null : permission
+                }, cancellationToken);
             }
             catch (KnowledgeRetrievalException) { throw; }
             catch (Exception exception) when (exception is not OperationCanceledException)

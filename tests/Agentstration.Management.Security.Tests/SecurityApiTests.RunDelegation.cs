@@ -65,6 +65,9 @@ public sealed partial class SecurityApiTests
         });
         Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
 
+        using var captureDenied = await delegated.PostAsJsonAsync("/api/flows/delegated-flow/runs", new { input = new { }, persistModelPrompt = true });
+        Assert.AreEqual(HttpStatusCode.Forbidden, captureDenied.StatusCode);
+
         using var started = await delegated.PostAsJsonAsync("/api/flows/delegated-flow/runs", new { input = new { } });
         Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode, await started.Content.ReadAsStringAsync());
         var acceptedRun = await started.Content.ReadFromJsonAsync<FlowRun>();

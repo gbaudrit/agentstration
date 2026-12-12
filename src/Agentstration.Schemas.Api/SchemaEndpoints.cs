@@ -1,4 +1,5 @@
 using Agentstration.Api.Contracts;
+using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
@@ -22,14 +23,14 @@ internal static class SchemaEndpoints
         schemas.MapPost("/structured-model/schema", CreateStructuredModelSchemaAsync)
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         schemas.MapGet("/{name}", GetAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
-        schemas.MapPost("/", CreateAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        schemas.MapPost("/", CreateAsync).RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         schemas.MapPut("/{name}", PutAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         schemas.MapGet("/{name}/versions", ListVersionsAsync)
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         schemas.MapGet("/{name}/versions/{version}", GetVersionAsync)
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         schemas.MapPost("/{name}/versions", PublishAsync)
-            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
     }
 
     private static async Task<IResult> ListAsync(SchemaManagementService service, CancellationToken token) =>
@@ -124,6 +125,7 @@ internal static class SchemaEndpoints
     private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
     {
         try { return await action(); }
+        catch (AuthorizationDeniedException) { return Results.Problem(statusCode: 403, title: "authorization_denied"); }
         catch (SchemaNotFoundException exception)
         { return Results.Problem(statusCode: 404, title: "Schema not found", detail: exception.Message); }
         catch (ResourceConcurrencyException exception)

@@ -48,6 +48,7 @@ internal static class ToolsServiceCollectionExtensions
         services.AddSingleton<IToolGovernanceAuditReader, ToolGovernanceAuditReader>();
         services.AddSingleton(ToolGovernanceAuditReader.ListTraces);
         services.AddSingleton(ToolGovernanceAuditReader.ReadPayload);
+        services.AddSingleton(ToolGovernanceAuditReader.CapturePrompt);
         services.AddSingleton<IToolExecutionPipeline, ToolExecutionPipeline>();
         services.AddSingleton<IFlowToolExecutor, ManagedFlowToolExecutor>();
         services.AddSingleton<IFlowToolSetResolver, ManagementFlowToolSetResolver>();

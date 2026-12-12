@@ -10,7 +10,7 @@ public sealed partial class KnowledgeAccessService
     public async Task<StorageDocumentDescription> DescribeDocumentsAsync(KnowledgeSourceId id, string? snapshotId,
         CancellationToken ct, KnowledgeContributionSelection? contribution = null, string? publicationId = null)
     {
-        var source = await SourceAsync(id, false, ct);
+        var source = await SourceAsync(id, KnowledgePermissions.DescribeDocuments, false, ct);
         var snapshot = await DocumentSnapshotAsync(source, snapshotId, ct);
         if (snapshot is not null)
         {
@@ -23,8 +23,8 @@ public sealed partial class KnowledgeAccessService
 
     private async Task<KnowledgeSnapshotResource?> DocumentSnapshotAsync(KnowledgeSourceResource source, string? snapshotId, CancellationToken ct)
     {
-        var view = snapshotId is null ? await snapshots.GetActiveAsync(Id(source), ct)
-            : (await snapshots.ListAsync(Id(source), ct)).SingleOrDefault(candidate => candidate.Snapshot.Name == snapshotId)
+        var view = snapshotId is null ? await snapshots.GetActiveAuthorizedAsync(Id(source), ct)
+            : (await snapshots.ListAuthorizedAsync(Id(source), ct)).SingleOrDefault(candidate => candidate.Snapshot.Name == snapshotId)
                 ?? throw Error("knowledge_access_snapshot_not_found");
         return view?.Snapshot;
     }
@@ -50,7 +50,7 @@ public sealed partial class KnowledgeAccessService
     public async Task<KnowledgeAccessResult> QueryDocumentsAsync(KnowledgeSourceId id,
         KnowledgeDocumentQueryRequest request, bool waitForPreparation, CancellationToken ct)
     {
-        var source = await SourceAsync(id, true, ct);
+        var source = await SourceAsync(id, KnowledgePermissions.QueryDocuments, true, ct);
         var gateway = DocumentGateway();
         AccessToken token;
         KnowledgeSnapshotResource snapshot;

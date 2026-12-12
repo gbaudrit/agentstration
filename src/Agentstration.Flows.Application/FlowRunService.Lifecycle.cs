@@ -139,6 +139,7 @@ public sealed partial class FlowRunService
 
     public async Task<StoredFlowRun> CreateDraftAsync(FlowDraft draft, FlowRunTrigger trigger, string? startedBy, string? correlationId, JsonElement input, FlowRunScope scope, CancellationToken cancellationToken, bool? persistToolResponses = null, bool? persistToolArguments = null, bool persistModelPrompt = false)
     {
+        if (persistModelPrompt) await ValidatePromptCaptureAsync(scope, cancellationToken);
         var draftScopeRef = draft.ScopeRef ?? ResourceScopeRef.Workspace(draft.WorkspaceId.Value);
         if (draft.WorkspaceId != scope.WorkspaceId || draftScopeRef != scope.AccessScopeRef)
             throw new FlowValidationException("flow_run_scope_mismatch", "The Flow Draft and execution scope must belong to the same context.");
@@ -187,6 +188,10 @@ public sealed partial class FlowRunService
         await queue.EnqueueAsync(new(run.Id, run.Scope), cancellationToken);
         return stored;
     }
+
+    private ValueTask ValidatePromptCaptureAsync(FlowRunScope scope, CancellationToken token) => authorizationScope is null
+        ? throw new FlowValidationException("flow_prompt_capture_denied", "Prompt capture requires a diagnostic permission.")
+        : authorizationScope.ValidatePromptCaptureAsync(scope, token);
 
     public async Task<StoredInputRequest> RespondAsync(
         string runId,
