@@ -39,3 +39,21 @@ Adding the Fast and PostgreSQL medians gives 37.773 s, a gain of 6.393 s (14.5%)
 | After, Fast | 1 | 0.629 s | 0 |
 
 Adding the Fast and PostgreSQL medians gives 17.302 s, a gain of 1.227 s (6.6%). The number of hosts needed to prove persistence and failure recovery is two. All measured cases passed.
+
+## Queries by contribution
+
+`ContributionQueryValidatesBeforePreparationAndDescribeKeepsTheExactModel` runs the real access service, DataSpace resolver and CSDL-backed OData validator. The test stores two adopted models with distinct fields and publication identities. It checks that invalid syntax fails with a public diagnostic before preparation or any write, that each description exposes only the selected model's properties and date-time format, and that selecting a field from the sibling contribution is rejected before the provider query. Moq supplies exact provider metadata and controls the resource scope and access boundaries.
+
+`KnowledgeRetainsDistinctDataSpaceContractsAndSortsEachContributionChronologically` still checks the exact borrowed publication per contribution, the source overview and a contribution describe Tool through HTTP, and PostgreSQL sorting by timestamps with differing offsets, continuation, and empty results for both contributions.
+
+| Replay | Cases | Median wall time | Hosts built and started per run |
+| --- | ---: | ---: | ---: |
+| Before, PostgreSQL | 1 | 18.728 s | 2 |
+| After, PostgreSQL | 1 | 17.270 s | 2 |
+| After, Fast | 1 | 0.620 s | 0 |
+
+Adding the Fast and PostgreSQL medians gives 17.890 s, a gain of 0.838 s (4.5%). The before and after ranges overlap, so the exact time gain is sensitive to normal run variation. Both real hosts still exercise publication and query. All measured cases passed.
+
+## Combined result
+
+The three groups retain four PostgreSQL cases and add five Fast cases. The sum of the targeted per-group medians goes from 81.423 s to 72.965 s, a gain of 8.458 s (10.4%). Across those groups application host builds and starts fall from ten to eight. The five new Fast cases account for 1.704 s of the summed medians and start zero hosts.
