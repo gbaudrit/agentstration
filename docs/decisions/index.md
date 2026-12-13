@@ -415,3 +415,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 308. [ADR-0308 — Experimental deferred Knowledge suspends an AWP assignment (proposed)](0308-experimental-awp-deferred-knowledge-suspends-an-assignment.md)
 
 309. [ADR-0309 — ASC Store governs automatic StoreInstance provisioning](0309-asc-store-governs-automatic-store-instance-provisioning.md)
+
+310. [ADR-0310 — Initiators isolate Knowledge and Store instances (proposed)](0310-initiators-isolate-knowledge-and-store-instances.md)

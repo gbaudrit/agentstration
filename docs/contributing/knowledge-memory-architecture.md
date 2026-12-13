@@ -3,8 +3,11 @@
 **Planned · [Milestone 22](https://github.com/gbaudrit/agentstration/milestone/22) · [Analysis #1570](https://github.com/gbaudrit/agentstration/issues/1570)**
 
 [ADR-0309](../decisions/0309-asc-store-governs-automatic-store-instance-provisioning.md)
-settles StoreInstance provisioning and the clean development reseed. The rest
-of this plan distinguishes existing behavior from proposed changes. The
+settles StoreInstance provisioning and the clean development reseed.
+[Proposed ADR-0310](../decisions/0310-initiators-isolate-knowledge-and-store-instances.md)
+records the selected isolation rules. The
+[admission review](knowledge-memory-initiators.md) maps current evidence,
+the complete matrix and outstanding technical decisions to the milestone. The
 [current architecture](../architecture/implementation/current-state.md) remains
 the reference for implemented capabilities.
 
@@ -68,12 +71,27 @@ The same lifecycle service resolves every provisioned space. In each case,
 isolate the installation and owning scope, retain the exact Storage and record
 approved version evidence separately from the stable identity.
 
-| Use | Logical identity within the authorized scope |
+| Use | Base identity within the authorized scope, before initiator isolation |
 |---|---|
-| Shared durable | KnowledgeInstance and unit binding |
-| Shared contextual | Verified logical context and shared Knowledge binding |
-| Private durable | Stable Agent UID and private requirement key |
-| Private contextual | Verified logical context, stable Agent UID and private requirement key |
+| Shared durable | Stable shared owner and approved local binding |
+| Shared contextual | Same shared coordinates plus one selected logical context |
+| Private durable | Stable private owner and requirement, including the Agent UID for its memory |
+| Private contextual | Same private coordinates plus one selected logical context |
+
+For each KnowledgeInstance and StoreInstance, `InitiatorIsolationMode`
+selects `None`, `PerInitiatorIdentity` or `PerInitiatorRun`. Respectively,
+omit the discriminator, add the stable initiator or add the logical occurrence.
+Retention remains independent. An isolated KnowledgeInstance may explicitly
+borrow common documentation while requiring a separate personal Store.
+Validate each binding against its declared target policy. The
+[matrix](knowledge-memory-initiators.md#complete-instantiation-matrix)
+expands all contextual choices.
+
+Core verifies and records both origin facts at admission. Authorized children,
+retries and resumes preserve them. Recheck effective rights and any delegation
+limits before use. Reject missing or ambiguous evidence without changing
+isolation, scope or target. Keep physical location and origin selection out of
+Agent arguments and provider control.
 
 ```mermaid
 sequenceDiagram
@@ -82,7 +100,8 @@ sequenceDiagram
     participant R as StoreInstance records
     participant P as Storage provider
     A->>C: Resolve approved binding
-    C->>R: Check scope and reserve or resolve identity
+    C->>R: Verify origin, scope, policy and target authority
+    C->>R: Resolve a compatible instance or reserve its key
     alt New or pending allocation
         C->>P: store.ensure with lifecycle authority
         P-->>C: Same compatible allocation on retry
@@ -111,10 +130,10 @@ Test both effects before claiming support for a policy that depends on them.
 | Increment | Exit evidence |
 |---|---|
 | #1571–#1572 and #1580 | Compose profiles and reject invalid routes. Run a direct native operation with no ASC. Publish portable Knowledge independently. |
-| #1573–#1576 | Preserve structured behavior. Create two isolated instances of one Store on one local Storage. Verify durable uniqueness, lost replies, ownership, conditional retirement and blocked cleanup. |
+| #1573–#1576 | Preserve structured behavior. Check typed keys before provisioning. Verify durable uniqueness, lost replies, ownership, retention after completion and blocked cleanup. |
 | #1577–#1579 | Reuse an eligible acquisition twice, retain direct access and prevent a stale refresh from overwriting an authorized write or recreating a retired target. |
-| #1581–#1585 | Resolve explicit units, recover partial provisioning, publish governed business Tools and reject lifecycle operations even through a relay or context mapping. |
-| #1586–#1589 | Reuse a private durable Store after an Agent revision. Resume a shared investigation on a new Worker while keeping private notes separate. Recheck revoked authority. |
+| #1581–#1585 | Verify independent Knowledge and unit policies, borrowed common Stores and recovery. Publish governed business Tools and reject lifecycle operations even through a relay or context mapping. |
+| #1586–#1589 | Verify independent initiators and occurrences across Work, Trigger, Flow, Runtime and AWP. Resume shared work on a new Worker with private notes separate. Recheck revoked authority. |
 | #1590–#1592 | Install the same Pack in two isolated environments. Reapply Bootstrap. Qualify the autonomous Hindsight extension with offline endpoints and complete context execution with #1589. |
 | #1593–#1595 | Consolidate fresh-install checks, reference scenarios and the final documentation comparison. Update fixtures, tests and decision records with each earlier increment. |
 
@@ -143,12 +162,13 @@ dual readers for old resources. Do not wipe existing state at startup.
 
 ### Remaining decisions
 
-Before the corresponding implementation, review single-use Store authoring
-and version persistence (#1574), multi-producer write conflicts (#1579),
-direct Projection exposure (#1581), the owner of each logical context and
-per-user isolation (#1587–#1588), and the injection phase and failure policy
-for individual providers (#1589). A conversation can span multiple Runtime
-Runs. Worker and retry identities never define its scope.
+Review the [technical choices for admission](knowledge-memory-initiators.md#technical-choices-for-maintainer-review)
+before changing Runtime. Agree on the shape of the evidence before #1575 and
+#1581. Wire execution paths through #1588 and #1589. Keep unverified paths
+disabled for these bindings. Other decisions concern single-use Store
+authoring, version persistence and model adoption (#1573–#1574), multi-producer
+write conflicts (#1579), direct Projection exposure (#1581) and the injection
+phase and failure policy for individual providers (#1589).
 
 The needs behind #194–#199 are covered by explicit private Stores, governed
 operations, context injection, distribution and lifecycle administration.
