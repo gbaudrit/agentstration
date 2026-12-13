@@ -122,11 +122,13 @@ public sealed partial class KnowledgeSourceEditorTests
                 {
                     Input = System.Text.Json.JsonSerializer.SerializeToElement(new
                     {
-                        type = "object", properties = new { snapshotId = new { type = "string" } }
+                        type = "object",
+                        properties = new { snapshotId = new { type = "string" } }
                     }),
                     Output = System.Text.Json.JsonSerializer.SerializeToElement(new
                     {
-                        type = "object", properties = new { matches = new { type = "array" } }
+                        type = "object",
+                        properties = new { matches = new { type = "array" } }
                     })
                 }
             }
@@ -206,16 +208,25 @@ public sealed partial class KnowledgeSourceEditorTests
         var operation = exposure.Operations.Single();
         var proposal = new KnowledgeSourceToolProposal
         {
-            SourceUid = source.Uid, SourceGeneration = source.Generation, Digest = "sample-proposal",
-            ToolSetName = exposure.ToolSet.Name, Ready = true, Tools = tools
+            SourceUid = source.Uid,
+            SourceGeneration = source.Generation,
+            Digest = "sample-proposal",
+            ToolSetName = exposure.ToolSet.Name,
+            Ready = true,
+            Tools = tools
         };
         var client = new KnowledgeClientStub(source, exposure: exposure with
         {
             Operations = tools.Select(tool => operation with
             {
-                Proposal = tool, Route = tool.Route, Tool = new ResourceReference(tool.DefinitionName)
+                Proposal = tool,
+                Route = tool.Route,
+                Tool = new ResourceReference(tool.DefinitionName)
             }).ToArray()
-        }) { ToolProposal = proposal };
+        })
+        {
+            ToolProposal = proposal
+        };
         using var context = CreateContext(client);
         var rendered = context.Render<KnowledgeSourceDetails>(p => p.Add(v => v.Name, source.Name));
         DataSourceScreenTestSupport.Select(rendered, "tools");
