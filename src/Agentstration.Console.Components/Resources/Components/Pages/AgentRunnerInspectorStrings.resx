@@ -71,4 +71,9 @@
   <data name="RequestedByModel" xml:space="preserve"><value>Requested by the model</value></data>
   <data name="ReturnedToModel" xml:space="preserve"><value>Results sent to the model</value></data>
   <data name="OtherToolCalls" xml:space="preserve"><value>Other tool calls</value></data>
+  <data name="RunState.WaitingForTool" xml:space="preserve"><value>Waiting for Tools</value></data>
+  <data name="DeferredBatchWaiting" xml:space="preserve"><value>Worker released while waiting for {0} Tool call(s)</value></data>
+  <data name="DeferredBatchResumed" xml:space="preserve"><value>Resumed on assignment attempt {0}</value></data>
+  <data name="DeferredCallSucceeded" xml:space="preserve"><value>Tool call {0} of {1} completed</value></data>
+  <data name="DeferredCallFailed" xml:space="preserve"><value>Tool call {0} of {1} failed</value></data>
 </root>

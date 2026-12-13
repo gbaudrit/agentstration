@@ -15,7 +15,7 @@ public sealed class LocalWorkExecutionWorker(
     WorkItemService workItems,
     AgentExecutionCoordinator agentExecution,
     FlowRunService flowRuns,
-    IRootFlowRunGateway rootFlowRuns,
+    RootFlowSubmissionService rootFlows,
     IFlowRunExecutionScope executionScopes,
     TimeProvider timeProvider,
     ILogger<LocalWorkExecutionWorker> logger) : BackgroundService
@@ -111,35 +111,7 @@ public sealed class LocalWorkExecutionWorker(
         FlowRun created;
         if (execution.Request.Metadata.TryGetValue(RootFlowSubmissionService.RootRunIdMetadata, out var rootRunId))
         {
-            var origin = Enum.TryParse<FlowInvocationOrigin>(execution.Request.Metadata.GetValueOrDefault(RootFlowSubmissionService.OriginMetadata), out var parsedOrigin)
-                ? parsedOrigin
-                : FlowInvocationOrigin.Api;
-            var trigger = Enum.TryParse<FlowRunTrigger>(execution.Request.Metadata.GetValueOrDefault(RootFlowSubmissionService.TriggerMetadata), out var parsedTrigger)
-                ? parsedTrigger
-                : TriggerFor(origin);
-            var ensured = await rootFlowRuns.EnsureAsync(new RootFlowRunRequest(
-                rootRunId,
-                flow,
-                trigger,
-                origin,
-                execution.Request.Metadata.GetValueOrDefault(RootFlowSubmissionService.CallerMetadata) ?? execution.Request.RequestedAgentId ?? "local-user",
-                execution.Request.Metadata.GetValueOrDefault(RootFlowSubmissionService.CausationMetadata),
-                execution.Request.Metadata.GetValueOrDefault(RootFlowSubmissionService.IdempotencyMetadata),
-                execution.Request.CorrelationId.Value,
-                input,
-                execution.Request.WorkItemId,
-                bool.TryParse(execution.Request.Metadata.GetValueOrDefault(RootFlowSubmissionService.ActiveReferenceMetadata), out var resolvedFromActiveReference)
-                    && resolvedFromActiveReference,
-                execution.Request.Metadata.GetValueOrDefault("workplace.parentFlowRunId"),
-                execution.Request.Metadata.GetValueOrDefault("workplace.interactionId"),
-                execution.Request.Metadata.GetValueOrDefault("workplace.taskId") ?? execution.Request.WorkItemId.Value.ToString("D"),
-                execution.Request.Metadata.GetValueOrDefault("workplace.triggerMessageId"),
-                scope)
-            {
-                PersistToolArguments = RootFlowSubmissionService.ReadToolArgumentRetention(execution.Request.Metadata),
-                PersistToolResponses = RootFlowSubmissionService.ReadToolResponseRetention(execution.Request.Metadata),
-                PersistModelPrompt = RootFlowSubmissionService.ReadModelPromptRetention(execution.Request.Metadata)
-            }, cancellationToken);
+            var ensured = await rootFlows.EnsureQueuedRunAsync(execution.Request, rootRunId, input, cancellationToken);
             created = ensured.Run;
         }
         else
@@ -210,13 +182,6 @@ public sealed class LocalWorkExecutionWorker(
             new Dictionary<string, string> { ["flowRunArtifactId"] = artifactId },
             length)];
     }
-
-    private static FlowRunTrigger TriggerFor(FlowInvocationOrigin origin) => origin switch
-    {
-        FlowInvocationOrigin.Trigger => FlowRunTrigger.Schedule,
-        FlowInvocationOrigin.Api or FlowInvocationOrigin.Console or FlowInvocationOrigin.Mcp or FlowInvocationOrigin.Agent => FlowRunTrigger.Api,
-        _ => FlowRunTrigger.WorkItem
-    };
 
     private async Task<bool> WaitUntilTaskCanCompleteAsync(ResourceScopeRef scopeRef, WorkItemId workItemId, CancellationToken cancellationToken)
     {

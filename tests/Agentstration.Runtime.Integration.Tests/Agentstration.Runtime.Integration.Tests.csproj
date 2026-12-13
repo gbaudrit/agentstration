@@ -6,6 +6,7 @@
     <Compile Include="../RuntimeTestFixtures/AwpWorkerClientTests.Fixture.cs" Link="AwpWorkerClientTests.Fixture.cs" />
     <ProjectReference Include="../../src/Agentstration.Infrastructure/Agentstration.Infrastructure.csproj" />
     <ProjectReference Include="../../src/Agentstration.Flows.Storage.Sqlite/Agentstration.Flows.Storage.Sqlite.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Runtime.Storage.PostgreSql/Agentstration.Runtime.Storage.PostgreSql.csproj" />
     <ProjectReference Include="../../src/Agentstration.Runtime.Storage.Sqlite/Agentstration.Runtime.Storage.Sqlite.csproj" />
     <ProjectReference Include="../../src/Agentstration.Runtime.MicrosoftAgentFramework/Agentstration.Runtime.MicrosoftAgentFramework.csproj" />
     <ProjectReference Include="../../src/Agentstration.Runtime.Worker.MicrosoftAgentFramework/Agentstration.Runtime.Worker.MicrosoftAgentFramework.csproj" />

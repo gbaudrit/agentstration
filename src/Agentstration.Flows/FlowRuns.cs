@@ -181,6 +181,8 @@ public sealed record FlowRunParent(string RunId, string StepName);
 
 public sealed record FlowRun
 {
+    public ToolInvocationOwner? ToolInvocationOwner { get; init; }
+    public DateTimeOffset? ToolExecutionDeadline { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool AuthorityCoordinated { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -189,10 +190,9 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual("object", pinnedTool.OutputSchema!.Value.GetProperty("type").GetString());
         using var toolCall = await client.PostAsJsonAsync($"/api/tools/{queryTool.Name}/run?scopeRef=/instance",
             new RunToolRequest(JsonSerializer.SerializeToElement(new { snapshotId = a, query = new { } }), ToolRunMode.Execute));
-        Assert.IsTrue(toolCall.IsSuccessStatusCode, await toolCall.Content.ReadAsStringAsync());
-        var toolResult = (await toolCall.Content.ReadFromJsonAsync<RunToolResponse>())!;
-        Assert.AreEqual("completed", toolResult.Status, JsonSerializer.Serialize(toolResult));
-        Assert.AreEqual(a, toolResult.Output!.Value.GetProperty("snapshotId").GetString());
+        Assert.AreEqual(HttpStatusCode.Conflict, toolCall.StatusCode, await toolCall.Content.ReadAsStringAsync());
+        var problem = await toolCall.Content.ReadFromJsonAsync<JsonElement>();
+        StringAssert.EndsWith(problem.GetProperty("type").GetString(), "deferred_tool_admission_required");
         var spaces = factory.Services.GetRequiredService<DataSpaceService>();
         var old = design.Destination;
         var space = await spaces.GetAsync(old.Address.ScopeRef, old.Address.Namespace, old.Address.Name, default);

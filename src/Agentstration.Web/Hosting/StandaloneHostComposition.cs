@@ -99,9 +99,7 @@ internal static class StandaloneHostCompositionExtensions
         string? BuildSqliteConnectionString(string setting, string fileName)
         {
             if (storageProvider == AgentstrationStorageProvider.PostgreSql) return null;
-            var path = isTesting
-                ? Path.Combine(testingStorageDirectory!, fileName)
-                : builder.Configuration[setting] ?? Path.Combine(dataDirectory, fileName);
+            var path = builder.Configuration[setting] ?? Path.Combine(testingStorageDirectory ?? dataDirectory, fileName);
             var directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
             return $"Data Source={path}";

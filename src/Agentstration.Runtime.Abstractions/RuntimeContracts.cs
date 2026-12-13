@@ -26,14 +26,20 @@ public sealed record AgentExecutionRequest(
     string? SessionId = null,
     ModelExecutionOptions? Options = null,
     AgentExecutionOptions? Execution = null,
-    ToolExecutionScope? ToolExecution = null);
+    ToolExecutionScope? ToolExecution = null)
+{
+    public AgentDeferredToolSession? DeferredTool { get; init; }
+}
 public sealed record AgentExecutionResult(
     string Output,
     string? SessionId = null,
     string? ProviderType = null,
     string? ModelName = null,
     ModelExecutionOptions? EffectiveOptions = null,
-    AgentExecutionUsage? Usage = null);
+    AgentExecutionUsage? Usage = null)
+{
+    public AgentDeferredToolSuspension? Suspension { get; init; }
+}
 
 public sealed record AgentExecutionUsage(int? InputTokens = null, int? OutputTokens = null, int? TotalTokens = null);
 public sealed record AgentExecutionError(string Code, string Message, bool Retryable = false);
@@ -288,6 +294,7 @@ public interface IAgentTool
     JsonElement InputSchema { get; }
     JsonElement? OutputSchema { get; }
     bool RequiresApproval { get; }
+    RuntimeToolExecutionPolicy? Execution => null;
     ResourceScopeRef? ScopeRef => null;
     Guid? Uid => null;
     long? Generation => null;
@@ -330,11 +337,15 @@ public sealed record ToolExecutionScope
 
 public sealed record ToolExecutionContext
 {
+    public ToolInvocationOwner? InvocationOwner { get; init; }
+    public bool UsesAuthorityAttemptBudget { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
     public ResourceScopeRef? ScopeRef { get; init; }
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }
     public bool TransientPayloads { get; init; }
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
     public bool HasSensitiveArguments { get; init; }
+    public bool RedactFailureDetails { get; init; }
     public ToolExecutionOwnerKind OwnerKind { get; init; }
     public required string ToolCallId { get; init; }
     public required string InvocationId { get; init; }

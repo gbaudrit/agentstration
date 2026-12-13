@@ -351,3 +351,7 @@ The median of the combined times fell by **4.273 s (32.8%)**. The DataSources AP
 To reproduce, build both revisions in Release. Filter `Agentstration.Api.DataSources.Tests` with `FullyQualifiedName~DatasetCannotEscapeTheResolvedStorageEnvelope|FullyQualifiedName~PendingAcquisitionRejectsConcurrentStartAndCancellationPublishesNoContent` before and `FullyQualifiedName~PendingAcquisitionCancellationPersistsTheCancelledFlowAndAcquisition` after. Filter `Agentstration.Infrastructure.Tests` with `FullyQualifiedName~DataSourceDatasetAdmissionTests`. Sum the hosted and Fast times for each updated run before calculating its median.
 
 A temporary isolated build omitted pending acquisitions from the admission guard. The second-start case failed because the service admitted the request. The envelope and cancellation cases still passed. The experiment used copied sources and binaries. The ordinary binaries passed all three component cases.
+
+### Main synchronization
+
+The timings above compare `c6a06046` and `3cd405aa`. The later merge of `25f7e158` imports the deferred execution tests and the upstream change that replaces the two mixed-toolset rows with one hosted case. The API module discovers 99 cases after the merge. The offline diagnostic floor follows the 75 applicable cases. The new Runtime assignment tests that use SQLite or PostgreSQL live in the existing Runtime integration project. The split PostgreSQL conformance workflow selects 19 product cases after the mixed-toolset change.

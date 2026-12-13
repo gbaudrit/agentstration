@@ -107,6 +107,7 @@ public sealed partial class ToolDefinitionService
             throw new ResourceConcurrencyException("The draft changed after publication review. Reload and review its changes.");
         if (draft.Value.Definition.Version != version)
             throw new ToolDefinitionValidationException("tool_definition_version_mismatch", "Publish the version selected in the draft.");
+        ToolExecutionPolicy.Validate(draft.Value.Definition.Execution);
         var scope = draft.Value.ScopeRef!.Value;
         ToolRelaySource? source = null;
         var properties = draft.Value.Definition with { Publish = false, Enabled = true };

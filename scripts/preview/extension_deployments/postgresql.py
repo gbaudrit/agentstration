@@ -191,9 +191,26 @@ def evidence(directory, plan):
     return value
 
 
+def qualify_document_writes(api, path, space):
+    import preview
+
+    model = next((revision for revision in space['modelRevisions'] if revision['version'] == '1.0.0'), None)
+    preview.require(model is not None, 'The Preview document model was not adopted.')
+    entity_set = next((item for item in model['entitySets'] if item['name'] == 'PreviewDocuments'), None)
+    preview.require(entity_set is not None, 'The adopted Preview document model has no PreviewDocuments entity set.')
+    route = f"{path}/writes?scopeRef=%2Finstance&dataSpaceUid={space['uid']}"
+    write = {'modelRevisionUid': model['uid'], 'entitySetUid': entity_set['uid'], 'mode': 'create'}
+    first = api.call(route, {**write, 'requestId': 'public-disposable-preview-write', 'expectedHead': None,
+        'records': [{'id': 'fixture', 'title': 'Public disposable preview document'}]})
+    preview.require(first['count'] == 1 and first['publicationDigest'], 'The first document did not seal a Preview head.')
+    second = api.call(route, {**write, 'requestId': 'public-disposable-preview-followup', 'expectedHead': first['publicationDigest'],
+        'records': [{'id': 'followup', 'title': 'Public disposable follow-up document'}]})
+    preview.require(second['previousHead'] == first['publicationDigest'] and second['count'] == 2,
+                    'The next Preview head did not retain the first document.')
+
+
 def qualify(request, registry, root):
     """Explicit CI fixture only; never activate privileged Bootstrap during real deployment."""
-    from datetime import datetime, timedelta, timezone
     import azure_host
     import lifecycle
     import preview
@@ -214,15 +231,10 @@ def qualify(request, registry, root):
         api = Api(preview.server_address(directory))
         api.call('/api/auth/local/login', {'userName': 'admin', 'password': bootstrap['Secrets']['AdminPassword']}, expected=204)
         api.opener.addheaders.append(('X-Agentstration-Context', '/instance'))
-        storage = until(lambda: api.call('/api/storages/preview-postgresql-documents?scopeRef=%2Finstance'), 'document bootstrap')
-        collection = storage['definition']['collections'][0]['uid']
-        path = '/api/storages/preview-postgresql-documents/collections/' + collection + '/documents'
-        saved = api.call(path + '?scopeRef=%2Finstance', {'requestId': 'public-disposable-preview-write',
-            'notAfter': (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat(), 'id': 'fixture',
-            'value': {'id': 'fixture', 'title': 'Public disposable preview document'}})
-        observed = api.call(path + '/fixture?scopeRef=%2Finstance')
-        preview.require(saved['revision'] == observed['revision'], 'The product did not read back the saved document.')
-        return {'initialProfileApplied': True, 'documentWriteReadThroughProductApi': True, 'securedSecretCallback': True}
+        path = '/api/data-spaces/preview-postgresql-documents'
+        space = until(lambda: api.call(path + '?scopeRef=%2Finstance'), 'document DataSpace bootstrap')
+        qualify_document_writes(api, path, space)
+        return {'initialProfileApplied': True, 'documentWriteThroughProductApi': True, 'securedSecretCallback': True}
     finally:
         lifecycle.execute('destroy', {**local, 'dataMode': 'reset'}, root / 'state')
         preview.require(not any(lifecycle.inventory('preview-' + request['environmentId']).values()),
