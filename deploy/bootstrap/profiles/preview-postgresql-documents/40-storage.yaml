@@ -31,3 +31,4 @@ definition:
     maximumResultBytes: 196608
     maximumPageSize: 50
     queryProfiles: [odata/4.01]
+    writeModes: [create]

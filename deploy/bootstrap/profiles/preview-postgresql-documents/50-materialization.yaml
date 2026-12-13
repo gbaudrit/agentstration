@@ -1,0 +1,20 @@
+apiVersion: agentstration.io/v1
+kind: DataMaterialization
+metadata:
+  name: preview-postgresql-documents
+definition:
+  displayName: Preview document mapping
+  version: 1.0.0
+  draft:
+    source:
+      reference:
+        name: preview-document-schema
+        version: 1.0.0
+    entityType: PreviewDocument
+    entitySet: PreviewDocuments
+    businessKeySourceName: id
+    selection:
+      sourcePointer: ''
+      properties:
+        - sourceName: id
+        - sourceName: title
