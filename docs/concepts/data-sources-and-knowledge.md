@@ -149,12 +149,14 @@ Initialization version 12 reconciles the native nullable selector contracts.
 Previously published relay versions keep their accepted schemas and pins.
 Republish the Knowledge Tool exposure under a new version, such as `1.0.1`, and
 select that ToolSet version for the Agent to use the updated contract.
-In the Console, open the Knowledge Source's **Tools** tab. The publication form
-remains available after the first publication, shows the current version and
-suggests the next patch version. Edit the proposed version and approval choice,
-then select **Publish a new Tool version**. Existing publications remain available;
-a failed publication keeps the previous exposure visible. Inherited Sources show
-their published Tools without owner-only publication controls.
+In the Console, open the Knowledge Source's **Tools** section. The header shows
+the current version and links to the ToolSet. **Publish a new Tool version**
+opens the publication dialog with the next patch version prefilled. You can edit
+that version and choose whether each Tool requires approval. Successful
+publication opens **Published Tools** and displays a notification. A failed
+publication keeps the current exposure and the version entered in the dialog.
+Inherited Sources show their published Tools and related links, with publication
+reserved for the owning context.
 
 To read a search hit, pass its result `snapshotId`, match `documentId` and
 `readRange` as the `range` of `read`. Offsets count Unicode scalar characters,
@@ -308,8 +310,15 @@ and [ADR-0228](../decisions/0228-data-source-queries-evolve-independently-from-t
 
 ## Discover and access Knowledge contributions
 
-A Knowledge Source's **Tools** view separates the proposed access surface from
-its published exposure. **Refresh proposed Tools** calculates the list from saved
+On a Knowledge Source, **Proposed Tools** and **Published Tools** are two views
+of the same Tools section. Both views use the standard pager. Search and filters
+apply to the full Tool list before pagination. Use a row’s **Actions** menu to
+preview its contracts or open its published Tool when available. The preview
+shows the proposed contracts for proposals and the saved Tool for published
+rows. Users with execution permission can open the Tool’s execution section.
+Authorized users can navigate back to the source from a generated Tool or
+ToolSet, and a Tool can link to its ToolSet. **Refresh proposed Tools**
+calculates the list from saved
 configuration and authorized metadata, without publishing, acquiring, projecting
 or reading content. Inspect each Tool's description and input/output contract,
 and compare added, modified, removed, unchanged or unavailable operations with

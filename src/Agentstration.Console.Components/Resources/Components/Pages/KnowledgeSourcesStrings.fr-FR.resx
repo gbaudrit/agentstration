@@ -160,7 +160,7 @@
   <data name="ContributionDescription" xml:space="preserve"><value>Description de la contribution pour les agents</value></data>
   <data name="RefreshToolProposal" xml:space="preserve"><value>Actualiser les Tools proposés</value></data>
   <data name="ProposedTools" xml:space="preserve"><value>Tools proposés</value></data>
-  <data name="ToolProposalHelp" xml:space="preserve"><value>Calculés à partir de la configuration enregistrée. L’actualisation ne publie rien et ne lit aucun contenu. Les Tools publiés ci-dessous conservent leur version jusqu’à une publication et une adoption explicites.</value></data>
+  <data name="ToolProposalHelp" xml:space="preserve"><value>Calculés à partir de la configuration enregistrée. L’actualisation ne publie aucune version et ne lit aucun contenu.</value></data>
   <data name="ProposalChange" xml:space="preserve"><value>Évolution</value></data>
   <data name="ToolContract" xml:space="preserve"><value>Contrat</value></data>
   <data name="InspectToolContract" xml:space="preserve"><value>Inspecter les contrats d’entrée et de sortie</value></data>
@@ -232,4 +232,19 @@
   <data name="StructuredQueryInvalid" xml:space="preserve"><value>La requête OData a été refusée. {0}</value></data>
   <data name="StructuredQueryJsonInvalid" xml:space="preserve"><value>Saisissez un objet JSON valide contenant les options OData.</value></data>
   <data name="SnapshotOutputMode" xml:space="preserve"><value>Mode de stockage</value></data>
+  <data name="ProposedToolsCount" xml:space="preserve"><value>Tools proposés ({0})</value></data>
+  <data name="PublishedToolsCount" xml:space="preserve"><value>Tools publiés ({0})</value></data>
+  <data name="SearchTools" xml:space="preserve"><value>Rechercher un Tool</value></data>
+  <data name="AllToolChanges" xml:space="preserve"><value>Tous les états</value></data>
+  <data name="NoMatchingTools" xml:space="preserve"><value>Aucun Tool ne correspond aux filtres.</value></data>
+  <data name="NoProposedTools" xml:space="preserve"><value>Aucun Tool proposé.</value></data>
+  <data name="NoPublishedTools" xml:space="preserve"><value>Cette version ne contient aucun Tool publié.</value></data>
+  <data name="ToolScopeSource" xml:space="preserve"><value>Source entière</value></data>
+  <data name="ToolProposalRefreshed" xml:space="preserve"><value>Tools proposés actualisés.</value></data>
+  <data name="ToolProposalStale" xml:space="preserve"><value>La proposition de Tools a changé. Fermez cette fenêtre, puis actualisez et vérifiez la proposition.</value></data>
+  <data name="ConfirmToolPublication" xml:space="preserve"><value>Publier</value></data>
+  <data name="ToolSetVersionPublished" xml:space="preserve"><value>ToolSet v{0} publié.</value></data>
+  <data name="OpenPublishedTool" xml:space="preserve"><value>Ouvrir le Tool publié</value></data>
+  <data name="CloseToolContract" xml:space="preserve"><value>Fermer</value></data>
+  <data name="OpenKnowledgeSourceTools" xml:space="preserve"><value>Tools de la source de connaissances</value></data>
 </root>

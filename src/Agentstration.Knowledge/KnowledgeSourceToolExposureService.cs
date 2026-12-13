@@ -206,7 +206,8 @@ public sealed partial class KnowledgeSourceToolExposureService(
                     Annotations = new Dictionary<string, string>
                     {
                         ["agentstration.io/knowledge-source"] = source.Value.Name,
-                        [KnowledgeSourceUidAnnotation] = source.Value.Uid.ToString("D")
+                        [KnowledgeSourceUidAnnotation] = source.Value.Uid.ToString("D"),
+                        ["agentstration.io/knowledge-source-scope"] = source.Value.ScopeRef!.Value.Value
                     }
                 },
                 ScopeRef = scopeRef,
