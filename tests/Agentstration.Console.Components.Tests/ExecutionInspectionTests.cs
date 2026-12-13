@@ -2,6 +2,7 @@ using Agentstration.Runtime.Abstractions;
 using Agentstration.Web.Components;
 using Agentstration.Web.Console;
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Web.Tests;
@@ -213,6 +214,85 @@ public sealed class ExecutionInspectionTests
         rendered.FindAll(".tool-response-viewer button")[0].Click();
         Assert.AreEqual((scope, run.Id, second.Id), audit.PromptRequest);
         Assert.Contains("Prompt sent to the model", rendered.Find("dialog h2").TextContent);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RelayTargetsAppearInsideTheirOwnAttemptInToolAndTokenViews(bool tokens)
+    {
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var run = InspectionRun();
+        var now = DateTimeOffset.UnixEpoch;
+        const string relaySuffix = ":relay:123456781234123412341234567890ab";
+        const string nestedSuffix = ":relay:123456781234123412341234567890ac";
+        var first = Call("relay", "relay-attempt-1", "published-relay", 0, 400);
+        var retry = Call("relay", "relay-attempt-2", "published-relay", 600, 1_000) with { Attempt = 2 };
+        var firstTarget = Call(first.Id + relaySuffix, first.InvocationId + relaySuffix, "first-target", 50, 350);
+        var retryTarget = Call(retry.Id + relaySuffix, retry.InvocationId + relaySuffix, "retry-target", 700, 900);
+        var nestedTarget = Call(retryTarget.Id + nestedSuffix, retryTarget.InvocationId + nestedSuffix, "nested-target", 750, 850);
+        var orphan = Call("missing" + relaySuffix, "missing-attempt" + relaySuffix, "orphan-target", 1_100, 1_200);
+        run = run with { Status = run.Status with { ToolCalls = [nestedTarget, retryTarget, orphan, retry, firstTarget, first] } };
+        var tools = ExecutionInspectionProjection.RuntimeTools(run, []);
+        Assert.HasCount(3, tools);
+        Assert.AreEqual(firstTarget.InvocationId, tools[0].RelayCalls.Single().InvocationId);
+        Assert.AreEqual(nestedTarget.InvocationId, tools[1].RelayCalls.Single().RelayCalls.Single().InvocationId);
+        Assert.IsEmpty(tools[2].RelayCalls);
+
+        var rows = ExecutionInspectionProjection.RuntimeRows(run, [], tools);
+        if (tokens)
+        {
+            Verify(context.Render<ExecutionTokenDetails>(parameters => parameters
+                .Add(value => value.Rows, rows)
+                .Add(value => value.Owner, ToolExecutionOwnerKind.RuntimeRun)
+                .Add(value => value.Scope, run.ExecutionScopeRef)
+                .Add(value => value.RunId, run.Id)));
+        }
+        else
+        {
+            Verify(context.Render<ExecutionToolCalls>(parameters => parameters
+                .Add(value => value.Calls, tools)
+                .Add(value => value.Owner, ToolExecutionOwnerKind.RuntimeRun)
+                .Add(value => value.Scope, run.ExecutionScopeRef)
+                .Add(value => value.RunId, run.Id)));
+        }
+
+        void Verify<T>(IRenderedComponent<T> rendered) where T : IComponent
+        {
+            var summaries = rendered.FindAll(".tool-call-name");
+            Assert.HasCount(2, summaries);
+            Assert.Contains("Relays to retry-target", summaries[0].TextContent);
+            Assert.Contains("orphan-target", summaries[1].TextContent);
+            summaries[0].Click();
+
+            var waterfalls = rendered.FindAll(".execution-waterfall");
+            Assert.HasCount(2, waterfalls);
+            Assert.Contains("first-target", waterfalls[0].TextContent);
+            Assert.DoesNotContain("retry-target", waterfalls[0].TextContent);
+            Assert.Contains("retry-target", waterfalls[1].TextContent);
+            Assert.Contains("nested-target", waterfalls[1].TextContent);
+            var retryBars = waterfalls[1].QuerySelectorAll(".waterfall-child .waterfall-bar");
+            Assert.HasCount(2, retryBars);
+            Assert.AreEqual("inset-inline-start:25%;width:50%", retryBars[0].GetAttribute("style"));
+            Assert.AreEqual("inset-inline-start:37.5%;width:25%", retryBars[1].GetAttribute("style"));
+            Assert.IsTrue(rendered.FindAll("details.relay-target a").Any(link =>
+                link.GetAttribute("href")?.Contains(Uri.EscapeDataString(retryTarget.InvocationId), StringComparison.Ordinal) == true));
+        }
+
+        RuntimeToolCall Call(string callId, string invocationId, string name, int started, int completed) => new()
+        {
+            Id = callId,
+            InvocationId = invocationId,
+            ToolId = name,
+            Name = name,
+            AgentName = name == "published-relay" ? "collector" : "internal-agent",
+            State = RuntimeRunState.Succeeded,
+            Attempt = 1,
+            StartedAt = now.AddMilliseconds(started),
+            CompletedAt = now.AddMilliseconds(completed),
+            DurationMilliseconds = completed - started
+        };
     }
 
     [TestMethod]

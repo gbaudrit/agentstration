@@ -2,6 +2,7 @@
 @using Agentstration.Web.Components.Pages
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ToolDetailsStrings> Localizer
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ToolsStrings> ToolLabels
 
 <CollectionView TItem="Setting" Items="Settings" IdentityLabel="@Shared["Configuration"]" InformationLabels="@(new[] { Shared["Saved"].Value })" ShowViewSwitch="ShowViewSwitch">
     <Identity Context="setting"><strong class="configuration-key">@setting.Label</strong></Identity>
@@ -18,6 +19,9 @@
         new(Localizer["ExternalName"], Resource.Definition.ExternalId ?? "—"),
         new(Localizer["Enabled"], BooleanLabel(Resource.Definition.Enabled)),
         new(Localizer["RequiresApproval"], BooleanLabel(Resource.Definition.RequiresApproval)),
+        new(ToolLabels["ExecutionMode"], ToolLabels[$"ExecutionMode.{Resource.Definition.Execution.Mode}"]),
+        new(ToolLabels["TimeoutSeconds"], Resource.Definition.Execution.AttemptTimeout.TotalSeconds.ToString(System.Globalization.CultureInfo.CurrentCulture)),
+        new(ToolLabels["TotalTimeoutSeconds"], Resource.Definition.Execution.TotalTimeout.TotalSeconds.ToString(System.Globalization.CultureInfo.CurrentCulture)),
         new(Localizer["AvailableLabel"], Resource.Definition.Discovery is { } observed ? BooleanLabel(observed.Available) : "—")
     ];
 

@@ -35,6 +35,14 @@ public sealed partial class KnowledgeSourceToolExposureService(
     KnowledgeToolMetadataService? metadata = null, IDataSpacePublicationQuery? structured = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly ToolExecutionPolicy ImmediateExecution = new();
+    private static readonly ToolExecutionPolicy DeferredExecution = new() { Mode = ToolExecutionMode.Deferred };
+
+    private static ToolExecutionPolicy ExecutionFor(KnowledgeSourceOperation operation) => operation switch
+    {
+        KnowledgeSourceOperation.Read or KnowledgeSourceOperation.SearchRegex or KnowledgeSourceOperation.StructuredQuery => DeferredExecution,
+        _ => ImmediateExecution
+    };
     private const string KnowledgeSourceUidAnnotation = "agentstration.io/knowledge-source-uid";
 
     public async Task<StoredResource<KnowledgeSourceToolExposureResource>?> GetAsync(
@@ -129,6 +137,7 @@ public sealed partial class KnowledgeSourceToolExposureService(
                     DisplayName = candidate.DisplayName,
                     Description = candidate.Description,
                     RequiresApproval = requiresApproval,
+                    Execution = ExecutionFor(operation),
                     Target = targets[operation],
                     InputEnvelope = "request",
                     Bindings = [new LiteralToolArgumentBinding

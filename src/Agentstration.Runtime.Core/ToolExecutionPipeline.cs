@@ -149,7 +149,8 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
         catch (Exception exception)
         {
             var failedAt = timeProvider.GetUtcNow();
-            var failureMessage = context.HasSensitiveArguments ? "Sensitive Tool execution failed." : exception.Message;
+            var failureMessage = context.HasSensitiveArguments ? "Sensitive Tool execution failed."
+                : context.RedactFailureDetails ? "Tool execution failed." : exception.Message;
             var failure = Failure(exception);
             if (!terminalHooksInvoked)
             {

@@ -9,7 +9,11 @@ public sealed record InspectionToolCall(
     string CallId, string InvocationId, string Name, string? Agent, string? Step,
     string Status, DateTimeOffset StartedAt, double? DurationMilliseconds,
     int? EstimatedResultTokens, bool HasResponse, string? Arguments, string? Error, int Attempt = 1,
-    string? Provider = null, string? ToolResource = null);
+    string? Provider = null, string? ToolResource = null)
+{
+    public DateTimeOffset? CompletedAt { get; init; }
+    public IReadOnlyList<InspectionToolCall> RelayCalls { get; init; } = [];
+}
 
 internal sealed record InspectionModelCausality(RuntimeModelCall Call, InspectionToolCall[] Requested, InspectionToolCall[] Received);
 
@@ -41,8 +45,41 @@ public static class ExecutionInspectionProjection
             .GroupBy(call => (call.CallId, call.Step, call.Agent))
             .Select(group => group.ToArray());
 
-    public static IReadOnlyList<InspectionToolCall> RuntimeTools(RuntimeRun run, IReadOnlyList<RuntimeRunEvent> events) =>
-        RuntimeAttempts(run, events).Select(tool => InspectRuntimeTool(run, tool)).ToArray();
+    public static IReadOnlyList<InspectionToolCall> RuntimeTools(RuntimeRun run, IReadOnlyList<RuntimeRunEvent> events)
+    {
+        var attempts = RuntimeAttempts(run, events).Select(tool => InspectRuntimeTool(run, tool)).ToArray();
+        var identities = attempts.Select(attempt => (attempt.CallId, attempt.InvocationId)).ToHashSet();
+        var links = attempts.Select(attempt => (Attempt: attempt, Parent: RelayParent(attempt))).ToArray();
+        var children = links.ToLookup(link => link.Parent, link => link.Attempt);
+
+        return links.Where(link => link.Parent is not { } parent || !identities.Contains(parent))
+            .Select(link => AttachChildren(link.Attempt)).ToArray();
+
+        InspectionToolCall AttachChildren(InspectionToolCall attempt)
+        {
+            var nested = children[(attempt.CallId, attempt.InvocationId)].Select(AttachChildren).ToArray();
+            return nested.Length == 0 ? attempt : attempt with { RelayCalls = nested };
+        }
+    }
+
+    private static (string CallId, string InvocationId)? RelayParent(InspectionToolCall attempt)
+    {
+        // The relay executor appends the same publication suffix to both identifiers.
+        const string marker = ":relay:";
+        var index = attempt.InvocationId.LastIndexOf(marker, StringComparison.Ordinal);
+        if (index <= 0 || !Guid.TryParseExact(attempt.InvocationId.AsSpan(index + marker.Length), "N", out _))
+            return null;
+
+        var suffix = attempt.InvocationId.AsSpan(index);
+        if (attempt.CallId.Length <= suffix.Length || !attempt.CallId.AsSpan().EndsWith(suffix, StringComparison.Ordinal))
+            return null;
+
+        return (attempt.CallId[..^suffix.Length], attempt.InvocationId[..index]);
+    }
+
+    internal static ExecutionTimingSpan ToolTiming(InspectionToolCall attempt, string? label = null) =>
+        new(attempt.InvocationId, label ?? attempt.Name, attempt.StartedAt, attempt.CompletedAt,
+            attempt.DurationMilliseconds, attempt.Status, attempt.RelayCalls.Select(child => ToolTiming(child)).ToArray());
 
     private static IEnumerable<RuntimeToolCall> RuntimeAttempts(RuntimeRun run, IReadOnlyList<RuntimeRunEvent> events) =>
         run.Status.ToolCalls.Concat(events.Select(value => value.ToolCall).OfType<RuntimeToolCall>())
@@ -52,7 +89,8 @@ public static class ExecutionInspectionProjection
     private static InspectionToolCall InspectRuntimeTool(RuntimeRun run, RuntimeToolCall tool) =>
         new(tool.Id, tool.InvocationId, tool.Name, tool.AgentName ?? run.Properties.Agent.ResourceId, null,
             tool.State.ToString(), tool.StartedAt, tool.DurationMilliseconds, tool.EstimatedResultTokens, tool.HasResponse,
-            tool.Arguments, tool.Error, tool.Attempt, tool.ProviderId, tool.ToolId);
+            tool.Arguments, tool.Error, tool.Attempt, tool.ProviderId, tool.ToolId)
+        { CompletedAt = tool.CompletedAt };
 
     internal static (InspectionModelCausality[] Calls, InspectionToolCall[] Unlinked) RuntimeCausality(
         RuntimeRun run, IReadOnlyList<RuntimeRunEvent> events)
@@ -230,6 +268,12 @@ public static class ExecutionInspectionProjection
     {
         var type = entry.Kind switch
         {
+            _ when entry.DeferredTool is not null => entry.State switch
+            {
+                RuntimeRunState.WaitingForTool => FlowRunEventType.StepProgressChanged,
+                RuntimeRunState.Running => FlowRunEventType.FlowRunResumed,
+                _ => entry.DeferredTool.ErrorCode is null ? FlowRunEventType.ToolCallCompleted : FlowRunEventType.ToolCallFailed
+            },
             RuntimeRunEventKind.RunCreated => FlowRunEventType.FlowRunCreated,
             RuntimeRunEventKind.StatusChanged when entry.State == RuntimeRunState.Running => FlowRunEventType.FlowRunStarted,
             RuntimeRunEventKind.StepStarted => FlowRunEventType.StepRunStarted,

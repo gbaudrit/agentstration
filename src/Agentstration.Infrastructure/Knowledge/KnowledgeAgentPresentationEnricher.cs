@@ -124,6 +124,7 @@ public sealed class KnowledgeAgentPresentationEnricher(IResourceStore resources,
         public string? ExternalId => Inner.ExternalId;
         public JsonElement? OutputSchema => Inner.OutputSchema;
         public bool RequiresApproval => Inner.RequiresApproval;
+        public RuntimeToolExecutionPolicy? Execution => Inner.Execution;
         public ResourceScopeRef? ScopeRef => Inner.ScopeRef;
         public Guid? Uid => Inner.Uid;
         public long? Generation => Inner.Generation;

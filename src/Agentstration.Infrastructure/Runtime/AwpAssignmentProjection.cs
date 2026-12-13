@@ -71,7 +71,7 @@ public sealed class AwpAssignmentProjection(
         var functionalFailure = assignmentSucceeded && IsFailed(terminalPayload);
         var succeeded = assignmentSucceeded && !functionalFailure;
         var output = assignmentSucceeded ? Property(terminalPayload, "output") : null;
-        var errorCode = assignment.CurrentAttempt?.ErrorCode ?? (cancelled ? "flow_run_cancelled" : "worker_execution_failed");
+        var errorCode = assignment.TerminationErrorCode ?? assignment.CurrentAttempt?.ErrorCode ?? (cancelled ? "flow_run_cancelled" : "worker_execution_failed");
         if (functionalFailure) errorCode = StringProperty(terminalPayload, "errorCode") ?? "FLOW_FAILED";
         var timedOut = string.Equals(errorCode, "flow_run_timed_out", StringComparison.Ordinal);
         var status = succeeded ? FlowRunStatus.Succeeded : cancelled ? FlowRunStatus.Cancelled
@@ -265,7 +265,7 @@ public sealed class AwpAssignmentProjection(
                 await AppendFlowEventAsync(stored.Value, FlowRunEventType.ParticipantTurnCompleted, step?.StepDefinitionId,
                     executionEvent.Payload, executionEvent.OccurredAt, cancellationToken);
                 break;
-            case "RunCompleted":
+            case "RunCompleted" when executionEvent.RunId != assignment.TargetRunId || assignment.RunDeadline is null:
                 if (stored.Value.Status.IsTerminal()) break;
                 notifyProcess = true;
                 await CompleteChildAsync(stored, executionEvent.Payload, executionEvent.OccurredAt, cancellationToken);
@@ -301,6 +301,9 @@ public sealed class AwpAssignmentProjection(
     private async Task SuspendForInputAsync(RuntimeWorkerAssignment assignment, StoredFlowRun stored,
         JsonElement? payload, DateTimeOffset occurredAt, CancellationToken cancellationToken)
     {
+        if (stored.Value.ToolExecutionDeadline is not null)
+            throw new RuntimeExecutionMaterialException("tool_flow_input_unsupported",
+                "A Flow invoked by a Tool cannot wait for external input.");
         var runtimeRequestId = RequiredString(payload, "runtimeRequestId");
         var stateId = RequiredString(payload, "stateId");
         var runtimeType = RequiredString(payload, "runtimeType");

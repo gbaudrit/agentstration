@@ -642,6 +642,8 @@ public sealed class ToolDefinitionApiTests : ModelManagementApiTestBase
         Assert.IsNotNull(persistedRun);
         Assert.AreEqual(requestContext.WorkspaceId, persistedRun.Value.Scope.WorkspaceId.Value);
         Assert.AreEqual(requestContext.PrincipalId, persistedRun.Value.Scope.PrincipalId);
+        Assert.IsNotNull(persistedRun.Value.ToolExecutionDeadline);
+        Assert.IsTrue(persistedRun.Value.CompletedAt <= persistedRun.Value.ToolExecutionDeadline);
     }
 
     [TestMethod]

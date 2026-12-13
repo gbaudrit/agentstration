@@ -1,7 +1,7 @@
 @using System.Globalization
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Localizer
 
-<ExecutionCallDisclosure Class="tool-call-name" Expanded="Expanded" OnToggle="OnToggle" Metadata="@(ShowContext || Attempts.Count > 1 ? CallContext : null)">
+<ExecutionCallDisclosure Class="tool-call-name" Expanded="Expanded" OnToggle="OnToggle" Metadata="@(ShowContext || Attempts.Count > 1 || RelayTargets.Length > 0 ? CallContext : null)">
     <ChildContent>
         <strong>@Latest.Name</strong>
         @if (ShowContext)
@@ -19,6 +19,7 @@
 
     private InspectionToolCall First => Attempts[0];
     private InspectionToolCall Latest => Attempts[^1];
+    private string RelayTargets => string.Join(", ", Latest.RelayCalls.Select(call => call.Name).Distinct(StringComparer.Ordinal));
 
     private RenderFragment CallContext => @<text>
         @if (ShowContext)
@@ -29,6 +30,7 @@
             @if (Latest.EstimatedResultTokens is { } estimate) { <span>@T("EstimatedTokens", estimate.ToString("N0", CultureInfo.CurrentCulture))</span> }
         }
         @if (Attempts.Count > 1) { <span>@T("AttemptCount", Attempts.Count)</span> }
+        @if (RelayTargets is { Length: > 0 } targets) { <span>@T("RelayTo", targets)</span> }
     </text>;
 
     private string T(string key, params object[] arguments) => Localizer[key, arguments];

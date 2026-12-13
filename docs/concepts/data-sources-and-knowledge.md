@@ -123,6 +123,11 @@ Publication creates a `<source>.access` ToolSet in the selected logical Instance
 Tenant or Workspace scope; content and read sessions stay in the corresponding
 operational Workspace.
 
+Newly published `read`, `search_regex`, and `query_documents` Tools require
+durable dispatch on a compatible Runtime. `describe` and `get_status` execute
+immediately. To adopt the policy for an existing exposure, publish a new ToolSet
+version and select it for the Agent.
+
 Both reading and regex search may come first. Without `snapshotId` or `cursor`,
 they select the active usable Snapshot or prepare one through the existing
 projection and acquisition pipeline. Refresh restrictions in the table above
