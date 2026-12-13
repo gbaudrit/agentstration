@@ -21,6 +21,27 @@ namespace Agentstration.Infrastructure.Tests;
 public sealed class DataSourceHistoricalVersionTests
 {
     [TestMethod]
+    public async Task BoundedHistoricalReadReturnsTheRequestedBytesAndOffset()
+    {
+        const long offset = 2;
+        const int maximumBytes = 4;
+        var expected = "abcd"u8.ToArray();
+        using var cancellation = new CancellationTokenSource();
+        var fixture = new Fixture(cancellation.Token);
+        using var request = fixture.Context.PushInstance(fixture.Caller);
+        var historical = fixture.AddHistoricalAcquisition(fixture.Source, exactContentVersion: true);
+        fixture.Storage.Setup(port => port.ReadAsync(historical.Publication!, offset, maximumBytes, cancellation.Token))
+            .ReturnsAsync((ReadOnlyMemory<byte>)expected);
+
+        var result = await fixture.Datasets().ReadAsync(historical, offset, maximumBytes, cancellation.Token);
+
+        Assert.AreEqual(historical.Content, result.Item);
+        Assert.AreEqual(offset, result.Offset);
+        Assert.IsFalse(result.EndOfObject);
+        CollectionAssert.AreEqual(expected, Convert.FromBase64String(result.ContentBase64));
+    }
+
+    [TestMethod]
     public async Task ReadRejectsAMismatchedHistoricalVersionBeforeOpeningStorage()
     {
         var fixture = new Fixture();
@@ -87,18 +108,17 @@ public sealed class DataSourceHistoricalVersionTests
     private sealed class Fixture
     {
         private readonly Mock<IAuthorizationService> authorization = new(MockBehavior.Loose);
-        private readonly Mock<IStoragePublicationGateway> storage = new(MockBehavior.Loose);
         private readonly ResourceReferenceResolver references;
         private readonly DataSourceManagementService sources;
         private readonly StorageRevisionReference retainedStorage;
         private readonly TimeProvider clock = new FixedClock();
 
-        public Fixture()
+        public Fixture(CancellationToken cancellationToken = default)
         {
             var scope = new Mock<IResourceScopeResolver>(MockBehavior.Loose);
-            scope.Setup(port => port.ResolveAsync(Owner, default))
+            scope.Setup(port => port.ResolveAsync(Owner, cancellationToken))
                 .ReturnsAsync(new ResolvedResourceScope(new(1, Owner, ResourceScopeKind.Instance, "Instance", null), []));
-            authorization.Setup(port => port.EnsurePermissionAsync(Caller, AuthorizationPermissions.RunsRead, default)).Returns(Task.CompletedTask);
+            authorization.Setup(port => port.EnsurePermissionAsync(Caller, AuthorizationPermissions.RunsRead, cancellationToken)).Returns(Task.CompletedTask);
             Store = new(Context);
             references = new(Store, scope.Object);
             sources = new(Store, references, null!, null!, null!, null!, Context, null!);
@@ -122,18 +142,19 @@ public sealed class DataSourceHistoricalVersionTests
         public ResourceScopeRef Workspace => ResourceScopeRef.Workspace(Caller.WorkspaceId);
         public DataSourceResource Source { get; }
         public MemoryResourceStore Store { get; }
+        public Mock<IStoragePublicationGateway> Storage { get; } = new(MockBehavior.Loose);
         public Mock<IDataSourceAcquisitionFlowGateway> Flow { get; } = new(MockBehavior.Loose);
 
         public DataSourceDatasetAcquisitionService Datasets(DataSourceDatasetCompositionService? compositions = null) =>
-            new(Store, Context, Context, authorization.Object, sources, compositions!, Flow.Object, clock, null!, recordPublications: storage.Object);
+            new(Store, Context, Context, authorization.Object, sources, compositions!, Flow.Object, clock, null!, recordPublications: Storage.Object);
 
         public DataSourceAcquisitionService History() =>
             new(Store, null!, Context, Context, authorization.Object, null!, sources, null!, null!, null!, Flow.Object, null!, clock, Datasets());
 
-        public void VerifyNoContentReads() => storage.Verify(port => port.ReadAsync(It.IsAny<StoragePublicationReference>(),
+        public void VerifyNoContentReads() => Storage.Verify(port => port.ReadAsync(It.IsAny<StoragePublicationReference>(),
             It.IsAny<long>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never());
 
-        public DataSourceAcquisitionResource AddHistoricalAcquisition(DataSourceResource source)
+        public DataSourceAcquisitionResource AddHistoricalAcquisition(DataSourceResource source, bool exactContentVersion = false)
         {
             var definition = source.Definition.Dataset ?? new(retainedStorage, new(Write: true), null!);
             var publication = new StoragePublicationReference(new(retainedStorage, new(Owner, source.Address), definition.Rule),
@@ -154,7 +175,8 @@ public sealed class DataSourceHistoricalVersionTests
                 DataSourceGeneration = source.Generation,
                 Dataset = new(definition, null!, null!, Object(), Object(), "datasets/retained/", null!) { DurablePublication = true },
                 Publication = publication,
-                Content = new(publication.Key, "unavailable-version", publication.Length, publication.Sha256, "historical-content"),
+                Content = new(publication.Key, exactContentVersion ? publication.Version : "unavailable-version",
+                    publication.Length, publication.Sha256, "historical-content"),
                 RecordContract = DataContracts.Declared(JsonSerializer.SerializeToElement(new { type = "object" }), "historical"),
                 FlowRunId = "historical-flow",
                 State = DataSourceAcquisitionState.Succeeded,
@@ -222,9 +244,9 @@ public sealed class DataSourceHistoricalVersionTests
                 new() { List = true, Read = true, Write = true }, new(100, 65536, 65536)));
             var target = new StorageContentRequest(retainedStorage, consumer,
                 dataset.Rule with { Prefix = DataSourceDatasetCompositionService.Partition(source) });
-            storage.Setup(port => port.ValidateAsync(target, default)).Returns(Task.CompletedTask);
+            Storage.Setup(port => port.ValidateAsync(target, default)).Returns(Task.CompletedTask);
 
-            return (source, new(operationFixture.Operations, resolver.Object, operations, new SourceFlowCompositionResolver(flows), publications: storage.Object));
+            return (source, new(operationFixture.Operations, resolver.Object, operations, new SourceFlowCompositionResolver(flows), publications: Storage.Object));
 
             void Publish(FlowId id, string version, Guid uid, string contract, FlowGraphDefinition graph)
             {

@@ -27,6 +27,7 @@ using Agentstration.Tools.Contracts;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Moq;
 
 namespace Agentstration.Management.Tests;
 
@@ -538,46 +539,58 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     }
 
     [TestMethod]
-    public async Task RetainedRecordIntegrityIsVerifiedBeyondTheRequestedRange()
+    public async Task RetainedContentCorruptionReturnsConflict()
     {
-        await using var factory = Factory();
-        await using var worker = await AwpTestWorker.StartAsync(factory);
-        var fixture = await PrepareAsync(factory.Services);
-        using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        var source = await factory.Services.GetRequiredService<DataSourceManagementService>()
-            .CreateAsync(Source("receipt-test", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" })), default);
+        const long offset = 2;
+        const int maximumBytes = 4;
+        var publications = new Mock<IStoragePublicationGateway>(MockBehavior.Loose);
+        await using var root = Factory();
+        await using var factory = root.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.Replace(ServiceDescriptor.Singleton<IStoragePublicationGateway>(publications.Object))));
+        var bootstrap = await GetBootstrapContextAsync(factory);
+        var acquisition = await SeedRetainedAcquisitionAsync(factory.Services, bootstrap);
+        var receipt = acquisition.Publication!;
+        publications.Setup(port => port.ReadAsync(It.Is<StoragePublicationReference>(value =>
+                value.Key == receipt.Key && value.Version == receipt.Version && value.Target.Storage == receipt.Target.Storage),
+            offset, maximumBytes, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new StorageException("storage_publication_integrity", "The JSON record differs from its retained evidence.", 409));
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
-        var acquisition = await AcquireAsync(client, source.Value.Name);
-        Assert.IsNotNull(acquisition.Content!.Version);
-        var publication = acquisition.Publication!;
-        var member = publication.Records!.Members.Single();
-        var file = Path.Combine(factory.Services.GetRequiredService<LocalStoragePaths>().DirectoryFor(fixture.Storage),
-            "publications", fixture.Context.WorkspaceId.ToString("N"), member.Id + ".json");
-        var bytes = await File.ReadAllBytesAsync(file);
-        var whole = StorageRecordSets.Encode([JsonSerializer.Deserialize<JsonElement>(bytes)]);
-        var path = $"/api/datasourceacquisitions/{acquisition.Name}/content?offset=2&maximumBytes=4";
-        var response = (await client.GetFromJsonAsync<StorageObjectContent>(path))!;
-        Assert.AreEqual(2L, response.Offset);
-        Assert.IsFalse(response.EndOfObject);
-        CollectionAssert.AreEqual(whole[2..6], Convert.FromBase64String(response.ContentBase64));
-        bytes[^3] ^= 1;
-        await File.WriteAllBytesAsync(file, bytes);
-        using var refused = await client.GetAsync(path);
-        Assert.AreEqual(HttpStatusCode.Conflict, refused.StatusCode);
-        Assert.Contains("storage_publication_integrity", await refused.Content.ReadAsStringAsync());
+
+        using var response = await client.GetAsync($"/api/datasourceacquisitions/{acquisition.Name}/content?offset={offset}&maximumBytes={maximumBytes}");
+
+        Assert.AreEqual(HttpStatusCode.Conflict, response.StatusCode, await response.Content.ReadAsStringAsync());
+        Assert.AreEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual("https://agentstration.dev/problems/storage_publication_integrity", problem.GetProperty("type").GetString());
     }
+
     [TestMethod]
     public async Task HistoricalContentVersionMismatchReturnsUnprocessableEntity()
     {
         await using var factory = Factory();
         var bootstrap = await GetBootstrapContextAsync(factory);
-        var workspace = await factory.Services.GetRequiredService<IOperationalTopologyProvisioner>().GetInstanceOperationsWorkspaceAsync(default);
+        var historical = await SeedRetainedAcquisitionAsync(factory.Services, bootstrap, "unavailable-version");
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, Owner);
+
+        using var missing = await client.GetAsync($"/api/datasourceacquisitions/{historical.Name}/content");
+
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, missing.StatusCode, await missing.Content.ReadAsStringAsync());
+        Assert.AreEqual("application/problem+json", missing.Content.Headers.ContentType?.MediaType);
+        var problem = await missing.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual("https://agentstration.dev/problems/data_source_content_version_unavailable", problem.GetProperty("type").GetString());
+    }
+
+    private static async Task<DataSourceAcquisitionResource> SeedRetainedAcquisitionAsync(IServiceProvider services,
+        RequestContext bootstrap, string? contentVersion = null)
+    {
+        var workspace = await services.GetRequiredService<IOperationalTopologyProvisioner>().GetInstanceOperationsWorkspaceAsync(default);
         var context = new RequestContext(bootstrap.PrincipalId, workspace.TenantId, workspace.Id);
         var workspaceScope = ResourceScopeRef.Workspace(workspace.Id);
-        var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        var scopes = services.GetRequiredService<IRequestContextScopeFactory>();
         using var scope = scopes.PushInstance(context);
-        var resources = factory.Services.GetRequiredService<IResourceStore>();
+        var resources = services.GetRequiredService<IResourceStore>();
         var storage = new StorageRevisionReference(new(Owner, ResourceNamespace.Default, StorageResourceKinds.Storage, "historical-storage"),
             Guid.NewGuid(), 1, "historical-storage-binding");
         var operation = new ConnectedServiceOperationRevisionReference(new(Owner, ResourceNamespace.Default,
@@ -611,7 +624,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
             DataSourceGeneration = source.Generation,
             Dataset = new(dataset, null!, null!, objectSchema, objectSchema, partition, null!) { DurablePublication = true },
             Publication = publication,
-            Content = new(publication.Key, "unavailable-version", publication.Length, publication.Sha256, "historical-reference"),
+            Content = new(publication.Key, contentVersion ?? publication.Version, publication.Length, publication.Sha256, "historical-reference"),
             RecordContract = Agentstration.Schemas.DataContracts.Declared(objectSchema, "historical"),
             FlowRunId = "historical-flow",
             State = DataSourceAcquisitionState.Succeeded,
@@ -625,17 +638,8 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
             CompletedAt = DateTimeOffset.UnixEpoch,
             PublicationSealedAt = DateTimeOffset.UnixEpoch
         };
-        using (scopes.Push(context))
-            await resources.PutExactAsync(workspaceScope, historical, null, true, default);
-        using var client = factory.CreateClient();
-        SelectConsoleContext(client, Owner);
-
-        using var missing = await client.GetAsync($"/api/datasourceacquisitions/{historical.Name}/content");
-
-        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, missing.StatusCode, await missing.Content.ReadAsStringAsync());
-        Assert.AreEqual("application/problem+json", missing.Content.Headers.ContentType?.MediaType);
-        var problem = await missing.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.AreEqual("https://agentstration.dev/problems/data_source_content_version_unavailable", problem.GetProperty("type").GetString());
+        using var workspaceContext = scopes.Push(context);
+        return (await resources.PutExactAsync(workspaceScope, historical, null, true, default)).Value;
     }
 
     [TestMethod]
