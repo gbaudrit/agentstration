@@ -239,3 +239,25 @@ The sum of medians fell from **26.532 s to 23.280 s**, a gain of **3.252 s (12.3
 A temporary isolated build skipped the transformed result during direct sample preparation. The direct preparation case failed on the exact payload assertion and the five other new cases passed. The experiment used copied sources and binaries. The ordinary binaries passed all six cases. The PostgreSQL replay passed the same 24 case identities as the initial DataSources review.
 
 The full Fast lane passed 4,262 cases. The full Integration lane passed 1,195 cases with 61 optional skips. Both Release test projects built successfully. Changed-file formatting and the CI routing contracts passed.
+
+## Collection schema follow-up
+
+The follow-up starts from `eb8112f2`. `CollectionManagementAcceptsLocalSchemaDefinitionsAndReportsPreciseUnsupportedFields` retains the HTTP `201`, original local `$defs`, HTTP `422` with the exact `validationIssues` path and keyword, and the rejection of a mismatched schema from the bound provider. The test starts the product API and the loopback AEP/ASC extension with its in-memory document provider. The test now obtains the bootstrap request context directly. This removes AWP worker registration, acquisition and discovery Flow provisioning, and DataSource operation discovery from the setup.
+
+`StorageSchemaReconciliationTests.IncompatibleDocumentSchemaIsRejectedBeforePhysicalAccess` keeps the existing `pattern` row and adds an unsupported `format` row. Both use the real Storage management service and ASC validator. They assert the application diagnostic including the collection index, schema path and keyword. The existing five Moq doubles provide resource storage, scope lookup, access policies, provider availability and connected-service export inspection. The tests verify that rejected definitions never read the connected service, inspect exports or write Storage metadata. The two rows run independently with no host or network. The lower-level `DocumentConformanceTests.UnsupportedSchemaConstructsCarryAnExactDiagnosticWithoutResolvingRemoteContent` continues to cover ASC schema language diagnostics.
+
+### Focused comparison
+
+Five fresh Release processes per selection alternated the order of the original and updated hosted assemblies on the same machine. The PostgreSQL opt-in was unset. Wall time includes runner startup, fixture and execution. Restore and build are outside the timed interval. The .NET hosting probe counted builds and successful starts.
+
+| Selection | Passed cases | Wall times | Median | Hosts started | AWP workers started |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Before, DataSources API | 1 | 9.286 s, 8.990 s, 8.733 s, 9.071 s, 8.999 s | 8.999 s | 2 | 1 |
+| After, DataSources API | 1 | 7.642 s, 8.209 s, 7.615 s, 7.938 s, 7.372 s | 7.642 s | 2 | 0 |
+| After, Infrastructure Fast | 2 | 0.544 s, 0.507 s, 0.532 s, 0.545 s, 0.476 s | 0.532 s | 0 | 0 |
+
+The hosted median fell by **1.357 s (15.1%)**. Running the retained witness and both Fast rows in separate processes takes **8.174 s** by the sum of their medians, a **9.2%** gain over the original hosted witness alone. All 90 hosted case identities are preserved.
+
+To reproduce, build the selected revision in Release. Filter `Agentstration.Api.DataSources.Tests` with `FullyQualifiedName~CollectionManagementAcceptsLocalSchemaDefinitionsAndReportsPreciseUnsupportedFields` and `Agentstration.Infrastructure.Tests` with `FullyQualifiedName~StorageSchemaReconciliationTests`. Both Fast rows also passed with four MSTest workers in method-level parallel mode.
+
+An isolated mutation truncated the schema path for an unsupported format. The `format` row failed on the exact diagnostic path and the `pattern` row passed. The experiment used copied sources and binaries. The ordinary binaries passed both rows.

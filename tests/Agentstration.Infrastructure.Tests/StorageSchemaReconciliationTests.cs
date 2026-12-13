@@ -17,7 +17,9 @@ namespace Agentstration.Infrastructure.Tests;
 public sealed class StorageSchemaReconciliationTests
 {
     [TestMethod]
-    public async Task IncompatibleDocumentSchemaIsRejectedBeforePhysicalAccess()
+    [DataRow("""{"type":"object","properties":{"status":{"type":"string","pattern":"^ok$"}}}""", "pattern")]
+    [DataRow("""{"type":"object","properties":{"status":{"type":"string","format":"unsupported"}}}""", "format")]
+    public async Task IncompatibleDocumentSchemaIsRejectedBeforePhysicalAccess(string invalidSchema, string keyword)
     {
         var owner = ResourceScopeRef.Workspace(Guid.NewGuid());
         var schema = JsonSerializer.SerializeToElement(new { type = "object" });
@@ -100,7 +102,7 @@ public sealed class StorageSchemaReconciliationTests
             exports.Object, availability.Object, [], context, null!, null!, TimeProvider.System, [new AscDocumentSchemaDefinitionValidator()]);
         var invalid = storage.Definition with
         {
-            Collections = [collection with { Schema = JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"status":{"type":"string","pattern":"^ok$"}}}""") }]
+            Collections = [collection with { Schema = JsonSerializer.Deserialize<JsonElement>(invalidSchema) }]
         };
 
         var error = await Assert.ThrowsExactlyAsync<StorageException>(() => manager.ReconcileAsync(owner, storage.Namespace, storage.Name, invalid, etag, default));
@@ -108,8 +110,8 @@ public sealed class StorageSchemaReconciliationTests
         Assert.AreEqual("storage_collection_schema_invalid", error.Code);
         var issue = error.ValidationIssues.Single();
         Assert.AreEqual("unsupported_schema", issue.Code);
-        Assert.AreEqual("pattern", issue.Keyword);
-        Assert.AreEqual("/definition/collections/0/schema/properties/status/pattern", issue.Path);
+        Assert.AreEqual(keyword, issue.Keyword);
+        Assert.AreEqual($"/definition/collections/0/schema/properties/status/{keyword}", issue.Path);
         store.Verify(value => value.GetExactAsync<ConnectedServiceResource>(It.IsAny<ScopedResourceAddress>(), default), Times.Never());
         exports.Verify(value => value.InspectAsync(It.IsAny<ConnectedServiceRevisionReference>(), It.IsAny<ConnectedServiceResolutionContext>(), default), Times.Never());
         store.Verify(value => value.PutExactAsync(It.IsAny<ResourceScopeRef>(), It.IsAny<StorageResource>(), It.IsAny<string?>(), It.IsAny<bool>(), default), Times.Never());
