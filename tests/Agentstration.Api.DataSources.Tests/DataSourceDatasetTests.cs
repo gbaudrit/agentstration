@@ -568,42 +568,74 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         Assert.Contains("storage_publication_integrity", await refused.Content.ReadAsStringAsync());
     }
     [TestMethod]
-    public async Task UnavailableHistoricalContentDoesNotBlockHistoryOrANewAcquisition()
+    public async Task HistoricalContentVersionMismatchReturnsUnprocessableEntity()
     {
         await using var factory = Factory();
-        await using var worker = await AwpTestWorker.StartAsync(factory);
-        var fixture = await PrepareAsync(factory.Services);
-        using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        var source = await factory.Services.GetRequiredService<DataSourceManagementService>()
-            .CreateAsync(Source("repair-history", fixture, JsonSerializer.SerializeToElement(new { dataset = "new-content" })), default);
+        var bootstrap = await GetBootstrapContextAsync(factory);
+        var workspace = await factory.Services.GetRequiredService<IOperationalTopologyProvisioner>().GetInstanceOperationsWorkspaceAsync(default);
+        var context = new RequestContext(bootstrap.PrincipalId, workspace.TenantId, workspace.Id);
+        var workspaceScope = ResourceScopeRef.Workspace(workspace.Id);
+        var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        using var scope = scopes.PushInstance(context);
+        var resources = factory.Services.GetRequiredService<IResourceStore>();
+        var storage = new StorageRevisionReference(new(Owner, ResourceNamespace.Default, StorageResourceKinds.Storage, "historical-storage"),
+            Guid.NewGuid(), 1, "historical-storage-binding");
+        var operation = new ConnectedServiceOperationRevisionReference(new(Owner, ResourceNamespace.Default,
+            ConnectedServiceResourceKinds.ConnectedServiceOperation, "historical-operation"), Guid.NewGuid(), 1, "historical-operation-digest");
+        var dataset = new DataSourceDatasetProperties(storage, new(Write: true), new(operation, Empty));
+        var source = (await resources.PutExactAsync(Owner, new DataSourceResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = DataSourceResourceKinds.DataSource,
+            Metadata = new() { Name = "historical-source" },
+            ScopeRef = Owner,
+            Generation = 1,
+            Definition = new() { DisplayName = "Historical source", Dataset = dataset }
+        }, null, true, default)).Value;
+        var partition = DataSourceDatasetCompositionService.Partition(source);
+        var publication = new StoragePublicationReference(new(storage, new(Owner, source.Address), dataset.Rule with { Prefix = partition }),
+            "historical-key", "accepted-version", 14, "historical-digest")
+        { Records = new([new("record-1", 12, "record-digest")]) };
+        var objectSchema = JsonSerializer.SerializeToElement(new { type = "object" });
+        var historical = new DataSourceAcquisitionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = DataSourceResourceKinds.DataSourceAcquisition,
+            Metadata = new() { Name = "historical-acquisition" },
+            ScopeRef = workspaceScope,
+            Generation = 2,
+            DataSourceScopeRef = Owner,
+            DataSourceUid = source.Uid,
+            DataSourceName = source.Name,
+            DataSourceNamespace = source.Namespace,
+            DataSourceGeneration = source.Generation,
+            Dataset = new(dataset, null!, null!, objectSchema, objectSchema, partition, null!) { DurablePublication = true },
+            Publication = publication,
+            Content = new(publication.Key, "unavailable-version", publication.Length, publication.Sha256, "historical-reference"),
+            RecordContract = Agentstration.Schemas.DataContracts.Declared(objectSchema, "historical"),
+            FlowRunId = "historical-flow",
+            State = DataSourceAcquisitionState.Succeeded,
+            CorrelationId = "historical",
+            RequestHash = "accepted-request",
+            CreatedBy = context.PrincipalId,
+            TenantId = context.TenantId,
+            WorkspaceId = context.WorkspaceId,
+            LogicalScopeRef = Owner,
+            CreatedAt = DateTimeOffset.UnixEpoch,
+            CompletedAt = DateTimeOffset.UnixEpoch,
+            PublicationSealedAt = DateTimeOffset.UnixEpoch
+        };
+        using (scopes.Push(context))
+            await resources.PutExactAsync(workspaceScope, historical, null, true, default);
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
-        var acquisition = await AcquireAsync(client, source.Value.Name);
-        var resources = factory.Services.GetRequiredService<IResourceStore>();
-        DataSourceAcquisitionResource historical;
-        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(fixture.Context))
-        {
-            var stored = (await resources.GetExactAsync<DataSourceAcquisitionResource>(new(acquisition.ScopeRef!.Value,
-                acquisition.Namespace, acquisition.Kind, acquisition.Name), default))!;
-            // A pre-upgrade history still has its Artifact, but this exact native content
-            // version is unavailable. Repair is metadata upkeep, not a prerequisite to use.
-            historical = stored.Value with { Manifest = null, Content = stored.Value.Content! with { Version = "unavailable" } };
-            historical = (await resources.PutExactAsync(historical.ScopeRef!.Value, historical, stored.ETag, false, default)).Value;
-        }
-        using var history = await client.GetAsync($"/api/datasources/{source.Value.Name}/acquisitions?scopeRef=/instance");
-        Assert.AreEqual(HttpStatusCode.OK, history.StatusCode, await history.Content.ReadAsStringAsync());
-        using var missing = await client.GetAsync($"/api/datasourceacquisitions/{acquisition.Name}/content");
-        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, missing.StatusCode);
-        Assert.Contains("data_source_content_version_unavailable", await missing.Content.ReadAsStringAsync());
-        var fresh = await AcquireAsync(client, source.Value.Name);
-        Assert.AreNotEqual(acquisition.Name, fresh.Name);
-        Assert.AreEqual("new-content", await ReadDatasetAsync(client, fresh.Name));
-        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(fixture.Context))
-        {
-            var preserved = (await resources.GetExactAsync<DataSourceAcquisitionResource>(new(historical.ScopeRef!.Value,
-                historical.Namespace, historical.Kind, historical.Name), default))!.Value;
-            Assert.AreEqual(JsonSerializer.Serialize(historical), JsonSerializer.Serialize(preserved));
-        }
+
+        using var missing = await client.GetAsync($"/api/datasourceacquisitions/{historical.Name}/content");
+
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, missing.StatusCode, await missing.Content.ReadAsStringAsync());
+        Assert.AreEqual("application/problem+json", missing.Content.Headers.ContentType?.MediaType);
+        var problem = await missing.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual("https://agentstration.dev/problems/data_source_content_version_unavailable", problem.GetProperty("type").GetString());
     }
 
     [TestMethod]

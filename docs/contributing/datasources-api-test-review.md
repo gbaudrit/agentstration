@@ -261,3 +261,33 @@ The hosted median fell by **1.357 s (15.1%)**. Running the retained witness and 
 To reproduce, build the selected revision in Release. Filter `Agentstration.Api.DataSources.Tests` with `FullyQualifiedName~CollectionManagementAcceptsLocalSchemaDefinitionsAndReportsPreciseUnsupportedFields` and `Agentstration.Infrastructure.Tests` with `FullyQualifiedName~StorageSchemaReconciliationTests`. Both Fast rows also passed with four MSTest workers in method-level parallel mode.
 
 An isolated mutation truncated the schema path for an unsupported format. The `format` row failed on the exact diagnostic path and the `pattern` row passed. The experiment used copied sources and binaries. The ordinary binaries passed both rows.
+
+## Historical acquisition version follow-up
+
+This follow-up starts from `a4653ca4`. The original `UnavailableHistoricalContentDoesNotBlockHistoryOrANewAcquisition` used an application host, an AWP worker and two completed acquisitions to cover an invalid historical receipt, read-only listing, and a fresh acquisition. The replacement cases each validate a separate outcome.
+
+| Original guarantee | Evidence after migration |
+| --- | --- |
+| An acquisition content version that differs from its accepted publication is unavailable. | `ReadRejectsAMismatchedHistoricalVersionBeforeOpeningStorage` calls the real dataset service and checks `data_source_content_version_unavailable`. The publication gateway records zero reads. |
+| History remains readable with the original metadata and no storage side effects. | `HistoryReturnsTheExactRecordWhenItsContentVersionIsUnavailable` returns the complete original record through the real history service and checks zero publication reads and resource writes. The existing `NativeAcquisitionHistoryDoesNotFinalizeOrRepairPublications` continues to cover both history routes. |
+| An unavailable historical version does not block a fresh acquisition or overwrite the old record. | `UnavailableHistoricalVersionDoesNotBlockAdmissionOfANewAcquisition` runs the real composition resolver and admission service, verifies the new acquisition created in the store and dispatched for execution, and checks that the original record is preserved. |
+| The new acquisition can publish real retained content. | The existing `DurablePublicationIsAnActiveFlowStepAndObservationCannotDriveOrCancelIt` continues to exercise a newly accepted acquisition through the real AWP worker, publication and physical readback. |
+| The content endpoint returns an HTTP `422` with the historical-version problem type. | `HistoricalContentVersionMismatchReturnsUnprocessableEntity` seeds the conflicting versions via the real resource store and makes one authenticated HTTP content request. Its setup needs one application host and zero workers or physical acquisitions. |
+
+The component cases reuse the memory resource store and a shared connected-operation fixture. Four Moq doubles are instantiated for each read or history case. They represent request authorization, scope lookup, publication I/O and Flow dispatch. Admission uses three additional doubles for the resource access grants, published Flow repository and Storage resolution. All three cases use Moq, averaging five boundary doubles with a maximum of seven in the real admission and composition graph. The fixture uses no new fake, package or production abstraction.
+
+### Focused comparison
+
+Five fresh Release processes per selection alternated the original and updated hosted assemblies on the same machine, with the PostgreSQL opt-in unset. Wall time includes runner startup, fixture and execution. Restore and compilation are outside the timed interval. The .NET hosting probe counted builds and successful starts.
+
+| Selection | Passed cases | Wall times | Median | Hosts started | AWP workers started |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Before, DataSources API | 1 | 11.720 s, 11.035 s, 10.872 s, 11.893 s, 11.731 s | 11.720 s | 1 | 1 |
+| After, DataSources API | 1 | 6.831 s, 6.943 s, 6.924 s, 6.822 s, 6.684 s | 6.831 s | 1 | 0 |
+| After, Infrastructure Fast | 3 | 0.654 s, 0.640 s, 0.614 s, 0.709 s, 0.670 s | 0.654 s | 0 | 0 |
+
+The hosted median fell by **4.889 s (41.7%)**. Running the new HTTP witness and all three component tests in separate processes takes **7.485 s** by the sum of their medians, a **4.235 s (36.1%)** gain compared with the original hosted witness. The module discovers 90 hosted cases. The only case identity change is the dedicated HTTP witness replacing the original combined scenario.
+
+To reproduce, build both revisions in Release. Filter `Agentstration.Api.DataSources.Tests` with `FullyQualifiedName~UnavailableHistoricalContentDoesNotBlockHistoryOrANewAcquisition` before and `FullyQualifiedName~HistoricalContentVersionMismatchReturnsUnprocessableEntity` after. Filter `Agentstration.Infrastructure.Tests` with `FullyQualifiedName~DataSourceHistoricalVersionTests` for the Fast cases. The hosted timing measures the changed witness. The existing history and worker witnesses retain their separate setup and were replayed with the revised HTTP case. Twenty-two focused cases also passed with four MSTest workers in method-level parallel mode.
+
+A temporary isolated build removed the exact-version comparison. The read case failed because the historical read reached Storage. The history and admission cases still passed. The experiment used copied sources and binaries. The ordinary binaries passed all three cases.
