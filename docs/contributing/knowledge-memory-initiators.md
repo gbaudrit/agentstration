@@ -224,11 +224,24 @@ Sharing a Storage, an inherited definition or an operational Workspace never
 implies sharing an instance. Resolve an explicit shared owner in its actual
 scope and authorize the consuming scope separately.
 
-Use the verified Interaction with its owner and Workspace for I. For W the
-proposal uses the first real WorkItem of the authorized case. A follow-up
-submission with its own WorkItem then gets a different W while keeping I.
-A Task spanning several submissions would require a separately agreed case
-boundary. For F or R select the explicitly designated logical Run in the
+Use the verified Interaction with its owner and Workspace for I. For W, propose
+the WorkItem that anchors the functional case. [Workplace task projection](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Application/Work/WorkplaceService.Tasks.cs#L13-L20)
+loads that original WorkItem and the latest continuation separately.
+[SQLite](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Work.Storage.Sqlite/SqliteWorkItemRepository.cs#L169-L177) scopes continuations by
+Workspace and owner. Its [anchor index value](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Work.Storage.Sqlite/SqliteWorkItemRepository.cs#L272-L281)
+comes from metadata. Verify the trusted submission relationship and the actual
+anchor under the same owner and scope. A caller-supplied task ID cannot prove
+that relationship. A standalone WorkItem admitted outside Workplace anchors
+its own case. A missing required anchor is an error.
+
+Under this proposal, a [follow-up to a completed task](../decisions/0022-interaction-durable-conversation-flow-continuation.md)
+keeps I and W while starting another WorkItem, FlowRun and O. A pending
+response within the same execution keeps all four coordinates. For the same
+Agent, P+W consequently retrieves the case notes across independent requests,
+while P+W+O separates their notes. No permitted Work link means no W, even
+when a producer sets WorkItemResourceId on its Flow.
+
+For F or R select the explicitly designated logical Run in the
 authorized lineage and preserve its admitted coordinate on retry, even if a
 new technical Run is created. Do not invent R for a Flow participant. Multiple
 eligible ancestors require an explicit choice. Absent or forbidden links fail.
@@ -290,9 +303,11 @@ and [Knowledge coverage](knowledge-test-migration.md). Use MSTest in the owning
 family. In Fast use real production rules and cooperating services, deterministic
 inputs and TimeProvider. Mock external effects only at existing ports. Verify
 absence of effects, including reads, before an admission failure. Exercise
-all 30 cells for both families, type collisions, incompatible binding, stable
+all 30 cells for both families, type collisions, incompatible bindings, stable
 UID across version adoption, ambiguous context and conflicting replay.
-Keep existing witnesses. These scenarios are specifications for future changes.
+For a follow-up, assert preserved Task ownership and Work context, distinct
+occurrences and rejection of an invented or cross-owner anchor. Keep existing
+witnesses. These scenarios are specifications for future changes.
 
 | Case | Observable Fast check | Integration boundary when needed |
 |---|---|---|
@@ -325,7 +340,7 @@ deterministic models. Live providers remain optional.
 | Decision | Recommendation | Consequence to confirm |
 |---|---|---|
 | Installation and shared value types | Reuse the common Resources dependency for data only. Derive a durable installation namespace from the unique [system Tenant UID](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Identity/OperationalTopologyProvisioner.cs#L62-L88) if its lifecycle is guaranteed. | [Development InstanceId](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.AppHost/DevelopmentInstanceIdentity.cs#L10-L23) can depend on a worktree. A restore of the same installation must keep the namespace. An independent clone must receive a distinct one before using a shared backend. Otherwise persist a dedicated installation value in existing initialization state. |
-| Work and conversation | Anchor Work on the admitted case WorkItem. Use Interaction for cross-submission continuity. Freeze explicitly selected FlowRun and RuntimeRun anchors on retry. | Confirm whether a dossier must span several WorkItems under one verified Task. No inferred ancestry or fallback. |
+| Work and conversation | Use the verified Task anchor for Work across its continuations. Freeze explicitly selected FlowRun and RuntimeRun anchors on retry. | Confirm whether case notes should follow the public Task across submissions. PerInitiatorRun can still isolate each submission. |
 | Manual Trigger | Keep the Trigger UID for Run Now. Record kind and operator separately and give each independent command its own occurrence. | This shares PerInitiatorIdentity memory with schedules. If manual tests must be isolated, select an explicit separate launch contract before enabling them. |
 | Service and System | Admit only a registered workload or an explicitly identified durable technical operation with independently authorized execution. | Confirm allowed sources and stable identifiers. Neither generic machine API admission nor event triggers are prerequisites. |
 | Delegation and material | Preserve protected delegation ceilings and compare a recomputed immutable digest on the authority. Prefer the existing AWP reference where sufficient. | Confirm revocation semantics for long waits and whether any Worker must understand a new material version. A route unable to enforce the restrictions must refuse admission. |
