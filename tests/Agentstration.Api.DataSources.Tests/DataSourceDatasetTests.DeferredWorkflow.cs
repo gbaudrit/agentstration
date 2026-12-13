@@ -4,6 +4,7 @@ using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Contracts;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.ModelProviders;
 using Agentstration.Resources;
@@ -30,7 +31,7 @@ public sealed partial class DataSourceDatasetTests
             var flowId = new FlowId("deferred-sequence");
             FlowRun run;
             RuntimeWorkerAssignment waiting;
-            await using (var factory = DeferredKnowledgeFactory(probe, null, directory.FullName, model))
+            await using (var factory = DeferredFlowFactory(probe, directory.FullName, model))
             {
                 await using var worker = await AwpTestWorker.StartAsync(factory);
                 var fixture = await PrepareAsync(factory.Services);
@@ -49,7 +50,11 @@ public sealed partial class DataSourceDatasetTests
                 using var client = factory.CreateClient();
                 SelectConsoleContext(client, Owner);
                 using var started = await client.PostAsJsonAsync($"/api/flows/{flowId.Value}/runs", new CreateFlowRunRequest(
-                    JsonSerializer.SerializeToElement("Create a draft"), publication.Value.Version), ct);
+                    JsonSerializer.SerializeToElement("Create a draft"), publication.Value.Version)
+                {
+                    PersistToolArguments = true,
+                    PersistToolResponses = false
+                }, ct);
                 Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode, await started.Content.ReadAsStringAsync(ct));
                 run = (await started.Content.ReadFromJsonAsync<FlowRun>(ct))!;
                 var assignments = factory.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>();
@@ -67,7 +72,7 @@ public sealed partial class DataSourceDatasetTests
                 Assert.AreEqual(JsonValueKind.String, waiting.Checkpoints.Single().Payload.ValueKind);
             }
 
-            await using var restarted = DeferredKnowledgeFactory(probe, null, directory.FullName, model);
+            await using var restarted = DeferredFlowFactory(probe, directory.FullName, model);
             await using var otherWorker = await AwpTestWorker.StartAsync(restarted);
             var runs = restarted.Services.GetRequiredService<FlowRunService>();
             while (!run.Status.IsTerminal())
@@ -86,6 +91,15 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual(1, model.DecisionsToUseTool);
             Assert.AreEqual("retained draft", model.ToolOutput);
             Assert.AreEqual("Verified retained draft", run.Output?.GetString());
+
+            var events = await restarted.Services.GetRequiredService<IFlowRepository>()
+                .ListRunEventsExactAsync(run.ExecutionScopeRef, run.Id, 0, ct);
+            var toolCallId = waiting.DeferredBatch!.Calls.Single().Id.ToString("D");
+            var toolCall = events.Single(value => value.Type == FlowRunEventType.ToolCallCompleted
+                && value.Payload?.GetProperty("ToolCallId").GetString() == toolCallId).Payload!.Value;
+            using var capturedArguments = JsonDocument.Parse(toolCall.GetProperty("Arguments").GetString()!);
+            Assert.AreEqual("retained draft", capturedArguments.RootElement.GetProperty("message").GetString());
+            Assert.IsFalse(toolCall.TryGetProperty("HasResponse", out _));
         }
         finally
         {

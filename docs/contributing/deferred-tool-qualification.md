@@ -2,6 +2,8 @@
 
 Configure `Deferred` on an exact published ToolDefinition and attach that publication to an Agent. Assignment material admission rejects unpublished Tools and transient Runs for this path. An admitted batch uses the same scoped Tool execution pipeline for immediate and deferred siblings. The authority owns the attempt lease and the deadline. Progress notifications do not extend either budget.
 
+The Run's argument and response retention options also apply to calls dispatched from a deferred batch, including after an authority restart. Diagnostic captures use the existing bounded Run inspection stores. Protected continuation data follows the Assignment lifecycle and is purged when the Run reaches a terminal state.
+
 | Tool family | Qualification path | Limits |
 | --- | --- | --- |
 | Knowledge Snapshot query and Relay | `DeferredKnowledgePublishesAndResumesTheSameRunOnAnotherWorker` and `DeferredKnowledgeResumesAfterAuthorityRestart` in `Agentstration.Api.DataSources.Tests` use a published Knowledge Relay and real AWP and ASC boundaries. | Only the built-in structured Snapshot query with a pinned Snapshot and qualifying bindings can replay an ambiguous attempt. |

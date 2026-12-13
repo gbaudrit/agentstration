@@ -212,26 +212,17 @@ public sealed partial class RuntimeWorkerExecutionService(
                 || material is RuntimeRootFlowExecutionMaterial { SchemaVersion: RuntimeExecutionMaterialVersions.DeferredSequentialFlow })))
             throw new RuntimeExecutionMaterialException("tool_batch_required", "The Tool must be executed through its durable batch.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
+        var capture = RuntimeToolCapturePolicy.Resolve(material, authorization.Assignment.TransientPayloads);
         return await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
             agent, tool, toolCallId, turnId, turnAttemptId, turn.StepExecutionId,
             material.TenantId, material.WorkspaceId, material.PrincipalId, material.RunId,
-            arguments, authorization.Assignment.TransientPayloads ? false : material switch
-            {
-                RuntimeDirectAgentExecutionMaterial direct => direct.Execution.PersistToolArguments,
-                RuntimeRootFlowExecutionMaterial flow => flow.HasSecretInputs ? false : flow.PersistToolArguments,
-                _ => null
-            })
+            arguments, capture.PersistArguments)
         {
             InvocationRequestId = invocationRequestId,
             TransientPayloads = authorization.Assignment.TransientPayloads,
             RunDeadline = authorization.Assignment.RunDeadline,
-            PersistResponse = material switch
-            {
-                RuntimeDirectAgentExecutionMaterial directRun => directRun.Execution.PersistToolResponses,
-                RuntimeRootFlowExecutionMaterial flow => flow.PersistToolResponses,
-                _ => null
-            },
-            HasSecretInputs = material is RuntimeRootFlowExecutionMaterial { HasSecretInputs: true },
+            PersistResponse = capture.PersistResponse,
+            HasSecretInputs = capture.HasSecretInputs,
             StepName = StepName(authorization.Assignment, turn.StepExecutionId),
             ExecutionScopeRef = material.ScopeRef,
             LogicalScopeRef = material.LogicalScopeRef

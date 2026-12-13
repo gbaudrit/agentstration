@@ -132,13 +132,16 @@ public sealed class RuntimeDeferredToolExecutor(
             var arguments = payloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id, claim.CheckpointId + "/" + claim.Id.ToString("N") + "/arguments", protectedArguments);
             if (claim.AttemptNumber > 1 && !await operations.CanReplayDeferredToolAsync(material, tool, arguments, executionToken))
                 return (Error("deferred_tool_outcome_uncertain"), "deferred_tool_outcome_uncertain");
+            var capture = RuntimeToolCapturePolicy.Resolve(material, assignment.TransientPayloads);
             var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
                 agent, tool, claim.Id, claim.TurnId, claim.TurnAttemptId, claim.StepExecutionId, material.TenantId,
-                material.WorkspaceId, material.PrincipalId, material.RunId, arguments, false)
+                material.WorkspaceId, material.PrincipalId, material.RunId, arguments, capture.PersistArguments)
             {
                 ExecutionScopeRef = material.ScopeRef,
                 LogicalScopeRef = material.LogicalScopeRef,
-                PersistResponse = false,
+                PersistResponse = capture.PersistResponse,
+                HasSecretInputs = capture.HasSecretInputs,
+                TransientPayloads = assignment.TransientPayloads,
                 StepName = claim.StepExecutionId is { } stepId ? assignment.StepExecutions.Single(step => step.Id == stepId).StepDefinitionId : null,
                 DeferredInvocationId = claim.ExecutionId,
                 InvocationOwner = new(assignment.ExecutionScopeRef, assignment.Id.Value, claim.Id, claim.ExecutionId!.Value, attemptDeadline)

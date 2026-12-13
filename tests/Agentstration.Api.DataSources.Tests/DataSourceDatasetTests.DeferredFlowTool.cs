@@ -5,25 +5,33 @@ using Agentstration.Awp.Abstractions;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Identity.Contracts;
+using Agentstration.ModelProviders;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Contracts;
+using Agentstration.Schemas;
 using Agentstration.Tools;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Agentstration.Management.Tests;
 
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task PublishedDeferredFlowToolReleasesTheOnlyWorkerSlot(bool cancelParent)
+    [DataRow(false, true, false)]
+    [DataRow(false, false, true)]
+    [DataRow(false, null, true)]
+    [DataRow(true, null, false)]
+    public async Task PublishedDeferredFlowToolReleasesTheOnlyWorkerSlot(bool cancelParent, bool? persistToolPayloads,
+        bool persistToolPayloadsByDefault)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var ct = limit.Token;
         using var probe = new DeferredKnowledgeProbe();
-        await using var factory = DeferredKnowledgeFactory(probe, null, null);
+        await using var factory = DeferredFlowFactory(probe, persistToolPayloadsByDefault: persistToolPayloadsByDefault);
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var fixture = await PrepareAsync(factory.Services);
         using var requestScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
@@ -37,6 +45,7 @@ public sealed partial class DataSourceDatasetTests
         {
             Agent = new(agent.Name, agent.Generation) { ScopeRef = Owner, ResourceUid = agent.Uid },
             ExecutionScopeRef = Owner,
+            Execution = new() { PersistToolArguments = persistToolPayloads, PersistToolResponses = persistToolPayloads },
             Input = new() { Messages = [new(RuntimeMessageRole.User, "Use the assigned Tool exactly once.\nCase: flow-echo\nArguments: {\"message\":\"one eligible slot\"}")] }
         }, ct);
         Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
@@ -93,6 +102,27 @@ public sealed partial class DataSourceDatasetTests
         Assert.HasCount(2, parent.Attempts);
         Assert.AreEqual(RuntimeAssignmentAttemptState.Suspended, parent.Attempts[0].State);
         Assert.AreEqual("one eligible slot", probe.Results["flow-echo"].Value.GetProperty("message").GetString());
+
+        var completedCall = run.Status.ToolCalls.Single(call => call.Id == parent.DeferredBatch!.Calls.Single().Id.ToString("D"));
+        var expectCapture = persistToolPayloads ?? persistToolPayloadsByDefault;
+        Assert.AreEqual(expectCapture, completedCall.Arguments is not null);
+        Assert.AreEqual(expectCapture, completedCall.HasResponse);
+        if (completedCall.Arguments is { } storedArguments)
+        {
+            using var capturedArguments = JsonDocument.Parse(storedArguments);
+            Assert.IsTrue(JsonElement.DeepEquals(probe.Arguments["flow-echo"], capturedArguments.RootElement));
+        }
+        using var capture = await client.GetAsync(
+            $"/api/tool-governance/runtime/{run.Id}/response?scopeRef={Uri.EscapeDataString(run.ExecutionScopeRef.Value)}"
+            + $"&toolCallId={completedCall.Id}&invocationId={Uri.EscapeDataString(completedCall.InvocationId)}", ct);
+        Assert.AreEqual(expectCapture ? HttpStatusCode.OK : HttpStatusCode.NotFound, capture.StatusCode);
+        if (expectCapture)
+        {
+            var capturedResponse = await capture.Content.ReadFromJsonAsync<ToolResponseCapture>(ct);
+            Assert.IsNotNull(capturedResponse);
+            using var capturedOutput = JsonDocument.Parse(capturedResponse.Content);
+            Assert.AreEqual("one eligible slot", capturedOutput.RootElement.GetProperty("message").GetString());
+        }
 
         var children = await flowRuns.ListAsync(flowId, null, 0, 10, scope, ct);
         var child = children.Items.Single().Value;
@@ -234,4 +264,14 @@ public sealed partial class DataSourceDatasetTests
         var published = await definitions.PublishAsync(Owner, toolName, ResourceNamespace.Default, "1.0.0", ct);
         return new(AgentstrationToolProvider.ToolResourceName(published.Name), Owner);
     }
+
+    private static WebApplicationFactory<Program> DeferredFlowFactory(DeferredKnowledgeProbe probe, string? restartDirectory = null,
+        IChatClientResolver? model = null, bool persistToolPayloadsByDefault = false) =>
+        DeferredKnowledgeFactory(probe, null, restartDirectory, model).WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Agentstration:ToolExecution:PersistArguments", persistToolPayloadsByDefault ? "true" : "false");
+            builder.UseSetting("Agentstration:ToolExecution:PersistResponses", persistToolPayloadsByDefault ? "true" : "false");
+            // These Flow fixtures use only built-in schema formats.
+            builder.ConfigureServices(services => services.RemoveAll<ISchemaFormatHandlerSource>());
+        });
 }
