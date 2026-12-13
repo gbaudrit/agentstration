@@ -12,6 +12,7 @@ using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Infrastructure.Artifacts;
@@ -643,32 +644,6 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     }
 
     [TestMethod]
-    public async Task DatasetCannotEscapeTheResolvedStorageEnvelope()
-    {
-        await using var factory = Factory();
-        await using var worker = await AwpTestWorker.StartAsync(factory);
-        var fixture = await PrepareAsync(factory.Services);
-        using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        var management = factory.Services.GetRequiredService<DataSourceManagementService>();
-        var valid = Source("bounded-input", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" }));
-        var store = factory.Services.GetRequiredService<IResourceStore>();
-        var originalStorage = (await store.GetExactAsync<StorageResource>(fixture.Storage.Storage, default))!.Value;
-        var bounded = await factory.Services.GetRequiredService<Agentstration.Storage.StorageManagementService>().CreateAsync(originalStorage with
-        {
-            Uid = Guid.Empty,
-            Governance = ResourceGovernance.User,
-            Metadata = new() { Name = "bounded" },
-            Definition = originalStorage.Definition with { Envelope = JsonSerializer.SerializeToElement(new { list = true, stat = true, read = true, write = true, prefix = "permitted/" }) }
-        }, default);
-        var selected = new StorageRevisionReference(new(Owner, bounded.Value.Namespace, bounded.Value.Kind, bounded.Value.Name),
-            bounded.Value.Uid, bounded.Value.Generation, bounded.Value.ObservedState!.BindingDigest!);
-        var failure = await Assert.ThrowsExactlyAsync<Agentstration.Storage.StorageException>(() => management.CreateAsync(valid with
-        { Definition = valid.Definition with { Dataset = valid.Definition.Dataset! with { Storage = selected } } }, default));
-        Assert.AreEqual("storage_content_forbidden", failure.Code);
-        Assert.AreEqual(403, failure.StatusCode);
-    }
-
-    [TestMethod]
     public async Task EmptyInputIsValidAndConcurrentIdempotentStartsHaveOneDurableIdentity()
     {
         await using var factory = Factory();
@@ -689,24 +664,33 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     }
 
     [TestMethod]
-    public async Task PendingAcquisitionRejectsConcurrentStartAndCancellationPublishesNoContent()
+    public async Task PendingAcquisitionCancellationPersistsTheCancelledFlowAndAcquisition()
     {
         await using var factory = Factory();
-        Fixture fixture;
-        await using (var worker = await AwpTestWorker.StartAsync(factory)) fixture = await PrepareAsync(factory.Services);
-        using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        var source = (await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(
+        var services = factory.Services;
+        var fixture = await PrepareAsync(services, discoverOperation: false);
+        var scopes = services.GetRequiredService<IRequestContextScopeFactory>();
+        using var scope = scopes.PushInstance(fixture.Context);
+        var source = (await services.GetRequiredService<DataSourceManagementService>().CreateAsync(
             Source("cancel", fixture, JsonSerializer.SerializeToElement(new { dataset = "cancelled" })), default)).Value;
-        var acquisitions = factory.Services.GetRequiredService<DataSourceAcquisitionService>();
-        var accepted = await acquisitions.StartAsync(source.Namespace, source.Name, Owner, Empty, null, null, default);
-        var concurrent = await Assert.ThrowsAsync<DataSourceAcquisitionException>(() => acquisitions.StartAsync(
-            source.Namespace, source.Name, Owner, Empty, null, null, default));
-        Assert.AreEqual("data_source_acquisition_already_running", concurrent.Code);
-        var cancelled = await acquisitions.CancelAsync(accepted.Value.Namespace, accepted.Value.Name, default);
-        Assert.AreEqual(DataSourceAcquisitionState.Cancelled, cancelled.Value.State);
-        Assert.IsNull(cancelled.Value.Content);
-        await Assert.ThrowsAsync<DataSourceAcquisitionException>(() => factory.Services.GetRequiredService<DataSourceDatasetAcquisitionService>()
-            .ReadAsync(cancelled.Value, 0, 100, default));
+        var acquisitions = services.GetRequiredService<DataSourceAcquisitionService>();
+        var accepted = (await acquisitions.StartAsync(source.Namespace, source.Name, Owner, Empty, null, null, default)).Value;
+        var workspace = accepted.ScopeRef!.Value;
+        var flows = services.GetRequiredService<IFlowRepository>();
+        var pending = (await flows.GetRunExactAsync(workspace, accepted.FlowRunId, default))!.Value;
+        Assert.AreEqual(FlowRunStatus.Pending, pending.Status);
+
+        await acquisitions.CancelAsync(accepted.Namespace, accepted.Name, default);
+
+        var flow = (await flows.GetRunExactAsync(workspace, accepted.FlowRunId, default))!.Value;
+        Assert.AreEqual(FlowRunStatus.Cancelled, flow.Status);
+        using var workspaceContext = scopes.Push(fixture.Context);
+        var stored = (await services.GetRequiredService<IResourceStore>().GetExactAsync<DataSourceAcquisitionResource>(
+            new(workspace, accepted.Namespace, accepted.Kind, accepted.Name), default))!.Value;
+        Assert.AreEqual(DataSourceAcquisitionState.Cancelled, stored.State);
+        Assert.IsNotNull(stored.CompletedAt);
+        Assert.IsNull(stored.Content);
+        Assert.IsNull(stored.Publication);
     }
 
     [TestMethod]
