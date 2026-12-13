@@ -75,8 +75,11 @@ internal sealed partial class AwpAssignmentExecutor
             input = AgentResultValue(agent, result.Output, AgentDeclaredOutput(agent, Contracts(material)), material.RunId, agent.ParticipantId);
             await session.AppendEventAsync(AwpExecutionEventKind.StepCompleted, new(material.RunId, FlowStep: step), JsonSerializer.SerializeToElement(new
             {
-                status = "succeeded", output = input, turns = 1,
-                agentResourceId = agent.AgentName, agentVersion = agent.Generation,
+                status = "succeeded",
+                output = input,
+                turns = 1,
+                agentResourceId = agent.AgentName,
+                agentVersion = agent.Generation,
                 modelProfileResourceId = agent.ModelProfileName,
                 usage = result.Usage is null ? null : new
                 {

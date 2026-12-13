@@ -122,7 +122,9 @@ public sealed partial class DataSourceDatasetTests
             new WorkflowFlowDefinition("input", [new FlowNode("input", FlowNodeKind.Input)], []),
             Graph: new FlowGraphDefinition
             {
-                EntryStep = "input", InputSchema = schema, OutputSchema = schema,
+                EntryStep = "input",
+                InputSchema = schema,
+                OutputSchema = schema,
                 Steps = [new InputFlowStepDefinition { Name = "input", DisplayName = "Input", Schema = schema },
                     new OutputFlowStepDefinition { Name = "output", DisplayName = "Output", OutputMapping = JsonSerializer.SerializeToElement("${input}") }],
                 Transitions = [new FlowTransitionDefinition("input-output", "input", "completed", "output")]
@@ -132,10 +134,14 @@ public sealed partial class DataSourceDatasetTests
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ToolResourceKinds.ToolDefinition,
-            Metadata = new() { Name = name }, ScopeRef = Owner,
+            Metadata = new() { Name = name },
+            ScopeRef = Owner,
             Definition = new FlowToolDefinitionProperties
             {
-                DisplayName = "Deferred Flow Echo", Version = "1.0.0", InputSchema = schema, OutputSchema = schema,
+                DisplayName = "Deferred Flow Echo",
+                Version = "1.0.0",
+                InputSchema = schema,
+                OutputSchema = schema,
                 Flow = new() { Name = name, Version = "1.0.0", ScopeRef = Owner, UseActiveVersion = false },
                 Execution = new() { Mode = ToolExecutionMode.Deferred }
             }

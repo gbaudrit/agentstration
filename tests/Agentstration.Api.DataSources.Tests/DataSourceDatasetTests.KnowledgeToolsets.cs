@@ -342,7 +342,8 @@ public sealed partial class DataSourceDatasetTests
 
                 var arguments = JsonSerializer.Deserialize<Dictionary<string, object?>>(argumentsLine[ContentProbePrefix.Length..]);
                 return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                    [new FunctionCallContent("content-probe", tools.Single().Name, arguments)])) { FinishReason = ChatFinishReason.ToolCalls });
+                    [new FunctionCallContent("content-probe", tools.Single().Name, arguments)]))
+                { FinishReason = ChatFinishReason.ToolCalls });
             }
             Assert.HasCount(3, tools);
             foreach (var declaration in tools)

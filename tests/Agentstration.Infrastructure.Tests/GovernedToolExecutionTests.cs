@@ -51,19 +51,28 @@ public sealed class GovernedToolExecutionTests
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var context = new ToolExecutionContext
         {
-            ToolCallId = "call", InvocationId = "call/attempt", ToolId = "tool", ToolName = "tool",
-            ToolScopeRef = ResourceScopeRef.Instance, ToolProviderScopeRef = ResourceScopeRef.Instance,
-            TenantId = Guid.NewGuid(), WorkspaceId = new(Guid.NewGuid()), PrincipalId = Guid.NewGuid(),
+            ToolCallId = "call",
+            InvocationId = "call/attempt",
+            ToolId = "tool",
+            ToolName = "tool",
+            ToolScopeRef = ResourceScopeRef.Instance,
+            ToolProviderScopeRef = ResourceScopeRef.Instance,
+            TenantId = Guid.NewGuid(),
+            WorkspaceId = new(Guid.NewGuid()),
+            PrincipalId = Guid.NewGuid(),
             RunDeadline = clock.GetUtcNow().AddSeconds(runSeconds)
         };
         var tool = Tool(ResourceScopeRef.Instance, new()
         {
-            AttemptTimeout = TimeSpan.FromSeconds(10), TotalTimeout = TimeSpan.FromSeconds(20)
+            AttemptTimeout = TimeSpan.FromSeconds(10),
+            TotalTimeout = TimeSpan.FromSeconds(20)
         });
         var provider = new ToolProviderResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = ToolResourceKinds.ToolProvider,
-            ScopeRef = ResourceScopeRef.Instance, Metadata = new() { Name = "provider" },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolProvider,
+            ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "provider" },
             Definition = new() { DisplayName = "Provider", ProviderType = ToolProviderType.Mcp, Mcp = new() { Internal = true } }
         };
         var store = new Mock<IResourceStore>(MockBehavior.Strict);
@@ -102,11 +111,18 @@ public sealed class GovernedToolExecutionTests
 
     private static ToolResource Tool(ResourceScopeRef scope, ToolExecutionPolicy policy) => new()
     {
-        ApiVersion = ResourceApiVersions.CoreV1, Kind = ToolResourceKinds.Tool, ScopeRef = scope,
-        Uid = Guid.NewGuid(), Generation = 1, Metadata = new() { Name = "tool" },
+        ApiVersion = ResourceApiVersions.CoreV1,
+        Kind = ToolResourceKinds.Tool,
+        ScopeRef = scope,
+        Uid = Guid.NewGuid(),
+        Generation = 1,
+        Metadata = new() { Name = "tool" },
         Definition = new()
         {
-            DisplayName = "Tool", Provider = new("provider", scope), ExternalId = "tool", Execution = policy,
+            DisplayName = "Tool",
+            Provider = new("provider", scope),
+            ExternalId = "tool",
+            Execution = policy,
             Discovery = new() { Available = true, FirstSeenAt = DateTimeOffset.UnixEpoch, LastSeenAt = DateTimeOffset.UnixEpoch }
         }
     };

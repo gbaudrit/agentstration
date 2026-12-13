@@ -89,7 +89,8 @@ public static class ExecutionInspectionProjection
     private static InspectionToolCall InspectRuntimeTool(RuntimeRun run, RuntimeToolCall tool) =>
         new(tool.Id, tool.InvocationId, tool.Name, tool.AgentName ?? run.Properties.Agent.ResourceId, null,
             tool.State.ToString(), tool.StartedAt, tool.DurationMilliseconds, tool.EstimatedResultTokens, tool.HasResponse,
-            tool.Arguments, tool.Error, tool.Attempt, tool.ProviderId, tool.ToolId) { CompletedAt = tool.CompletedAt };
+            tool.Arguments, tool.Error, tool.Attempt, tool.ProviderId, tool.ToolId)
+        { CompletedAt = tool.CompletedAt };
 
     internal static (InspectionModelCausality[] Calls, InspectionToolCall[] Unlinked) RuntimeCausality(
         RuntimeRun run, IReadOnlyList<RuntimeRunEvent> events)

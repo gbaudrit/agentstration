@@ -30,7 +30,8 @@ public sealed class RuntimeToolInputFailureTests
     {
         const string code = "tool_argument_unknown";
         var diagnostic = RuntimeToolInputFailure.Create(code, "query-documents", "$.documents[0].request")
-            with { Path = "$." + new string('x', 500), Actual = "private value", FlowRunId = "unrelated-run" };
+            with
+        { Path = "$." + new string('x', 500), Actual = "private value", FlowRunId = "unrelated-run" };
 
         var published = RuntimeToolInputFailure.FromAssignmentFailure(code, JsonSerializer.Serialize(diagnostic));
 

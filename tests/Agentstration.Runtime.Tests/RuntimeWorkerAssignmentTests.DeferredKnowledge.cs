@@ -230,8 +230,11 @@ public sealed partial class RuntimeWorkerAssignmentTests
             Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", now);
         var second = first with
         {
-            Id = Guid.NewGuid(), CallId = "second", Approval = new(now.AddMinutes(2)),
-            TotalTimeout = TimeSpan.FromSeconds(30), ApprovalRunDeadlineAt = now.AddMinutes(1)
+            Id = Guid.NewGuid(),
+            CallId = "second",
+            Approval = new(now.AddMinutes(2)),
+            TotalTimeout = TimeSpan.FromSeconds(30),
+            ApprovalRunDeadlineAt = now.AddMinutes(1)
         };
         await fixture.Service.SuspendForToolAsync(initial.Ownership, checkpoint, new(batchId, checkpointId, [first, second]), default);
         async Task<StoredRuntimeWorkerAssignment> ReadAsync() =>
@@ -324,7 +327,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var checkpoint = new RuntimeAssignmentCheckpoint(checkpointId, RuntimeDeferredToolProtocol.CheckpointSchema,
             initial.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), now);
         var work = new RuntimeDeferredToolWork(Guid.NewGuid(), checkpointId, "tool", Guid.NewGuid(), 1, "call",
-            Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", now) { ReplaySafe = safe, DeadlineAt = now.AddMinutes(3) };
+            Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", now)
+        { ReplaySafe = safe, DeadlineAt = now.AddMinutes(3) };
         await fixture.Service.SuspendForToolAsync(initial.Ownership, checkpoint, new(batchId, checkpointId, [work]), default);
         async Task<StoredRuntimeWorkerAssignment> ReadAsync() =>
             (await fixture.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
@@ -495,7 +499,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         public Task<AssignmentFixture> OpenAsync() => server is null
             ? AssignmentFixture.CreateAsync(address)
             : AssignmentFixture.CreateAsync(postgresConnectionString: new NpgsqlConnectionStringBuilder(server)
-                { Database = address, Pooling = false }.ConnectionString);
+            { Database = address, Pooling = false }.ConnectionString);
 
         public async ValueTask DisposeAsync()
         {

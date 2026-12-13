@@ -159,8 +159,12 @@ public sealed class AgentRunnerScreenTests
         var batchId = Guid.NewGuid();
         RuntimeRunEvent Entry(long sequence, RuntimeRunEventKind kind) => new()
         {
-            ScopeRef = Execution, RunId = "recorded", Sequence = sequence, Kind = kind,
-            EventId = Guid.NewGuid(), Timestamp = DateTimeOffset.UnixEpoch.AddSeconds(sequence)
+            ScopeRef = Execution,
+            RunId = "recorded",
+            Sequence = sequence,
+            Kind = kind,
+            EventId = Guid.NewGuid(),
+            Timestamp = DateTimeOffset.UnixEpoch.AddSeconds(sequence)
         };
         using var handler = new Handler
         {

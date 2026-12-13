@@ -1013,7 +1013,8 @@ internal sealed partial class AwpAssignmentExecutor(
                 ExecutionId = material.RunId,
                 FlowStepId = step.StepExecutionId.Value.ToString("D"),
                 AgentGeneration = agent.Generation
-            }) { DeferredTool = deferred }, cancellationToken);
+            })
+        { DeferredTool = deferred }, cancellationToken);
         if (result.Suspension is { } suspension && workflowCheckpoint is not null)
         {
             await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);

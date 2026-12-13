@@ -157,8 +157,11 @@ public sealed partial class DataSourceDatasetTests
         {
             Agent = new(agent.Name, agent.Generation) { ScopeRef = Owner, ResourceUid = agent.Uid },
             ExecutionScopeRef = Owner,
-            Input = new() { Messages = [new(RuntimeMessageRole.User, "Use the assigned Tool exactly once.\nCase: invalid-request\nArguments: "
-                + JsonSerializer.Serialize(new { message = "required", request = rejectedValue }))] }
+            Input = new()
+            {
+                Messages = [new(RuntimeMessageRole.User, "Use the assigned Tool exactly once.\nCase: invalid-request\nArguments: "
+                + JsonSerializer.Serialize(new { message = "required", request = rejectedValue }))]
+            }
         }, ct);
         Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
         var run = (await response.Content.ReadFromJsonAsync<RuntimeRun>(ct))!;

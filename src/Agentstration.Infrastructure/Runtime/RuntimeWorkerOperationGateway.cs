@@ -292,7 +292,7 @@ public sealed class RuntimeWorkerOperationGateway(
         using var requestScope = material.ScopeRef.Kind == ResourceScopeKind.Workspace
             && material.ScopeRef.TargetId == material.WorkspaceId.Value
             ? EnterScope(new FlowRunScope(material.TenantId, material.WorkspaceId, material.PrincipalId)
-                { LogicalScopeRef = material.LogicalScopeRef })
+            { LogicalScopeRef = material.LogicalScopeRef })
             : EnterScope(material.ScopeRef, material.TenantId, material.PrincipalId);
         foreach (var verifier in replayVerifiers)
             if (await verifier.CanReplayAsync(tool, arguments, cancellationToken)) return true;

@@ -548,7 +548,8 @@ public sealed partial class DataSourceDatasetTests
                     [
                         new FunctionCallContent("batch-immediate", immediateTool.Name, batchArguments),
                         new FunctionCallContent("batch-deferred", deferredTool.Name, batchArguments)
-                    ])) { FinishReason = ChatFinishReason.ToolCalls };
+                    ]))
+                    { FinishReason = ChatFinishReason.ToolCalls };
                 }
                 if (toolResults.Length == 2)
                 {
@@ -556,7 +557,8 @@ public sealed partial class DataSourceDatasetTests
                     return new ChatResponse(new ChatMessage(ChatRole.Assistant,
                     [
                         new FunctionCallContent("batch-last", deferredTool.Name, batchArguments)
-                    ])) { FinishReason = ChatFinishReason.ToolCalls };
+                    ]))
+                    { FinishReason = ChatFinishReason.ToolCalls };
                 }
                 CollectionAssert.AreEqual(new[] { "batch-immediate", "batch-deferred", "batch-last" }, toolResults.Select(item => item.CallId).ToArray());
                 Results.TryAdd(testCase, ("batch-last", JsonSerializer.SerializeToElement(toolResults[^1].Result)));

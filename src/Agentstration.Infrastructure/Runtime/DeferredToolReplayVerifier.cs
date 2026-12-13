@@ -26,11 +26,14 @@ internal sealed class KnowledgeSnapshotReplayVerifier(ToolDefinitionService tool
 
         var publication = (await toolDefinitions.GetPublicationAsync(externalId, tool.Namespace, owner, cancellationToken))?.Value;
         return publication is
+        {
+            Definition: RelayToolDefinitionProperties { InputEnvelope: "request" } relay,
+            Source:
             {
-                Definition: RelayToolDefinitionProperties { InputEnvelope: "request" } relay,
-                Source: { Tool: { ScopeRef: { Kind: ResourceScopeKind.Instance }, Definition.ExternalId: { } target },
-                    Provider.Definition.Mcp.Internal: true }
+                Tool: { ScopeRef: { Kind: ResourceScopeKind.Instance }, Definition.ExternalId: { } target },
+                Provider.Definition.Mcp.Internal: true
             }
+        }
             && target == KnowledgeAccessSchemas.ToolName(KnowledgeSourceOperation.StructuredQuery)
             && relay.Bindings.All(binding => binding is LiteralToolArgumentBinding
                 && binding.Path is "/source" or "/request/profile" or "/request/contribution");

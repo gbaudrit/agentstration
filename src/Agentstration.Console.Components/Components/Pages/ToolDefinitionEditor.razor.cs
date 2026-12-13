@@ -207,12 +207,21 @@ public partial class ToolDefinitionEditor
                     Flow = new() { Name = flow.Id, Namespace = flow.Namespace, ScopeRef = flow.ScopeRef, UseActiveVersion = model.UseActiveVersion, Version = model.UseActiveVersion ? null : model.FlowVersion }
                 };
             }
-            properties = properties with { DisplayName = model.DisplayName, Description = string.IsNullOrWhiteSpace(model.Description) ? null : model.Description, Enabled = original.Definition.Enabled, RequiresApproval = model.RequiresApproval, Execution = new()
+            properties = properties with
             {
-                Mode = model.ExecutionMode,
-                AttemptTimeout = TimeSpan.FromSeconds(model.TimeoutSeconds!.Value),
-                TotalTimeout = TimeSpan.FromSeconds(model.TotalTimeoutSeconds!.Value)
-            }, Version = model.PublicationVersion, Publish = model.Publish };
+                DisplayName = model.DisplayName,
+                Description = string.IsNullOrWhiteSpace(model.Description) ? null : model.Description,
+                Enabled = original.Definition.Enabled,
+                RequiresApproval = model.RequiresApproval,
+                Execution = new()
+                {
+                    Mode = model.ExecutionMode,
+                    AttemptTimeout = TimeSpan.FromSeconds(model.TimeoutSeconds!.Value),
+                    TotalTimeout = TimeSpan.FromSeconds(model.TotalTimeoutSeconds!.Value)
+                },
+                Version = model.PublicationVersion,
+                Publish = model.Publish
+            };
             var saved = await Client.UpdateAsync(original.Name, original.Namespace, new(properties), snapshot.ETag, cancellation.Token);
             if (!Current(request, key)) return;
             if (!Matches(saved.Value, original.Name, original.Namespace, original.ScopeRef, original.Uid)) { ClearResource(); loadState = new(ResourceLoadStatus.NotFound); return; }
