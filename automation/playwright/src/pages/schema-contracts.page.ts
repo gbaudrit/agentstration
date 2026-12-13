@@ -238,7 +238,7 @@ export class SchemaContractsPage {
         properties: {
           toolKind: 'flow', version: '1.0.0', publish: true,
           displayName: 'Contract Tool', description: 'Schema contract fixture.', enabled: true,
-          requiresApproval: false, invocationTimeoutSeconds: 90,
+          requiresApproval: false, execution: { mode: 'immediate', attemptTimeout: '00:01:30', totalTimeout: '00:15:00' },
           inputSchema: inlineContract, inputSchemaBinding: inputBinding,
           outputSchema: inlineContract,
           flow: { name: flowName, namespace: 'default', useActiveVersion: true },

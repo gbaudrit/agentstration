@@ -252,6 +252,7 @@
     <Project Path="tests/Agentstration.Extensions.PostgreSql.Tests/Agentstration.Extensions.PostgreSql.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/fixtures/">
+    <Project Path="tests/fixtures/McpStdioProbe/McpStdioProbe.csproj" />
     <Project Path="tests/fixtures/StorageVolumeProbe/StorageVolumeProbe.csproj" />
   </Folder>
   <Folder Name="/tests/Models/">
@@ -284,6 +285,7 @@
   <Folder Name="/tests/Runtime/">
     <Project Path="tests/Agentstration.Awp.Tests/Agentstration.Awp.Tests.csproj" />
     <Project Path="tests/Agentstration.Runtime.Tests/Agentstration.Runtime.Tests.csproj" />
+    <Project Path="tests/Agentstration.Runtime.ToolCalls.Tests/Agentstration.Runtime.ToolCalls.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/Tools/">
     <Project Path="tests/Agentstration.Tools.Tests/Agentstration.Tools.Tests.csproj" />

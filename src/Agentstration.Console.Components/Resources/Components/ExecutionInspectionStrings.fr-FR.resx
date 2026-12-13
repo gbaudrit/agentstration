@@ -16,6 +16,11 @@
   <data name="NoToolCalls" xml:space="preserve"><value>Aucun appel d’outil enregistré.</value></data>
   <data name="Milliseconds" xml:space="preserve"><value>{0} ms</value></data>
   <data name="Attempt" xml:space="preserve"><value>Tentative {0}</value></data>
+  <data name="RelayTo" xml:space="preserve"><value>Relais vers {0}</value></data>
+  <data name="RelayAttempt" xml:space="preserve"><value>Tentative du relais</value></data>
+  <data name="RelayTarget" xml:space="preserve"><value>Appel de la cible · {0}</value></data>
+  <data name="ExecutionWaterfall" xml:space="preserve"><value>Frise d’exécution</value></data>
+  <data name="WaterfallStartsAt" xml:space="preserve"><value>Début à {0}</value></data>
   <data name="Governance" xml:space="preserve"><value>Examiner la gouvernance</value></data>
   <data name="NoResponse" xml:space="preserve"><value>Aucune réponse conservée.</value></data>
   <data name="Arguments" xml:space="preserve"><value>Arguments</value></data>

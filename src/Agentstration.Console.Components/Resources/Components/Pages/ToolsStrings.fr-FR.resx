@@ -173,4 +173,10 @@
   <data name="DefinitionYamlHelp" xml:space="preserve"><value>Export en lecture seule de la ToolDefinition enregistrée. Modifiez les champs pris en charge de sa définition.</value></data>
   <data name="DefinitionGeneration" xml:space="preserve"><value>Génération</value></data>
   <data name="DefinitionRefreshDraftConflict" xml:space="preserve"><value>Une définition enregistrée plus récente est disponible. Vos saisies en cours sont conservées jusqu’à leur abandon explicite.</value></data>
+  <data name="ExecutionMode" xml:space="preserve"><value>Mode d’invocation</value></data>
+  <data name="ExecutionMode.Immediate" xml:space="preserve"><value>Immédiat</value></data>
+  <data name="ExecutionMode.Deferred" xml:space="preserve"><value>Différé</value></data>
+  <data name="TotalTimeoutSeconds" xml:space="preserve"><value>Délai total (secondes)</value></data>
+  <data name="ExecutionBudgetInvalid" xml:space="preserve"><value>Le délai total doit couvrir une tentative complète et ne peut pas dépasser 3 600 secondes.</value></data>
+  <data name="DeferredExecutionHelp" xml:space="preserve"><value>L’exécution différée requiert un worker d’agent compatible. La politique prend effet après publication et adoption.</value></data>
 </root>

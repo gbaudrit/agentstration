@@ -382,4 +382,16 @@
   <data name="AgentActivity.FlowRunFailed" xml:space="preserve"><value>Agent run failed</value></data>
   <data name="AgentActivity.FlowRunCancelled" xml:space="preserve"><value>Agent run cancelled</value></data>
   <data name="AgentActivity.FlowRunTimedOut" xml:space="preserve"><value>Agent run timed out</value></data>
+  <data name="ToolInput.Unknown" xml:space="preserve"><value>The parameter {0} is not declared in the published schema.</value></data>
+  <data name="ToolInput.UnknownPath" xml:space="preserve"><value>An argument is not declared in the published schema.</value></data>
+  <data name="ToolInput.Required" xml:space="preserve"><value>The required parameter {0} is missing.</value></data>
+  <data name="ToolInput.Type" xml:space="preserve"><value>The parameter {0} has a type that the published schema does not accept.</value></data>
+  <data name="ToolInput.Enum" xml:space="preserve"><value>The parameter {0} must use one of the values allowed by the published schema.</value></data>
+  <data name="ToolInput.Pattern" xml:space="preserve"><value>The parameter {0} does not match the pattern in the published schema.</value></data>
+  <data name="ToolInput.PatternTimeout" xml:space="preserve"><value>Pattern validation timed out for the parameter {0}.</value></data>
+  <data name="ToolInput.Format" xml:space="preserve"><value>The parameter {0} does not match the format in the published schema.</value></data>
+  <data name="ToolInput.Minimum" xml:space="preserve"><value>The parameter {0} is below the minimum in the published schema.</value></data>
+  <data name="ToolInput.Maximum" xml:space="preserve"><value>The parameter {0} exceeds the maximum in the published schema.</value></data>
+  <data name="ToolInput.Invalid" xml:space="preserve"><value>The parameter {0} does not satisfy the published schema.</value></data>
+  <data name="ToolInput.InvalidRoot" xml:space="preserve"><value>The arguments do not satisfy the published schema.</value></data>
 </root>

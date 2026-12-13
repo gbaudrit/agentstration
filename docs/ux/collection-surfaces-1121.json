@@ -18528,6 +18528,11 @@
       "reason": "The attempt's technical fields form a configuration table shared by the call table and token chronology."
     },
     {
+      "source": "src/Agentstration.Console.Components/Components/ExecutionWaterfall.razor",
+      "classification": "non-collection-control",
+      "reason": "The timing chart draws nested spans on a shared axis within one tool attempt."
+    },
+    {
       "source": "src/Agentstration.Console.Components/Components/ModelProfiles/ModelProfilePicker.razor",
       "classification": "inventoried",
       "reason": "Functional collections are mapped above; surrounding fixed form/enum/navigation options retain native semantics."

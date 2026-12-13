@@ -1,0 +1,80 @@
+@using System.Globalization
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Localizer
+
+<section class="execution-waterfall" aria-label="@T("ExecutionWaterfall")">
+    <h4>@T("ExecutionWaterfall")</h4>
+    <div class="waterfall-axis" aria-hidden="true">
+        <div class="waterfall-ticks">
+            <span>@Milliseconds(0)</span>
+            <span>@Milliseconds(extent / 2)</span>
+            <span>@Milliseconds(extent)</span>
+        </div>
+    </div>
+    <ul class="waterfall-spans">
+        @foreach (var row in rows)
+        {
+            <li @key="row.Span.Id" class="waterfall-row @(row.Depth > 0 ? "waterfall-child" : null)" style="@DepthStyle(row.Depth)">
+                <span class="waterfall-label">
+                    <span>@row.Span.Label</span>
+                    @if (row.Depth > 0)
+                    {
+                        <StatusBadge Text="@T(ExecutionInspectionPresentation.StatusKey(row.Span.Status))" Status="@PlatformDashboardService.ToStatus(row.Span.Status)" />
+                    }
+                </span>
+                <span class="waterfall-track" aria-hidden="true">
+                    <span class="waterfall-bar @(row.Duration is null or 0 ? "waterfall-point" : null)" style="@BarStyle(row)"></span>
+                </span>
+                <span class="waterfall-duration">
+                    <span class="sr-only">@T("WaterfallStartsAt", Milliseconds(row.Offset))</span>
+                    @(row.Duration is { } duration ? Milliseconds(duration) : "—")
+                </span>
+            </li>
+        }
+    </ul>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public ExecutionTimingSpan Span { get; set; } = default!;
+
+    private TimingRow[] rows = [];
+    private double extent;
+
+    protected override void OnParametersSet()
+    {
+        var spans = Flatten(Span, 0).ToArray();
+        var origin = spans.Min(entry => entry.Span.StartedAt);
+        rows = spans.Select(entry => new TimingRow(entry.Span, entry.Depth,
+            (entry.Span.StartedAt - origin).TotalMilliseconds, Duration(entry.Span))).ToArray();
+        extent = rows.Max(row => row.Offset + (row.Duration ?? 0));
+    }
+
+    private static IEnumerable<(ExecutionTimingSpan Span, int Depth)> Flatten(ExecutionTimingSpan span, int depth)
+    {
+        yield return (span, depth);
+        foreach (var child in span.Children)
+        {
+            foreach (var nested in Flatten(child, depth + 1))
+                yield return nested;
+        }
+    }
+
+    private static double? Duration(ExecutionTimingSpan span)
+    {
+        if (span.CompletedAt is { } end && end >= span.StartedAt)
+            return (end - span.StartedAt).TotalMilliseconds;
+        return span.RecordedDurationMilliseconds is { } elapsed && double.IsFinite(elapsed) && elapsed >= 0 ? elapsed : null;
+    }
+
+    private static string DepthStyle(int depth) => FormattableString.Invariant($"--timing-depth:{depth}");
+    private string BarStyle(TimingRow row)
+    {
+        var scale = extent > 0 ? extent : 1;
+        return FormattableString.Invariant($"inset-inline-start:{100 * row.Offset / scale:0.####}%;width:{100 * (row.Duration ?? 0) / scale:0.####}%");
+    }
+
+    private string Milliseconds(double value) => T("Milliseconds", value.ToString(
+        value is > 0 and < 10 ? "N1" : "N0", CultureInfo.CurrentCulture));
+    private string T(string key, params object[] arguments) => Localizer[key, arguments];
+
+    private sealed record TimingRow(ExecutionTimingSpan Span, int Depth, double Offset, double? Duration);
+}
