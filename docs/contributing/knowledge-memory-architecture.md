@@ -2,14 +2,25 @@
 
 **Planned · [Milestone 22](https://github.com/gbaudrit/agentstration/milestone/22) · [Analysis #1570](https://github.com/gbaudrit/agentstration/issues/1570)**
 
-[ADR-0309](../decisions/0309-asc-store-governs-automatic-store-instance-provisioning.md)
-settles StoreInstance provisioning and the clean development reseed.
-[Proposed ADR-0310](../decisions/0310-initiators-isolate-knowledge-and-store-instances.md)
-records the selected isolation rules. The
-[admission review](knowledge-memory-initiators.md) maps current evidence,
-the complete matrix and outstanding technical decisions to the milestone. The
-[current architecture](../architecture/implementation/current-state.md) remains
-the reference for implemented capabilities.
+## Decision map
+
+The maintainer validated this target design on 2026-12-14. The
+[current architecture](../architecture/implementation/current-state.md)
+describes the running product. The decisions below guide implementation.
+
+| Question | Decision |
+|---|---|
+| Who owns a space? | [ADR-0309](../decisions/0309-asc-store-governs-automatic-store-instance-provisioning.md) assigns logical identity, retention and recovery to Core. The provider materializes the allocation. Development and test state can be reseeded. |
+| Which execution can reuse it? | [ADR-0310](../decisions/0310-initiators-isolate-knowledge-and-store-instances.md) puts visibility, lifetime, context selection and initiator isolation on each requesting binding. The [admission review](knowledge-memory-initiators.md) distinguishes verified paths from gaps. |
+| Who selects the backend? | [ADR-0311](../decisions/0311-store-profiles-select-storage-and-store-type.md) moves Store operations to the independently versioned StoreType. A locally configured StoreProfileDefinition selects a Storage and a compatible StoreType before publication. |
+| Which Tools may the Agent call? | [ADR-0312](../decisions/0312-agents-bind-tool-exposures-at-admission.md) records the approved offer and selection per unit. Core resolves a participant's effective Tools and protects their exact targets at admission. |
+
+In ADR-0309 the words `Store`, `StoreVersion` and `StoreInstance` referred
+respectively to today's target `StoreProfileDefinition`,
+`StoreProfileVersion` and `Store`. These are three roles. No fourth resource
+called StoreProfile or StoreZone is needed. This change leaves the accepted
+lifecycle guarantees intact. The naming review in
+[#1601](https://github.com/gbaudrit/agentstration/issues/1601) has separate scope.
 
 ## Starting point
 
@@ -25,45 +36,113 @@ can change commit ancestry without changing the delivered files.
 | Evidence at the baseline | Responsibility in the target |
 |---|---|
 | [Storage descriptors](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Storage.Contracts/StorageContracts.cs#L38-L54) allow a nullable mapping. [AEP validation](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/aep/src/Agentstration.Aep.Abstractions/AepStorage.cs#L119-L149) requires one of two profiles. | #1571 and #1572 coordinate the SDK, validators, protected exchange and callers. Keep a direct native-only test independently of Hindsight. Validate a Store-only provider and a provider with multiple profiles. |
-| [DataSpace creation](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.DataSpaces/DataSpaceService.cs#L34-L141) already binds one concrete space to Storage. | Evolve this family into Store. Keep the instance UID, adopted StoreVersion, Storage revision, optional model adoption and immutable content receipts distinct. Preserve structured mapping, EntitySets, relations, guarded mutations, direct Tool ingestion and historical queries where supported. |
-| [KnowledgeSource](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Knowledge.Contracts/KnowledgeSourceContracts.cs#L69-L107) combines production and consumption. Its [projection record](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Knowledge.Contracts/KnowledgeSourceContracts.cs#L309-L344) describes a run. | Extract reusable Projection definitions and keep execution, transforms, retries and provenance in the existing orchestration. Knowledge describes consumer needs. KnowledgeInstance owns explicit unit bindings and selected exposures. |
+| [DataSpace creation](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.DataSpaces/DataSpaceService.cs#L34-L141) already binds one concrete space to Storage. | Evolve this family into Store. Keep the Store UID, adopted StoreProfileVersion, Storage revision, optional model adoption and immutable content receipts distinct. Preserve structured mapping, EntitySets, relations, guarded mutations, direct Tool ingestion and historical queries where supported. |
+| [KnowledgeSource](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Knowledge.Contracts/KnowledgeSourceContracts.cs#L69-L107) combines production and consumption. Its [projection record](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Knowledge.Contracts/KnowledgeSourceContracts.cs#L309-L344) describes a run. | Extract reusable Projection definitions and keep execution, transforms, retries and provenance in the existing orchestration. Knowledge describes consumer needs. KnowledgeInstance owns explicit unit bindings. The Agent selects from each approved offer. |
 | [Acquisition selection](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Infrastructure/Flows/KnowledgeProjectionAdapters.cs#L186-L245) already supports retained results and joining ongoing work. | Validate exact scope, source, parameters, freshness and available evidence after joining. Use independent leases for each reader. Direct results stay bound to the original request and expiry. |
-| [Tool proposals](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Knowledge/KnowledgeSourceToolExposureService.cs#L38-L141) and [deferred replay checks](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Infrastructure/Runtime/DeferredToolReplayVerifier.cs) already govern execution. | Publish only selected business operations. An individual Context Provider uses one concrete operation, bounds and mapping. Preserve approvals, exact publication pins and current authority through AWP suspension and resumption. Keep MAF types in its adapter. |
+| [Tool proposals](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Knowledge/KnowledgeSourceToolExposureService.cs#L38-L141) and [deferred replay checks](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Infrastructure/Runtime/DeferredToolReplayVerifier.cs) already govern execution. | Review operation contracts and resolve each selected exposure at admission. A Context Provider uses one bounded operation and mapping. Preserve approvals, exact publication pins and current authority through AWP suspension and resumption. Keep MAF types in its adapter. |
 
 ## Design and installation
 
-Publish portable needs separately from local choices. A KnowledgeUnit has a
-stable key within its Knowledge and no independent publication or lifecycle.
-An Agent can request a private Store directly. A Pack carries definitions and
-requirements. Physical locations, retained content and execution grants stay
-local.
+### Choose the technology once per profile publication
+
+A [ModelProfile](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Models/ModelResources.cs#L137-L149)
+selects a provider, model and options. A StoreProfileDefinition likewise
+selects a configured Storage, a compatible StoreType and validated provider
+options. StoreType describes the space the extension can supply. StorageType
+describes the backend that can host it. A backend can host several StoreTypes.
+A single type can serve many published profiles and many isolated Stores.
+
+```mermaid
+flowchart LR
+    AEP[Managing extension] --> ST[StorageType]
+    AEP --> T[StoreType]
+    S[Configured Storage] --> ST
+    T -->|compatible versions| ST
+    T -->|profiles and native operations| M[Per-operation Tool mappings]
+    D[StoreProfileDefinition] -->|selects| S
+    D -->|selects| T
+    D -->|publish locally| V[Immutable StoreProfileVersion]
+    V -->|adopt| X[Store A]
+    V -->|adopt| Y[Store B]
+```
+
+For example, a local `perpetual-memory` profile selects `hindsight-production`
+and `hindsight.bank`. Its publication requires lifecycle support and two
+native operations, `retain` and `recall`. Only the extension maps each
+Store UID to a particular bank. Neither the KnowledgeUnit nor the Agent
+chooses a backend or supplies bank names. Direct authorized use of a
+Storage is still possible without provisioning any Store.
+
+Keep the following evidence independent.
+
+| Change | Record | Effect |
+|---|---|---|
+| Provider configuration or expected model changes | Publish a new immutable StoreProfileVersion with UID, version, digest, exact Storage, type, mappings and schema evidence. | Explicit adoption checks compatibility. A change of physical destination cannot silently move an existing Store. |
+| Knowledge composition changes | Publish a distinct immutable KnowledgeVersion with stable internal unit keys. | Existing KnowledgeInstances retain their publication. Revalidate bindings and operation selections before adoption. |
+| Model or ingestion mapping changes | Keep the exact adopted SchemaVersion, model revision and EntitySet UIDs on the Store. Bind DataMaterializationVersion on each producer–destination relationship. | Preserve selection, relations and guarded writes. Store profiles may omit a model. |
+| Content changes | Keep immutable receipts and input evidence where supported. | Historical reads resolve the retained model and publication independently of the current definition. |
+
+### Resolve only direct dependencies
+
+An installation resolves portable requirements through the existing family
+services. A Pack can supply a profile definition with a named Storage
+requirement. Satisfy it locally **before publication**. If the Pack instead
+requires an existing publication, validate it without rewriting it. A different
+installation can produce another local publication from the same portable
+input. An unchanged reapplication reuses the recorded choices. Attaching
+another Storage requires an explicit new publication.
 
 ```mermaid
 flowchart TD
-    S[Store] --> SV[Immutable StoreVersion]
-    K[Knowledge with internal units] --> KV[Immutable KnowledgeVersion]
-    A[Agent revision] --> R[Shared Knowledge requirement]
-    A --> P[Private Store requirement]
-    KV --> KI[Local KnowledgeInstance]
+    K[Knowledge with integral units] --> KV[Immutable KnowledgeVersion]
+    KV --> KI[KnowledgeInstance]
+    A[Agent revision] --> R[Knowledge requirement and operation selection]
     R --> KI
-    KI --> U{Explicit unit binding}
-    U --> D[Direct DataSource]
-    U --> E[Authorized existing StoreInstance]
-    U --> B[Local provisioning policy]
-    P --> B
-    P --> E
-    SV --> B
-    T[Configured Storage at exact revision] --> B
-    B --> C[Core reserves scoped identity]
-    C --> L[Provider implements asc.store/1]
-    L --> I[Isolated StoreInstance]
+    KI --> U{Unit binding}
+    U --> DS[Direct DataSource]
+    U --> E[Existing authorized Store]
+    U --> P[Provisioning request]
+    A --> B[Private Store binding]
+    B --> E
+    B --> P
+    V[Exact StoreProfileVersion] --> P
+    P --> C[Core reserves a stable scoped UID]
+    C --> L[Provider performs store.ensure]
+    L --> I[Ready Store]
 ```
 
-Selecting a managed instance requires compatibility and authorization, including
-private ownership for an Agent. No external resource is adopted by name.
-An acquired version can feed several independent Projection runs. Each run
-can return a bounded direct result or publish to a ready StoreInstance. A new
-publication must preserve the evidence needed to read a retained earlier one.
+| Binding | Constraint and selection |
+|---|---|
+| Agent → Knowledge | The stable requirement and allowed operations are portable. Select an authorized local Knowledge and its instantiation policy. Preview the actual operations per unit. |
+| KnowledgeInstance → unit target | Select one direct DataSource, an authorized managed Store, or provisioning from an exact StoreProfileVersion. A missing required binding blocks use. An absent optional binding exposes nothing. |
+| Agent → private Store | Request a Store directly or alongside a particular Agent–Knowledge relationship. Keep the stable Agent and binding as owners of the private space. Splitting the work across Agents grants neither Agent the other's notes. |
+| Store → infrastructure | Read the local publication. The Storage resolves its own connection and protected exports. The Agent never configures the ConnectedService, Secret or Vault. |
+| Operation → input | Declare the protected input path, role and kind in the operation mapping. Resolve each named role through its own binding. Two resources of the same kind require distinct roles when used together. |
+
+Use [family-owned descriptions](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.ResourceGraph/ResourceGraph.cs#L49-L123)
+to explain dependencies. The baseline offers six
+[Pack binding kinds](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Packs.Contracts/PackResources.cs#L67-L96)
+and eleven [Bootstrap kinds](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.ResourceManagement.Contracts/BootstrapResourceContracts.cs#L36-L52).
+Neither list covers the new local choices. #1590 and #1591 must validate
+them against exact family evidence. The broader classification belongs to
+[#1602](https://github.com/gbaudrit/agentstration/issues/1602). Keep secrets,
+locators, leases, admitted targets and accumulated content out of Packs.
+
+### Separate production from consumption
+
+A DataSource can feed a Store directly. A reusable Projection can compose
+acquisitions, transformations and Flows into a direct result or a Store
+publication. A ProjectionRun retains the inputs, mappings, output evidence
+and authority used. Direct unit binding to a Projection is deferred.
+Converge on one structured Store owner for collections and EntitySets.
+Preserve existing unstructured content paths.
+
+Declare freshness and input mappings per producer and destination. The Store
+coordinates refresh and consolidates status. A write by an Agent cannot certify
+an unrelated acquisition as fresh. Multiple producers require an explicit
+write boundary. Independently validate acquisition joins, caches and derived
+results against scope, partition, source and current rights. A shared input
+cannot widen access to a result containing private data.
 
 ## Runtime and recovery
 
@@ -75,10 +154,10 @@ approved version evidence separately from the stable identity.
 |---|---|
 | Shared durable | Stable shared owner and approved local binding |
 | Shared contextual | Same shared coordinates plus one selected logical context |
-| Private durable | Stable private owner and requirement, including the Agent UID for its memory |
-| Private contextual | Same private coordinates plus one selected logical context |
+| Private durable | Stable Agent UID and private Store requirement |
+| Private contextual | Same Agent and binding plus one selected logical context |
 
-For each KnowledgeInstance and StoreInstance, `InitiatorIsolationMode`
+For each KnowledgeInstance and Store, `InitiatorIsolationMode`
 selects `None`, `PerInitiatorIdentity` or `PerInitiatorRun`. Respectively,
 omit the discriminator, add the stable initiator or add the logical occurrence.
 Retention remains independent. An isolated KnowledgeInstance may explicitly
@@ -97,7 +176,7 @@ Agent arguments and provider control.
 sequenceDiagram
     participant A as Authorized consumer
     participant C as Core
-    participant R as StoreInstance records
+    participant R as Store records
     participant P as Storage provider
     A->>C: Resolve approved binding
     C->>R: Verify origin, scope, policy and target authority
@@ -125,15 +204,58 @@ requests already in flight, including business writes. In Hindsight, a repeated
 bank PUT can update configuration and a late retain can create a bank.
 Test both effects before claiming support for a policy that depends on them.
 
+### One source, two authorized calls
+
+Suppose Incidents and Procedures both offer `recall` in the Support
+Knowledge. An Agent selects both operations. The
+[catalog](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Tools.Mcp/McpToolCatalog.cs#L270-L280)
+resolves that Tool once by UID. Keep that behavior, then expand the uses
+for the admitted participant. The [Worker](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Runtime.Worker.MicrosoftAgentFramework/AwpModelAndToolAdapters.cs#L213-L243)
+uses an ID to invoke it. Names alone cannot route the request.
+
+| Public call | Durable Core evidence for this invocation | Technical call |
+|---|---|---|
+| `support_incidents_recall(query)` | E1 → binding U1 → Store A | `recall(storeUid=A, query)` |
+| `support_procedures_recall(query)` | E2 → binding U2 → Store B | `recall(storeUid=B, query)` |
+
+1. Review the unit offer. Check the Agent's subset, names, tool count and
+   schemas alongside ordinary Tools, ToolSets and execution-specific Tools
+   before provisioning. Provision a Store only for a valid unresolved request.
+2. Keep an exposure ID distinct from the source Tool UID, public name and
+   per-call ID. Bind it to the Run, logical invocation, participant, approved
+   operation, exact source and target evidence in protected Core material.
+   Do not generate catalog resources for each combination.
+3. Reuse [relay argument validation](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Tools/ToolRelayArguments.cs#L13-L113).
+   The Tool schema still declares `storeUid`. Only Core supplies the reserved
+   path `/storeUid` from the admitted role `target`. Reject caller overrides.
+   In the [existing adapter](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Infrastructure/Storage/StructuredDataSpaceStorage.cs#L118-L125)
+   the Storage UID can be common to both spaces. It cannot identify Store A.
+4. Restore the source identities for hooks, policy, approvals and dispatch.
+   The extension must verify a separate usage grant for the exact operation
+   and Store. Deny lifecycle calls through every Agent route. Filter the view
+   in Core without spinning up an MCP server per Agent.
+5. The [deferred path](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Infrastructure/Runtime/RuntimeExecutionMaterialResolver.DeferredTools.cs#L9-L56)
+   currently requires a published ToolDefinition and one match per source
+   revision. Before enabling a deferred route, bind the protected exposure
+   proof to the checkpoint, approval and result. Resume E1 against A even if
+   U1 now selects C for new Runs. Revocation blocks use and result delivery.
+   Never replay an uncertain write without an explicit guarantee.
+
+A component probe at the baseline found one catalog source for two identical
+pins. With two preselected synthetic targets, the same relay code projected
+identical public schemas and reconstructed the two distinct calls. It rejected
+overrides, case variants, duplicate keys and missing values. This covers JSON
+binding only. #1594 still needs real admission, AEP and Worker recovery tests.
+
 ## Delivery order and verification
 
 | Increment | Exit evidence |
 |---|---|
-| #1571–#1572 and #1580 | Compose profiles and reject invalid routes. Run a direct native operation with no ASC. Publish portable Knowledge independently. |
+| #1571–#1572 and #1580 | Version the two type contributions independently. Compose operation mappings and reject invalid routes. Run a direct native operation with no ASC. Publish portable Knowledge independently. |
 | #1573–#1576 | Preserve structured behavior. Check typed keys before provisioning. Verify durable uniqueness, lost replies, ownership, retention after completion and blocked cleanup. |
 | #1577–#1579 | Reuse an eligible acquisition twice, retain direct access and prevent a stale refresh from overwriting an authorized write or recreating a retired target. |
-| #1581–#1585 | Verify independent Knowledge and unit policies, borrowed common Stores and recovery. Publish governed business Tools and reject lifecycle operations even through a relay or context mapping. |
-| #1586–#1589 | Verify independent initiators and occurrences across Work, Trigger, Flow, Runtime and AWP. Resume shared work on a new Worker with private notes separate. Recheck revoked authority. |
+| #1581–#1585 | Verify independent Knowledge and unit policies, borrowed common Stores and recovery. Review per-unit offers and reject lifecycle operations even through a relay or context mapping. |
+| #1586–#1589 | Verify independent initiators and occurrences across Work, Trigger, Flow, Runtime and AWP. Select per-unit operations and resume both calls on a new Worker with private notes separate. Recheck revoked authority. |
 | #1590–#1592 | Install the same Pack in two isolated environments. Reapply Bootstrap. Qualify the autonomous Hindsight extension with offline endpoints and complete context execution with #1589. |
 | #1593–#1595 | Consolidate fresh-install checks, reference scenarios and the final documentation comparison. Update fixtures, tests and decision records with each earlier increment. |
 
@@ -151,8 +273,9 @@ retiring coverage. Keep the default path offline.
    fixtures and clients from the new contracts. Choose empty disposable local
    state and an isolated provider namespace. Remote cleanup is separate and
    requires explicit authorization.
-2. Resolve local bindings, provision eligible instances and publish the selected
-   operations. Repeat without creating duplicates or repeating acquisitions.
+2. Bind Storage, validate its StoreType and publish the local profile. Review
+   unit operations and Agent selections. Reapply without duplicating a
+   definition, publication, binding, Store or acquisition.
 3. Create and retain a publication, adopt a subsequent version and restart.
    Read the earlier publication, resume admitted work and verify revocation.
    Repeat installation in another scope and check isolation.
@@ -160,15 +283,28 @@ retiring coverage. Keep the default path offline.
 No upgrade of old data or wire formats is required. Do not retain aliases or
 dual readers for old resources. Do not wipe existing state at startup.
 
-### Remaining decisions
+### Decision boundaries and remaining reviews
 
-Review the [technical choices for admission](knowledge-memory-initiators.md#technical-choices-for-maintainer-review)
-before changing Runtime. Agree on the shape of the evidence before #1575 and
-#1581. Wire execution paths through #1588 and #1589. Keep unverified paths
-disabled for these bindings. Other decisions concern single-use Store
-authoring, version persistence and model adoption (#1573–#1574), multi-producer
-write conflicts (#1579), direct Projection exposure (#1581) and the injection
-phase and failure policy for individual providers (#1589).
+| Topic | Settled for milestone 22 | Review before expanding the scope |
+|---|---|---|
+| A1–A3 and C1 | Every Store adopts an exact, independently persisted StoreProfileVersion. A single-use wizard can chain definition, publication and provisioning. Direct Storage access remains available. | The wizard cannot promise an atomic transaction with a remote provider. Confirm the editor flow in #1574. |
+| A4–A5 | Use direct DataSource or Store bindings. Keep the mapping and freshness on the producer–destination link. | #1579 must decide the default writer policy and evidence for disjoint or overlapping writes. A conservative option is one writer per selected area. |
+| A6–A7 | The binding owns policy. Preserve the verified Work anchor across new submissions. Manual and scheduled Trigger launches share the Trigger UID, with independent occurrences. | Review the [technical admission choices](knowledge-memory-initiators.md#technical-choices-for-maintainer-review) before any transverse Runtime work. Private Knowledge compositions remain open. |
+| A8 | Select operations per unit and freeze the target per invocation. Use the same authorization boundary for an individual Context Provider. | #1585 and #1589 must decide injection timing, failure policy, refresh effects and interactive approval. Evaluate one read at invocation start, reused after current-rights checks, before adding approval-dependent preparation. #1588 must prove AWP compatibility. |
+
+An extension can expose more than one version of a contract. Under the
+[compatibility review #1603](https://github.com/gbaudrit/agentstration/issues/1603),
+an optional operation in 1.1.0 could satisfy an explicitly flexible 1.x
+requirement after validation. A new required operation needs a major version.
+Keep exact dependencies exact and preserve the original material for admitted
+Runs. Never infer additional Agent rights from a version update. Named custom
+contracts are deferred to [#1604](https://github.com/gbaudrit/agentstration/issues/1604).
+Native operations remain available independently.
+
+Agree on the representation of origin evidence before #1575 and #1581. Wire
+existing execution paths through #1588 and #1589. Keep unverified paths
+disabled for these bindings. #1595 owns the comparison of the delivered
+system with the DAT, LikeC4 and accepted decisions.
 
 The needs behind #194–#199 are covered by explicit private Stores, governed
 operations, context injection, distribution and lifecycle administration.

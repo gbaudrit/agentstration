@@ -416,4 +416,8 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 309. [ADR-0309 — ASC Store governs automatic StoreInstance provisioning](0309-asc-store-governs-automatic-store-instance-provisioning.md)
 
-310. [ADR-0310 — Initiators isolate Knowledge and Store instances (proposed)](0310-initiators-isolate-knowledge-and-store-instances.md)
+310. [ADR-0310 — Initiators isolate Knowledge and Store instances](0310-initiators-isolate-knowledge-and-store-instances.md)
+
+311. [ADR-0311 — Store profiles select Storage and StoreType](0311-store-profiles-select-storage-and-store-type.md)
+
+312. [ADR-0312 — Agents bind Tool exposures at admission](0312-agents-bind-tool-exposures-at-admission.md)

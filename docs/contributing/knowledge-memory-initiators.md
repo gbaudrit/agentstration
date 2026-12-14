@@ -2,20 +2,24 @@
 
 [Analysis #1570](https://github.com/gbaudrit/agentstration/issues/1570) ·
 [Implementation plan](knowledge-memory-architecture.md) ·
-[Proposed ADR-0310](../decisions/0310-initiators-isolate-knowledge-and-store-instances.md)
+[ADR-0310](../decisions/0310-initiators-isolate-knowledge-and-store-instances.md) ·
+[Store profiles](../decisions/0311-store-profiles-select-storage-and-store-type.md) ·
+[Tool exposures](../decisions/0312-agents-bind-tool-exposures-at-admission.md)
 
-**Can every execution prove its origin today? No.** The integration branch and
-[PR #1555](https://github.com/gbaudrit/agentstration/pull/1555) both point to
-[53354eca](https://github.com/gbaudrit/agentstration/tree/53354eca815b6dfd04cc4877c379fabd7b03c2c5)
-at this review. A human admission or scheduled occurrence supplies enough
+**Can every execution prove its origin today? No.** The code survey used
+[53354eca](https://github.com/gbaudrit/agentstration/tree/53354eca815b6dfd04cc4877c379fabd7b03c2c5),
+the integration baseline for [PR #1555](https://github.com/gbaudrit/agentstration/pull/1555).
+A human admission or scheduled occurrence supplies enough
 information to establish the pair. Current Run records do not preserve it across
 all paths. A retry can change the recorded initiator. An independent follow-up
 can have a parent. A real child can acquire its own root assignment.
 
-The maintainer selected the isolation semantics. Core establishes a stable
-`InitiatorIdentity` and one `InitiatorRun` per independent launch. The encoding,
-contract locations and admission changes need review **before Runtime work**.
-All code references describe the baseline. The scenarios specify future checks.
+ADR-0310 assigns Core responsibility for a stable `InitiatorIdentity` and one
+`InitiatorRun` per independent launch. The instantiating binding owns the policy.
+A Work case keeps the verified Task anchor across independent submissions.
+Run Now keeps the Trigger as the initiator. The encoding, contract locations
+and admission changes still need review **before Runtime work**. All code
+references describe the baseline. The scenarios specify future checks.
 
 ## Evidence at admission
 
@@ -28,7 +32,7 @@ All code references describe the baseline. The scenarios specify future checks.
 | Interaction and conversation | [Interaction](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Work/WorkplaceInteractions.cs#L73-L92) carries Workspace, owner, Entry snapshot and optional Task. [Initial submission](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Application/Work/WorkplaceService.Interactions.cs#L273-L302) uses the Interaction. [Follow-up](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Application/Work/WorkplaceService.Interactions.cs#L219-L254) reuses the visible Task and Interaction while creating another WorkItem and root Flow, possibly with ParentFlowRunId. | Check the initiating user against the owner. Use a typed submission ID backed by the new root WorkItem for each independent dispatch. Initial dispatch need not have a message ID. [Responding to pending external input](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Application/Work/WorkplaceService.Interactions.cs#L90-L124) resumes existing work and preserves the pair. A [message without dispatch](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Application/Work/WorkplaceService.Interactions.cs#L189-L211) needs no new execution occurrence. |
 | Work without an Interaction | [WorkItem](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Work/WorkItem.cs#L16-L67) has an owner, ID, execution scope and history. [Queued reconstruction](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Application/Work/RootFlowSubmissionService.cs#L248-L284) can use metadata or caller defaults. [Local Agent dispatch](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Web/Hosting/LocalWorkExecutionWorker.cs#L29-L55) forwards the principal and instruction without the Work identity. | For an independent Work command use its verified source and scoped submission ID. Retain the WorkItem, logical access scope and origin through both queue paths. No general WorkItem ancestry follows from correlation or Task metadata. |
 | Scheduled Trigger | [Activation](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Triggers/TriggerManagementService.cs#L115-L129) captures execution authority. [Firing](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Triggers/TriggerManagementService.cs#L190-L279) records Trigger UID, generation, Workspace, kind and occurrence ID. [Scheduled identity](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Triggers/TriggerManagementService.cs#L319-L325) is deterministic per Workspace, UID and UTC instant. [Submission](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Infrastructure/Triggers/TriggerAdapters.cs#L245-L286) reuses the occurrence as WorkItemId and writes metadata. | Take the Trigger UID and recorded occurrence, independent of creator, owner, activating principal and generation. Pass these facts on the trusted command. Verify a scheduled job still targets the same UID when [Quartz reloads by name](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Infrastructure/Triggers/QuartzTriggerScheduler.cs#L76-L88). Keep generation as evidence. |
-| Run Now and event sources | Run Now creates a fresh manual occurrence on each call and uses the Trigger Flow path. [FlowRunTrigger](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Flows/FlowModel.cs#L31-L39) has Event. The [Trigger validator](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Triggers/TriggerManagementService.cs#L115-L129) requires a schedule and a Flow target. | Recommend Trigger UID plus manual occurrence for Run Now, with the operator audited separately. No independent event Trigger admission was found. A future event needs trusted deduplication to one recorded occurrence before dispatch. A payload event ID alone cannot establish either identity. |
+| Run Now and event sources | [Run Now](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Triggers/TriggerManagementService.cs#L190-L204) creates a fresh manual occurrence on each call and uses the Trigger Flow path. [FlowRunTrigger](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Flows/FlowModel.cs#L31-L39) has Event. The [Trigger validator](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Triggers/TriggerManagementService.cs#L115-L129) requires a schedule and a Flow target. | Use Trigger UID plus manual occurrence for Run Now, with the operator audited separately. No independent event Trigger admission was found. A future event needs trusted deduplication to one recorded occurrence before dispatch. A payload event ID alone cannot establish either identity. |
 | Service API | [Principal kinds](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Identity.Contracts/IdentityResources.cs#L7-L11) include Workload. [Internal delegation](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Identity.Api/Security/InternalDelegationAuthenticationHandler.cs#L71-L84) and [personal tokens](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Identity.Api/Security/PersonalAccessTokenAuthentication.cs#L49-L67) represent humans. [BFF trust](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Identity.Api/Security/BffWorkloadAuthenticationHandler.cs#L21-L48) authenticates a transport workload. | The enum and transport proof alone establish no general service Run admission. Use a scoped Service identity only if a verified stable workload principal is actually bound to that operation, with its own authority and root execution ID. Otherwise decline autonomous service admission. |
 | System and internal producers | [System mode](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Identity/IdentityServices.cs#L20-L51) has no Workspace user. [DataSource](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Infrastructure/Flows/DataSourceFlowAdapters.cs#L311-L336), [Knowledge retrieval](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Infrastructure/Flows/KnowledgeFlowAdapters.cs#L92-L114), [Projection](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Infrastructure/Flows/KnowledgeProjectionAdapters.cs#L488-L526) and [discovery](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Infrastructure/Flows/ConnectedServiceOperationDiscoveryFlowGateway.cs#L44-L67) can create roots directly, with synthetic WorkItemResourceId strings. [Artifact materialization](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Infrastructure/Artifacts/ArtifactContentMaterializationGateway.cs#L48-L73) can submit through Work. | Retain the upstream pair on the admitted operation across delay, retry and fan-out. For a genuinely autonomous job require a verified persistent technical owner and a recorded job occurrence or root Run, plus a valid execution authority. Neither PushSystem, CreatedBy nor a synthetic Work ID supplies that proof. Refuse an unidentifiable execution. |
 
@@ -57,6 +61,32 @@ transition distinguishes the two.
 
 ## Proposed admission and propagation
 
+### Establish the installation namespace
+
+Two installations using the same provider need durable, independent namespaces.
+The installed system, its administrative topology and the process hosting it
+have different lifetimes. None of the reviewed identifiers establishes all
+the required properties.
+
+| Candidate | Why it is insufficient |
+|---|---|
+| [Development InstanceId](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.AppHost/DevelopmentInstanceIdentity.cs#L10-L23) or [Compose configuration](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/deploy/compose/base.yml#L91-L98) | A new worktree can change it. Independent Compose deployments can use the same value. |
+| [System Tenant UID](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Identity/OperationalTopologyProvisioner.cs#L62-L88) | Reconstructing missing administrative topology can produce another Tenant UID. |
+| [Initialization owner and record](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Infrastructure/InstanceInitializationCoordinator.cs#L29-L118) | The owner changes across lease holders. [ADR-0143](../decisions/0143-instance-initialization-uses-a-durable-fenced-lease.md) coordinates startup. The document UID depends on the continued existence of that record. |
+| [Instance scope](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Resources/ResourceAddresses.cs#L95) | The same `/instance` reference is valid across installations. Its database key is local. |
+
+**Implementation candidate.** Persist a dedicated immutable `InstallationUid`
+as metadata on the Management root row created during storage preparation in
+[SQLite](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.ResourceManagement.Storage.Sqlite/SqliteResourceStore.cs#L98-L130)
+and [PostgreSQL](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.ResourceManagement.Storage.PostgreSql/PostgreSqlResourceStore.cs#L96-L129).
+Concurrent starters must read the one committed value before dependent
+admissions and recovery. Preserve it when restoring the same installation.
+Block dependent operations on missing or conflicting evidence in existing
+state. An independent clone needs a fresh namespace and isolated provider
+bindings. A database copy alone cannot distinguish a clone from a restore.
+Reseed independent test installations from empty state. External provider
+cleanup remains a separate authorized operation.
+
 ### Keep the change within existing boundaries
 
 1. **Represent the pair.** Put two immutable, typed values next to
@@ -78,7 +108,7 @@ transition distinguishes the two.
    into a new root. Bind the pair to the exact source scope and store it with
    the first durable Work, producer operation or Run before enqueue. Capture
    required logical context references separately.
-3. **Resolve targets.** Use the declared policy and authorized relationships
+3. **Resolve targets.** Use the binding's policy and authorized relationships
    to compute the key below. Preflight all required units, effective grants,
    publication constraints and disposal guarantees before provisioning. Record
    the resolved UIDs, scopes, contract versions and digests, including resolved
@@ -94,8 +124,9 @@ transition distinguishes the two.
    Resolve the child's own rights and private bindings. Assigning a new Agent
    or starting another technical root does not authorize a new target.
 5. **Seal and resume.** Bind the original pair, selected context, authorized
-   targets and exact publication evidence into a canonical versioned digest of
-   immutable material. Keep mutable grants and checkpoint progress separate.
+   targets, per-participant Tool exposures and exact publication evidence into
+   a versioned digest of immutable material. Keep mutable grants and checkpoint
+   progress separate.
    A child can have its own digest with the same pair. Cover independently
    admitted child steps with their own evidence linked to the parent. Recover
    it through the authenticated assignment and scoped Run. Recompute and
@@ -131,6 +162,16 @@ This sequence orders durable decisions across existing stores. It assumes no
 distributed transaction. Persist a recoverable intent before the first remote
 effect, including when a required instance cannot yet be used.
 
+The [Tool catalog](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Tools.Mcp/McpToolCatalog.cs#L270-L280)
+deduplicates source UIDs. The [deferred resolver](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Infrastructure/Runtime/RuntimeExecutionMaterialResolver.DeferredTools.cs#L9-L56)
+expects a published ToolDefinition and a unique matching source revision.
+Two units using the same `recall` operation for different Stores require
+distinct exposure identities. Bind each exposure to its unit, operation,
+source and exact target in the protected Run material. Link the call,
+approval and result to that evidence. On resume, a changed binding can never
+redirect an admitted call. Validate support for each execution mode before
+admission. No per-target Tool resource is required.
+
 ### Authority, delegation and observability
 
 The [middleware](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Identity.Api/Hosting/PrincipalResolutionMiddleware.cs#L126-L135) attaches PAT
@@ -141,7 +182,8 @@ That reconstruction alone does not demonstrate preservation of the original
 token ceiling. [ADR-0070](../decisions/0070-personal-access-tokens-are-revocable-workspace-delegations.md)
 applies PAT revocation at the next request. It does not promise cancellation of
 an operation already accepted. Review which resumed protected operations count
-as fresh authorizations. Always recheck current resource rights before use. Retain the minimum protected restriction reference and permitted operations
+as fresh authorizations. Always recheck current resource rights before use.
+Retain the minimum protected restriction reference and permitted operations
 where needed. Intersect the admitted limit with live authority, resource Use,
 agent grants, operation and target. Decline a path that cannot prove these
 limits. Never persist bearer secrets. A retry requester must also have explicit
@@ -157,12 +199,40 @@ authorized readers. Avoid identity values in metrics, ordinary logs, prompts,
 extension arguments and exported manifests. No new audit service or dashboard
 is needed for this milestone.
 
+## Which binding selects the policy?
+
+The `StoreProfileDefinition` selects a configured Storage and compatible
+StoreType. Its immutable `StoreProfileVersion` records their selection,
+provider options and contract requirements. Each Store adopts a precise
+version. The approved binding determines which space to resolve and under
+which policy. Changing the admitted origin never creates a new definition or
+publication. Apply the same separation to Knowledge, KnowledgeVersion and
+KnowledgeInstance.
+
+| Consumer | Decision at configuration | Check at admission |
+|---|---|---|
+| Agents sharing Knowledge | The common local binding selects a KnowledgeVersion and policy. Each Agent maps a stable requirement to this binding and selects operations per unit. | Resolve the same key for authorized participants in the same partition. The consumer Agent UID cannot split that shared key. |
+| Unit provisioning a Store | The `KnowledgeUnitBinding` selects an exact StoreProfileVersion, owner, instantiation policy and permitted operations. | Validate capabilities and isolation before using the common Store resolver. |
+| Unit using a managed Store or a direct DataSource | Select an existing permitted target and specify the required partition and operations. | Check readiness and the target's own policy. Borrowing never transfers ownership. A direct DataSource needs no intermediate Store. |
+| Private Agent memory | A separate binding identifies the stable Agent and memory requirement. It can be associated with the Agent's use of a Knowledge. | Resolve its own Store independently. Other Agents sharing the Knowledge cannot obtain that memory through a common unit. |
+| Explicit standalone provisioning | The local provisioning request carries a stable binding identity and policy. | Apply the same scope, origin and ownership checks. Bootstrap may prepare a future binding without fabricating a user, occurrence or context. |
+
+Select the lifetime and isolation explicitly. Only contextual bindings name
+a logical context scope. Enforce visibility allowed by the binding's role.
+Reject missing isolation and incompatible policies before provisioning.
+Keep the binding revision as evidence separately from its stable identity.
+
 ## Complete instantiation matrix
 
-Both families use the same twelve policy combinations. Choosing a contextual
-scope expands them to **30 addressable cases per family**. A case requires a
-real owner, a supported binding and all selected evidence. The matrix implies
-neither new product surfaces nor permission to create a missing context.
+The three axes yield twelve mathematical combinations. Expanding contextual
+lifetime into four possible scopes gives **30 cells**. Each cell represents
+a candidate resolution key. Only the rows supported by the consuming
+binding apply. A key requires a real owner and all selected evidence.
+
+| Family | Rows in use | Applicability |
+|---|---|---|
+| Store | Private and Shared, 15 cells each | Require a compatible binding and provider for each use. |
+| KnowledgeInstance | Shared, 15 cells, including isolation by entity or occurrence | The 15 Private cells remain an open product question. Do not infer support, implicitly convert a request to Shared, or require a private Knowledge wrapper for Agent memory. |
 
 - `P` and `S` include installation, owning scope, family, typed functional
   owner and stable binding or requirement. `P` uses the private owner (the
@@ -215,6 +285,9 @@ Labels below stand for typed IDs. The two scheduled instants admit O1 and O2.
 
 The first history still exists after F1 ends. A new launch has no implicit
 right to reopen it. The analysis can be retired under its contextual policy.
+If Alice uses Run Now on T, the new pair is T, O3. Agent A still resolves
+Watch A/T, and its history key is now A/O3. Audit Alice's action separately
+and recheck the effective execution authority.
 
 ### Select the requested anchor
 
@@ -224,17 +297,18 @@ Sharing a Storage, an inherited definition or an operational Workspace never
 implies sharing an instance. Resolve an explicit shared owner in its actual
 scope and authorize the consuming scope separately.
 
-Use the verified Interaction with its owner and Workspace for I. For W, propose
-the WorkItem that anchors the functional case. [Workplace task projection](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Application/Work/WorkplaceService.Tasks.cs#L13-L20)
+Use the verified Interaction with its owner and Workspace for I. For W, use
+the WorkItem that anchors the public Task. [Workplace task projection](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Application/Work/WorkplaceService.Tasks.cs#L13-L20)
 loads that original WorkItem and the latest continuation separately.
 [SQLite](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Work.Storage.Sqlite/SqliteWorkItemRepository.cs#L169-L177) scopes continuations by
 Workspace and owner. Its [anchor index value](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Work.Storage.Sqlite/SqliteWorkItemRepository.cs#L272-L281)
 comes from metadata. Verify the trusted submission relationship and the actual
 anchor under the same owner and scope. A caller-supplied task ID cannot prove
 that relationship. A standalone WorkItem admitted outside Workplace anchors
-its own case. A missing required anchor is an error.
+its own case. A missing or invalid required anchor is an error. Never
+reclassify a failed continuation as independent Work.
 
-Under this proposal, a [follow-up to a completed task](../decisions/0022-interaction-durable-conversation-flow-continuation.md)
+A [follow-up to a completed task](../decisions/0022-interaction-durable-conversation-flow-continuation.md)
 keeps I and W while starting another WorkItem, FlowRun and O. A pending
 response within the same execution keeps all four coordinates. For the same
 Agent, P+W consequently retrieves the case notes across independent requests,
@@ -256,6 +330,7 @@ No universal ordering among these four kinds is implied.
 | Both also use a personal preferences unit | Require the selected partition for each user. Resolve two distinct Stores. Refuse an S Store, Bob's existing Store for Alice, or an alias that removes isolation. |
 | Two independently scoped KnowledgeInstances reference one managed Store | Evaluate the Store's own owner and binding. A common target needs an explicit common owner. Do not mechanically prefix every Store key with the consuming KnowledgeInstance UID. |
 | A unit requires isolation and its direct DataSource, shared acquisition, cached context or Tool cannot enforce it | Refuse that route before disclosure. Validate provenance, target, partition, authorization and allowed sharing on every reuse. A broader source needs a separately declared common unit. |
+| A result combines common documentation and personal preferences | Enforce both inputs' restrictions. Reject writing that result to the common Store or exposing it through a broader cache. Recheck permissions after waiting on a shared acquisition. |
 | Required identity, scope, capability or grant missing | Reject selection before allocation, provider call or model injection. Never substitute another initiator mode, context, owner or target. |
 
 A managed unit can deliberately belong to a specific KnowledgeInstance. Record
@@ -272,21 +347,21 @@ review belongs to #1570. No Runtime work is authorized by this analysis.
 | Issue | Change to plan or verify |
 |---|---|
 | #1570 | Review the decisions below, the matrix and the failure cases before dependent changes. |
-| #1571–#1572 | Keep ASC Store and AEP independent of initiator selection. The provider receives only the scoped instance identity and protected operation binding. |
-| #1573–#1574 | Specify owner and binding stability, scoped uniqueness, publication evidence and fresh schema constraints. Preserve direct Storage uses. |
+| #1571–#1572 | Keep ASC Store and AEP independent of initiator selection. The StoreType maps the operation. The provider receives the scoped Store identity and protected operation binding. |
+| #1573–#1574 | Keep the stable Store key separate from the adopted StoreProfileVersion and exact Storage and StoreType evidence. Define scoped uniqueness in fresh schemas. Preserve direct Storage uses. |
 | [#1575](https://github.com/gbaudrit/agentstration/issues/1575) | Use the same typed key for preview, explicit reuse and creation. Verify policy, context and origin before effects. Confirm that a borrowed target satisfies its unit. One reservation per key under concurrency. |
 | [#1576](https://github.com/gbaudrit/agentstration/issues/1576) | Separate lifecycle from isolation. A durable occurrence survives closure. Protect referenced Stores and suspended uses. Retiring Alice's Knowledge must leave borrowed documentation available to Bob. |
 | #1577–#1579 | Carry the admitted producer origin through Projection and refresh. Respect sharing boundaries in acquisition joins, caches and receipts. A refresh cannot retarget another partition. |
 | #1580 | Keep portable constraints separate from local identities. Give units stable keys across compatible versions. |
 | [#1581](https://github.com/gbaudrit/agentstration/issues/1581) | Declare and validate each unit's allowed sharing, including intentional common references. Check direct sources, existing Stores and provisioned Stores. Reject attempts to bind personal data to a common target. |
 | [#1582](https://github.com/gbaudrit/agentstration/issues/1582) | Reserve the Knowledge key separately. Resolve each unit under its own policy through #1575. Recover partial completion without duplicating or deleting borrowed resources. Manual setup may prepare a policy, but cannot invent the future initiator. |
-| #1583–#1585 | Publish allowed operations and constraints. Resolve only permitted targets at admission, including relays, ToolSets and individual Context Providers. No public target or origin override. |
-| [#1586](https://github.com/gbaudrit/agentstration/issues/1586) | Map Agent requirements to a common local Knowledge binding. Validate static eligibility at publication and the actual target at admission. Record the exact binding without widening authority. |
-| [#1587](https://github.com/gbaudrit/agentstration/issues/1587) | Resolve direct private Store requirements by stable Agent UID and requirement, plus the selected context and isolation. Prove revision stability and separation of two Agents. |
+| #1583–#1585 | Publish allowed operations and constraints. Bind selected unit operations to exact targets at admission. Preserve exposure identities across Worker changes without generating a resource per target or a ToolSet per KnowledgeInstance. Forbid public target and origin overrides. |
+| [#1586](https://github.com/gbaudrit/agentstration/issues/1586) | Map Agent requirements to a common local Knowledge binding and select operations per unit. Validate static eligibility at publication and the actual target at admission. Record the exact binding without widening authority. |
+| [#1587](https://github.com/gbaudrit/agentstration/issues/1587) | Resolve private Store requirements by stable Agent UID and requirement, plus the selected context and isolation. Keep private memory separate even when associated with an Agent's use of shared Knowledge. Prove revision stability and separation of two Agents. |
 | [#1588](https://github.com/gbaudrit/agentstration/issues/1588) | Own end-to-end establishment, propagation, retry and context selection through Work, Trigger, Flow, Runtime and authorized Tool-created roots. Reject any unverifiable edge. |
 | [#1589](https://github.com/gbaudrit/agentstration/issues/1589) | Bind context preparation and checkpoints to authorized targets and immutable material. Revalidate on use and resume. Keep MAF-specific handling in its adapter. Review injection timing separately. |
-| #1590–#1591 | Packs and Bootstrap declare policies. Resolve installation, owner and local bindings locally. Do not export observed users, occurrences, physical references or grants. No placeholder partition at install. |
-| #1592 | Demonstrate two isolated allocations and one authorized common reference with the offline Hindsight adapter. Bank selection stays behind the scoped StoreInstance. |
+| #1590–#1591 | Bind the local Storage and validate the StoreType before publishing the profile. Resolve local ownership and policies without exporting observed users, occurrences, physical references or grants. No placeholder partition at install. |
+| #1592 | Demonstrate two isolated allocations and one authorized common reference with the offline Hindsight adapter. The extension maps the scoped Store to a bank. |
 | #1593–#1595 | Reseed empty installations, run the scenarios below and reconcile actual behavior with the DAT, LikeC4 and decision records. Preserve history and recovery created under the new contracts. |
 
 **Sequence.** Review the typed coordinates and compatibility rules here before
@@ -302,9 +377,11 @@ Follow [the test levels on the integration branch](testing.md#choosing-a-test-le
 and [Knowledge coverage](knowledge-test-migration.md). Use MSTest in the owning
 family. In Fast use real production rules and cooperating services, deterministic
 inputs and TimeProvider. Mock external effects only at existing ports. Verify
-absence of effects, including reads, before an admission failure. Exercise
-all 30 cells for both families, type collisions, incompatible bindings, stable
-UID across version adoption, ambiguous context and conflicting replay.
+absence of provider reads or mutations when admission fails validation.
+Exercise the 30 Store and 15 shared Knowledge cells with controlled
+evidence. Unsupported binding requests must fail without substitution.
+Check type collisions, incompatible bindings, stable UIDs across version
+adoption, ambiguous context and conflicting replay.
 For a follow-up, assert preserved Task ownership and Work context, distinct
 occurrences and rejection of an invented or cross-owner anchor. Keep existing
 witnesses. These scenarios are specifications for future changes.
@@ -321,6 +398,9 @@ witnesses. These scenarios are specifications for future changes.
 | 8. Required evidence absent | Reject either missing fact, an invalid discriminator, forged lineage or missing context with zero provider, target and model calls. No mode substitution. | Exercise actual deserialization and denial of a conflicting persisted receipt. |
 | 9. Inheritance grants no authority | Reject a child lacking Use and a relay exceeding delegated limits. | Revoke access while suspended. Refuse use of cached material and dispatch on resume. Include a constrained PAT and cross-Workspace lookup. |
 | 10. Durable occurrence retention | End the Run, advance controlled time, observe no deletion until policy and ownership permit it. | Restart after completion. Confirm retained history, eligible cleanup and protection of a borrowed Store. |
+| 11. Run Now between scheduled firings | Three occurrences, one Trigger UID, one identity-scoped watch, three occurrence-scoped histories. Record the operator separately. | Verify actual Trigger records and Work submissions. Redeliver one occurrence without duplicating it. |
+| 12. Independent installations | Reject missing or conflicting installation evidence on existing state. | Concurrent startup converges on one identity. Restart and restore preserve it. Independent fresh installations use different provider namespaces. |
+| 13. One Tool source, two targets | Two unit exposures admit distinct Stores for the same query. Changing the Agent's binding cannot retarget an existing Run. | Verify Worker reassignment preserves both selections. Revoke one before returning retained data and deny disclosure for that target. |
 
 Baseline witnesses include [Runtime admission](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/tests/Agentstration.Runtime.Tests/RuntimeRunAdmissionTests.cs#L13-L32),
 [scheduled identity](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/tests/Agentstration.Infrastructure.Tests/TriggerScheduleRuleTests.cs#L32-L45),
@@ -337,15 +417,14 @@ deterministic models. Live providers remain optional.
 
 ## Technical choices for maintainer review
 
-| Decision | Recommendation | Consequence to confirm |
+| Area | Remaining question | Required outcome |
 |---|---|---|
-| Installation and shared value types | Reuse the common Resources dependency for data only. Derive a durable installation namespace from the unique [system Tenant UID](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.Identity/OperationalTopologyProvisioner.cs#L62-L88) if its lifecycle is guaranteed. | [Development InstanceId](https://github.com/gbaudrit/agentstration/blob/53354eca815b6dfd04cc4877c379fabd7b03c2c5/src/Agentstration.AppHost/DevelopmentInstanceIdentity.cs#L10-L23) can depend on a worktree. A restore of the same installation must keep the namespace. An independent clone must receive a distinct one before using a shared backend. Otherwise persist a dedicated installation value in existing initialization state. |
-| Work and conversation | Use the verified Task anchor for Work across its continuations. Freeze explicitly selected FlowRun and RuntimeRun anchors on retry. | Confirm whether case notes should follow the public Task across submissions. PerInitiatorRun can still isolate each submission. |
-| Manual Trigger | Keep the Trigger UID for Run Now. Record kind and operator separately and give each independent command its own occurrence. | This shares PerInitiatorIdentity memory with schedules. If manual tests must be isolated, select an explicit separate launch contract before enabling them. |
-| Service and System | Admit only a registered workload or an explicitly identified durable technical operation with independently authorized execution. | Confirm allowed sources and stable identifiers. Neither generic machine API admission nor event triggers are prerequisites. |
-| Delegation and material | Preserve protected delegation ceilings and compare a recomputed immutable digest on the authority. Prefer the existing AWP reference where sufficient. | Confirm revocation semantics for long waits and whether any Worker must understand a new material version. A route unable to enforce the restrictions must refuse admission. |
-| Binding policy | Require an explicit selection. Record separately which units may point to a common owner and exactly which operations are shared. | Confirm the manifest placement and canonical key representation before schema work. Omission must never silently select None. |
+| Installation and shared value types | Can Management initialize and protect a dedicated immutable value in both stores? Should the typed pair live beside ExactExecutionScope in `Agentstration.Resources`? | Keep installation identity independent of host, Tenant and lease. Preserve the same namespace across concurrent startup, restart and restore. |
+| Submission lineage and key encoding | Which authenticated receipt ties a continuation to its public Task and records a duplicate dispatch? How are typed absences represented in persistent uniqueness checks? | Preserve the Work anchor across new requests and deduplicate only equivalent submissions. Keep both origin values on retries. |
+| Service and System | Which concrete autonomous paths can supply verified identities today? | Admit a technical root only with a stable issuer, occurrence and independently authorized execution. Generic machine API admission and event Triggers remain outside the required work. |
+| Delegation and material | How do protected delegation ceilings survive long waits? Can AWP reuse its existing references to distinguish exposures for the same source revision? | Core must verify exact targets, origin, parent operation and live rights before use or restitution. A route unable to enforce the restrictions must refuse admission. |
+| Binding contracts | Which manifest fields carry the policy and the stable binding keys? Is a private Knowledge composition needed for a separate use case? | Keep effective policy on the instantiating binding. Shared Knowledge can be isolated by initiator. Agent-private Stores work independently. |
 
-These choices concern representation and admission boundaries. The three
-isolation modes, absence of fallback, origin preservation and independent
-retention are settled. The plan requires no migration of past executions.
+These choices do not reopen origin semantics, the Work anchor, Run Now,
+the three isolation modes, absence of fallback or independent retention.
+The plan requires no migration of past executions.
