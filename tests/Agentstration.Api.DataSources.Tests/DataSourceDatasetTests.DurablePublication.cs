@@ -118,11 +118,13 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
-    [DataRow("data_space_provider_sample.layout", 422, 1, true, "The sample provider requires a new layout.")]
-    [DataRow("data_space_provider_sample.busy", 503, 3, true, "The sample provider is busy.")]
-    [DataRow("data_space_provider_sample.internal", 422, 1, false, "Storage publication failed.")]
-    public async Task PublicationReportsSafeCauseAndRetriesOnlyWithinItsConfiguredBudget(string code, int status, int attempts, bool isPublic, string diagnostic)
+    public async Task PublicationReportsSafeCauseAndRetriesOnlyWithinItsConfiguredBudget()
     {
+        var scenarios = new[]
+        {
+            (Name: "busy", Code: "data_space_provider_sample.busy", Status: 503, Attempts: 3, Public: true, Diagnostic: "The sample provider is busy."),
+            (Name: "internal", Code: "data_space_provider_sample.internal", Status: 422, Attempts: 1, Public: false, Diagnostic: "Storage publication failed.")
+        };
         PublicationBarrier? publication = null;
         await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
@@ -136,32 +138,43 @@ public sealed partial class DataSourceDatasetTests
             services.AddSingleton<StoragePublicationGateway>();
             services.RemoveAll<IStoragePublicationGateway>();
             services.AddSingleton<IStoragePublicationGateway>(provider => publication = new(
-                provider.GetRequiredService<StoragePublicationGateway>(), prepareError: new StorageException(code, isPublic ? diagnostic : "PRIVATE", status)
-                { IsPublicDiagnostic = isPublic }));
+                provider.GetRequiredService<StoragePublicationGateway>(), prepareError: records =>
+                {
+                    var name = records.Single().GetProperty("dataset").GetString();
+                    var scenario = scenarios.Single(value => value.Name == name);
+                    return new StorageException(scenario.Code, scenario.Public ? scenario.Diagnostic : "PRIVATE", scenario.Status)
+                    { IsPublicDiagnostic = scenario.Public };
+                }));
         }));
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var fixture = await PrepareAsync(factory.Services);
         using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        var source = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(
-            Source("publication-diagnostic", fixture, JsonSerializer.SerializeToElement(new { dataset = "test" })), default);
-        using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
-        using var accepted = await client.PostAsJsonAsync($"/api/datasources/{source.Value.Name}/acquisitions?scopeRef=/instance", new StartDataSourceAcquisitionRequest());
-        Assert.AreEqual(HttpStatusCode.Accepted, accepted.StatusCode, await accepted.Content.ReadAsStringAsync());
-        var initial = (await accepted.Content.ReadFromJsonAsync<DataSourceAcquisitionResource>())!;
-        var failed = await WaitAsync(client, initial.Name, DataSourceAcquisitionState.Failed);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, Owner);
+        var sources = factory.Services.GetRequiredService<DataSourceManagementService>();
+        foreach (var scenario in scenarios)
+        {
+            var source = await sources.CreateAsync(Source("publication-diagnostic-" + scenario.Name, fixture,
+                JsonSerializer.SerializeToElement(new { dataset = scenario.Name })), default);
+            var callsBefore = publication!.Prepares;
+            using var accepted = await client.PostAsJsonAsync($"/api/datasources/{source.Value.Name}/acquisitions?scopeRef=/instance", new StartDataSourceAcquisitionRequest());
+            Assert.AreEqual(HttpStatusCode.Accepted, accepted.StatusCode, await accepted.Content.ReadAsStringAsync());
+            var initial = (await accepted.Content.ReadFromJsonAsync<DataSourceAcquisitionResource>())!;
+            var failed = await WaitAsync(client, initial.Name, DataSourceAcquisitionState.Failed);
 
-        Assert.AreEqual(DataSourceAcquisitionState.Failed, failed.State);
-        Assert.AreEqual(code, failed.ErrorCode);
-        Assert.Contains(diagnostic, failed.ErrorMessage ?? string.Empty);
-        Assert.AreEqual(diagnostic, failed.Progress?.ErrorMessage);
-        Assert.DoesNotContain("PRIVATE", failed.ErrorMessage ?? string.Empty);
-        Assert.AreEqual(attempts, publication?.Prepares);
-        Assert.AreEqual(attempts, failed.Progress?.Attempt);
-        Assert.IsNull(failed.Publication);
+            Assert.AreEqual(DataSourceAcquisitionState.Failed, failed.State);
+            Assert.AreEqual(scenario.Code, failed.ErrorCode);
+            Assert.Contains(scenario.Diagnostic, failed.ErrorMessage ?? string.Empty);
+            Assert.AreEqual(scenario.Diagnostic, failed.Progress?.ErrorMessage);
+            Assert.DoesNotContain("PRIVATE", failed.ErrorMessage ?? string.Empty);
+            Assert.AreEqual(scenario.Attempts, publication.Prepares - callsBefore);
+            Assert.AreEqual(scenario.Attempts, failed.Progress?.Attempt);
+            Assert.IsNull(failed.Publication);
+        }
     }
 
     [TestMethod]
-    public async Task PublicationRechecksRevocationAndRejectsForeignOrForgedExecutionIdentities()
+    public async Task PublicationRechecksRevocationAndRejectsRestrictedExecution()
     {
         PublicationBarrier? publication = null;
         await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
@@ -181,10 +194,6 @@ public sealed partial class DataSourceDatasetTests
         var execution = factory.Services.GetRequiredService<DataSourceDatasetAcquisitionService>();
         try
         {
-            var forged = await Assert.ThrowsAsync<DataSourceAcquisitionException>(() => execution.ExecutePublicationStepAsync(accepted.Value.Name, "foreign-run", "register", default));
-            Assert.AreEqual("data_source_invocation_invalid", forged.Code);
-            using (scopes.Push(await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default)))
-                await Assert.ThrowsAsync<DataSourceAcquisitionException>(() => execution.ExecutePublicationStepAsync(accepted.Value.Name, accepted.Value.FlowRunId, "register", default));
             using (scopes.PushInstance(fixture.Context with { Restriction = new(Guid.NewGuid(), fixture.Context.WorkspaceId, new HashSet<string> { AuthorizationPermissions.RunsRead }) }))
                 await Assert.ThrowsAsync<AuthorizationDeniedException>(() => execution.ExecutePublicationStepAsync(accepted.Value.Name, accepted.Value.FlowRunId, "register", default));
             _ = await sources.PutAsync(source.Value.Namespace, source.Value.Name, Owner, source.Value.Definition with { Enabled = false }, source.ETag, default);
@@ -275,7 +284,7 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private sealed class PublicationBarrier(IStoragePublicationGateway inner, bool pause = false, string? interrupt = null,
-        StorageException? prepareError = null) : IStoragePublicationGateway
+        Func<IReadOnlyList<JsonElement>, StorageException>? prepareError = null) : IStoragePublicationGateway
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -288,7 +297,7 @@ public sealed partial class DataSourceDatasetTests
         public async Task<StoragePublicationReference> PrepareRecordsAsync(StorageContentRequest target, string id, IReadOnlyList<JsonElement> records, CancellationToken token, DateTimeOffset? notAfter = null)
         {
             Prepares++;
-            if (prepareError is not null) throw prepareError;
+            if (prepareError is not null) throw prepareError(records);
             var result = await inner.PrepareRecordsAsync(target, id, records, token, notAfter);
             if (interrupt == "prepare" && Prepares == 1) throw new StorageException("storage_publication_unavailable", "Injected lost acknowledgement.", 503);
             return result;

@@ -51,7 +51,7 @@ public sealed class KnowledgeProjectionInputResolver(
                 $"Data Source '{source.Value.Address}' has no ownership scope.");
         if (source.Value.Definition.Dataset is not null && binding.AcquisitionTarget is not null)
             throw new KnowledgeSourceValidationException("knowledge_projection_target_incompatible", "Native datasets do not use historical acquisition targets.");
-        ValidateFallback(binding, source.Value);
+        KnowledgeInputFreshness.ValidateFallback(binding, source.Value.Definition.Dataset);
         if (source.Value.Definition.Dataset is not null)
             return new()
             {
@@ -196,9 +196,8 @@ public sealed class KnowledgeProjectionInputResolver(
         var policy = source.Value.Definition.Dataset?.Lifecycle;
         var directOnly = source.Value.Definition.Dataset is { Retained: false };
         KnowledgeInputRefreshFailure? refreshFailure = null;
-        var needsRefresh = string.IsNullOrWhiteSpace(acquisitionId) && (directOnly || policy is not null
-            ? directOnly || acquisition?.CompletedAt is null || policy?.TimeToLive is { } ttl && timeProvider.GetUtcNow() >= acquisition.CompletedAt + ttl
-            : KnowledgeFreshness.RequiresRefresh(binding, acquisition?.CompletedAt, timeProvider));
+        var needsRefresh = KnowledgeInputFreshness.RequiresRefresh(acquisitionId, binding, policy, directOnly,
+            acquisition?.CompletedAt, timeProvider);
         if (!needsRefresh && acquisition is { Dataset: not null, DirectResult: null } && policy is not null)
             try { _ = await datasets.ReadAsync(acquisition, 0, 1, cancellationToken); }
             catch (Exception exception) when (exception is DataSourceAcquisitionException or StorageException)
@@ -238,9 +237,7 @@ public sealed class KnowledgeProjectionInputResolver(
             }
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested && exception is KnowledgeProjectionException or DataSourceAcquisitionException or DataSourceValidationException or StorageException)
             {
-                if (directOnly || !binding.AllowStaleOnRefreshFailure || fallback?.DirectResult is not null
-                    || fallback?.CompletedAt is not { } completed || binding.MaximumFallbackAge is not { } ceiling
-                    || timeProvider.GetUtcNow() - completed > ceiling) throw;
+                if (fallback is null || !KnowledgeInputFreshness.AllowsFallback(directOnly, binding, fallback, timeProvider)) throw;
                 _ = await ResolveSourceAsync(executionScope, ownerNamespace, binding, dependency, cancellationToken);
                 if (fallback.Dataset is not null) _ = await datasets.ReadAsync(fallback, 0, 1, cancellationToken);
                 acquisition = fallback;
@@ -259,8 +256,7 @@ public sealed class KnowledgeProjectionInputResolver(
         if (acquisition.State != DataSourceAcquisitionState.Succeeded || (acquisition.Manifest is null && acquisition.Content is null && acquisition.DirectResult is null)
             || acquisition.CompletedAt is null)
             throw Error("knowledge_projection_acquisition_not_ready", "The selected acquisition has no successful result.");
-        if (refreshFailure is null && (policy is null && !directOnly ? IsStale(binding, acquisition.CompletedAt)
-            : !directOnly && policy?.TimeToLive is { } maximum && timeProvider.GetUtcNow() >= acquisition.CompletedAt + maximum))
+        if (refreshFailure is null && KnowledgeInputFreshness.IsStale(binding, policy, directOnly, acquisition.CompletedAt.Value, timeProvider))
             throw Error("knowledge_projection_acquisition_stale", "The selected acquisition exceeds its source freshness policy.");
         var selected = acquisition.Dataset is not null
             ? await NativeContentAsync(acquisition, requestId, cancellationToken)
@@ -318,15 +314,6 @@ public sealed class KnowledgeProjectionInputResolver(
             await datasets.ReleaseProjectionLeaseAsync(acquisition.Value, requestId, cancellationToken);
         }
         catch (DataSourceAcquisitionException exception) { throw Error(exception.Code, exception.Message); }
-    }
-
-    private static void ValidateFallback(KnowledgeDataSourceBinding binding, DataSourceResource source)
-    {
-        if (!binding.AllowStaleOnRefreshFailure && binding.MaximumFallbackAge is null) return;
-        if (!binding.AllowStaleOnRefreshFailure || binding.MaximumFallbackAge is not { } maximum || maximum <= TimeSpan.Zero
-            || maximum > TimeSpan.FromDays(3650) || source.Definition.Dataset is { Retained: false }
-            || source.Definition.Dataset?.Lifecycle?.TimeToLive is { } ttl && maximum < ttl)
-            throw new KnowledgeSourceValidationException("knowledge_source_fallback_invalid", "Stale fallback requires a retained input and a positive age ceiling at least as long as the Data Source TTL.");
     }
 
     private static string DatasetHash(DataSourceResource source) => Convert.ToHexStringLower(

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 import preview
@@ -15,6 +16,8 @@ import extensions
 import ci_images
 
 CONTEXT = 'preview/publication/'
+SIGNAL_WORKFLOW = 'Preview PR metadata signal'
+SIGNAL_TITLE = re.compile(r'Preview metadata for PR ([1-9][0-9]{0,9}) at ([0-9a-f]{40})')
 
 
 def required_components(pull):
@@ -30,11 +33,7 @@ def approval(github, number, sha=None, grant=None, component=None):
     return value
 
 
-def status(github, sha, component, state, description, run=None):
-    preview.require(preview.SHA.fullmatch(sha) and state in ('pending', 'success', 'failure', 'error'), 'Invalid publication status.')
-    preview.require(component in ('server', 'maf-worker') or extensions.ID.fullmatch(component), 'Invalid component status.')
-    target = 'https://github.com/' + github.repository + ('/actions/runs/' + str(ci_images.positive(run)) if run else '/pulls')
-    payload = {'state': state, 'context': CONTEXT + component, 'description': description[:140], 'target_url': target}
+def latest_statuses(github, sha):
     cache = getattr(github, '_publication_statuses', {})
     if sha not in cache:
         latest = {}
@@ -43,41 +42,48 @@ def status(github, sha, component, state, description, run=None):
                 latest.setdefault(record['context'], record)
         cache[sha] = latest
         github._publication_statuses = cache
-    previous = cache[sha].get(payload['context'], {})
+    return cache[sha]
+
+
+def status(github, sha, component, state, description, run=None):
+    preview.require(preview.SHA.fullmatch(sha) and state in ('pending', 'success', 'failure', 'error'), 'Invalid publication status.')
+    preview.require(component in ('server', 'maf-worker') or extensions.ID.fullmatch(component), 'Invalid component status.')
+    target = 'https://github.com/' + github.repository + ('/actions/runs/' + str(ci_images.positive(run)) if run else '/pulls')
+    payload = {'state': state, 'context': CONTEXT + component, 'description': description[:140], 'target_url': target}
+    latest = latest_statuses(github, sha)
+    previous = latest.get(payload['context'], {})
     if all(previous.get(key) == value for key, value in payload.items()):
         return
     github.call(github.root + '/statuses/' + sha, 'POST', payload)
-    cache[sha][payload['context']] = payload
+    latest[payload['context']] = payload
 
 
-def dispatch(github, number, event=None):
+def finish_inactive_statuses(github, sha, required):
+    description = ('Component deselected; no publication requested.' if required
+                   else 'Automatic preview publication is disabled.')
+    for context, record in latest_statuses(github, sha).items():
+        if context.startswith(CONTEXT) and record['state'] in ('pending', 'failure', 'error'):
+            component = context[len(CONTEXT):]
+            if component not in required:
+                status(github, sha, component, 'success', description)
+
+
+def dispatch(github, number, expected_sha=None, *, refresh_statuses=False):
     pull = github.pull(number)
-    if event is not None:
-        preview.require(event.get('number') == number, 'Unexpected PR event.')
-        label = event.get('label', {}).get('name', '')
-        if event.get('action') in ('labeled', 'unlabeled') and label != reconcile.LABEL and not label.startswith(extensions.PREFIX):
-            return False
-        if (event.get('pull_request', {}).get('head') or {}).get('sha') != pull.get('head', {}).get('sha'):
-            return False
+    head = pull.get('head', {})
+    if expected_sha is not None and (head.get('sha') != expected_sha or pull.get('base', {}).get('ref') != 'main'
+                                     or (head.get('repo') or {}).get('full_name', '').lower() != github.repository):
+        return False
     enabled = (reconcile.LABEL in [item.get('name') for item in pull.get('labels', [])]
                and pull.get('state') == 'open' and not pull.get('draft'))
     if not enabled:
-        if event and event.get('action') in ('unlabeled', 'closed', 'converted_to_draft'):
-            sha = pull['head']['sha']
-            preview.require(preview.SHA.fullmatch(sha) and (pull['head'].get('repo') or {}).get('full_name', '').lower() == github.repository,
-                            'Unexpected disabled preview source.')
-            latest = {}
-            for record in github.pages('/commits/' + sha + '/statuses'):
-                if record.get('context', '').startswith(CONTEXT) and record.get('creator', {}).get('login') == 'github-actions[bot]':
-                    latest.setdefault(record['context'][len(CONTEXT):], record)
-            for component, record in latest.items():
-                if record['state'] in ('pending', 'failure', 'error'):
-                    status(github, sha, component, 'success', 'Automatic preview publication is disabled.')
+        if refresh_statuses:
+            finish_inactive_statuses(github, expected_sha, ())
         return False
     value = github.approval(pull)
-    if event and event.get('action') == 'unlabeled' and event.get('label', {}).get('name', '').startswith(extensions.PREFIX):
-        status(github, value['sourceSha'], event['label']['name'][len(extensions.PREFIX):], 'success', 'Component deselected; no publication requested.')
     required = required_components(pull)
+    if refresh_statuses:
+        finish_inactive_statuses(github, value['sourceSha'], required)
     try:
         context = ci_images.context(github.repository, github.call, number, value['sourceSha'])
     except ci_images.Waiting as wait:
@@ -99,6 +105,26 @@ def dispatch(github, number, event=None):
         github.call(github.root + '/actions/workflows/preview-reconcile.yml/dispatches', 'POST',
                     {'ref': 'main', 'inputs': {'dry_run': False}})
     return True
+
+
+def dispatch_completed(github, completed):
+    sha = completed.get('head_sha', '')
+    if (completed.get('event') != 'pull_request' or not preview.SHA.fullmatch(sha)
+            or (completed.get('head_repository') or {}).get('full_name', '').lower() != github.repository):
+        return False
+    if completed.get('name') == SIGNAL_WORKFLOW:
+        if completed.get('conclusion') != 'success':
+            return False
+        # A merge may change the workflow run's SHA. Verify the signalled PR head against the live PR.
+        signal = SIGNAL_TITLE.fullmatch(completed.get('display_title', ''))
+        return bool(signal and dispatch(github, int(signal[1]), signal[2], refresh_statuses=True))
+    pulls = [p for p in github.pages('/commits/' + sha + '/pulls')
+             if p.get('state') == 'open' and p.get('head', {}).get('sha') == sha
+             and reconcile.LABEL in [label.get('name') for label in p.get('labels', [])]]
+    if not pulls:
+        return False
+    preview.require(len(pulls) == 1, 'Multiple opted-in PRs share this source; use explicit PR admission.')
+    return dispatch(github, ci_images.positive(pulls[0]['number']), sha)
 
 
 def needs_publication(github, number, sha, component, run_id, attempt, selector=None):
@@ -183,31 +209,17 @@ def main():
     args = parser.parse_args()
     event_name = os.environ.get('GITHUB_EVENT_NAME')
     preview.require(os.environ.get('GITHUB_REF') == 'refs/heads/main'
-                    and event_name in ('pull_request_target', 'workflow_dispatch', 'workflow_run'), 'Publication requires trusted main.')
+                    and event_name in ('workflow_dispatch', 'workflow_run'), 'Publication requires trusted main.')
     github = reconcile.GitHub(os.environ['GITHUB_REPOSITORY'])
     number = os.environ.get('PREVIEW_PR', '')
-    event = None
-    if event_name == 'pull_request_target':
-        preview.require(args.action == 'dispatch', 'PR events may only admit metadata.')
-        event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
-        number = str(event['number'])
-    elif event_name == 'workflow_run':
+    if event_name == 'workflow_run':
         preview.require(args.action == 'dispatch', 'Workflow completion may only admit metadata.')
         completed = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())['workflow_run']
-        preview.require(completed.get('event') == 'pull_request' and preview.SHA.fullmatch(completed.get('head_sha', ''))
-                        and (completed.get('head_repository') or {}).get('full_name', '').lower() == github.repository,
-                        'Unexpected completed PR workflow.')
-        pulls = [p for p in github.pages('/commits/' + completed['head_sha'] + '/pulls')
-                 if p.get('state') == 'open' and p.get('head', {}).get('sha') == completed['head_sha']
-                 and reconcile.LABEL in [label.get('name') for label in p.get('labels', [])]]
-        if not pulls:
-            return
-        preview.require(len(pulls) == 1, 'Multiple opted-in PRs share this source; use explicit PR admission.')
-        number = str(pulls[0]['number'])
-        event = {'number': int(number), 'action': 'workflow-completed', 'pull_request': pulls[0]}
+        print('CI archive publication admitted.' if dispatch_completed(github, completed) else 'Waiting or no publication requested.')
+        return
     preview.require(number.isdecimal() and 1 <= int(number) <= 9999999999, 'Invalid PR number.')
     if args.action == 'dispatch':
-        print('CI archive publication admitted.' if dispatch(github, int(number), event) else 'Waiting or no publication requested.')
+        print('CI archive publication admitted.' if dispatch(github, int(number)) else 'Waiting or no publication requested.')
         return
     sha = os.environ.get('SOURCE_SHA', '')
     preview.require(preview.SHA.fullmatch(sha), 'Expected an exact PR source SHA.')

@@ -6,6 +6,7 @@ using Agentstration.Resources;
 namespace Agentstration.Runtime.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 public sealed class CurrentWorkExecutionScopeAccessorTests
 {
     private static readonly RequestContext OperationalContext = new(

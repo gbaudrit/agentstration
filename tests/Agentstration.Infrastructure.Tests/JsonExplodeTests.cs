@@ -18,6 +18,7 @@ public sealed class JsonExplodeTests
     private static readonly JsonElement Item = Json("""{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"],"additionalProperties":false}""");
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task SelectedSharedSchemaDescribesRecordsWithoutClaimingTheCollection()
     {
         var context = new NativeFunctionExecutionContext();
@@ -39,7 +40,7 @@ public sealed class JsonExplodeTests
         var input = Json("""{"value":{"results":[{"id":2},{"id":1}]},"path":"/results","itemSchema":{}}""");
         var output = await function.ExecuteAsync(input, default);
         var records = JsonRecordProjection.Parse(output)!;
-        Assert.AreEqual(2, records.Value[0].GetProperty("id").GetInt32());
+        Assert.IsTrue(JsonElement.DeepEquals(Json("""[{"id":2},{"id":1}]"""), records.Value));
         Assert.AreEqual(uid, records.RecordContract.SchemaEvidence!.SchemaUid);
         Assert.AreEqual("parent-hash", records.RecordContract.SchemaEvidence.ParentDefinitionHash);
         Assert.AreEqual("selected-hash", records.RecordContract.SchemaEvidence.DefinitionHash);
@@ -100,25 +101,41 @@ public sealed class JsonExplodeTests
     }
 
     [TestMethod]
-    public async Task ManifestProjectionChangesRowsWithoutMultiplyingArtifacts()
+    [TestCategory("Component")]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ManifestProjectionChangesRowsWithoutMultiplyingArtifacts(bool normalizedAcquisition)
     {
         var context = new NativeFunctionExecutionContext();
         using var invocation = context.Enter("accepted", new Dictionary<string, SchemaBindingSnapshot>
         { ["itemSchema"] = new("$.itemSchema", SchemaFormatIds.JsonSchema, null, Item, "schema") });
         var function = new JsonExplodeFunction(null!, null!, null!, null!, context);
+        var envelope = Json("""{"results":[{"id":2},{"id":1}],"ignored":true}""");
+        var root = normalizedAcquisition ? JsonRecordProjection.Normalize(envelope, null) : null;
+        var artifactInput = new
+        {
+            artifactId = "source",
+            kind = "inline",
+            recordContract = root?.RecordContract,
+            contentBase64 = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(root?.Value ?? envelope))
+        };
+
         var output = await function.ExecuteAsync(JsonSerializer.SerializeToElement(new
         {
-            value = new
-            {
-                artifacts = new[] { new { artifactId = "source", kind = "inline", recordContract = new { },
-                contentBase64 = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(Json("""[{"results":[{"id":1},{"id":2}]}]"""))) } }
-            },
+            value = new { artifacts = new[] { artifactInput } },
             path = "/results",
             itemSchema = new { }
         }), default);
+
         var artifact = output.GetProperty("artifacts").EnumerateArray().Single();
         using var content = JsonDocument.Parse(Convert.FromBase64String(artifact.GetProperty("contentBase64").GetString()!));
-        Assert.AreEqual(2, content.RootElement.GetArrayLength());
+        Assert.IsTrue(JsonElement.DeepEquals(Json("""[{"id":2},{"id":1}]"""), content.RootElement));
+        var collection = artifact.GetProperty("dataContract").Deserialize<ResolvedDataContract>(JsonSerializerOptions.Web)!;
+        var record = artifact.GetProperty("recordContract").Deserialize<ResolvedDataContract>(JsonSerializerOptions.Web)!;
+        Assert.AreEqual("array", collection.Schema!.Value.GetProperty("type").GetString());
+        Assert.IsTrue(JsonElement.DeepEquals(Item, collection.Schema.Value.GetProperty("items")));
+        Assert.IsNull(collection.SchemaEvidence);
+        Assert.IsTrue(JsonElement.DeepEquals(Item, record.Schema!.Value));
         Assert.AreEqual("source", artifact.GetProperty("provenance").GetProperty("inputArtifactId").GetString());
     }
 

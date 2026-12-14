@@ -14,14 +14,19 @@ namespace Agentstration.Management.Tests;
 public sealed class KnowledgeMetadataApiTests : ResourceManagementApiTestBase
 {
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task SnapshotAndStatusEndpointsDoNotContactTheContentProvider(bool instance)
+    public async Task SnapshotAndStatusEndpointsDoNotContactTheContentProvider()
     {
         var unavailable = new UnavailablePublications();
         await using var original = Factory();
         await using var factory = original.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
             services.Replace(ServiceDescriptor.Singleton<IStoragePublicationGateway>(unavailable))));
+        await VerifyMetadataEndpointsAsync(factory, instance: false);
+        await VerifyMetadataEndpointsAsync(factory, instance: true);
+        Assert.AreEqual(0, unavailable.Calls);
+    }
+
+    private async Task VerifyMetadataEndpointsAsync(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory, bool instance)
+    {
         var context = await GetBootstrapContextAsync(factory);
         if (instance)
         {
@@ -108,7 +113,6 @@ public sealed class KnowledgeMetadataApiTests : ResourceManagementApiTestBase
         var status = await statusResponse.Content.ReadFromJsonAsync<KnowledgeAccessStatus>();
         Assert.AreEqual("ready", status!.State);
         Assert.AreEqual(KnowledgeContentAvailability.Unknown, status.ContentAvailability);
-        Assert.AreEqual(0, unavailable.Calls);
     }
 
     private sealed class UnavailablePublications : IStoragePublicationGateway

@@ -19,9 +19,8 @@ public sealed partial class DataSourceDatasetTests
     {
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
-        await using var worker = await AwpTestWorker.StartAsync(factory);
-        var inputs = await PrepareAsync(factory.Services);
-        using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(inputs.Context);
+        var callerContext = await GetBootstrapContextAsync(factory);
+        using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(callerContext);
         using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
         await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, false);
         var schema = StructuredStorageFixture.Json(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "nantes-alerts.schema.json")));
@@ -52,6 +51,7 @@ public sealed partial class DataSourceDatasetTests
     [TestMethod]
     public async Task AcquiredResponseEnvelopePublishesAndQueriesNestedAlertsWithoutAnInventedSplit()
     {
+        StructuredStorageFixture.RequirePostgreSql();
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
         await using var worker = await AwpTestWorker.StartAsync(factory);

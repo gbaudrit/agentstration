@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Agentstration.Extensions.LlamaCpp.Tests/Agentstration.Extensions.LlamaCpp.Tests.csproj" />
+  <Project Path="Agentstration.Extensions.LlamaCpp.Integration.Tests/Agentstration.Extensions.LlamaCpp.Integration.Tests.csproj" />
+</Solution>

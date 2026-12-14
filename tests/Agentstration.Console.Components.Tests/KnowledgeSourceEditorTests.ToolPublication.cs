@@ -1,4 +1,10 @@
+using System.Net;
+using System.Net.Http.Json;
+using Agentstration.Identity.Contracts;
+using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
+using Agentstration.Tools;
+using Agentstration.Web.Components;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
@@ -22,27 +28,33 @@ public sealed partial class KnowledgeSourceEditorTests
             .Add(value => value.Name, source.Name));
         DataSourceScreenTestSupport.Select(rendered, "tools");
         rendered.WaitForAssertion(() => Assert.AreEqual(label, rendered.Find("[data-testid=knowledge-publish-tools]").TextContent));
+        Assert.IsEmpty(rendered.FindAll("[data-testid=knowledge-tool-exposure-version]"));
+        rendered.Find("[data-testid=knowledge-publish-tools]").Click();
         Assert.AreEqual("1.0.1", rendered.Find("[data-testid=knowledge-tool-exposure-version]").GetAttribute("value"));
         rendered.Find("[data-testid=knowledge-tool-exposure-version]").Input(" ");
-        Assert.IsTrue(rendered.Find("[data-testid=knowledge-publish-tools]").HasAttribute("disabled"));
+        Assert.IsTrue(rendered.Find("[data-testid=knowledge-confirm-publish-tools]").HasAttribute("disabled"));
         rendered.Find("[data-testid=knowledge-tool-exposure-version]").Input("1.0.0");
-        Assert.IsTrue(rendered.Find("[data-testid=knowledge-publish-tools]").HasAttribute("disabled"));
+        Assert.IsTrue(rendered.Find("[data-testid=knowledge-confirm-publish-tools]").HasAttribute("disabled"));
         Assert.Contains(warning, rendered.Markup);
-        rendered.Find("[data-testid=knowledge-tool-exposure-version]").Input(" 1.0.1 ");
+        rendered.Find("[data-testid=knowledge-tool-exposure-version]").Input(" 2.3.4 ");
         rendered.Find("[data-testid=knowledge-source-approval-option] input").Change(true);
-        rendered.Find("[data-testid=knowledge-publish-tools]").Click();
-        rendered.WaitForAssertion(() => Assert.AreEqual("1.0.1", client.PublishedExposureRequest?.Version));
+        rendered.Find("[data-testid=knowledge-confirm-publish-tools]").Click();
+        rendered.WaitForAssertion(() => Assert.AreEqual("2.3.4", client.PublishedExposureRequest?.Version));
         Assert.IsTrue(client.PublishedExposureRequest!.RequiresApproval);
-        Assert.Contains("1.0.1", rendered.Find("[data-testid=knowledge-tool-exposure-current-version]").TextContent);
-        Assert.AreEqual("1.0.2", rendered.Find("[data-testid=knowledge-tool-exposure-version]").GetAttribute("value"));
+        Assert.Contains("2.3.4", rendered.Find("[data-testid=knowledge-source-tool-exposure] .panel-header").TextContent);
+        Assert.Contains("2.3.4", rendered.Find("[data-testid=page-notification]").TextContent);
+        Assert.IsEmpty(rendered.FindAll("[data-testid=knowledge-tool-exposure-version]"));
         Assert.HasCount(1, rendered.FindAll("[data-testid=knowledge-tool-link]"));
+        Assert.IsTrue(rendered.Find("[data-testid=knowledge-open-toolset]").GetAttribute("href")!.EndsWith("#versions", StringComparison.Ordinal));
 
         client.RejectExposurePublication = true;
         rendered.Find("[data-testid=knowledge-publish-tools]").Click();
-        rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll(".form-alert-danger")));
-        Assert.Contains("1.0.1", rendered.Find("[data-testid=knowledge-tool-exposure-current-version]").TextContent);
-        Assert.AreEqual("1.0.2", rendered.Find("[data-testid=knowledge-tool-exposure-version]").GetAttribute("value"));
-        Assert.IsFalse(rendered.Find("[data-testid=knowledge-publish-tools]").HasAttribute("disabled"));
+        Assert.AreEqual("2.3.5", rendered.Find("[data-testid=knowledge-tool-exposure-version]").GetAttribute("value"));
+        rendered.Find("[data-testid=knowledge-confirm-publish-tools]").Click();
+        rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll("[data-testid=knowledge-tool-publication-dialog] .form-alert-danger")));
+        Assert.Contains("2.3.4", rendered.Find("[data-testid=knowledge-source-tool-exposure] .panel-header").TextContent);
+        Assert.AreEqual("2.3.5", rendered.Find("[data-testid=knowledge-tool-exposure-version]").GetAttribute("value"));
+        Assert.IsFalse(rendered.Find("[data-testid=knowledge-confirm-publish-tools]").HasAttribute("disabled"));
     }
 
     [TestMethod]
@@ -53,10 +65,215 @@ public sealed partial class KnowledgeSourceEditorTests
         var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters
             .Add(value => value.Name, "agentstration-documentation"));
         DataSourceScreenTestSupport.Select(rendered, "tools");
+        rendered.Find("[data-testid=knowledge-tools-published-tab]").Click();
         rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll("[data-testid=knowledge-tool-link]")));
         Assert.IsEmpty(rendered.FindAll("[data-testid=knowledge-publish-tools]"));
         Assert.IsEmpty(rendered.FindAll("[data-testid=knowledge-tool-exposure-version]"));
     }
+
+    [TestMethod]
+    public async Task ToolSetReturnsToTheExactKnowledgeSourceAndIgnoresAReplacement()
+    {
+        var source = ProjectedSource() with { ScopeRef = ResourceScopeRef.Instance };
+        var annotations = new Dictionary<string, string>
+        {
+            ["agentstration.io/knowledge-source"] = source.Name,
+            ["agentstration.io/knowledge-source-uid"] = source.Uid.ToString("D"),
+            ["agentstration.io/knowledge-source-scope"] = ResourceScopeRef.Instance.Value
+        };
+        var toolSet = new ToolSetResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolSet,
+            Metadata = new() { Name = source.Name + ".access", Annotations = annotations },
+            ScopeRef = DataSourceScope,
+            Definition = new() { DisplayName = source.Definition.DisplayName }
+        };
+        using var context = CreateContext(new KnowledgeClientStub(source));
+        context.Services.AddSingleton<IConsoleNavigationContext>(new KnowledgeNavigationContext(DataSourceScope.Value));
+
+        var href = await KnowledgeToolNavigation.SourceHrefAsync(context.Services, toolSet, CancellationToken.None);
+        Assert.AreEqual($"/knowledge-sources/{source.Name}?namespace=default&scopeRef=%2Finstance&context={Uri.EscapeDataString(DataSourceScope.Value)}&toolsView=published#tools", href);
+
+        using var replacementContext = CreateContext(new KnowledgeClientStub(source with { Uid = Guid.NewGuid() }));
+        Assert.IsNull(await KnowledgeToolNavigation.SourceHrefAsync(replacementContext.Services, toolSet, CancellationToken.None));
+    }
+
+    [TestMethod]
+    public async Task PublishedToolActionsReuseTheStandardPreviewAndReadTheExactTool()
+    {
+        using var culture = new TestCultureScope("en-US");
+        var source = ProjectedSource();
+        var ns = ResourceNamespace.Parse("published-tools");
+        var tool = new ToolResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.Tool,
+            Metadata = new() { Name = "published-search", Namespace = ns },
+            ScopeRef = DataSourceScope,
+            Uid = Guid.NewGuid(),
+            Definition = new()
+            {
+                DisplayName = "Published search",
+                ExternalId = "published-search",
+                Enabled = true,
+                Discovery = new() { Available = true, FirstSeenAt = DateTimeOffset.UnixEpoch, LastSeenAt = DateTimeOffset.UnixEpoch },
+                Schema = new()
+                {
+                    Input = System.Text.Json.JsonSerializer.SerializeToElement(new
+                    {
+                        type = "object",
+                        properties = new { snapshotId = new { type = "string" } }
+                    }),
+                    Output = System.Text.Json.JsonSerializer.SerializeToElement(new
+                    {
+                        type = "object",
+                        properties = new { matches = new { type = "array" } }
+                    })
+                }
+            }
+        };
+        var exposure = ExistingExposure();
+        var reference = new ResourceReference(tool.Name, DataSourceScope, ns);
+        var client = new KnowledgeClientStub(source, exposure: exposure with
+        {
+            Operations = [exposure.Operations.Single() with { Tool = reference }]
+        });
+        using var handler = new PublishedToolPreviewHandler(tool);
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = CreateContext(client).WithResourceListContext(new()
+        {
+            Scope = DataSourceScope.Value,
+            Permissions = new HashSet<string> { AuthorizationPermissions.ResourcesRead, AuthorizationPermissions.RunsExecute }
+        });
+        context.Services.AddSingleton<IToolsClient>(new ToolsApiClient(http));
+        await context.Services.GetRequiredService<ConsoleContextState>().EnsureLoadedAsync(CancellationToken.None);
+
+        var rendered = context.Render<KnowledgeSourceDetails>(p => p.Add(v => v.Name, source.Name));
+        DataSourceScreenTestSupport.Select(rendered, "tools");
+        rendered.WaitForElement("[data-testid=knowledge-tools-published-tab]").Click();
+        Assert.IsNull(handler.RequestedTool);
+        Assert.HasCount(1, rendered.FindAll(".knowledge-tools .collection-actions-menu"));
+        Assert.HasCount(1, rendered.FindAll(".knowledge-tools .collection-actions-menu a[href$='#overview']"));
+        Assert.HasCount(1, rendered.FindAll(".knowledge-tools .collection-actions-menu a[href$='#execution']"));
+
+        rendered.Find("[data-testid=knowledge-tool-preview]").Click();
+        rendered.WaitForAssertion(() =>
+        {
+            var preview = rendered.FindComponent<ToolResourcePreview>();
+            Assert.AreEqual(ScopedResourceAddress.Create(DataSourceScope, ns, ToolResourceKinds.Tool, tool.Name), preview.Instance.Address);
+            Assert.AreEqual(tool.Name, handler.RequestedTool?.Segments.Last());
+            Assert.Contains(Uri.EscapeDataString(DataSourceScope.Value), handler.RequestedTool!.Query);
+            Assert.Contains("namespace=published-tools", handler.RequestedTool.Query);
+            Assert.Contains("snapshotId", preview.Find(".tool-contract").TextContent);
+            Assert.Contains("matches", preview.FindAll(".tool-contract")[1].TextContent);
+        });
+        rendered.Find(".resource-preview-heading button").Click();
+        Assert.IsEmpty(rendered.FindComponents<ToolResourcePreview>());
+        Assert.HasCount(1, rendered.FindAll("[data-testid=knowledge-tool-link]"));
+    }
+
+    private sealed class PublishedToolPreviewHandler(ToolResource tool) : HttpMessageHandler
+    {
+        public Uri? RequestedTool { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestedTool = request.RequestUri;
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(tool) };
+            response.Headers.ETag = new("\"tool-preview\"");
+            return Task.FromResult(response);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "51 results", "21 results", "Next")]
+    [DataRow("fr-FR", "51 résultats", "21 résultats", "Suivant")]
+    public void ToolTabsPageTheirFullFilteredLists(string locale, string allResults, string filteredResults, string next)
+    {
+        using var culture = new TestCultureScope(locale);
+        var source = ProjectedSource();
+        var tools = Enumerable.Range(1, 51).Select(index => new KnowledgeToolProposal
+        {
+            Route = $"sample-{index:D2}",
+            DefinitionName = $"sample-tool-{index:D2}",
+            Operation = KnowledgeSourceOperation.Search,
+            DisplayName = $"Sample Tool {index:D2}",
+            Description = "Sample capability",
+            InputSchema = System.Text.Json.JsonSerializer.SerializeToElement(new { type = "object" }),
+            ContractDigest = "sample-contract",
+            Change = index > 30 ? "modified" : "unchanged"
+        }).ToArray();
+        var exposure = ExistingExposure();
+        var operation = exposure.Operations.Single();
+        var proposal = new KnowledgeSourceToolProposal
+        {
+            SourceUid = source.Uid,
+            SourceGeneration = source.Generation,
+            Digest = "sample-proposal",
+            ToolSetName = exposure.ToolSet.Name,
+            Ready = true,
+            Tools = tools
+        };
+        var client = new KnowledgeClientStub(source, exposure: exposure with
+        {
+            Operations = tools.Select(tool => operation with
+            {
+                Proposal = tool,
+                Route = tool.Route,
+                Tool = new ResourceReference(tool.DefinitionName)
+            }).ToArray()
+        })
+        {
+            ToolProposal = proposal
+        };
+        using var context = CreateContext(client);
+        var rendered = context.Render<KnowledgeSourceDetails>(p => p.Add(v => v.Name, source.Name));
+        DataSourceScreenTestSupport.Select(rendered, "tools");
+
+        const string proposedRow = "[data-testid=knowledge-proposed-tool]";
+        const string publishedLink = "[data-testid=knowledge-tool-link]";
+        const string pagerStatus = ".collection-pager [role=status]";
+        const string nextPage = ".collection-pager button:last-child";
+        const string search = ".knowledge-tools input[type=search]";
+
+        rendered.WaitForAssertion(() => Assert.HasCount(20, rendered.FindAll(proposedRow)));
+        Assert.AreEqual(allResults, rendered.Find(pagerStatus).TextContent);
+        Assert.AreEqual(next, rendered.Find(nextPage).TextContent.Trim());
+        rendered.Find(".collection-page-number[aria-label='Page 3']").Click();
+        Assert.HasCount(11, rendered.FindAll(proposedRow));
+
+        client.ToolProposal = proposal with { Tools = tools[..21] };
+        rendered.Find("[data-testid=knowledge-refresh-tools]").Click();
+        rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll(proposedRow)));
+        Assert.Contains("Sample Tool 21", rendered.Find(proposedRow).TextContent);
+        Assert.AreEqual(filteredResults, rendered.Find(pagerStatus).TextContent);
+
+        client.ToolProposal = proposal;
+        rendered.Find("[data-testid=knowledge-refresh-tools]").Click();
+        rendered.WaitForAssertion(() => Assert.AreEqual(allResults, rendered.Find(pagerStatus).TextContent));
+        Assert.Contains("Sample Tool 21", rendered.Find(proposedRow).TextContent);
+        rendered.Find(".knowledge-tools-toolbar select").Change("modified");
+        Assert.HasCount(20, rendered.FindAll(proposedRow));
+        Assert.Contains("Sample Tool 31", rendered.Find(proposedRow).TextContent);
+        Assert.AreEqual(filteredResults, rendered.Find(pagerStatus).TextContent);
+        rendered.Find(nextPage).Click();
+        Assert.Contains("Sample Tool 51", rendered.Find(proposedRow).TextContent);
+        rendered.Find(".collection-pager select").Change("50");
+        Assert.HasCount(21, rendered.FindAll(proposedRow));
+
+        rendered.Find("[data-testid=knowledge-tools-published-tab]").Click();
+        Assert.HasCount(50, rendered.FindAll(publishedLink));
+        Assert.AreEqual(allResults, rendered.Find(pagerStatus).TextContent);
+        rendered.Find(nextPage).Click();
+        Assert.AreEqual("Sample Tool 51", rendered.Find(publishedLink).TextContent);
+        rendered.Find(search).Input("sample-01");
+        Assert.AreEqual("Sample Tool 01", rendered.Find(publishedLink).TextContent);
+        rendered.Find(search).Input("no-matching-tool");
+        Assert.IsEmpty(rendered.FindAll(publishedLink));
+        Assert.IsEmpty(rendered.FindAll(".collection-pager"));
+    }
+
     [TestMethod]
     [DataRow("en-US", "Refresh proposed Tools", "Added")]
     [DataRow("fr-FR", "Actualiser les Tools proposés", "Ajouté")]
@@ -86,19 +303,31 @@ public sealed partial class KnowledgeSourceEditorTests
         var proposed = rendered.Find("[data-testid=knowledge-proposed-tool]").TextContent;
         Assert.Contains(added, proposed);
         Assert.Contains("invoices", proposed);
-        Assert.Contains(source.Uid.ToString(), proposed);
-        Assert.Contains("declared-model-digest", proposed);
-        Assert.Contains("invoiceNumber", proposed);
-        Assert.Contains(locale == "fr-FR" ? "Contribution fixée" : "Fixed contribution", proposed);
+        Assert.IsEmpty(rendered.FindAll("[data-testid=knowledge-tool-link]"));
+        Assert.HasCount(1, rendered.FindAll("[data-testid=knowledge-proposed-tool] .collection-actions-menu"));
+        rendered.Find("[data-testid=knowledge-tool-preview]").Click();
+        var contract = rendered.Find("[data-testid=knowledge-tool-proposal-preview]").TextContent;
+        Assert.Contains(source.Uid.ToString(), contract);
+        Assert.Contains("declared-model-digest", contract);
+        Assert.Contains("invoiceNumber", contract);
+        Assert.Contains(locale == "fr-FR" ? "Contribution fixée" : "Fixed contribution", contract);
+        rendered.Find(".resource-preview-heading button").Click();
+        Assert.IsEmpty(rendered.FindAll("[data-testid=knowledge-tool-proposal-preview]"));
+        rendered.Find("[data-testid=knowledge-tools-published-tab]").Click();
+        Assert.HasCount(1, rendered.FindAll("[data-testid=knowledge-tool-link]"));
+        Assert.IsEmpty(rendered.FindAll("[data-testid=knowledge-proposed-tool]"));
+        rendered.Find("[data-testid=knowledge-tools-proposed-tab]").Click();
         Assert.IsNull(client.PublishedExposureRequest);
         var calls = client.ProposalCalls;
-        client.ToolProposal = client.ToolProposal with { Digest = "proposal-b", Tools = [tool with { Change = "modified", Description = "Changed coverage" }] };
+        client.ToolProposal = client.ToolProposal with { Digest = "proposal-b", Tools = [tool with { Change = "modified", DisplayName = "Changed coverage" }] };
         rendered.Find("[data-testid=knowledge-refresh-tools]").Click();
         rendered.WaitForAssertion(() => Assert.IsGreaterThan(calls, client.ProposalCalls));
         Assert.Contains("Changed coverage", rendered.Find("[data-testid=knowledge-proposed-tool]").TextContent);
-        Assert.Contains("1.0.0", rendered.Find("[data-testid=knowledge-tool-exposure-current-version]").TextContent);
+        Assert.Contains("1.0.0", rendered.Find("[data-testid=knowledge-source-tool-exposure] .panel-header").TextContent);
+        Assert.Contains(locale == "fr-FR" ? "Tools proposés actualisés." : "Proposed Tools refreshed.", rendered.Find("[data-testid=page-notification]").TextContent);
         Assert.IsNull(client.PublishedExposureRequest);
         rendered.Find("[data-testid=knowledge-publish-tools]").Click();
+        rendered.Find("[data-testid=knowledge-confirm-publish-tools]").Click();
         rendered.WaitForAssertion(() => Assert.AreEqual("proposal-b", client.PublishedExposureRequest?.ProposalDigest));
     }
 
