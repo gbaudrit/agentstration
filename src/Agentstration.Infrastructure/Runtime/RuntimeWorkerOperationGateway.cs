@@ -35,6 +35,7 @@ public sealed class RuntimeWorkerOperationGateway(
     IFlowRunEventSink? flowEvents = null,
     ToolResponseCaptures? captures = null,
     ToolExecutionCaptureOptions? captureOptions = null,
+    IEnumerable<IDeferredToolReplayVerifier>? replayVerifiers = null,
     IPersonalAccessTokenExecutionAuthorizer? delegatedExecution = null,
     IRuntimeRunExecutionScope? runtimeExecutionScope = null) : IRuntimeWorkerOperationGateway
 {
@@ -299,12 +300,45 @@ public sealed class RuntimeWorkerOperationGateway(
     private static int? AddCount(int? current, int? next) => current is null ? next : next is null ? current
         : (int)Math.Min(int.MaxValue, (long)current.Value + next.Value);
 
+    public void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments, bool redactPath = false)
+    {
+        try { ToolInputSchemaValidator.Validate(tool.InputSchema, arguments); }
+        catch (ToolInputValidationException exception)
+        {
+            throw new RuntimeGovernedOperationException(exception.Code, "Deferred Tool arguments do not satisfy the published input contract.")
+            {
+                ContractFailure = RuntimeToolInputFailure.Create(exception.Code, tool.Name, redactPath ? null : exception.Path)
+            };
+        }
+    }
+
+    public async ValueTask<bool> CanReplayDeferredToolAsync(RuntimeExecutionMaterial material,
+        RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken)
+    {
+        if (replayVerifiers is null) return false;
+
+        var restriction = await RestoreToolDelegationAsync(material.Delegation,
+            new(material.PrincipalId, material.TenantId, material.WorkspaceId.Value),
+            material.LogicalScopeRef ?? material.ScopeRef, cancellationToken);
+        using var requestScope = material.ScopeRef.Kind == ResourceScopeKind.Workspace
+            && material.ScopeRef.TargetId == material.WorkspaceId.Value
+            ? EnterScope(new FlowRunScope(material.TenantId, material.WorkspaceId, material.PrincipalId)
+            { LogicalScopeRef = material.LogicalScopeRef }, restriction)
+            : EnterScope(material.ScopeRef, material.TenantId, material.PrincipalId);
+        foreach (var verifier in replayVerifiers)
+            if (await verifier.CanReplayAsync(tool, arguments, cancellationToken)) return true;
+        return false;
+    }
+
     public async Task<JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken)
     {
+        var restriction = await RestoreToolDelegationAsync(request.Delegation,
+            new(request.PrincipalId, request.TenantId, request.WorkspaceId.Value),
+            request.LogicalScopeRef ?? request.ExecutionScopeRef, cancellationToken);
         using var requestScope = request.ExecutionScopeRef.Kind == ResourceScopeKind.Workspace
             && request.ExecutionScopeRef.TargetId == request.WorkspaceId.Value
             ? EnterScope(new FlowRunScope(request.TenantId, request.WorkspaceId, request.PrincipalId)
-            { LogicalScopeRef = request.LogicalScopeRef })
+            { LogicalScopeRef = request.LogicalScopeRef }, restriction)
             : EnterScope(request.ExecutionScopeRef, request.TenantId, request.PrincipalId);
         try
         {
@@ -312,8 +346,8 @@ public sealed class RuntimeWorkerOperationGateway(
             {
                 var run = (await flowRunRepository.GetRunExactAsync(request.ExecutionScopeRef, request.RunId, cancellationToken))?.Value
                     ?? throw new RuntimeGovernedOperationException("artifact_processing_scope_invalid", "The processing Flow is unavailable.");
-                await EnsureFlowPatAsync(run.Scope, cancellationToken);
-                using var artifactScope = EnterScope(run.Scope);
+                var artifactRestriction = await EnsureFlowPatAsync(run.Scope, cancellationToken);
+                using var artifactScope = EnterScope(run.Scope, artifactRestriction);
                 return await (artifactProcessing ?? throw new RuntimeGovernedOperationException("artifact_processing_unavailable", "Artifact processing is unavailable."))
                     .ExecuteToolAsync(run, request.Tool.ExternalId!, request.Arguments ?? JsonSerializer.SerializeToElement(new { }), cancellationToken);
             }
@@ -325,7 +359,7 @@ public sealed class RuntimeWorkerOperationGateway(
             {
                 OwnerKind = request.StepExecutionId is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun,
                 ToolCallId = request.ToolCallId.ToString("D"),
-                InvocationId = invocationId,
+                InvocationId = request.DeferredInvocationId is { } deferred ? $"awp-deferred:{deferred:D}" : invocationId,
                 ToolId = request.Tool.Id,
                 ToolNamespace = request.Tool.Namespace,
                 ToolName = request.Tool.Name,
@@ -354,6 +388,10 @@ public sealed class RuntimeWorkerOperationGateway(
                 AgentRevisionId = request.Agent.RevisionId,
                 TransientPayloads = request.TransientPayloads,
                 HasSensitiveArguments = request.TransientPayloads || request.HasSecretInputs,
+                RedactFailureDetails = request.DeferredInvocationId is not null,
+                InvocationOwner = request.InvocationOwner,
+                UsesAuthorityAttemptBudget = request.InvocationOwner is not null,
+                RunDeadline = request.RunDeadline,
                 PersistArguments = request.TransientPayloads ? false : request.PersistArguments,
                 PersistResponse = request.PersistResponse,
                 Arguments = request.Arguments?.Clone()
@@ -371,7 +409,8 @@ public sealed class RuntimeWorkerOperationGateway(
         catch (ToolDefinitionInvocationException exception)
         {
             logger.LogWarning("Governed Tool invocation failed with {ErrorCode}: {ErrorDetail}. ExecutionScope {ExecutionScopeRef}, LogicalScope {LogicalScopeRef}, Run {RunId}, Agent {AgentId}, Tool {ToolId}, ToolCall {ToolCallId}, TurnAttempt {TurnAttemptId}",
-                exception.Code, request.TransientPayloads ? "Ephemeral execution failed." : exception.Message, request.ExecutionScopeRef.Value, request.LogicalScopeRef?.Value,
+                exception.Code, request.TransientPayloads || request.DeferredInvocationId is not null ? exception.Code : exception.Message,
+                request.ExecutionScopeRef.Value, request.LogicalScopeRef?.Value,
                 request.RunId, request.Agent.AgentId, request.Tool.Id, request.ToolCallId, request.TurnAttemptId);
             throw new RuntimeGovernedOperationException(exception.Code, request.TransientPayloads ? "Ephemeral execution failed." : exception.Message, exception)
             { IsPublicDiagnostic = exception.IsPublicDiagnostic && !request.TransientPayloads && !request.HasSecretInputs };
@@ -729,14 +768,31 @@ public sealed class RuntimeWorkerOperationGateway(
                 "The StepDefinition is not present in the assigned Flow snapshot.");
         return (stored.Value, step);
     }
+    private async Task<AuthorizationRestriction?> RestoreToolDelegationAsync(RuntimeExecutionDelegation? delegation,
+        RequestContext caller, ResourceScopeRef scope, CancellationToken cancellationToken)
+    {
+        if (delegation is null) return null;
+        if (delegatedExecution is null)
+            throw new RuntimeExecutionMaterialException("execution_delegation_unavailable", "The Tool delegation cannot be restored.");
+        try
+        {
+            return await delegatedExecution.RestoreAsync(delegation.CredentialId, caller, scope,
+                delegation.Permission ?? AuthorizationPermissions.RunsExecute, cancellationToken);
+        }
+        catch (AuthorizationDeniedException)
+        {
+            throw new RuntimeExecutionMaterialException("execution_delegation_denied", "The Tool delegation is no longer authorized.");
+        }
+    }
+
     private async Task<AuthorizationRestriction?> EnsureFlowPatAsync(FlowRunScope scope, CancellationToken cancellationToken)
     {
         if (scope.DelegatingCredentialId is not { } id) return null;
         try
         {
-            if (scope.DelegatingPermission is { } permission && delegatedExecution is not null)
+            if (delegatedExecution is not null)
                 return await delegatedExecution.RestoreAsync(id, new(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value),
-                    scope.AccessScopeRef, permission, cancellationToken);
+                    scope.AccessScopeRef, scope.DelegatingPermission ?? AuthorizationPermissions.RunsExecute, cancellationToken);
             await flowExecutionScope.ValidateAsync(scope, cancellationToken);
             return null;
         }

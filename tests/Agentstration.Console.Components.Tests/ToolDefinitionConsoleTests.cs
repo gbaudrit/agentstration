@@ -191,6 +191,30 @@ public sealed partial class ToolDefinitionConsoleTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "The total timeout must cover a full attempt")]
+    [DataRow("fr-FR", "Le délai total doit couvrir une tentative complète")]
+    public async Task ExecutionPolicyRejectsAShortBudgetAndSavesTheConfiguredPolicy(string locale, string validation)
+    {
+        using var culture = new TestCultureScope(locale);
+        var client = new DefinitionClient { Resource = SavedDefinition() };
+        using var context = SavedContext(client);
+        var cut = context.Render<ToolDefinitionEditor>(parameters => parameters.Add(page => page.Name, client.Resource!.Name));
+        await Select(cut, "definition/configuration");
+        cut.Find("select[data-testid=tool-execution-mode]").Change("Deferred");
+        cut.Find("input[data-testid=tool-total-timeout]").Change("10");
+        await cut.Find("#tool-definition-resource-form").SubmitAsync();
+        Assert.IsNull(client.Updated);
+        Assert.Contains(validation, cut.Markup);
+
+        cut.Find("input[data-testid=tool-total-timeout]").Change("600");
+        await cut.Find("#tool-definition-resource-form").SubmitAsync();
+        Assert.IsNotNull(client.Updated);
+        Assert.AreEqual(ToolExecutionMode.Deferred, client.Updated.Properties.Execution.Mode);
+        Assert.AreEqual(TimeSpan.FromSeconds(90), client.Updated.Properties.Execution.AttemptTimeout);
+        Assert.AreEqual(TimeSpan.FromMinutes(10), client.Updated.Properties.Execution.TotalTimeout);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task ManagedAndInheritedDefinitionsKeepASavedOverviewWithoutMutationCommands(bool managed)

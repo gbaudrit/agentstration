@@ -1,0 +1,260 @@
+using System.Text.Json;
+using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Agentstration.Runtime.Tests;
+
+public sealed partial class RuntimeWorkerAssignmentTests
+{
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task LosingTheSuspensionRequestBeforeCommitLeavesTheWorkerLeaseInForce(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        using var request = new CancellationTokenSource();
+        var suspension = await PrepareSuspensionAsync(fixture, beforeResolve: request.Cancel);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => suspension.SendAsync(request.Token));
+
+        var unchanged = (await fixture.Assignments.GetAsync(Workspace, fixture.AssignmentId, default))!.Value;
+        Assert.AreEqual(RuntimeAssignmentState.Assigned, unchanged.State);
+        Assert.IsEmpty(unchanged.Checkpoints);
+        Assert.IsNull(unchanged.DeferredBatch);
+        Assert.AreEqual(RuntimeRunState.Running, (await fixture.Runs.GetAsync(Workspace, fixture.RunId, default))!.Value.Status.State);
+        fixture.Clock.Advance(unchanged.CurrentAttempt!.LeaseExpiresAt - fixture.Clock.GetUtcNow() + TimeSpan.FromSeconds(1));
+        var expired = (await fixture.Service.ExpireLeasesAsync(10, default)).Single();
+        Assert.AreEqual(RuntimeRunState.Failed, expired.RunState);
+        Assert.AreEqual("worker_lost", expired.Assignment.CurrentAttempt!.ErrorCode);
+        Assert.AreEqual(0, fixture.Operations.ToolInvocations);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task LostSuspensionAcknowledgementCanBeReplayedAfterAuthorityRestart(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        DeferredSuspension suspension;
+        Guid workId;
+        await using (var first = await database.OpenAsync())
+        {
+            suspension = await PrepareSuspensionAsync(first);
+            _ = await suspension.SendAsync(default); // Simulate losing the response after the authority committed it.
+            var stored = (await first.Assignments.GetAsync(Workspace, first.AssignmentId, default))!.Value;
+            workId = stored.DeferredBatch!.Calls.Single().Id;
+        }
+
+        await using var restarted = await database.OpenAsync();
+        var replay = suspension with { Execution = SuspensionExecution(restarted, suspension.Materials) };
+        var acknowledgement = await replay.SendAsync(default);
+        Assert.AreEqual(suspension.CheckpointId, acknowledgement.CheckpointId);
+        Assert.AreEqual(JsonValueKind.Null, acknowledgement.Payload.ValueKind);
+        var changed = replay with { Payload = JsonSerializer.SerializeToElement(new { session = "different" }) };
+        await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() => changed.SendAsync(default));
+        await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() =>
+            restarted.Service.HeartbeatAsync(suspension.Proof, default));
+        var history = (await restarted.Assignments.GetAsync(Workspace, suspension.Proof.AssignmentId, default))!.Value;
+        Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, history.State);
+        Assert.AreEqual(RuntimeAssignmentAttemptState.Suspended, history.Attempts.Single().State);
+        Assert.AreEqual(suspension.CheckpointId, history.Checkpoints.Single().CheckpointId);
+        var call = history.DeferredBatch!.Calls.Single();
+        Assert.AreEqual(workId, call.Id);
+        Assert.AreEqual(suspension.Call.CallId, call.CallId);
+        Assert.AreEqual(1, suspension.Materials.Resolutions);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RevokedApproverCannotCauseAnEffectAfterADurableDecision(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        var suspension = await PrepareSuspensionAsync(fixture, requiresApproval: true);
+        await suspension.SendAsync(default);
+        var approver = Guid.NewGuid();
+        var approval = (await fixture.Service.ListToolInputsAsync(suspension.Proof.ExecutionScopeRef, fixture.RunId, default)).Single();
+        var credentialId = Guid.NewGuid();
+        var answer = await fixture.Service.RespondToToolInputAsync(suspension.Proof.ExecutionScopeRef, fixture.RunId,
+            approval.Id, approver, true, default, credentialId);
+        Assert.IsNull(answer.Decision?.Authority);
+        var checkedPrincipals = new List<Guid>();
+        var scopes = new ControlledExecutionScope((scope, _) =>
+        {
+            checkedPrincipals.Add(scope.PrincipalId);
+            if (scope.PrincipalId == approver)
+            {
+                Assert.AreEqual(credentialId, scope.DelegatingCredentialId);
+                throw new RuntimeRunValidationException("runtime_run_forbidden", "The approval credential was revoked.");
+            }
+            return ValueTask.CompletedTask;
+        });
+
+        await DeferredExecutor(fixture, suspension.Materials, scopes).DrainAsync(default);
+
+        CollectionAssert.AreEqual(new[] { approver }, checkedPrincipals);
+        Assert.AreEqual(0, fixture.Operations.ToolInvocations);
+        var result = (await fixture.Assignments.GetAsync(Workspace, fixture.AssignmentId, default))!.Value;
+        Assert.AreEqual(RuntimeAssignmentState.Pending, result.State);
+        var call = result.DeferredBatch!.Calls.Single();
+        Assert.AreEqual("deferred_tool_approval_unauthorized", call.OutcomeCode);
+        using var body = JsonDocument.Parse(call.ProtectedResult!);
+        Assert.AreEqual("error", body.RootElement.GetProperty("state").GetString());
+        var events = await fixture.Runs.ListEventsAsync(Workspace, fixture.RunId, 0, default);
+        Assert.AreEqual("deferred_tool_approval_unauthorized",
+            events.Single(value => value.DeferredTool?.ErrorCode is not null).DeferredTool!.ErrorCode);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CancellationWhileTheApprovedAttemptRevalidatesPreventsTheEffect(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        var suspension = await PrepareSuspensionAsync(fixture, requiresApproval: true);
+        await suspension.SendAsync(ct);
+        var approver = Guid.NewGuid();
+        var approval = (await fixture.Service.ListToolInputsAsync(suspension.Proof.ExecutionScopeRef, fixture.RunId, ct)).Single();
+        await fixture.Service.RespondToToolInputAsync(suspension.Proof.ExecutionScopeRef, fixture.RunId, approval.Id, approver, true, ct);
+        var revalidating = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scopes = new ControlledExecutionScope(async (scope, token) =>
+        {
+            if (scope.PrincipalId != approver) return;
+            revalidating.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        });
+
+        var dispatch = DeferredExecutor(fixture, suspension.Materials, scopes).DrainAsync(ct);
+        try
+        {
+            await revalidating.Task.WaitAsync(ct);
+            await fixture.Service.RequestCancellationAsync(Workspace, fixture.AssignmentId, ct);
+        }
+        finally
+        {
+            await dispatch;
+        }
+
+        Assert.AreEqual(0, fixture.Operations.ToolInvocations);
+        var stored = (await fixture.Assignments.GetAsync(Workspace, fixture.AssignmentId, ct))!.Value;
+        Assert.AreEqual(RuntimeAssignmentState.Cancelled, stored.State);
+        Assert.AreEqual(RuntimeRunState.Cancelled, (await fixture.Runs.GetAsync(Workspace, fixture.RunId, ct))!.Value.Status.State);
+        Assert.IsNull(stored.DeferredBatch!.Calls.Single().ProtectedResult);
+        Assert.IsNull(await fixture.ClaimAsync(Guid.NewGuid(), Guid.NewGuid()));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CancellationMakesAnApprovalWithThePreviousAssignmentRevisionIneligible(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        var suspension = await PrepareSuspensionAsync(fixture, requiresApproval: true);
+        await suspension.SendAsync(default);
+        var beforeCancellation = (await fixture.Assignments.GetAsync(Workspace, fixture.AssignmentId, default))!;
+        var pendingCall = beforeCancellation.Value.DeferredBatch!.Calls.Single();
+
+        await fixture.Service.RequestCancellationAsync(Workspace, fixture.AssignmentId, default);
+
+        var decision = new RuntimeDeferredToolDecision(true, Guid.NewGuid(), fixture.Clock.GetUtcNow());
+        Assert.IsFalse(await fixture.Assignments.TryResolveDeferredApprovalAsync(beforeCancellation, pendingCall.Id, decision, default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => fixture.Service.RespondToToolInputAsync(
+            suspension.Proof.ExecutionScopeRef, fixture.RunId, pendingCall.Id, decision.PrincipalId, true, default));
+        var scopes = new ControlledExecutionScope((_, _) => throw new AssertFailedException("A cancelled approval must not be revalidated."));
+        await DeferredExecutor(fixture, suspension.Materials, scopes).DrainAsync(default);
+        Assert.AreEqual(0, fixture.Operations.ToolInvocations);
+        Assert.AreEqual(RuntimeRunState.Cancelled, (await fixture.Runs.GetAsync(Workspace, fixture.RunId, default))!.Value.Status.State);
+        Assert.IsNull(await fixture.ClaimAsync(Guid.NewGuid(), Guid.NewGuid()));
+    }
+
+    private static async Task<DeferredSuspension> PrepareSuspensionAsync(AssignmentFixture fixture, bool requiresApproval = false,
+        Action? beforeResolve = null)
+    {
+        fixture.Operations.AllowDeferredValidation = true;
+        var deadline = fixture.Clock.GetUtcNow().AddMinutes(2);
+        await fixture.CreateAssignmentAsync(runDeadline: deadline, materialVersion: RuntimeDeferredToolProtocol.MaterialVersion);
+        var claim = await fixture.ClaimRequiredAsync();
+        var assignment = claim.Assignment;
+        var arguments = JsonSerializer.SerializeToElement(new { });
+        var tool = new RuntimeExecutionToolMaterial("fixture-tool", default, "Fixture Tool", null, arguments, null, requiresApproval, null, null, null)
+        {
+            Uid = Guid.NewGuid(),
+            Generation = 1,
+            Execution = new(true, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(60))
+        };
+        var agent = new RuntimeExecutionAgentMaterial("agent", "agent", Guid.NewGuid(), "agent", 1, "revision", "digest",
+            "prompt-agent", "Agent", "", "", "deterministic", default, [tool]);
+        var material = new RuntimeDirectAgentExecutionMaterial(assignment.ExecutionMaterialId, assignment.ExecutionMaterialVersion,
+            assignment.ExecutionMaterialDigest, assignment.WorkspaceId, assignment.TenantId, Guid.NewGuid(), assignment.TargetRunId,
+            new() { Messages = [new(RuntimeMessageRole.User, "test")] }, new(), agent)
+        {
+            RunDeadline = deadline,
+            DeferredToolIds = [tool.Id]
+        };
+        var materials = new ControlledSuspensionMaterials(material, beforeResolve);
+        var turn = await fixture.Service.OpenTurnAsync(claim.Ownership, fixture.RunId, null, "agent", default);
+        return new(SuspensionExecution(fixture, materials), materials, claim.Ownership, Guid.NewGuid().ToString("N"),
+            JsonSerializer.SerializeToElement(new { session = "fixture" }),
+            new(tool.Id, "original-provider-call", turn.Id, turn.AttemptId, arguments));
+    }
+
+    private static RuntimeWorkerExecutionService SuspensionExecution(AssignmentFixture fixture, ControlledSuspensionMaterials materials) =>
+        new(fixture.Service, materials, fixture.Operations, new(), fixture.LeaseGuards, new FixturePayloads(), fixture.Clock);
+
+    private static RuntimeDeferredToolExecutor DeferredExecutor(AssignmentFixture fixture, ControlledSuspensionMaterials materials,
+        IRuntimeRunExecutionScope scopes) =>
+        new(fixture.Assignments, materials, fixture.Operations, new FixturePayloads(), fixture.Availability, fixture.LeaseGuards,
+            scopes, fixture.Clock, NullLogger<RuntimeDeferredToolExecutor>.Instance);
+
+    private sealed record DeferredSuspension(RuntimeWorkerExecutionService Execution, ControlledSuspensionMaterials Materials,
+        RuntimeAssignmentOwnershipProof Proof, string CheckpointId, JsonElement Payload, RuntimeDeferredToolCall Call)
+    {
+        public Task<RuntimeAssignmentCheckpoint> SendAsync(CancellationToken ct) =>
+            Execution.SuspendForToolAsync(Proof, CheckpointId, RuntimeDeferredToolProtocol.CheckpointSchema, Materials.Material.Digest, Payload, [Call], ct);
+    }
+
+    private sealed class ControlledSuspensionMaterials(RuntimeDirectAgentExecutionMaterial material, Action? beforeResolve)
+        : IRuntimeExecutionMaterialResolver
+    {
+        public RuntimeDirectAgentExecutionMaterial Material => material;
+        public int Resolutions { get; private set; }
+        public Task ValidateDelegationAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
+        {
+            Resolutions++;
+            beforeResolve?.Invoke();
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult<RuntimeExecutionMaterial>(material);
+        }
+
+        public Task<RuntimeFlowStepMaterial> ResolveStepAsync(RuntimeWorkerAssignment assignment, string flowRunId,
+            string flowVersion, string flowDefinitionHash, string stepDefinitionId, CancellationToken cancellationToken) =>
+            throw new AssertFailedException("Unexpected Flow step.");
+    }
+
+    private sealed class ControlledExecutionScope(Func<RuntimeRunScope, CancellationToken, ValueTask> validate)
+        : IRuntimeRunExecutionScope
+    {
+        public ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => validate(scope, cancellationToken);
+        public ValueTask ValidateToolInputResponseAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => validate(scope, cancellationToken);
+        public ValueTask ValidateDeleteAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => throw new AssertFailedException("Unexpected Run deletion.");
+        public IDisposable Enter(RuntimeRunScope scope) => throw new AssertFailedException("Unexpected execution scope.");
+    }
+
+    // These cases qualify the authority and store transitions. AWP tests cover the real payload protector.
+    private sealed class FixturePayloads : IRuntimeDeferredPayloadProtector
+    {
+        public string Protect(ResourceScopeRef scope, RuntimeAssignmentId assignment, string purpose, JsonElement value) => value.GetRawText();
+        public JsonElement Unprotect(ResourceScopeRef scope, RuntimeAssignmentId assignment, string purpose, string value) =>
+            JsonSerializer.Deserialize<JsonElement>(value);
+    }
+}

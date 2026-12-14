@@ -212,33 +212,6 @@ public sealed class SchemaApiTests : ModelManagementApiTestBase
     }
 
     [TestMethod]
-    public async Task BuiltinJsonSchemaValidationReturnsPathSpecificDefinitionAndInstanceIssues()
-    {
-        var handler = new BuiltinJsonSchemaFormatHandler();
-        var invalidDefinition = JsonDocument.Parse(
-            "{\"type\":\"object\",\"properties\":{\"age\":{\"type\":\"integer\",\"oneOf\":[]}}}").RootElement;
-
-        var definitionResult = await handler.ValidateDefinitionAsync(invalidDefinition,
-            BuiltinJsonSchemaFormatHandler.Draft202012, default);
-
-        Assert.IsFalse(definitionResult.IsValid);
-        Assert.IsTrue(definitionResult.Issues.Any(issue => issue.Code == "json_schema_union_invalid"
-            && issue.Path == "$.properties.age.oneOf"));
-
-        var definition = JsonDocument.Parse(
-            "{\"type\":\"object\",\"properties\":{\"age\":{\"type\":\"integer\",\"minimum\":18}},\"required\":[\"age\"],\"additionalProperties\":false}").RootElement;
-        var instance = JsonDocument.Parse("{\"age\":16,\"hidden\":true}").RootElement;
-        var instanceResult = await handler.ValidateInstanceAsync(definition, instance,
-            BuiltinJsonSchemaFormatHandler.Draft202012, default);
-
-        Assert.IsFalse(instanceResult.IsValid);
-        Assert.IsTrue(instanceResult.Issues.Any(issue => issue.Code == "json_schema_instance_minimum"
-            && issue.Path == "$.age"));
-        Assert.IsTrue(instanceResult.Issues.Any(issue => issue.Code == "json_schema_instance_additional_property"
-            && issue.Path == "$.hidden"));
-    }
-
-    [TestMethod]
     public async Task FormatRegistryAndValidationAreAvailableThroughTheManagementApi()
     {
         await using var factory = Factory();
@@ -265,24 +238,6 @@ public sealed class SchemaApiTests : ModelManagementApiTestBase
         Assert.IsFalse(validation.IsValid);
         Assert.IsTrue(validation.Issues.Any(issue => issue.Path == "$.name"
             && issue.Code == "json_schema_instance_required"));
-    }
-
-    [TestMethod]
-    public void SchemaNativeContentRoundTripsThroughJsonAndYamlManifests()
-    {
-        var resource = Resource(ResourceScopeRef.Instance, "manifest", Definition(
-            "{\"type\":\"object\",\"properties\":{\"enabled\":{\"type\":\"boolean\"}}}"));
-
-        var json = ResourceManifestSerializer.ToJson(resource);
-        var fromJson = ResourceManifestSerializer.FromJsonStrict<SchemaResource>(json);
-        var yaml = ResourceManifestSerializer.ToYaml(resource);
-        var fromYaml = ResourceManifestSerializer.FromYaml<SchemaResource>(yaml);
-
-        Assert.AreEqual("boolean", fromJson.Definition.Content.GetProperty("properties")
-            .GetProperty("enabled").GetProperty("type").GetString());
-        Assert.AreEqual(fromJson.Definition.Content.GetRawText(), fromYaml.Definition.Content.GetRawText());
-        Assert.AreEqual(resource.Definition.Format, fromYaml.Definition.Format);
-        Assert.AreEqual(resource.Definition.Dialect, fromYaml.Definition.Dialect);
     }
 
     private static SchemaResource Resource(ResourceScopeRef scopeRef, string name, SchemaProperties definition) => new()

@@ -31,15 +31,32 @@ public sealed partial class KnowledgeSourceToolExposureService(
     ICurrentRequestContext requestContext,
     IRequestContextScopeFactory requestScopes,
     ISecurityAuditWriter audit,
+    IScopedAuthorizationService authorization,
     IKnowledgeAccessToolResolver? nativeTools = null, KnowledgeSnapshotService? snapshots = null,
     KnowledgeToolMetadataService? metadata = null, IDataSpacePublicationQuery? structured = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly ToolExecutionPolicy ImmediateExecution = new();
+    private static readonly ToolExecutionPolicy DeferredExecution = new() { Mode = ToolExecutionMode.Deferred };
+
+    private static ToolExecutionPolicy ExecutionFor(KnowledgeSourceOperation operation) => operation switch
+    {
+        KnowledgeSourceOperation.Read or KnowledgeSourceOperation.SearchRegex or KnowledgeSourceOperation.StructuredQuery => DeferredExecution,
+        _ => ImmediateExecution
+    };
     private const string KnowledgeSourceUidAnnotation = "agentstration.io/knowledge-source-uid";
 
     public async Task<StoredResource<KnowledgeSourceToolExposureResource>?> GetAsync(
         KnowledgeSourceId id,
         CancellationToken cancellationToken)
+    {
+        var scope = KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? CurrentWorkspaceScope();
+        await authorization.EnsureAsync(KnowledgePermissions.ReadToolExposure, scope, cancellationToken);
+        return await GetCoreAsync(id, cancellationToken);
+    }
+
+    private async Task<StoredResource<KnowledgeSourceToolExposureResource>?> GetCoreAsync(
+        KnowledgeSourceId id, CancellationToken cancellationToken)
     {
         var administrative = KnowledgeOperationalRead.AdministrativeContext(requestContext);
         var source = administrative is null ? null
@@ -61,11 +78,12 @@ public sealed partial class KnowledgeSourceToolExposureService(
         var administrative = KnowledgeOperationalRead.AdministrativeContext(requestContext);
         var executionScope = administrative is null ? CurrentWorkspaceScope() : ResourceScopeRef.Workspace(administrative.WorkspaceId);
         var scopeRef = KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? executionScope;
+        await authorization.EnsureAsync(KnowledgePermissions.PublishToolExposure, scopeRef, cancellationToken);
         var source = await sources.ResolveForUseAsync(id, scopeRef, cancellationToken);
         var readiness = await sources.GetReadinessForUseAsync(id, scopeRef, cancellationToken);
         if (!readiness.Ready)
             throw new KnowledgeSourceValidationException("knowledge_source_not_ready", "Only a ready KnowledgeSource can be exposed as Tools.");
-        var proposal = await ProposeAsync(id, cancellationToken);
+        var proposal = await ProposeCoreAsync(id, scopeRef, cancellationToken);
         if (proposalDigest is not null && proposalDigest != proposal.Digest)
             throw new KnowledgeSourceValidationException("knowledge_tool_proposal_stale", "The Tool proposal changed. Refresh and review it before publication.");
         if (proposal.Issues.FirstOrDefault(issue => issue is "knowledge_source_tool_set_conflict" or "knowledge_source_tool_definition_conflict") is { } conflict)
@@ -129,6 +147,7 @@ public sealed partial class KnowledgeSourceToolExposureService(
                     DisplayName = candidate.DisplayName,
                     Description = candidate.Description,
                     RequiresApproval = requiresApproval,
+                    Execution = ExecutionFor(operation),
                     Target = targets[operation],
                     InputEnvelope = "request",
                     Bindings = [new LiteralToolArgumentBinding
@@ -147,7 +166,7 @@ public sealed partial class KnowledgeSourceToolExposureService(
                         ? new ToolArgumentBinding[] { new LiteralToolArgumentBinding { Path = "/request/exposure", Value = JsonSerializer.SerializeToElement(exposureName, Json) },
                             new LiteralToolArgumentBinding { Path = "/request/exposureScope", Value = JsonSerializer.SerializeToElement(scopeRef.Value, Json) } } : []]
                 }
-            }, current?.ETag, current is null, cancellationToken);
+            }, current?.ETag, current is null, cancellationToken, KnowledgePermissions.PublishToolExposure);
 
             var toolName = AgentstrationToolProvider.ToolResourceName(ToolDefinitionService.VersionName(definitionName, version));
             var tool = new ResourceReference(toolName, scopeRef, source.Value.Namespace);
@@ -180,7 +199,7 @@ public sealed partial class KnowledgeSourceToolExposureService(
             Proposal = proposal,
             Operations = operations
         };
-        _ = await scopeOperations.WriteAsync(evidence, scopeRef, AuthorizationPermissions.ResourcesWrite,
+        _ = await scopeOperations.WriteAsync(evidence, scopeRef, KnowledgePermissions.PublishToolExposure,
             token => store.CreateImmutableAsync(evidence, token), cancellationToken);
 
         var toolSetDefinition = new ToolSetProperties
@@ -206,20 +225,21 @@ public sealed partial class KnowledgeSourceToolExposureService(
                     Annotations = new Dictionary<string, string>
                     {
                         ["agentstration.io/knowledge-source"] = source.Value.Name,
-                        [KnowledgeSourceUidAnnotation] = source.Value.Uid.ToString("D")
+                        [KnowledgeSourceUidAnnotation] = source.Value.Uid.ToString("D"),
+                        ["agentstration.io/knowledge-source-scope"] = source.Value.ScopeRef!.Value.Value
                     }
                 },
                 ScopeRef = scopeRef,
                 Definition = toolSetDefinition
-            }, cancellationToken);
+            }, cancellationToken, KnowledgePermissions.PublishToolExposure);
         }
         else
         {
-            _ = await toolSets.PutAsync(source.Value.Namespace, toolSetName, toolSetDefinition,
-                existingToolSet.ETag, cancellationToken);
+            _ = await toolSets.PutExactAsync(scopeRef, source.Value.Namespace, toolSetName, toolSetDefinition,
+                existingToolSet.ETag, cancellationToken, KnowledgePermissions.PublishToolExposure);
         }
 
-        var existing = await GetAsync(id, cancellationToken);
+        var existing = await GetCoreAsync(id, cancellationToken);
         var exposure = new KnowledgeSourceToolExposureResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -238,10 +258,11 @@ public sealed partial class KnowledgeSourceToolExposureService(
             ToolSetVersion = version,
             Operations = operations
         };
+        ResourceScopePolicy.EnsureAllowed(exposure, executionScope);
+        // Exposure state is stored in the operational Workspace of the authorized logical scope.
         StoredResource<KnowledgeSourceToolExposureResource> stored;
         using (administrative is null ? null : requestScopes.Push(administrative))
-            stored = await scopeOperations.WriteAsync(exposure, executionScope, AuthorizationPermissions.ResourcesWrite,
-                token => store.PutExactAsync(executionScope, exposure, existing?.ETag, existing is null, token), cancellationToken);
+            stored = await store.PutExactAsync(executionScope, exposure, existing?.ETag, existing is null, cancellationToken);
         await audit.WriteAsync(new(SecurityAuditActions.KnowledgeSourceToolExposurePublished,
             WorkspaceId: executionScope.TargetId), cancellationToken);
         return stored;

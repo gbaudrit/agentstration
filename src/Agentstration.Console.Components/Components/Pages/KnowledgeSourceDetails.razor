@@ -6,12 +6,14 @@
 @inject NavigationManager Navigation
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ToolDetailsStrings> ToolLabels
 
 <PageTitle>@(source?.Definition.DisplayName ?? Name) · Agentstration</PageTitle>
 @{ var presentations = Presentations; }
 <ConsoleResourceDetailsTemplate CollectionHref="/knowledge-sources" CollectionLabel="@T("Title")" Resource="source" RequestedAddress="@ResourceAddress.Create(SourceNamespace, KnowledgeResourceKinds.KnowledgeSource, Name)"
     ResourceIdentity="@($"{loadedKey}|{source?.Uid}")" Name="@(source?.Definition.DisplayName ?? Name)" ResourceType="@T("KnowledgeSource")" Domain="knowledge" IconName="database"
-    Description="@source?.Definition.Description" SectionState="sectionState" SectionPresentations="presentations" DefinitionSections="DefinitionSections" AdditionalSections="BusinessSections" LoadState="loadState"
+    Description="@source?.Definition.Description" SectionState="sectionState" SelectionChanged="CloseToolPreviewOutsideTools" SectionPresentations="presentations" DefinitionSections="DefinitionSections" AdditionalSections="BusinessSections" LoadState="loadState"
     OnRetry="RefreshResourceAsync" OnRefresh="RefreshResourceAsync" HasDraft="HasDraft" HasAdditionalDraft="businessTouched" Busy="@(busy || resourceRefreshing)"
     DefinitionReadOnlyReason="@(CanEdit ? null : ResourceReadOnlyReason.InsufficientPermissions)" Feedback="Feedback"
     Enabled="source?.Definition.Enabled" EnabledChanged="ToggleEnabledAsync" EnabledDisabled="@(!CanEdit || busy || resourceRefreshing)" EnabledTestId="knowledge-source-enabled"
@@ -64,25 +66,39 @@
 
     <DefinitionContent Context="path"><KnowledgeSourceEditor @ref="editor" Name="@Name" Namespace="@Namespace" ScopeRef="@ScopeRef" Embedded="true" Snapshot="snapshot" SectionState="sectionState" SectionPresentations="presentations"
         SectionRequested="ShowSection" DraftChanged="value => definitionDirty = value" ReadOnly="@(!CanEdit || resourceRefreshing)" Saved="SourceProjectionSaved" ResourceUnavailable="EditorUnavailable" DiscardRevision="discardRevision" /></DefinitionContent>
-    <AdditionalContent Context="path"><div @oninput="() => businessTouched = true" @onchange="() => businessTouched = true">@BusinessContent(path)</div></AdditionalContent>
+    <AdditionalContent Context="path">
+        @if (path == "tools") { @ToolsContent }
+        else { <div @oninput="() => businessTouched = true" @onchange="() => businessTouched = true">@BusinessContent(path)</div> }
+    </AdditionalContent>
     <DraftActions><button class="text-button" type="button" disabled="@(busy || resourceRefreshing)" @onclick="DiscardAsync">@T("DiscardDraft")</button>
         @if (sectionState.Is("yaml")) { <button class="button-primary" type="button" data-testid="knowledge-source-yaml-save" @onclick="SaveRawAsync" disabled="@(busy || DefinitionDirty || !CanEdit)">@T("SaveYaml")</button> }
         else { <button class="button-primary" type="submit" form="knowledge-source-definition" disabled="@(busy || !CanEdit)">@T("Save")</button> }
     </DraftActions>
 </ConsoleResourceDetailsTemplate>
+@ToolPreview
+<PageNotification Message="@toolNotice" OnDismiss="() => toolNotice = null" Clock="Clock" />
 <ConfirmationDialog IsOpen="@confirmDelete" Title="@T("DeleteSource")" Message="@T("DeleteSourceHelp")" ConfirmLabel="@T("ConfirmDelete")" OnConfirm="DeleteAsync" OnCancel="() => confirmDelete = false" TestId="knowledge-source-delete-dialog" />
 
 @code {
     [Parameter] public string Name { get; set; } = string.Empty;
     [SupplyParameterFromQuery(Name = "namespace")] public string? Namespace { get; set; }
     [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeRef { get; set; }
+    [SupplyParameterFromQuery(Name = "toolsView")] public string? ToolsView { get; set; }
     private readonly CancellationTokenSource cancellation = new();
     private KnowledgeSourceResource? source;
     private KnowledgeSourceReadiness? readiness;
     private KnowledgeSourceToolExposureResource? exposure;
     private KnowledgeSourceToolProposal? toolProposal;
-    private bool refreshingTools;
-    private string? proposalError;
+    private const string ProposedToolsView = "proposed";
+    private const string PublishedToolsView = "published";
+    private const string ToolChangeFilter = "change";
+    private bool refreshingTools, publicationOpen;
+    private string toolsView = ProposedToolsView;
+    private CollectionQuery toolsQuery = new();
+    private string? proposalError, publicationError, toolNotice;
+    private KnowledgeToolProposal? selectedContract;
+    private ResourceReference? selectedPublishedTool;
+    private ScopedResourceAddress? selectedToolAddress;
     private IReadOnlyList<KnowledgeProjectionResource> projections = [];
     private KnowledgeProjectionResource? selectedProjection;
     private IReadOnlyList<KnowledgeSnapshotView> snapshots = [];
@@ -121,12 +137,16 @@
     private string? etag, message, rawError;
     private ResourceNamespace SourceNamespace => Agentstration.Resources.ResourceNamespace.Parse(Namespace);
     private bool CanManage => source is not null && ResourceOwnershipContext.CanManage(source.ScopeRef, Services);
-    private bool CanPublishTools => interactive && CanManage && readiness?.Ready == true && toolProposal?.Ready == true && !busy && !refreshingTools && !string.IsNullOrWhiteSpace(version)
-        && (exposure is null || !string.Equals(version.Trim(), exposure.ToolSetVersion, StringComparison.Ordinal));
-    private string ToolSetUrl => exposure is null ? "/tools/sets" : ScopedToolUrl(
-        exposure.ToolSet.Resolve(SourceNamespace, ToolResourceKinds.ToolSet).Namespace.IsDefault
-            ? $"/tools/sets/{Uri.EscapeDataString(exposure.ToolSet.Name)}"
-            : $"/tools/sets/{Uri.EscapeDataString(exposure.ToolSet.Name)}?namespace={Uri.EscapeDataString((exposure.ToolSet.Namespace ?? SourceNamespace).Value)}", exposure.ToolSet.ScopeRef);
+    private bool CanOpenToolPublication => interactive && CanManage && readiness?.Ready == true
+        && toolProposal?.Ready == true && !busy && !refreshingTools && !resourceRefreshing;
+    private bool VersionAlreadyPublished => exposure is not null && string.Equals(version.Trim(), exposure.ToolSetVersion, StringComparison.Ordinal);
+    private bool CanPublishTools => publicationOpen && CanOpenToolPublication && !string.IsNullOrWhiteSpace(version) && !VersionAlreadyPublished;
+    private string ToolPublicationTitle => T(exposure is null ? "PublishExposure" : "PublishNewExposureVersion");
+    private IReadOnlyList<ResourcePageTab> ToolTabs =>
+        [new(ProposedToolsView, T("ProposedToolsCount", toolProposal?.Tools.Count ?? 0), "knowledge-tools-proposed-tab"),
+         new(PublishedToolsView, T("PublishedToolsCount", exposure?.Operations.Count ?? 0), "knowledge-tools-published-tab")];
+    private string ToolSetUrl(KnowledgeSourceToolExposureResource published) =>
+        ToolResourceUrl(published.ToolSet, "/tools/sets", ToolResourceKinds.ToolSet) + "#versions";
     private bool IsUnresolvedDraft => source is { Definition.Enabled: false, Composition: null };
     private bool CanStartProjection => interactive && readiness?.Ready == true && projectionParametersValid && !busy && !HasActiveProjection;
     private JsonElement? ProjectionParametersSchema => JsonSchemaInputSchema.ObjectProperty(
@@ -200,6 +220,7 @@
         var key = $"{Name}|{Namespace}|{ScopeRef}|{new Uri(Navigation.Uri).Query}";
         if (loadedKey == key) return;
         loadedKey = key; ClearPrivate(); loading = true; loadState = new(ResourceLoadStatus.Loading);
+        if (ToolsView == PublishedToolsView) toolsView = PublishedToolsView;
         await ReadResourceAsync(false);
     }
     private Task RefreshResourceAsync() => resourceRefreshing || busy ? Task.CompletedTask : ReadResourceAsync(true);
@@ -223,11 +244,11 @@
             var snapshotsTask = client.GetSnapshotsAsync(SourceNamespace, Name, cancellation.Token);
             await Task.WhenAll(readinessTask, exposureTask, projectionsTask, snapshotsTask);
             if (revision != sourceRevision || disposed) return;
-            var first = source is null;
             if (refresh && HasDraft && snapshot?.ETag != current.ETag) newerSnapshot = current;
             Adopt(current);
             readiness = await readinessTask; exposure = await exposureTask;
-            if (first) version = exposure is null ? "1.0.0" : NextExposureVersion(exposure.ToolSetVersion);
+            if (toolsView == PublishedToolsView && toolsQuery.Page > 1)
+                ConstrainToolPage(exposure is null ? 0 : FilterPublishedTools(exposure).Length);
             var selectedName = selectedProjection?.Name;
             projections = (await projectionsTask).OrderByDescending(value => value.CreatedAt).ToArray();
             selectedProjection = projections.FirstOrDefault(value => value.Name == selectedName) ?? projections.FirstOrDefault();
@@ -260,6 +281,8 @@
         projections = []; snapshots = []; selectedProjection = null; selectedSnapshot = null; projectionParameters = JsonSerializer.SerializeToElement(new { });
         projectionRun = projectionFailureRun = null; activeProjectionRuns = projectionFailureOrigins = []; projectionFailureCode = projectionFailureDetails = projectionFailureMessage = null;
         rawYaml = yamlBaseline = ""; yamlEtag = etag = rawError = message = proposalError = null; definitionDirty = businessTouched = false;
+        publicationOpen = false; publicationError = toolNotice = null; CloseToolPreview();
+        toolsView = ProposedToolsView; toolsQuery = new();
         version = "1.0.0"; requiresApproval = false; pendingYamlProperties = null; projectionRequestId = projectionRefreshError = null; projectionStartedAt = null;
     }
     private async Task DiscardAsync()
@@ -322,42 +345,159 @@
         Metadata = source.Metadata,
         Definition = source.Definition, ScopeRef = source.ScopeRef
     };
-    private async Task RefreshToolsAsync()
+    private async Task RefreshToolsAsync(bool notify = false)
     {
         if (refreshingTools) return;
         var revision = sourceRevision;
         refreshingTools = true;
         proposalError = null;
-        try { var proposal = await ScopedClient.GetToolProposalAsync(SourceNamespace, Name, cancellation.Token); if (revision == sourceRevision && !disposed) toolProposal = proposal; }
+        if (notify) toolNotice = null;
+        try
+        {
+            var proposal = await ScopedClient.GetToolProposalAsync(SourceNamespace, Name, cancellation.Token);
+            if (revision != sourceRevision || disposed) return;
+            toolProposal = proposal;
+            if (toolsView == ProposedToolsView && toolsQuery.Page > 1)
+                ConstrainToolPage(proposal is null ? 0 : FilterProposedTools(proposal).Length);
+            if (notify && proposal is not null) toolNotice = T("ToolProposalRefreshed");
+        }
         catch (Exception) when (disposed || revision != sourceRevision) { }
         catch (Exception exception) when (exception is not OperationCanceledException)
         { toolProposal = null; proposalError = T("ToolProposalRefreshFailed"); }
         finally { refreshingTools = false; }
     }
+
+    private void OpenToolPublication()
+    {
+        if (!CanOpenToolPublication) return;
+        version = exposure is null ? "1.0.0" : NextExposureVersion(exposure.ToolSetVersion);
+        publicationError = null;
+        publicationOpen = true;
+    }
+
+    private void CloseToolPublication() => publicationOpen = false;
+
     private async Task PublishAsync()
     {
-        if (!CanPublishTools) return;
+        if (!CanPublishTools || toolProposal is not { } reviewedProposal) return;
         var revision = sourceRevision;
         busy = true;
-        failed = false;
-        message = null;
+        publicationError = toolNotice = null;
         try
         {
             var published = (await ScopedClient.PublishExposureAsync(SourceNamespace, Name,
-                new PublishKnowledgeSourceToolExposureRequest { Version = version.Trim(), RequiresApproval = requiresApproval, ProposalDigest = toolProposal?.Digest }, cancellation.Token)).Value;
+                new PublishKnowledgeSourceToolExposureRequest
+                {
+                    Version = version.Trim(),
+                    RequiresApproval = requiresApproval,
+                    ProposalDigest = reviewedProposal.Digest
+                }, cancellation.Token)).Value;
             if (revision != sourceRevision || disposed) return;
             exposure = published;
-            version = NextExposureVersion(exposure.ToolSetVersion);
-            message = T("ExposurePublished");
+            toolsQuery = new() { PageSize = toolsQuery.PageSize };
+            toolsView = PublishedToolsView;
+            CloseToolPublication();
+            toolNotice = T("ToolSetVersionPublished", published.ToolSetVersion);
             await RefreshToolsAsync();
         }
         catch (Exception) when (disposed || revision != sourceRevision) { }
-        catch (Exception exception) { CommandFailure(exception); }
+        catch (AgentstrationApiException exception) when (Failure(exception).Status is ResourceLoadStatus.Forbidden or ResourceLoadStatus.NotFound)
+        { CommandFailure(exception); }
+        catch (AgentstrationApiException exception) when (exception.ProblemType?.EndsWith("/knowledge_tool_proposal_stale", StringComparison.Ordinal) == true)
+        {
+            toolProposal = null;
+            proposalError = T("ToolProposalStale");
+            publicationError = proposalError;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException) { publicationError = exception.Message; }
         finally { busy = false; }
     }
-    private static string NextExposureVersion(string current) => System.Version.TryParse(current, out var parsed)
-        && parsed.Build >= 0 && parsed.Revision < 0 && parsed.Build < int.MaxValue
-            ? $"{parsed.Major}.{parsed.Minor}.{parsed.Build + 1}" : string.Empty;
+
+    private static string NextExposureVersion(string current)
+    {
+        const int maxComponent = 999_999_999;
+        if (!System.Version.TryParse(current, out var parsed) || parsed.Build < 0 || parsed.Revision >= 0)
+            return string.Empty;
+        if (parsed.Build < maxComponent)
+            return FormattableString.Invariant($"{parsed.Major}.{parsed.Minor}.{parsed.Build + 1}");
+        if (parsed.Minor < maxComponent)
+            return FormattableString.Invariant($"{parsed.Major}.{parsed.Minor + 1}.0");
+        return parsed.Major < maxComponent ? FormattableString.Invariant($"{parsed.Major + 1}.0.0") : string.Empty;
+    }
+
+    private ResourceReference? PublishedToolFor(KnowledgeToolProposal contract) =>
+        exposure?.Operations.FirstOrDefault(operation => operation.Route == contract.Route)?.Tool;
+
+    private ScopedResourceAddress? PreviewAddress(ResourceReference tool) =>
+        tool.ScopeRef is { } owner
+            ? ScopedResourceAddress.Create(owner, tool.Namespace ?? SourceNamespace, ToolResourceKinds.Tool, tool.Name)
+            : null;
+
+    private bool CanOpenToolExecution => Services.GetService(typeof(ConsoleContextState)) is ConsoleContextState context
+        && context.HasPermission(AuthorizationPermissions.RunsExecute);
+
+    private void OpenProposedToolPreview(KnowledgeToolProposal contract)
+    {
+        selectedContract = contract;
+        selectedPublishedTool = PublishedToolFor(contract);
+        selectedToolAddress = null;
+    }
+
+    private void OpenPublishedToolPreview(KnowledgeSourceToolOperationExposure operation)
+    {
+        selectedContract = operation.Proposal;
+        selectedPublishedTool = operation.Tool;
+        selectedToolAddress = PreviewAddress(operation.Tool);
+    }
+
+    private void CloseToolPreview()
+    {
+        selectedContract = null;
+        selectedPublishedTool = null;
+        selectedToolAddress = null;
+    }
+
+    private void CloseToolPreviewOutsideTools(string? section)
+    {
+        if (section != "tools") CloseToolPreview();
+    }
+
+    private void SelectToolsView(string view)
+    {
+        if (view == toolsView) return;
+        toolsView = view;
+        toolsQuery = toolsQuery with { Page = 1 };
+    }
+
+    private void SearchTools(string search) => toolsQuery = toolsQuery with { Search = search, Page = 1 };
+
+    private KnowledgeToolProposal[] FilterProposedTools(KnowledgeSourceToolProposal proposal)
+    {
+        var change = toolsQuery.Filter(ToolChangeFilter).Value;
+        return proposal.Tools.Where(item => (string.IsNullOrEmpty(change) || item.Change == change) &&
+            MatchesToolSearch(toolsQuery.Search, item.DisplayName, item.DefinitionName, item.Route, item.Contribution?.BindingName)).ToArray();
+    }
+
+    private KnowledgeSourceToolOperationExposure[] FilterPublishedTools(KnowledgeSourceToolExposureResource published) =>
+        published.Operations.Where(item => MatchesToolSearch(toolsQuery.Search, item.Proposal?.DisplayName,
+            OperationLabel(item.Operation), item.Tool.Name, item.Capability, item.Route)).ToArray();
+
+    private CollectionPagination GetToolPagination(int total)
+    {
+        var pageSize = toolsQuery.PageSize;
+        var lastPage = Math.Max(1, (int)Math.Ceiling((double)total / pageSize));
+        var page = Math.Min(toolsQuery.Page, lastPage);
+        return new(page, pageSize, page < lastPage) { Total = total, SupportsDirectNavigation = true };
+    }
+
+    private void ConstrainToolPage(int total) => toolsQuery = toolsQuery with { Page = GetToolPagination(total).Page };
+
+    private static bool MatchesToolSearch(string term, params string?[] values) =>
+        string.IsNullOrWhiteSpace(term) || values.Any(value => value?.Contains(term.Trim(), StringComparison.CurrentCultureIgnoreCase) == true);
+    private static UiStatus ToolChangeTone(string change) => change switch
+    {
+        "added" => UiStatus.Success, "modified" or "unavailable" => UiStatus.Warning, "removed" => UiStatus.Danger, _ => UiStatus.Neutral
+    };
     private async Task RunActionAsync(Func<Task> action, string success)
     {
         if (busy) return;
@@ -597,21 +737,12 @@
     private static string ArtifactUrl(KnowledgeProjectionArtifact value) => value.Kind == KnowledgeArtifactKind.Durable
         ? $"/artifacts/durable/{Uri.EscapeDataString(value.ArtifactId)}"
         : $"/artifacts/staged/{Uri.EscapeDataString(value.ArtifactId)}";
-    private string ToolUrl(ResourceReference value)
+    private string ToolUrl(ResourceReference value) => ToolResourceUrl(value, "/tools", ToolResourceKinds.Tool);
+    private string ToolResourceUrl(ResourceReference value, string collection, string kind)
     {
-        var address = value.Resolve(SourceNamespace, ToolResourceKinds.Tool);
-        return ScopedToolUrl(address.Namespace.IsDefault
-            ? $"/tools/{Uri.EscapeDataString(address.Name)}"
-            : $"/tools/{Uri.EscapeDataString(address.Name)}?namespace={Uri.EscapeDataString(address.Namespace.Value)}", value.ScopeRef);
+        var address = value.Resolve(SourceNamespace, kind);
+        return ResourceOwnershipContext.Resource(Services, collection, address.Name, address.Namespace, value.ScopeRef);
     }
-    private string ScopedToolUrl(string url, ResourceScopeRef? scope)
-    {
-        if (scope is null) return url;
-        url += $"{(url.Contains('?') ? "&" : "?")}scopeRef={Uri.EscapeDataString(scope.Value.Value)}";
-        var context = ResourceOwnershipContext.TryGetCurrent(Services) ?? scope.Value;
-        return url + $"&context={Uri.EscapeDataString(context.Value)}";
-    }
-    private string ToolNamespace(ResourceReference value) => value.Resolve(SourceNamespace, ToolResourceKinds.Tool).Namespace.Value;
     public async ValueTask DisposeAsync()
     {
         disposed = true; sourceRevision++;
@@ -625,7 +756,7 @@
         else if (message is not null) { <div class="form-alert @(failed ? "form-alert-danger" : "form-alert-success")" role="status">@message</div> }
         @if (newerSnapshot is not null) { <div class="form-alert form-alert-warning" role="status">@T("RefreshDraftConflict")</div> }
     </div>;
-    private RenderFragment BusinessContent(string path) => path switch { "projections" => ProjectionsContent, "snapshots" => SnapshotsContent, "retrieval" => RetrievalContent, _ => ToolsContent };
+    private RenderFragment BusinessContent(string path) => path switch { "projections" => ProjectionsContent, "snapshots" => SnapshotsContent, _ => RetrievalContent };
     private RenderFragment ProjectionsContent => @<div class="resource-editor-view">@if (source is not null && readiness is not null) {         <section class="panel form-section" data-testid="knowledge-projections" data-interactive="@(interactive ? "true" : "false")">
             <div class="panel-header"><div><p class="eyebrow">@T("Projection")</p><h2>@T("ProjectionHistory")</h2><p>@T("ProjectionHelp")</p></div><button class="button-primary" type="button" disabled="@(!CanStartProjection)" data-testid="knowledge-start-projection" @onclick="StartProjectionAsync">@T(projectionStarting || HasActiveProjection ? "ProjectionRunning" : "StartProjection")</button></div>
             @if (projectionStarting || HasActiveProjection)
@@ -739,59 +870,233 @@
         }
         </section> }</div>;
     private RenderFragment RetrievalContent => @<div class="resource-editor-view">@if (source is not null && readiness is not null) {         <KnowledgeContentAccess SourceName="@Name" OwnerScopeRef="source!.ScopeRef" SourceNamespace="SourceNamespace" Snapshots="snapshots" Source="source" SupportsStructured="@(source?.Definition.StructuredOutput is not null || source?.Composition?.DataSources.Any(i => i.DataSpace is not null) == true || snapshots.Any(s => s.Snapshot.Artifacts.Any(a => a.Content?.DataSpace is not null)))" /> }</div>;
-    private RenderFragment ToolsContent => @<div class="resource-editor-view">@if (source is not null && readiness is not null) {         <FormSection Title="@T("ToolExposure")" Eyebrow="@T("Governance")" Description="@T("ExposureExplanation")" TestId="knowledge-source-tool-exposure"><Actions>@if (exposure is not null) { <a class="button-secondary" href="@ToolSetUrl">@T("OpenToolSet")</a> }</Actions><ChildContent>
-        @if (exposure is not null)
+    private RenderFragment ToolsContent => @<div class="resource-editor-view knowledge-tools" @oninput:stopPropagation="true" @onchange:stopPropagation="true">
+        @if (source is not null && readiness is not null)
         {
-            <p data-testid="knowledge-tool-exposure-current-version">@T("PublishedExposureVersion", exposure.ToolSetVersion)</p>
-            <p class="resource-hint">@T("RepublishExposureHelp")</p>
+            <FormSection Title="@T("Tab.Tools")" TestId="knowledge-source-tool-exposure">
+                <DescriptionContent>
+                    @if (exposure is { } current)
+                    {
+                        <div class="knowledge-tools-version" data-testid="knowledge-tool-exposure-current-version">
+                            <StatusBadge Text="@T("Published")" Status="UiStatus.Success" />
+                            <span>@T("Version") <strong>@current.ToolSetVersion</strong></span>
+                        </div>
+                    }
+                    else { <StatusBadge Text="@T("NotPublished")" Status="UiStatus.Neutral" /> }
+                </DescriptionContent>
+                <Actions>
+                    <div class="knowledge-tools-actions">
+                        @if (exposure is { } published)
+                        {
+                            <a class="button-secondary" href="@ToolSetUrl(published)" data-testid="knowledge-open-toolset"><UiIcon Name="layers" /> @T("OpenToolSet")</a>
+                        }
+                        @if (CanManage)
+                        {
+                            <button class="button-primary" type="button" aria-haspopup="dialog" disabled="@(!CanOpenToolPublication)" data-testid="knowledge-publish-tools" @onclick="OpenToolPublication">@ToolPublicationTitle</button>
+                        }
+                    </div>
+                </Actions>
+                <ChildContent>
+                    <ResourcePageTabs Items="ToolTabs" Value="@toolsView" ValueChanged="SelectToolsView" Label="@T("Tab.Tools")"
+                        IdPrefix="knowledge-tools-tab" PanelId="knowledge-tools-panel" />
+                    <div id="knowledge-tools-panel" role="tabpanel" aria-labelledby="@($"knowledge-tools-tab-{toolsView}")" tabindex="0">
+                        @if (toolsView == ProposedToolsView)
+                        {
+                            @ProposedTools
+                        }
+                        else
+                        {
+                            @PublishedTools
+                        }
+                    </div>
+                </ChildContent>
+            </FormSection>
+            <ModalFrame IsOpen="publicationOpen" Busy="busy" TitleId="knowledge-tool-publication-title" OnClose="CloseToolPublication">
+                <div class="dialog-content" data-testid="knowledge-tool-publication-dialog">
+                    <h2 id="knowledge-tool-publication-title">@ToolPublicationTitle</h2>
+                    <p class="muted">@T("RepublishExposureHelp")</p>
+                    <FormField Label="@T("Version")" Required="true" Help="@(exposure is null ? null : T("PublishedExposureVersion", exposure.ToolSetVersion))">
+                        <ClearableText @bind-Value="version" Disabled="@(busy || !interactive)" data-testid="knowledge-tool-exposure-version" />
+                    </FormField>
+                    <label class="knowledge-tools-approval" data-testid="knowledge-source-approval-option">
+                        <FormCheckbox @bind-Value="requiresApproval" disabled="@(busy || !interactive)" />
+                        <span><strong>@T("RequireApproval")</strong><small>@T("RequireApprovalHelp")</small></span>
+                    </label>
+                    @if (VersionAlreadyPublished)
+                    {
+                        <p class="inline-warning" role="status">@T("NewExposureVersionRequired")</p>
+                    }
+                    @if (publicationError is not null)
+                    {
+                        <p class="form-alert form-alert-danger" role="alert">@publicationError</p>
+                    }
+                    <FormActions Class="dialog-actions">
+                        <button class="button-secondary" type="button" disabled="@busy" @onclick="CloseToolPublication">@T("Cancel")</button>
+                        <button class="button-primary" type="button" disabled="@(!CanPublishTools)" data-testid="knowledge-confirm-publish-tools" @onclick="PublishAsync">@(busy ? T("Publishing") : T("ConfirmToolPublication"))</button>
+                    </FormActions>
+                </div>
+            </ModalFrame>
         }
-        <div class="form-actions"><button class="button-secondary" type="button" data-testid="knowledge-refresh-tools" disabled="@(!interactive || refreshingTools || busy)" @onclick="RefreshToolsAsync">@T("RefreshToolProposal")</button></div>
+    </div>;
+
+    private RenderFragment ToolPreview => @<ResourcePreviewPanel IsOpen="@(selectedToolAddress is not null || selectedContract is not null)" OnClose="CloseToolPreview">
+        @if (selectedToolAddress is { } address && selectedPublishedTool is { } tool)
+        {
+            <ToolResourcePreview Address="address" OverviewHref="@(ToolUrl(tool) + "#overview")" DefinitionHref="@(ToolUrl(tool) + "#definition/configuration")">
+                <AdditionalContent>
+                    @if (selectedContract is { } publishedContract)
+                    {
+                        <div class="knowledge-tool-preview">
+                            <FormSection Title="@T("ToolContract")">
+                                @ToolContractEvidence(publishedContract)
+                                @if (publishedContract.DataSchema is { } dataSchema)
+                                {
+                                    <h3>@T("ToolStorageDataSchema")</h3><pre class="runner-json">@FormatToolSchema(dataSchema)</pre>
+                                }
+                            </FormSection>
+                        </div>
+                    }
+                </AdditionalContent>
+            </ToolResourcePreview>
+        }
+        else if (selectedContract is { } contract)
+        {
+            <div class="resource-editor-view knowledge-tool-preview" data-testid="knowledge-tool-proposal-preview">
+                @if (selectedPublishedTool is { } published)
+                {
+                    <ResourceQuickActions Title="@Shared["QuickActions"]">
+                        <a class="button-secondary" href="@ToolUrl(published)"><UiIcon Name="arrow-up-right" />@T("OpenPublishedTool")</a>
+                    </ResourceQuickActions>
+                }
+                <FormSection Title="@contract.DisplayName" Description="@contract.Description">
+                    @ToolContractEvidence(contract)
+                </FormSection>
+                <FormSection Title="@T("ToolInputContract")"><pre class="runner-json">@FormatToolSchema(contract.InputSchema)</pre></FormSection>
+                @if (contract.OutputSchema is { } outputSchema)
+                {
+                    <FormSection Title="@T("ToolOutputContract")"><pre class="runner-json">@FormatToolSchema(outputSchema)</pre></FormSection>
+                }
+                @if (contract.DataSchema is { } dataSchema)
+                {
+                    <FormSection Title="@T("ToolStorageDataSchema")"><pre class="runner-json">@FormatToolSchema(dataSchema)</pre></FormSection>
+                }
+            </div>
+        }
+    </ResourcePreviewPanel>;
+
+    private RenderFragment ToolContractEvidence(KnowledgeToolProposal contract) => @<text>
+        <p><strong>@T("Route")</strong> <code>@contract.Route</code></p>
+        @if (contract.Contribution is { } contribution)
+        {
+            <p><strong>@T("ToolFixedContribution")</strong> <code>@contribution.BindingName</code> · <code>@contribution.DataSourceUid</code></p>
+        }
+        @if (contract.Profile is { } profile)
+        {
+            <p><strong>@T("ToolFixedQueryProfile")</strong> <code>@profile.Id @profile.Version · @profile.Encoding · @profile.ModelDigest</code></p>
+        }
+        <p class="muted">@T($"ToolContentEvidence.{contract.ContentEvidence}")</p>
+    </text>;
+
+    private RenderFragment ProposedTools => @<div class="knowledge-tools-view">
+        <div class="knowledge-tools-toolbar">
+            <SearchBox Value="@toolsQuery.Search" ValueChanged="SearchTools" Label="@T("SearchTools")" Placeholder="@T("SearchTools")" />
+            <ClearableSelect TValue="string" aria-label="@T("ProposalChange")" Value="@toolsQuery.Filter(ToolChangeFilter).Value"
+                ValueChanged="value => toolsQuery = toolsQuery.WithFilter(ToolChangeFilter, new(value ?? string.Empty))">
+                <option value="">@T("AllToolChanges")</option>
+                @foreach (var change in new[] { "added", "modified", "removed", "unchanged", "unavailable" })
+                {
+                    <option value="@change">@T($"ProposalChange.{change}")</option>
+                }
+            </ClearableSelect>
+            <button class="button-secondary" type="button" data-testid="knowledge-refresh-tools" disabled="@(!interactive || refreshingTools || busy || resourceRefreshing)" @onclick="() => RefreshToolsAsync(notify: true)">@T("RefreshToolProposal")</button>
+        </div>
         @if (proposalError is not null) { <p class="inline-warning" role="status">@proposalError</p> }
+        @if (CanManage && readiness?.Ready != true) { <p class="inline-warning">@T("ReadyRequired")</p> }
         @if (toolProposal is { } proposal)
         {
-            <h3>@T("ProposedTools")</h3>
-            <p class="resource-hint">@T("ToolProposalHelp")</p>
             @foreach (var issue in proposal.Issues) { <p class="inline-warning">@ProposalIssueLabel(issue) <code>@issue</code></p> }
-            <CollectionView TItem="KnowledgeToolProposal" Items="proposal.Tools" IdentityLabel="@T("Tool")" InformationLabels="@(new[] { T("ProposalChange"), T("ToolContract") })" RowTestId="knowledge-proposed-tool">
-                <Identity Context="candidate"><strong>@candidate.DisplayName</strong><p>@candidate.Description</p><code>@candidate.DefinitionName</code></Identity>
+            var items = FilterProposedTools(proposal);
+            var pagination = GetToolPagination(items.Length);
+            <CollectionView TItem="KnowledgeToolProposal" Items="@ToolPageItems(items, pagination)" Compact ShowViewSwitch="false" ShowItems="@(items.Length > 0)"
+                IdentityLabel="@T("Tool")" InformationLabels="@(new[] { T("ProposalChange") })" RowTestId="knowledge-proposed-tool">
+                <ContentState><p class="muted">@T(proposal.Tools.Count == 0 ? "NoProposedTools" : "NoMatchingTools")</p></ContentState>
+                <Identity Context="candidate">
+                    <div class="knowledge-tool-identity"><strong>@candidate.DisplayName</strong><small>@(candidate.Contribution?.BindingName ?? T("ToolScopeSource")) · <code>@candidate.Route</code></small></div>
+                </Identity>
                 <Information Context="candidate">
-                    <CollectionValue Label="@T("ProposalChange")">@T($"ProposalChange.{candidate.Change}") @if (candidate.Issue is { } issue) { <p>@ProposalIssueLabel(issue) <code>@issue</code></p> }</CollectionValue>
-                    <CollectionValue Label="@T("ToolContract")"><details><summary>@T("InspectToolContract")</summary>
-                            @if (candidate.Contribution is { } contribution)
-                            {
-                                <p><strong>@T("ToolFixedContribution")</strong> <code>@contribution.BindingName</code> · <code>@contribution.DataSourceUid</code></p>
-                            }
-                            @if (candidate.Profile is { } profile)
-                            {
-                                <p><strong>@T("ToolFixedQueryProfile")</strong> <code>@profile.Id @profile.Version · @profile.Encoding · @profile.ModelDigest</code></p>
-                            }
-                            <p>@T($"ToolContentEvidence.{candidate.ContentEvidence}")</p>
-                            <h4>@T("ToolInputContract")</h4><pre class="runner-json">@candidate.InputSchema.ToString()</pre>
-                            @if (candidate.OutputSchema is { } outputSchema) { <h4>@T("ToolOutputContract")</h4><pre class="runner-json">@outputSchema.ToString()</pre> }
-                            @if (candidate.DataSchema is { } dataSchema) { <h4>@T("ToolStorageDataSchema")</h4><pre class="runner-json">@dataSchema.ToString()</pre> }
-                        </details></CollectionValue>
+                    <CollectionValue Label="@T("ProposalChange")">
+                        <StatusBadge Text="@T($"ProposalChange.{candidate.Change}")" Status="@ToolChangeTone(candidate.Change)" />
+                        @if (candidate.Issue is { } issue) { <small>@ProposalIssueLabel(issue)</small> }
+                    </CollectionValue>
                 </Information>
+                <Actions Context="candidate">
+                    <CollectionActions ResourceName="@candidate.DisplayName">
+                        @if (PublishedToolFor(candidate) is { } publishedTool)
+                        {
+                            <a href="@ToolUrl(publishedTool)"><UiIcon Name="arrow-up-right" />@T("OpenPublishedTool")</a>
+                        }
+                        <button type="button" data-testid="knowledge-tool-preview" @onclick="() => OpenProposedToolPreview(candidate)"><UiIcon Name="eye" />@Shared["Preview"]</button>
+                    </CollectionActions>
+                </Actions>
             </CollectionView>
+            @ToolPager(pagination)
         }
-        @if (CanManage)
+        <p class="resource-hint">@T("ToolProposalHelp")</p>
+    </div>;
+
+    private RenderFragment PublishedTools => @<div class="knowledge-tools-view">
+        @if (exposure is { } published)
         {
-            <FormGrid><FormField Label="@T("Version")"><ClearableText @bind-Value="version" Disabled="@(busy || !interactive)" data-testid="knowledge-tool-exposure-version" /></FormField><label class="resource-enabled-toggle" data-testid="knowledge-source-approval-option"><FormCheckbox role="switch" @bind-Value="requiresApproval" disabled="@(busy || !interactive)" /><span class="knowledge-choice-icon"><UiIcon Name="shield" /></span><span><strong>@T("RequireApproval")</strong><small>@T("RequireApprovalHelp")</small></span></label></FormGrid>
-            <div class="form-actions"><button class="button-primary" type="button" @onclick="PublishAsync" data-testid="knowledge-publish-tools" disabled="@(!CanPublishTools)">@(busy ? T("Publishing") : T(exposure is null ? "PublishExposure" : "PublishNewExposureVersion"))</button></div>
-            @if (!readiness.Ready) { <p class="inline-warning">@T("ReadyRequired")</p> }
-            @if (exposure is not null && string.Equals(version.Trim(), exposure.ToolSetVersion, StringComparison.Ordinal)) { <p class="inline-warning">@T("NewExposureVersionRequired")</p> }
+            var items = FilterPublishedTools(published);
+            var pagination = GetToolPagination(items.Length);
+            <div class="knowledge-tools-toolbar"><SearchBox Value="@toolsQuery.Search" ValueChanged="SearchTools" Label="@T("SearchTools")" Placeholder="@T("SearchTools")" /></div>
+            <CollectionView TItem="KnowledgeSourceToolOperationExposure" Items="@ToolPageItems(items, pagination)" Compact ShowViewSwitch="false" ShowItems="@(items.Length > 0)"
+                IdentityLabel="@T("Tool")" InformationLabels="@(new[] { T("Route") })">
+                <ContentState><p class="muted">@T(published.Operations.Count == 0 ? "NoPublishedTools" : "NoMatchingTools")</p></ContentState>
+                <Identity Context="operation">
+                    <div class="knowledge-tool-identity">
+                        <a class="resource-name-link" href="@ToolUrl(operation.Tool)" data-testid="knowledge-tool-link">@(operation.Proposal?.DisplayName ?? OperationLabel(operation.Operation))</a>
+                        <small><code>@operation.Capability</code></small>
+                    </div>
+                </Identity>
+                <Information Context="operation">
+                    <CollectionValue Label="@T("Route")"><code>@operation.Route</code></CollectionValue>
+                </Information>
+                <Actions Context="operation">
+                    @{ var hasAddress = operation.Tool.ScopeRef is not null; }
+                    <CollectionActions ResourceName="@(operation.Proposal?.DisplayName ?? operation.Tool.Name)">
+                        <a href="@(ToolUrl(operation.Tool) + "#overview")"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a>
+                        @if (hasAddress && CanOpenToolExecution)
+                        {
+                            <a href="@(ToolUrl(operation.Tool) + "#execution")"><UiIcon Name="play-circle" />@ToolLabels["RunTool"]</a>
+                        }
+                        @if (hasAddress || operation.Proposal is not null)
+                        {
+                            <button type="button" data-testid="knowledge-tool-preview" @onclick="() => OpenPublishedToolPreview(operation)"><UiIcon Name="eye" />@Shared["Preview"]</button>
+                        }
+                    </CollectionActions>
+                </Actions>
+            </CollectionView>
+            @ToolPager(pagination)
+            <p class="resource-hint">@T("RepublishExposureHelp")</p>
         }
-        @if (exposure is not null)
+        else { <p class="muted">@T("ExposureHelp")</p> }
+    </div>;
+
+    private RenderFragment ToolPager(CollectionPagination pagination) => @<text>
+        @if (pagination.Total > 0)
         {
-            <CollectionView TItem="KnowledgeSourceToolOperationExposure" Items="exposure.Operations" InformationLabels="@(new string[] { T("Capability"), T("Route"), T("Tool") })" IdentityLabel="@T("Operation")">
-        <Identity Context="operation">
-@OperationLabel(operation.Operation)</Identity>
-        <Information Context="operation">
-            <CollectionValue Label="@T("Capability")"><code>@operation.Capability</code></CollectionValue>
-            <CollectionValue Label="@T("Route")"><code>@operation.Route</code></CollectionValue>
-            <CollectionValue Label="@T("Tool")"><a class="resource-name-link knowledge-tool-link" href="@ToolUrl(operation.Tool)" data-testid="knowledge-tool-link"><strong>@operation.Tool.Name</strong><span>@ToolNamespace(operation.Tool)</span></a></CollectionValue>
-        </Information>
-    </CollectionView>
-            <p class="resource-hint">@T("PinnedSourceHelp")</p>
+            <CollectionPager Page="pagination.Page" Total="pagination.Total" HasMore="pagination.HasMore" HasPrevious="pagination.HasPrevious"
+                PageSize="pagination.PageSize" PageSizes="pagination.PageSizes" SupportsDirectNavigation="pagination.SupportsDirectNavigation"
+                PageChanged="value => toolsQuery = toolsQuery with { Page = value }"
+                PageSizeChanged="value => toolsQuery = toolsQuery with { Page = 1, PageSize = value }" />
         }
-        </ChildContent></FormSection> }</div>;
+    </text>;
+
+    private static TItem[] ToolPageItems<TItem>(TItem[] items, CollectionPagination pagination) =>
+        items.Skip((pagination.Page - 1) * pagination.PageSize).Take(pagination.PageSize).ToArray();
+
+    private static readonly JsonSerializerOptions ToolSchemaFormat = new() { WriteIndented = true };
+    private static string FormatToolSchema(JsonElement schema) => schema.ValueKind == JsonValueKind.Undefined
+        ? string.Empty : JsonSerializer.Serialize(schema, ToolSchemaFormat);
 }

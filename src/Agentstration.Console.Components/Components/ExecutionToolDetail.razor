@@ -63,6 +63,25 @@
                 <pre tabindex="0">@Preview(Call.Arguments)</pre>
             </details>
         }
+        @if (Call.RelayCalls.Count > 0)
+        {
+            @if (ShowRelayWaterfall)
+            {
+                <ExecutionWaterfall Span="@ExecutionInspectionProjection.ToolTiming(Call, T("RelayAttempt"))" />
+            }
+            <div class="relay-targets">
+                @foreach (var target in Call.RelayCalls)
+                {
+                    <details @key="target.InvocationId" class="tool-attempt-disclosure relay-target">
+                        <summary class="tool-attempt-line">
+                            <TablerIcon Name="chevron-right" Class="tool-attempt-chevron" />
+                            <span>@T("RelayTarget", target.Name)</span>
+                        </summary>
+                        <ExecutionToolDetail Call="target" Owner="Owner" Scope="Scope" RunId="@RunId" ShowRelayWaterfall="false" />
+                    </details>
+                }
+            </div>
+        }
     </div>
 </article>
 
@@ -73,6 +92,7 @@
     [Parameter, EditorRequired] public string RunId { get; set; } = string.Empty;
 
     [Parameter] public bool ShowEstimate { get; set; }
+    [Parameter] public bool ShowRelayWaterfall { get; set; } = true;
 
     private IReadOnlyList<TechnicalField> TechnicalFields
     {

@@ -8,6 +8,7 @@ using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.AspNetCore;
 using Agentstration.Asc.Abstractions;
 using Agentstration.Asc.Aep;
+using Agentstration.Asc.OData;
 using Agentstration.Asc.Server;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
@@ -76,13 +77,19 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
 
     public async ValueTask DisposeAsync() { await extension.StopAsync(); await extension.DisposeAsync(); }
 
+    internal static string RequirePostgreSql()
+    {
+        var connection = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connection)) Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the disposable local provider.");
+        return connection;
+    }
+
     internal static async Task<StructuredStorageFixture> StartAsync(IServiceProvider services, HttpClient secretClient,
         ResourceScopeRef owner, bool postgres, JsonElement? documentSchema = null,
         Agentstration.Schemas.Contracts.SchemaBinding? schemaBinding = null, bool legacyCollections = true,
         IReadOnlyDictionary<string, string?>? extensionSettings = null)
     {
-        var connectionText = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
-        if (postgres && string.IsNullOrWhiteSpace(connectionText)) Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the disposable local provider.");
+        var connectionText = postgres ? RequirePostgreSql() : Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
         var connection = new NpgsqlConnectionStringBuilder(connectionText ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;SslMode=Disable");
         if (postgres) await new PostgreSqlDocumentProvider(connection.ConnectionString, Schema).InitializeAsync(default);
         var builder = WebApplication.CreateBuilder(); builder.WebHost.UseUrls("http://127.0.0.1:0"); builder.Logging.ClearProviders();
@@ -232,10 +239,17 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
             var production = new PostgreSqlBindingFactory(new Options(), new Clients(secrets), limits: limits);
             var binding = await production.CreateAsync(request, caller, ct);
             if (postgres) return binding;
+            if (binding.ModelBinding is { } model)
+            {
+                var csdl = new CsdlDocumentModel(model, limits);
+                var recordSchema = JsonSerializer.SerializeToElement(ODataRecordSchema.ObjectSchema(csdl.Query.RootType));
+                var memory = providers.GetOrAdd(model.Target.EntitySetId + ":" + model.Model.Digest, _ => new(recordSchema, TimeProvider.System, csdl.Query));
+                return binding with { Provider = new MemoryIdentity(memory, (PostgreSqlDocumentProvider)binding.Provider) };
+            }
             var declared = request.DocumentCollections!.Value.Deserialize<AscDocumentCollectionDeclaration[]>(AscContract.JsonOptions)!.Single();
             var schema = UseWrongDocumentSchema ? Schema : declared.Schema;
-            var memory = providers.GetOrAdd(declared.Id + ":" + AscDocumentValidation.Digest(schema), _ => new(schema, TimeProvider.System));
-            return binding with { Provider = new MemoryIdentity(memory) };
+            var legacy = providers.GetOrAdd(declared.Id + ":" + AscDocumentValidation.Digest(schema), _ => new(schema, TimeProvider.System));
+            return binding with { Provider = new MemoryIdentity(legacy) };
         }
     }
     private sealed class Options : IOptionsMonitor<PostgreSqlOptions>
@@ -259,13 +273,22 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
             return await client.SendAsync(forwarded, ct);
         }
     }
-    private sealed class MemoryIdentity(MemoryDocumentProvider inner) : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider
+    private sealed class MemoryIdentity(MemoryDocumentProvider inner, PostgreSqlDocumentProvider? modelProvider = null)
+        : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider, IAscStructuredMaterializer
     {
         public string ProviderId => "postgresql-jsonb";
         public string ProviderVersion => "1.0.0";
         public JsonElement ConfigurationSchema => PostgreSqlStorageTypes.ConfigurationSchema;
-        public JsonElement DocumentSchema => inner.DocumentSchema;
-        public IReadOnlyList<AscQueryProfileDescriptor> QueryProfiles => inner.QueryProfiles;
+        public JsonElement DocumentSchema => modelProvider?.DocumentSchema ?? inner.DocumentSchema;
+        public IReadOnlyList<AscQueryProfileDescriptor> QueryProfiles => modelProvider?.QueryProfiles ?? inner.QueryProfiles;
+        public IReadOnlyList<AscStructuredCapability> StructuredCapabilities => modelProvider?.StructuredCapabilities ?? [];
+        public ValueTask<AscStructuredCheck> CheckModelAsync(AscDocumentContext context, CancellationToken ct) =>
+            ModelProvider().CheckModelAsync(context, ct);
+        public ValueTask<IReadOnlyList<AscDocumentInput>> MaterializeAsync(AscDocumentContext context, AscStructuredIngest input, CancellationToken ct) =>
+            ModelProvider().MaterializeAsync(context, input, ct);
+
+        private PostgreSqlDocumentProvider ModelProvider() => modelProvider
+            ?? throw new AscException("unsupported_capability", "This fixture has no adopted DataSpace model.");
         public ValueTask<AscDocument> GetAsync(AscDocumentContext c, AscDocumentGet r, CancellationToken ct) => inner.GetAsync(c, r, ct);
         public ValueTask<AscDocument> PutAsync(AscDocumentContext c, AscDocumentPut r, CancellationToken ct) => inner.PutAsync(c, r, ct);
         public ValueTask<AscDocumentDeleted> DeleteAsync(AscDocumentContext c, AscDocumentDelete r, CancellationToken ct) => inner.DeleteAsync(c, r, ct);

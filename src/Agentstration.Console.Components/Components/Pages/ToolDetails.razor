@@ -8,6 +8,8 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ToolDetailsStrings> Localizer
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ToolsStrings> ToolLabels
 
+@inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> KnowledgeLabels
+
 <PageTitle>@(tool?.Definition.DisplayName ?? Name) · Agentstration</PageTitle>
 @{ var presentations = Presentations; }
 <ConsoleResourceDetailsTemplate Resource="tool" Name="@(tool?.Definition.DisplayName ?? Name)" ResourceType="@T("Tool")" Domain="tool" IconName="wrench" Description="@tool?.Definition.Description" CollectionHref="@ResourceOwnershipContext.PreserveNavigation("/tools", Services)" CollectionLabel="@ToolLabels["Title"]"
@@ -15,7 +17,11 @@
     Enabled="tool?.Definition.Enabled" EnabledChanged="ToggleAsync" EnabledDisabled="@(!CanWrite || tool?.Governance.IsManaged != false || toggling || refreshing)" EnabledTestId="tool-enabled-toggle"
     ResourceIdentity="@(loadedKey ?? Name)" SectionState="sectionState" SectionPresentations="presentations" AdditionalSections="AdditionalSections" SelectionChanged="SelectSection"
     LoadState="loadState" OnRetry="RetryAsync" OnRefresh="RefreshAsync" Busy="@(toggling || submitting)" Yaml="@SavedYaml" TestId="resource-tool-details" SectionTestIdPrefix="tool">
-    <Actions>@if (CanWrite) { <a class="button-secondary" href="@NewDefinitionUrl">@T("NewDefinition")</a> }</Actions>
+    <Actions>
+        @if (knowledgeLinks.Source is { } sourceHref) { <a class="button-secondary" href="@sourceHref" data-testid="tool-knowledge-source-link">@KnowledgeLabels["OpenKnowledgeSourceTools"]</a> }
+        @if (knowledgeLinks.ToolSet is { } toolSetHref) { <a class="button-secondary" href="@toolSetHref" data-testid="tool-knowledge-toolset-link">@KnowledgeLabels["OpenToolSet"]</a> }
+        @if (CanWrite) { <a class="button-secondary" href="@NewDefinitionUrl">@T("NewDefinition")</a> }
+    </Actions>
     <Feedback>@if (commandError is not null) { <p class="error-panel" role="alert">@commandError</p> }@if (InputContractChanged) { <div class="form-alert form-alert-warning" role="status">@T("InputContractChanged")</div> }</Feedback>
     <OverviewMetrics>@if (tool?.Definition.Discovery is { } observed) { <MetricCard Label="@T("LastSeen")" Value="@observed.LastSeenAt.ToString("g")" /> }</OverviewMetrics>
     <OverviewSummary Context="identity">@if (tool is not null) { <ToolResourceSummary Resource="tool" Identity="identity" Provider="provider" ManagingExtension="managingExtension" /> }</OverviewSummary>
@@ -185,6 +191,7 @@
     }
     private RenderFragment ResetInputsAction => @<button type="button" class="button-secondary" disabled="@(submitting || toggling || refreshing)" @onclick="ResetRunInput">@T("ResetRunInput")</button>;
     private ToolResource? tool;
+    private (string? Source, string? ToolSet) knowledgeLinks;
     private ToolProviderResource? provider;
     private ExtensionInventoryItemResponse? managingExtension;
     private string? etag;
@@ -261,6 +268,7 @@
     }
     private void Clear()
     {
+        knowledgeLinks = default;
         tool = executionSnapshot = null; provider = null; managingExtension = null; etag = commandError = null;
         model = new(); editContext = null; runInput = JsonSerializer.SerializeToElement(new { }); runInputValid = true; runError = runDiagnosticCode = null; runResult = null;
     }
@@ -286,6 +294,8 @@
             var saved = snapshot.Value;
             if (saved.Name != requestedName || saved.Namespace != ns || saved.ScopeRef is null || requestedOwner is { } owner && saved.ScopeRef != owner) throw new InvalidOperationException(T("ResourceIdentityMismatch"));
             var source = await LoadSourceAsync(saved); if (request != loadVersion) return;
+            var links = await KnowledgeToolNavigation.ToolHrefsAsync(Services, saved, cancellation.Token); if (request != loadVersion) return;
+            knowledgeLinks = links;
             Apply(snapshot); provider = source.Provider; managingExtension = source.Extension;
             runMode = CanSimulate ? ToolRunMode.Simulate : ToolRunMode.Execute;
             runInput = CanSimulate ? ToolDryRunContract.Enable(JsonSerializer.SerializeToElement(new { })) : JsonSerializer.SerializeToElement(new { });
@@ -324,6 +334,8 @@
             var next = snapshot.Value;
             if (next.Uid != current.Uid || next.ScopeRef != owner || next.Address != current.Address) { Clear(); loadState = new(ResourceLoadStatus.NotFound); return; }
             var source = await LoadSourceAsync(next); if (request != loadVersion) return;
+            var links = await KnowledgeToolNavigation.ToolHrefsAsync(Services, next, cancellation.Token); if (request != loadVersion) return;
+            knowledgeLinks = links;
             Apply(snapshot); provider = source.Provider; managingExtension = source.Extension; loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }

@@ -14,9 +14,15 @@ public sealed partial class KnowledgeSourceToolExposureService
     public async Task<KnowledgeSourceToolProposal> ProposeAsync(KnowledgeSourceId id, CancellationToken ct)
     {
         var scope = KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? CurrentWorkspaceScope();
+        await authorization.EnsureAsync(KnowledgePermissions.ReadToolProposal, scope, ct);
+        return await ProposeCoreAsync(id, scope, ct);
+    }
+
+    private async Task<KnowledgeSourceToolProposal> ProposeCoreAsync(KnowledgeSourceId id, ResourceScopeRef scope, CancellationToken ct)
+    {
         var source = (await sources.ResolveForUseAsync(id, scope, ct)).Value;
         var readiness = await sources.GetReadinessForUseAsync(id, scope, ct);
-        var previous = (await GetAsync(id, ct))?.Value;
+        var previous = (await GetCoreAsync(id, ct))?.Value;
         KnowledgeSnapshotView? active = null;
         try { if (snapshots is not null) active = await snapshots.GetActiveAsync(id, ct); }
         catch (Agentstration.Identity.Contracts.AuthorizationDeniedException) { /* Configuration remains inspectable without Snapshot metadata permission. */ }
@@ -158,8 +164,11 @@ public sealed partial class KnowledgeSourceToolExposureService
                 Issue = issue,
                 ContractDigest = ""
             };
-            proposal = proposal with { ContractDigest = Digest(proposal with { DisplayName = "", Description = "", BusinessDescription = null, ContentEvidence = "not_checked", Issue = null }) };
-            tools.Add(proposal);
+            var contract = proposal with { DisplayName = "", Description = "", BusinessDescription = null, ContentEvidence = "not_checked", Issue = null };
+            var execution = ExecutionFor(operation);
+            // Default policies keep the previous contract identity of existing metadata Tools.
+            var contractDigest = execution == ImmediateExecution ? Digest(contract) : Digest(new { Contract = contract, Execution = execution });
+            tools.Add(proposal with { ContractDigest = contractDigest });
         }
     }
 

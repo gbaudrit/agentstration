@@ -14,6 +14,37 @@ public sealed class WorkspaceRuntimeRunExecutionScope(
     IScopedAuthorizationService scopedAuthorization,
     TimeProvider timeProvider, IPersonalAccessTokenExecutionAuthorizer delegatedExecution) : IRuntimeRunExecutionScope
 {
+    public static ScopedPermissionDefinition ListToolInputs { get; } = new("runtime-tool-inputs/list",
+        [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace],
+        AuthorizationPermissions.RunsRead, AllowLegacyTokenGrant: false);
+
+    public static ScopedPermissionDefinition RespondToToolInputs { get; } = new("runtime-tool-inputs/respond",
+        [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace],
+        AuthorizationPermissions.RunsExecute, AllowLegacyTokenGrant: false);
+
+    public ValueTask ValidateToolInputReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
+        ValidateToolInputAsync(scope, ListToolInputs.Name, cancellationToken);
+
+    public ValueTask ValidateToolInputResponseAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
+        ValidateToolInputAsync(scope, RespondToToolInputs.Name, cancellationToken);
+
+    private async ValueTask ValidateToolInputAsync(RuntimeRunScope scope, string permission, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (scope.DelegatingCredentialId is { } credentialId)
+                _ = await delegatedExecution.RestoreAsync(credentialId, new(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value),
+                    scope.AccessScopeRef, permission, cancellationToken);
+            else if (!await scopedAuthorization.HasPrincipalPermissionAsync(scope.PrincipalId, permission, scope.AccessScopeRef, cancellationToken))
+                throw new AuthorizationDeniedException(permission);
+        }
+        catch (AuthorizationDeniedException)
+        {
+            throw new RuntimeRunValidationException("runtime_tool_input_authorization_denied",
+                "The principal is not authorized to access this Tool input in its exact scope.");
+        }
+    }
+
     public async ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken)
         => await ValidateAsync(scope, AuthorizationPermissions.RunsExecute, cancellationToken);
 

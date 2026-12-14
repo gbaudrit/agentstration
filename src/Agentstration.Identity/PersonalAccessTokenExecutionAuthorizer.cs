@@ -4,7 +4,7 @@ using Agentstration.Resources;
 namespace Agentstration.Identity;
 
 public sealed class PersonalAccessTokenExecutionAuthorizer(IPersonalAccessTokenStore tokens, IIdentityStore identities,
-    IScopedAuthorizationService scopedAuthorization, IRequestContextScopeFactory scopes, TimeProvider clock)
+    IScopedAuthorizationService scopedAuthorization, IRequestContextScopeFactory scopes, TimeProvider clock, IAuthorizationService authorization)
     : IPersonalAccessTokenExecutionAuthorizer
 {
     public async Task<AuthorizationRestriction> RestoreAsync(Guid credentialId, RequestContext caller, ResourceScopeRef scope,
@@ -29,7 +29,14 @@ public sealed class PersonalAccessTokenExecutionAuthorizer(IPersonalAccessTokenS
 
         var restriction = new AuthorizationRestriction(token.Id, token.WorkspaceId, token.Permissions.ToHashSet(StringComparer.Ordinal))
         { LogicalScope = scope };
-        using var request = scopes.PushExecution(caller with { Restriction = restriction }, scope);
+        var restrictedCaller = caller with { Restriction = restriction };
+        if (permission == AuthorizationPermissions.RunsExecute && scope.Kind == ResourceScopeKind.Workspace)
+        {
+            await authorization.EnsurePermissionAsync(restrictedCaller, permission, cancellationToken);
+            return restriction;
+        }
+
+        using var request = scopes.PushExecution(restrictedCaller, scope);
         await scopedAuthorization.EnsureAsync(permission, scope, cancellationToken);
         return restriction;
     }

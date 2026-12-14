@@ -61,7 +61,10 @@ public sealed partial class FlowRunService
                     continue;
                 }
                 if (run.Value.Status == FlowRunStatus.Pending
-                    || run.Value.Status == FlowRunStatus.Running && run.Value.ExecutionLeaseExpiresAt <= now)
+                    || run.Value.Status == FlowRunStatus.Running
+                    && (run.Value.ToolExecutionDeadline is not null
+                        || run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault(FlowMetadataKeys.DeferredTools) == "true"
+                        || run.Value.ExecutionLeaseExpiresAt <= now))
                     await queue.EnqueueAsync(new(run.Value.Id, run.Value.Scope), cancellationToken);
             }
             if (keys.Count < pageSize) break;

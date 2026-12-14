@@ -462,11 +462,12 @@ public sealed partial class KnowledgeSourceEditorTests
         rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll("[data-testid='knowledge-retrieval-verification']")));
 
         DataSourceScreenTestSupport.Select(rendered, "tools");
+        rendered.WaitForElement("[data-testid='knowledge-tools-published-tab']").Click();
         rendered.WaitForAssertion(() =>
         {
             Assert.HasCount(1, rendered.FindAll("[data-testid='knowledge-source-tool-exposure']"));
             var toolLink = rendered.Find("[data-testid='knowledge-tool-link']");
-            Assert.AreEqual("/tools/agentstration.agentstration-documentation.search", toolLink.GetAttribute("href"));
+            Assert.AreEqual("/tools/agentstration.agentstration-documentation.search?namespace=default", toolLink.GetAttribute("href"));
             Assert.IsTrue(toolLink.ClassList.Contains("resource-name-link"));
         });
     }
@@ -663,12 +664,14 @@ public sealed partial class KnowledgeSourceEditorTests
         });
 
         DataSourceScreenTestSupport.Select(rendered, "tools");
+        rendered.WaitForElement("[data-testid='knowledge-publish-tools']").Click();
         rendered.WaitForAssertion(() =>
         {
             var approval = rendered.Find("[data-testid='knowledge-source-approval-option']");
-            Assert.IsTrue(approval.ClassList.Contains("resource-enabled-toggle"));
+            Assert.AreEqual("checkbox", approval.QuerySelector("input")?.GetAttribute("type"));
             StringAssert.Contains(approval.TextContent, "Require approval for every generated Tool");
         });
+        rendered.Find("[data-testid='knowledge-tool-publication-dialog'] .button-secondary").Click();
 
         DataSourceScreenTestSupport.Select(rendered, "yaml");
         rendered.WaitForAssertion(() =>
@@ -957,6 +960,11 @@ public sealed partial class KnowledgeSourceEditorTests
             Task.FromResult<IReadOnlyList<KnowledgeSourceResource>>(source is null ? [] : [source]);
         public Task<ResourceSnapshot<KnowledgeSourceResource>> GetAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default) =>
             ReadSource is not null ? ReadSource(name) : ReadFailure is not null ? Task.FromException<ResourceSnapshot<KnowledgeSourceResource>>(ReadFailure) : ReadOverride is not null ? Task.FromResult(ReadOverride) : source is not null ? Task.FromResult(new ResourceSnapshot<KnowledgeSourceResource>(source, CurrentEtag)) : throw new NotSupportedException();
+        public Task<ResourceSnapshot<KnowledgeSourceResource>> GetAsync(ResourceScopeRef owner, ResourceNamespace ns, string name, CancellationToken ct = default)
+        {
+            Assert.AreEqual(source?.ScopeRef, owner);
+            return GetAsync(ns, name, ct);
+        }
         public Task<ResourceSnapshot<KnowledgeSourceResource>> CreateAsync(CreateKnowledgeSourceRequest request, CancellationToken cancellationToken = default)
         {
             if (RejectNativeDataset && request.Properties.Enabled) throw new AgentstrationApiException("private-response-detail", "test-error", System.Net.HttpStatusCode.UnprocessableEntity)

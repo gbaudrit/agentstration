@@ -61,7 +61,8 @@ public sealed partial class AepMcpTransport(
         IAepAccessTokenProvider? accessTokenProvider,
         CancellationToken cancellationToken,
         IReadOnlyDictionary<string, string>? protectedHeaders = null,
-        TimeSpan? timeout = null)
+        TimeSpan? timeout = null,
+        TimeSpan? transportTimeout = null)
     {
         var http = CreateHttpClient(
             accessTokenProvider is null
@@ -69,7 +70,7 @@ public sealed partial class AepMcpTransport(
                 : McpToolServiceCollectionExtensions.AepMcpClientName,
             endpoint,
             accessTokenProvider,
-            timeout ?? TimeSpan.FromSeconds(90));
+            transportTimeout ?? timeout ?? TimeSpan.FromSeconds(90));
         foreach (var header in protectedHeaders ?? new Dictionary<string, string>())
             http.DefaultRequestHeaders.Add(header.Key, header.Value);
         var transportOptions = new HttpClientTransportOptions { Endpoint = endpoint, Name = name };

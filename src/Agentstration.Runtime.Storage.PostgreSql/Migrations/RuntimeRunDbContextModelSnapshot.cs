@@ -174,6 +174,19 @@ namespace Agentstration.Runtime.Storage.PostgreSql.Migrations
                     b.Property<long>("FencingGeneration")
                         .HasColumnType("bigint");
 
+                    b.Property<long?>("DeferredDispatchAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid?>("OwnerAssignmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("OwnerScopeRef")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<long?>("RunDeadline")
+                        .HasColumnType("bigint");
+
                     b.Property<long?>("LeaseExpiresAt")
                         .HasColumnType("bigint");
 
@@ -224,6 +237,14 @@ namespace Agentstration.Runtime.Storage.PostgreSql.Migrations
                     b.HasIndex("ScopeRef", "UpdatedAt", "AssignmentId");
 
                     b.HasIndex("State", "LeaseExpiresAt");
+
+                    b.HasIndex("State", "RunDeadline");
+
+                    b.HasIndex("OwnerScopeRef", "OwnerAssignmentId", "State")
+                        .HasDatabaseName("IX_RuntimeWorkerAssignments_Owner");
+
+                    b.HasIndex("State", "DeferredDispatchAt", "CreatedAt", "AssignmentId")
+                        .HasDatabaseName("IX_RuntimeWorkerAssignments_DeferredDispatch");
 
                     b.HasIndex("State", "ActiveWorkerId", "ActiveWorkerSessionId");
 

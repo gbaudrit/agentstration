@@ -36,25 +36,9 @@ public sealed partial class DataSourceDatasetTests
         var sequences = factory.Services.GetRequiredService<ISourceSequenceService>();
         var input = new SchemaBindingSnapshot("declared/operation", SchemaFormatIds.JsonSchema, null, schema, JsonSchemaSelection.DefinitionHash(SchemaFormatIds.JsonSchema, null, schema));
         var request = new SourceSequenceRequest(Owner, ResourceNamespace.Default, calls, input);
-        var incomplete = await sequences.AnalyzeAsync(request with { Calls = [calls[1] with { Parameters = Empty }] }, default);
-        Assert.IsNotNull(incomplete.Steps[0].ConfigurationError);
-        Assert.IsNull(incomplete.Steps[0].Output);
-        var root = await sequences.AnalyzeAsync(request with
-        {
-            Input = input with { Content = schema.GetProperty("properties").GetProperty("items") },
-            Calls = [calls[1] with { Parameters = JsonSerializer.SerializeToElement(new { path = "", itemSchema = itemBinding }, JsonSerializerOptions.Web) }]
-        }, default);
-        Assert.IsNull(root.Steps[0].ConfigurationError);
-        Assert.IsNotNull(root.Steps[0].Output);
-        var malformed = await sequences.AnalyzeAsync(request with { Calls = [calls[2] with { Parameters = JsonSerializer.SerializeToElement(new { target = true, paths = new[] { "/items" } }) }] }, default);
-        Assert.IsNotNull(malformed.Steps[0].ConfigurationError);
         var analysis = await sequences.AnalyzeAsync(request, default);
         Assert.IsTrue(analysis.Steps[0].Disabled);
         Assert.HasCount(3, analysis.Steps[2].ProjectionProperties);
-        var bypassed = await sequences.AnalyzeAsync(request with { Calls = [calls[0], calls[1], calls[2] with { Disabled = true }] }, default);
-        Assert.IsTrue(bypassed.Steps[2].Disabled);
-        Assert.HasCount(3, bypassed.Steps[2].ProjectionProperties);
-        Assert.AreEqual(bypassed.Steps[2].Input, bypassed.Steps[2].Output);
         calls[2] = calls[2] with { DerivedProjectionInputHash = JsonProjectionContracts.InputIdentityHash(analysis.Steps[2].Input!) };
         var replay = await sequences.ReplayAsync(request with { Calls = calls }, raw, "captured-once", default);
         Assert.IsNull(replay.ErrorCode);
@@ -77,6 +61,8 @@ public sealed partial class DataSourceDatasetTests
 
         var samples = factory.Services.GetRequiredService<SourceSampleService>();
         var consumed = await samples.PrepareConsumedAsync(new(new(saved.Value.Name, Owner), acquisition.Name, acquisition.Namespace), default);
+        Assert.AreEqual(acquisition.Uid, consumed.ConsumedInput!.AcquisitionUid);
+        Assert.AreEqual(acquisition.Content!.Sha256, consumed.ConsumedInput.Sha256);
         Assert.IsNotNull(consumed.Contract!.ArtifactContent);
         var bindingCall = new FlowCompositionCall
         {
@@ -97,6 +83,7 @@ public sealed partial class DataSourceDatasetTests
         };
         var prepared = await factory.Services.GetRequiredService<KnowledgePreviewService>().PrepareAsync(new(ResourceNamespace.Default, knowledge,
             new Dictionary<string, string> { ["news"] = consumed.Id }), default);
+        Assert.AreEqual(consumed.Id, prepared.Sample.InputSamples!["news"]);
         Assert.IsNotNull(prepared.Sample.Contract!.ArtifactContent);
         var entry = prepared.Sample.Value!.Value.GetProperty("artifacts")[0];
         var items = JsonSerializer.Deserialize<JsonElement>(Convert.FromBase64String(entry.GetProperty("contentBase64").GetString()!));

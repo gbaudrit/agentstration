@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Agentstration.Extensions.PostgreSql.Tests/Agentstration.Extensions.PostgreSql.Tests.csproj" />
+  <Project Path="Agentstration.Extensions.PostgreSql.Integration.Tests/Agentstration.Extensions.PostgreSql.Integration.Tests.csproj" />
+</Solution>

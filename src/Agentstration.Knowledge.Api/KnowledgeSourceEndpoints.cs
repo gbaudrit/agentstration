@@ -28,10 +28,10 @@ internal static class KnowledgeSourceEndpoints
             KnowledgeSourceToolExposureService service, CancellationToken ct) => ExecuteAsync(async () =>
                 Results.Ok(await service.ProposeAsync(new(name, ResourceNamespace.Parse(@namespace), ParseScope(scopeRef)), ct))))
             .WithSummary("Inspect current Tool proposals without publishing or reading content")
-            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         sources.MapGet("/{name}/tool-exposure", GetToolExposureAsync)
             .WithSummary("Get a KnowledgeSource Tool exposure")
-            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         sources.MapPost("/", CreateAsync)
             .WithSummary("Create a KnowledgeSource")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
@@ -43,7 +43,7 @@ internal static class KnowledgeSourceEndpoints
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         sources.MapPost("/{name}/tool-exposure", PublishToolExposureAsync)
             .WithSummary("Publish source-specific Tools and a ToolSet for a KnowledgeSource")
-            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         sources.MapDelete("/{name}", DeleteAsync)
             .WithSummary("Delete a KnowledgeSource")
             .RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
@@ -192,6 +192,8 @@ internal static class KnowledgeSourceEndpoints
         { return Problem("knowledge-source-not-found", "KnowledgeSource not found", 404, exception.Message); }
         catch (ResourceConcurrencyException exception)
         { return Problem("resource-version-conflict", "Resource version conflict", 409, exception.Message); }
+        catch (AuthorizationDeniedException exception)
+        { return Problem("authorization-denied", "Authorization denied", 403, exception.Message); }
         catch (ResourceScopeAccessDeniedException exception)
         { return Problem("resource-scope-access-denied", "Resource scope access denied", 403, exception.Message); }
         catch (KnowledgeSourceValidationException exception)

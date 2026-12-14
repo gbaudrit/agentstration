@@ -17,7 +17,11 @@ else if (placement is not null)
         <div class="runtime-placement-overview">
             <article class="runtime-worker-card">
                 <span class="field-label">@T("Worker")</span>
-                @if (effectiveAttempt is null)
+                @if (placement.State == nameof(RuntimeAssignmentState.WaitingForTool))
+                {
+                    <strong>@T("WorkerReleased")</strong>
+                }
+                else if (effectiveAttempt is null)
                 {
                     <strong>@T("NotAssigned")</strong>
                 }

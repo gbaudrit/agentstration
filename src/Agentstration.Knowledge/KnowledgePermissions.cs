@@ -5,6 +5,9 @@ namespace Agentstration.Knowledge;
 
 public static class KnowledgePermissions
 {
+    public const string ReadToolExposure = "knowledge-tool-exposures/read";
+    public const string ReadToolProposal = "knowledge-tool-exposures/read-proposal";
+    public const string PublishToolExposure = "knowledge-tool-exposures/publish";
     public const string StartProjection = "knowledge-projections/start";
     public const string ListProjections = "knowledge-projections/list";
     public const string ReadProjection = "knowledge-projections/read";
@@ -23,6 +26,9 @@ public static class KnowledgePermissions
 
     public static IReadOnlyList<ScopedPermissionDefinition> Definitions { get; } =
     [
+        Define(ReadToolExposure, AuthorizationPermissions.ResourcesRead),
+        Define(ReadToolProposal, AuthorizationPermissions.ResourcesRead),
+        Define(PublishToolExposure, AuthorizationPermissions.ResourcesWrite),
         Define(StartProjection, AuthorizationPermissions.RunsExecute),
         Define(ListProjections, AuthorizationPermissions.RunsRead),
         Define(ReadProjection, AuthorizationPermissions.RunsRead),

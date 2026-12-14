@@ -88,6 +88,9 @@ public sealed record RuntimeGovernedToolRequest(
     bool? PersistArguments)
 {
     public Guid? InvocationRequestId { get; init; }
+    public Guid? DeferredInvocationId { get; init; }
+    public ToolInvocationOwner? InvocationOwner { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
     public string? StepName { get; init; }
     public bool? PersistResponse { get; init; }
     public bool HasSecretInputs { get; init; }
@@ -98,6 +101,7 @@ public sealed record RuntimeGovernedToolRequest(
             ? ResourceScopeRef.Tenant(TenantId)
             : ResourceScopeRef.Instance;
     public ResourceScopeRef? LogicalScopeRef { get; init; }
+    public RuntimeExecutionDelegation? Delegation { get; init; }
 }
 
 public sealed record RuntimeGovernedArtifact(
@@ -171,6 +175,11 @@ public interface IRuntimeWorkerOperationGateway
     IAsyncEnumerable<RuntimeGovernedModelUpdate> StreamModelAsync(
         RuntimeGovernedModelRequest request,
         CancellationToken cancellationToken);
+    void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments, bool redactPath = false) =>
+        throw new RuntimeGovernedOperationException("deferred_tool_unavailable", "Deferred Tool validation is unavailable.");
+    ValueTask<bool> CanReplayDeferredToolAsync(RuntimeExecutionMaterial material,
+        RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(false);
     Task<JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken);
     Task<RuntimeGovernedFlowToolResult> InvokeFlowToolAsync(
         ResourceScopeRef executionScopeRef,

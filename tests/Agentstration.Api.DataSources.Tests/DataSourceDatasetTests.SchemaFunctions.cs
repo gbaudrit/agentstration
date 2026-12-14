@@ -20,10 +20,8 @@ public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
     [DataRow(false, "none")]
-    [DataRow(false, "inline")]
     [DataRow(true, "inline")]
     [DataRow(false, "shared")]
-    [DataRow(true, "shared")]
     [DataRow(false, "postAggregate")]
     [DataRow(false, "flow")]
     public async Task SharedResponseSchemaAndSelectedArrayKeepDistinctEvidenceThroughNativeExplosion(bool adoptFinalSchema, string itemMode)

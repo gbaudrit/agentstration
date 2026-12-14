@@ -16,6 +16,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Agentstration.Runtime.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 public sealed class RuntimeWorkerOperationGatewayTests
 {
     [TestMethod]
@@ -223,12 +224,52 @@ public sealed class RuntimeWorkerOperationGatewayTests
         Assert.AreEqual(ControlPlaneAccessMode.Unavailable, scopes.AccessMode);
     }
 
-    private sealed class RecordingToolPipeline : IToolExecutionPipeline
+    [TestMethod]
+    public async Task DeferredToolUsesTheCurrentRestrictionOfTheRunCredential()
+    {
+        var scopes = new CurrentRequestContext();
+        var authority = new TestToolDelegation();
+        var pipeline = new RecordingToolPipeline(scopes);
+        var gateway = new RuntimeWorkerOperationGateway(null!, pipeline, null!, null!, null!, null!, null!, null!, null!,
+            TimeProvider.System, scopes, NullLogger<RuntimeWorkerOperationGateway>.Instance, null!, delegatedExecution: authority);
+        var tool = new RuntimeExecutionToolMaterial("catalog-tool", ResourceNamespace.Default, "Tool", null,
+            JsonSerializer.SerializeToElement(new { }), null, false, "provider", ResourceNamespace.Default, "external");
+        var credentialId = Guid.NewGuid();
+        var request = new RuntimeGovernedToolRequest(Agent(), tool, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null,
+            Guid.NewGuid(), new WorkspaceId(Guid.NewGuid()), Guid.NewGuid(), "run", null, false)
+        {
+            DeferredInvocationId = Guid.NewGuid(),
+            Delegation = new(credentialId)
+        };
+
+        await gateway.InvokeToolAsync(request, default);
+
+        Assert.AreEqual(credentialId, pipeline.LastRestriction?.PersonalAccessTokenId);
+        Assert.AreEqual(request.ExecutionScopeRef, pipeline.LastRestriction!.Scope);
+        CollectionAssert.AreEqual(new[] { AuthorizationPermissions.RunsExecute }, pipeline.LastRestriction.Permissions.ToArray());
+        authority.Revoked = true;
+        await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => gateway.InvokeToolAsync(request, default));
+        Assert.HasCount(1, pipeline.Invocations);
+    }
+
+    private sealed class TestToolDelegation : IPersonalAccessTokenExecutionAuthorizer
+    {
+        public bool Revoked { get; set; }
+        public Task<AuthorizationRestriction> RestoreAsync(Guid credentialId, RequestContext caller, ResourceScopeRef scope,
+            string permission, CancellationToken cancellationToken) => Revoked
+            ? throw new AuthorizationDeniedException(permission)
+            : Task.FromResult(new AuthorizationRestriction(credentialId, caller.WorkspaceId,
+                new HashSet<string>(StringComparer.Ordinal) { permission }) { LogicalScope = scope });
+    }
+
+    private sealed class RecordingToolPipeline(ICurrentRequestContext? scopes = null) : IToolExecutionPipeline
     {
         public List<ToolExecutionContext> Invocations { get; } = [];
+        public AuthorizationRestriction? LastRestriction { get; private set; }
 
         public ValueTask<JsonElement?> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken = default)
         {
+            LastRestriction = scopes?.CredentialRestriction;
             Invocations.Add(context);
             return ValueTask.FromResult<JsonElement?>(null);
         }
