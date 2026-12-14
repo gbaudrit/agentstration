@@ -105,15 +105,10 @@ internal sealed class StoreBoundToolInvoker(IResourceStore resources, IResourceA
         var proof = context.BoundExposure;
         if (proof is not { Kind: StoreResourceKinds.Store } || proof.Scope != (context.BoundConsumerScope ?? context.ScopeRef) || proof.RunId != context.RunId
             || proof.InvocationId != context.BoundInvocationId || proof.ParticipantId != context.BoundParticipantId
-            || string.IsNullOrWhiteSpace(proof.ParticipantId) || proof.BindingUid == Guid.Empty || context.SecretInputs.Count != 0
-            || !proof.Resources.TryGetValue("target", out var target) || target.Address.Kind != StoreResourceKinds.Store)
+            || string.IsNullOrWhiteSpace(proof.ParticipantId) || proof.BindingUid == Guid.Empty || context.SecretInputs.Count != 0)
             throw Unavailable("store_tool_binding_invalid");
-        var store = (await stores.GetAsync(target.Address.ScopeRef, target.Address.Namespace, target.Address.Name, ct)).Value;
+        var store = await RequireReadyTargetAsync(proof, ct);
         var adoption = new StoreProfileVersionReference(proof.Contract.Address, proof.Contract.Uid, proof.Contract.Digest);
-        if (store.Uid != target.Uid || store.Definition.ProfileVersion != adoption || !store.Definition.Enabled
-            || store.Status.ProvisioningState != ProvisioningState.Succeeded)
-            throw Unavailable("store_tool_target_unavailable");
-        await RequireUseAsync(store, proof.Scope, ct);
         var consumer = new StorageResolutionContext(proof.Scope, context.AgentId is { } agent && Guid.TryParse(agent, out var identity)
             ? new ResourceAddress(ResourceNamespace.Default, "Agent", identity.ToString("N")) : store.Address);
         var operation = new StoreOperationRequirement(proof.Operation, proof.Profile, proof.ProfileVersion);
@@ -130,6 +125,19 @@ internal sealed class StoreBoundToolInvoker(IResourceStore resources, IResourceA
             Inputs(described.Mapping), roles);
         var profile = (await profiles.ResolveAsync(adoption, consumer, ct)).Snapshot;
         return (consumer, store, profile, described, arguments);
+    }
+
+    internal async Task<StoreResource> RequireReadyTargetAsync(RuntimeBoundToolExposure proof, CancellationToken ct)
+    {
+        if (!proof.Resources.TryGetValue("target", out var target) || target.Address.Kind != StoreResourceKinds.Store)
+            throw Unavailable("store_tool_binding_invalid");
+        var store = (await stores.GetAsync(target.Address.ScopeRef, target.Address.Namespace, target.Address.Name, ct)).Value;
+        var adoption = new StoreProfileVersionReference(proof.Contract.Address, proof.Contract.Uid, proof.Contract.Digest);
+        if (store.Uid != target.Uid || store.Definition.ProfileVersion != adoption || !store.Definition.Enabled
+            || store.Status.ProvisioningState != ProvisioningState.Succeeded)
+            throw Unavailable("store_tool_target_unavailable");
+        await RequireUseAsync(store, proof.Scope, ct);
+        return store;
     }
 
     private async Task RequireUseAsync(Resource resource, ResourceScopeRef consumer, CancellationToken ct)

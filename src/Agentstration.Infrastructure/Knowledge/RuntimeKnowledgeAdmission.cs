@@ -7,6 +7,7 @@ using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Stores;
+using Agentstration.Tools.Mcp;
 
 namespace Agentstration.Infrastructure.Knowledge;
 
@@ -20,7 +21,7 @@ internal sealed class RuntimeKnowledgeAdmission(
     AgentManagementService agents, KnowledgeInstanceService knowledge, KnowledgeBindingService localBindings, KnowledgeContextProviderService contexts,
     IKnowledgeUnitOperationTools sources, StoreBindingService stores, IInstallationIdentity installation,
     IRuntimeExecutionStateStore executionStates, IRuntimeDeferredPayloadProtector protection, TimeProvider clock,
-    AgentKnowledgeBindings bindings, AgentPrivateStoreBindings privateStores) : IRuntimeKnowledgeAdmission
+    AgentKnowledgeBindings bindings, AgentPrivateStoreBindings privateStores, StoreBoundToolInvoker storeTools) : IRuntimeKnowledgeAdmission
 {
     private const string StateType = "knowledge-admission";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -85,7 +86,20 @@ internal sealed class RuntimeKnowledgeAdmission(
             || local.SelectMany(use => use.Tools).Any(tool => tool.Contract.Tool.Definition.RequiresApproval))
             throw Invalid("bound_tool_approval_unavailable", "This assignment cannot execute an approval-required bound Tool.");
         if (existing is not null)
-            return Apply(agent, Read(existing, assignment, expectedPlan));
+        {
+            var retained = Read(existing, assignment, expectedPlan);
+            try
+            {
+                foreach (var exposure in retained.Contexts.Select(provider => provider.Tool.Exposure).OfType<RuntimeBoundToolExposure>()
+                    .DistinctBy(proof => proof.Resources["target"]))
+                    await storeTools.RequireReadyTargetAsync(exposure, ct);
+            }
+            catch (Exception exception) when (exception is StoreException or ToolResolutionException)
+            {
+                throw Invalid("required_context_unavailable", "A required context contribution is unavailable.");
+            }
+            return Apply(agent, retained);
+        }
 
         var admittedTools = new List<AdmittedTool>();
         var preparations = new List<PreparedSource>();

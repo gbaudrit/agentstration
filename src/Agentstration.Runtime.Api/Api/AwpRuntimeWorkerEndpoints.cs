@@ -626,6 +626,10 @@ public static class AwpRuntimeWorkerEndpoints
         {
             return Problem(StatusCodes.Status409Conflict, exception.Code, exception.Message);
         }
+        catch (RuntimeRunValidationException exception) when (exception.Code == "runtime_run_authorization_denied")
+        {
+            return Problem(StatusCodes.Status403Forbidden, exception.Code, exception.Message);
+        }
         catch (DataContractException exception)
         {
             return Problem(StatusCodes.Status422UnprocessableEntity, exception.Code, exception.Message, exception.Failure);
@@ -667,6 +671,10 @@ public static class AwpRuntimeWorkerEndpoints
         catch (RuntimeExecutionMaterialException exception)
         {
             return Problem(StatusCodes.Status409Conflict, exception.Code, exception.Message);
+        }
+        catch (RuntimeRunValidationException exception) when (exception.Code == "runtime_run_authorization_denied")
+        {
+            return Problem(StatusCodes.Status403Forbidden, exception.Code, exception.Message);
         }
     }
 

@@ -7,14 +7,18 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Agentstration.Management.Tests;
 
 public sealed partial class SecurityApiTests
 {
     [TestMethod]
-    public async Task AuthenticatedAwpWorkerRegistersClaimsAndRenewsItsLease()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AuthenticatedAwpWorkerRegistersClaimsAndRenewsItsLease(bool requiredContext)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"agentstration-awp-dispatch-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -26,7 +30,9 @@ public sealed partial class SecurityApiTests
             var workerId = Guid.NewGuid();
             var sessionId = Guid.NewGuid();
             var credential = new AwpWorkerCredential(workerId, Guid.NewGuid(), "test-instance", secret);
-            await using var factory = AwpFactory(workerId, credential.CredentialId, keyPath);
+            await using var factory = AwpFactory(workerId, credential.CredentialId, keyPath).WithWebHostBuilder(builder =>
+                builder.ConfigureTestServices(services => services.Replace(
+                    ServiceDescriptor.Singleton<IRuntimeExecutionMaterialResolver>(new DispatchMaterialResolver(requiredContext)))));
             using var client = UnredirectedClient(factory);
             using (var activate = await client.SendAsync(SignedRequest(
                        credential, sessionId, path: "/api/awp/v1/session", method: HttpMethod.Post)))
@@ -103,6 +109,18 @@ public sealed partial class SecurityApiTests
                        credential, sessionId, AwpProtocol.OpenTurnPath,
                        Envelope(new AwpOpenTurnRequest(context, runId, ParticipantId: "agent")))))
             {
+                if (requiredContext)
+                {
+                    Assert.AreEqual(HttpStatusCode.Conflict, openTurn.StatusCode, await openTurn.Content.ReadAsStringAsync());
+                    var problem = await openTurn.Content.ReadFromJsonAsync<JsonElement>();
+                    Assert.AreEqual(AwpProtocol.ExecutionSuspendedCode, problem.GetProperty("code").GetString());
+                    var persisted = await factory.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>()
+                        .GetAsync(workspaceId, new(claimed.AssignmentId.Value), default);
+                    Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, persisted?.Value.State);
+                    Assert.AreEqual(RuntimeDeferredToolProtocol.ContextCheckpointSchema, persisted?.Value.Checkpoints.Single().SchemaVersion);
+                    Assert.IsNotNull(persisted?.Value.DeferredBatch?.Calls.Single().Approval);
+                    return;
+                }
                 Assert.AreEqual(HttpStatusCode.OK, openTurn.StatusCode);
                 var response = await openTurn.Content.ReadFromJsonAsync<AwpEnvelope<AwpOpenTurnResponse>>(AwpProtocol.JsonOptions);
                 turn = response?.Payload.Turn ?? throw new AssertFailedException("Expected an authorized Turn.");
@@ -175,6 +193,33 @@ public sealed partial class SecurityApiTests
             Assert.AreEqual("worker_lost", interrupted?.Value.CurrentAttempt?.ErrorCode);
         }
         finally { Directory.Delete(directory, true); }
+    }
+
+    private sealed class DispatchMaterialResolver(bool requiredContext) : IRuntimeExecutionMaterialResolver
+    {
+        private readonly Guid agentUid = Guid.NewGuid();
+        private readonly Guid toolUid = Guid.NewGuid();
+
+        public Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            var input = JsonSerializer.SerializeToElement(new { });
+            var tool = new RuntimeExecutionToolMaterial("approval-tool", ResourceNamespace.Default, "read-context", null, input, null,
+                true, "provider", ResourceNamespace.Default, "read-context") { Uid = toolUid, Generation = 1 };
+            var agent = new RuntimeExecutionAgentMaterial(assignment.ExecutionMaterialId, "agent", agentUid, "agent", 1, "revision",
+                "sha256:revision", "prompt-agent", "Agent", "", "", "model", ResourceNamespace.Default, [])
+            {
+                RevisionUid = agentUid,
+                ContextPreparations = requiredContext ? [new("read-context", "sha256:context", tool, input, "/content", 512)] : []
+            };
+            return Task.FromResult<RuntimeExecutionMaterial>(new RuntimeDirectAgentExecutionMaterial(
+                assignment.ExecutionMaterialId, assignment.ExecutionMaterialVersion, assignment.ExecutionMaterialDigest,
+                assignment.WorkspaceId, assignment.TenantId, agentUid, assignment.TargetRunId, new() { Messages = [] }, new(), agent));
+        }
+
+        public Task<RuntimeFlowStepMaterial> ResolveStepAsync(RuntimeWorkerAssignment assignment, string flowRunId, string flowVersion,
+            string flowDefinitionHash, string stepDefinitionId, CancellationToken ct) =>
+            throw new NotSupportedException("The dispatch fixture creates direct Agent assignments.");
     }
 
     private static AwpEnvelope<T> Envelope<T>(T payload) =>
