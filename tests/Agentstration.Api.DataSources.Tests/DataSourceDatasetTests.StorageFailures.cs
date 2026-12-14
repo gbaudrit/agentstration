@@ -4,6 +4,7 @@ using System.Text.Json;
 using Agentstration.Asc.Abstractions;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
+using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,10 +15,10 @@ public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
     [DataRow("sample.busy", AscProviderFailureKind.Unavailable)]
-    [DataRow("sample.deadline", AscProviderFailureKind.Timeout)]
     [DataRow("sample.layout", AscProviderFailureKind.Rejected)]
     public async Task StructuredAcquisitionUsesProviderDiagnosticsAcrossProtectedBinding(string reason, AscProviderFailureKind kind)
     {
+        StructuredStorageFixture.RequirePostgreSql();
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
         await using var worker = await AwpTestWorker.StartAsync(factory);
@@ -38,6 +39,19 @@ public sealed partial class DataSourceDatasetTests
         };
         var saved = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(source, default);
         const string diagnostic = "The sample provider could not open the publication.";
+        // Inspect the timeout on the live binding before the worker starts the recoverable acquisition.
+        if (kind == AscProviderFailureKind.Unavailable)
+        {
+            var target = await factory.Services.GetRequiredService<DataSpaceService>().ResolveAsync(design.Destination, design.EntitySetUid, default);
+            storage.Bindings.Failure = new("sample.deadline", diagnostic) { ProviderFailure = AscProviderFailureKind.Timeout };
+            var provider = factory.Services.GetRequiredService<IDataSpaceProviderValidation>();
+            var timeout = await Assert.ThrowsExactlyAsync<DataSpaceException>(() =>
+                provider.CheckAsync(target, new(Owner, target.Space.Address), default));
+            Assert.AreEqual(504, timeout.Status);
+            Assert.AreEqual("data_space_provider_sample.deadline", timeout.Code);
+            Assert.AreEqual(diagnostic, timeout.Message);
+            Assert.IsTrue(timeout.IsPublicDiagnostic);
+        }
         storage.Bindings.Failure = new(reason, diagnostic) { ProviderFailure = kind };
         using var started = await client.PostAsJsonAsync($"/api/datasources/{saved.Value.Name}/acquisitions?scopeRef=/instance", new StartDataSourceAcquisitionRequest());
         Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode);

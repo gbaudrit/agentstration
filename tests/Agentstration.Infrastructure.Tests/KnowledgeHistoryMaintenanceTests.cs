@@ -1,0 +1,233 @@
+using System.Text.Json;
+using Agentstration.DataSources.Contracts;
+using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Infrastructure.Knowledge;
+using Agentstration.Knowledge;
+using Agentstration.Knowledge.Contracts;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.Storage.Contracts;
+using Moq;
+
+namespace Agentstration.Infrastructure.Tests;
+
+public sealed partial class KnowledgeMetadataTests
+{
+    [TestMethod]
+    [TestCategory("Component")]
+    public async Task HistoryWindowsExpireIndependentlyAndProtectTheLatestSuccess()
+    {
+        var fixture = new Fixture();
+        using var requestScope = fixture.Push();
+        var clock = new HistoryClock();
+        var start = clock.Now;
+        var source = fixture.Source with
+        {
+            Definition = fixture.Source.Definition with { Lifecycle = new() { KeepHistory = true, HistoryRetention = TimeSpan.FromHours(2) } }
+        };
+        var firstSnapshot = fixture.Snapshot with { PublishedAt = start };
+        var latestSnapshot = PublishSuccessor(fixture, source, firstSnapshot, start.AddMinutes(2));
+        var snapshotPublication = firstSnapshot.Artifacts.Single().Content!;
+        var latestSnapshotPublication = latestSnapshot.Artifacts.Single().Content!;
+        var dataset = new DataSourceResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = DataSourceResourceKinds.DataSource,
+            ScopeRef = source.ScopeRef,
+            Metadata = new() { Name = "history-input" },
+            Uid = Guid.NewGuid(),
+            Generation = 1,
+            Definition = new()
+            {
+                DisplayName = "History input",
+                Dataset = new(snapshotPublication.Target.Storage, new(Write: true, MaximumWriteBytes: 4096), null!)
+                {
+                    Lifecycle = new() { KeepHistory = true, HistoryRetention = TimeSpan.FromHours(1) }
+                }
+            }
+        };
+        fixture.Store.Add(dataset);
+        var originalTarget = snapshotPublication.Target with { Policy = snapshotPublication.Target.Policy with { MaximumWriteBytes = 1024 } };
+        var first = Acquisition(fixture, dataset, start, new(originalTarget, "first-acquisition", "v1", 2, "first-digest"));
+        var latest = Acquisition(fixture, dataset, start.AddMinutes(2), new(originalTarget, "latest-acquisition", "v2", 2, "latest-digest"));
+        var (history, publications) = CreateHistory(fixture, clock, [source, dataset], snapshotPublication.Target);
+        publications.Setup(p => p.RetireAsync(first.Publication!, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        publications.Setup(p => p.RetireAsync(snapshotPublication, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        clock.Now = start.AddHours(1).AddTicks(-1);
+        await history.MaintainAsync(latest, default);
+        await history.MaintainAsync(source, default);
+        publications.Verify(p => p.RetireAsync(It.IsAny<StoragePublicationReference>(), It.IsAny<CancellationToken>()), Times.Never());
+
+        clock.Now = start.AddHours(1);
+        await history.MaintainAsync(latest, default);
+        await history.MaintainAsync(source, default);
+        var retiredAcquisition = (await fixture.Store.GetExactAsync<DataSourceAcquisitionResource>(
+            new(first.ScopeRef!.Value, first.Namespace, first.Kind, first.Name), default))!.Value;
+        Assert.AreEqual(clock.Now, retiredAcquisition.ContentRetiredAt);
+        Assert.AreEqual(first.Content, retiredAcquisition.Content);
+        publications.Verify(p => p.RetireAsync(first.Publication!, It.IsAny<CancellationToken>()), Times.Once());
+        publications.Verify(p => p.RetireAsync(snapshotPublication, It.IsAny<CancellationToken>()), Times.Never());
+
+        clock.Now = start.AddHours(2).AddTicks(-1);
+        await history.MaintainAsync(source, default);
+        publications.Verify(p => p.RetireAsync(snapshotPublication, It.IsAny<CancellationToken>()), Times.Never());
+
+        clock.Now = start.AddHours(2);
+        await history.MaintainAsync(source, default);
+        var observed = await ObservedHistoryAsync(fixture);
+        Assert.AreEqual(clock.Now, observed.RetiredSnapshots[firstSnapshot.Uid]);
+        var historical = (await fixture.Snapshots.GetAsync(new(firstSnapshot.Name), default)).Snapshot;
+        Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(firstSnapshot), JsonSerializer.SerializeToElement(historical)));
+
+        clock.Now = start.AddHours(4);
+        await history.MaintainAsync(latest, default);
+        await history.MaintainAsync(source, default);
+        publications.Verify(p => p.RetireAsync(snapshotPublication, It.IsAny<CancellationToken>()), Times.Once());
+        publications.Verify(p => p.RetireAsync(latestSnapshotPublication, It.IsAny<CancellationToken>()), Times.Never());
+        publications.Verify(p => p.RetireAsync(latest.Publication!, It.IsAny<CancellationToken>()), Times.Never());
+        Assert.AreEqual(latestSnapshot.Uid, (await ObservedHistoryAsync(fixture)).ActiveSnapshotUid);
+        Assert.IsNull((await fixture.Store.GetExactAsync<DataSourceAcquisitionResource>(
+            new(latest.ScopeRef!.Value, latest.Namespace, latest.Kind, latest.Name), default))!.Value.ContentRetiredAt);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    public async Task CleanupSkipsAlreadyRetiredMetadataAndWaitsForTheExactReadLeaseExpiry()
+    {
+        var fixture = new Fixture();
+        using var requestScope = fixture.Push();
+        var clock = new HistoryClock();
+        var source = fixture.Source with { Definition = fixture.Source.Definition with { Lifecycle = new() } };
+        var previous = fixture.Snapshot with { PublishedAt = clock.Now.AddHours(-1) };
+        var successor = PublishSuccessor(fixture, source, previous, clock.Now);
+        var publication = previous.Artifacts.Single().Content!;
+        var retiredHead = new Dictionary<Guid, DateTimeOffset>();
+        for (var index = 0; index < 16; index++)
+        {
+            var retired = previous with
+            {
+                Uid = Guid.NewGuid(),
+                Metadata = new() { Name = $"retired-fixture-{index}" },
+                PublishedAt = previous.PublishedAt.AddDays(-1 - index),
+                Artifacts = []
+            };
+            fixture.Store.Add(retired);
+            retiredHead.Add(retired.Uid, clock.Now);
+        }
+        fixture.Store.Add((await ObservedHistoryAsync(fixture)) with { RetiredSnapshots = retiredHead });
+        var expiry = clock.Now.AddMinutes(5);
+        fixture.Store.Add(new KnowledgeReadSessionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeAccessService.SessionKind,
+            ScopeRef = previous.ScopeRef,
+            Metadata = new() { Name = "read-001" },
+            SourceUid = source.Uid,
+            SnapshotName = previous.Name,
+            SnapshotUid = previous.Uid,
+            PrincipalId = fixture.Caller.PrincipalId,
+            TenantId = fixture.Caller.TenantId,
+            ExpiresAt = expiry
+        });
+        var (history, publications) = CreateHistory(fixture, clock, [source], publication.Target);
+        publications.Setup(p => p.RetireAsync(publication, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        clock.Now = expiry.AddTicks(-1);
+        await history.MaintainAsync(source, default);
+
+        var claimed = await ObservedHistoryAsync(fixture);
+        CollectionAssert.Contains(claimed.RetiringSnapshots.ToArray(), previous.Uid);
+        Assert.IsFalse(claimed.RetiredSnapshots.ContainsKey(previous.Uid));
+        publications.Verify(p => p.RetireAsync(It.IsAny<StoragePublicationReference>(), It.IsAny<CancellationToken>()), Times.Never());
+
+        clock.Now = expiry;
+        await history.MaintainAsync(source, default);
+
+        var cleaned = await ObservedHistoryAsync(fixture);
+        Assert.AreEqual(expiry, cleaned.RetiredSnapshots[previous.Uid]);
+        Assert.HasCount(17, cleaned.RetiredSnapshots);
+        Assert.IsEmpty(cleaned.RetiringSnapshots);
+        Assert.AreEqual(successor.Uid, cleaned.ActiveSnapshotUid);
+        publications.Verify(p => p.RetireAsync(publication, It.IsAny<CancellationToken>()), Times.Once());
+    }
+
+    private static KnowledgeSnapshotResource PublishSuccessor(Fixture fixture, KnowledgeSourceResource source,
+        KnowledgeSnapshotResource previous, DateTimeOffset publishedAt)
+    {
+        var artifact = previous.Artifacts.Single();
+        var latest = previous with
+        {
+            Uid = Guid.NewGuid(),
+            Metadata = new() { Name = "snapshot-next" },
+            PublishedAt = publishedAt,
+            Artifacts = [artifact with { ArtifactId = "latest-document", Content = artifact.Content! with { Key = "latest-document" } }]
+        };
+        fixture.Store.Add(source);
+        fixture.Store.Add(previous);
+        fixture.Store.Add(latest);
+        fixture.Store.Add(fixture.Observed with { ActiveSnapshotUid = latest.Uid, ActiveSnapshotName = latest.Name });
+        return latest;
+    }
+
+    private static DataSourceAcquisitionResource Acquisition(Fixture fixture, DataSourceResource source,
+        DateTimeOffset completedAt, StoragePublicationReference publication)
+    {
+        var acquisition = new DataSourceAcquisitionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = DataSourceResourceKinds.DataSourceAcquisition,
+            Uid = Guid.NewGuid(),
+            Metadata = new() { Name = publication.Key },
+            ScopeRef = source.ScopeRef,
+            DataSourceScopeRef = source.ScopeRef!.Value,
+            DataSourceNamespace = source.Namespace,
+            DataSourceName = source.Name,
+            DataSourceUid = source.Uid,
+            DataSourceGeneration = source.Generation,
+            FlowRunId = publication.Key,
+            State = DataSourceAcquisitionState.Succeeded,
+            CorrelationId = publication.Key,
+            RequestHash = "accepted",
+            CreatedBy = fixture.Caller.PrincipalId,
+            TenantId = fixture.Caller.TenantId,
+            WorkspaceId = fixture.Caller.WorkspaceId,
+            CreatedAt = completedAt,
+            CompletedAt = completedAt,
+            Publication = publication,
+            Content = new(publication.Key, publication.Version, publication.Length, publication.Sha256, "retained-reference")
+        };
+        fixture.Store.Add(acquisition);
+        return acquisition;
+    }
+
+    private static (SourceHistoryMaintenance History, Mock<IStoragePublicationGateway> Publications) CreateHistory(
+        Fixture fixture, TimeProvider clock, IReadOnlyList<Resource> sources, StorageContentRequest validationTarget)
+    {
+        var scope = ResourceScopeRef.Workspace(fixture.Caller.WorkspaceId);
+        var access = new Mock<IResourceAccessPolicyService>(MockBehavior.Loose);
+        foreach (var source in sources)
+        {
+            var identity = new ResourceAccessIdentity(source.Uid, source.ScopeRef!.Value, source.Namespace, source.Kind, source.Generation);
+            access.Setup(p => p.EvaluateAsync(identity, scope, ResourceAccessAction.Use, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResourceAccessDecision(true, ResourceAccessDecisionReasons.SameScope));
+        }
+        var flowRuns = new Mock<IFlowRepository>(MockBehavior.Loose);
+        flowRuns.Setup(r => r.ListRecoverableRunsAsync(null, 200, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        var content = new Mock<IStorageContentGateway>(MockBehavior.Loose);
+        content.Setup(p => p.ValidateAsync(validationTarget, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        var publications = new Mock<IStoragePublicationGateway>(MockBehavior.Loose);
+        return (new SourceHistoryMaintenance(fixture.Store, fixture.Context, fixture.Context, fixture.Authorization,
+            access.Object, content.Object, publications.Object, clock, flowRuns.Object), publications);
+    }
+
+    private static async Task<KnowledgeSnapshotObservedResource> ObservedHistoryAsync(Fixture fixture) =>
+        (await fixture.Store.GetExactAsync<KnowledgeSnapshotObservedResource>(
+            new(fixture.Observed.ScopeRef!.Value, fixture.Observed.Namespace, fixture.Observed.Kind, fixture.Observed.Name), default))!.Value;
+
+    private sealed class HistoryClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 12, 12, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+}

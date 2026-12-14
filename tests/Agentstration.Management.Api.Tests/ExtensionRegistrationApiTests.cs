@@ -253,46 +253,7 @@ public sealed class ExtensionRegistrationApiTests : ModelManagementApiTestBase
     }
 
     [TestMethod]
-    public async Task ExtensionRegistrationRejectsUnsafeAndDuplicateEndpoints()
-    {
-        await using var factory = Factory();
-        using var client = factory.CreateClient();
-        var context = await GetBootstrapContextAsync(factory);
-        SelectConsoleContext(client, ResourceScopeRef.Tenant(context.TenantId));
-        var unsafeProperties = new ExtensionRegistrationProperties
-        {
-            DisplayName = "Unsafe",
-            Endpoint = new("https://user:password@example.test/aep")
-        };
-
-        using var unsafeResponse = await client.PostAsJsonAsync(
-            "/api/extensionregistrations",
-            new CreateExtensionRegistrationRequest("unsafe-extension", unsafeProperties));
-
-        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, unsafeResponse.StatusCode);
-
-        using var insecureRemoteResponse = await client.PostAsJsonAsync(
-            "/api/extensionregistrations",
-            new CreateExtensionRegistrationRequest("insecure-remote-extension", unsafeProperties with
-            {
-                DisplayName = "Insecure remote",
-                Endpoint = new("http://extension.example/aep")
-            }));
-        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, insecureRemoteResponse.StatusCode);
-
-        var endpoint = new ExtensionRegistrationProperties { DisplayName = "First", Endpoint = new("http://127.0.0.1:6790") };
-        using var first = await client.PostAsJsonAsync(
-            "/api/extensionregistrations",
-            new CreateExtensionRegistrationRequest("first-extension", endpoint, "extensions"));
-        Assert.AreEqual(HttpStatusCode.Created, first.StatusCode);
-        using var duplicate = await client.PostAsJsonAsync(
-            "/api/extensionregistrations",
-            new CreateExtensionRegistrationRequest("duplicate-extension", endpoint with { DisplayName = "Duplicate" }, "extensions"));
-        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, duplicate.StatusCode);
-    }
-
-    [TestMethod]
-    public async Task ExtensionRegistrationRequiresCredentialAndAuthenticationModeTogether()
+    public async Task ExtensionRegistrationCreateMapsInvalidDefinitionsToUnprocessableEntity()
     {
         await using var factory = Factory();
         using var client = factory.CreateClient();
@@ -300,25 +261,44 @@ public sealed class ExtensionRegistrationApiTests : ModelManagementApiTestBase
         SelectConsoleContext(client, ResourceScopeRef.Tenant(context.TenantId));
         var properties = new ExtensionRegistrationProperties
         {
-            DisplayName = "Authenticated extension",
+            DisplayName = "Registered extension",
             Endpoint = new("https://extension.example/aep")
         };
 
-        using var ignoredCredential = await client.PostAsJsonAsync(
-            "/api/extensionregistrations",
-            new CreateExtensionRegistrationRequest("ignored-credential", properties with
-            {
-                Credential = new ResourceReference("extension-token")
-            }));
-        using var missingCredential = await client.PostAsJsonAsync(
-            "/api/extensionregistrations",
-            new CreateExtensionRegistrationRequest("missing-credential", properties with
-            {
-                AuthenticationMode = AepTransportAuthenticationMode.StaticBearer
-            }));
+        await AssertInvalidAsync(new("unsafe-extension", properties with
+        {
+            Endpoint = new("https://user:password@example.test/aep")
+        }));
+        await AssertInvalidAsync(new("insecure-remote-extension", properties with
+        {
+            Endpoint = new("http://extension.example/aep")
+        }));
+        await AssertInvalidAsync(new("ignored-credential", properties with
+        {
+            Credential = new ResourceReference("extension-token")
+        }), "An AEP credential requires the staticBearer authentication mode.");
+        await AssertInvalidAsync(new("missing-credential", properties with
+        {
+            AuthenticationMode = AepTransportAuthenticationMode.StaticBearer
+        }), "The staticBearer authentication mode requires a Secret credential.");
 
-        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, ignoredCredential.StatusCode);
-        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, missingCredential.StatusCode);
+        var endpoint = properties with { DisplayName = "First", Endpoint = new("http://127.0.0.1:6790") };
+        using var first = await client.PostAsJsonAsync(
+            "/api/extensionregistrations",
+            new CreateExtensionRegistrationRequest("first-extension", endpoint, "extensions"));
+        Assert.AreEqual(HttpStatusCode.Created, first.StatusCode);
+        await AssertInvalidAsync(new("duplicate-extension", endpoint with { DisplayName = "Duplicate" }, "extensions"));
+
+        async Task AssertInvalidAsync(CreateExtensionRegistrationRequest request, string? expectedDetail = null)
+        {
+            using var response = await client.PostAsJsonAsync("/api/extensionregistrations", request);
+            Assert.AreEqual(HttpStatusCode.UnprocessableEntity, response.StatusCode, request.Name);
+            Assert.AreEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+            var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.AreEqual("extension-registration-invalid", problem.GetProperty("title").GetString());
+            if (expectedDetail is not null)
+                Assert.AreEqual(expectedDetail, problem.GetProperty("detail").GetString());
+        }
     }
 
     [TestMethod]

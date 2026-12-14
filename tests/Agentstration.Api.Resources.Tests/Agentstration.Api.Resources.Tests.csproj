@@ -1,5 +1,8 @@
 <Project Sdk="MSTest.Sdk/4.3.3">
   <ItemGroup>
+    <Compile Include="../SourceManifestFixtures/SourceManifestFixtures.cs" Link="SourceManifestFixtures.cs" />
+    <Compile Include="../SourceRegistryBehaviorFixtures/SourceRegistryBehaviorFixtures.cs" Link="SourceRegistryBehaviorFixtures.cs" />
+    <Compile Include="../PackArchiveFixtures/PackArchiveFixtures.cs" Link="PackArchiveFixtures.cs" />
     <None Include="../Agentstration.Extensions.PostgreSql.Tests/Fixtures/*.json" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/extensions/Agentstration.Extensions.PostgreSql/Agentstration.Extensions.PostgreSql.csproj" />
     <ProjectReference Include="../../asc/samples/StructuredDocuments/StructuredDocuments.csproj" />
