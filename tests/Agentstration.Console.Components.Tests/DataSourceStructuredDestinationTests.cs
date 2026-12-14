@@ -84,7 +84,8 @@ public sealed class DataSourceStructuredDestinationTests
         {
             rendered.Find("[data-testid='structured-destination-display-name']").Input("Feed");
             Assert.AreEqual("feed", rendered.Find("[data-testid='structured-destination-name']").GetAttribute("value"));
-            rendered.Find("[data-testid='structured-destination-storage']").Change(api.Storage.Uid.ToString());
+            var storage = rendered.Find("[data-testid='structured-destination-storage'] option:not([value=''])");
+            rendered.Find("[data-testid='structured-destination-storage']").Change(storage.GetAttribute("value"));
             rendered.Find("[data-testid='structured-destination-schema-name']").Input("feed-model");
         }
         using var schema = JsonDocument.Parse("""
@@ -206,7 +207,7 @@ public sealed class DataSourceStructuredDestinationTests
                     selection, converted.Mapping, options, [], "test", "preview");
                 return Reply(PreviousPreview);
             }
-            if (request.Method == HttpMethod.Post) Writes.Add(path);
+            if (request.Method == HttpMethod.Post && path != "/api/store-profiles/compatible-types") Writes.Add(path);
             if (path == "/api/data-materializations/confirm")
             {
                 Confirmation = await request.Content!.ReadFromJsonAsync<ConfirmDataMaterializationRequest>(cancellationToken);
@@ -234,6 +235,11 @@ public sealed class DataSourceStructuredDestinationTests
             return path switch
             {
                 "/api/schemas" => Reply(new { value = Array.Empty<SchemaResource>() }),
+                "/api/store-profiles/compatible-types" => Reply(new StoreProfileTypeOption[]
+                {
+                    new(new("fixture-documents", "1.0.0", "digest"), "Documents", JsonSerializer.SerializeToElement(new { }),
+                        [new("check_model", "asc.documents/1", "1.0.0")])
+                }),
                 _ when request.Method == HttpMethod.Get && pinned is { } stored && path == $"/api/data-materializations/{stored.Name}" => Reply(stored),
                 "/api/data-materializations" => Reply(new { value = Array.Empty<DataMaterializationResource>() }),
                 "/api/stores" when request.Method == HttpMethod.Get => Reply(new { value = new[] { Space with { ModelRevisions = [Revision] } } }),

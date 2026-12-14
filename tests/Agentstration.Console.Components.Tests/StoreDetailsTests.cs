@@ -32,13 +32,14 @@ public sealed class StoreDetailsTests
         Assert.IsNotNull(screen.Find("form#store-create-form"));
         screen.Find("[data-testid='store-display-name']").Input("RSS Articles");
         Assert.AreEqual("rss-articles", screen.Find("[data-testid='store-name']").GetAttribute("value"));
-        screen.Find("[data-testid='store-storage']").Change(api.Storage.Uid.ToString());
+        var storage = screen.Find("[data-testid='store-storage'] option:not([value=''])");
+        screen.Find("[data-testid='store-storage']").Change(storage.GetAttribute("value"));
         screen.Find("[data-testid='store-create-submit']").Click();
 
         Assert.IsNotNull(api.Created);
-        Assert.AreEqual("RSS Articles", api.Created.Definition.DisplayName);
+        Assert.AreEqual("RSS Articles", api.Created.DisplayName);
         Assert.AreEqual(ResourceScopeRef.Instance, api.Created.ScopeRef);
-        Assert.AreEqual(api.Storage.Uid, api.Created.Definition.Storage.StorageUid);
+        Assert.AreEqual(api.Storage.Uid, api.Created.NewProfile!.Storage.StorageUid);
         Assert.AreEqual("/stores/rss-articles?namespace=default&scopeRef=%2Finstance&context=%2Finstance",
             new Uri(navigation.Uri).PathAndQuery + new Uri(navigation.Uri).Fragment);
 
@@ -249,6 +250,8 @@ public sealed class StoreDetailsTests
             switch (request.RequestUri!.AbsolutePath)
             {
                 case "/api/storages": return Reply(new { value = new[] { Storage } });
+                case "/api/store-profiles/compatible-types":
+                    return Reply(new StoreProfileTypeOption[] { new(new("fixture-documents", "1.0.0", "digest"), "Documents", Empty, []) });
                 case "/api/schemas":
                     CatalogReads++;
                     return RejectCatalog ? new(HttpStatusCode.ServiceUnavailable) : Reply(new { value = new[] { Schema } });
@@ -287,8 +290,7 @@ public sealed class StoreDetailsTests
             }
         }
 
-        private StoreResource Existing() => Resource(new("existing", new("Existing Store", new(new(ResourceScopeRef.Instance,
-            Storage.Namespace, Storage.Kind, Storage.Name), Storage.Uid, Storage.Generation, "digest")), ResourceScopeRef.Instance))
+        private StoreResource Existing() => Resource(new("existing", "Existing Store", ResourceScopeRef.Instance))
             with
         { ModelRevisions = [FirstRevision, LatestRevision] };
 
@@ -310,10 +312,9 @@ public sealed class StoreDetailsTests
             }
             """);
 
-        private StoreResource ResourceForPage(int page) => Resource(new($"page-{page}", new($"Store on page {page}",
-            new(new(ResourceScopeRef.Instance, Storage.Namespace, Storage.Kind, Storage.Name), Storage.Uid, Storage.Generation, "digest")), ResourceScopeRef.Instance));
+        private StoreResource ResourceForPage(int page) => Resource(new($"page-{page}", $"Store on page {page}", ResourceScopeRef.Instance));
 
-        private static StoreResource Resource(CreateStoreRequest request) => new()
+        private StoreResource Resource(CreateStoreRequest request) => new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = StoreResourceKinds.Store,
@@ -321,7 +322,8 @@ public sealed class StoreDetailsTests
             ScopeRef = request.ScopeRef,
             Metadata = new() { Name = request.Name, Namespace = request.Namespace ?? ResourceNamespace.Default },
             Generation = 1,
-            Definition = request.Definition
+            Definition = new(request.DisplayName, request.NewProfile?.Storage ?? new(new(ResourceScopeRef.Instance, Storage.Namespace,
+                Storage.Kind, Storage.Name), Storage.Uid, Storage.Generation, "digest"), request.Description)
         };
 
         private static HttpResponseMessage Reply<T>(T value) => new(HttpStatusCode.OK)

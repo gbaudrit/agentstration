@@ -4,6 +4,7 @@ metadata:
   name: preview-postgresql-documents
 definition:
   displayName: Preview PostgreSQL documents
+  storeType: {id: postgresql-jsonb-store, version: 1.0.0}
   storage:
     name: preview-postgresql-documents
   materialization:

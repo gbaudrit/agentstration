@@ -26,6 +26,8 @@ internal static class StorageResourcesServiceCollectionExtensions
         services.AddSingleton<IStoreCollectionSchemaValidator, AscDocumentSchemaDefinitionValidator>();
         services.AddSingleton<StorageAscRemoteAdapter>();
         services.AddSingleton<StoreService>();
+        services.AddSingleton<StoreProfileManagementService>();
+        services.AddSingleton<IStoreProfileImplementationResolver, StoreProfileImplementationResolver>();
         services.AddSingleton<DataMaterializationService>();
         services.AddSingleton<DataMaterializationBindingService>();
         services.AddSingleton<IDataMaterializationSamples, DataMaterializationSamples>();

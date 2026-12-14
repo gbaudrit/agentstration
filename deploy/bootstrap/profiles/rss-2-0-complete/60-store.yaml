@@ -4,6 +4,7 @@ metadata:
   name: rss-2-0-articles
 definition:
   displayName: RSS 2.0 articles
+  storeType: {id: postgresql-jsonb-store, version: 1.0.0}
   storage:
     name: rss-2-0-postgresql
   materialization:

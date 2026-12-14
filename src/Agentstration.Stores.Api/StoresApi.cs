@@ -34,7 +34,7 @@ public static class StoresApi
 
         group.MapPost("/", (CreateStoreRequest body, HttpResponse http, StoreService spaces, CancellationToken ct) =>
             ExecuteAsync(async () => Result(await spaces.CreateAsync(body, ct), http, StatusCodes.Status201Created)))
-            .Produces<StoreResource>(StatusCodes.Status201Created).WithSummary("Create a Store")
+            .Produces<StoreResource>(StatusCodes.Status201Created).WithSummary("Reserve a Store from an exact Store profile publication")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
 
         group.MapPost("/{name}/adopt", (string scopeRef, string? resourceNamespace, string name, AdoptStoreModelRequest body,
@@ -42,6 +42,12 @@ public static class StoresApi
                 await spaces.AdoptAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name,
                     body, http.Request.Headers.IfMatch.FirstOrDefault(), ct), http.Response)))
             .Produces<StoreResource>().WithSummary("Adopt an exact model revision")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapPut("/{name}/profile", (string scopeRef, string? resourceNamespace, string name, StoreProfileVersionReference body,
+            HttpContext http, StoreService stores, CancellationToken ct) => ExecuteAsync(async () => Result(
+                await stores.AdoptProfileAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name,
+                    body, http.Request.Headers.IfMatch.FirstOrDefault(), ct), http.Response)))
+            .Produces<StoreResource>().WithSummary("Adopt a compatible Store profile version without relocating data")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapPut("/{name}/collections", (string scopeRef, string? resourceNamespace, string name,
             IReadOnlyList<Agentstration.Storage.Contracts.StoreDocumentCollection> body, HttpContext http,
@@ -84,10 +90,12 @@ public static class StoresApi
             })).Produces(StatusCodes.Status204NoContent).WithSummary("Delete a Store")
             .RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
         DataMaterializationEndpoints.Map(endpoints);
+        StoreProfileEndpoints.Map(endpoints);
         return endpoints;
     }
 
-    private static IResult Result(StoredResource<StoreResource> stored, HttpResponse response, int status = StatusCodes.Status200OK)
+    internal static IResult Result<T>(StoredResource<T> stored, HttpResponse response, int status = StatusCodes.Status200OK)
+        where T : Resource
     {
         response.Headers.ETag = stored.ETag;
         return Results.Json(stored.Value, statusCode: status);

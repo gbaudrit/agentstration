@@ -161,6 +161,7 @@ public static class PostgreSqlHosting
             o.Capabilities[AepCapabilityNames.SecretAccess] = new(AepProtocol.SecretAccessVersion);
             o.McpServers.Add(new("documents", "/mcp"));
             foreach (var type in PostgreSqlStorageTypes.Contributions) o.StorageTypes.Add(type);
+            o.StoreTypes.Add(PostgreSqlStorageTypes.StoreType);
             o.ConnectedServiceTypes.Add(PostgreSqlConnectedServiceType.Contribution);
         });
         services.AddAepEnrollmentAuthentication(configuration);

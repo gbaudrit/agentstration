@@ -96,7 +96,7 @@ internal sealed class DataMaterializationBootstrapResourceHandler(DataMaterializ
 
 internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMaterializationService materializations,
     DataMaterializationBindingService bindings, StorageManagementService storages,
-    ISchemaBindingResolver schemaBindings) : IBootstrapResourceHandler
+    ISchemaBindingResolver schemaBindings, StoreProfileManagementService profiles) : IBootstrapResourceHandler
 {
     public string Kind => StoreResourceKinds.Store;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
@@ -154,8 +154,13 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
             ?? throw new InvalidOperationException("bootstrap_store_storage_unavailable");
         var reference = new StorageRevisionReference(storage, physical.Uid, physical.Generation, StorageDigests.Binding(physical.Definition));
         var previous = await FindAsync(scope, ns, resource.Metadata.Name, ct);
-        var create = new CreateStoreRequest(resource.Metadata.Name, new StoreDefinition(declared.DisplayName, reference, declared.Description)
-        { Collections = declared.Collections ?? [] }, scope, ns);
+        var choices = await profiles.ListStoreTypesAsync(reference, scope, ns, ct);
+        var choice = choices.SingleOrDefault(option => option.Type.ContributionId == declared.StoreType.Id
+            && option.Type.Version == declared.StoreType.Version)
+            ?? throw new InvalidOperationException("bootstrap_store_type_unavailable");
+        var create = new CreateStoreRequest(resource.Metadata.Name, declared.DisplayName, scope, ns, declared.Description,
+            declared.Collections, NewProfile: new(declared.DisplayName, reference, choice.Type,
+                JsonSerializer.SerializeToElement(new { }), choice.Operations));
         if (declared.Materialization is null)
         {
             if (previous is not null)
@@ -194,8 +199,10 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
         catch (StoreException error) when (error.Code == "store_not_found") { return null; }
     }
 
-    private static Declaration Parse(BootstrapResourceDocument resource) => resource.Definition.Deserialize<Declaration>(JsonSerializerOptions.Web)
-        ?? throw new InvalidOperationException("bootstrap_store_required");
+    private static Declaration Parse(BootstrapResourceDocument resource) =>
+        resource.Definition.Deserialize<Declaration>(JsonSerializerOptions.Web) is { StoreType: not null } definition
+            && !string.IsNullOrWhiteSpace(definition.StoreType.Id) && !string.IsNullOrWhiteSpace(definition.StoreType.Version)
+        ? definition : throw new InvalidOperationException("bootstrap_store_type_required");
 
     private static bool MatchesCollections(StoreResource previous, Declaration declared, ScopedResourceAddress storage)
     {
@@ -208,7 +215,9 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
                 && JsonElement.DeepEquals(JsonSerializer.SerializeToElement(item.Policy), JsonSerializer.SerializeToElement(actual.Policy)));
     }
 
-    private sealed record Declaration(string DisplayName, BootstrapResourceName Storage, BootstrapMaterializationName? Materialization = null,
+    private sealed record StoreTypeSelection(string Id, string Version);
+
+    private sealed record Declaration(string DisplayName, BootstrapResourceName Storage, StoreTypeSelection StoreType, BootstrapMaterializationName? Materialization = null,
         string? ModelVersion = null, string? Description = null, CreateMaterializationSchema? SharedSchema = null,
         IReadOnlyList<StoreDocumentCollection>? Collections = null);
 }

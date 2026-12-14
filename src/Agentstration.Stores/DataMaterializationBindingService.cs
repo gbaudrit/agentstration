@@ -44,20 +44,22 @@ public sealed class DataMaterializationBindingService(DataMaterializationService
             var create = request.NewSpace!;
             var scope = create.ScopeRef ?? consumer;
             var ns = create.Namespace ?? ResourceNamespace.Default;
+            var profile = await spaces.ResolveCreationProfileAsync(new(scope, ns, StoreResourceKinds.Store, create.Name), create, ct);
             var binding = request.SharedSchema is { } shared
                 ? await ShareAsync(shared, scope, ns, version, ct)
                 : Binding(version.Target);
             var space = await FindSpaceAsync(scope, ns, create.Name, ct);
             if (space is null)
             {
-                try { space = await spaces.CreateAsync(create, ct); }
+                try { space = await spaces.CreateAsync(create with { ProfileVersion = profile, NewProfile = null }, ct); }
                 catch (ResourceConcurrencyException)
                 {
                     space = await FindSpaceAsync(scope, ns, create.Name, ct);
                     if (space is null) throw;
                 }
             }
-            if (space.Value.Definition != create.Definition)
+            if (space.Value.Definition.ProfileVersion != profile || space.Value.Definition.DisplayName != create.DisplayName
+                || space.Value.Definition.Description != create.Description)
                 throw Error("data_materialization_destination_conflict", "The named Store has a different configuration.", 409);
 
             var modelVersion = request.ModelVersion!;

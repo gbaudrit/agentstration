@@ -21,7 +21,7 @@ public sealed partial class StoreService
         var store = (await GetAsync(address.ScopeRef, address.Namespace, address.Name, ct)).Value;
         var decision = await access.EvaluateAsync(new(store.Uid, address.ScopeRef, address.Namespace,
             StoreResourceKinds.Store, store.Generation), consumer.ConsumerScopeRef, ResourceAccessAction.Use, ct);
-        if (store.Uid != reference.StoreUid || !store.Definition.Enabled || !decision.Allowed)
+        if (store.Uid != reference.StoreUid || !IsUsable(store) || !decision.Allowed)
             throw new StoreException("store_use_denied", "The exact Store is unavailable to the current scope.", 403);
         var collection = store.Definition.Collections.SingleOrDefault(value => value.Uid == reference.CollectionUid && value.Enabled)
             ?? throw new StoreException("store_collection_unavailable", "The exact Store collection is unavailable.", 403);

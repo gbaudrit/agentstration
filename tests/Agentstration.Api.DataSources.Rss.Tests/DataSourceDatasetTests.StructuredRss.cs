@@ -144,7 +144,7 @@ public sealed partial class DataSourceDatasetTests
             }
         };
         var spaces = services.GetRequiredService<StoreService>();
-        var space = await spaces.CreateAsync(new("rss-entries", new("RSS entries", storage.Reference), Owner), default);
+        var space = await spaces.CreateAsync(new("rss-entries", "RSS entries", Owner, NewProfile: storage.Profile("RSS entries")), default);
         var adoption = new AdoptStoreModelRequest("1.0.0", preview.Format, sharedBinding, shared.DefinitionHash);
         var published = await spaces.AdoptAsync(Owner, space.Value.Namespace, space.Value.Name, adoption, space.ETag, default);
         var revision = published.Value.ModelRevisions.Single();

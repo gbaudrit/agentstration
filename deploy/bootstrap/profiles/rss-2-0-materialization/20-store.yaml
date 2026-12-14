@@ -4,6 +4,7 @@ metadata:
   name: rss-items
 definition:
   displayName: RSS items
+  storeType: {id: postgresql-jsonb-store, version: 1.0.0}
   storage:
     name: preview-postgresql-documents
   materialization:

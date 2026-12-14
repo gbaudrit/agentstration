@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
@@ -17,7 +18,8 @@ public sealed partial class StoreService(
     IResourceAccessPolicyService access,
     IStoreProviderValidation provider,
     IEnumerable<IStoreModelFormat> formats,
-    TimeProvider clock, IStoreCollectionSchemaValidator? collectionSchemas = null)
+    TimeProvider clock, IStoreCollectionSchemaValidator? collectionSchemas = null,
+    StoreProfileManagementService? profiles = null)
 {
     public Task<IReadOnlyList<StoredResource<StoreResource>>> ListAsync(int skip, int take, CancellationToken ct)
     {
@@ -31,34 +33,52 @@ public sealed partial class StoreService(
         await resources.GetExactAsync<StoreResource>(Address(scope, ns, name), ct)
         ?? throw new StoreException("store_not_found", "Store not found.", 404);
 
-    public Task<StoredResource<StoreResource>> CreateAsync(CreateStoreRequest request, CancellationToken ct)
+    public async Task<StoredResource<StoreResource>> CreateAsync(CreateStoreRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         var scope = request.ScopeRef ?? scopes.DefaultScopeRef(StoreResourceKinds.Store);
-        if (request.Name is not { Length: > 0 and <= 128 } || !TechnicalName().IsMatch(request.Name)
-            || request.Definition?.DisplayName is not { Length: > 0 and <= 200 }
-            || string.IsNullOrWhiteSpace(request.Definition.DisplayName) || request.Definition.Description?.Length > 2000
-            || request.Definition.Storage is null)
-            throw new StoreException("store_invalid", "An exact Storage and bounded names are required.");
+        var ns = request.Namespace ?? ResourceNamespace.Default;
+        var address = Address(scope, ns, request.Name);
+        var reference = await ResolveCreationProfileAsync(address, request, ct);
+        var version = await ProfileManagement.ResolveAsync(reference, new(scope, address.Address), ct);
+        var snapshot = version.Snapshot;
+        var definition = new StoreDefinition(request.DisplayName, snapshot.Storage, request.Description)
+        {
+            ProfileVersion = reference,
+            Collections = request.Collections ?? []
+        };
+        var intent = new StoreProvisioningIntent(StorageDigests.Schema(snapshot.Options), RequiresEnsure(snapshot));
         var resource = new StoreResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = StoreResourceKinds.Store,
             ScopeRef = scope,
-            Metadata = new() { Name = request.Name, Namespace = request.Namespace ?? ResourceNamespace.Default },
-            Definition = request.Definition,
+            Metadata = new() { Name = request.Name, Namespace = ns },
+            Definition = definition,
             Generation = 1,
-            Status = new() { ProvisioningState = ProvisioningState.Succeeded }
+            Provisioning = intent,
+            Status = new() { ProvisioningState = intent.RequiresEnsure
+                ? ProvisioningState.Accepted : ProvisioningState.Succeeded }
         };
         ResourceScopePolicy.EnsureAllowed(resource, scope);
-        return scopes.WriteAsync(resource, scope, AuthorizationPermissions.ResourcesWrite, async token =>
+        return await scopes.WriteAsync(resource, scope, AuthorizationPermissions.ResourcesWrite, async token =>
         {
             var storage = await storages.ResolveAsync(resource.Definition.Storage, new(scope, resource.Address), token);
             var collections = await PrepareCollectionsAsync(resource with { Definition = resource.Definition with { Collections = [] } },
-                storage, request.Definition.Collections, token);
+                storage, definition.Collections, token);
             return await resources.PutExactAsync(scope,
                 resource with { Definition = resource.Definition with { Collections = collections } }, null, ifNoneMatch: true, token);
         }, ct);
+    }
+
+    internal async Task<StoreProfileVersionReference> ResolveCreationProfileAsync(ScopedResourceAddress address,
+        CreateStoreRequest request, CancellationToken ct)
+    {
+        if (request.Name is not { Length: > 0 and <= 128 } || !TechnicalName().IsMatch(request.Name)
+            || request.DisplayName is not { Length: > 0 and <= 200 } || string.IsNullOrWhiteSpace(request.DisplayName)
+            || request.Description?.Length > 2000 || (request.ProfileVersion is null) == (request.NewProfile is null))
+            throw new StoreException("store_invalid", "Specify bounded Store names and either an exact publication or a new profile.");
+        return request.ProfileVersion ?? await ProfileManagement.PublishForStoreAsync(address, request.NewProfile!, ct);
     }
 
     public async Task<StoredResource<StoreResource>> AdoptAsync(
@@ -73,8 +93,8 @@ public sealed partial class StoreService(
         return await scopes.WriteAsync(existing.Value, scope, AuthorizationPermissions.ResourcesWrite, async token =>
         {
             var space = existing.Value;
-            if (!space.Definition.Enabled)
-                throw new StoreException("store_disabled", "The Store is disabled.", 409);
+            if (!IsUsable(space))
+                throw new StoreException("store_unavailable", "The Store is disabled or its allocation is unavailable.", 409);
             if (space.ModelRevisions.Count >= 32 || space.ModelRevisions.Any(revision => revision.Version == request.Version))
                 throw new StoreException("store_model_version_unavailable", "The revision version is already retained or retention capacity is exhausted.", 409);
             var previous = space.ModelRevisions.LastOrDefault();
@@ -83,6 +103,11 @@ public sealed partial class StoreService(
             var handler = formats.SingleOrDefault(format => format.Format == request.Format)
                 ?? throw new StoreException("store_model_format_unsupported", "The model format is not supported.");
             var model = await schemaBindings.ResolveAsync("/model", request.Model, new(scope, ns, request.Format), token);
+            if (space.Definition.ProfileVersion is { } profile)
+            {
+                var published = await ProfileManagement.ResolveAsync(profile, new(scope, space.Address), token);
+                CheckExpectedModel(published.Snapshot.ExpectedModel, model);
+            }
             if (request.ExpectedSchemaHash is not null && request.ExpectedSchemaHash != model.DefinitionHash)
                 throw new StoreException("store_model_preview_stale", "Review the model again before adopting it.", 409);
             var sets = handler.EntitySets(model, token);
@@ -104,6 +129,50 @@ public sealed partial class StoreService(
             var desired = space with { Generation = checked(space.Generation + 1), ModelRevisions = [.. space.ModelRevisions, revision] };
             return await resources.PutExactAsync(scope, desired, etag, ifNoneMatch: false, token);
         }, ct);
+    }
+
+    public async Task<StoredResource<StoreResource>> AdoptProfileAsync(ResourceScopeRef scope, ResourceNamespace ns, string name,
+        StoreProfileVersionReference reference, string? etag, CancellationToken ct)
+    {
+        var existing = await GetAsync(scope, ns, name, ct);
+        if (etag is null || existing.ETag != etag)
+            throw new StoreException("store_revision_conflict", "Refresh the Store before adoption.", 409);
+        return await scopes.WriteAsync(existing.Value, scope, AuthorizationPermissions.ResourcesWrite, async token =>
+        {
+            var store = existing.Value;
+            if (!store.Definition.Enabled || store.Definition.ProfileVersion is not { } current
+                || store.Status.ProvisioningState != ProvisioningState.Succeeded)
+                throw new StoreException("store_profile_adoption_unavailable", "The Store must have an active profile before adoption.", 409);
+            var consumer = new StorageResolutionContext(scope, store.Address);
+            var previous = (await ProfileManagement.ResolveAsync(current, consumer, token)).Snapshot;
+            var next = (await ProfileManagement.ResolveAsync(reference, consumer, token)).Snapshot;
+            if (previous.Storage != next.Storage || previous.StoreType != next.StoreType
+                || !JsonElement.DeepEquals(previous.Options, next.Options)
+                || previous.Implementation.DeletionGuarantee > next.Implementation.DeletionGuarantee
+                || !previous.Implementation.Operations.All(next.Implementation.Operations.Contains)
+                || RequiresEnsure(previous) != RequiresEnsure(next))
+                throw new StoreException("store_profile_adoption_incompatible", "Adoption must preserve the allocation and existing guarantees.", 409);
+            CheckExpectedModel(next.ExpectedModel, store.ModelRevisions.LastOrDefault()?.Model);
+            if (current == reference) return existing;
+            return await resources.PutExactAsync(scope, store with
+            {
+                Definition = store.Definition with { ProfileVersion = reference },
+                Generation = checked(store.Generation + 1)
+            }, etag, ifNoneMatch: false, token);
+        }, ct);
+    }
+
+    private StoreProfileManagementService ProfileManagement => profiles
+        ?? throw new StoreException("store_profile_unavailable", "Store profiles are unavailable.");
+
+    private static bool RequiresEnsure(StoreProfileSnapshot profile) => profile.Implementation.Operations.Any(requirement =>
+        requirement.Profile == "asc.store/1" && requirement.Operation == "store.ensure");
+
+    private static void CheckExpectedModel(SchemaBindingSnapshot? expected, SchemaBindingSnapshot? actual)
+    {
+        if (expected is not null && (actual is null || expected.DefinitionHash != actual.DefinitionHash
+            || expected.Source != actual.Source || expected.SchemaUid != actual.SchemaUid))
+            throw new StoreException("store_profile_model_incompatible", "The profile requires an exact model publication.", 409);
     }
 
     public async Task DeleteAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, string? etag, CancellationToken ct)
@@ -129,7 +198,7 @@ public sealed partial class StoreService(
         var consumer = scopes.DefaultScopeRef(StoreResourceKinds.Store);
         var address = reference.Address;
         var space = (await GetAsync(address.ScopeRef, address.Namespace, address.Name, ct)).Value;
-        if (!space.Definition.Enabled || space.Uid != reference.Uid)
+        if (!IsUsable(space) || space.Uid != reference.Uid)
             throw new StoreException("store_unavailable", "The exact Store is disabled or replaced.", 403);
         var authorization = await access.EvaluateAsync(new(space.Uid, address.ScopeRef, address.Namespace,
             StoreResourceKinds.Store, space.Generation), consumer, ResourceAccessAction.Use, ct);
@@ -144,6 +213,9 @@ public sealed partial class StoreService(
 
     private static ScopedResourceAddress Address(ResourceScopeRef scope, ResourceNamespace ns, string name) =>
         new(scope, ns, StoreResourceKinds.Store, name);
+
+    private static bool IsUsable(StoreResource store) => store.Definition.Enabled
+        && (store.Provisioning?.RequiresEnsure != true || store.Status.ProvisioningState == ProvisioningState.Succeeded);
 
     [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex TechnicalName();

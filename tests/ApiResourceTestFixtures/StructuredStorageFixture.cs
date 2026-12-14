@@ -49,6 +49,17 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
     internal static JsonElement Schema => Json("""{"type":"object","properties":{"status":{"type":"string"},"value":{"type":"number"}}}""");
     public StorageResource Storage { get; } = storage;
     public StorageRevisionReference Reference { get; } = reference;
+    internal StoreProfileProperties Profile(string displayName) => ProfileFor(Reference, displayName);
+
+    private static StoreProfileProperties ProfileFor(StorageRevisionReference storage, string displayName)
+    {
+        var type = PostgreSqlStorageTypes.StoreType;
+        var version = type.Versions.Single();
+        return new(displayName, storage, new(type.Id, version.Version, AepStoreTypeProtocol.Digest(version)), Json("{}"),
+            version.Profiles.SelectMany(profile => profile.Operations.Select(operation =>
+                new StoreOperationRequirement(operation.Operation, profile.Profile, profile.Version))).ToArray());
+    }
+
     public StoreResource DocumentStore => documentStore ?? throw new InvalidOperationException("The fixture has no document Store.");
     public BindingFactory Bindings { get; } = bindings;
     public Guid Collection => DocumentStore.Definition.Collections.Single(c => c.Name == "shared").Uid;
@@ -65,7 +76,7 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
         Assert.IsNotNull(preview.Model, JsonSerializer.Serialize(preview.Diagnostics));
         Assert.IsNotNull(preview.Mapping, JsonSerializer.Serialize(preview.Diagnostics));
         var spaces = services.GetRequiredService<StoreService>();
-        var space = await spaces.CreateAsync(new(name, new(name, Reference), owner), default);
+        var space = await spaces.CreateAsync(new(name, name, owner, NewProfile: Profile(name)), default);
         var adopted = await spaces.AdoptAsync(owner, space.Value.Namespace, space.Value.Name,
             new("1.0.0", preview.Format, sharedModel ?? InlineSchema(preview.Model.Value, preview.Format, preview.Dialect)),
             space.ETag, default);
@@ -216,13 +227,12 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
             StoreResource? documentStore = null;
             if (legacyCollections)
                 documentStore = (await services.GetRequiredService<StoreService>().CreateAsync(new("document-store-" + suffix,
-                    new StoreDefinition("Document Store fixture", reference)
-                    {
-                        Collections = [new() { Name = "shared", DisplayName = "Shared", Schema = documentSchema ?? Schema, SchemaBinding = schemaBinding,
+                    "Document Store fixture", owner,
+                    Collections: [new() { Name = "shared", DisplayName = "Shared", Schema = documentSchema ?? Schema, SchemaBinding = schemaBinding,
                             Policy = new(Put: true, Delete: true, Publish: true, QueryProfiles: ["odata/4.01"]) },
                             new() { Name = "private", DisplayName = "Private", Schema = Schema,
-                                Policy = new(Put: true, QueryProfiles: ["odata/4.01"]) }]
-                    }, owner), default)).Value;
+                                Policy = new(Put: true, QueryProfiles: ["odata/4.01"]) }],
+                    NewProfile: ProfileFor(reference, "Document Store fixture")), default)).Value;
             return new(app, storage, reference, documentStore, factory);
         }
         catch { await app.StopAsync(); await app.DisposeAsync(); throw; }

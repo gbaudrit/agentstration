@@ -25,15 +25,16 @@ public sealed partial class DataSourceDatasetTests
         using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
         await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, false);
         var schema = StructuredStorageFixture.Json(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "nantes-alerts.schema.json")));
-        var properties = storage.DocumentStore.Definition with
-        { Collections = [storage.DocumentStore.Definition.Collections.First() with { Schema = schema, Uid = Guid.Empty }] };
-        using var created = await client.PostAsJsonAsync("/api/stores", new CreateStoreRequest("alerts-schema", properties, Owner));
+        var request = new CreateStoreRequest("alerts-schema", "Alerts schema", Owner,
+            Collections: [storage.DocumentStore.Definition.Collections.First() with { Schema = schema, Uid = Guid.Empty }],
+            ProfileVersion: storage.DocumentStore.Definition.ProfileVersion);
+        using var created = await client.PostAsJsonAsync("/api/stores", request);
         Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
         var saved = (await created.Content.ReadFromJsonAsync<StoreResource>())!;
         Assert.IsTrue(saved.Definition.Collections.Single().Schema.GetProperty("$defs").TryGetProperty("alerte", out _), "Keep the original schema rather than replacing it with an expanded query model.");
-        properties = properties with
-        { Collections = [properties.Collections.Single() with { Schema = StructuredStorageFixture.Json("""{"type":"object","properties":{"bad":{"type":"string","format":"unsupported"}}}""") }] };
-        using var refused = await client.PostAsJsonAsync("/api/stores", new CreateStoreRequest("invalid-schema", properties, Owner));
+        request = request with { Name = "invalid-schema", Collections = [request.Collections!.Single()
+            with { Schema = StructuredStorageFixture.Json("""{"type":"object","properties":{"bad":{"type":"string","format":"unsupported"}}}""") }] };
+        using var refused = await client.PostAsJsonAsync("/api/stores", request);
         Assert.AreEqual(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
         using var problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync());
         Assert.AreEqual("store_collection_schema_invalid", problem.RootElement.GetProperty("title").GetString());

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Storage.Contracts;
@@ -13,6 +14,7 @@ public static class StoreResourceKinds
 public sealed record StoreDefinition(string DisplayName, StorageRevisionReference Storage, string? Description = null, bool Enabled = true)
 {
     public IReadOnlyList<StoreDocumentCollection> Collections { get; init; } = [];
+    public StoreProfileVersionReference? ProfileVersion { get; init; }
 }
 
 public sealed record StoreEntitySet(Guid Uid, string Name);
@@ -24,6 +26,7 @@ public sealed record StoreResource : Resource
 {
     public StoreDefinition Definition { get; init; } = null!;
     public IReadOnlyList<StoreModelRevision> ModelRevisions { get; init; } = [];
+    public StoreProvisioningIntent? Provisioning { get; init; }
 }
 
 public sealed record StoreReference(ScopedResourceAddress Address, Guid Uid, Guid ModelRevisionUid);
@@ -31,8 +34,13 @@ public sealed record StoreReference(ScopedResourceAddress Address, Guid Uid, Gui
 public sealed record StoreModelTarget(StoreResource Space, StoreModelRevision Revision, StoreEntitySet EntitySet);
 public sealed record StoreCollectionTarget(StoreResource Store, StoreDocumentCollection Collection);
 
-public sealed record CreateStoreRequest(string Name, StoreDefinition Definition,
-    ResourceScopeRef? ScopeRef = null, ResourceNamespace? Namespace = null);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CreateStoreRequest(string Name, string DisplayName,
+    ResourceScopeRef? ScopeRef = null, ResourceNamespace? Namespace = null, string? Description = null,
+    IReadOnlyList<StoreDocumentCollection>? Collections = null, StoreProfileVersionReference? ProfileVersion = null,
+    StoreProfileProperties? NewProfile = null);
+
+public sealed record StoreProvisioningIntent(string ExpectedConfigurationDigest, bool RequiresEnsure);
 
 public sealed record AdoptStoreModelRequest(string Version, string Format, SchemaBinding Model,
     string? ExpectedSchemaHash = null);

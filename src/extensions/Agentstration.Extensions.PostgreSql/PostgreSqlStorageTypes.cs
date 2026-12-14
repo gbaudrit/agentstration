@@ -12,6 +12,8 @@ public static class PostgreSqlStorageTypes
     public const string TypeId = "postgresql.jsonb";
     public const string LegacyVersion = "1.0.0";
     public const string Version = "1.1.0";
+    public const string StoreTypeId = "postgresql-jsonb-store";
+    public const string StoreTypeVersion = "1.0.0";
     public static JsonElement ConfigurationSchema { get; } = JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false });
     private static JsonElement LegacyEnvelopeSchema { get; } = JsonSerializer.SerializeToElement(new
     {
@@ -67,6 +69,20 @@ public static class PostgreSqlStorageTypes
     public static IReadOnlyList<AepStorageTypeContribution> Contributions { get; } =
     [new(TypeId, "PostgreSQL JSONB documents", Version,
         [Describe(LegacyVersion, LegacyEnvelopeSchema), Describe(Version, EnvelopeSchema)])];
+
+    public static AepStoreTypeContribution StoreType { get; } = new(StoreTypeId, "PostgreSQL JSONB Store", StoreTypeVersion,
+    [
+        new(StoreTypeVersion, AepSchemaDigest.Compute(ConfigurationSchema), ConfigurationSchema,
+            Contributions.Single().Versions.Select(version => new AepStorageTypePin(TypeId, version.Version,
+                AepStorageProtocol.Digest(version))).ToArray(),
+            [
+                new(AscDocuments.Profile, "1.0.0", AscContract.Identity, AscContract.Version,
+                    AscDocumentSchemas.Operations.Select(operation => new AepStorageOperationBinding(operation,
+                        new("documents", "ascdoc_" + operation), AepStorageProtocol.McpProtocolVersion,
+                        AepStorageOperationSchema.From(AscDocumentSchemas.Input(operation)),
+                        AepStorageOperationSchema.From(AscDocumentSchemas.Output(operation)), [])).ToArray())
+            ], [])
+    ]);
 
     private static AepStorageTypeVersion Describe(string version, JsonElement schema) =>
         new(version, AepSchemaDigest.Compute(ConfigurationSchema), ConfigurationSchema,

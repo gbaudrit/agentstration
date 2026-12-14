@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Agentstration.Resources;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,8 +18,11 @@ internal static class BootstrapConnectedServiceBindingFixture
             builder.UseSetting("Agentstration:Authentication:DevelopmentGrantPlatformAdministrator", "true");
             builder.UseSetting("Agentstration:Bootstrap:Path", path);
             builder.UseSetting("Agentstration:Bootstrap:InitialBootstrapEnabled", "false");
-            builder.ConfigureServices(services => services.Replace(
-                ServiceDescriptor.Singleton<IStorageTypeAvailabilityProvider>(new BindingStorageAvailability())));
+            builder.ConfigureServices(services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IStorageTypeAvailabilityProvider>(new BindingStorageAvailability()));
+                services.Replace(ServiceDescriptor.Singleton<IStoreProfileImplementationResolver>(new BindingStoreType()));
+            });
         });
 
     private static string Profile(string name, string level) =>
@@ -94,6 +98,7 @@ internal static class BootstrapConnectedServiceBindingFixture
                 definition:
                   displayName: Binding documents
                   storage: {name: binding-content}
+                  storeType: {id: binding-documents, version: 1.0.0}
                   collections:
                     - name: documents
                       displayName: Bound documents
@@ -106,5 +111,23 @@ internal static class BootstrapConnectedServiceBindingFixture
     private sealed class BindingStorageAvailability : IStorageTypeAvailabilityProvider
     {
         public Task<bool> IsAvailableAsync(StorageTypeResource type, StorageTypeVersionDescriptor version, CancellationToken cancellationToken) => Task.FromResult(true);
+    }
+
+    private sealed class BindingStoreType : IStoreProfileImplementationResolver
+    {
+        private static readonly JsonElement Schema = JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false });
+        private static readonly StoreTypeVersionReference Type = new("binding-documents", "1.0.0", StorageDigests.Schema(Schema));
+
+        public Task<IReadOnlyList<StoreProfileTypeOption>> ListAsync(ProtectedStorageContext storage, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<StoreProfileTypeOption>>([new(Type, "Fixture documents", Schema, [])]);
+
+        public Task<StoreProfileImplementation> ValidateAsync(ProtectedStorageContext storage, StoreTypeVersionReference storeType,
+            JsonElement options, IReadOnlyList<StoreOperationRequirement> operations, CancellationToken cancellationToken)
+        {
+            Assert.AreEqual(Type, storeType);
+            Assert.IsEmpty(operations);
+            Assert.IsFalse(options.EnumerateObject().Any());
+            return Task.FromResult(new StoreProfileImplementation(storage.Type, null, StorageDigests.Schema(Schema), operations));
+        }
     }
 }

@@ -14,6 +14,7 @@ using Agentstration.Secrets;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -57,6 +58,79 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
         Assert.HasCount(1, list!.Value);
         using var invalidPage = await client.GetAsync("/api/storages?take=101");
         await Problem(invalidPage, HttpStatusCode.UnprocessableEntity, "storage_page_invalid");
+    }
+
+    [TestMethod]
+    public async Task StoreProfilePublicationsRemainExactAcrossReservationsAndAdoption()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        await factory.Services.GetRequiredService<IWorkspacePlatformResourceProvisioner>().EnsureAllAsync(default);
+        var scope = ResourceScopeRef.Instance;
+        SelectConsoleContext(client, scope);
+        var catalog = await client.GetFromJsonAsync<PagedResponse<StorageTypeResource>>("/api/storage-types");
+        var local = catalog!.Value.Single(type => type.Name == StoragePlatformResourceProvisioner.LocalTypeName);
+        using var backendResponse = await client.PostAsJsonAsync("/api/storages", new CreateStorageRequest("profile-storage", Properties(local), scope));
+        await Status(backendResponse, HttpStatusCode.Created);
+        var backend = (await backendResponse.Content.ReadFromJsonAsync<StorageResource>())!;
+        var storage = new StorageRevisionReference(new(scope, backend.Namespace, backend.Kind, backend.Name), backend.Uid,
+            backend.Generation, StorageDigests.Binding(backend.Definition));
+        using var choicesResponse = await client.PostAsJsonAsync("/api/store-profiles/compatible-types?scopeRef=%2Finstance", storage);
+        await Status(choicesResponse, HttpStatusCode.OK);
+        var choice = (await choicesResponse.Content.ReadFromJsonAsync<StoreProfileTypeOption[]>())!.Single();
+        var operation = choice.Operations.Single(item => item.Operation == "read_text");
+        var properties = new StoreProfileProperties("Notes", storage, choice.Type, Empty, [operation]);
+        using var invalidOptions = await client.PostAsJsonAsync("/api/store-profiles", new CreateStoreProfileDefinitionRequest("bad-options",
+            properties with { Options = JsonSerializer.SerializeToElement(new { unsupported = true }) }, scope));
+        await Problem(invalidOptions, HttpStatusCode.UnprocessableEntity, "store_profile_options_invalid");
+        using var invalidGuarantee = await client.PostAsJsonAsync("/api/store-profiles", new CreateStoreProfileDefinitionRequest("bad-guarantee",
+            properties with { MinimumDeletionGuarantee = StoreDeletionGuarantee.ActiveData }, scope));
+        await Problem(invalidGuarantee, HttpStatusCode.UnprocessableEntity, "store_profile_deletion_guarantee_unavailable");
+        using var definition = await client.PostAsJsonAsync("/api/store-profiles", new CreateStoreProfileDefinitionRequest("notes", properties, scope));
+        await Status(definition, HttpStatusCode.Created);
+        using var publication = await Send(client, HttpMethod.Post, "/api/store-profiles/notes/versions/1.0.0?scopeRef=%2Finstance",
+            null, definition.Headers.ETag!.ToString());
+        await Status(publication, HttpStatusCode.Created);
+        var version = (await publication.Content.ReadFromJsonAsync<StoreProfileVersionResource>())!;
+        var reference = StoreProfileManagementService.Reference(version);
+        var request = new CreateStoreRequest("notes-first", "First notes", scope, ProfileVersion: reference);
+        using var missingProfile = await client.PostAsJsonAsync("/api/stores", request with { ProfileVersion = null });
+        await Problem(missingProfile, HttpStatusCode.UnprocessableEntity, "store_invalid");
+        using var competingProfile = await client.PostAsJsonAsync("/api/stores", request with { NewProfile = properties });
+        await Problem(competingProfile, HttpStatusCode.UnprocessableEntity, "store_invalid");
+        using var firstResponse = await client.PostAsJsonAsync("/api/stores", request);
+        await Status(firstResponse, HttpStatusCode.Created);
+        using var secondResponse = await client.PostAsJsonAsync("/api/stores", request with { Name = "notes-second" });
+        await Status(secondResponse, HttpStatusCode.Created);
+        var first = (await firstResponse.Content.ReadFromJsonAsync<StoreResource>())!;
+        var second = (await secondResponse.Content.ReadFromJsonAsync<StoreResource>())!;
+        Assert.AreNotEqual(first.Uid, second.Uid);
+        Assert.AreEqual(reference, first.Definition.ProfileVersion);
+        Assert.AreEqual(reference, second.Definition.ProfileVersion);
+        Assert.AreEqual(storage, first.Definition.Storage);
+        using var invalidReference = await client.PostAsJsonAsync("/api/stores",
+            request with { Name = "notes-invalid", ProfileVersion = reference with { Uid = Guid.NewGuid() } });
+        await Problem(invalidReference, HttpStatusCode.Forbidden, "store_profile_version_unavailable");
+
+        using var updated = await Send(client, HttpMethod.Put, "/api/store-profiles/notes?scopeRef=%2Finstance",
+            properties with { DisplayName = "Updated notes" }, definition.Headers.ETag!.ToString());
+        await Status(updated, HttpStatusCode.OK);
+        using var republished = await Send(client, HttpMethod.Post, "/api/store-profiles/notes/versions/1.1.0?scopeRef=%2Finstance",
+            null, updated.Headers.ETag!.ToString());
+        await Status(republished, HttpStatusCode.Created);
+        var replacement = StoreProfileManagementService.Reference((await republished.Content.ReadFromJsonAsync<StoreProfileVersionResource>())!);
+        Assert.AreNotEqual(reference, replacement);
+        var retained = await client.GetFromJsonAsync<StoreResource>("/api/stores/notes-first?scopeRef=%2Finstance");
+        Assert.AreEqual(reference, retained!.Definition.ProfileVersion);
+        using var adoptedResponse = await Send(client, HttpMethod.Put, "/api/stores/notes-first/profile?scopeRef=%2Finstance",
+            replacement, firstResponse.Headers.ETag!.ToString());
+        await Status(adoptedResponse, HttpStatusCode.OK);
+        var adopted = (await adoptedResponse.Content.ReadFromJsonAsync<StoreResource>())!;
+        Assert.AreEqual(first.Uid, adopted.Uid);
+        Assert.AreEqual(storage, adopted.Definition.Storage);
+        Assert.AreEqual(replacement, adopted.Definition.ProfileVersion);
+        var original = await client.GetFromJsonAsync<StoreProfileVersionResource>("/api/store-profiles/notes/versions/1.0.0?scopeRef=%2Finstance");
+        Assert.AreEqual(reference, StoreProfileManagementService.Reference(original!));
     }
 
     [TestMethod]

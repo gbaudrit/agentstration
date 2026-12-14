@@ -65,7 +65,8 @@ public sealed class SchemaCollectionBindingTests : ResourceManagementApiTestBase
         var failure = await Assert.ThrowsAsync<StorageException>(() => gateway.PutAsync(target,
             new("schema-invalid", DateTimeOffset.UtcNow.AddMinutes(1), "invalid", StructuredStorageFixture.Json("""{"value":42}""")), default));
         Assert.AreEqual("storage_documents_schema_validation", failure.Code);
-        var sibling = (await stores.CreateAsync(new("siblings", new("Siblings", fixture.Reference), owner), default)).Value;
+        var sibling = (await stores.CreateAsync(new("siblings", "Siblings", owner,
+            ProfileVersion: fixture.DocumentStore.Definition.ProfileVersion), default)).Value;
         var wrongStore = target with { Collection = new(new(owner, sibling.Namespace, sibling.Kind, sibling.Name), sibling.Uid, collection.Uid) };
         var calls = fixture.Bindings.Configurations;
         var denied = await Assert.ThrowsExactlyAsync<StoreException>(() =>

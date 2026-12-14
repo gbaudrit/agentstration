@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using Agentstration.Api.Contracts;
 using Agentstration.Stores;
 using Agentstration.Resources;
+using Agentstration.Storage.Contracts;
 
 namespace Agentstration.Web.Console;
 
@@ -11,6 +12,7 @@ public interface IStoresClient
     Task<PagedResponse<StoreResource>> ListAsync(int skip, int take, CancellationToken ct);
     Task<ResourceSnapshot<StoreResource>> GetAsync(ScopedResourceAddress address, CancellationToken ct);
     Task<ResourceSnapshot<StoreResource>> CreateAsync(CreateStoreRequest request, CancellationToken ct);
+    Task<IReadOnlyList<StoreProfileTypeOption>> ListCompatibleTypesAsync(StorageRevisionReference storage, ResourceScopeRef scope, CancellationToken ct);
     Task<ResourceSnapshot<StoreResource>> AdoptAsync(ScopedResourceAddress address, AdoptStoreModelRequest request, string etag, CancellationToken ct);
 }
 
@@ -24,6 +26,15 @@ public sealed class StoresApiClient(HttpClient httpClient) : IStoresClient
 
     public Task<ResourceSnapshot<StoreResource>> CreateAsync(CreateStoreRequest request, CancellationToken ct) =>
         SendAsync(HttpMethod.Post, "api/stores", request, null, ct);
+
+    public async Task<IReadOnlyList<StoreProfileTypeOption>> ListCompatibleTypesAsync(StorageRevisionReference storage,
+        ResourceScopeRef scope, CancellationToken ct)
+    {
+        using var response = await httpClient.PostAsJsonAsync($"api/store-profiles/compatible-types?scopeRef={Uri.EscapeDataString(scope.Value)}", storage, ct);
+        await ApiResponse.EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<StoreProfileTypeOption[]>(ct)
+            ?? throw new InvalidOperationException("The compatible Store type response was empty.");
+    }
 
     public Task<ResourceSnapshot<StoreResource>> AdoptAsync(ScopedResourceAddress address, AdoptStoreModelRequest request,
         string etag, CancellationToken ct) =>
