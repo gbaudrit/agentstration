@@ -432,20 +432,20 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 317. [ADR-0317 — ASC Store governs automatic StoreInstance provisioning](0317-asc-store-governs-automatic-store-instance-provisioning.md)
 
-301. [ADR-0301 — SystemGraph is an authorized rebuildable semantic projection](0301-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
+309. [ADR-0309 — SystemGraph is an authorized rebuildable semantic projection](0309-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
 
-302. [ADR-0302 — SystemGraph impact uses authorized family evidence](0302-system-graph-impact-uses-authorized-family-evidence.md)
+310. [ADR-0310 — SystemGraph impact uses authorized family evidence](0310-system-graph-impact-uses-authorized-family-evidence.md)
 
-303. [ADR-0303 — Authored systems and replaceable Explorer rendering](0303-authored-systems-and-replaceable-explorer-rendering.md)
+311. [ADR-0311 — Authored systems and replaceable Explorer rendering](0311-authored-systems-and-replaceable-explorer-rendering.md)
 
-304. [ADR-0304 — Reconciliation preview reviews selected authorized evidence](0304-reconciliation-preview-reviews-selected-authorized-evidence.md)
+312. [ADR-0312 — Reconciliation preview reviews selected authorized evidence](0312-reconciliation-preview-reviews-selected-authorized-evidence.md)
 
-305. [ADR-0305 — System operations is a separate authorized volatile overlay](0305-system-operations-is-a-separate-authorized-volatile-overlay.md)
+313. [ADR-0313 — System operations is a separate authorized volatile overlay](0313-system-operations-is-a-separate-authorized-volatile-overlay.md)
 
-306. [ADR-0306 — System Explorer streams provisional authorized observations](0306-system-explorer-streams-provisional-authorized-observations.md)
+314. [ADR-0314 — System Explorer streams provisional authorized observations](0314-system-explorer-streams-provisional-authorized-observations.md)
 
-307. [ADR-0307 — Agent deployments record exact durable assignments](0307-agent-deployments-record-exact-durable-assignments.md)
+315. [ADR-0315 — Agent deployments record exact durable assignments](0315-agent-deployments-record-exact-durable-assignments.md)
 
-308. [ADR-0308 — Tool access summaries preserve authorized provenance](0308-tool-access-summaries-preserve-authorized-provenance.md)
+316. [ADR-0316 — Tool access summaries preserve authorized provenance](0316-tool-access-summaries-preserve-authorized-provenance.md)
 
-309. [ADR-0309 — System Explorer projects declared external service origins](0309-system-explorer-projects-declared-external-service-origins.md)
+317. [ADR-0317 — System Explorer projects declared external service origins](0317-system-explorer-projects-declared-external-service-origins.md)
