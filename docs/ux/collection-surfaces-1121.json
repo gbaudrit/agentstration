@@ -7690,6 +7690,65 @@
         "routeEvidence": [],
         "interpretation": "Lists scoped Stores and links to their details and adopted profile."
       }
+    },
+    {
+      "id": "system-explorer-resources",
+      "source": "src/Agentstration.Console.Components/Components/SystemExplorerInventory.razor",
+      "line": 14,
+      "host": "console",
+      "routes": [
+        "/system-explorer"
+      ],
+      "renderer": "ResourceCollectionTemplate",
+      "itemType": "SystemGraphNode",
+      "identityLabel": "Name",
+      "scope": true,
+      "state": true,
+      "actions": true,
+      "informationKeys": [
+        "Kind",
+        "Owner",
+        "State",
+        "Evidence"
+      ],
+      "validation": "source-reviewed-current-validation-pending",
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / SystemExplorerTests.Workspace / SystemExplorerTests.Technical",
+        "domainSpecifications": [],
+        "routeEvidence": [],
+        "interpretation": "The shared inventory pages the received authorized observation and preserves selection, filters and docking. Existing component regressions cover the behavior; this source audit does not claim populated browser coverage. The reusable journey remains gated by maintainer validation and merge under #1201."
+      },
+      "trackingIssue": 1201
+    },
+    {
+      "id": "system-explorer-links",
+      "source": "src/Agentstration.Console.Components/Components/SystemExplorerInventory.razor",
+      "line": 26,
+      "host": "console",
+      "routes": [
+        "/system-explorer"
+      ],
+      "renderer": "ResourceCollectionTemplate",
+      "itemType": "SystemExplorerLink",
+      "identityLabel": "WorkspaceSource",
+      "scope": false,
+      "state": false,
+      "actions": true,
+      "informationKeys": [
+        "WorkspaceLinkType",
+        "WorkspaceTarget",
+        "WorkspaceReference"
+      ],
+      "validation": "source-reviewed-current-validation-pending",
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / SystemExplorerTests.Workspace / SystemExplorerTests.Technical",
+        "domainSpecifications": [],
+        "routeEvidence": [],
+        "interpretation": "The shared inventory pages the received authorized observation and preserves selection, filters and docking. Existing component regressions cover the behavior; this source audit does not claim populated browser coverage. The reusable journey remains gated by maintainer validation and merge under #1201."
+      },
+      "trackingIssue": 1201
     }
   ],
   "specialized": [
@@ -18460,6 +18519,92 @@
       "renderer": "native-specialized",
       "adaptation": "Shows scoped conversion diagnostics with the original code and schema pointer.",
       "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "system-explorer-system-members",
+      "source": "src/Agentstration.Console.Components/Components/Pages/SystemExplorer.razor",
+      "host": "console",
+      "routes": [
+        "/system-explorer"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Authored System members retain exact owner, namespace and UID links and authorized membership commands; selectors remain controls of the same definition.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1201,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Existing .NET component regressions cover this renderer. The inventory audit is not browser proof; the reusable scenario remains gated under #1201."
+      }
+    },
+    {
+      "id": "system-explorer-link-evidence",
+      "source": "src/Agentstration.Console.Components/Components/SystemExplorerInspector.razor",
+      "host": "console",
+      "routes": [
+        "/system-explorer"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Inspection preserves directed link paths, original steps, selected publications and ToolDefinition evidence; exact metadata remains disclosure content.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1201,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Existing .NET component regressions cover this renderer. The inventory audit is not browser proof; the reusable scenario remains gated under #1201."
+      }
+    },
+    {
+      "id": "system-reconciliation-review",
+      "source": "src/Agentstration.Console.Components/Components/Pages/SystemReconciliation.razor",
+      "host": "console",
+      "routes": [
+        "/system-explorer/reconciliation"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Read-only reconciliation lists scoped consumers, blockers and reviewed steps with before/after bindings. Consumer and version choices remain review controls; no application command is introduced.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1202,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Existing .NET component regressions cover this renderer. The inventory audit is not browser proof; the reusable scenario remains gated under #1202."
+      }
+    },
+    {
+      "id": "system-explorer-operational-evidence",
+      "source": "src/Agentstration.Console.Components/Components/Pages/SystemOperationsPanel.razor",
+      "host": "console",
+      "routes": [
+        "/system-explorer"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "The bounded volatile observation lists scoped Runs, placements, attempts and Flow bindings with exact navigation. Partial samples never imply a complete global execution catalog.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1203,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Existing .NET component regressions cover this renderer. The inventory audit is not browser proof; the reusable scenario remains gated under #1203."
+      }
+    },
+    {
+      "id": "resource-relations-accessible-resources",
+      "source": "src/Agentstration.Console.Components/Components/ResourceRelations/ResourceRelations.razor",
+      "host": "console",
+      "routes": [
+        "/agents/{Name}",
+        "/flows/{FlowId}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "The shared resource-detail Relations component offers an accessible received-resource list alongside its diagram, preserving the exact root, direction, visible types and selection. Agent and Flow routes identify representative common-layout hosts; the full supported-kind list remains in resource-relations.md.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1201,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Existing .NET component regressions cover this renderer. The inventory audit is not browser proof; the reusable scenario remains gated under #1201."
+      }
     }
   ],
   "sourceAudit": [
@@ -19587,6 +19732,31 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/StructuredModelSchemaPicker.razor",
       "classification": "non-collection-control",
       "reason": "Options select one exact published Schema, version and entity set."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/SystemExplorer.razor",
+      "classification": "inventoried",
+      "reason": "The native authored membership list is inventoried; Agent, revision, deployment, scope and runtime choices are form controls."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/SystemExplorerInspector.razor",
+      "classification": "inventoried",
+      "reason": "The native selected-link evidence list retains path and step provenance rather than presenting an independent resource catalog."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/SystemReconciliation.razor",
+      "classification": "inventoried",
+      "reason": "The native reconciliation review contains ordered consumer steps and blockers; version pickers and selection checkboxes belong to the review form."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/SystemOperationsPanel.razor",
+      "classification": "inventoried",
+      "reason": "The native operational evidence list preserves scoped Run and Flow binding identities and nested placement/attempt facts."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/ResourceRelations/ResourceRelations.razor",
+      "classification": "inventoried",
+      "reason": "The native accessible resource list is inventoried; depth and kind choices are graph controls rather than additional collections."
     }
   ],
   "reconciliation": {
