@@ -84,6 +84,11 @@ public sealed class AscStoreLifecycleServer
                 result = new(route.Operation == AscStoreLifecycle.Inspect
                     ? AscStoreLifecycleStatus.Unavailable : AscStoreLifecycleStatus.Uncertain);
             }
+            catch (AscException)
+            {
+                result = new(route.Operation == AscStoreLifecycle.Inspect
+                    ? AscStoreLifecycleStatus.Unavailable : AscStoreLifecycleStatus.Uncertain);
+            }
             AscStoreLifecycle.ValidateResult(route.Operation, result);
             return Reply(new(AscContract.Version, requestId,
                 new(route.Operation, binding.Target, binding.ExpectedConfigurationDigest, result)));

@@ -63,6 +63,9 @@ public sealed record AepStorageBindingRequest(string ContributionId, string Vers
     JsonElement DatasetRule, string AuthorizationRevision, DateTimeOffset ExpiresAt)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AepStorageOperationSelection? OperationSelection { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? DocumentCollections { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? DocumentSelection { get; init; }

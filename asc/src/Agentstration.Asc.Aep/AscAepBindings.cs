@@ -8,6 +8,7 @@ using Agentstration.Asc.Server;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -33,6 +34,7 @@ public sealed class AscAepBindings(IAscAepBindingFactory factory, IHttpContextAc
         CancellationToken cancellationToken)
     {
         var subject = Subject(caller);
+        AscValidation.Require(request.OperationSelection is null, "forbidden", "An operation selection requires an operation binding.");
         AscValidation.Require(canConfigure(caller), "forbidden", "The authenticated caller cannot configure logical bindings.");
         var version = factory.Contributions.SingleOrDefault(c => c.Id == request.ContributionId)?.Versions
             .SingleOrDefault(v => v.Version == request.Version);
@@ -148,15 +150,26 @@ public sealed class AscAepBindings(IAscAepBindingFactory factory, IHttpContextAc
 
 public static class AscAepBindingEndpoints
 {
-    public static IEndpointConventionBuilder MapAscAepBindings(this IEndpointRouteBuilder endpoints) => endpoints.MapPost(
-        AepStorageProtocol.BindingPath, async (HttpContext http,
-            AscAepBindings bindings, CancellationToken cancellationToken) =>
+    public static IEndpointConventionBuilder MapAscAepBindings(this IEndpointRouteBuilder endpoints) => endpoints.MapMethods(
+        AepStorageProtocol.BindingPath, [HttpMethods.Post, HttpMethods.Delete], async (HttpContext http,
+            CancellationToken cancellationToken) =>
         {
             http.Response.Headers.CacheControl = "no-store";
             try
             {
+                var operations = http.RequestServices.GetService<AscAepOperationBindings>();
+                if (HttpMethods.IsDelete(http.Request.Method))
+                {
+                    if (operations is null) return Results.NotFound();
+                    operations.Revoke(http.User, http.Request.Headers[AepStorageProtocol.BindingHeader].ToString());
+                    return Results.NoContent();
+                }
                 var request = await ReadAsync(http.Request, cancellationToken);
-                return Results.Json(await bindings.ConfigureAsync(request, http.User, cancellationToken), AepProtocol.JsonOptions);
+                var lease = request.OperationSelection is null
+                    ? await http.RequestServices.GetRequiredService<AscAepBindings>().ConfigureAsync(request, http.User, cancellationToken)
+                    : await (operations ?? throw new AscException("forbidden", "Protected operation binding is unavailable."))
+                        .ConfigureAsync(request, http.User, cancellationToken);
+                return Results.Json(lease, AepProtocol.JsonOptions);
             }
             catch (AscException exception)
             {
