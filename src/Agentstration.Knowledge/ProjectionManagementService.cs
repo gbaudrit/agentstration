@@ -86,7 +86,9 @@ public sealed class ProjectionManagementService(IResourceStore resources, IResou
             Definition = resource.Definition with
             {
                 DataSources = resource.Definition.DataSources.Select(binding => binding with
-                    { AcquisitionParameters = binding.AcquisitionParameters ?? EmptyParameters }).ToArray()
+                {
+                    AcquisitionParameters = binding.AcquisitionParameters ?? EmptyParameters
+                }).ToArray()
             },
             Composition = composition,
             Status = resource.Status with
