@@ -43,7 +43,7 @@ sequenceDiagram
     participant Work as Work application
     Worker->>Flow: Claim root Flow assignment
     Flow->>FlowData: Load exact immutable material
-    Flow-->>Worker: Pinned AWP v1 material
+    Flow-->>Worker: Pinned AWP 1.1 material and verified origin
     loop Typed graph steps
         alt Flow step
             Worker->>Flow: Create deterministic child Flow Run
@@ -73,6 +73,42 @@ Structural anchors: **Flow engine**, **Runtime execution**, **Tool execution pip
 ## Execute Agent
 
 Direct Console/API execution and Flow Agent steps create Runtime Runs without transferring functional Work ownership to Runtime.
+
+The Core establishes the verified initiator identity and occurrence at admission. Authorized children inherit the pair. Retry, suspension and reassignment preserve it. AWP 1.1 transmits the pair alongside the material, while effective permissions and delegated credentials remain on the Core. See [ADR-0314](../../decisions/0314-core-preserves-instance-identity-and-delegation.md).
+
+### Prepare Knowledge and private Store access
+
+```mermaid
+sequenceDiagram
+    participant Worker as Runtime Worker
+    participant Core as Runtime admission and Tool execution
+    participant Info as Stores and Knowledge
+    participant Extension as AEP Storage extension
+    participant Model as Governed model client
+    Worker->>Core: Request material for the assigned participant
+    Core->>Info: Resolve exact Knowledge binding and private Store requirements
+    Info->>Extension: Ensure missing Store with protected lifecycle authority
+    Extension-->>Info: Return readiness and optional protected locator
+    Info-->>Core: Return shared unit and private Store identities
+    Core->>Core: Seal qualified operation aliases and their exact targets
+    Worker->>Core: Open the logical invocation
+    opt Required context contribution
+        Core->>Core: Persist preparation and suspend before inference
+        opt Approval required
+            Core->>Core: Wait for an authorized decision
+        end
+        Core->>Info: Apply the Store producer freshness policy
+        Core->>Extension: Invoke a governed read with its exact Store grant
+        Extension-->>Core: Return bounded content
+        Core->>Core: Protect the contribution for reuse by the same invocation
+        Worker->>Core: Resume the invocation
+    end
+    Core->>Core: Revalidate current execution rights
+    Core->>Model: Submit the prepared context and model input
+    Model-->>Worker: Return governed model output
+```
+
+The same source Tool can supply differently qualified aliases. The participant receives a callable schema for each admitted alias, and the Core injects its protected inputs from the admitted selection. The Store and extension receive an exact Store identity independently of how the Agent and Knowledge are related. See [ADR-0312](../../decisions/0312-agents-bind-tool-exposures-at-admission.md) and [ADR-0313](../../decisions/0313-store-producers-govern-context-freshness.md).
 
 ```mermaid
 sequenceDiagram

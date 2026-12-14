@@ -20,3 +20,27 @@ The [interactive L3 view](../interactive.mdx) owns the structural relationship b
 An owner-scoped reusable resource may depend only on an exact same-scope resource or an explicitly authorized ancestor resource. `discover` controls descendant catalogue visibility and `use` controls functional resolution; neither action changes ownership. Publication pins the exact owner scope, UID, namespace, generation or immutable version, and integrity evidence required by that family. The later execution context cannot rebind those dependencies by name.
 
 Definition ownership, administrative context, authorization scope, operational placement, principal ownership, and visibility are therefore independent coordinates. Their implementation-backed interpretation is detailed in the [hierarchical resource-access reconciliation](../implementation/hierarchical-resource-access-reconciliation-2026-10-26.md).
+
+## Information resources
+
+| Resource | Responsibility |
+| --- | --- |
+| StorageType | Selects the extension connection contract and supported Storage operations. |
+| Storage | Binds exact connection configuration and scope to the StorageType. |
+| StoreType | Declares supported StorageType revisions, option schemas and mappings for ASC profiles and native operations. |
+| StoreProfileDefinition and StoreProfileVersion | Describe a configured Store, publish an immutable selection of Storage and StoreType, and pin the supported operation set. |
+| Store | Owns one logical allocation, its adopted profile and model, collection and EntitySet identities, lifecycle state, and producer bindings. |
+| Knowledge and KnowledgeVersion | Publish a composition of named information units with stable unit identities and required capabilities. |
+| KnowledgeBinding and KnowledgeInstance | Record local Data Source and Store selections, resolve shared information within the requesting isolation policy, and retain exact evidence for each resolved unit. |
+| Projection and ProjectionRun | Define independent acquisition and transformation, and record exact input and output provenance for each execution. |
+
+Instance resolution includes the immutable Management installation UID, the owning scope, the functional owner, the stable binding, and any required logical context or initiator partition. Exact publications are retained as adoption evidence. An Agent may use a shared Knowledge instance and separate private Stores. A binding can authorize a common Store across multiple isolated Knowledge instances. See [ADR-0309](../../decisions/0309-asc-store-governs-automatic-store-instance-provisioning.md), [ADR-0310](../../decisions/0310-initiators-isolate-knowledge-and-store-instances.md) and [ADR-0311](../../decisions/0311-store-profiles-select-storage-and-store-type.md).
+
+### Milestone #22 implementation coverage
+
+The comparison spans the parent of the first implementation commit through the pre-inference suspension regression test. The LikeC4 model and dynamic views trace shared Knowledge and private Store paths through admission and AWP. [Comparison range](https://github.com/gbaudrit/agentstration/compare/4743d6bf20dc4f740c05d37131b13b9243ad8598...72dbcf45d4c52ca236b0339079d0f1b190bd4065)
+
+- The Hindsight extension declares ensure, inspect, recall and reflect. Live-provider qualification and a write path with a durable no-recreation guarantee remain open. Provider deletion requires a guarantee beyond the current Hindsight binding. [#1592](https://github.com/gbaudrit/agentstration/issues/1592)
+- Pack export models Knowledge definitions, local Storage selection, direct-result Projections and named Agent requirements. Cross-installation tests exercise Storage selection and independent publication identity. Portable structured Projection destinations and Store profiles with installation-specific schema bindings remain open. [#1590](https://github.com/gbaudrit/agentstration/issues/1590)
+- Bootstrap configures versioned Store profiles, Knowledge definitions and local unit bindings. The offline example covers common and occurrence-isolated Stores. The full declarative sequence including all Agent bindings and a direct Data Source acquisition remains open. [#1591](https://github.com/gbaudrit/agentstration/issues/1591)
+- The Core gates the first model call on required preparation, routes approval through durable deferred work, and applies the Store producer freshness policy. Complete boundary tests for approval, reassignment, revocation and reacquisition from a direct Data Source remain open. [#1589](https://github.com/gbaudrit/agentstration/issues/1589) · [#1594](https://github.com/gbaudrit/agentstration/issues/1594)
