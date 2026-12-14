@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Flows;
 using Agentstration.Resources;
 using Agentstration.Schemas;
@@ -131,7 +131,7 @@ public sealed record ResolvedKnowledgeDataSourceBinding
     public required long DataSourceGeneration { get; init; }
     public string? DatasetDependencyHash { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public DataSpaceReference? DataSpace { get; init; }
+    public StoreReference? Store { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? EntitySetUid { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

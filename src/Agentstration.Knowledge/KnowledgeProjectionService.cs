@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Flows;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge.Contracts;
@@ -265,7 +265,7 @@ public sealed class KnowledgeProjectionService(
             {
                 if (ingestion is null) throw Error("knowledge_documents_unavailable", "Structured ingestion is unavailable.");
                 try { structuredOutput = await ingestion.AdmitAsync(design, new(source.Value.ScopeRef!.Value, source.Value.Namespace, source.Value.Kind, source.Value.Name), cancellationToken); }
-                catch (DataSpaceException exception) { throw Error(exception.Code, exception.Message, exception); }
+                catch (StoreException exception) { throw Error(exception.Code, exception.Message, exception); }
             }
             var resource = new KnowledgeProjectionResource
             {
@@ -763,7 +763,7 @@ public sealed class KnowledgeProjectionService(
                 DataContract = value.DataContract ?? declared.DataContract,
                 RecordContract = value.RecordContract ?? declared.RecordContract,
                 Content = value.Content,
-                BorrowedPublication = value.Content?.DataSpace is not null,
+                BorrowedPublication = value.Content?.Store is not null,
                 ProducerFlowRunId = value.ProducerFlowRunId,
                 ProducerFlowStepId = value.ProducerFlowStepId,
                 StorageFlowRunId = value.StorageFlowRunId,

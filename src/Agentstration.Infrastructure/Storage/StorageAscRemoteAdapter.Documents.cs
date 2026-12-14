@@ -16,8 +16,9 @@ namespace Agentstration.Infrastructure.Storage;
 
 public sealed partial class StorageAscRemoteAdapter
 {
-    public async Task<T> ExecuteDocumentsAsync<T>(ProtectedStorageContext context, StorageDocumentTarget target,
-        AscDocumentContext effective, Func<AscDocumentClient, CancellationToken, Task<T>> execute, CancellationToken ct)
+    public async Task<T> ExecuteDocumentsAsync<T>(ProtectedStorageContext context, StorageResolutionContext consumer,
+        AscDocumentContext effective, Func<AscDocumentClient, CancellationToken, Task<T>> execute, CancellationToken ct,
+        StoreDocumentCollection? collection = null)
     {
         var limits = ingestionLimits ?? new();
         var reference = context.Type.Type;
@@ -43,12 +44,12 @@ public sealed partial class StorageAscRemoteAdapter
         var handles = new List<SecretCapabilityHandle>(); McpClient? connection = null;
         try
         {
-            _ = await storages.ResolveAsync(target.Storage, target.Consumer, ct);
+            _ = await storages.ResolveAsync(context.Reference, consumer, ct);
             if (current.AccessMode != ControlPlaneAccessMode.System)
                 await authorization.EnsurePermissionAsync(current.Current, AuthorizationPermissions.RunsExecute, ct);
             var values = await BindAsync(context, proof, manifest, handles, ct);
-            var declarations = context.Collections.Where(c => c.Enabled && c.Uid == target.CollectionUid).Select(c => new AscDocumentCollectionDeclaration(c.Uid.ToString("N"),
-                c.Schema, StorageDocumentGateway.Map(c.Policy, c.Uid.ToString("N")))).ToArray();
+            var declarations = collection is null ? [] : new[] { new AscDocumentCollectionDeclaration(collection.Uid.ToString("N"),
+                collection.Schema, StorageDocumentGateway.Map(collection.Policy, collection.Uid.ToString("N"))) };
             var request = new AepStorageBindingRequest(proof.ContributionId, proof.Version, proof.Digest,
                 JsonSerializer.SerializeToElement(effective.Store, AscContract.JsonOptions), values, context.Configuration, context.Envelope,
                 JsonSerializer.SerializeToElement(effective.Policy, AscContract.JsonOptions),

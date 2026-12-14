@@ -30,7 +30,7 @@ public static class StorageDigests
     }
     public static string Binding(StorageProperties definition)
     {
-        var result = Compute(new
+        return Compute(new
         {
             definition.Type,
             definition.ConnectedService,
@@ -39,7 +39,6 @@ public static class StorageDigests
             definition.Configuration,
             definition.Envelope
         });
-        return definition.Collections.Count == 0 ? result : Compute(new { Binding = result, definition.Collections });
     }
 
     private static string Compute<T>(T value) =>

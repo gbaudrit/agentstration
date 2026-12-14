@@ -1,5 +1,5 @@
 using Agentstration.Agents;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Extensions.Aep;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
@@ -41,7 +41,8 @@ public sealed class RegistrationContractTests
             [typeof(ISecretVaultProvider)] = (2, ServiceLifetime.Singleton),
             [typeof(Agentstration.Secrets.ISecretUsageProvider)] = (2, ServiceLifetime.Singleton),
             [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = (4, ServiceLifetime.Singleton),
-            [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = (2, ServiceLifetime.Singleton),
+            [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = (1, ServiceLifetime.Singleton),
+            [typeof(Agentstration.Stores.IStoreCollectionSchemaValidator)] = (1, ServiceLifetime.Singleton),
             [typeof(IBootstrapContributionResourceResolver)] = (4, ServiceLifetime.Singleton),
             [typeof(IBootstrapResourceHandler)] = (34, ServiceLifetime.Scoped),
             [typeof(NativeFunctionCatalogEntry)] = (7, ServiceLifetime.Singleton),

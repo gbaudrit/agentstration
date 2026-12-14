@@ -222,8 +222,8 @@
   <data name="ProjectionDocumentsPrepared" xml:space="preserve"><value>{0} documents préparés sur {1}</value></data>
   <data name="PublicationWithWarning" xml:space="preserve"><value>Publié avec avertissement</value></data>
   <data name="PublicationDocumentLimit" xml:space="preserve"><value>{0} documents publiés sur {1}. Le plafond de {3} a laissé de côté un total de {2}.</value></data>
-  <data name="RetainedDataSpaceHelp" xml:space="preserve"><value>Les publications structurées conservent leur DataSpace, leur révision de modèle et leur jeu d’entités d’origine.</value></data>
-  <data name="StructuredOutputDataSpace" xml:space="preserve"><value>DataSpace de sortie</value></data>
+  <data name="RetainedStoreHelp" xml:space="preserve"><value>Les publications structurées conservent leur espace de stockage, leur révision de modèle et leur jeu d’entités d’origine.</value></data>
+  <data name="StructuredOutputStore" xml:space="preserve"><value>espace de stockage de sortie</value></data>
   <data name="StructuredOutputModel" xml:space="preserve"><value>Révision du modèle</value></data>
   <data name="StructuredOutputEntitySet" xml:space="preserve"><value>Jeu d’entités</value></data>
   <data name="StructuredContribution" xml:space="preserve"><value>Contribution à interroger</value></data>

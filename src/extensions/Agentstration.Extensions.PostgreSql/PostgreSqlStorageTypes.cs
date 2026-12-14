@@ -31,7 +31,7 @@ public static class PostgreSqlStorageTypes
             {
                 type = "array",
                 maxItems = 6,
-                items = new { type = "string", @enum = AscDataSpaceWriteModes.All }
+                items = new { type = "string", @enum = AscStoreWriteModes.All }
             },
             queryProfiles = new { type = "array", minItems = 1, maxItems = 8, items = new { type = "string", maxLength = 128 } }
         }
@@ -62,7 +62,7 @@ public static class PostgreSqlStorageTypes
         new(CsdlDocumentModel.Format, CsdlDocumentModel.Dialect, CsdlDocumentModel.Ingestion,
             new(ODataDocumentProfile.Id, ODataDocumentProfile.Version, ODataDocumentProfile.Encoding),
             ["entity-set", "entity-type", "complex-type", "simple-key", "primitive-scalar", "embedded-collection", "required-reference",
-                .. AscDataSpaceWriteModes.All.Select(mode => "write-" + mode)])
+                .. AscStoreWriteModes.All.Select(mode => "write-" + mode)])
     ];
     public static IReadOnlyList<AepStorageTypeContribution> Contributions { get; } =
     [new(TypeId, "PostgreSQL JSONB documents", Version,

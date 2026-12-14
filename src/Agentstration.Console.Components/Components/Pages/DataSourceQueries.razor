@@ -184,7 +184,7 @@
     </ResourceToolbar>;
     private static bool IsDefault(DataSourceQueryResource query) => query.Name == $"get-{query.Definition.Selection.SourceUid:N}";
     private bool CanEdit => CanWrite && selected?.Value.ScopeRef == Owner && selected?.Value.Governance.IsManaged == false;
-    private IEnumerable<DataSourceAcquisitionResource> Retained => Acquisitions.Where(a => a.State == DataSourceAcquisitionState.Succeeded && a.ContentRetiredAt is null && a.ContentRetiringAt is null && a.Publication?.DataSpace is not null
+    private IEnumerable<DataSourceAcquisitionResource> Retained => Acquisitions.Where(a => a.State == DataSourceAcquisitionState.Succeeded && a.ContentRetiredAt is null && a.ContentRetiringAt is null && a.Publication?.Store is not null
         && (selected is null || a.LogicalScopeRef == selected.Value.Definition.Selection.AcquisitionScope));
     protected override async Task OnParametersSetAsync()
     {

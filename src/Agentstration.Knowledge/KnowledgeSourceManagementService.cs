@@ -515,7 +515,7 @@ public sealed class KnowledgeSourceManagementService(
                 {
                     var dependency = await projectionInputs.ResolveDependencyAsync(ownerScope, resource.Namespace,
                         binding, cancellationToken);
-                    if (dependency.DatasetDependencyHash is not null && dependency.DataSpace is null
+                    if (dependency.DatasetDependencyHash is not null && dependency.Store is null
                         && resource.Definition.Output is null && resource.Definition.StructuredOutput is null)
                         throw new KnowledgeSourceValidationException("knowledge_projection_dataset_input_unsupported",
                             "Native inputs require a retained output Storage before activation.");
@@ -547,8 +547,8 @@ public sealed class KnowledgeSourceManagementService(
         }
         if (unsupportedDataset) return null;
         if (resource.Definition.Lifecycle is not null && resource.Definition.Output is null
-            && resource.Definition.StructuredOutput is null && dependencies.All(input => input.DataSpace is null))
-            throw new KnowledgeSourceValidationException("knowledge_output_storage_required", "Projection lifecycle requires retained output or a DataSpace input.");
+            && resource.Definition.StructuredOutput is null && dependencies.All(input => input.Store is null))
+            throw new KnowledgeSourceValidationException("knowledge_output_storage_required", "Projection lifecycle requires retained output or a Store input.");
         ResolvedFlowComposition? projectionComposition = null;
         if (resource.Definition.Orchestration is not null || resource.Definition.Transformations.Count > 0 || resource.Definition.Compositions.Count > 0)
         {

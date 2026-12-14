@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.DataSources;
@@ -102,7 +102,7 @@ public sealed class DataSourceNamedQueryTests
             fixture.Queries.ExecuteAsync(reference, request, null, null, default));
 
         Assert.AreEqual("data_source_query_cursor_invalid", error.Code);
-        fixture.DataSpace.Verify(port => port.QueryAsync(It.IsAny<DataSpaceMaterializationReference>(),
+        fixture.Store.Verify(port => port.QueryAsync(It.IsAny<StoreMaterializationReference>(),
             It.IsAny<StorageResolutionContext>(), It.IsAny<StorageDocumentQuery>(), default, null), Times.Once());
     }
 
@@ -115,7 +115,7 @@ public sealed class DataSourceNamedQueryTests
         private readonly DataSourceResource source;
         private readonly MemoryResourceStore store;
         private readonly StorageResolutionContext consumer;
-        private readonly DataSpaceReference destination;
+        private readonly StoreReference destination;
         private readonly Guid entitySet = Guid.NewGuid();
         private readonly ResourceScopeRef owner;
 
@@ -135,7 +135,7 @@ public sealed class DataSourceNamedQueryTests
             };
             store.Add(source);
             consumer = new(owner, source.Address);
-            destination = new(new(owner, ResourceNamespace.Default, "DataSpace", "retained-datasets"), Guid.NewGuid(), Guid.NewGuid());
+            destination = new(new(owner, ResourceNamespace.Default, "Store", "retained-datasets"), Guid.NewGuid(), Guid.NewGuid());
             var scope = new Mock<IResourceScopeResolver>(MockBehavior.Loose);
             scope.Setup(port => port.ResolveAsync(owner, default))
                 .ReturnsAsync(new ResolvedResourceScope(new(1, owner, ResourceScopeKind.Workspace, caller.WorkspaceId.ToString(), null), []));
@@ -155,22 +155,22 @@ public sealed class DataSourceNamedQueryTests
             var acquisitions = new DataSourceAcquisitionService(store, scopes, context, context, authorization.Object, audit.Object,
                 sources, null!, null!, null!, null!, null!, clock);
             var documents = new DataSourceDocumentAccessService(acquisitions, sources, store, context, context, authorization.Object,
-                new DescendantResourceUseAuthorizer(scope.Object), null!, protector, clock, DataSpace.Object);
+                new DescendantResourceUseAuthorizer(scope.Object), null!, protector, clock, Store.Object);
             Queries = new(store, scopes, null!, documents, context, context, authorization.Object, protector, clock, audit.Object, queryProfile);
         }
 
         public DataSourceQueryService Queries { get; }
-        public Mock<IDataSpacePublicationQuery> DataSpace { get; } = new(MockBehavior.Loose);
+        public Mock<IStorePublicationQuery> Store { get; } = new(MockBehavior.Loose);
         public IDisposable Enter() => context.Push(caller);
 
         public DataSourceAcquisitionResource Retain(string dataset, DateTimeOffset completed)
         {
-            var publication = new DataSpaceMaterializationReference(destination.Address, destination.Uid, destination.ModelRevisionUid,
+            var publication = new StoreMaterializationReference(destination.Address, destination.Uid, destination.ModelRevisionUid,
                 entitySet, "publication-" + dataset, "publication-digest-" + dataset, profile.ModelDigest, "mapping", null, [new(dataset, "content-" + dataset)]);
             var target = new StorageContentRequest(new(new(owner, ResourceNamespace.Default, "Storage", "datasets"),
                 Guid.NewGuid(), 1, "binding"), consumer, new());
             var retained = new StoragePublicationReference(target, publication.PublicationId, "version-" + dataset, 10, "hash-" + dataset)
-            { DataSpace = publication };
+            { Store = publication };
             var acquisition = new DataSourceAcquisitionResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -207,12 +207,12 @@ public sealed class DataSourceNamedQueryTests
             store.Add(acquisition);
             var description = new StorageDocumentDescription(new(true, false, false, true, true, [new(profile.Id, profile.Version, profile.Encoding)]),
                 new(), [profile], schema, profile.ModelDigest);
-            DataSpace.Setup(port => port.DescribeAsync(publication, consumer, default, null)).ReturnsAsync(description);
+            Store.Setup(port => port.DescribeAsync(publication, consumer, default, null)).ReturnsAsync(description);
             return acquisition;
         }
 
         public void ReturnPage(DataSourceAcquisitionResource acquisition, string dataset, string? cursor = null, string? next = null) =>
-            DataSpace.Setup(port => port.QueryAsync(acquisition.Publication!.DataSpace!, consumer,
+            Store.Setup(port => port.QueryAsync(acquisition.Publication!.Store!, consumer,
                     It.Is<StorageDocumentQuery>(query => query.Cursor == cursor && query.Profile == profile
                         && query.Query.GetProperty("$filter").GetString() == "dataset eq '" + dataset + "'"), default, null))
                 .ReturnsAsync(new StorageDocumentPage([new(dataset, "revision", JsonSerializer.SerializeToElement(new { dataset }))], [], next));

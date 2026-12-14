@@ -124,7 +124,7 @@ public sealed class DataSourceQueryViewsTests
     }
 
     [TestMethod]
-    public async Task QueryPreviewOffersTheSuccessfulDataSpacePublicationAndPassesItsExactAcquisition()
+    public async Task QueryPreviewOffersTheSuccessfulStorePublicationAndPassesItsExactAcquisition()
     {
         using var context = new BunitContext();
         SetupCollectionInterop(context);
@@ -144,7 +144,7 @@ public sealed class DataSourceQueryViewsTests
             accepted with { Metadata = new() { Name = "retiring" }, ContentRetiringAt = accepted.CreatedAt },
             accepted with { Metadata = new() { Name = "wrong-source" }, DataSourceUid = Guid.NewGuid() },
             accepted with { Metadata = new() { Name = "wrong-scope" }, LogicalScopeRef = ResourceScopeRef.Workspace(Guid.NewGuid()) },
-            accepted with { Metadata = new() { Name = "without-dataspace" }, Publication = accepted.Publication! with { DataSpace = null } }
+            accepted with { Metadata = new() { Name = "without-store" }, Publication = accepted.Publication! with { Store = null } }
         ];
         var page = context.Render<DataSourceQueryAuthoring>(parameters => parameters
             .Add(component => component.SourceName, handler.Source.Name)
@@ -362,7 +362,7 @@ public sealed class DataSourceQueryViewsTests
                 CompletedAt = DateTimeOffset.UnixEpoch,
                 Publication = new(target, "publication", "version", 1, "digest")
                 {
-                    DataSpace = new(new(scope, ns, "DataSpace", "fixture"), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+                    Store = new(new(scope, ns, "Store", "fixture"), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
                         "publication", "digest", "model", "mapping", null, [])
                 }
             };

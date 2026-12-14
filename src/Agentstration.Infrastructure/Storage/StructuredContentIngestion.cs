@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Agentstration.Asc.Abstractions;
 using Agentstration.Asc.OData;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Functions;
 using Agentstration.Identity.Contracts;
 using Agentstration.JsonSchemaToEdm;
@@ -17,8 +17,8 @@ using Microsoft.OData.Edm;
 namespace Agentstration.Infrastructure.Storage;
 
 internal sealed class StructuredContentIngestion(
-    DataSpaceService spaces, DataMaterializationService definitions, StructuredDataSpaceStorage storage, ISchemaBindingResolver bindings,
-    TransformationFunctionService transformations, IStorageContentGateway content, DataSpaceMaterialization materializations, IResourceScopeOperations scopes,
+    StoreService spaces, DataMaterializationService definitions, StructuredStoreStorage storage, ISchemaBindingResolver bindings,
+    TransformationFunctionService transformations, IStorageContentGateway content, StoreMaterialization materializations, IResourceScopeOperations scopes,
     ICurrentRequestContext current, IAuthorizationService authorization, AscStructuredIngestionLimits limits,
     StorageContentOptions storageLimits) : IStructuredIngestion
 {
@@ -26,7 +26,7 @@ internal sealed class StructuredContentIngestion(
         StructuredIngestionDesign design, ScopedResourceAddress producer, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(design);
-        var consumer = scopes.DefaultScopeRef(DataSpaceResourceKinds.DataSpace);
+        var consumer = scopes.DefaultScopeRef(StoreResourceKinds.Store);
         var target = await spaces.ResolveAsync(design.Destination, design.EntitySetUid, ct);
         await RequireWriteAsync(ct);
         var mapping = design.Mapping;
@@ -66,7 +66,7 @@ internal sealed class StructuredContentIngestion(
         { Materialization = design.Materialization };
     }
 
-    private static void ValidateMapping(DataSpaceModelTarget target, SchemaBindingSnapshot source, JsonElement declaration, CancellationToken ct)
+    private static void ValidateMapping(StoreModelTarget target, SchemaBindingSnapshot source, JsonElement declaration, CancellationToken ct)
     {
         if (target.Revision.Model.Format != SchemaFormatIds.CsdlJson)
             throw Error("mapping_unsupported", "The model format has no structural mapping validator.");
@@ -176,18 +176,18 @@ internal sealed class StructuredContentIngestion(
         await RequireWriteAsync(ct);
         var target = await spaces.ResolveAsync(plan.Destination, plan.EntitySetUid, ct);
         var reference = RetentionReference(target, plan, receipt);
-        var bytes = await materializations.CollectAsync(target, reference.Target.Consumer, reference.DataSpace!, ct);
+        var bytes = await materializations.CollectAsync(target, reference.Target.Consumer, reference.Store!, ct);
         return reference with { Length = bytes.Length, Sha256 = StorageRecordSets.Digest(bytes) };
     }
 
-    private StoragePublicationReference RetentionReference(DataSpaceModelTarget target, AcceptedStructuredIngestion plan,
+    private StoragePublicationReference RetentionReference(StoreModelTarget target, AcceptedStructuredIngestion plan,
         StructuredIngestionReceipt receipt) =>
         new(new(target.Space.Definition.Storage, Consumer(plan), new(List: false, Stat: false, Read: true)), receipt.PublicationId,
             receipt.Digest, 0, receipt.Digest)
         {
-            DataSpace = new(plan.Destination.Address, plan.Destination.Uid, plan.Destination.ModelRevisionUid,
+            Store = new(plan.Destination.Address, plan.Destination.Uid, plan.Destination.ModelRevisionUid,
                 plan.EntitySetUid, receipt.PublicationId, receipt.Digest, receipt.ModelDigest, receipt.MappingDigest,
-                receipt.AdaptationDigest, receipt.Members.Select(member => new DataSpaceMaterializedRecord(member.Id, member.ContentDigest)).ToArray())
+                receipt.AdaptationDigest, receipt.Members.Select(member => new StoreMaterializedRecord(member.Id, member.ContentDigest)).ToArray())
         };
 
     private async Task<StructuredIngestionReceipt> PrepareBytesAsync(AcceptedStructuredIngestion plan,
@@ -224,7 +224,7 @@ internal sealed class StructuredContentIngestion(
                 {
                     var path = error.SchemaViolation?.Path;
                     var origin = source.Source is { } schema ? $"schema:{schema.Name}/{schema.Version}" : "inline source schema";
-                    throw DataContracts.Failure("data_space_provider_schema_validation", "ingestion-input", origin,
+                    throw DataContracts.Failure("store_provider_schema_validation", "ingestion-input", origin,
                         string.IsNullOrEmpty(path) ? "$" : path, error.SchemaViolation?.Keyword ?? "schema",
                         "value matching the source schema", "invalid value");
                 }
@@ -236,7 +236,7 @@ internal sealed class StructuredContentIngestion(
     }
 
     private StorageResolutionContext Consumer(AcceptedStructuredIngestion plan) =>
-        new(scopes.DefaultScopeRef(DataSpaceResourceKinds.DataSpace),
+        new(scopes.DefaultScopeRef(StoreResourceKinds.Store),
             ResourceAddress.Create(plan.Producer.Namespace, plan.Producer.Kind, plan.Producer.Name));
 
     private async Task RequireWriteAsync(CancellationToken ct)
@@ -251,5 +251,5 @@ internal sealed class StructuredContentIngestion(
     private static AscModelDefinition Definition(string format, string dialect, string version, JsonElement value) =>
         new(format, dialect, version, AscStructuredEvidence.Digest(value), value);
 
-    private static DataSpaceException Error(string code, string message) => new("structured_ingestion_" + code, message);
+    private static StoreException Error(string code, string message) => new("structured_ingestion_" + code, message);
 }

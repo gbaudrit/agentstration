@@ -62,7 +62,7 @@ public sealed class KnowledgeProjectionInputResolver(
                 DataSourceUid = source.Value.Uid,
                 DataSourceGeneration = source.Value.Generation,
                 DatasetDependencyHash = DatasetHash(source.Value),
-                DataSpace = source.Value.Definition.Dataset.Structured?.Destination,
+                Store = source.Value.Definition.Dataset.Structured?.Destination,
                 EntitySetUid = source.Value.Definition.Dataset.Structured?.EntitySetUid
             };
         var readiness = await dataSources.GetReadinessAsync(source.Value.Namespace, source.Value.Name,
@@ -340,7 +340,7 @@ public sealed class KnowledgeProjectionInputResolver(
             return ConsumedArtifacts(acquisition, value);
         }
         await datasets.AcquireProjectionLeaseAsync(acquisition, requestId, cancellationToken);
-        if (acquisition.Publication?.DataSpace is not null)
+        if (acquisition.Publication?.Store is not null)
             return acquisition.Manifest?.Artifacts.Where(artifact => artifact is
             { Kind: DataSourceArtifactKind.Durable, Disposition: DataSourceArtifactDisposition.Publishable })
                 .Select(artifact => new KnowledgeProjectionArtifact

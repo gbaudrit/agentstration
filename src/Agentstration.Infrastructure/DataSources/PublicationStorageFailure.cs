@@ -1,4 +1,4 @@
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Storage;
 
 namespace Agentstration.Infrastructure.DataSources;
@@ -6,7 +6,7 @@ namespace Agentstration.Infrastructure.DataSources;
 internal sealed record PublicationStorageFailure(string Code, string? PublicProviderMessage, bool CanRetry)
 {
     internal string TerminalMessage =>
-        PublicProviderMessage ?? DataSpaceProviderDiagnostics.Message(Code) ?? "Storage publication failed.";
+        PublicProviderMessage ?? StoreProviderDiagnostics.Message(Code) ?? "Storage publication failed.";
 
     internal static PublicationStorageFailure Classify(StorageException error, int attempt, int maximumAttempts) =>
         new(error.Code, error.IsPublicDiagnostic ? error.Message : null,

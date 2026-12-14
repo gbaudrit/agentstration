@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.JsonSchemaToEdm;
@@ -38,7 +38,7 @@ internal static class CollectionLayoutSeeds
                     Guid.NewGuid(), 1, new string('0', 64)), JsonSerializer.SerializeToElement(new { })))
                 {
                     Structured = new(
-                        new(new(owner, ns, DataSpaceResourceKinds.DataSpace, "layout-unavailable-data-space"), Guid.NewGuid(), Guid.NewGuid()),
+                        new(new(owner, ns, StoreResourceKinds.Store, "layout-unavailable-store"), Guid.NewGuid(), Guid.NewGuid()),
                         Guid.NewGuid(),
                         new() { Inline = new() { Format = SchemaFormatIds.JsonSchema, Content = logicalSchema } },
                         JsonSerializer.SerializeToElement(mapping, JsonSerializerOptions.Web))

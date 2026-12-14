@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Artifacts.Contracts;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -22,7 +22,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
     TimeProvider clock,
     IStoredArtifactRegistrar artifacts, IDataSourceHistoryMaintenance? history = null,
     IStoragePublicationGateway? recordPublications = null,
-    IStructuredIngestion? structuredIngestion = null, IDataSpacePublicationQuery? dataSpaceQueries = null)
+    IStructuredIngestion? structuredIngestion = null, IStorePublicationQuery? storeQueries = null)
 {
     private readonly DataSourceExecutionContext execution = new(current, scopes);
     private readonly SemaphoreSlim admission = new(1, 1);
@@ -458,10 +458,10 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             || publication.Key != item.Key || publication.Version != item.Version
             || publication.Length != item.Length || publication.Sha256 != item.Sha256)
             throw ContentVersionUnavailable();
-        if (publication.DataSpace is null)
+        if (publication.Store is null)
         {
             var target = DataSourceDatasetCompositionService.Target(acquisition, execution.ConsumerScope);
-            if (publication.Records is null || publication.Target.Storage != target.Storage || publication.Target.DocumentCollectionUid is not null)
+            if (publication.Records is null || publication.Target.Storage != target.Storage || publication.Target.DocumentCollection is not null)
                 throw ContentVersionUnavailable();
         }
         if (offset < 0 || offset > publication.Length || maximumBytes < 1 || publication.Target.Policy.MaximumReadBytes < 1)

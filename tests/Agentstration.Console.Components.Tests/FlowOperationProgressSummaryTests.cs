@@ -47,7 +47,7 @@ public sealed class FlowOperationProgressSummaryTests
         using var context = new BunitContext();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         context.Services.AddSingleton(TimeProvider.System);
-        var error = "data_space_provider_" + code;
+        var error = "store_provider_" + code;
         var cut = context.Render<FlowOperationProgressSummary>(parameters => parameters
             .Add(value => value.StepName, "publication-prepare").Add(value => value.State, state)
             .Add(value => value.Attempt, 2).Add(value => value.ErrorCode, error).Add(value => value.ErrorMessage, cause));

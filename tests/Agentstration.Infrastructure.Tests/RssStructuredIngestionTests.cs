@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 using Agentstration.Asc.Abstractions;
 using Agentstration.Asc.OData;
 using Agentstration.Asc.Server;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Functions.Abstractions;
 using Agentstration.Functions.Builtins;
 using Agentstration.Infrastructure.Storage;
@@ -76,7 +76,7 @@ public sealed class RssStructuredIngestionTests
     public async Task LogicalByteLimitAppliesBeforeUnmappedFieldsAreDiscarded()
     {
         var original = Feed(2, description: new string('é', 40_000));
-        var error = await Assert.ThrowsExactlyAsync<DataSpaceException>(() =>
+        var error = await Assert.ThrowsExactlyAsync<StoreException>(() =>
             AdaptAsync(original, new() { MaximumLogicalBytes = 100_000 }));
 
         Assert.AreEqual("structured_ingestion_logical_limit", error.Code);
@@ -150,7 +150,7 @@ public sealed class RssStructuredIngestionTests
             Assert.IsNotNull(conversion.Mapping);
             var model = Definition(CsdlDocumentModel.Format, CsdlDocumentModel.Dialect, conversion.Csdl.Value);
             var mapping = Definition("structural-selection", "1", JsonSerializer.SerializeToElement(conversion.Mapping, JsonSerializerOptions.Web));
-            var target = new AscDataSpaceTarget("rss-space", "rss-entries", "adoption", model.Digest);
+            var target = new AscStoreTarget("rss-space", "rss-entries", "adoption", model.Digest);
             var adaptation = Definition("xml-json-transformation", "1", Profile("03-rss-2-0-mapping.yaml"));
             var binding = new AscModelBinding(target, "Entries", model, source, mapping, CsdlDocumentModel.Ingestion, adaptation);
             var policy = new AscDocumentPolicy(target.EntitySetId, Get: false, Query: false, Publish: true, QueryProfiles: []);

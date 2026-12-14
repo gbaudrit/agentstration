@@ -2,7 +2,7 @@ using System.Text.Json;
 using Agentstration.Asc.Abstractions;
 using Agentstration.Asc.OData;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Functions;
 using Agentstration.Schemas;
 using Agentstration.Storage;
@@ -23,7 +23,7 @@ internal sealed class DataMaterializationSamples(ISourceAuthoringSamples samples
             throw Unavailable();
         var review = await materializations.PreviewAsync(request.Design, ct);
         if (review.Fingerprint is null || review.Fingerprint != request.ExpectedFingerprint || review.Target is null || review.Mapping is null)
-            throw new DataSpaceException("data_materialization_preview_stale", "Review the mapping before projecting the sample.", 409);
+            throw new StoreException("data_materialization_preview_stale", "Review the mapping before projecting the sample.", 409);
         if (request.Design.ScopeRef != sample.Consumer)
             throw Unavailable();
 
@@ -42,7 +42,7 @@ internal sealed class DataMaterializationSamples(ISourceAuthoringSamples samples
             var model = Definition(review.Target.Format, review.Target.Dialect!, review.Target.Content);
             var source = Definition(review.Source.Format, review.Source.Dialect ?? BuiltinJsonSchemaFormatHandler.Draft202012, review.Source.Content);
             var mapping = Definition("structural-selection", DataMaterializationService.MappingVersion, JsonSerializer.SerializeToElement(review.Mapping, JsonSerializerOptions.Web));
-            var target = new AscDataSpaceTarget("sample", "sample", "sample", model.Digest);
+            var target = new AscStoreTarget("sample", "sample", "sample", model.Digest);
             var binding = new AscModelBinding(target, review.Mapping.TargetEntitySet, model, source, mapping, CsdlDocumentModel.Ingestion);
             var context = new AscDocumentContext(new("sample", "sample", "sample"), new("sample") { Target = target },
                 "sample", "sample", new("sample"))
@@ -56,13 +56,13 @@ internal sealed class DataMaterializationSamples(ISourceAuthoringSamples samples
         }
         catch (AscException error)
         {
-            throw new DataSpaceException("data_materialization_sample_invalid", error.Message);
+            throw new StoreException("data_materialization_sample_invalid", error.Message);
         }
     }
 
     private static AscModelDefinition Definition(string format, string dialect, JsonElement content) =>
         new(format, dialect, "1", AscStructuredEvidence.Digest(content), content);
 
-    private static DataSpaceException Unavailable() =>
+    private static StoreException Unavailable() =>
         new("data_materialization_sample_unavailable", "The exact authorized sample is unavailable.", 404);
 }

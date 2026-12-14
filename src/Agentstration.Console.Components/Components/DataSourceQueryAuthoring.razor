@@ -248,7 +248,7 @@ else
 
     private DataSourceQueryVersionResource? PreviewVersion => versions.FirstOrDefault(version => version.Version == runVersion);
     private DataSourceDocumentSelection? PreviewSelection => PreviewVersion?.Definition.Selection ?? draft?.Selection;
-    private bool NeedsAcquisition => PreviewSelection is { Direct: false, DataSpacePublication: null };
+    private bool NeedsAcquisition => PreviewSelection is { Direct: false, StorePublication: null };
 
     private RenderFragment PreviewPanel => @<div class="resource-editor-view">
         <FormSection Title="@L("Queries.Preview")">
@@ -405,7 +405,7 @@ else
         var history = await Client.GetAcquisitionsAsync(source.Namespace, source.Name, source.ScopeRef!.Value, cancellation.Token);
         acquisitions = history.Where(item => item.DataSourceUid == source.Uid && item.LogicalScopeRef == scope
                 && item.State == DataSourceAcquisitionState.Succeeded && item.ContentRetiredAt is null
-                && item.ContentRetiringAt is null && item.Publication?.DataSpace is not null)
+                && item.ContentRetiringAt is null && item.Publication?.Store is not null)
             .OrderByDescending(item => item.CompletedAt ?? item.CreatedAt).ThenByDescending(item => item.Name, StringComparer.Ordinal).ToArray();
         selectedAcquisition = acquisitions.FirstOrDefault(item => item.Name == preferred)?.Name ?? acquisitions.FirstOrDefault()?.Name ?? "";
     }

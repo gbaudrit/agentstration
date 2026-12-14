@@ -87,7 +87,13 @@ internal static class BootstrapConnectedServiceBindingFixture
                   publishVersion: 1.0.0
                   content: {type: object, properties: {id: {type: string}}, required: [id]}
                 """);
-            await File.AppendAllTextAsync(Path.Combine(consumer, "10-storage.yaml"), "\n" + """
+            await File.WriteAllTextAsync(Path.Combine(consumer, "20-store.yaml"), """
+                apiVersion: agentstration.io/v1
+                kind: Store
+                metadata: {name: binding-documents}
+                definition:
+                  displayName: Binding documents
+                  storage: {name: binding-content}
                   collections:
                     - name: documents
                       displayName: Bound documents

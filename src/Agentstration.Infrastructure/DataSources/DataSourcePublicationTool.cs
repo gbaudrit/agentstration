@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Agentstration.DataSources;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Flows;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
@@ -63,8 +63,8 @@ internal sealed class DataSourcePublicationTool(string phase, DataSourceDatasetA
             {
                 var message = error.Code is "structured_ingestion_input_limit" or "structured_ingestion_logical_limit"
                     or "structured_ingestion_request_limit" or "structured_ingestion_records_limit" or "data_source_write_outcome_unknown"
-                    ? error.Message : DataSpaceProviderDiagnostics.Message(error.Code) ?? "The accepted publication is unavailable or no longer authorized.";
-                if (error.Code == "data_source_write_outcome_unknown" && (lastProviderMessage ?? DataSpaceProviderDiagnostics.Message(lastProviderCode)) is { } cause)
+                    ? error.Message : StoreProviderDiagnostics.Message(error.Code) ?? "The accepted publication is unavailable or no longer authorized.";
+                if (error.Code == "data_source_write_outcome_unknown" && (lastProviderMessage ?? StoreProviderDiagnostics.Message(lastProviderCode)) is { } cause)
                     message += " Last provider error: " + cause;
                 throw new ToolDefinitionInvocationException(error.Code, message);
             }

@@ -32,12 +32,12 @@ public static class StorageRecordSets
         var publication = records.DocumentPublication;
         if (publication is not null && (publication.Target.Storage != reference.Target.Storage
             || publication.Target.Consumer != reference.Target.Consumer
-            || publication.Target.CollectionUid != reference.Target.DocumentCollectionUid
+            || publication.Target.Collection != reference.Target.DocumentCollection
             || publication.Publication.Id != publication.Target.Publication
             || publication.Publication.Count < records.Members.Count
             || reference.Version != publication.Publication.Digest))
             throw new ArgumentException("Invalid document record publication evidence.", nameof(reference));
-        if (publication is null && reference.Version != reference.Sha256)
+        if (publication is null && (reference.Target.DocumentCollection is not null || reference.Version != reference.Sha256))
             throw new ArgumentException("Invalid file record collection version.", nameof(reference));
         var prefix = reference.Key[..(reference.Key.LastIndexOf('/') + 1)];
         return records.Members.Select(member => new StoragePublicationReference(reference.Target,

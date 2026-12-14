@@ -1,13 +1,13 @@
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
 
 namespace Agentstration.Infrastructure.Bootstrap;
 
-public sealed class DataSourceMaterializationBootstrapBinding(DataSpaceService spaces, DataMaterializationService materializations,
+public sealed class DataSourceMaterializationBootstrapBinding(StoreService spaces, DataMaterializationService materializations,
     DataMaterializationBindingService bindings)
 {
     internal static Declaration? Read(BootstrapResourceDocument document) =>
@@ -20,12 +20,12 @@ public sealed class DataSourceMaterializationBootstrapBinding(DataSpaceService s
     {
         var scope = source.ScopeRef!.Value;
         var model = declaration.Materialization.Address(scope, source.Namespace);
-        var space = declaration.DataSpace.Address(DataSpaceResourceKinds.DataSpace, scope, source.Namespace);
+        var space = declaration.Store.Address(StoreResourceKinds.Store, scope, source.Namespace);
         if (source.Definition.Dataset?.Acquisition is null || source.Definition.Dataset.Storage is not null
             || source.Definition.Dataset.Structured is not null)
             throw new InvalidOperationException("bootstrap_data_source_materialization_invalid");
-        var plannedMaterialization = DataSpaceBootstrapResourceHandler.Planned(planning, model, scope);
-        var plannedSpace = DataSpaceBootstrapResourceHandler.Planned(planning, space, scope);
+        var plannedMaterialization = StoreBootstrapResourceHandler.Planned(planning, model, scope);
+        var plannedSpace = StoreBootstrapResourceHandler.Planned(planning, space, scope);
         if (plannedMaterialization && planning.TryGetDocument(model.Kind, model.Name, model.Namespace.Value, out var modelDocument)
             && modelDocument.Definition.GetProperty("version").GetString() != declaration.Materialization.Version)
             throw new InvalidOperationException("bootstrap_materialization_version_unavailable");
@@ -38,11 +38,11 @@ public sealed class DataSourceMaterializationBootstrapBinding(DataSpaceService s
     internal async Task<DataSourceResource> ResolveAsync(DataSourceResource source, Declaration declaration, CancellationToken ct)
     {
         var scope = source.ScopeRef!.Value;
-        var address = declaration.DataSpace.Address(DataSpaceResourceKinds.DataSpace, scope, source.Namespace);
+        var address = declaration.Store.Address(StoreResourceKinds.Store, scope, source.Namespace);
         var space = (await spaces.GetAsync(address.ScopeRef, address.Namespace, address.Name, ct)).Value;
         var revision = space.ModelRevisions.SingleOrDefault(candidate => candidate.Version == declaration.ModelVersion)
             ?? throw new InvalidOperationException("bootstrap_data_source_model_unavailable");
-        var reference = await DataSpaceBootstrapResourceHandler.ResolveReferenceAsync(materializations, declaration.Materialization, scope, source.Namespace, ct);
+        var reference = await StoreBootstrapResourceHandler.ResolveReferenceAsync(materializations, declaration.Materialization, scope, source.Namespace, ct);
         var version = await materializations.ResolveAsync(reference, scope, ct);
         var set = revision.EntitySets.SingleOrDefault(candidate => candidate.Name == version.Mapping.TargetEntitySet)
             ?? throw new InvalidOperationException("bootstrap_data_source_entity_set_unavailable");
@@ -52,6 +52,6 @@ public sealed class DataSourceMaterializationBootstrapBinding(DataSpaceService s
         return source with { Definition = source.Definition with { Dataset = dataset with { Structured = design } } };
     }
 
-    internal sealed record Declaration(BootstrapMaterializationName Materialization, BootstrapResourceName DataSpace,
+    internal sealed record Declaration(BootstrapMaterializationName Materialization, BootstrapResourceName Store,
         string ModelVersion, SchemaVersionReference? TechnicalAdaptation = null);
 }

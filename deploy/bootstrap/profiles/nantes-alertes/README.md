@@ -57,8 +57,8 @@ Content is unchanged: Nantes retains `{total_count, results}`; RSS retains the
 builtin `{mediaType, content}` envelope and original XML.
 
 Nantes responses, RSS and Knowledge output use local Storage with a 10 MiB
-bound. The JSONB Storage is available as infrastructure for a DataSpace.
-Structured ingestion requires a DataSpace with an adopted model and a mapping
+bound. The JSONB Storage is available as infrastructure for a Store.
+Structured ingestion requires a Store with an adopted model and a mapping
 confirmed in the Data Source. The HTTP/Data Source
 limits delivered in #1218 are reused. No truncation, splitting or RSS parsing is
 performed. If a real response exceeds an existing limit, the normal acquisition

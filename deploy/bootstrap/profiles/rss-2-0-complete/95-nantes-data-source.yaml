@@ -8,7 +8,7 @@ definition:
     materialization:
       name: nantes-metropole-alertes-mapping
       version: 1.0.0
-    dataSpace:
+    store:
       name: nantes-metropole-alertes
     modelVersion: 1.0.0
   dataset:

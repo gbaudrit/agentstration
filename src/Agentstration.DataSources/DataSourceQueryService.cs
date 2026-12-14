@@ -268,7 +268,7 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
         var selection = version.Definition.Selection;
         if (acquisition is not null)
         {
-            if (selection.DataSpacePublication is not null || selection.Direct) throw Error("data_source_query_acquisition_not_applicable");
+            if (selection.StorePublication is not null || selection.Direct) throw Error("data_source_query_acquisition_not_applicable");
             if (request.AcquisitionId is not null && request.AcquisitionId != acquisition.Id) throw Error("data_source_document_acquisition_mismatch");
             selection = selection with { Mode = DataSourceDocumentSelectionModes.Exact, AcquisitionId = acquisition.Id, AcquisitionUid = acquisition.Uid };
         }
@@ -327,10 +327,10 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
                 value.Fields,
                 value.Selection.Direct,
                 value.Selection.PreferCompatibleModel,
-                value.Selection.DataSpacePublication,
+                value.Selection.StorePublication,
                 value.Selection.ReadModelRevisionUid
             });
-        if (value.Selection.DataSpacePublication is { } standalone)
+        if (value.Selection.StorePublication is { } standalone)
             return Digest(new { Contract = contract, standalone, value.Selection.ReadModelRevisionUid });
         return value.Selection.ReadModelRevisionUid is { } readModel
             ? Digest(new { Contract = contract, ReadModelRevisionUid = readModel })

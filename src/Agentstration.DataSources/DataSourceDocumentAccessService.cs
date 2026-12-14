@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -15,7 +15,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
     ICurrentRequestContext current, IRequestContextScopeFactory scopes, IAuthorizationService authorization,
     DescendantResourceUseAuthorizer useAuthorizer, IOperationalTopologyProvisioner topology,
     IDataSourceDocumentCursorProtector protector, TimeProvider clock,
-    IDataSpacePublicationQuery? structured = null, DataSourceDatasetCompositionService? compositions = null,
+    IStorePublicationQuery? structured = null, DataSourceDatasetCompositionService? compositions = null,
     DataSourceDatasetAcquisitionService? datasets = null, IDataSourceQueryProfile? queryProfile = null,
     DataSourceContentOptions? contentOptions = null)
 {
@@ -50,7 +50,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         string? previewAcquisitionId, CancellationToken ct)
     {
         var caller = await RequireReadAsync(ct);
-        if (selection.DataSpacePublication is { } standalone)
+        if (selection.StorePublication is { } standalone)
         {
             if (selection.Direct || previewAcquisitionId is not null) throw Error("data_source_query_acquisition_not_applicable");
             return await DescribeStandaloneAsync(selection, standalone, ct);
@@ -87,9 +87,9 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
     {
         var caller = await RequireReadAsync(ct);
         await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, ct);
-        if (selection.DataSpacePublication is { } standalone)
+        if (selection.StorePublication is { } standalone)
         {
-            if (selection.Direct) throw Error("data_space_query_selection_invalid");
+            if (selection.Direct) throw Error("store_query_selection_invalid");
             return await QueryStandaloneAsync(selection, standalone, request, caller, ct);
         }
         var (source, workspace) = await AuthorizeSourceAsync(selection, caller, ct);
@@ -211,7 +211,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
                 acquisition = records.Select(r => r.Value).Where(a => Matches(a, selection, workspace)
                     && a.State == DataSourceAcquisitionState.Succeeded && a.ContentRetiredAt is null && a.ContentRetiringAt is null && a.Content is not null
                     && (!selection.PreferCompatibleModel || selection.ReadModelRevisionUid is not null
-                        || a.Publication?.DataSpace?.ModelDigest == selection.Contract.Profile.ModelDigest))
+                        || a.Publication?.Store?.ModelDigest == selection.Contract.Profile.ModelDigest))
                     .OrderByDescending(a => a.CompletedAt ?? a.CreatedAt).ThenByDescending(a => a.Name, StringComparer.Ordinal).FirstOrDefault();
             }
         }
@@ -246,11 +246,11 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
             return (retained.PublicationId, result, retained.Members.Select((member, index) =>
                 new DataSourceDocumentRecord(member.Id, index)).ToDictionary(record => record.DocumentId, StringComparer.Ordinal));
         }
-        catch (DataSpaceException ex) { throw Error(ex.Code); }
+        catch (StoreException ex) { throw Error(ex.Code); }
     }
 
     private async Task<StorageDocumentDescription> StructuredDescriptionAsync(DataSourceAcquisitionResource acquisition,
-        DataSpaceMaterializationReference retained, CancellationToken ct, Guid? readModelRevisionUid = null)
+        StoreMaterializationReference retained, CancellationToken ct, Guid? readModelRevisionUid = null)
     {
         if (structured is null) throw Error("data_source_document_acquisition_unsupported");
         try
@@ -258,7 +258,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
             return await structured.DescribeAsync(retained,
                 acquisition.Publication!.Target.Consumer with { ConsumerScopeRef = execution.ConsumerScope }, ct, readModelRevisionUid);
         }
-        catch (DataSpaceException ex) { throw Error(ex.Code); }
+        catch (StoreException ex) { throw Error(ex.Code); }
     }
 
     private static DataSourceDocumentContractPin StructuredContract(StorageDocumentDescription description, StorageQueryProfilePin profile) =>
@@ -272,14 +272,14 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
             throw Error("data_source_document_contract_mismatch");
     }
 
-    private static DataSpaceMaterializationReference StructuredPublication(DataSourceAcquisitionResource acquisition)
+    private static StoreMaterializationReference StructuredPublication(DataSourceAcquisitionResource acquisition)
     {
-        if (acquisition.Publication is not { DataSpace: { } retained } reference)
+        if (acquisition.Publication is not { Store: { } retained } reference)
             throw Error("data_source_document_acquisition_unsupported");
         if (acquisition.State != DataSourceAcquisitionState.Succeeded || acquisition.ContentRetiredAt is not null
             || acquisition.ContentRetiringAt is not null || acquisition.Content is not { } content
             || acquisition.Dataset?.StructuredIngestion is not { } plan || acquisition.StructuredReceipt is not { } receipt
-            || retained.Address != plan.Destination.Address || retained.DataSpaceUid != plan.Destination.Uid
+            || retained.Address != plan.Destination.Address || retained.StoreUid != plan.Destination.Uid
             || retained.ModelRevisionUid != plan.Destination.ModelRevisionUid || retained.EntitySetUid != plan.EntitySetUid
             || retained.PublicationId != receipt.PublicationId || retained.PublicationDigest != receipt.Digest
             || retained.ModelDigest != receipt.ModelDigest || retained.MappingDigest != receipt.MappingDigest

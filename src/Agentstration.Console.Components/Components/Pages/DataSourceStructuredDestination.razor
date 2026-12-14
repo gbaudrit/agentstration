@@ -1,8 +1,8 @@
-@using Agentstration.DataSpaces
+@using Agentstration.Stores
 @using Agentstration.JsonSchemaToEdm
 @using Agentstration.Web.Components.Materializations
 @implements IDisposable
-@inject IDataSpacesClient Spaces
+@inject IStoresClient Spaces
 @inject ISchemasClient Schemas
 @inject IStructuredModelsClient Models
 @inject IDataMaterializationsClient Materializations
@@ -115,7 +115,7 @@
                         </FormField>
                         @if (mode == "existing")
                         {
-                            <FormField Label="@T("StructuredModel.DataSpace")" Required="true">
+                            <FormField Label="@T("StructuredModel.Store")" Required="true">
                                 <ClearableSelect TValue="Guid?" @bind-Value="spaceId" @bind-Value:after="SelectSpace">
                                     <option value="">@T("StructuredModel.Select")</option>
                                     @foreach (var item in destinations)
@@ -297,7 +297,7 @@
 
     private static readonly JsonSerializerOptions PresentationJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly CancellationTokenSource cancellation = new();
-    private IReadOnlyList<DataSpaceResource> destinations = [];
+    private IReadOnlyList<StoreResource> destinations = [];
     private IReadOnlyList<SchemaVersionResource> adapters = [];
     private bool editing, busy;
     private Guid? spaceId, revisionId, setId, adapterId, storageId;
@@ -325,9 +325,9 @@
     private StructuredModelPreview? evolution;
     private string evolutionName = "";
     private string? failure, progress;
-    private DataSpaceResource? SelectedSpace => destinations.SingleOrDefault(item => item.Uid == spaceId);
-    private DataSpaceModelRevision? SelectedRevision => SelectedSpace?.ModelRevisions.SingleOrDefault(item => item.Uid == revisionId);
-    private DataSpaceEntitySet? SelectedSet => SelectedRevision?.EntitySets.SingleOrDefault(item => item.Uid == setId);
+    private StoreResource? SelectedSpace => destinations.SingleOrDefault(item => item.Uid == spaceId);
+    private StoreModelRevision? SelectedRevision => SelectedSpace?.ModelRevisions.SingleOrDefault(item => item.Uid == revisionId);
+    private StoreEntitySet? SelectedSet => SelectedRevision?.EntitySets.SingleOrDefault(item => item.Uid == setId);
     private StorageResource? SelectedStorage => Storages.SingleOrDefault(item => item.Uid == storageId);
     private bool CanPreview => !ReadOnly && !busy && OwnerScope is not null && SelectedDefinition is null && source is not null &&
         (mode == "existing" ? SelectedSet is not null : mode == "reuse" ? sharedModel is not null
@@ -349,7 +349,7 @@
         Invalidate();
         try
         {
-            var inventory = new List<DataSpaceResource>();
+            var inventory = new List<StoreResource>();
             for (var skip = 0; ; skip += 100)
             {
                 var page = await Spaces.ListAsync(skip, 100, cancellation.Token);
@@ -514,9 +514,9 @@
         failure = null;
         try
         {
-            DataSpaceReference? existing = null;
+            StoreReference? existing = null;
             Guid? set = null;
-            CreateDataSpaceRequest? create = null;
+            CreateStoreRequest? create = null;
             if (mode == "existing" && SelectedSpace is { } space && SelectedRevision is { } revision)
             {
                 existing = new(new(space.ScopeRef!.Value, space.Namespace, space.Kind, space.Name), space.Uid, revision.Uid);

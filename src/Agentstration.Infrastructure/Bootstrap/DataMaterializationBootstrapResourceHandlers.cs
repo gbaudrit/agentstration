@@ -1,7 +1,8 @@
 using System.Text.Json;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
@@ -93,10 +94,11 @@ internal sealed class DataMaterializationBootstrapResourceHandler(DataMaterializ
         DataMaterializationDraft? Draft = null, DataMaterializationEffectiveDefinition? Effective = null);
 }
 
-internal sealed class DataSpaceBootstrapResourceHandler(DataSpaceService spaces, DataMaterializationService materializations,
-    DataMaterializationBindingService bindings, StorageManagementService storages) : IBootstrapResourceHandler
+internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMaterializationService materializations,
+    DataMaterializationBindingService bindings, StorageManagementService storages,
+    ISchemaBindingResolver schemaBindings) : IBootstrapResourceHandler
 {
-    public string Kind => DataSpaceResourceKinds.DataSpace;
+    public string Kind => StoreResourceKinds.Store;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
     public bool SupportsProfileScope(BootstrapProfileScope profileScope) => true;
 
@@ -107,19 +109,30 @@ internal sealed class DataSpaceBootstrapResourceHandler(DataSpaceService spaces,
         var scope = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
         var ns = resource.Metadata.Namespace;
         var storage = declared.Storage.Address(StorageResourceKinds.Storage, scope, ns);
-        var model = declared.Materialization.Address(scope, ns);
         if (await storages.GetExactAsync(storage.ScopeRef, storage.Namespace, storage.Name, ct) is null && !Planned(planning, storage, scope))
-            throw new InvalidOperationException("bootstrap_data_space_storage_unavailable");
+            throw new InvalidOperationException("bootstrap_store_storage_unavailable");
+        var previous = await FindAsync(scope, ns, resource.Metadata.Name, ct);
+        if (declared.Materialization is null)
+        {
+            var resolver = new BootstrapPlannedSchemaBindings(schemaBindings, planning, operation);
+            foreach (var collection in declared.Collections ?? [])
+                if (collection.SchemaBinding is { } binding)
+                    _ = await resolver.ResolveAsync($"/collections/{collection.Name}/schema", binding,
+                        new(scope, ns, SchemaFormatIds.JsonSchema), ct);
+            if (previous is not null)
+                return new(MatchesCollections(previous, declared, storage) ? BootstrapResourceDisposition.Skip : BootstrapResourceDisposition.Conflict);
+            return WorkspaceBootstrapResource.Created(planning, Kind, resource.Metadata.Name, ns, resource);
+        }
+        var model = declared.Materialization.Address(scope, ns);
         var definition = await materializations.FindAsync(model.ScopeRef, model.Namespace, model.Name, ct);
         var version = definition?.Value.Versions.SingleOrDefault(candidate => candidate.Version == declared.Materialization.Version);
         if (version is null && !Planned(planning, model, scope))
-            throw new InvalidOperationException("bootstrap_data_space_materialization_unavailable");
-        var previous = await FindAsync(scope, ns, resource.Metadata.Name, ct);
+            throw new InvalidOperationException("bootstrap_store_materialization_unavailable");
         var revision = previous?.ModelRevisions.SingleOrDefault(candidate => candidate.Version == declared.ModelVersion);
         if (revision is not null)
         {
             if (version is null || !DataMaterializationService.SameDefinition(revision.Model, version.Target)
-                || previous!.Definition.Storage.Storage != storage)
+                || !MatchesCollections(previous!, declared, storage))
                 return new(BootstrapResourceDisposition.Conflict);
             return new(BootstrapResourceDisposition.Skip);
         }
@@ -138,12 +151,24 @@ internal sealed class DataSpaceBootstrapResourceHandler(DataSpaceService spaces,
         var ns = resource.Metadata.Namespace;
         var storage = declared.Storage.Address(StorageResourceKinds.Storage, scope, ns);
         var physical = (await storages.GetExactAsync(storage.ScopeRef, storage.Namespace, storage.Name, ct))?.Value
-            ?? throw new InvalidOperationException("bootstrap_data_space_storage_unavailable");
+            ?? throw new InvalidOperationException("bootstrap_store_storage_unavailable");
         var reference = new StorageRevisionReference(storage, physical.Uid, physical.Generation, StorageDigests.Binding(physical.Definition));
         var previous = await FindAsync(scope, ns, resource.Metadata.Name, ct);
+        var create = new CreateStoreRequest(resource.Metadata.Name, new StoreDefinition(declared.DisplayName, reference, declared.Description)
+        { Collections = declared.Collections ?? [] }, scope, ns);
+        if (declared.Materialization is null)
+        {
+            if (previous is not null)
+            {
+                if (!MatchesCollections(previous, declared, storage) || previous.Definition.Storage != reference)
+                    throw new InvalidOperationException("bootstrap_store_binding_conflict");
+                return BootstrapResourceApplyResult.Skipped;
+            }
+            await spaces.CreateAsync(create, ct);
+            return BootstrapResourceApplyResult.Created;
+        }
         var materialization = await ResolveReferenceAsync(materializations, declared.Materialization, scope, ns, ct);
-        var create = new CreateDataSpaceRequest(resource.Metadata.Name, new(declared.DisplayName, reference, declared.Description), scope, ns);
-        await bindings.BindAsync(new(materialization, NewSpace: create, ModelVersion: declared.ModelVersion,
+        await bindings.BindAsync(new(materialization, NewSpace: create, ModelVersion: declared.ModelVersion!,
             SharedSchema: declared.SharedSchema), ct);
         return previous?.ModelRevisions.Any(version => version.Version == declared.ModelVersion) == true
             ? BootstrapResourceApplyResult.Skipped : BootstrapResourceApplyResult.Created;
@@ -163,15 +188,27 @@ internal sealed class DataSpaceBootstrapResourceHandler(DataSpaceService spaces,
     internal static bool Planned(BootstrapPlanningContext planning, ScopedResourceAddress address, ResourceScopeRef scope) =>
         address.ScopeRef == scope && WorkspaceBootstrapResource.IsAvailable(planning, address.Kind, address.Name, address.Namespace);
 
-    private async Task<DataSpaceResource?> FindAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct)
+    private async Task<StoreResource?> FindAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct)
     {
         try { return (await spaces.GetAsync(scope, ns, name, ct)).Value; }
-        catch (DataSpaceException error) when (error.Code == "data_space_not_found") { return null; }
+        catch (StoreException error) when (error.Code == "store_not_found") { return null; }
     }
 
     private static Declaration Parse(BootstrapResourceDocument resource) => resource.Definition.Deserialize<Declaration>(JsonSerializerOptions.Web)
-        ?? throw new InvalidOperationException("bootstrap_data_space_required");
+        ?? throw new InvalidOperationException("bootstrap_store_required");
 
-    private sealed record Declaration(string DisplayName, BootstrapResourceName Storage, BootstrapMaterializationName Materialization,
-        string ModelVersion, string? Description = null, CreateMaterializationSchema? SharedSchema = null);
+    private static bool MatchesCollections(StoreResource previous, Declaration declared, ScopedResourceAddress storage)
+    {
+        var expected = declared.Collections ?? [];
+        return previous.Definition.Storage.Storage == storage
+            && previous.Definition.Collections.Count == expected.Count && expected.All(item =>
+                previous.Definition.Collections.SingleOrDefault(value => value.Name == item.Name) is { } actual
+                && JsonElement.DeepEquals(JsonSerializer.SerializeToElement(item.SchemaBinding), JsonSerializer.SerializeToElement(actual.SchemaBinding))
+                && (item.SchemaBinding is not null || JsonElement.DeepEquals(item.Schema, actual.Schema))
+                && JsonElement.DeepEquals(JsonSerializer.SerializeToElement(item.Policy), JsonSerializer.SerializeToElement(actual.Policy)));
+    }
+
+    private sealed record Declaration(string DisplayName, BootstrapResourceName Storage, BootstrapMaterializationName? Materialization = null,
+        string? ModelVersion = null, string? Description = null, CreateMaterializationSchema? SharedSchema = null,
+        IReadOnlyList<StoreDocumentCollection>? Collections = null);
 }

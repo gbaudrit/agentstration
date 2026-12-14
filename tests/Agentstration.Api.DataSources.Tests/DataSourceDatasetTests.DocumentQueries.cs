@@ -3,7 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas;
@@ -20,12 +20,12 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    public async Task AcquisitionQueriesAndToolsDistinguishLatestAndExactDataSpacePublications()
+    public async Task AcquisitionQueriesAndToolsDistinguishLatestAndExactStorePublications()
     {
         StructuredStorageFixture.RequirePostgreSql();
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" }))
-            .ConfigureServices(UsePagedDataSpaceQueries));
+            .ConfigureServices(UsePagedStoreQueries));
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var fixture = await PrepareAsync(factory.Services);
         using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
@@ -52,7 +52,7 @@ public sealed partial class DataSourceDatasetTests
         var prefix = $"/api/datasourceacquisitions/{a.Name}/documents";
         var description = (await client.GetFromJsonAsync<DataSourceDocumentDescription>(prefix + "/capabilities"))!;
         Assert.AreEqual(a.Uid, description.AcquisitionUid);
-        Assert.AreEqual(a.Publication!.DataSpace!.PublicationId, description.PublicationId);
+        Assert.AreEqual(a.Publication!.Store!.PublicationId, description.PublicationId);
         var profile = description.Selection.Contract.Profile;
         using var queried = await client.PostAsJsonAsync(prefix + "/query", new DataSourceDocumentQueryRequest { Profile = profile, Query = Empty });
         Assert.AreEqual(HttpStatusCode.OK, queried.StatusCode, await queried.Content.ReadAsStringAsync());
@@ -70,7 +70,7 @@ public sealed partial class DataSourceDatasetTests
         var fixedTool = await Publish(DataSourceDocumentSelectionModes.Exact);
         // The production fixture stores one envelope document. Simulate a paginated peer to exercise
         // acquisition selection independently from the provider's one-document pagination behavior.
-        var paged = (PagedAcquisitionGateway)factory.Services.GetRequiredService<IDataSpacePublicationQuery>();
+        var paged = (PagedAcquisitionGateway)factory.Services.GetRequiredService<IStorePublicationQuery>();
         paged.PaginateNext = true;
         var access = factory.Services.GetRequiredService<DataSourceDocumentAccessService>();
         var dynamicSelection = description.Selection with { Mode = DataSourceDocumentSelectionModes.Latest, AcquisitionId = null, AcquisitionUid = null };
@@ -207,34 +207,34 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual("data_source_document_source_unavailable", disabled.Code);
     }
 
-    private static void UsePagedDataSpaceQueries(IServiceCollection services)
+    private static void UsePagedStoreQueries(IServiceCollection services)
     {
-        var implementation = services.Single(service => service.ServiceType == typeof(IDataSpacePublicationQuery)).ImplementationType!;
-        services.Replace(ServiceDescriptor.Singleton<IDataSpacePublicationQuery>(provider =>
-            new PagedAcquisitionGateway((IDataSpacePublicationQuery)ActivatorUtilities.CreateInstance(provider, implementation))));
+        var implementation = services.Single(service => service.ServiceType == typeof(IStorePublicationQuery)).ImplementationType!;
+        services.Replace(ServiceDescriptor.Singleton<IStorePublicationQuery>(provider =>
+            new PagedAcquisitionGateway((IStorePublicationQuery)ActivatorUtilities.CreateInstance(provider, implementation))));
     }
 
-    private sealed class PagedAcquisitionGateway(IDataSpacePublicationQuery inner) : IDataSpacePublicationQuery
+    private sealed class PagedAcquisitionGateway(IStorePublicationQuery inner) : IStorePublicationQuery
     {
         public bool PaginateNext { get; set; }
-        public Task<StorageDocumentDescription> DescribeModelAsync(DataSpaceReference reference, Guid entitySetUid,
+        public Task<StorageDocumentDescription> DescribeModelAsync(StoreReference reference, Guid entitySetUid,
             StorageResolutionContext consumer, CancellationToken ct) => inner.DescribeModelAsync(reference, entitySetUid, consumer, ct);
 
-        public Task<StorageQueryProfilePin> ValidateQueryAsync(DataSpaceReference reference, Guid entitySetUid,
+        public Task<StorageQueryProfilePin> ValidateQueryAsync(StoreReference reference, Guid entitySetUid,
             JsonElement query, StorageQueryProfilePin? requestedProfile, CancellationToken ct) =>
             inner.ValidateQueryAsync(reference, entitySetUid, query, requestedProfile, ct);
 
-        public Task<JsonElement> DescribeRecordSchemaAsync(DataSpaceReference reference, Guid entitySetUid, CancellationToken ct) =>
+        public Task<JsonElement> DescribeRecordSchemaAsync(StoreReference reference, Guid entitySetUid, CancellationToken ct) =>
             inner.DescribeRecordSchemaAsync(reference, entitySetUid, ct);
 
-        public Task<StorageDocumentDescription> DescribeRetainedModelAsync(DataSpaceMaterializationReference publication,
+        public Task<StorageDocumentDescription> DescribeRetainedModelAsync(StoreMaterializationReference publication,
             StorageResolutionContext consumer, CancellationToken ct) => inner.DescribeRetainedModelAsync(publication, consumer, ct);
 
-        public Task<StorageDocumentDescription> DescribeAsync(DataSpaceMaterializationReference publication,
+        public Task<StorageDocumentDescription> DescribeAsync(StoreMaterializationReference publication,
             StorageResolutionContext consumer, CancellationToken ct, Guid? readModelRevisionUid = null) =>
             inner.DescribeAsync(publication, consumer, ct, readModelRevisionUid);
 
-        public async Task<StorageDocumentPage> QueryAsync(DataSpaceMaterializationReference publication,
+        public async Task<StorageDocumentPage> QueryAsync(StoreMaterializationReference publication,
             StorageResolutionContext consumer, StorageDocumentQuery request, CancellationToken ct, Guid? readModelRevisionUid = null)
         {
             var page = await inner.QueryAsync(publication, consumer, request with { Cursor = null }, ct, readModelRevisionUid);

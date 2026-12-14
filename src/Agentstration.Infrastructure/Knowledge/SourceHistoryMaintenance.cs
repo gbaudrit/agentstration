@@ -60,10 +60,10 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
             if (item.ProjectionLeases.Any(pair => pair.Value > clock.GetUtcNow())
                 || projections.Any(projection => projection.Value.State == KnowledgeProjectionState.Running
                     && projection.Value.Inputs.Any(input => input.AcquisitionUid == item.Uid))
-                || item.Publication?.DataSpace is { } borrowed && snapshots.Any(snapshot =>
+                || item.Publication?.Store is { } borrowed && snapshots.Any(snapshot =>
                     !retiredSnapshots.Contains(snapshot.Value.Uid) && snapshot.Value.Artifacts.Any(artifact =>
-                        artifact.BorrowedPublication && artifact.Content?.DataSpace is { } retained
-                        && retained.DataSpaceUid == borrowed.DataSpaceUid && retained.EntitySetUid == borrowed.EntitySetUid
+                        artifact.BorrowedPublication && artifact.Content?.Store is { } retained
+                        && retained.StoreUid == borrowed.StoreUid && retained.EntitySetUid == borrowed.EntitySetUid
                         && retained.PublicationId == borrowed.PublicationId && retained.PublicationDigest == borrowed.PublicationDigest))) continue;
             try
             {
@@ -151,7 +151,7 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
                     && retained.Target.Storage.StorageUid == reference.Target.Storage.StorageUid
                     && retained.Key == reference.Key && retained.Version == reference.Version))) continue;
             var validationTarget = reference.Target with { Consumer = reference.Target.Consumer with { ConsumerScopeRef = Consumer() } };
-            if (reference.DataSpace is null) await content.ValidateAsync(validationTarget, ct);
+            if (reference.Store is null) await content.ValidateAsync(validationTarget, ct);
             success &= await publications.RetireAsync(reference, ct);
         }
         var latest = await InWorkspaceAsync(() => resources.GetExactAsync<KnowledgeSnapshotObservedResource>(key, ct));

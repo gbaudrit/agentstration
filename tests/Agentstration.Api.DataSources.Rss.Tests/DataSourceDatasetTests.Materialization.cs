@@ -3,7 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement.Contracts;
@@ -56,7 +56,7 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
-    public async Task BootstrapMaterializationAndDataSpaceCanBePlannedAndReappliedBeforeRssAcquisition()
+    public async Task BootstrapMaterializationAndStoreCanBePlannedAndReappliedBeforeRssAcquisition()
     {
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES")))
             Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the disposable PostgreSQL provider.");
@@ -87,7 +87,7 @@ public sealed partial class DataSourceDatasetTests
             version = "1.0.0",
             draft = new { source = new { reference = new { name = "rss-2-0-json", version = "1.0.0" } }, entityType = "Entry", entitySet = "Entries" }
         });
-        var destination = Document(DataSpaceResourceKinds.DataSpace, "rss-space", new
+        var destination = Document(StoreResourceKinds.Store, "rss-space", new
         {
             displayName = "RSS entries",
             storage = new { name = storage.Reference.Storage.Name },
@@ -103,7 +103,7 @@ public sealed partial class DataSourceDatasetTests
             materializationBinding = new
             {
                 materialization = new { name = definition.Metadata.Name, version = "1.0.0" },
-                dataSpace = new { name = destination.Metadata.Name },
+                store = new { name = destination.Metadata.Name },
                 modelVersion = "1.0.0",
                 technicalAdaptation = new { name = "rss-2-0-mapping", version = "1.0.0", scopeRef = "/instance" }
             }

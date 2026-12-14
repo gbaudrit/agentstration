@@ -222,8 +222,8 @@
   <data name="ProjectionDocumentsPrepared" xml:space="preserve"><value>{0} of {1} documents prepared</value></data>
   <data name="PublicationWithWarning" xml:space="preserve"><value>Published with warning</value></data>
   <data name="PublicationDocumentLimit" xml:space="preserve"><value>Published {0} of {1} documents. {2} were omitted at the publication limit of {3}.</value></data>
-  <data name="RetainedDataSpaceHelp" xml:space="preserve"><value>Structured publications retain their original DataSpace, model revision and entity set.</value></data>
-  <data name="StructuredOutputDataSpace" xml:space="preserve"><value>Output DataSpace</value></data>
+  <data name="RetainedStoreHelp" xml:space="preserve"><value>Structured publications retain their original Store, model revision and entity set.</value></data>
+  <data name="StructuredOutputStore" xml:space="preserve"><value>Output Store</value></data>
   <data name="StructuredOutputModel" xml:space="preserve"><value>Model revision</value></data>
   <data name="StructuredOutputEntitySet" xml:space="preserve"><value>Entity set</value></data>
   <data name="StructuredContribution" xml:space="preserve"><value>Contribution to query</value></data>

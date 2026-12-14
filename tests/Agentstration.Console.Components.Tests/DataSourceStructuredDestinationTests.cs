@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.JsonSchemaToEdm;
 using Agentstration.Resources;
 using Agentstration.Schemas;
@@ -29,7 +29,7 @@ public sealed class DataSourceStructuredDestinationTests
         using var api = new DestinationApi();
         using var http = new HttpClient(api, disposeHandler: false) { BaseAddress = new("http://localhost/") };
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
-        context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(http));
+        context.Services.AddSingleton<IStoresClient>(new StoresApiClient(http));
         context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
         context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
         context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(http));
@@ -65,7 +65,7 @@ public sealed class DataSourceStructuredDestinationTests
         using var api = new DestinationApi();
         using var http = new HttpClient(api, disposeHandler: false) { BaseAddress = new("http://localhost/") };
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
-        context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(http));
+        context.Services.AddSingleton<IStoresClient>(new StoresApiClient(http));
         context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
         context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
         context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(http));
@@ -141,10 +141,10 @@ public sealed class DataSourceStructuredDestinationTests
         public DataMaterializationPreviewRequest? Design { get; private set; }
         public DataMaterializationPreview? PreviousPreview { get; private set; }
         public ConfirmDataMaterializationRequest? Confirmation { get; private set; }
-        public DataSpaceResource Space { get; } = new()
+        public StoreResource Space { get; } = new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = DataSpaceResourceKinds.DataSpace,
+            Kind = StoreResourceKinds.Store,
             Uid = Guid.NewGuid(),
             ScopeRef = ResourceScopeRef.Instance,
             Metadata = new() { Name = "feed" },
@@ -157,7 +157,7 @@ public sealed class DataSourceStructuredDestinationTests
             Namespace = ResourceNamespace.Default,
             ScopeRef = ResourceScopeRef.Instance
         };
-        public DataSpaceModelRevision Revision { get; } = new(Guid.NewGuid(), "1.0.0",
+        public StoreModelRevision Revision { get; } = new(Guid.NewGuid(), "1.0.0",
             new("", SchemaFormatIds.CsdlJson, "4.01", Empty, "hash", Reference), [new(Guid.NewGuid(), "Records")], DateTimeOffset.UnixEpoch);
 
         public StructuredIngestionDesign SeedPinnedMapping()
@@ -236,9 +236,9 @@ public sealed class DataSourceStructuredDestinationTests
                 "/api/schemas" => Reply(new { value = Array.Empty<SchemaResource>() }),
                 _ when request.Method == HttpMethod.Get && pinned is { } stored && path == $"/api/data-materializations/{stored.Name}" => Reply(stored),
                 "/api/data-materializations" => Reply(new { value = Array.Empty<DataMaterializationResource>() }),
-                "/api/data-spaces" when request.Method == HttpMethod.Get => Reply(new { value = new[] { Space with { ModelRevisions = [Revision] } } }),
-                "/api/data-spaces" or "/api/data-spaces/feed" => Reply(Space),
-                "/api/data-spaces/feed/adopt" => Reply(Space with { ModelRevisions = [Revision] }),
+                "/api/stores" when request.Method == HttpMethod.Get => Reply(new { value = new[] { Space with { ModelRevisions = [Revision] } } }),
+                "/api/stores" or "/api/stores/feed" => Reply(Space),
+                "/api/stores/feed/adopt" => Reply(Space with { ModelRevisions = [Revision] }),
                 _ => throw new AssertFailedException("Unexpected API request: " + path)
             };
         }

@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Storage.Contracts;
@@ -63,7 +63,7 @@ public sealed partial class DataSourceDocumentAccessService
             var profile = description.QueryProfiles.FirstOrDefault() ?? throw Error("data_source_document_contract_mismatch");
             return new(selection with { Contract = StructuredContract(description, profile) }, "", Guid.Empty, "", description);
         }
-        catch (DataSpaceException exception) { throw Error(exception.Code); }
+        catch (StoreException exception) { throw Error(exception.Code); }
     }
 
     private async Task<DataSourceDocumentDescription> ResolveDirectAsync(DataSourceResource source,
@@ -78,7 +78,7 @@ public sealed partial class DataSourceDocumentAccessService
         DataSourceDocumentSelection selection, CancellationToken ct)
     {
         if (compositions is null || source.Definition.Dataset is not { Retained: false, Lifecycle.AllowDirect: true }
-            || selection.Mode != DataSourceDocumentSelectionModes.Latest || selection.DataSpacePublication is not null
+            || selection.Mode != DataSourceDocumentSelectionModes.Latest || selection.StorePublication is not null
             || selection.ReadModelRevisionUid is not null)
             throw Error("data_source_direct_query_unavailable");
         var dataset = await compositions.ResolveAsync(source, execution.ConsumerScope, ct);

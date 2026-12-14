@@ -1,0 +1,47 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using Agentstration.Api.Contracts;
+using Agentstration.Stores;
+using Agentstration.Resources;
+
+namespace Agentstration.Web.Console;
+
+public interface IStoresClient
+{
+    Task<PagedResponse<StoreResource>> ListAsync(int skip, int take, CancellationToken ct);
+    Task<ResourceSnapshot<StoreResource>> GetAsync(ScopedResourceAddress address, CancellationToken ct);
+    Task<ResourceSnapshot<StoreResource>> CreateAsync(CreateStoreRequest request, CancellationToken ct);
+    Task<ResourceSnapshot<StoreResource>> AdoptAsync(ScopedResourceAddress address, AdoptStoreModelRequest request, string etag, CancellationToken ct);
+}
+
+public sealed class StoresApiClient(HttpClient httpClient) : IStoresClient
+{
+    public Task<PagedResponse<StoreResource>> ListAsync(int skip, int take, CancellationToken ct) =>
+        ApiResponse.ReadAsync<PagedResponse<StoreResource>>(httpClient, $"api/stores?skip={skip}&take={take}", ct);
+
+    public Task<ResourceSnapshot<StoreResource>> GetAsync(ScopedResourceAddress address, CancellationToken ct) =>
+        SendAsync(HttpMethod.Get, Path(address), null, null, ct);
+
+    public Task<ResourceSnapshot<StoreResource>> CreateAsync(CreateStoreRequest request, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, "api/stores", request, null, ct);
+
+    public Task<ResourceSnapshot<StoreResource>> AdoptAsync(ScopedResourceAddress address, AdoptStoreModelRequest request,
+        string etag, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, Path(address, "/adopt"), request, etag, ct);
+
+    private async Task<ResourceSnapshot<StoreResource>> SendAsync(
+        HttpMethod method, string path, object? body, string? etag, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (body is not null) request.Content = JsonContent.Create(body);
+        if (etag is not null) request.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(etag));
+        using var response = await httpClient.SendAsync(request, ct);
+        await ApiResponse.EnsureSuccessAsync(response, ct);
+        return new(await response.Content.ReadFromJsonAsync<StoreResource>(ct)
+            ?? throw new InvalidOperationException("The Store response was empty."),
+            response.Headers.ETag?.ToString() ?? throw new InvalidOperationException("The Store ETag was absent."));
+    }
+
+    private static string Path(ScopedResourceAddress address, string suffix = "") =>
+        $"api/stores/{Uri.EscapeDataString(address.Name)}{suffix}?scopeRef={Uri.EscapeDataString(address.ScopeRef.Value)}&resourceNamespace={Uri.EscapeDataString(address.Namespace.Value)}";
+}

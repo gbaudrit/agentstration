@@ -1,0 +1,12 @@
+apiVersion: agentstration.io/v1
+kind: Store
+metadata:
+  name: preview-postgresql-documents
+definition:
+  displayName: Preview PostgreSQL documents
+  storage:
+    name: preview-postgresql-documents
+  materialization:
+    name: preview-postgresql-documents
+    version: 1.0.0
+  modelVersion: 1.0.0

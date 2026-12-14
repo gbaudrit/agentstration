@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Knowledge;
@@ -23,7 +23,7 @@ public sealed partial class KnowledgeMetadataTests
         var f = new Fixture(structured: true);
         using var scope = f.Push();
         var artifact = f.Snapshot.Artifacts.Single();
-        var publication = artifact.Content!.DataSpace!;
+        var publication = artifact.Content!.Store!;
         var owner = f.Source.ScopeRef!.Value;
         var evidence = ContributionInput("input", Guid.NewGuid()) with
         {
@@ -39,7 +39,7 @@ public sealed partial class KnowledgeMetadataTests
             DataSourceName = evidence.DataSourceName,
             DataSourceUid = evidence.DataSourceUid,
             DataSourceGeneration = evidence.DataSourceGeneration,
-            DataSpace = new(publication.Address, publication.DataSpaceUid, publication.ModelRevisionUid),
+            Store = new(publication.Address, publication.StoreUid, publication.ModelRevisionUid),
             EntitySetUid = publication.EntitySetUid
         };
         var binding = new KnowledgeDataSourceBinding { Name = "input", DataSource = new(dependency.DataSourceName, owner), MaximumAge = TimeSpan.FromHours(1) };

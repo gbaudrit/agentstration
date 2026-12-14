@@ -267,9 +267,9 @@ AEP extensions may expose declarative Data Source Profile bundles. Agentstration
 
 Knowledge Sources project the Artifacts of one to thirty-two visible Data Sources. Each named binding selects an exact or latest successful acquisition and may apply an optional `artifact.transform/v1` Flow; omission is an identity transformation. One `knowledge.projection/v1` Flow receives every prepared input and emits the durable publishable Artifact set for a new immutable Snapshot. The built-in projection performs identity aggregation and intentionally preserves heterogeneous formats. Projection history pins the exact Data Source scopes and generations, acquisition composition, input Artifacts, optional transformation runs, projection run, retrieval Flow, output receipts, storage lineage, and integrity evidence. Input Artifacts remain provenance unless the projection emits them. See ADR-0167.
 
-Structured Knowledge Snapshots retain exact, authorized DataSpace publications
+Structured Knowledge Snapshots retain exact, authorized Store publications
 per contribution, including their adopted revision, entity set, mapping and
-members. A projection that writes new structured content pins a DataSpace
+members. A projection that writes new structured content pins a Store
 ingestion design at admission. Native Query and Describe use the appropriate
 retained model. Correctable OData diagnostics cross the existing Tool and AWP
 boundary without losing the error code. See [ADR-0300](../../decisions/0300-knowledge-retains-dataspace-publications.md).

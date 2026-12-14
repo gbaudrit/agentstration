@@ -4,7 +4,7 @@ using System.Text.Json;
 using Agentstration.Asc.Abstractions;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Identity.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -42,13 +42,13 @@ public sealed partial class DataSourceDatasetTests
         // Inspect the timeout on the live binding before the worker starts the recoverable acquisition.
         if (kind == AscProviderFailureKind.Unavailable)
         {
-            var target = await factory.Services.GetRequiredService<DataSpaceService>().ResolveAsync(design.Destination, design.EntitySetUid, default);
+            var target = await factory.Services.GetRequiredService<StoreService>().ResolveAsync(design.Destination, design.EntitySetUid, default);
             storage.Bindings.Failure = new("sample.deadline", diagnostic) { ProviderFailure = AscProviderFailureKind.Timeout };
-            var provider = factory.Services.GetRequiredService<IDataSpaceProviderValidation>();
-            var timeout = await Assert.ThrowsExactlyAsync<DataSpaceException>(() =>
+            var provider = factory.Services.GetRequiredService<IStoreProviderValidation>();
+            var timeout = await Assert.ThrowsExactlyAsync<StoreException>(() =>
                 provider.CheckAsync(target, new(Owner, target.Space.Address), default));
             Assert.AreEqual(504, timeout.Status);
-            Assert.AreEqual("data_space_provider_sample.deadline", timeout.Code);
+            Assert.AreEqual("store_provider_sample.deadline", timeout.Code);
             Assert.AreEqual(diagnostic, timeout.Message);
             Assert.IsTrue(timeout.IsPublicDiagnostic);
         }
@@ -59,7 +59,7 @@ public sealed partial class DataSourceDatasetTests
         if (kind == AscProviderFailureKind.Rejected)
         {
             var failed = await WaitAsync(client, acquisition.Name, DataSourceAcquisitionState.Failed);
-            Assert.AreEqual("data_space_provider_" + reason, failed.ErrorCode);
+            Assert.AreEqual("store_provider_" + reason, failed.ErrorCode);
             Assert.AreEqual(diagnostic, failed.ErrorMessage);
             Assert.AreEqual(1, failed.Progress?.Attempt);
             Assert.IsNull(failed.StructuredReceipt);
@@ -75,7 +75,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsNotNull(acquisition.WriteNotAfter);
         Assert.IsTrue(acquisition.State is DataSourceAcquisitionState.Pending or DataSourceAcquisitionState.Running);
         Assert.AreEqual("WaitingForProvider", acquisition.Progress?.State);
-        Assert.AreEqual("data_space_provider_" + reason, acquisition.Progress?.ErrorCode);
+        Assert.AreEqual("store_provider_" + reason, acquisition.Progress?.ErrorCode);
         Assert.AreEqual(diagnostic, acquisition.Progress?.ErrorMessage);
         Assert.IsNull(acquisition.Manifest);
         Assert.IsNull(acquisition.StructuredReceipt);
@@ -83,8 +83,8 @@ public sealed partial class DataSourceDatasetTests
         var recovered = await WaitAsync(client, acquisition.Name);
         Assert.AreEqual(acquisition.Uid, recovered.Uid);
         Assert.HasCount(1, recovered.Manifest!.Artifacts);
-        Assert.HasCount(1, recovered.Publication!.DataSpace!.Members);
+        Assert.HasCount(1, recovered.Publication!.Store!.Members);
         Assert.AreEqual(recovered.Name, recovered.StructuredReceipt!.PublicationId);
-        Assert.AreEqual(design.Destination.Uid, recovered.Publication.DataSpace.DataSpaceUid);
+        Assert.AreEqual(design.Destination.Uid, recovered.Publication.Store.StoreUid);
     }
 }

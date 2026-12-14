@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Agentstration.ConnectedServices;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Flows;
 using Agentstration.Resources;
 using Agentstration.Schemas;
@@ -72,7 +72,7 @@ public sealed class DataSourceDatasetCompositionService(
                     throw Invalid("data_source_structured_binding_changed", "The accepted ingestion binding has changed.");
                 ingestion = accepted?.StructuredIngestion ?? ingestion;
             }
-            catch (DataSpaceException exception)
+            catch (StoreException exception)
             { throw Invalid(exception.Code, exception.Message); }
         }
         var flow = await flows.ResolveOperationAsync(operation.ScopeRef!.Value, adapter.Flow, cancellationToken);
@@ -202,7 +202,7 @@ public sealed class DataSourceDatasetCompositionService(
     public static void ValidateLifecycle(DataSourceDatasetProperties definition)
     {
         if (definition.Structured is not null && definition.Storage is not null)
-            throw Invalid("data_source_structured_destination_conflict", "Choose a DataSpace as the sole structured destination.");
+            throw Invalid("data_source_structured_destination_conflict", "Choose a Store as the sole structured destination.");
         var policy = definition.Lifecycle;
         if (!definition.Retained && policy?.AllowDirect != true)
             throw Invalid("data_source_direct_permission_required", "Direct acquisition requires explicit permission.");

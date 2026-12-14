@@ -869,7 +869,7 @@
             }
         }
         </section> }</div>;
-    private RenderFragment RetrievalContent => @<div class="resource-editor-view">@if (source is not null && readiness is not null) {         <KnowledgeContentAccess SourceName="@Name" OwnerScopeRef="source!.ScopeRef" SourceNamespace="SourceNamespace" Snapshots="snapshots" Source="source" SupportsStructured="@(source?.Definition.StructuredOutput is not null || source?.Composition?.DataSources.Any(i => i.DataSpace is not null) == true || snapshots.Any(s => s.Snapshot.Artifacts.Any(a => a.Content?.DataSpace is not null)))" /> }</div>;
+    private RenderFragment RetrievalContent => @<div class="resource-editor-view">@if (source is not null && readiness is not null) {         <KnowledgeContentAccess SourceName="@Name" OwnerScopeRef="source!.ScopeRef" SourceNamespace="SourceNamespace" Snapshots="snapshots" Source="source" SupportsStructured="@(source?.Definition.StructuredOutput is not null || source?.Composition?.DataSources.Any(i => i.Store is not null) == true || snapshots.Any(s => s.Snapshot.Artifacts.Any(a => a.Content?.Store is not null)))" /> }</div>;
     private RenderFragment ToolsContent => @<div class="resource-editor-view knowledge-tools" @oninput:stopPropagation="true" @onchange:stopPropagation="true">
         @if (source is not null && readiness is not null)
         {

@@ -20,8 +20,8 @@ public sealed partial class DeclarativeBootstrapTests
 
         Assert.AreEqual(BootstrapProfileScope.Instance, loaded.Summary.Scope);
         CollectionAssert.AreEqual(new[] { "Schema", "Schema", "Schema", "Schema", "Vault", "Secret", "ConnectedService",
-            "Storage", "DataMaterialization", "DataSpace", "ConnectedService", "ConnectedServiceOperationDiscovery", "DataSource",
-            "ConnectedService", "ConnectedServiceOperationDiscovery", "DataMaterialization", "DataSpace", "DataSource",
+            "Storage", "DataMaterialization", "Store", "ConnectedService", "ConnectedServiceOperationDiscovery", "DataSource",
+            "ConnectedService", "ConnectedServiceOperationDiscovery", "DataMaterialization", "Store", "DataSource",
             "DataSourceQueryExposure", "DataSourceQueryExposure", "KnowledgeSource" },
             resources.Select(resource => resource.Kind).ToArray());
 
@@ -39,12 +39,12 @@ public sealed partial class DeclarativeBootstrapTests
         {
             var source = Named("DataSource", sourceName);
             var materialization = Named("DataMaterialization", mappingName);
-            var space = Named("DataSpace", spaceName);
+            var space = Named("Store", spaceName);
             var discovery = Named("ConnectedServiceOperationDiscovery", discoveryName);
             var exposure = Named("DataSourceQueryExposure", sourceName);
             var binding = source.Definition.GetProperty("materializationBinding");
             Assert.AreEqual(storage.Metadata.Name, space.Definition.GetProperty("storage").GetProperty("name").GetString());
-            Assert.AreEqual(space.Metadata.Name, binding.GetProperty("dataSpace").GetProperty("name").GetString());
+            Assert.AreEqual(space.Metadata.Name, binding.GetProperty("store").GetProperty("name").GetString());
             Assert.AreEqual(materialization.Metadata.Name, binding.GetProperty("materialization").GetProperty("name").GetString());
             Assert.AreEqual(pointer, materialization.Definition.GetProperty("draft").GetProperty("selection").GetProperty("sourcePointer").GetString());
             Assert.AreEqual(discovery.Metadata.Name, source.Definition.GetProperty("dataset").GetProperty("acquisition")

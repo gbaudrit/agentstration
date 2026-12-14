@@ -12,7 +12,7 @@ using Agentstration.Asc.OData;
 using Agentstration.Asc.Server;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
-using Agentstration.DataSpaces;
+using Agentstration.Stores;
 using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Extensions.PostgreSql;
@@ -41,7 +41,7 @@ namespace Agentstration.Management.Tests;
 
 /// <summary>Loopback AEP/MCP + actual late-bound product Secrets; deterministic memory or explicit local PostgreSQL.</summary>
 internal sealed class StructuredStorageFixture(WebApplication extension, StorageResource storage,
-    StorageRevisionReference reference, StructuredStorageFixture.BindingFactory bindings) : IAsyncDisposable
+    StorageRevisionReference reference, StoreResource? documentStore, StructuredStorageFixture.BindingFactory bindings) : IAsyncDisposable
 {
     // Public disposable fixture credentials, confined to loopback tests.
     private const string Credential = "public-disposable-structured-product-fixture";
@@ -49,10 +49,12 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
     internal static JsonElement Schema => Json("""{"type":"object","properties":{"status":{"type":"string"},"value":{"type":"number"}}}""");
     public StorageResource Storage { get; } = storage;
     public StorageRevisionReference Reference { get; } = reference;
+    public StoreResource DocumentStore => documentStore ?? throw new InvalidOperationException("The fixture has no document Store.");
     public BindingFactory Bindings { get; } = bindings;
-    public Guid Collection => Storage.Definition.Collections.Single(c => c.Name == "shared").Uid;
-    public StorageDocumentTarget Target(ResourceScopeRef consumer) => new(Reference, new(consumer, Storage.Address), Collection,
-        Storage.Definition.Collections.Single(c => c.Uid == Collection).Policy);
+    public Guid Collection => DocumentStore.Definition.Collections.Single(c => c.Name == "shared").Uid;
+    public StorageDocumentTarget Target(ResourceScopeRef consumer) => new(Reference, new(consumer, DocumentStore.Address),
+        new(new(DocumentStore.ScopeRef!.Value, DocumentStore.Namespace, DocumentStore.Kind, DocumentStore.Name), DocumentStore.Uid, Collection),
+        DocumentStore.Definition.Collections.Single(c => c.Uid == Collection).Policy);
     internal async Task<StructuredIngestionDesign> AdoptAsync(IServiceProvider services, ResourceScopeRef owner, string name,
         SchemaBinding schema, IReadOnlyList<string> properties, string materializationPath = "", SchemaBinding? sharedModel = null, IReadOnlyList<PropertySelection>? selectedFields = null)
     {
@@ -62,7 +64,7 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
         var preview = await models.PreviewAsync(draft, default);
         Assert.IsNotNull(preview.Model, JsonSerializer.Serialize(preview.Diagnostics));
         Assert.IsNotNull(preview.Mapping, JsonSerializer.Serialize(preview.Diagnostics));
-        var spaces = services.GetRequiredService<DataSpaceService>();
+        var spaces = services.GetRequiredService<StoreService>();
         var space = await spaces.CreateAsync(new(name, new(name, Reference), owner), default);
         var adopted = await spaces.AdoptAsync(owner, space.Value.Namespace, space.Value.Name,
             new("1.0.0", preview.Format, sharedModel ?? InlineSchema(preview.Model.Value, preview.Format, preview.Dialect)),
@@ -207,15 +209,21 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
                     ConnectedServiceType = service.Definition.Type,
                     Bindings = version.Requirements.Select(r => new StorageExportBinding(r.Id, serviceVersion.Exports.Single(e => e.Id == r.Id))).ToArray(),
                     Configuration = Json("{}"),
-                    Envelope = Json("""{"get":true,"put":true,"delete":true,"query":true,"publish":true,"queryProfiles":["odata/4.01"]}"""),
-                    Collections = legacyCollections ? [new() { Name = "shared", DisplayName = "Shared", Schema = documentSchema ?? Schema, SchemaBinding = schemaBinding,
-                        Policy = new(Put: true, Delete: true, Publish: true, QueryProfiles: ["odata/4.01"]) },
-                        new() { Name = "private", DisplayName = "Private", Schema = Schema,
-                            Policy = new(Put: true, QueryProfiles: ["odata/4.01"]) }] : []
+                    Envelope = Json("""{"get":true,"put":true,"delete":true,"query":true,"publish":true,"queryProfiles":["odata/4.01"]}""")
                 }
             }, default)).Value;
             var reference = new StorageRevisionReference(new(owner, storage.Namespace, storage.Kind, storage.Name), storage.Uid, storage.Generation, StorageDigests.Binding(storage.Definition));
-            return new(app, storage, reference, factory);
+            StoreResource? documentStore = null;
+            if (legacyCollections)
+                documentStore = (await services.GetRequiredService<StoreService>().CreateAsync(new("document-store-" + suffix,
+                    new StoreDefinition("Document Store fixture", reference)
+                    {
+                        Collections = [new() { Name = "shared", DisplayName = "Shared", Schema = documentSchema ?? Schema, SchemaBinding = schemaBinding,
+                            Policy = new(Put: true, Delete: true, Publish: true, QueryProfiles: ["odata/4.01"]) },
+                            new() { Name = "private", DisplayName = "Private", Schema = Schema,
+                                Policy = new(Put: true, QueryProfiles: ["odata/4.01"]) }]
+                    }, owner), default)).Value;
+            return new(app, storage, reference, documentStore, factory);
         }
         catch { await app.StopAsync(); await app.DisposeAsync(); throw; }
     }
@@ -288,7 +296,7 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
             ModelProvider().MaterializeAsync(context, input, ct);
 
         private PostgreSqlDocumentProvider ModelProvider() => modelProvider
-            ?? throw new AscException("unsupported_capability", "This fixture has no adopted DataSpace model.");
+            ?? throw new AscException("unsupported_capability", "This fixture has no adopted Store model.");
         public ValueTask<AscDocument> GetAsync(AscDocumentContext c, AscDocumentGet r, CancellationToken ct) => inner.GetAsync(c, r, ct);
         public ValueTask<AscDocument> PutAsync(AscDocumentContext c, AscDocumentPut r, CancellationToken ct) => inner.PutAsync(c, r, ct);
         public ValueTask<AscDocumentDeleted> DeleteAsync(AscDocumentContext c, AscDocumentDelete r, CancellationToken ct) => inner.DeleteAsync(c, r, ct);

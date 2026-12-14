@@ -11,7 +11,7 @@ Knowledge Source in one application.
 | `nantes-metropole-alertes` | Nantes Métropole OpenAPI. Its materialization writes one record per entry in `results` to `NantesAlerts`. |
 | `nantes-metropole-knowledge` | The Knowledge Source retains the two sealed acquisitions as separate contributions in each Snapshot. |
 
-Both DataSpaces share one PostgreSQL JSONB Storage. Bootstrap
+Both Stores share one PostgreSQL JSONB Storage. Bootstrap
 publishes the `get` Query against each adopted model and exposes it as a
 Tool in the source's managed ToolSet. Feed retrieval and Knowledge projection
 run when requested.
@@ -67,5 +67,5 @@ contribution retains its exact entity set, adopted revision and publication.
 Knowledge references both publications without writing or combining their rows.
 Open the global Flow from **Projections** to follow refresh and publication.
 Reused acquisitions appear under provenance. Applying this revised profile to a
-fresh database installs the DataSpace configuration. Bootstrap skip behavior on
+fresh database installs the Store configuration. Bootstrap skip behavior on
 already-installed resources does not change their definitions.
