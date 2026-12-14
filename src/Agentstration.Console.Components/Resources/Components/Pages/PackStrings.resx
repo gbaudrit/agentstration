@@ -58,4 +58,5 @@
 <data name="Project.UseCurrentSource" xml:space="preserve"><value>Use this version</value></data>
   <data name="PackInspectionOnly" xml:space="preserve"><value>Installed Pack definitions are inspected here. Manage the installation from its catalog.</value></data>
   <data name="ManageInstallation" xml:space="preserve"><value>Manage installation</value></data>
+  <data name="Binding.Storage" xml:space="preserve"><value>Storage</value></data>
 </root>

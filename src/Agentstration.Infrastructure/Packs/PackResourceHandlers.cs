@@ -200,20 +200,23 @@ public sealed class ToolSetPackResourceHandler(ToolSetService service) : IPackRe
     };
 }
 
-public sealed class AgentPackResourceHandler(AgentManagementService service) : IPackResourceHandler
+internal sealed class AgentPackResourceHandler(AgentManagementService service, AgentPackInformationBindings information) : IPackResourceHandler
 {
     public string Kind => AgentResourceKinds.Agent;
     public int InstallOrder => 40;
-    public Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken cancellationToken) { _ = Parse(resource); return Task.CompletedTask; }
+    public async Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken cancellationToken) =>
+        _ = await information.ResolveAsync(resource, Parse(resource), null, preview: true, cancellationToken);
     public async Task<bool> ExistsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken) => await service.GetAgentAsync(@namespace, name, cancellationToken) is not null;
     public async Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace @namespace, string packVersion, CancellationToken cancellationToken)
     {
-        var value = Parse(resource); var stored = await service.PutAgentAsync(value with { Metadata = PackProvenance.Add(value.Metadata, pack, @namespace, packVersion) }, null, true, cancellationToken);
+        var value = await information.ResolveAsync(resource, Parse(resource), null, preview: false, cancellationToken);
+        var stored = await service.PutAgentAsync(value with { Metadata = PackProvenance.Add(value.Metadata, pack, @namespace, packVersion) }, null, true, cancellationToken);
         return Managed(resource, @namespace, stored.ETag);
     }
     public async Task<ManagedPackResource> UpdateAsync(PackResourceDocument resource, ManagedPackResource current, PackIdentity pack, string packVersion, CancellationToken cancellationToken)
     {
-        var value = Parse(resource);
+        var installed = (await service.GetAgentAsync(current.Namespace, current.Name, cancellationToken))?.Value;
+        var value = await information.ResolveAsync(resource, Parse(resource), installed, preview: false, cancellationToken);
         var stored = await service.PutAgentAsync(value with { Metadata = PackProvenance.Add(value.Metadata, pack, current.Namespace, packVersion) }, current.VersionToken, false, cancellationToken);
         return Managed(resource, current.Namespace, stored.ETag);
     }

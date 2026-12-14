@@ -101,4 +101,5 @@
   <data name="ImportScopeRequired" xml:space="preserve"><value>Choose the destination scope.</value></data>
   <data name="Disabled" xml:space="preserve"><value>Disabled</value></data>
   <data name="PackPreviewMismatch" xml:space="preserve"><value>The returned Pack does not match the requested Source selection. Refresh the preview before continuing.</value></data>
+  <data name="BindingTargetKind.Storage" xml:space="preserve"><value>Storage</value></data>
 </root>

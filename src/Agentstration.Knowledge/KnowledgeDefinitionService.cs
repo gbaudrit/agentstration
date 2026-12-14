@@ -24,7 +24,7 @@ public sealed partial class KnowledgeDefinitionService(IResourceStore resources,
     public Task<StoredResource<KnowledgeResource>> CreateAsync(CreateKnowledgeRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        Validate(request.Definition);
+        ValidateDefinition(request.Definition);
         var target = request.ScopeRef ?? scopes.DefaultScopeRef(KnowledgeKinds.Knowledge);
         var resource = new KnowledgeResource
         {
@@ -41,7 +41,7 @@ public sealed partial class KnowledgeDefinitionService(IResourceStore resources,
     public async Task<StoredResource<KnowledgeResource>> UpdateAsync(ScopedResourceAddress address, KnowledgeDefinition definition,
         string? etag, CancellationToken ct)
     {
-        Validate(definition);
+        ValidateDefinition(definition);
         var existing = await GetAsync(address, ct);
         RequireEtag(existing, etag);
         var updated = existing.Value with
@@ -121,7 +121,7 @@ public sealed partial class KnowledgeDefinitionService(IResourceStore resources,
         return identities;
     }
 
-    private static void Validate(KnowledgeDefinition definition)
+    public static void ValidateDefinition(KnowledgeDefinition definition)
     {
         if (definition is null || string.IsNullOrWhiteSpace(definition.DisplayName) || definition.DisplayName.Length > 200
             || definition.Description?.Length > 2000 || definition.Units is not { Count: > 0 and <= 64 }

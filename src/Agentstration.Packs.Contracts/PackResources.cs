@@ -72,7 +72,11 @@ public enum PackBindingTargetKind
     [JsonStringEnumMemberName("runtimeProfile")] RuntimeProfile,
     [JsonStringEnumMemberName("extensionRegistration")] ExtensionRegistration,
     [JsonStringEnumMemberName("parameter")] Parameter,
-    [JsonStringEnumMemberName("secret")] Secret
+    [JsonStringEnumMemberName("secret")] Secret,
+    [JsonStringEnumMemberName("storage")] Storage,
+    [JsonStringEnumMemberName("dataSource")] DataSource,
+    [JsonStringEnumMemberName("knowledgeBinding")] KnowledgeBinding,
+    [JsonStringEnumMemberName("storeProfile")] StoreProfile
 }
 
 public sealed record PackBindingRequirement

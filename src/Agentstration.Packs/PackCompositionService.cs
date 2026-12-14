@@ -203,7 +203,8 @@ public sealed partial class PackCompositionService(
             }
             if (dependency.Mode == PackCompositionDependencyMode.Binding && dependency.BindingTargetKind is { } targetKind)
             {
-                if (targetKind != PackBindingTargetKind.Parameter
+                if (targetKind is not (PackBindingTargetKind.Parameter or PackBindingTargetKind.Storage or PackBindingTargetKind.StoreProfile
+                    or PackBindingTargetKind.DataSource or PackBindingTargetKind.KnowledgeBinding)
                     && explicitlySelectedResources.Contains(dependency.Target.Address))
                 {
                     await IncludeAsync(dependency.Target, false, explicitlySelectedResources, included, bindings, visiting, issues, cancellationToken);
@@ -242,6 +243,10 @@ public sealed partial class PackCompositionService(
                 PackBindingTargetKind.ModelProvider => "provider",
                 PackBindingTargetKind.RuntimeProfile => "runtime",
                 PackBindingTargetKind.ExtensionRegistration => "extension",
+                PackBindingTargetKind.Storage => "storage",
+                PackBindingTargetKind.StoreProfile => "store-profile",
+                PackBindingTargetKind.DataSource => "data-source",
+                PackBindingTargetKind.KnowledgeBinding => "knowledge-binding",
                 _ => "model"
             };
             var baseName = Slug($"{prefix}-{pair.Value.Resource.Name}");
@@ -297,6 +302,10 @@ public sealed partial class PackCompositionService(
         PackBindingTargetKind.ModelProvider => "Model Provider",
         PackBindingTargetKind.RuntimeProfile => "Runtime Profile",
         PackBindingTargetKind.ExtensionRegistration => "Extension registration",
+        PackBindingTargetKind.Storage => "Storage",
+        PackBindingTargetKind.StoreProfile => "Store profile",
+        PackBindingTargetKind.KnowledgeBinding => "Knowledge binding",
+        PackBindingTargetKind.DataSource => "Data Source",
         _ => "Model Profile"
     };
     private static string? EmptyToNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

@@ -101,4 +101,5 @@
   <data name="ImportScopeRequired" xml:space="preserve"><value>Choisissez le périmètre de destination.</value></data>
   <data name="Disabled" xml:space="preserve"><value>Désactivé</value></data>
   <data name="PackPreviewMismatch" xml:space="preserve"><value>Le Pack retourné ne correspond pas à la sélection de Source demandée. Actualisez l’aperçu avant de continuer.</value></data>
+  <data name="BindingTargetKind.Storage" xml:space="preserve"><value>Stockage</value></data>
 </root>

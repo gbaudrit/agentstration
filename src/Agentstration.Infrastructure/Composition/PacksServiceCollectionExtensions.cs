@@ -16,12 +16,16 @@ internal static class PacksServiceCollectionExtensions
         services.AddSingleton<IPackResourceHandler, RuntimeProfilePackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, ModelProfilePackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, ToolSetPackResourceHandler>();
+        services.AddSingleton<AgentPackInformationBindings>();
         services.AddSingleton<IPackResourceHandler, AgentPackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, FlowPackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, DataMaterializationPackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, DataSourceProfilePackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, DataSourcePackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, KnowledgeSourcePackResourceHandler>();
+        services.AddSingleton<IPackResourceHandler, KnowledgePackResourceHandler>();
+        services.AddSingleton<IPackResourceHandler, StoreProfilePackResourceHandler>();
+        services.AddSingleton<IPackResourceHandler, ProjectionPackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, EntryPackResourceHandler>();
         services.AddSingleton<IPackWorkspaceResourceCatalog, WorkspacePackResourceCatalog>();
         services.AddSingleton<PackManagementService>();

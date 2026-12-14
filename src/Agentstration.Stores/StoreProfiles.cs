@@ -144,6 +144,19 @@ public sealed class StoreProfileManagementService(IResourceStore resources, IRes
         }, ct);
     }
 
+    public Task<StoreProfileSnapshot> PreviewAsync(CreateStoreProfileDefinitionRequest request, CancellationToken ct)
+    {
+        var scope = request.ScopeRef ?? scopes.DefaultScopeRef(StoreProfileKinds.Definition);
+        var candidate = new StoreProfileDefinitionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1, Kind = StoreProfileKinds.Definition, ScopeRef = scope,
+            Metadata = new() { Name = request.Name, Namespace = request.Namespace ?? ResourceNamespace.Default },
+            Definition = request.Definition
+        };
+        ResourceScopePolicy.EnsureAllowed(candidate, scope);
+        return SnapshotAsync(candidate, ct);
+    }
+
     public async Task<StoredResource<StoreProfileDefinitionResource>> UpdateAsync(ResourceScopeRef scope, ResourceNamespace ns,
         string name, StoreProfileProperties properties, string? etag, CancellationToken ct)
     {

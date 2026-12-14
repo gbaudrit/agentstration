@@ -1,6 +1,7 @@
 @page "/settings/sources"
 @implements IDisposable
 @using System.Globalization
+@using Agentstration.Storage.Contracts
 @inject ISourceConsoleApiClient Service
 @inject IServiceProvider Services
 @inject ConsoleContextState ContextState
@@ -322,6 +323,7 @@ else
     private IReadOnlyList<RuntimeProfileSummaryResponse> packRuntimeProfiles = [];
     private IReadOnlyList<ExtensionRegistrationResource> packExtensions = [];
     private IReadOnlyList<ParameterResource> packParameters = [];
+    private IReadOnlyList<StorageResource> packStorages = [];
     private IReadOnlyList<SecretResponse> packSecrets = [];
     private string? packError;
     private bool packPreviewing;
@@ -348,6 +350,7 @@ else
         PackBindingTargetKind.RuntimeProfile => packRuntimeProfiles.Select(item => new PackChoice(BindingValue(item.Name, ResourceNamespace.Parse(item.Namespace), item.ScopeRef), $"{item.Properties.DisplayName} — {item.ScopeRef} · {item.Namespace}/{item.Name}")).ToArray(),
         PackBindingTargetKind.ExtensionRegistration => packExtensions.Select(item => new PackChoice(BindingValue(item.Name, item.Namespace, item.ScopeRef), $"{item.Definition.DisplayName} — {item.ScopeRef} · {item.Namespace}/{item.Name}")).ToArray(),
         PackBindingTargetKind.Parameter => packParameters.Select(item => new PackChoice(BindingValue(item.Name, item.Namespace, item.ScopeRef), $"{item.Definition.DisplayName} — {item.ScopeRef} · {item.Namespace}/{item.Name}")).ToArray(),
+        PackBindingTargetKind.Storage => packStorages.Select(item => new PackChoice(BindingValue(item.Name, item.Namespace, item.ScopeRef), $"{item.Definition.DisplayName} · {item.Namespace}/{item.Name}")).ToArray(),
         _ => packSecrets.Select(item => new PackChoice(BindingValue(item.Resource.Name, item.Resource.Namespace, item.Resource.ScopeRef), $"{item.Resource.Definition.DisplayName} — {item.Resource.ScopeRef} · {item.Resource.Namespace}/{item.Resource.Name}")).ToArray()
     };
     private static bool MatchesPackPin(SourcePackInstallationPreview preview, SourcePackSelection selection) => preview.Pin.SourceVersionUid == selection.SourceVersionUid
@@ -431,6 +434,12 @@ else
         if (bindings.Any(value => value.TargetKind == PackBindingTargetKind.RuntimeProfile)) { var values = await Services.GetRequiredService<IRuntimeProfilesClient>().GetRuntimeProfilesAsync(lifetime.Token); if (!CurrentCommand(epoch, key) || request != packRevision) return; packRuntimeProfiles = values; }
         if (bindings.Any(value => value.TargetKind == PackBindingTargetKind.ExtensionRegistration)) { var values = await Services.GetRequiredService<IExtensionsClient>().GetRegistrationsAsync(lifetime.Token); if (!CurrentCommand(epoch, key) || request != packRevision) return; packExtensions = values; }
         if (bindings.Any(value => value.TargetKind == PackBindingTargetKind.Parameter)) { var values = await Services.GetRequiredService<IParametersClient>().GetParametersAsync(lifetime.Token); if (!CurrentCommand(epoch, key) || request != packRevision) return; packParameters = values; }
+        if (bindings.Any(value => value.TargetKind == PackBindingTargetKind.Storage) && PackTargetScope() is { } scope)
+        {
+            var values = await Services.GetRequiredService<IStoragesClient>().GetStoragesAsync(scope, lifetime.Token);
+            if (!CurrentCommand(epoch, key) || request != packRevision) return;
+            packStorages = values;
+        }
         if (bindings.Any(value => value.TargetKind == PackBindingTargetKind.Secret)) { var values = await Services.GetRequiredService<ISecretsClient>().GetSecretsAsync(lifetime.Token); if (!CurrentCommand(epoch, key) || request != packRevision) return; packSecrets = values; }
     }
     private static string BindingValue(string name, ResourceNamespace @namespace, ResourceScopeRef? scopeRef = null) =>

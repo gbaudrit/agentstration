@@ -9,6 +9,7 @@ using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Contracts;
 using Agentstration.Secrets.Contracts;
+using Agentstration.Storage.Contracts;
 using Agentstration.Web.Components;
 using Agentstration.Web.Components.Models;
 using Agentstration.Web.Console;
@@ -55,6 +56,7 @@ public partial class PackProjectDetails
     private IReadOnlyList<ExtensionRegistrationResource> extensionRegistrations = [];
     private IReadOnlyList<SecretResponse> secrets = [];
     private IReadOnlyList<ParameterResource> parameters = [];
+    private IReadOnlyList<StorageResource> storages = [];
 
     public PackProjectDetails() { lifetimeToken = cancellation.Token; metadataContext = new(model); validation = new(metadataContext); }
     private string ContextKey => $"{ProjectId:D}|{RequestedResourceName}|{RequestedOwner}|{RequestedNamespace}|{ContextValue}|{ContextState.Current?.UserId}|{ContextState.Current?.SelectedScopeRef}|{ContextState.Current?.WorkspaceId}";
@@ -97,7 +99,7 @@ public partial class PackProjectDetails
     private void ClearPrivate()
     {
         project = null; newerBundle = null; builds = null; sourceDocuments = null; sourceEditors.Clear(); activeSourcePath = null; installationDrafts.Clear(); bindingSelections.Clear();
-        selectedBuild = null; preview = null; modelProfiles = []; modelProviders = []; runtimeProfiles = []; extensionRegistrations = []; secrets = []; parameters = [];
+        selectedBuild = null; preview = null; modelProfiles = []; modelProviders = []; runtimeProfiles = []; extensionRegistrations = []; secrets = []; parameters = []; storages = [];
         model = new(); metadataContext = new(model); validation = new(metadataContext); baseline = null; invalidMetadata = false; message = null; installationBaseline = null; replaceExisting = false; installationSavedBindings.Clear(); installationSavedReplace = previewVerified = false; commandBusy = building = installing = hasError = false;
     }
     private bool Current(long request, string? key) => !disposed && request == loadVersion && key == loadedKey && key == ContextKey;
@@ -295,12 +297,17 @@ public partial class PackProjectDetails
                     case PackBindingTargetKind.ExtensionRegistration: var extensions = await Services.GetRequiredService<IExtensionsClient>().GetRegistrationsAsync(lifetimeToken); if (Current(request, key)) extensionRegistrations = extensions; break;
                     case PackBindingTargetKind.Secret: var secretChoices = await Services.GetRequiredService<ISecretsClient>().GetSecretsAsync(lifetimeToken); if (Current(request, key)) secrets = secretChoices; break;
                     case PackBindingTargetKind.Parameter: var parameterChoices = await Services.GetRequiredService<IParametersClient>().GetParametersAsync(lifetimeToken); if (Current(request, key)) parameters = parameterChoices; break;
+                    case PackBindingTargetKind.Storage:
+                        var scope = ResourceScopeRef.TryParse(ContextState.Current?.SelectedScopeRef, out var selected) ? selected : ResourceScopeRef.Instance;
+                        var storageChoices = await Services.GetRequiredService<IStoragesClient>().GetStoragesAsync(scope, lifetimeToken);
+                        if (Current(request, key)) storages = storageChoices;
+                        break;
                 }
             }
             catch (AgentstrationApiException exception) when (exception.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized or HttpStatusCode.NotFound)
             {
                 if (!Current(request, key)) return;
-                switch (kind) { case PackBindingTargetKind.ModelProfile: modelProfiles = []; break; case PackBindingTargetKind.ModelProvider: modelProviders = []; break; case PackBindingTargetKind.RuntimeProfile: runtimeProfiles = []; break; case PackBindingTargetKind.ExtensionRegistration: extensionRegistrations = []; break; case PackBindingTargetKind.Secret: secrets = []; break; case PackBindingTargetKind.Parameter: parameters = []; break; }
+                switch (kind) { case PackBindingTargetKind.ModelProfile: modelProfiles = []; break; case PackBindingTargetKind.ModelProvider: modelProviders = []; break; case PackBindingTargetKind.RuntimeProfile: runtimeProfiles = []; break; case PackBindingTargetKind.ExtensionRegistration: extensionRegistrations = []; break; case PackBindingTargetKind.Secret: secrets = []; break; case PackBindingTargetKind.Parameter: parameters = []; break; case PackBindingTargetKind.Storage: storages = []; break; }
             }
             if (!Current(request, key)) return;
         }
@@ -312,6 +319,7 @@ public partial class PackProjectDetails
         PackBindingTargetKind.RuntimeProfile => runtimeProfiles.Select(value => BindingValue(value.Name, ResourceNamespace.Parse(value.Namespace), value.ScopeRef)),
         PackBindingTargetKind.ExtensionRegistration => extensionRegistrations.Select(value => BindingValue(value.Name, value.Namespace, value.ScopeRef)),
         PackBindingTargetKind.Parameter => parameters.Select(BindingValue),
+        PackBindingTargetKind.Storage => storages.Select(value => BindingValue(value.Name, value.Namespace, value.ScopeRef)),
         _ => secrets.Select(value => BindingValue(value.Resource.Name, value.Resource.Namespace, value.Resource.ScopeRef))
     };
     private string? SelectedBinding(string name) => bindingSelections.GetValueOrDefault(name);
@@ -354,6 +362,7 @@ public partial class PackProjectDetails
         PackBindingTargetKind.ModelProvider => T("Binding.ModelProvider"),
         PackBindingTargetKind.RuntimeProfile => T("Binding.RuntimeProfile"),
         PackBindingTargetKind.ExtensionRegistration => T("Binding.ExtensionRegistration"),
+        PackBindingTargetKind.Storage => T("Binding.Storage"),
         _ => T("Binding.ModelProfile")
     };
     private string PreviewMessage(string buildVersion) => preview?.CanInstall == true

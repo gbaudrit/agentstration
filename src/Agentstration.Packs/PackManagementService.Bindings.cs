@@ -1,12 +1,16 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Agentstration.DataSources.Contracts;
+using Agentstration.Knowledge.Contracts;
 using Agentstration.Models;
 using Agentstration.Parameters;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Secrets;
+using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.Packs;
 
@@ -69,6 +73,14 @@ public sealed partial class PackManagementService
                 && await store.GetExactAsync<ParameterResource>(ScopedResourceAddress.Create(parameterScope, @namespace,
                     ParameterResourceKinds.Parameter, target.Name), cancellationToken) is not null,
             PackBindingTargetKind.Secret => await store.GetAsync<SecretResource>(new(SecretResourceKinds.Secret, target.Name, @namespace), cancellationToken) is not null,
+            PackBindingTargetKind.Storage => target.ScopeRef is { } storageScope
+                && await store.GetExactAsync<StorageResource>(new(storageScope, @namespace, StorageResourceKinds.Storage, target.Name), cancellationToken) is not null,
+            PackBindingTargetKind.DataSource => target.ScopeRef is { } sourceScope
+                && await store.GetExactAsync<DataSourceResource>(new(sourceScope, @namespace, DataSourceResourceKinds.DataSource, target.Name), cancellationToken) is not null,
+            PackBindingTargetKind.KnowledgeBinding => target.ScopeRef is { } knowledgeScope
+                && await store.GetExactAsync<KnowledgeBindingResource>(new(knowledgeScope, @namespace, KnowledgeKinds.Binding, target.Name), cancellationToken) is not null,
+            PackBindingTargetKind.StoreProfile => target.ScopeRef is { } profileScope
+                && await store.GetExactAsync<StoreProfileDefinitionResource>(new(profileScope, @namespace, StoreProfileKinds.Definition, target.Name), cancellationToken) is not null,
             _ => false
         };
     }
