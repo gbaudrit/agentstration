@@ -152,6 +152,22 @@ The autonomous AEP SDK keeps its own `aep/Aep.slnx` validation because it can be
 
 Run `./scripts/ci/test-ci-contracts.ps1` to check coverage partition completeness and path-selection regressions. The classifier also runs these checks before selecting jobs. Rename detection is disabled when gathering changed paths so both the removed and added paths contribute to validation selection. Storage/application families, including Resource Planning and Security, and every PostgreSQL project select PostgreSQL checks; Console Web, Client and Components select Browser UX on pull requests and main pushes. The required `build-and-test` check keeps its existing name and documentation-only success path.
 
+### Branch CI during merge conflicts
+
+A push to a branch other than `main` checks whether GitHub reports a merge
+conflict for an open, same-repository PR targeting `main` at the exact pushed
+commit. The check retries briefly while GitHub computes mergeability. A confirmed
+conflict runs the Release build and the Fast and Integration lanes on that commit.
+The normal change classifier uses the PR's common ancestor with `main` to select
+the additional checks and determine which files require formatting validation.
+For mergeable PRs, pushes without a matching PR, and unknown mergeability, the
+workflow stops after the conflict check.
+
+GitHub shows this run as **CI fallback** with a `branch-build-and-test` result.
+The required `build-and-test` check on the PR still validates GitHub's test merge.
+GitHub loads the push workflow from the pushed commit, so the branch must contain
+the workflow with fallback support.
+
 ### Catalogue-driven extension selection
 
 `scripts/ci/classify-changes.ps1` combines product, server/Worker and AEP extension

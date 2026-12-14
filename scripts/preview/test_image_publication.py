@@ -1,5 +1,4 @@
 """Automatic publication authorizes live PR metadata and treats candidate archives only as data."""
-import copy
 import hashlib
 import json
 import os
@@ -21,36 +20,63 @@ from test_ci_images import ActionsAPI, fixture
 class PublicationTests(unittest.TestCase):
     def setUp(self):
         self.api = ActionsAPI()
+        self.api.pull['base']['ref'] = 'main'
         self.github = reconcile.GitHub(REPOSITORY, self.api)
         self.sha = 'a' * 40
-        self.event = {'number': 1, 'action': 'synchronize', 'pull_request': copy.deepcopy(self.api.pull)}
+        self.signal = {'name': publication.SIGNAL_WORKFLOW, 'display_title': f'Preview metadata for PR 1 at {self.sha}',
+                       'event': 'pull_request', 'conclusion': 'success', 'head_sha': self.sha,
+                       'head_repository': {'full_name': REPOSITORY}}
         self.selector = Mock()
         self.entry = images.catalogue('server')
         self.selector.entry.return_value = self.entry
         self.selector.component.side_effect = images.catalogue
 
-    def test_push_and_late_opt_in_dispatch_only_fixed_main_server_preview(self):
-        for action in ('synchronize', 'labeled', 'reopened', 'ready_for_review'):
-            event = {**self.event, 'action': action, 'label': {'name': reconcile.LABEL}}
-            calls = []
-            def call(path, method='GET', body=None):
-                if path.endswith('/dispatches'):
-                    calls.append((path, method, body))
-                else:
-                    return self.api(path, method, body)
-            github = reconcile.GitHub(REPOSITORY, call)
-            self.assertTrue(publication.dispatch(github, 1, event))
-            self.assertEqual([('repos/owner/repo/actions/workflows/oci-images.yml/dispatches', 'POST', {
-                'ref': 'main', 'inputs': {'extension': 'server', 'publish_preview': True,
-                                        'preview_pr': '1', 'source_sha': self.sha,
-                                        'ci_run_id': '101', 'ci_run_attempt': '1'}})], calls)
+    def test_late_opt_in_dispatches_only_fixed_main_server_preview(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'event.json'
+            path.write_text(json.dumps({'workflow_run': self.signal}))
+            with patch.dict(os.environ, {'GITHUB_REF': 'refs/heads/main', 'GITHUB_EVENT_NAME': 'workflow_run',
+                                         'GITHUB_REPOSITORY': REPOSITORY, 'GITHUB_EVENT_PATH': str(path)}), \
+                    patch('sys.argv', ['image_publication.py', 'dispatch']), \
+                    patch.object(reconcile, 'GitHub', return_value=self.github), patch('builtins.print') as output:
+                publication.main()
+            output.assert_called_once_with('CI archive publication admitted.')
+        self.assertEqual([('repos/owner/repo/actions/workflows/oci-images.yml/dispatches', 'POST', {
+            'ref': 'main', 'inputs': {'extension': 'server', 'publish_preview': True,
+                                    'preview_pr': '1', 'source_sha': self.sha,
+                                    'ci_run_id': '101', 'ci_run_attempt': '1'}})],
+                         [call for call in self.api.calls if call[0].endswith('/dispatches')])
 
-    def test_no_opt_in_stale_events_and_status_labels_do_not_dispatch(self):
-        for event in ({**self.event, 'action': 'labeled', 'label': {'name': 'preview:status:error'}},
-                      {**self.event, 'pull_request': {'head': {'sha': 'b' * 40}}}):
-            self.assertFalse(publication.dispatch(self.github, 1, event))
+    def test_ci_completion_still_checks_the_latest_required_job(self):
+        completed = {**self.signal, 'name': 'CI', 'conclusion': 'cancelled'}
+        original_pages = self.github.pages
+        def pages(path):
+            return [self.api.pull] if path == f'/commits/{self.sha}/pulls' else original_pages(path)
+        with patch.object(self.github, 'pages', side_effect=pages):
+            self.assertTrue(publication.dispatch_completed(self.github, completed))
+        self.assertEqual(['server'], [d['inputs']['extension'] for d in self.api.dispatches])
+
+    def test_skipped_fork_and_malformed_signals_are_ignored(self):
+        for update in ({'conclusion': 'skipped'}, {'event': 'workflow_dispatch'},
+                       {'head_repository': {'full_name': 'fork/repo'}}, {'display_title': 'unexpected title'}):
+            self.assertFalse(publication.dispatch_completed(self.github, {**self.signal, **update}))
+        self.assertEqual([], self.api.calls)
+
+    def test_stale_retargeted_and_unapproved_prs_cannot_dispatch_from_a_signal(self):
+        self.api.pull['head']['sha'] = 'b' * 40
+        self.assertFalse(publication.dispatch_completed(self.github, self.signal))
+        self.api.pull['head']['sha'] = self.sha
+        self.api.pull['base']['ref'] = 'release'
+        self.assertFalse(publication.dispatch_completed(self.github, self.signal))
+        self.api.pull['base']['ref'] = 'main'
         self.api.pull['labels'] = []
-        self.assertFalse(publication.dispatch(self.github, 1))
+        self.assertFalse(publication.dispatch_completed(self.github, self.signal))
+        self.api.pull['labels'] = [{'name': reconcile.LABEL}]
+        self.api.permission = 'read'
+        with self.assertRaises(ValueError):
+            publication.dispatch_completed(self.github, self.signal)
+        self.assertEqual([], self.api.statuses)
+        self.assertEqual([], self.api.dispatches)
 
     def test_forks_drafts_closed_bots_and_read_only_grants_cannot_authorize(self):
         mutations = (lambda: self.api.pull.update(state='closed'), lambda: self.api.pull.update(draft=True),
@@ -69,24 +95,39 @@ class PublicationTests(unittest.TestCase):
     def test_late_extension_label_promotes_its_existing_ci_archive_without_rebuilding(self):
         self.api.actions = fixture(components=['foundry'])
         self.api.pull['labels'].append({'name': 'preview:extension:foundry'})
-        event = {**self.event, 'action': 'labeled', 'label': {'name': 'preview:extension:foundry'}}
-        self.assertTrue(publication.dispatch(self.github, 1, event))
+        self.assertTrue(publication.dispatch_completed(self.github, self.signal))
         self.assertEqual(['foundry'], [d['inputs']['extension'] for d in self.api.dispatches])
 
-    def test_opt_out_finishes_pending_publication_status_without_dispatching(self):
+    def test_opt_out_close_and_draft_finish_pending_publication_without_dispatching(self):
+        for update in ({'labels': []}, {'state': 'closed'}, {'draft': True}):
+            with self.subTest(update=update):
+                self.setUp()
+                self.api.actions['jobs'][-1].update(status='in_progress', conclusion=None)
+                self.assertFalse(publication.dispatch(self.github, 1))
+                self.api.pull.update(update)
+                signal = {**self.signal, 'head_sha': 'b' * 40} if update.get('state') == 'closed' else self.signal
+                self.assertFalse(publication.dispatch_completed(self.github, signal))
+                self.assertEqual({'success'}, {s['state'] for s in publication.latest_statuses(self.github, self.sha).values()})
+                self.assertEqual([], self.api.dispatches)
+
+    def test_extension_deselection_finishes_its_status_and_reuses_other_images(self):
+        self.api.actions = fixture(components=['foundry'])
+        self.api.pull['labels'].append({'name': 'preview:extension:foundry'})
         self.api.actions['jobs'][-1].update(status='in_progress', conclusion=None)
-        self.assertFalse(publication.dispatch(self.github, 1, self.event))
-        self.api.pull['labels'] = []
-        event = {**self.event, 'action': 'unlabeled', 'label': {'name': 'preview:auto'}}
-        self.assertFalse(publication.dispatch(self.github, 1, event))
-        self.assertEqual('success', self.api.statuses[-1]['state'])
-        self.assertEqual([], self.api.dispatches)
+        self.assertFalse(publication.dispatch(self.github, 1))
+        self.api.pull['labels'].pop()
+        self.api.actions = fixture(components=['foundry'])
+        self.assertTrue(publication.dispatch_completed(self.github, self.signal))
+        foundry = publication.latest_statuses(self.github, self.sha)[publication.CONTEXT + 'foundry']
+        self.assertEqual('success', foundry['state'])
+        self.assertIn('Component deselected', foundry['description'])
+        self.assertEqual([{'ref': 'main', 'inputs': {'dry_run': False}}], self.api.dispatches)
 
     def test_repeated_wait_events_do_not_append_identical_commit_statuses(self):
         self.api.actions['jobs'][-1].update(status='in_progress', conclusion=None)
-        self.assertFalse(publication.dispatch(self.github, 1, self.event))
+        self.assertFalse(publication.dispatch(self.github, 1))
         count = len(self.api.statuses)
-        self.assertFalse(publication.dispatch(self.github, 1, self.event))
+        self.assertFalse(publication.dispatch(self.github, 1))
         self.assertEqual(count, len(self.api.statuses))
 
     def test_gate_never_builds_and_only_promotes_a_definitely_missing_private_image(self):
@@ -107,7 +148,7 @@ class PublicationTests(unittest.TestCase):
                 self.setUp()
                 self.api.actions = fixture(components=changed)
                 self.api.pull['labels'] += [{'name': 'preview:extension:' + name} for name in selected]
-                self.assertTrue(publication.dispatch(self.github, 1, self.event))
+                self.assertTrue(publication.dispatch(self.github, 1))
                 self.assertEqual(changed, [d['inputs']['extension'] for d in self.api.dispatches])
                 statuses = {s['context']: s['state'] for s in self.api.statuses}
                 for name in ['server', 'maf-worker', *selected]:
@@ -115,12 +156,12 @@ class PublicationTests(unittest.TestCase):
 
     def test_worker_only_change_and_unselected_extension_do_not_force_server_build_or_publication(self):
         self.api.actions = fixture(components=['maf-worker', 'foundry'])
-        self.assertTrue(publication.dispatch(self.github, 1, self.event))
+        self.assertTrue(publication.dispatch(self.github, 1))
         self.assertEqual(['maf-worker'], [d['inputs']['extension'] for d in self.api.dispatches])
 
     def test_all_reused_components_wake_deployment_without_any_oci_dispatch(self):
         self.api.actions = fixture(components=[])
-        self.assertTrue(publication.dispatch(self.github, 1, self.event))
+        self.assertTrue(publication.dispatch(self.github, 1))
         self.assertEqual([{'ref': 'main', 'inputs': {'dry_run': False}}], self.api.dispatches)
         self.assertTrue(all(s['state'] == 'success' for s in self.api.statuses))
 
@@ -128,7 +169,7 @@ class PublicationTests(unittest.TestCase):
         required = self.api.actions['jobs'][-1]
         for status, conclusion, expected in (('in_progress', None, 'pending'), ('completed', 'failure', 'failure')):
             required.update(status=status, conclusion=conclusion)
-            self.assertFalse(publication.dispatch(self.github, 1, self.event))
+            self.assertFalse(publication.dispatch(self.github, 1))
             self.assertEqual([], self.api.dispatches)
             self.assertEqual(expected, self.api.statuses[-1]['state'])
 
@@ -137,7 +178,7 @@ class PublicationTests(unittest.TestCase):
         self.api.actions['ci']['conclusion'] = 'cancelled'
         self.api.actions['jobs'].append({'id': 400, 'name': 'hosted-module-diagnostics-other', 'run_id': 101,
                                          'run_attempt': 1, 'status': 'completed', 'conclusion': 'cancelled'})
-        self.assertTrue(publication.dispatch(self.github, 1, self.event))
+        self.assertTrue(publication.dispatch(self.github, 1))
         self.assertEqual(['server', 'maf-worker'], [value['inputs']['extension'] for value in self.api.dispatches])
         with patch.object(publication.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, b'', b'manifest unknown')):
             gate = publication.needs_publication(self.github, 1, self.sha, 'server', 101, 1, self.selector)
@@ -304,14 +345,32 @@ class PublicationWorkflowTests(unittest.TestCase):
         self.assertNotIn('PreviewServer', ci)
 
     def test_pr_event_admission_never_checks_out_or_executes_candidate_code(self):
-        workflow = (preview.ROOT / '.github/workflows/preview-image-publication.yml').read_text()
-        self.assertIn('pull_request_target:', workflow)
-        self.assertIn('synchronize, labeled', workflow)
+        root = preview.ROOT / '.github/workflows'
+        workflow = (root / 'preview-image-publication.yml').read_text()
+        self.assertIn('workflow_run:', workflow)
+        self.assertIn("github.ref == 'refs/heads/main'", workflow)
+        self.assertIn('github.event.workflow_run.head_repository.full_name == github.repository', workflow)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", workflow)
         self.assertIn('ref: ${{ github.sha }}', workflow)
         self.assertIn('actions: write', workflow)
-        for forbidden in ('ref: ${{ github.event.pull_request.head.sha }}', 'ref: ${{ github.event.workflow_run.head_sha }}',
+        for forbidden in ('pull_request_target:', 'pull_request:', 'ref: ${{ github.event.workflow_run.head_sha }}',
                           'head.ref', 'environment:', 'secrets:', 'packages:', 'id-token:', 'download-artifact', 'azure/login'):
             self.assertNotIn(forbidden, workflow)
+
+        signal = (root / 'preview-pr-metadata-signal.yml').read_text()
+        self.assertIn('name: ' + publication.SIGNAL_WORKFLOW, signal)
+        title = re.search(r'(?m)^run-name: (.+)$', signal)[1]
+        title = title.replace('${{ github.event.pull_request.number }}', '1')
+        title = title.replace('${{ github.event.pull_request.head.sha }}', 'a' * 40)
+        self.assertEqual(('1', 'a' * 40), publication.SIGNAL_TITLE.fullmatch(title).groups())
+        self.assertIn('types: [labeled, unlabeled, ready_for_review, converted_to_draft, closed]', signal)
+        self.assertIn('github.event.pull_request.head.repo.full_name == github.repository', signal)
+        self.assertIn("github.event.label.name == 'preview:auto'", signal)
+        self.assertIn("startsWith(github.event.label.name, 'preview:extension:')", signal)
+        self.assertEqual(['{}'], re.findall(r'(?m)^ *permissions: (.+)$', signal))
+        self.assertEqual(["'true'"], re.findall(r'(?m)^ *- run: (.+)$', signal))
+        for forbidden in ('uses:', 'environment:', 'secrets:'):
+            self.assertNotIn(forbidden, signal)
 
     def test_candidate_build_has_no_publishing_permissions_and_main_publisher_never_checks_out_candidate(self):
         root = preview.ROOT / '.github/workflows'
