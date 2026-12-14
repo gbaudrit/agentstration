@@ -216,8 +216,14 @@ public sealed class StoreProfileManagementService(IResourceStore resources, IRes
             VersionName(source.Value.Uid, version)), ct) ?? throw Unavailable();
     }
 
-    public async Task<StoreProfileVersionResource> ResolveAsync(StoreProfileVersionReference reference,
-        StorageResolutionContext consumer, CancellationToken ct)
+    public Task<StoreProfileVersionResource> ResolveAsync(StoreProfileVersionReference reference,
+        StorageResolutionContext consumer, CancellationToken ct) => ResolveAsync(reference, consumer, true, ct);
+
+    internal Task<StoreProfileVersionResource> ResolveForRetirementAsync(StoreProfileVersionReference reference,
+        StorageResolutionContext consumer, CancellationToken ct) => ResolveAsync(reference, consumer, false, ct);
+
+    private async Task<StoreProfileVersionResource> ResolveAsync(StoreProfileVersionReference reference,
+        StorageResolutionContext consumer, bool requireEnabled, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(reference);
         if (reference.Address.Kind != StoreProfileKinds.Version || reference.Uid == Guid.Empty)
@@ -227,7 +233,7 @@ public sealed class StoreProfileManagementService(IResourceStore resources, IRes
             || version.Digest != Digest(version.DefinitionUid, version.Definition, version.Version, version.Snapshot))
             throw Unavailable();
         var definition = (await resources.GetExactAsync<StoreProfileDefinitionResource>(version.Definition, ct))?.Value;
-        if (definition is null || definition.Uid != version.DefinitionUid || !definition.Definition.Enabled)
+        if (definition is null || definition.Uid != version.DefinitionUid || requireEnabled && !definition.Definition.Enabled)
             throw Unavailable();
         var permission = await access.EvaluateAsync(new(definition.Uid, version.Definition.ScopeRef, definition.Namespace,
             StoreProfileKinds.Definition, definition.Generation), consumer.ConsumerScopeRef, ResourceAccessAction.Use, ct);

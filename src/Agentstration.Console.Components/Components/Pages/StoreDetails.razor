@@ -37,7 +37,17 @@ else
         LoadState="load" OnRetry="LoadAsync" OnRefresh="LoadAsync" Busy="busy" Yaml="@ResourceYaml"
         Description="@space?.Value.Definition.Description" HasAdditionalDraft="HasAdoptionDraft"
         Feedback="@Feedback" RequestedAddress="@requestedAddress" SectionTestIdPrefix="store" TestId="store-details">
-        <OverviewContent>@if (space is { Value: var saved }) { @ModelOverview(saved) }</OverviewContent>
+        <OverviewContent>
+            @if (space is { Value: var saved })
+            {
+                @ModelOverview(saved)
+                @if (saved.Provisioning is not null)
+                {
+                    <StoreLifecyclePanel @key="saved.Uid" Store="space" OnChanged="LoadAsync" CanRetire="@(Context.HasPermission(AuthorizationPermissions.ResourcesDelete)
+                        && ResourceOwnershipContext.CanManage(saved.ScopeRef, Services))" />
+                }
+            }
+        </OverviewContent>
         <OverviewConfiguration>@if (space is { Value: var saved }) { @ConfigurationSummary(saved) }</OverviewConfiguration>
         <DefinitionContent Context="section">
             @if (space is { Value: var saved })

@@ -28,13 +28,18 @@ internal sealed class StoreProfileImplementationResolver(IResourceStore resource
 
     internal static StoreTypeVersionReference Local { get; } =
         new("local-content", "1.0.0", StorageDigests.Schema(JsonSerializer.SerializeToElement(new { EmptyOptions, LocalOperations })));
+    private static readonly StoreOperationRequirement[] RetirableOperations =
+        [.. LocalOperations, new(AscStoreLifecycle.Delete, AscStoreLifecycle.Profile, "1.0.0")];
+    internal static StoreTypeVersionReference RetirableLocal { get; } = new("local-content", "1.1.0",
+        StorageDigests.Schema(JsonSerializer.SerializeToElement(new { EmptyOptions, RetirableOperations })));
 
     public async Task<IReadOnlyList<StoreProfileTypeOption>> ListAsync(ProtectedStorageContext storage, CancellationToken cancellationToken)
     {
         var (storageType, backend, manifest) = await DiscoverBackendAsync(storage, cancellationToken);
         if (backend.Contribution is not { } evidence)
             return IsLocal(storageType)
-                ? [new(Local, "Local content Store", EmptyOptions, LocalOperations)] : [];
+                ? [new(RetirableLocal, "Local content Store 1.1", EmptyOptions, RetirableOperations),
+                    new(Local, "Local content Store 1.0", EmptyOptions, LocalOperations)] : [];
         var compatible = new AepStorageTypePin(evidence.ContributionId, evidence.Version, evidence.Digest);
         return (manifest!.Contributions.StoreTypes ?? []).SelectMany(type => type.Versions
             .Where(version => !version.Deprecated && version.Supports(compatible))
@@ -50,11 +55,14 @@ internal sealed class StoreProfileImplementationResolver(IResourceStore resource
         var (storageType, backend, manifest) = await DiscoverBackendAsync(storage, cancellationToken);
         if (backend.Contribution is not { } evidence)
         {
-            if (!IsLocal(storageType) || storeType != Local
-                || !operations.All(LocalOperations.Contains))
+            var supported = storeType == RetirableLocal ? RetirableOperations : LocalOperations;
+            if (!IsLocal(storageType) || storeType != Local && storeType != RetirableLocal
+                || !operations.All(supported.Contains))
                 throw new StoreException("store_profile_type_incompatible", "The requested Store type or operation is unavailable on this Storage.");
             ValidateOptions(EmptyOptions, options);
-            return new(storage.Type, null, StorageDigests.Schema(EmptyOptions), operations.ToArray());
+            return new(storage.Type, null, StorageDigests.Schema(EmptyOptions), operations.ToArray(),
+                operations.Any(operation => operation.Profile == AscStoreLifecycle.Profile && operation.Operation == AscStoreLifecycle.Delete)
+                    ? StoreDeletionGuarantee.ActiveData : StoreDeletionGuarantee.None);
         }
 
         var selected = manifest!.Contributions.StoreTypes?.SingleOrDefault(type => type.Id == storeType.ContributionId)?

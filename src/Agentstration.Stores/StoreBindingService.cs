@@ -13,7 +13,7 @@ public sealed record StoreBindingPreview(ScopedResourceAddress Target, Guid? Sto
 public sealed record ManualStoreBindingRequest(Guid BindingUid, string DisplayName, BorrowedStoreReference? Existing = null,
     StoreProfileVersionReference? Profile = null, ResourceScopeRef? ScopeRef = null, ResourceNamespace? Namespace = null);
 
-public enum StoreAllocationObservation { Ready, Missing, Conflict, Unavailable, Uncertain }
+public enum StoreAllocationObservation { Ready, Missing, Conflict, Unavailable, Uncertain, Deleted }
 
 public interface IStoreAllocation
 {
@@ -21,6 +21,9 @@ public interface IStoreAllocation
         StoreProfileSnapshot profile, CancellationToken cancellationToken);
 
     Task<StoreAllocationObservation> InspectAsync(InstallationUid installation, StoreResource store,
+        StoreProfileSnapshot profile, CancellationToken cancellationToken);
+
+    Task<StoreAllocationObservation> DeleteAsync(InstallationUid installation, StoreResource store,
         StoreProfileSnapshot profile, CancellationToken cancellationToken);
 }
 

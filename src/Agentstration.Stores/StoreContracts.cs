@@ -46,7 +46,10 @@ public sealed record StoreProvisioningIntent(string ExpectedConfigurationDigest,
     public StoreBindingPolicy? Policy { get; init; }
     public DateTimeOffset? RetryAfter { get; init; }
     public string? Observation { get; init; }
+    public IReadOnlyList<StoreUseLease> UseLeases { get; init; } = [];
 }
+
+public sealed record StoreUseLease(Guid GrantUid, DateTimeOffset? ExpiresAt);
 
 public sealed record AdoptStoreModelRequest(string Version, string Format, SchemaBinding Model,
     string? ExpectedSchemaHash = null);

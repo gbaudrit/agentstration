@@ -78,7 +78,7 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
             backend.Generation, StorageDigests.Binding(backend.Definition));
         using var choicesResponse = await client.PostAsJsonAsync("/api/store-profiles/compatible-types?scopeRef=%2Finstance", storage);
         await Status(choicesResponse, HttpStatusCode.OK);
-        var choice = (await choicesResponse.Content.ReadFromJsonAsync<StoreProfileTypeOption[]>())!.Single();
+        var choice = (await choicesResponse.Content.ReadFromJsonAsync<StoreProfileTypeOption[]>())!.Single(type => type.Type.Version == "1.0.0");
         var operation = choice.Operations.Single(item => item.Operation == "read_text");
         var properties = new StoreProfileProperties("Notes", storage, choice.Type, Empty, [operation]);
         using var invalidOptions = await client.PostAsJsonAsync("/api/store-profiles", new CreateStoreProfileDefinitionRequest("bad-options",
@@ -152,7 +152,7 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
             backend.Generation, StorageDigests.Binding(backend.Definition));
         using var choicesResponse = await client.PostAsJsonAsync("/api/store-profiles/compatible-types?scopeRef=%2Finstance", storage);
         await Status(choicesResponse, HttpStatusCode.OK);
-        var choice = (await choicesResponse.Content.ReadFromJsonAsync<StoreProfileTypeOption[]>())!.Single();
+        var choice = (await choicesResponse.Content.ReadFromJsonAsync<StoreProfileTypeOption[]>())!.Single(type => type.Type.Version == "1.1.0");
         var properties = new StoreProfileProperties("Binding notes", storage, choice.Type, Empty, choice.Operations);
         using var definition = await client.PostAsJsonAsync("/api/store-profiles",
             new CreateStoreProfileDefinitionRequest("binding-notes", properties, ResourceScopeRef.Instance));
@@ -212,6 +212,41 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
             Assert.HasCount(1, (await gateway.ListAsync(firstTarget, "", 10)).Objects);
             Assert.HasCount(1, (await gateway.ListAsync(otherTarget, "", 10)).Objects);
             Assert.IsEmpty((await gateway.ListAsync(firstTarget with { ManagedStore = null }, "", 10)).Objects);
+        }
+
+        var retiringAddress = new ScopedResourceAddress(ResourceScopeRef.Instance, another.Namespace, another.Kind, another.Name);
+        var use = new BorrowedStoreReference(retiringAddress, another.Uid);
+        var grant = new StoreUseLease(Guid.NewGuid(), null);
+        var retirement = factory.Services.GetRequiredService<StoreRetirementService>();
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
+            await retirement.AcquireUseAsync(use, ResourceScopeRef.Instance, grant, default);
+        var uri = $"/api/stores/{another.Name}?scopeRef=%2Finstance";
+        var retiringUri = $"/api/stores/{another.Name}/retirement?scopeRef=%2Finstance";
+        using var held = await client.GetAsync(uri);
+        var blocked = await client.GetFromJsonAsync<StoreRetirementPreview>(retiringUri);
+        Assert.AreEqual(1, blocked!.ActiveReferences);
+        Assert.AreEqual("referenced", blocked.BlockReason);
+        using var refused = await Send(client, HttpMethod.Post, retiringUri, null, held.Headers.ETag!.ToString());
+        await Problem(refused, HttpStatusCode.Conflict, "store_retirement_referenced");
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
+            await retirement.ReleaseUseAsync(use, grant.GrantUid, default);
+        using var released = await client.GetAsync(uri);
+        using var deleted = await Send(client, HttpMethod.Post, retiringUri, null, released.Headers.ETag!.ToString());
+        await Status(deleted, HttpStatusCode.OK);
+        var retired = (await deleted.Content.ReadFromJsonAsync<StoreResource>())!;
+        Assert.AreEqual(another.Uid, retired.Uid);
+        Assert.IsFalse(retired.Definition.Enabled);
+        Assert.AreEqual(ProvisioningState.Canceled, retired.Status.ProvisioningState);
+        using var retry = await Send(client, HttpMethod.Post, retiringUri, null, deleted.Headers.ETag!.ToString());
+        await Status(retry, HttpStatusCode.OK);
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
+        {
+            var profileStore = factory.Services.GetRequiredService<StoreProfileManagementService>();
+            var exact = await profileStore.ResolveAsync(profile, new(ResourceScopeRef.Instance, another.Address), default);
+            var identity = await factory.Services.GetRequiredService<IInstallationIdentity>().ReadAsync(default);
+            var allocation = factory.Services.GetRequiredService<IStoreAllocation>();
+            var lateEnsure = await allocation.EnsureAsync(identity, another, exact.Snapshot, default);
+            Assert.AreEqual(StoreAllocationObservation.Missing, lateEnsure);
         }
     }
 

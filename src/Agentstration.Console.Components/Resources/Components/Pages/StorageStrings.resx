@@ -318,4 +318,35 @@
   <data name="Store.Binding.Pending" xml:space="preserve"><value>The Store is reserved. Apply again to check provisioning.</value></data>
   <data name="Store.Binding.Forbidden" xml:space="preserve"><value>You do not have access to this Store binding.</value></data>
   <data name="Store.Binding.Conflict" xml:space="preserve"><value>The binding conflicts with an existing reservation or allocation.</value></data>
+  <data name="Store.Retirement.Title" xml:space="preserve"><value>Store lifecycle</value></data>
+  <data name="Store.Retirement.Status" xml:space="preserve"><value>Status</value></data>
+  <data name="Store.Retirement.Ownership" xml:space="preserve"><value>Ownership</value></data>
+  <data name="Store.Retirement.References" xml:space="preserve"><value>Active references</value></data>
+  <data name="Store.Retirement.Removal" xml:space="preserve"><value>Removal guarantee</value></data>
+  <data name="Store.Retirement.RetainUntil" xml:space="preserve"><value>Retain until</value></data>
+  <data name="Store.Retirement.Inspect" xml:space="preserve"><value>Check retirement eligibility</value></data>
+  <data name="Store.Retirement.Retire" xml:space="preserve"><value>Retire Store</value></data>
+  <data name="Store.Retirement.Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Store.Retirement.Confirm" xml:space="preserve"><value>Retirement revokes access and removes the managed space according to the provider guarantee.</value></data>
+  <data name="Store.Retirement.ConfirmAction" xml:space="preserve"><value>Confirm retirement</value></data>
+  <data name="Store.Retirement.Error" xml:space="preserve"><value>The Store lifecycle action could not complete.</value></data>
+  <data name="Store.Retirement.Owner.Manual" xml:space="preserve"><value>Managed from this scope</value></data>
+  <data name="Store.Retirement.Owner.Shared" xml:space="preserve"><value>Shared binding</value></data>
+  <data name="Store.Retirement.Owner.Private" xml:space="preserve"><value>Private binding</value></data>
+  <data name="Store.Retirement.Guarantee.None" xml:space="preserve"><value>Provider removal unavailable</value></data>
+  <data name="Store.Retirement.Guarantee.Logical" xml:space="preserve"><value>Logical removal</value></data>
+  <data name="Store.Retirement.Guarantee.ActiveData" xml:space="preserve"><value>Active data removal</value></data>
+  <data name="Store.Retirement.Block.confirmed" xml:space="preserve"><value>Removal is confirmed.</value></data>
+  <data name="Store.Retirement.Block.unsupported" xml:space="preserve"><value>This Store has no compatible removal capability.</value></data>
+  <data name="Store.Retirement.Block.referenced" xml:space="preserve"><value>An authorized reference still uses this Store.</value></data>
+  <data name="Store.Retirement.Block.retained" xml:space="preserve"><value>The retention policy or retained history still protects this Store.</value></data>
+  <data name="Store.Retirement.Block.pending" xml:space="preserve"><value>Retirement is in progress.</value></data>
+  <data name="Store.Retirement.State.Accepted" xml:space="preserve"><value>Reserved</value></data>
+  <data name="Store.Retirement.State.Validating" xml:space="preserve"><value>Validating</value></data>
+  <data name="Store.Retirement.State.Creating" xml:space="preserve"><value>Provisioning</value></data>
+  <data name="Store.Retirement.State.Updating" xml:space="preserve"><value>Updating</value></data>
+  <data name="Store.Retirement.State.Succeeded" xml:space="preserve"><value>Ready</value></data>
+  <data name="Store.Retirement.State.Failed" xml:space="preserve"><value>Unavailable</value></data>
+  <data name="Store.Retirement.State.Deleting" xml:space="preserve"><value>Retiring</value></data>
+  <data name="Store.Retirement.State.Canceled" xml:space="preserve"><value>Retired</value></data>
 </root>

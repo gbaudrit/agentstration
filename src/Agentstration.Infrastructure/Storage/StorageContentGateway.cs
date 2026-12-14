@@ -19,7 +19,8 @@ public sealed class StorageContentGateway(
     IStorageResolver resolver, IResourceStore resources, ICurrentRequestContext current,
     IAuthorizationService authorization,
     LocalStorageObjectProvider local, StorageAscRemoteAdapter remote, IDataProtectionProvider protection,
-    TimeProvider clock, StorageContentOptions? options = null, StoreBindingService? storeBindings = null) : IStorageContentGateway
+    TimeProvider clock, StorageContentOptions? options = null, StoreBindingService? storeBindings = null,
+    StoreRetirementService? retirement = null) : IStorageContentGateway
 {
     private readonly StorageContentOptions limits = options ?? new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -146,7 +147,22 @@ public sealed class StorageContentGateway(
             var authorizationRevision = AscValidation.Digest(JsonSerializer.SerializeToUtf8Bytes(new
             { target.Consumer.ConsumerScopeRef, context.Reference.Generation, policy }, Json));
             var access = new AscAccessContext(store, subject, authorizationRevision, policy);
-            return await operation(context, access, type, deadline.Token);
+            if (target.ManagedStore is not { } selected || retirement is null)
+                return await operation(context, access, type, deadline.Token);
+            var borrowed = new BorrowedStoreReference(selected.Address, selected.Uid);
+            var lease = new StoreUseLease(Guid.NewGuid(), clock.GetUtcNow().AddMinutes(1));
+            await retirement.AcquireUseAsync(borrowed, target.Consumer.ConsumerScopeRef, lease, deadline.Token);
+            try
+            {
+                return await operation(context, access, type, deadline.Token);
+            }
+            finally
+            {
+                using var release = new CancellationTokenSource(TimeSpan.FromSeconds(2), clock);
+                try { await retirement.ReleaseUseAsync(borrowed, lease.GrantUid, release.Token); }
+                catch (Exception exception) when (exception is ResourceConcurrencyException or OperationCanceledException)
+                { /* The persisted short-lived grant expires if release loses a race or times out. */ }
+            }
         }
         catch (AscException exception)
         {

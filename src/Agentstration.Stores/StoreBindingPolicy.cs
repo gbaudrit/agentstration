@@ -8,7 +8,8 @@ public enum StoreVisibility { Private, Shared }
 public enum StoreLifetime { Durable, Contextual }
 
 public sealed record StoreBindingPolicy(StoreVisibility Visibility, StoreLifetime Lifetime, InitiatorIsolationMode Isolation,
-    LogicalContextKind? ContextScope = null, StoreDeletionGuarantee MinimumRemoval = StoreDeletionGuarantee.None);
+    LogicalContextKind? ContextScope = null, StoreDeletionGuarantee MinimumRemoval = StoreDeletionGuarantee.None,
+    DateTimeOffset? RetainUntil = null, bool RetireOnExpiry = false);
 
 public sealed record StoreBindingResolutionContext(InstanceOwner Owner, Guid BindingUid,
     IReadOnlyList<LogicalContextIdentity> Contexts, InitiatorIdentity? Initiator, InitiatorRun? Occurrence);
@@ -21,6 +22,7 @@ public static class StoreBindingIdentity
         if (installation.Value == Guid.Empty || admitted.Owner.Uid == Guid.Empty || string.IsNullOrWhiteSpace(admitted.Owner.Kind)
             || admitted.BindingUid == Guid.Empty || !Enum.IsDefined(policy.Visibility) || !Enum.IsDefined(policy.Lifetime)
             || !Enum.IsDefined(policy.Isolation) || !Enum.IsDefined(policy.MinimumRemoval)
+            || policy.RetireOnExpiry && (policy.RetainUntil is null || policy.MinimumRemoval == StoreDeletionGuarantee.None)
             || (policy.Lifetime == StoreLifetime.Contextual) != (policy.ContextScope is not null))
             throw Invalid();
         LogicalContextIdentity? context = null;

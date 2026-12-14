@@ -318,4 +318,35 @@
   <data name="Store.Binding.Pending" xml:space="preserve"><value>Le Store est réservé. Appliquez à nouveau la liaison pour vérifier le provisionnement.</value></data>
   <data name="Store.Binding.Forbidden" xml:space="preserve"><value>Vous ne disposez pas des droits requis pour cette liaison.</value></data>
   <data name="Store.Binding.Conflict" xml:space="preserve"><value>La liaison est incompatible avec une réservation ou un espace de stockage existant.</value></data>
+  <data name="Store.Retirement.Title" xml:space="preserve"><value>Cycle de vie du Store</value></data>
+  <data name="Store.Retirement.Status" xml:space="preserve"><value>État</value></data>
+  <data name="Store.Retirement.Ownership" xml:space="preserve"><value>Propriété</value></data>
+  <data name="Store.Retirement.References" xml:space="preserve"><value>Références actives</value></data>
+  <data name="Store.Retirement.Removal" xml:space="preserve"><value>Garantie de suppression</value></data>
+  <data name="Store.Retirement.RetainUntil" xml:space="preserve"><value>Conserver jusqu’au</value></data>
+  <data name="Store.Retirement.Inspect" xml:space="preserve"><value>Vérifier si le retrait est possible</value></data>
+  <data name="Store.Retirement.Retire" xml:space="preserve"><value>Retirer le Store</value></data>
+  <data name="Store.Retirement.Cancel" xml:space="preserve"><value>Annuler</value></data>
+  <data name="Store.Retirement.Confirm" xml:space="preserve"><value>Le retrait révoque les accès et supprime l’espace géré selon les garanties du fournisseur.</value></data>
+  <data name="Store.Retirement.ConfirmAction" xml:space="preserve"><value>Confirmer le retrait</value></data>
+  <data name="Store.Retirement.Error" xml:space="preserve"><value>L’action sur le cycle de vie du Store a échoué.</value></data>
+  <data name="Store.Retirement.Owner.Manual" xml:space="preserve"><value>Géré depuis ce périmètre</value></data>
+  <data name="Store.Retirement.Owner.Shared" xml:space="preserve"><value>Liaison partagée</value></data>
+  <data name="Store.Retirement.Owner.Private" xml:space="preserve"><value>Liaison privée</value></data>
+  <data name="Store.Retirement.Guarantee.None" xml:space="preserve"><value>Suppression indisponible chez le fournisseur</value></data>
+  <data name="Store.Retirement.Guarantee.Logical" xml:space="preserve"><value>Suppression logique</value></data>
+  <data name="Store.Retirement.Guarantee.ActiveData" xml:space="preserve"><value>Suppression des données actives</value></data>
+  <data name="Store.Retirement.Block.confirmed" xml:space="preserve"><value>La suppression est confirmée.</value></data>
+  <data name="Store.Retirement.Block.unsupported" xml:space="preserve"><value>Ce Store ne dispose pas d’une capacité de suppression compatible.</value></data>
+  <data name="Store.Retirement.Block.referenced" xml:space="preserve"><value>Une référence autorisée utilise encore ce Store.</value></data>
+  <data name="Store.Retirement.Block.retained" xml:space="preserve"><value>La politique de rétention ou l’historique conservé protège encore ce Store.</value></data>
+  <data name="Store.Retirement.Block.pending" xml:space="preserve"><value>Le retrait est en cours.</value></data>
+  <data name="Store.Retirement.State.Accepted" xml:space="preserve"><value>Réservé</value></data>
+  <data name="Store.Retirement.State.Validating" xml:space="preserve"><value>Validation</value></data>
+  <data name="Store.Retirement.State.Creating" xml:space="preserve"><value>Provisionnement</value></data>
+  <data name="Store.Retirement.State.Updating" xml:space="preserve"><value>Mise à jour</value></data>
+  <data name="Store.Retirement.State.Succeeded" xml:space="preserve"><value>Prêt</value></data>
+  <data name="Store.Retirement.State.Failed" xml:space="preserve"><value>Indisponible</value></data>
+  <data name="Store.Retirement.State.Deleting" xml:space="preserve"><value>Retrait en cours</value></data>
+  <data name="Store.Retirement.State.Canceled" xml:space="preserve"><value>Retiré</value></data>
 </root>

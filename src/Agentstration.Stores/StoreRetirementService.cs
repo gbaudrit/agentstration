@@ -1,0 +1,161 @@
+using Agentstration.Identity.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+
+namespace Agentstration.Stores;
+
+public sealed record StoreRetirementPreview(string State, StoreDeletionGuarantee Guarantee, int ActiveReferences,
+    DateTimeOffset? RetainUntil, bool CanRetire, string? BlockReason);
+
+public sealed class StoreRetirementService(StoreService stores, StoreProfileManagementService profiles, IInstallationIdentity installation,
+    IResourceScopeOperations scopes, IResourceAccessPolicyService access, IResourceStore resources, IRequestContextScopeFactory requestScopes,
+    IStoreAllocation allocation, TimeProvider clock)
+{
+    public async Task ReconcileExpiredAsync(CancellationToken ct)
+    {
+        using var system = requestScopes.PushSystem();
+        var now = clock.GetUtcNow();
+        const int pageSize = 100;
+        for (var skip = 0; ; skip += pageSize)
+        {
+            var page = await resources.ListAsync<StoreResource>(StoreResourceKinds.Store, skip, pageSize, ct);
+            foreach (var stored in page)
+            {
+                var store = stored.Value;
+                if (store.ScopeRef is not { } scope || store.Status.ProvisioningState == ProvisioningState.Canceled
+                    || store.Provisioning?.Policy is not { RetireOnExpiry: true, RetainUntil: { } due } || due > now)
+                    continue;
+                try { await RetireAsync(new(scope, store.Namespace, store.Kind, store.Name), stored.ETag, ct); }
+                catch (Exception exception) when (exception is StoreException or ResourceConcurrencyException)
+                { /* An active grant, changed state or unavailable provider is reconsidered on a later pass. */ }
+            }
+            if (page.Count < pageSize) return;
+        }
+    }
+
+    public async Task<StoreRetirementPreview> PreviewAsync(ScopedResourceAddress address, CancellationToken ct)
+    {
+        var stored = await stores.GetAsync(address.ScopeRef, address.Namespace, address.Name, ct);
+        var profile = await ProfileAsync(stored.Value, ct);
+        return Eligibility(stored.Value, profile, clock.GetUtcNow());
+    }
+
+    public async Task<StoredResource<StoreResource>> RetireAsync(ScopedResourceAddress address, string? etag, CancellationToken ct)
+    {
+        var stored = await stores.GetAsync(address.ScopeRef, address.Namespace, address.Name, ct);
+        if (etag is null || stored.ETag != etag)
+            throw new StoreException("store_revision_conflict", "Refresh the Store before retirement.", 409);
+
+        return await scopes.WriteAsync(stored.Value, address.ScopeRef, AuthorizationPermissions.ResourcesDelete, async token =>
+        {
+            var store = stored.Value;
+            if (store.Status.ProvisioningState == ProvisioningState.Canceled) return stored;
+            var profile = await ProfileAsync(store, token);
+            var now = clock.GetUtcNow();
+            var eligibility = Eligibility(store, profile, now);
+            if (!eligibility.CanRetire)
+                throw new StoreException("store_retirement_" + eligibility.BlockReason, "The Store is not eligible for retirement.", 409);
+            var identity = await installation.ReadAsync(token);
+            var intent = store.Provisioning!;
+            var fenced = await resources.PutExactAsync(address.ScopeRef, store with
+            {
+                Definition = store.Definition with { Enabled = false },
+                Status = store.Status with { ProvisioningState = ProvisioningState.Deleting },
+                Provisioning = intent with { Observation = "retirement-in-progress", RetryAfter = now.AddMinutes(1), UseLeases = [] }
+            }, stored.ETag, ifNoneMatch: false, token);
+            var result = await allocation.DeleteAsync(identity, fenced.Value, profile, token);
+            var removed = result == StoreAllocationObservation.Deleted;
+            return await resources.PutExactAsync(address.ScopeRef, fenced.Value with
+            {
+                Status = fenced.Value.Status with { ProvisioningState = removed ? ProvisioningState.Canceled : ProvisioningState.Deleting },
+                Provisioning = fenced.Value.Provisioning! with
+                {
+                    Observation = removed ? "retired" : "retirement-uncertain",
+                    RetryAfter = removed ? null : clock.GetUtcNow().AddSeconds(2)
+                }
+            }, fenced.ETag, ifNoneMatch: false, token);
+        }, ct);
+    }
+
+    public async Task AcquireUseAsync(BorrowedStoreReference reference, ResourceScopeRef consumer,
+        StoreUseLease grant, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        if (grant.GrantUid == Guid.Empty || grant.ExpiresAt <= now)
+            throw new StoreException("store_use_grant_invalid", "The Store use grant is invalid.");
+        var address = reference.Address;
+        for (var attempt = 0; ; attempt++)
+        {
+            var stored = await stores.GetAsync(address.ScopeRef, address.Namespace, address.Name, ct);
+            var store = stored.Value;
+            if (store.Uid != reference.Uid || store.Provisioning is not { } intent
+                || !store.Definition.Enabled || store.Status.ProvisioningState != ProvisioningState.Succeeded)
+                throw new StoreException("store_use_unavailable", "The Store does not accept a new use grant.", 409);
+            var permission = await access.EvaluateAsync(new(store.Uid, address.ScopeRef, store.Namespace, store.Kind, store.Generation),
+                consumer, ResourceAccessAction.Use, ct);
+            if (!permission.Allowed)
+                throw new StoreException("store_use_denied", "The Store is unavailable to the current scope.", 403);
+            var retained = intent.UseLeases.Where(item => item.GrantUid != grant.GrantUid && IsActive(item, now)).ToArray();
+            if (retained.Length >= 512)
+                throw new StoreException("store_use_capacity", "The Store has reached its concurrent reference limit.", 409);
+            try
+            {
+                using var system = requestScopes.PushSystem();
+                await resources.PutExactAsync(address.ScopeRef, store with
+                { Provisioning = intent with { UseLeases = [.. retained, grant] } }, stored.ETag, false, ct);
+                return;
+            }
+            catch (ResourceConcurrencyException) when (attempt < 5) { }
+        }
+    }
+
+    public async Task ReleaseUseAsync(BorrowedStoreReference reference, Guid grant, CancellationToken ct)
+    {
+        var address = reference.Address;
+        using var system = requestScopes.PushSystem();
+        for (var attempt = 0; ; attempt++)
+        {
+            var stored = await resources.GetExactAsync<StoreResource>(address, ct);
+            if (stored?.Value is not { } store || store.Uid != reference.Uid || store.Provisioning is not { } intent
+                || intent.UseLeases.All(item => item.GrantUid != grant))
+                return;
+            try
+            {
+                await resources.PutExactAsync(address.ScopeRef, store with
+                { Provisioning = intent with { UseLeases = intent.UseLeases.Where(item => item.GrantUid != grant).ToArray() } },
+                    stored.ETag, false, ct);
+                return;
+            }
+            catch (ResourceConcurrencyException) when (attempt < 5) { }
+        }
+    }
+
+    private async Task<StoreProfileSnapshot> ProfileAsync(StoreResource store, CancellationToken ct)
+    {
+        if (store.Definition.ProfileVersion is not { } reference)
+            throw new StoreException("store_profile_version_unavailable", "The Store does not have an exact profile publication.", 409);
+        return (await profiles.ResolveForRetirementAsync(reference, new(store.ScopeRef!.Value, store.Address), ct)).Snapshot;
+    }
+
+    private static StoreRetirementPreview Eligibility(StoreResource store, StoreProfileSnapshot profile, DateTimeOffset now)
+    {
+        var intent = store.Provisioning;
+        var guarantee = profile.Implementation.DeletionGuarantee;
+        var grants = intent?.UseLeases.Count(lease => IsActive(lease, now)) ?? 0;
+        var retainUntil = intent?.Policy?.RetainUntil;
+        var state = store.Status.ProvisioningState;
+        var reason = state switch
+        {
+            ProvisioningState.Canceled => "confirmed",
+            _ when intent?.RequiresEnsure != true || guarantee == StoreDeletionGuarantee.None => "unsupported",
+            _ when grants > 0 => "referenced",
+            _ when retainUntil > now || store.ModelRevisions.Count > 0 => "retained",
+            ProvisioningState.Deleting when intent.RetryAfter > now => "pending",
+            _ => null
+        };
+        return new(intent?.Observation ?? "unobserved", guarantee, grants, retainUntil, reason is null, reason);
+    }
+
+    private static bool IsActive(StoreUseLease lease, DateTimeOffset now) => lease.ExpiresAt is null || lease.ExpiresAt > now;
+}

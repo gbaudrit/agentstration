@@ -29,6 +29,10 @@ internal sealed class StoreAllocationAdapter(StorageAscRemoteAdapter remote, Loc
         StoreProfileSnapshot profile, CancellationToken cancellationToken) =>
         ExecuteAsync(AscStoreLifecycle.Inspect, installation, store, profile, cancellationToken);
 
+    public Task<StoreAllocationObservation> DeleteAsync(InstallationUid installation, StoreResource store,
+        StoreProfileSnapshot profile, CancellationToken cancellationToken) =>
+        ExecuteAsync(AscStoreLifecycle.Delete, installation, store, profile, cancellationToken);
+
     private async Task<StoreAllocationObservation> ExecuteAsync(string operation, InstallationUid installation,
         StoreResource store, StoreProfileSnapshot profile, CancellationToken ct)
     {
@@ -44,7 +48,8 @@ internal sealed class StoreAllocationAdapter(StorageAscRemoteAdapter remote, Loc
 
         try
         {
-            if (profile.Implementation.Extension is null && profile.StoreType == StoreProfileImplementationResolver.Local)
+            if (profile.Implementation.Extension is null && (profile.StoreType == StoreProfileImplementationResolver.Local
+                || profile.StoreType == StoreProfileImplementationResolver.RetirableLocal))
                 return await LocalAsync(operation, installation, store, profile, digest, ct);
 
             var address = new ScopedResourceAddress(owner, store.Namespace, LocatorKind, store.Uid.ToString("N"));
@@ -65,6 +70,7 @@ internal sealed class StoreAllocationAdapter(StorageAscRemoteAdapter remote, Loc
                 AscStoreLifecycleStatus.Missing => StoreAllocationObservation.Missing,
                 AscStoreLifecycleStatus.Conflict => StoreAllocationObservation.Conflict,
                 AscStoreLifecycleStatus.Unavailable => StoreAllocationObservation.Unavailable,
+                AscStoreLifecycleStatus.Deleted => StoreAllocationObservation.Deleted,
                 _ => StoreAllocationObservation.Uncertain
             };
         }
@@ -115,23 +121,51 @@ internal sealed class StoreAllocationAdapter(StorageAscRemoteAdapter remote, Loc
         var partition = LocalPartition(installation, store.Uid, profile.Storage);
         var directory = local.DirectoryFor(partition);
         var receipt = LocalStoragePaths.Checked(Path.Combine(directory, "store-configuration.json"));
-        if (!File.Exists(receipt))
+        if (operation == AscStoreLifecycle.Inspect && !Directory.Exists(directory)) return StoreAllocationObservation.Missing;
+        if (operation != AscStoreLifecycle.Inspect) _ = local.EnsureDirectoryFor(partition);
+        await using var fence = await LocalStorageObjectProvider.LockAsync(directory, ct);
+        var retired = LocalStorageObjectProvider.RetiredPath(directory);
+        var tombstone = File.Exists(retired);
+        if (tombstone && operation != AscStoreLifecycle.Delete) return StoreAllocationObservation.Missing;
+        if (File.Exists(receipt))
         {
-            if (operation == AscStoreLifecycle.Inspect) return StoreAllocationObservation.Missing;
-            _ = local.EnsureDirectoryFor(partition);
-            var temporary = Path.Combine(directory, ".store-" + Guid.NewGuid().ToString("N"));
-            try
-            {
-                await File.WriteAllTextAsync(temporary, digest, ct);
-                try { File.Move(temporary, receipt); }
-                catch (IOException) when (File.Exists(receipt)) { }
-            }
-            finally { File.Delete(temporary); }
+            if (!await HasDigestAsync(receipt, digest, ct)) return StoreAllocationObservation.Conflict;
+            if (operation != AscStoreLifecycle.Delete) return StoreAllocationObservation.Ready;
         }
-        var info = new FileInfo(LocalStoragePaths.Checked(receipt));
-        if (!info.Exists) return StoreAllocationObservation.Missing;
-        return info.Length == digest.Length && await File.ReadAllTextAsync(receipt, ct) == digest
-            ? StoreAllocationObservation.Ready : StoreAllocationObservation.Conflict;
+        else if (operation == AscStoreLifecycle.Ensure)
+        {
+            await WriteMarkerAsync(receipt, digest, ct);
+            return StoreAllocationObservation.Ready;
+        }
+        if (operation == AscStoreLifecycle.Inspect) return StoreAllocationObservation.Missing;
+
+        if (tombstone && !await HasDigestAsync(retired, digest, ct)) return StoreAllocationObservation.Conflict;
+        if (!tombstone) await WriteMarkerAsync(retired, digest, ct);
+        File.Delete(LocalStoragePaths.Checked(Path.Combine(directory, "objects.json")));
+        foreach (var abandoned in Directory.EnumerateFiles(directory, "*.tmp")
+                     .Where(path => Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out _)))
+            File.Delete(LocalStoragePaths.Checked(abandoned));
+        File.Delete(receipt);
+        return StoreAllocationObservation.Deleted;
+    }
+
+    private static async Task<bool> HasDigestAsync(string path, string digest, CancellationToken ct) =>
+        new FileInfo(LocalStoragePaths.Checked(path)).Length == digest.Length && await File.ReadAllTextAsync(path, ct) == digest;
+
+    private static async Task WriteMarkerAsync(string path, string digest, CancellationToken ct)
+    {
+        var temporary = path + "." + Guid.NewGuid().ToString("N");
+        try
+        {
+            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096,
+                FileOptions.Asynchronous | FileOptions.WriteThrough))
+            {
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(digest), ct);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, path);
+        }
+        finally { File.Delete(temporary); }
     }
 
     internal static StorageRevisionReference LocalPartition(InstallationUid installation, Guid storeUid, StorageRevisionReference storage)

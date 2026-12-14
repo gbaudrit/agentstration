@@ -17,6 +17,8 @@ public interface IStoresClient
     Task<StoreProfileVersionResource> GetProfileVersionAsync(ScopedResourceAddress profile, string version, CancellationToken ct);
     Task<StoreBindingPreview> PreviewBindingAsync(ManualStoreBindingRequest request, CancellationToken ct);
     Task<StoreResource> ApplyBindingAsync(ManualStoreBindingRequest request, CancellationToken ct);
+    Task<StoreRetirementPreview> GetRetirementAsync(ScopedResourceAddress address, CancellationToken ct);
+    Task<ResourceSnapshot<StoreResource>> RetireAsync(ScopedResourceAddress address, string etag, CancellationToken ct);
     Task<ResourceSnapshot<StoreResource>> AdoptAsync(ScopedResourceAddress address, AdoptStoreModelRequest request, string etag, CancellationToken ct);
 }
 
@@ -52,6 +54,12 @@ public sealed class StoresApiClient(HttpClient httpClient) : IStoresClient
 
     public Task<StoreResource> ApplyBindingAsync(ManualStoreBindingRequest request, CancellationToken ct) =>
         PostBindingAsync<StoreResource>("api/stores/bindings", request, ct);
+
+    public Task<StoreRetirementPreview> GetRetirementAsync(ScopedResourceAddress address, CancellationToken ct) =>
+        ApiResponse.ReadAsync<StoreRetirementPreview>(httpClient, Path(address, "/retirement"), ct);
+
+    public Task<ResourceSnapshot<StoreResource>> RetireAsync(ScopedResourceAddress address, string etag, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, Path(address, "/retirement"), null, etag, ct);
 
     private async Task<T> PostBindingAsync<T>(string path, ManualStoreBindingRequest request, CancellationToken ct)
     {

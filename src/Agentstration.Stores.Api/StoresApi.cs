@@ -73,6 +73,22 @@ public static class StoresApi
             .Produces<StoreResource>().Produces<StoreResource>(StatusCodes.Status202Accepted)
             .WithSummary("Recover the exact Store reservation or observe a ready allocation")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapGet("/{name}/retirement", (string scopeRef, string? resourceNamespace, string name,
+            StoreRetirementService retirement, CancellationToken ct) => ExecuteAsync(async () => Results.Ok(
+                await retirement.PreviewAsync(new(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace),
+                    StoreResourceKinds.Store, name), ct))))
+            .Produces<StoreRetirementPreview>().WithSummary("Read Store retention and retirement eligibility")
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapPost("/{name}/retirement", (string scopeRef, string? resourceNamespace, string name, HttpContext http,
+            StoreRetirementService retirement, CancellationToken ct) => ExecuteAsync(async () =>
+            {
+                var store = await retirement.RetireAsync(new(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace),
+                    StoreResourceKinds.Store, name), http.Request.Headers.IfMatch.FirstOrDefault(), ct);
+                return Result(store, http.Response, store.Value.Status.ProvisioningState == ProvisioningState.Deleting
+                    ? StatusCodes.Status202Accepted : StatusCodes.Status200OK);
+            }))
+            .Produces<StoreResource>().Produces<StoreResource>(StatusCodes.Status202Accepted).WithSummary("Retire the exact Store")
+            .RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
 
         group.MapPost("/{name}/adopt", (string scopeRef, string? resourceNamespace, string name, AdoptStoreModelRequest body,
             HttpContext http, StoreService spaces, CancellationToken ct) => ExecuteAsync(async () => Result(

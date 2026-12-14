@@ -106,6 +106,7 @@ public sealed class LocalStorageObjectProvider(LocalStoragePaths paths, TimeProv
 
     private async Task<State> ReadStateAsync(string directory, CancellationToken cancellationToken)
     {
+        AscValidation.Require(!File.Exists(RetiredPath(directory)), "forbidden", "The Store allocation has been retired.");
         var path = LocalStoragePaths.Checked(Path.Combine(directory, "objects.json"));
         if (!File.Exists(path)) return new(new(StringComparer.Ordinal), new(StringComparer.Ordinal));
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
@@ -149,7 +150,7 @@ public sealed class LocalStorageObjectProvider(LocalStoragePaths paths, TimeProv
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    private static async Task<FileStream> LockAsync(string directory, CancellationToken cancellationToken)
+    internal static async Task<FileStream> LockAsync(string directory, CancellationToken cancellationToken)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -159,6 +160,8 @@ public sealed class LocalStorageObjectProvider(LocalStoragePaths paths, TimeProv
             catch (IOException) when (attempt < 100) { await Task.Delay(TimeSpan.FromMilliseconds(20), cancellationToken); }
         }
     }
+
+    internal static string RetiredPath(string directory) => LocalStoragePaths.Checked(Path.Combine(directory, "retired-store"));
 
     private async Task<Entry> FindAsync(StorageRevisionReference storage, AscAccessContext context,
         string key, string? version, CancellationToken cancellationToken)
