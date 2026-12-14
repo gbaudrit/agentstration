@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Agentstration.ResourceManagement;
 using Agentstration.Stores;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -96,7 +97,7 @@ internal sealed class DataMaterializationBootstrapResourceHandler(DataMaterializ
 
 internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMaterializationService materializations,
     DataMaterializationBindingService bindings, StorageManagementService storages,
-    ISchemaBindingResolver schemaBindings, StoreProfileManagementService profiles) : IBootstrapResourceHandler
+    ISchemaBindingResolver schemaBindings, StoreProfileManagementService profiles, StoreBindingService allocation) : IBootstrapResourceHandler
 {
     public string Kind => StoreResourceKinds.Store;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
@@ -108,7 +109,17 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
         var declared = Parse(resource);
         var scope = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
         var ns = resource.Metadata.Namespace;
-        var storage = declared.Storage.Address(StorageResourceKinds.Storage, scope, ns);
+        if (declared.StoreProfile is { } profile)
+        {
+            var existing = await FindAsync(scope, ns, resource.Metadata.Name, ct);
+            var selected = await ReadProfileAsync(profile, scope, ns, planning, ct);
+            if (existing is not null)
+                return new(selected is not null && existing.Definition.ProfileVersion == StoreProfileManagementService.Reference(selected)
+                    && MatchesCollections(existing, declared, selected.Snapshot.Storage.Storage)
+                    ? BootstrapResourceDisposition.Skip : BootstrapResourceDisposition.Conflict);
+            return WorkspaceBootstrapResource.Created(planning, Kind, resource.Metadata.Name, ns, resource);
+        }
+        var storage = declared.Storage!.Address(StorageResourceKinds.Storage, scope, ns);
         if (await storages.GetExactAsync(storage.ScopeRef, storage.Namespace, storage.Name, ct) is null && !Planned(planning, storage, scope))
             throw new InvalidOperationException("bootstrap_store_storage_unavailable");
         var previous = await FindAsync(scope, ns, resource.Metadata.Name, ct);
@@ -149,13 +160,31 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
         var declared = Parse(resource);
         var scope = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
         var ns = resource.Metadata.Namespace;
-        var storage = declared.Storage.Address(StorageResourceKinds.Storage, scope, ns);
+        if (declared.StoreProfile is { } profile)
+        {
+            var selected = await ReadProfileAsync(profile, scope, ns, null, ct)
+                ?? throw new InvalidOperationException("bootstrap_store_profile_version_unavailable");
+            var profileReference = StoreProfileManagementService.Reference(selected);
+            var existing = await FindAsync(scope, ns, resource.Metadata.Name, ct);
+            if (existing is not null && (existing.Definition.ProfileVersion != profileReference
+                || !MatchesCollections(existing, declared, selected.Snapshot.Storage.Storage)))
+                return BootstrapResourceApplyResult.Conflict;
+            var stored = existing is null
+                ? await spaces.CreateAsync(new(resource.Metadata.Name, declared.DisplayName, scope, ns,
+                    declared.Description, declared.Collections, ProfileVersion: profileReference), ct)
+                : await spaces.GetAsync(scope, ns, resource.Metadata.Name, ct);
+            var ready = await allocation.ReconcileManualAsync(stored, ct);
+            if (ready.Value.Status.ProvisioningState != ProvisioningState.Succeeded)
+                throw new InvalidOperationException("bootstrap_store_provisioning_not_ready");
+            return existing is null ? BootstrapResourceApplyResult.Created : BootstrapResourceApplyResult.Skipped;
+        }
+        var storage = declared.Storage!.Address(StorageResourceKinds.Storage, scope, ns);
         var physical = (await storages.GetExactAsync(storage.ScopeRef, storage.Namespace, storage.Name, ct))?.Value
             ?? throw new InvalidOperationException("bootstrap_store_storage_unavailable");
         var reference = new StorageRevisionReference(storage, physical.Uid, physical.Generation, StorageDigests.Binding(physical.Definition));
         var previous = await FindAsync(scope, ns, resource.Metadata.Name, ct);
         var choices = await profiles.ListStoreTypesAsync(reference, scope, ns, ct);
-        var choice = choices.SingleOrDefault(option => option.Type.ContributionId == declared.StoreType.Id
+        var choice = choices.SingleOrDefault(option => option.Type.ContributionId == declared.StoreType!.Id
             && option.Type.Version == declared.StoreType.Version)
             ?? throw new InvalidOperationException("bootstrap_store_type_unavailable");
         var create = new CreateStoreRequest(resource.Metadata.Name, declared.DisplayName, scope, ns, declared.Description,
@@ -199,10 +228,34 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
         catch (StoreException error) when (error.Code == "store_not_found") { return null; }
     }
 
-    private static Declaration Parse(BootstrapResourceDocument resource) =>
-        resource.Definition.Deserialize<Declaration>(JsonSerializerOptions.Web) is { StoreType: not null } definition
-            && !string.IsNullOrWhiteSpace(definition.StoreType.Id) && !string.IsNullOrWhiteSpace(definition.StoreType.Version)
-        ? definition : throw new InvalidOperationException("bootstrap_store_type_required");
+    private async Task<StoreProfileVersionResource?> ReadProfileAsync(ProfileSelection profile, ResourceScopeRef scope,
+        ResourceNamespace ns, BootstrapPlanningContext? planned, CancellationToken ct)
+    {
+        var address = new ScopedResourceAddress(profile.ScopeRef ?? scope, profile.Namespace ?? ns, StoreProfileKinds.Definition, profile.Name);
+        try { return (await profiles.GetVersionAsync(address.ScopeRef, address.Namespace, address.Name, profile.Version, ct)).Value; }
+        catch (StoreException error) when (planned is not null
+            && error.Code is "store_profile_not_found" or "store_profile_version_unavailable")
+        {
+            if (address.ScopeRef == scope && planned.TryGetDocument(address.Kind, address.Name, address.Namespace.Value, out var document)
+                && ResourceManifestSerializer.FromJson<StoreProfileBootstrapResourceHandler.Declaration>(document.Definition.GetRawText()).Publish == profile.Version)
+                return null;
+            throw;
+        }
+    }
+
+    private static Declaration Parse(BootstrapResourceDocument resource)
+    {
+        var definition = ResourceManifestSerializer.FromJson<Declaration>(resource.Definition.GetRawText());
+        if (definition is { StoreProfile: not null, Storage: null, StoreType: null, Materialization: null })
+        {
+            SchemaManagementService.ValidatePublicationVersion(definition.StoreProfile.Version);
+            return definition;
+        }
+        if (definition is { StoreProfile: null, Storage: not null, StoreType: not null }
+            && !string.IsNullOrWhiteSpace(definition.StoreType.Id) && !string.IsNullOrWhiteSpace(definition.StoreType.Version))
+            return definition;
+        throw new InvalidOperationException("bootstrap_store_type_required");
+    }
 
     private static bool MatchesCollections(StoreResource previous, Declaration declared, ScopedResourceAddress storage)
     {
@@ -216,8 +269,9 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
     }
 
     private sealed record StoreTypeSelection(string Id, string Version);
+    private sealed record ProfileSelection(string Name, string Version, ResourceNamespace? Namespace = null, ResourceScopeRef? ScopeRef = null);
 
-    private sealed record Declaration(string DisplayName, BootstrapResourceName Storage, StoreTypeSelection StoreType, BootstrapMaterializationName? Materialization = null,
+    private sealed record Declaration(string DisplayName, BootstrapResourceName? Storage, StoreTypeSelection? StoreType, BootstrapMaterializationName? Materialization = null,
         string? ModelVersion = null, string? Description = null, CreateMaterializationSchema? SharedSchema = null,
-        IReadOnlyList<StoreDocumentCollection>? Collections = null);
+        IReadOnlyList<StoreDocumentCollection>? Collections = null, ProfileSelection? StoreProfile = null);
 }
