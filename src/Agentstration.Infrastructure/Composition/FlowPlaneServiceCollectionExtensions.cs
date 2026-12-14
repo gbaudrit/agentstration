@@ -25,6 +25,9 @@ internal static class FlowPlaneServiceCollectionExtensions
         services.AddSingleton<Agentstration.Flows.Storage.Abstractions.IFlowPayloadPersistence>(provider => provider.GetRequiredService<DirectExecutionPayloadPersistence>());
         services.AddSingleton<Agentstration.Runtime.Abstractions.IRuntimeAssignmentPayloadPersistence>(provider => provider.GetRequiredService<DirectExecutionPayloadPersistence>());
         services.AddSingleton<FlowService>();
+        services.AddSingleton(ScopedFlowPublicationAuthorizer.Publish);
+        services.AddSingleton(ScopedFlowPublicationAuthorizer.Activate);
+        services.AddSingleton<IFlowPublicationAuthorizer, ScopedFlowPublicationAuthorizer>();
         services.AddSingleton<IToolDefinitionFlowResolver, ToolDefinitionFlowResolver>();
         services.AddSingleton<IFlowVersionActivationGuard, ToolDefinitionFlowActivationGuard>();
         services.AddSingleton<IFlowVersionActivationGuard, KnowledgeFlowActivationGuard>();

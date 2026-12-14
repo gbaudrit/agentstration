@@ -185,6 +185,9 @@ internal sealed class StorageFixture
         public ResourceScopeRef TargetScopeRef(ResourceScopeKind kind) => Tenant;
         public Task<IReadOnlyList<ResourceScopeTarget>> ListTargetsAsync(string kind, string permission, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<T> WriteAsync<T>(Resource resource, ResourceScopeRef scopeRef, string permission, Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken) => operation(cancellationToken);
+        public Task<T> WriteWithPermissionsAsync<T>(Resource resource, ResourceScopeRef scopeRef, IReadOnlyList<string> permissions,
+            Func<IReadOnlyList<string>, CancellationToken, Task<T>> operation, CancellationToken cancellationToken) =>
+            operation(permissions, cancellationToken);
         public Task<T> WriteAsync<T>(string kind, ResourceScopeRef scopeRef, string permission, Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken) => operation(cancellationToken);
         public Task<ResolvedResourceScope?> ResolveAsync(ResourceScopeRef scopeRef, CancellationToken cancellationToken)
         {

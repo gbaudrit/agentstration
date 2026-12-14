@@ -25,6 +25,11 @@ public interface IFlowVersionActivationGuard
             ? ValidateActivationAsync(new WorkspaceId(ownerScopeRef.TargetId!.Value), version, cancellationToken) : Task.CompletedTask;
 }
 
+public interface IFlowPublicationAuthorizer
+{
+    Task EnsureAllowedAsync(ResourceScopeRef ownerScopeRef, bool publish, bool activate, CancellationToken cancellationToken);
+}
+
 public interface IFlowAgentReferenceResolver
 {
     Task<FlowTargetReference> ResolveAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
@@ -61,7 +66,8 @@ public sealed class FlowService(
     IFlowResourceReferenceResolver? resourceReferenceResolver = null,
     IFlowUsePolicy? usePolicy = null,
     IFlowToolContractResolver? toolContracts = null,
-    Agentstration.Functions.Contracts.ITransformationFunctionResolver? functions = null)
+    Agentstration.Functions.Contracts.ITransformationFunctionResolver? functions = null,
+    IFlowPublicationAuthorizer? publicationAuthorization = null)
 {
     public async Task<Agentstration.Functions.Contracts.ResolvedTransformationFunction> ResolveFunctionAsync(
         Agentstration.Functions.Contracts.FunctionReference reference, ResourceScopeRef consumer, CancellationToken ct)
@@ -305,6 +311,16 @@ public sealed class FlowService(
 
     public async Task<StoredFlowVersion> PublishVersionExactAsync(ResourceScopeRef scopeRef, FlowId id, string version, bool activate, CancellationToken cancellationToken, string? releaseNotes = null)
     {
+        await EnsurePublicationAllowedAsync(scopeRef, publish: true, activate, cancellationToken);
+        return await PublishAuthorizedVersionExactAsync(scopeRef, id, version, activate, releaseNotes, cancellationToken);
+    }
+
+    internal Task EnsurePublicationAllowedAsync(ResourceScopeRef scopeRef, bool publish, bool activate, CancellationToken cancellationToken) =>
+        publicationAuthorization?.EnsureAllowedAsync(scopeRef, publish, activate, cancellationToken) ?? Task.CompletedTask;
+
+    internal async Task<StoredFlowVersion> PublishAuthorizedVersionExactAsync(ResourceScopeRef scopeRef, FlowId id, string version,
+        bool activate, string? releaseNotes, CancellationToken cancellationToken)
+    {
         var stored = await repository.GetExactAsync(scopeRef, id, cancellationToken) ?? throw new FlowNotFoundException(id);
         await EnsureManagerAsync(stored.Value.Governance, cancellationToken);
         if (!string.Equals(stored.Value.Version, version, StringComparison.Ordinal))
@@ -493,6 +509,7 @@ public sealed class FlowService(
 
     public async Task<StoredFlow> ActivateVersionExactAsync(ResourceScopeRef scopeRef, FlowId id, string version, CancellationToken cancellationToken)
     {
+        await EnsurePublicationAllowedAsync(scopeRef, publish: false, activate: true, cancellationToken);
         var stored = await repository.GetExactAsync(scopeRef, id, cancellationToken) ?? throw new FlowNotFoundException(id);
         await EnsureManagerAsync(stored.Value.Governance, cancellationToken);
         var published = await repository.GetVersionExactAsync(scopeRef, id, version, cancellationToken)

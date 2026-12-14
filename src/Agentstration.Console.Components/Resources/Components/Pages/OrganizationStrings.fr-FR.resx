@@ -183,4 +183,10 @@
   <data name="Member.RefreshDraftConflict" xml:space="preserve"><value>Des accès du membre actualisés sont disponibles. Votre rôle et vos saisies d’authentification en cours sont conservés jusqu’à leur abandon.</value></data>
   <data name="Member.Value" xml:space="preserve"><value>Valeur</value></data>
   <data name="Member.OperationUnconfirmed" xml:space="preserve"><value>La modification des accès du membre n’a pas pu être confirmée. Vos saisies sont conservées. Actualisez pour consulter l’état enregistré avant de réessayer.</value></data>
+  <data name="Member.OpenInstanceAdministration" xml:space="preserve">
+    <value>Ouvrir l’administration de l’instance</value>
+  </data>
+  <data name="Member.InstanceAdministrationScope" xml:space="preserve">
+    <value>Passez au contexte Instance pour gérer le rôle de plateforme et les identités de connexion externes de ce principal.</value>
+  </data>
 </root>

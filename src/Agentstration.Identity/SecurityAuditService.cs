@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Agentstration.Identity.Contracts;
+using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 
 namespace Agentstration.Identity;
@@ -7,9 +8,11 @@ namespace Agentstration.Identity;
 public sealed class SecurityAuditService(
     ISecurityAuditStore store,
     ICurrentRequestContext requestContext,
-    IPlatformAuthorizationService platformAuthorization,
+    IScopedAuthorizationService authorization,
     TimeProvider timeProvider) : ISecurityAuditWriter
 {
+    public static ScopedPermissionDefinition ListPermission { get; } = new("security-audit/list", [ResourceScopeKind.Instance]);
+
     public Task WriteAsync(SecurityAuditWrite entry, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(entry.Action);
@@ -33,9 +36,7 @@ public sealed class SecurityAuditService(
 
     public async Task<IReadOnlyList<SecurityAuditEvent>> ListLatestAsync(int limit, CancellationToken cancellationToken)
     {
-        if (requestContext.ActorPrincipalId is not Guid actorPrincipalId
-            || !await platformAuthorization.IsPlatformAdministratorAsync(actorPrincipalId, cancellationToken))
-            throw new AuthorizationDeniedException("platform/admin");
+        await authorization.EnsureAsync(ListPermission.Name, ResourceScopeRef.Instance, cancellationToken);
         return await store.ListLatestAsync(Math.Clamp(limit, 1, 200), cancellationToken);
     }
 }

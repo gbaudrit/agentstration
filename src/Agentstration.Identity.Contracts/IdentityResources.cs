@@ -1,3 +1,5 @@
+using Agentstration.Resources;
+
 namespace Agentstration.Identity.Contracts;
 
 public enum TenantStatus { Active, Disabled }
@@ -158,6 +160,7 @@ public sealed record RequestContext(
     AuthorizationRestriction? Restriction = null)
 {
     public Guid UserId => PrincipalId;
+    public ResourceScopeRef? SignedDelegationScope { get; init; }
 }
 public enum ControlPlaneAccessMode
 {
@@ -169,12 +172,30 @@ public enum ControlPlaneAccessMode
     TenantAdministration = 5
 }
 
+public interface ILocalSessionValidator
+{
+    const string AccountClaim = "agentstration:local_account_id";
+    const string VersionClaim = "agentstration:local_session_version";
+    Task<bool> IsCurrentAsync(Guid principalId, string authenticationVersion, CancellationToken cancellationToken);
+}
+
 public interface ICurrentRequestContext
 {
     bool IsInitialized { get; }
     Guid? ActorPrincipalId => IsInitialized ? Current.PrincipalId : null;
+    AuthorizationRestriction? CredentialRestriction => IsInitialized ? Current.Restriction : null;
+    ResourceScopeRef? SignedDelegationScope => IsInitialized ? Current.SignedDelegationScope : null;
     RequestContext Current { get; }
     ControlPlaneAccessMode AccessMode => IsInitialized ? ControlPlaneAccessMode.Workspace : ControlPlaneAccessMode.Unavailable;
+}
+
+public static class InstanceAdministrationScope
+{
+    public static void EnsureInstanceDelegation(this ICurrentRequestContext requestContext)
+    {
+        if (requestContext.SignedDelegationScope is { } scope && scope != ResourceScopeRef.Instance)
+            throw new AuthorizationDeniedException("platform/admin");
+    }
 }
 
 public sealed class UnavailableRequestContext : ICurrentRequestContext
@@ -276,6 +297,7 @@ public sealed record LocalPrincipalProvisioning(
 
 public interface ILocalPrincipalProvisioner
 {
+    Task ValidateTargetWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken);
     Task<Principal> ProvisionAsync(LocalPrincipalProvisioning request, CancellationToken cancellationToken);
 }
 
@@ -321,6 +343,8 @@ public interface IIdentityStore
     Task<IReadOnlyList<Tenant>> ListTenantsAsync(CancellationToken cancellationToken);
     Task AddTenantAsync(Tenant tenant, CancellationToken cancellationToken);
     Task<Workspace?> FindWorkspaceByNameAsync(Guid tenantId, string name, CancellationToken cancellationToken);
+    Task<Workspace?> FindInstanceOperationsWorkspaceAsync(CancellationToken cancellationToken);
+    Task<Workspace?> FindTenantOperationsWorkspaceAsync(Guid tenantId, CancellationToken cancellationToken);
     Task<Workspace?> GetWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken);
     Task<Workspace?> GetWorkspaceAsync(Guid tenantId, Guid workspaceId, CancellationToken cancellationToken);
     Task<IReadOnlyList<Workspace>> ListWorkspacesAsync(CancellationToken cancellationToken);
@@ -351,6 +375,7 @@ public interface IIdentityStore
     Task AddMembershipAsync(TenantMembership membership, CancellationToken cancellationToken);
     Task<WorkspaceMembership?> FindWorkspaceMembershipAsync(Guid workspaceId, Guid principalId, CancellationToken cancellationToken);
     Task<IReadOnlyList<WorkspaceMembership>> ListWorkspaceMembershipsAsync(Guid principalId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<Guid>> ListActiveWorkspaceMembershipIdsAsync(Guid tenantId, Guid principalId, CancellationToken cancellationToken);
     Task<IReadOnlyList<WorkspaceMembership>> ListWorkspaceMembersAsync(Guid workspaceId, CancellationToken cancellationToken);
     Task AddWorkspaceMembershipAsync(WorkspaceMembership membership, CancellationToken cancellationToken);
     Task UpdateWorkspaceMembershipAsync(WorkspaceMembership membership, CancellationToken cancellationToken);
@@ -362,6 +387,9 @@ public interface IIdentityStore
     Task UpdateRoleDefinitionAsync(RoleDefinition roleDefinition, CancellationToken cancellationToken);
     Task<IReadOnlyList<RoleAssignment>> ListRoleAssignmentsAsync(Guid tenantId, Guid principalId, CancellationToken cancellationToken);
     Task<IReadOnlyList<RoleAssignment>> ListRoleAssignmentsAsync(Guid principalId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<(RoleAssignment Assignment, RoleDefinition Role)>> ListAssignedRolesAsync(
+        Guid principalId, Guid? tenantId, IReadOnlyCollection<string>? scopes, CancellationToken cancellationToken);
+    Task<IReadOnlyList<RoleDefinition>> ListScopedRoleDefinitionsAsync(string namePrefix, CancellationToken cancellationToken);
     Task AddRoleAssignmentAsync(RoleAssignment roleAssignment, CancellationToken cancellationToken);
     Task RemoveRoleAssignmentAsync(Guid roleAssignmentId, CancellationToken cancellationToken);
 }

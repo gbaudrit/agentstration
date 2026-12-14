@@ -36,6 +36,8 @@ public interface IResourceScopeOperations
     ResourceScopeRef TargetScopeRef(ResourceScopeKind kind);
     Task<IReadOnlyList<ResourceScopeTarget>> ListTargetsAsync(string kind, string permission, CancellationToken cancellationToken);
     Task<T> WriteAsync<T>(Resource resource, ResourceScopeRef scopeRef, string permission, Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken);
+    Task<T> WriteWithPermissionsAsync<T>(Resource resource, ResourceScopeRef scopeRef, IReadOnlyList<string> permissions,
+        Func<IReadOnlyList<string>, CancellationToken, Task<T>> operation, CancellationToken cancellationToken);
     Task<T> WriteAsync<T>(string kind, ResourceScopeRef scopeRef, string permission, Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken);
 }
 

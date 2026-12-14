@@ -9,8 +9,8 @@ internal sealed class PutAgentEndpoint : IManagementEndpoint
 {
     public static void Map(RouteGroupBuilder group)
     {
-        group.MapPut("/agents/{name}", HandleAsync).RequireAuthorization(AgentstrationPolicies.CanManageAgents);
-        group.MapPut("/namespaces/{namespace}/agents/{name}", HandleNamespacedAsync).RequireAuthorization(AgentstrationPolicies.CanManageAgents);
+        group.MapPut("/agents/{name}", HandleAsync).RequireAuthorization(AgentstrationPolicies.ScopedOperation);
+        group.MapPut("/namespaces/{namespace}/agents/{name}", HandleNamespacedAsync).RequireAuthorization(AgentstrationPolicies.ScopedOperation);
     }
 
     private static Task<IResult> HandleNamespacedAsync(string @namespace, string name, AgentResourceRequest body, HttpRequest request, HttpResponse response, AgentManagementService service, CancellationToken cancellationToken) =>

@@ -10,13 +10,13 @@ public static class ToolGovernanceAuditEndpoints
     public static IEndpointRouteBuilder MapAgentstrationToolGovernanceAuditApi(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}", ListAsync)
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}/response", GetResponseAsync)
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}/model-calls/{modelCallId:guid}/tool-input", GetModelInputAsync)
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}/model-calls/{modelCallId:guid}/prompt", GetModelPromptAsync)
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         return endpoints;
     }
 
@@ -53,6 +53,7 @@ public static class ToolGovernanceAuditEndpoints
             return capture is null ? Results.NotFound() : Results.Ok(capture);
         }
         catch (ToolGovernanceAuditRunNotFoundException) { return Results.NotFound(); }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
         catch (ToolGovernanceAuditValidationException exception)
         {
             return Results.Problem(statusCode: 400, title: exception.Code, detail: exception.Message);
@@ -97,6 +98,10 @@ public static class ToolGovernanceAuditEndpoints
         catch (ToolGovernanceAuditRunNotFoundException exception)
         {
             return Results.Problem(statusCode: 404, title: "run_not_found", detail: exception.Message);
+        }
+        catch (AuthorizationDeniedException exception)
+        {
+            return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message);
         }
         catch (ToolGovernanceAuditValidationException exception)
         {

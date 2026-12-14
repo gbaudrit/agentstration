@@ -58,10 +58,11 @@ public sealed class WorkspaceMembershipAdministrationService(
             await store.AddMembershipAsync(new TenantMembership(Guid.NewGuid(), workspace.TenantId, principal.Id, MembershipStatus.Active, now), cancellationToken);
 
         var scope = AuthorizationScopes.Workspace(workspace.Id);
-        foreach (var assignment in (await store.ListRoleAssignmentsAsync(workspace.TenantId, principal.Id, cancellationToken))
-                     .Where(value => string.Equals(value.Scope, scope, StringComparison.Ordinal)))
+        var assignments = await store.ListAssignedRolesAsync(principal.Id, workspace.TenantId, [scope], cancellationToken);
+        foreach (var (assignment, definition) in assignments.Where(grant => IsMembershipRole(grant.Role) && grant.Role.Id != role.Id))
             await store.RemoveRoleAssignmentAsync(assignment.Id, cancellationToken);
-        await store.AddRoleAssignmentAsync(new RoleAssignment(Guid.NewGuid(), workspace.TenantId, principal.Id, PrincipalType.User, role.Id, scope), cancellationToken);
+        if (!assignments.Any(grant => grant.Role.Id == role.Id))
+            await store.AddRoleAssignmentAsync(new RoleAssignment(Guid.NewGuid(), workspace.TenantId, principal.Id, PrincipalType.User, role.Id, scope), cancellationToken);
         await audit.WriteAsync(new(
             SecurityAuditActions.WorkspaceMembershipSet,
             TargetPrincipalId: principal.Id,
@@ -104,17 +105,17 @@ public sealed class WorkspaceMembershipAdministrationService(
 
     private async Task<(RoleDefinition? Role, bool Inherited)> EffectiveRoleAsync(Workspace workspace, Guid principalId, CancellationToken cancellationToken)
     {
-        var assignments = await store.ListRoleAssignmentsAsync(workspace.TenantId, principalId, cancellationToken);
-        foreach (var candidate in new[] { (AuthorizationScopes.Workspace(workspace.Id), false), (AuthorizationScopes.Tenant(workspace.TenantId), true) })
-        {
-            foreach (var assignment in assignments.Where(value => string.Equals(value.Scope, candidate.Item1, StringComparison.Ordinal)))
-            {
-                var role = await store.GetRoleDefinitionAsync(assignment.RoleDefinitionId, cancellationToken);
-                if (role is not null) return (role, candidate.Item2);
-            }
-        }
-        return (null, false);
+        var workspaceScope = AuthorizationScopes.Workspace(workspace.Id);
+        var tenantScope = AuthorizationScopes.Tenant(workspace.TenantId);
+        var assignments = await store.ListAssignedRolesAsync(principalId, workspace.TenantId, [workspaceScope, tenantScope], cancellationToken);
+        var roles = assignments.Where(grant => IsMembershipRole(grant.Role)).ToArray();
+        var local = roles.FirstOrDefault(grant => grant.Assignment.Scope == workspaceScope).Role;
+        return local is not null ? (local, false)
+            : (roles.FirstOrDefault(grant => grant.Assignment.Scope == tenantScope).Role, roles.Length > 0);
     }
+
+    private static bool IsMembershipRole(RoleDefinition role) =>
+        role.IsBuiltIn && BuiltInIdentityRoles.Names.Contains(role.Name, StringComparer.Ordinal);
 
     private async Task<int> CountOwnersAsync(Workspace workspace, CancellationToken cancellationToken)
     {

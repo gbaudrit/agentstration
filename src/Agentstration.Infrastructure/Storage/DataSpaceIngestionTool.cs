@@ -124,7 +124,7 @@ internal sealed record DataSpaceIngestionExposure(
 }
 
 internal sealed class DataSpaceIngestionToolPublisher(
-    IStructuredIngestion ingestion, ICurrentRequestContext current, IAuthorizationService authorization,
+    StructuredContentIngestion ingestion, ICurrentRequestContext current, IScopedAuthorizationService authorization,
     IResourceStore resources, InternalMcpToolProjectionService projection, ToolDefinitionService definitions,
     IDataProtectionProvider protection) : IDataSpaceIngestionToolPublisher
 {
@@ -137,11 +137,11 @@ internal sealed class DataSpaceIngestionToolPublisher(
             || string.IsNullOrWhiteSpace(request.DisplayName) || request.DisplayName.Length > 200)
             throw new DataSpaceException("data_space_tool_definition_invalid", "Choose a bounded Tool name, an exact DataSpace and a logical input mapping.");
         var caller = current.Current;
-        await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.ResourcesWrite, ct);
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
+        await authorization.EnsureAsync(DataSpacePermissions.PublishIngestionTool, scope, ct);
         var ns = destination.Address.Namespace;
         var producer = new ScopedResourceAddress(scope, ns, ToolResourceKinds.ToolDefinition, request.Name);
-        var plan = await ingestion.AdmitAsync(request.Design, producer, ct);
+        var plan = await ingestion.ResolveDesignAsync(request.Design, producer, ct);
         var exposure = new DataSpaceIngestionExposure(request.Design, producer, DataSpaceIngestionExposure.Digest(plan));
         var encoded = protection.CreateProtector(DataSpaceIngestionExposure.Purpose)
             .Protect(JsonSerializer.Serialize(exposure, JsonSerializerOptions.Web));
@@ -174,7 +174,7 @@ internal sealed class DataSpaceIngestionToolPublisher(
                 },
                 Bindings = [new LiteralToolArgumentBinding { Path = "/exposure", Value = JsonSerializer.SerializeToElement(encoded) }]
             }
-        }, null, true, ct);
+        }, null, true, ct, DataSpacePermissions.PublishIngestionTool);
         return new(AgentstrationToolProvider.ToolResourceName(ToolDefinitionService.VersionName(request.Name, request.Version)), scope, ns);
     }
 }

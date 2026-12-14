@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agentstration.Flows;
+using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Flows.Storage.Sqlite;
 using Agentstration.Identity;
@@ -25,6 +26,54 @@ public sealed class ToolGovernanceAuditReaderTests
     private static readonly Guid Principal = Guid.Parse("33333333-3333-3333-3333-333333333333");
 
     [TestMethod]
+    public async Task TraceMetadataWithoutPayloadPermissionStripsRetainedToolArguments()
+    {
+        await WithStoresAsync(async (runtimeRuns, flowRuns) =>
+        {
+            await runtimeRuns.CreateAsync(RuntimeRun(), default);
+            var observed = RuntimeEvent(1, "attempt-1", "lookup", Evaluation("local:audit", null, null, ToolExecutionHookEvaluationKind.Allowed));
+            await runtimeRuns.AppendEventAsync(observed with { ToolCall = observed.ToolCall! with { Arguments = "{\"selected\":true}" } }, default);
+            var context = CurrentContext();
+            using var requestScope = context.Push(new RequestContext(Principal, Tenant, Workspace.Value));
+            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, context, new RuntimeReadScope(Principal),
+                new TraceAuthorization(ToolGovernanceAuditReader.ReadPayload.Name));
+            var query = new ToolGovernanceAuditQuery
+            {
+                OwnerKind = ToolExecutionOwnerKind.RuntimeRun,
+                ScopeRef = ResourceScopeRef.Workspace(Workspace.Value),
+                RunId = "runtime-run",
+                ToolCallId = "logical-call",
+                InvocationId = "attempt-1"
+            };
+            var page = await reader.ListAsync(query);
+            Assert.AreEqual("attempt-1", page.Items.Single().InvocationId);
+            Assert.IsNull(page.Items.Single().Arguments);
+            await Assert.ThrowsExactlyAsync<AuthorizationDeniedException>(() => reader.GetResponseAsync(query));
+            await Assert.ThrowsExactlyAsync<AuthorizationDeniedException>(() => reader.GetModelPromptAsync(query, Guid.NewGuid()));
+
+            var payloadOnly = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, context, new RuntimeReadScope(Principal),
+                new TraceAuthorization(ToolGovernanceAuditReader.ListTraces.Name));
+            await Assert.ThrowsExactlyAsync<AuthorizationDeniedException>(() => payloadOnly.GetModelPromptAsync(query, Guid.NewGuid()));
+        });
+    }
+
+    private sealed class TraceAuthorization(string? deniedPermission = null) : IScopedAuthorizationService
+    {
+        public Task<IReadOnlyList<string>> ListEffectiveAsync(ResourceScopeRef scope, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(new[] { ToolGovernanceAuditReader.ListTraces.Name, ToolGovernanceAuditReader.ReadPayload.Name }
+                .Where(permission => permission != deniedPermission).ToArray());
+
+        public Task<bool> HasPrincipalPermissionAsync(Guid principalId, string permission, ResourceScopeRef scope,
+            CancellationToken cancellationToken) => Task.FromResult(false);
+
+        public async Task EnsureAsync(string permission, ResourceScopeRef scope, CancellationToken cancellationToken)
+        {
+            if (!(await ListEffectiveAsync(scope, cancellationToken)).Contains(permission, StringComparer.Ordinal))
+                throw new AuthorizationDeniedException(permission);
+        }
+    }
+
+    [TestMethod]
     public async Task RuntimeAuditFiltersAndPaginatesDurableGovernanceEvents()
     {
         await WithStoresAsync(async (runtimeRuns, flowRuns) =>
@@ -35,7 +84,7 @@ public sealed class ToolGovernanceAuditReaderTests
             await runtimeRuns.AppendEventAsync(RuntimeEvent(3, "attempt-3", "other", Evaluation("local:audit", null, null, ToolExecutionHookEvaluationKind.Allowed)), default);
             var requestContext = CurrentContext();
             using var requestScope = requestContext.Push(new RequestContext(Principal, Tenant, Workspace.Value));
-            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, requestContext, new RuntimeReadScope(Principal));
+            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, requestContext, new RuntimeReadScope(Principal), new TraceAuthorization());
 
             var invalid = await Assert.ThrowsExactlyAsync<ToolGovernanceAuditValidationException>(() => reader.ListAsync(new ToolGovernanceAuditQuery
             {
@@ -117,7 +166,7 @@ public sealed class ToolGovernanceAuditReaderTests
                 DateTimeOffset.UnixEpoch), default);
             var requestContext = CurrentContext();
             using var requestScope = requestContext.Push(new RequestContext(Principal, Tenant, Workspace.Value));
-            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, requestContext, new RuntimeReadScope(Principal));
+            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, requestContext, new RuntimeReadScope(Principal), new TraceAuthorization());
 
             var page = await reader.ListAsync(new ToolGovernanceAuditQuery
             {
@@ -174,7 +223,7 @@ public sealed class ToolGovernanceAuditReaderTests
             await runtimeRuns.AppendEventAsync(runEvent, default);
             var requestContext = CurrentContext();
             using var requestScope = requestContext.Push(new RequestContext(Principal, Tenant, Workspace.Value));
-            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, requestContext, new RuntimeReadScope(Principal));
+            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, requestContext, new RuntimeReadScope(Principal), new TraceAuthorization());
 
             var page = await reader.ListAsync(new ToolGovernanceAuditQuery
             {
@@ -210,7 +259,7 @@ public sealed class ToolGovernanceAuditReaderTests
 
             var requestContext = CurrentContext();
             using var requestScope = requestContext.Push(new RequestContext(Principal, Tenant, Workspace.Value));
-            var page = await new ToolGovernanceAuditReader(runtimeRuns, flowRuns, requestContext, new RuntimeReadScope(Principal)).ListAsync(new ToolGovernanceAuditQuery
+            var page = await new ToolGovernanceAuditReader(runtimeRuns, flowRuns, requestContext, new RuntimeReadScope(Principal), new TraceAuthorization()).ListAsync(new ToolGovernanceAuditQuery
             {
                 OwnerKind = ToolExecutionOwnerKind.RuntimeRun,
                 ScopeRef = ResourceScopeRef.Instance,
@@ -240,7 +289,7 @@ public sealed class ToolGovernanceAuditReaderTests
             var administrator = Guid.NewGuid();
             var current = new RequestContext(administrator, Tenant, Workspace.Value);
             var requestContext = CurrentContext();
-            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, requestContext, new RuntimeReadScope(administrator), captures);
+            var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, requestContext, new RuntimeReadScope(administrator), new TraceAuthorization(), captures);
             var query = new ToolGovernanceAuditQuery
             {
                 OwnerKind = ToolExecutionOwnerKind.RuntimeRun,
@@ -286,9 +335,10 @@ public sealed class ToolGovernanceAuditReaderTests
             { Response = capture }, default);
             var modelResult = JsonSerializer.Deserialize<JsonElement>("""{"corpus":{"reference":"fixture:corpus"}}""");
             using var model = new ToolInputModel();
+            var executionScope = new RuntimeReadScope(Principal) { AllowCapture = true };
             var gateway = new RuntimeWorkerOperationGateway(model, null!, null!, states, flowRuns, null!, null!, null!, null!,
-                TimeProvider.System, requestContext, NullLogger<RuntimeWorkerOperationGateway>.Instance,
-                runtimeRuns: runtimeRuns, captures: captures, captureOptions: new());
+                TimeProvider.System, requestContext, NullLogger<RuntimeWorkerOperationGateway>.Instance, executionScope,
+                runtimeRuns: runtimeRuns, captures: captures, captureOptions: new(), runtimeExecutionScope: executionScope);
             var agent = new RuntimeExecutionAgentMaterial("agent-material", "agent", Guid.NewGuid(), "agent", 1, "revision",
                 "hash", "handler", "Agent", "Agent", "Instructions", "default-reasoning", ResourceNamespace.Default, []);
             var request = new RuntimeGovernedModelRequest(agent,
@@ -299,6 +349,8 @@ public sealed class ToolGovernanceAuditReaderTests
             await gateway.InvokeModelAsync(request, default);
             await gateway.InvokeModelAsync(request with { AllowToolInputCapture = false }, default);
             await gateway.InvokeModelAsync(request with { Options = new() }, default);
+            executionScope.AllowCapture = false;
+            await gateway.InvokeModelAsync(request, default);
             Assert.IsTrue(JsonElement.DeepEquals(modelResult, model.ReceivedToolResult));
 
             Guid modelCallId;
@@ -307,7 +359,7 @@ public sealed class ToolGovernanceAuditReaderTests
             {
                 var history = await flowRuns.ListRunEventsExactAsync(scope, runId, 0, default);
                 var modelCalls = history.Select(FlowModelCall.Read).OfType<FlowModelCall>().ToArray();
-                Assert.HasCount(3, modelCalls);
+                Assert.HasCount(4, modelCalls);
                 modelCallId = modelCalls.Single(call => call.HasPrompt && call.HasToolInput).Id;
                 uncaptured = modelCalls.Where(call => call.Id != modelCallId).Select(call => call.Id).ToArray();
             }
@@ -315,13 +367,13 @@ public sealed class ToolGovernanceAuditReaderTests
             {
                 var history = await runtimeRuns.ListEventsExactAsync(scope, runId, 0, default);
                 var modelCalls = history.Select(item => item.ModelCall).OfType<RuntimeModelCall>().ToArray();
-                Assert.HasCount(3, modelCalls);
+                Assert.HasCount(4, modelCalls);
                 modelCallId = modelCalls.Single(call => call.HasPrompt && call.HasToolInput).Id;
                 uncaptured = modelCalls.Where(call => call.Id != modelCallId).Select(call => call.Id).ToArray();
             }
             var administrator = Guid.NewGuid();
             var reader = new ToolGovernanceAuditReader(runtimeRuns, flowRuns, requestContext,
-                new RuntimeReadScope(Principal, administrator), captures);
+                new RuntimeReadScope(Principal, administrator), new TraceAuthorization(), captures);
             var query = new ToolGovernanceAuditQuery
             {
                 OwnerKind = owner,
@@ -372,15 +424,25 @@ public sealed class ToolGovernanceAuditReaderTests
         });
     }
 
-    private sealed class RuntimeReadScope(params Guid[] readers) : IRuntimeRunExecutionScope
+    private sealed class RuntimeReadScope(params Guid[] readers) : IRuntimeRunExecutionScope, IFlowRunExecutionScope
     {
+        public bool AllowCapture { get; set; }
+
         public ValueTask ValidateReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
             readers.Contains(scope.PrincipalId) ? ValueTask.CompletedTask
                 : ValueTask.FromException(new RuntimeRunValidationException("runtime_run_authorization_denied", "Run read denied."));
 
         public ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public ValueTask ValidateDeleteAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public ValueTask ValidatePromptCaptureAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => CheckCapture(scope.PrincipalId);
+        public ValueTask ValidatePromptCaptureAsync(FlowRunScope scope, CancellationToken cancellationToken) => CheckCapture(scope.PrincipalId);
+        public ValueTask ValidateAsync(FlowRunScope scope, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public IDisposable Enter(RuntimeRunScope scope) => throw new NotSupportedException();
+        public IDisposable Enter(FlowRunScope scope) => throw new NotSupportedException();
+
+        private ValueTask CheckCapture(Guid principalId) => AllowCapture && readers.Contains(principalId)
+            ? ValueTask.CompletedTask : ValueTask.FromException(new AuthorizationDeniedException(DiagnosticsPayloadAccess.CapturePrompt));
     }
 
     private sealed class ToolInputModel : IChatClientResolver, IChatClient

@@ -48,6 +48,9 @@ public sealed class RuntimeTerminalTransitionTests
         public int UpdateAttempts { get; private set; }
         public List<RuntimeRunEvent> Events { get; } = [];
 
+        public Task<RuntimeRunScope?> GetScopeExactAsync(Agentstration.Resources.ResourceScopeRef scopeRef, string runId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task InitializeAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<StoredRuntimeRun> CreateAsync(RuntimeRun value, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<StoredRuntimeRun?> GetAsync(Agentstration.Resources.WorkspaceId workspaceId, string runId, CancellationToken cancellationToken) => Task.FromResult<StoredRuntimeRun?>(Current);

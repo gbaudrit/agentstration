@@ -3,13 +3,18 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Agentstration.Application.Work;
+using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Security.AspNetCoreIdentity;
 using Agentstration.Security.Contracts;
+using Agentstration.Work.Contracts;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Management.Tests;
@@ -182,7 +187,29 @@ public sealed partial class SecurityApiTests
         using var currentBrowser = UnredirectedClient(factory);
         using var otherBrowser = UnredirectedClient(factory);
         await BootstrapAsync(currentBrowser, "session-user");
-        await LoginAsync(otherBrowser, "session-user", LocalPassword);
+        using var loginResponse = await otherBrowser.PostAsJsonAsync("/api/auth/local/login",
+            new { userName = "session-user", password = LocalPassword });
+        Assert.AreEqual(HttpStatusCode.NoContent, loginResponse.StatusCode);
+        var cookie = string.Join("; ", loginResponse.Headers.GetValues("Set-Cookie").Select(header => header.Split(';', 2)[0]));
+        var context = await currentBrowser.GetFromJsonAsync<ConsoleContextView>("/api/identity/context");
+        Assert.IsNotNull(context);
+        await using var connection = new HubConnectionBuilder().WithUrl("http://localhost/hubs/workplace", options =>
+        {
+            options.SkipNegotiation = true;
+            options.Transports = HttpTransportType.WebSockets;
+            options.WebSocketFactory = async (socketContext, token) =>
+            {
+                var socket = factory.Server.CreateWebSocketClient();
+                socket.ConfigureRequest = request => request.Headers.Cookie = cookie;
+                return await socket.ConnectAsync(socketContext.Uri, token);
+            };
+        }).Build();
+        await connection.StartAsync();
+        await connection.InvokeAsync("SubscribeAsync", context.Context.WorkspaceId.ToString("D"), 0L);
+        var initialMessage = FirstMessage(connection);
+        var sink = factory.Services.GetRequiredService<IWorkplaceEventSink>();
+        await sink.PublishAsync(context.Context.PrincipalId, Message(context.Context.WorkspaceId, "Before revocation"), default);
+        Assert.AreEqual("Before revocation", (await initialMessage.WaitAsync(TimeSpan.FromSeconds(10))).Message.Content);
 
         using var securityPage = await currentBrowser.GetAsync("/account/security");
         var token = AntiforgeryToken(await securityPage.Content.ReadAsStringAsync());
@@ -194,6 +221,9 @@ public sealed partial class SecurityApiTests
             }));
         Assert.AreEqual(HttpStatusCode.Redirect, signedOut.StatusCode);
         Assert.AreEqual("/account/security?status=sessions-signed-out", signedOut.Headers.Location?.OriginalString);
+        var revokedMessage = FirstMessage(connection);
+        await sink.PublishAsync(context.Context.PrincipalId, Message(context.Context.WorkspaceId, "After revocation"), default);
+        Assert.AreNotSame(revokedMessage, await Task.WhenAny(revokedMessage, Task.Delay(TimeSpan.FromSeconds(1))));
 
         using var currentSession = await currentBrowser.GetAsync("/api/agents");
         using var invalidatedSession = await otherBrowser.GetAsync("/api/agents");

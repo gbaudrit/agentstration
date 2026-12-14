@@ -16,7 +16,7 @@ public interface IDataSourceQueryToolResolver
 
 public sealed partial class DataSourceQueryToolService(DataSourceQueryService queries, ToolDefinitionService definitions,
     IDataSourceQueryToolResolver native, DataSourceDocumentAccessService documents, IResourceStore resources, ICurrentRequestContext current,
-    IRequestContextScopeFactory scopes, IAuthorizationService authorization, ToolSetService toolSets, IResourceGovernanceContext governance)
+    IRequestContextScopeFactory scopes, ToolSetService toolSets, IResourceGovernanceContext governance)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly DataSourceExecutionContext execution = new(current, scopes);
@@ -24,7 +24,7 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
     public const string GenericVersion = "1.0.0";
     public async Task<ResourceReference> EnsureGenericAsync(ResourceScopeRef scope, ResourceNamespace ns, CancellationToken ct)
     {
-        await authorization.EnsurePermissionAsync(execution.RequireContext("data_source_context_required"), AuthorizationPermissions.ResourcesWrite, ct);
+        await queries.EnsureOwnerAsync(DataSourcePermissions.PublishQueryTool, scope, ct);
         var existing = await definitions.GetExactAsync(GenericName, ns, scope, ct);
         var target = await native.ResolveAsync(scope, ct);
         if (existing is not null)
@@ -56,7 +56,7 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
                     Target = target,
                     Bindings = []
                 }
-            }, null, true, ct);
+            }, null, true, ct, DataSourcePermissions.PublishQueryTool);
         }
         return new(AgentstrationToolProvider.ToolResourceName(ToolDefinitionService.VersionName(GenericName, GenericVersion)), scope, ns);
     }
@@ -83,11 +83,39 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
 
     public async Task<DataSourceQueryExposure> SetExposureAsync(DataSourceQueryResource query, bool enabled, string? updateToVersion, CancellationToken ct)
     {
-        await authorization.EnsurePermissionAsync(execution.RequireContext("data_source_context_required"), AuthorizationPermissions.ResourcesWrite, ct);
+        await queries.EnsureOwnerAsync(DataSourcePermissions.SetQueryExposure, query.ScopeRef!.Value, ct);
         var exposure = await SetExposureCoreAsync(query, enabled, updateToVersion, ct);
         var selection = query.Definition.Selection;
-        await SynchronizeToolSetAsync(query.ScopeRef!.Value, selection.SourceUid, selection.Source, ct);
+        await SynchronizeToolSetAsync(query.ScopeRef!.Value, selection.SourceUid, selection.Source, DataSourcePermissions.SetQueryExposure, ct);
         return exposure;
+    }
+
+    public async Task<DataSourceQueryExposure> SetExposureAsync(ResourceScopeRef scope, ResourceNamespace ns, string name,
+        DataSourceQueryExposureRequest request, CancellationToken ct)
+    {
+        await queries.EnsureOwnerAsync(DataSourcePermissions.SetQueryExposure, scope, ct);
+        var owner = (await queries.GetExactAsync(scope, ns, name, ct)).Value;
+        var latest = request.Enabled && request.UpdateToLatest
+            ? (await queries.GetVersionsAsync(scope, ns, name, ct)).FirstOrDefault()?.Version : null;
+        return await SetExposureAsync(owner, request.Enabled, latest, ct);
+    }
+
+    public async Task<DataSourceQueryVersionResource> PublishVersionAsync(ResourceScopeRef scope, ResourceNamespace ns, string name,
+        PublishDataSourceQueryRequest request, string? etag, CancellationToken ct)
+    {
+        if (request.UpdateExposedTool)
+        {
+            await queries.EnsureOwnerAsync(DataSourcePermissions.SetQueryExposure, scope, ct);
+            await queries.EnsureOwnerAsync(DataSourcePermissions.PublishQueryTool, scope, ct);
+        }
+        var published = await queries.PublishAsync(scope, ns, name, request.Version, etag, ct);
+        if (request.UpdateExposedTool)
+        {
+            var owner = (await queries.GetExactAsync(scope, ns, name, ct)).Value;
+            if ((await ExposureAsync(owner, ct)).Enabled)
+                await SetExposureAsync(owner, true, published.Version, ct);
+        }
+        return published;
     }
 
     private async Task<DataSourceQueryExposure> SetExposureCoreAsync(DataSourceQueryResource query, bool enabled, string? updateToVersion, CancellationToken ct)
@@ -101,15 +129,18 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
         {
             if (enabled)
             {
-                var currentQuery = await queries.ResolveAsync(new() { Query = new(query.Name, scope, query.Namespace), QueryUid = query.Uid }, ct);
-                await documents.EnsureSourceUseAsync(currentQuery.Definition.Selection, ct);
+                var currentQuery = await queries.ResolveVersionAsync(new() { Query = new(query.Name, scope, query.Namespace), QueryUid = query.Uid }, null, ct);
+                await documents.EnsureSourceUseForQueryAsync(currentQuery.Definition.Selection, ct);
             }
-            if (existing is not null && existing.Value.Definition.Enabled != enabled)
-                await definitions.SetEnabledAsync(scope, name, query.Namespace, enabled, existing.ETag, ct);
             if (existing is not null)
             {
                 var publications = await definitions.ListVersionsAsync(name, query.Namespace, scope, ct);
-                if (enabled && publications.All(version => version.Definition.Version != existing.Value.Definition.Version))
+                var publish = enabled && publications.All(version => version.Definition.Version != existing.Value.Definition.Version);
+                if (publish)
+                    await queries.EnsureOwnerAsync(DataSourcePermissions.PublishQueryTool, scope, ct);
+                if (existing.Value.Definition.Enabled != enabled)
+                    await definitions.SetEnabledAsync(scope, name, query.Namespace, enabled, existing.ETag, ct);
+                if (publish)
                     await definitions.PublishAsync(scope, name, query.Namespace, existing.Value.Definition.Version, ct);
                 await UpdateVisibilityAsync(scope, query.Namespace, publications, enabled, ct);
             }
@@ -117,7 +148,7 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
         }
 
         var reference = new DataSourceQueryReference { Query = new(query.Name, scope, query.Namespace), QueryUid = query.Uid };
-        var selected = await queries.ResolveAsync(reference with { Version = updateToVersion }, ct);
+        var selected = await queries.ResolveVersionAsync(reference with { Version = updateToVersion }, null, ct);
         if (selected.Shape is null) throw DataSourceQueryService.Error("data_source_query_shape_unavailable");
         var relay = existing?.Value.Definition as RelayToolDefinitionProperties;
         var current = relay?.Bindings.OfType<LiteralToolArgumentBinding>().FirstOrDefault(binding => binding.Path == "/contract")?.Value.GetString();
@@ -150,15 +181,23 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
     public Task<ResourceReference> PublishAsync(DataSourceQueryReference reference, PublishDataSourceQueryToolRequest request, CancellationToken ct) =>
         PublishAsync(reference, request, false, null, ct);
 
+    public async Task<ResourceReference> PublishAsync(ResourceScopeRef owner, ResourceNamespace ns, string name,
+        PublishDataSourceQueryToolRequest request, CancellationToken ct)
+    {
+        await queries.EnsureAsync(DataSourcePermissions.PublishQueryTool, ct);
+        var query = (await queries.GetExactAsync(owner, ns, name, ct)).Value;
+        return await PublishAsync(new() { Query = new(name, owner, ns), QueryUid = query.Uid }, request, ct);
+    }
+
     private async Task<ResourceReference> PublishAsync(DataSourceQueryReference reference, PublishDataSourceQueryToolRequest request,
         bool managed, string? resolvedVersion, CancellationToken ct)
     {
-        await authorization.EnsurePermissionAsync(execution.RequireContext("data_source_context_required"), AuthorizationPermissions.ResourcesWrite, ct);
+        var scope = managed ? reference.Query.ScopeRef!.Value : execution.ConsumerScope;
+        await queries.EnsureOwnerAsync(DataSourcePermissions.PublishQueryTool, scope, ct);
         DataSourceQueryService.Name(request.Name);
         if (string.IsNullOrWhiteSpace(request.DisplayName) || request.DisplayName.Length > 200) throw DataSourceQueryService.Error("data_source_query_name_invalid");
         reference = reference with { Version = request.QueryVersion };
-        var selected = await queries.ResolveAsync(reference with { Version = resolvedVersion ?? reference.Version }, ct);
-        var scope = managed ? reference.Query.ScopeRef!.Value : execution.ConsumerScope;
+        var selected = await queries.ResolveVersionAsync(reference with { Version = resolvedVersion ?? reference.Version }, null, ct);
         if (!managed && request.Name == ManagedName(reference.QueryUid))
             throw DataSourceQueryService.Error("data_source_query_tool_conflict");
         var ns = reference.Query.Namespace!.Value;
@@ -174,7 +213,7 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
                 AcquisitionId = request.Acquisition.Id,
                 AcquisitionUid = request.Acquisition.Uid
             };
-        _ = await documents.ResolveAsync(selection, ct);
+        _ = await documents.ResolveForQueryAsync(selection, null, ct);
         List<ToolArgumentBinding> bindings =
         [
             new LiteralToolArgumentBinding { Path = "/query", Value = JsonSerializer.SerializeToElement(reference, Json) },
@@ -236,17 +275,23 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
                     Bindings = bindings,
                     RequiresApproval = request.RequiresApproval
                 }
-            }, existing?.ETag, existing is null, ct);
+            }, existing?.ETag, existing is null, ct, DataSourcePermissions.PublishQueryTool);
         }
         catch (ToolDefinitionValidationException e) { throw new DataSourceValidationException(e.Code, "The Query Tool publication is invalid."); }
         if (!managed)
-            await SynchronizeToolSetAsync(scope, selection.SourceUid, selection.Source, ct);
+            await SynchronizeToolSetAsync(scope, selection.SourceUid, selection.Source, DataSourcePermissions.PublishQueryTool, ct);
         return new(AgentstrationToolProvider.ToolResourceName(ToolDefinitionService.VersionName(request.Name, request.Version)), scope, ns);
     }
 
     public async Task<IReadOnlyList<DataSourceQueryToolPublication>> ListAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct)
     {
-        var queryValues = await queries.ListAsync(scope, sourceUid, ct);
+        await queries.EnsureVisibleAsync(DataSourcePermissions.ListQueries, scope, ct);
+        return await ListCoreAsync(scope, sourceUid, ct);
+    }
+
+    private async Task<IReadOnlyList<DataSourceQueryToolPublication>> ListCoreAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct)
+    {
+        var queryValues = await queries.ListVisibleAsync(scope, sourceUid, ct);
         var ownedQueries = queryValues.ToDictionary(q => q.Value.Uid, q => q.Value);
         var versions = await resources.ListVisibleAsync<ToolDefinitionVersionResource>(scope, ToolResourceKinds.ToolDefinitionVersion, 0, 10001, ct);
         if (versions.Count > 10000) throw DataSourceQueryService.Error("data_source_query_inventory_limit");

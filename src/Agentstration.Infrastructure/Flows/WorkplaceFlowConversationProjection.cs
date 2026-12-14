@@ -39,7 +39,7 @@ public sealed class WorkplaceFlowConversationProjectionSink(
             var events = await flows.ListRunEventsAsync(runEvent.WorkspaceId, runEvent.RunId, 0, cancellationToken);
             var taskId = Guid.TryParse(stored.Value.WorkTaskId, out var taskGuid) ? new WorkTaskId(taskGuid) : interaction.TaskId;
             if (taskId is { } projectedTaskId)
-                await ProjectActivitiesAsync(runEvent, projectedTaskId, events, cancellationToken);
+                await ProjectActivitiesAsync(runEvent, interaction.OwnerPrincipalId, projectedTaskId, events, cancellationToken);
 
             var messages = await workplace.ListMessagesAsync(runEvent.WorkspaceId, interactionId, cancellationToken);
             var projected = messages
@@ -86,7 +86,7 @@ public sealed class WorkplaceFlowConversationProjectionSink(
                     Metadata: messageMetadata);
                 await workplace.AddMessageAsync(message, cancellationToken);
                 foreach (var sink in eventSinks)
-                    await sink.PublishAsync(new MessageAddedEvent(EventId(), runEvent.WorkspaceId.Value, Sequence(), completed.Timestamp, message), cancellationToken);
+                    await sink.PublishAsync(interaction.OwnerPrincipalId, new MessageAddedEvent(EventId(), runEvent.WorkspaceId.Value, Sequence(), completed.Timestamp, message), cancellationToken);
                 projected.Add(marker);
             }
         }
@@ -102,6 +102,7 @@ public sealed class WorkplaceFlowConversationProjectionSink(
 
     private async Task ProjectActivitiesAsync(
         FlowRunEvent runEvent,
+        Guid ownerPrincipalId,
         WorkTaskId taskId,
         IReadOnlyList<FlowRunEvent> events,
         CancellationToken cancellationToken)
@@ -138,7 +139,7 @@ public sealed class WorkplaceFlowConversationProjectionSink(
                 metadata);
             await workplace.AddActivityAsync(activity, cancellationToken);
             foreach (var sink in eventSinks)
-                await sink.PublishAsync(new TaskActivityAddedEvent(EventId(), runEvent.WorkspaceId.Value, Sequence(), turn.Timestamp, activity), cancellationToken);
+                await sink.PublishAsync(ownerPrincipalId, new TaskActivityAddedEvent(EventId(), runEvent.WorkspaceId.Value, Sequence(), turn.Timestamp, activity), cancellationToken);
             projected.Add(marker);
         }
     }

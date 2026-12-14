@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Security.AspNetCoreIdentity;
+using Agentstration.Web.Hosting;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -15,6 +16,43 @@ namespace Agentstration.Management.Tests;
 
 public sealed partial class SecurityApiTests
 {
+    [TestMethod]
+    public async Task ScopedRoleAssignmentControlsOneWorkspaceWithoutGrantingRoleManagement()
+    {
+        await using var factory = Factory("Local");
+        using var owner = UnredirectedClient(factory);
+        await BootstrapAsync(owner, "scoped-role-owner");
+        var context = await owner.GetFromJsonAsync<ConsoleContextView>("/api/identity/context");
+        Assert.IsNotNull(context);
+        var reader = await CreateAccountAsync(owner, context.Context.WorkspaceId, "scoped-role-reader", BuiltInIdentityRoles.Viewer);
+        using var member = UnredirectedClient(factory);
+        await LoginAsync(member, "scoped-role-reader", LocalPassword);
+        var scope = Uri.EscapeDataString($"/workspaces/{context.Context.WorkspaceId:D}");
+        var roles = $"/api/identity/roles?scopeRef={scope}";
+        var role = $"/api/identity/roles/role-reader?scopeRef={scope}";
+        var assignment = $"/api/identity/roles/role-reader/assignments/{reader.PrincipalId:D}?scopeRef={scope}";
+        using var denied = await member.GetAsync(roles);
+        Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
+
+        var definition = new PutScopedRole("Role reader", [ScopedRoleService.List]);
+        using var saved = await owner.PutAsJsonAsync(role, definition);
+        Assert.AreEqual(HttpStatusCode.OK, saved.StatusCode);
+        using var granted = await owner.PutAsync(assignment, null);
+        Assert.AreEqual(HttpStatusCode.NoContent, granted.StatusCode);
+        var readable = await member.GetFromJsonAsync<ScopedRole[]>(roles);
+        Assert.IsNotNull(readable);
+        Assert.AreEqual("role-reader", readable.Single().Name);
+        using var writeDenied = await member.PutAsJsonAsync(role, definition);
+        Assert.AreEqual(HttpStatusCode.Forbidden, writeDenied.StatusCode);
+        using var instanceDenied = await member.GetAsync("/api/identity/roles?scopeRef=%2Finstance");
+        Assert.AreEqual(HttpStatusCode.Forbidden, instanceDenied.StatusCode);
+
+        using var revoked = await owner.DeleteAsync(assignment);
+        Assert.AreEqual(HttpStatusCode.NoContent, revoked.StatusCode);
+        using var deniedAfterRevocation = await member.GetAsync(roles);
+        Assert.AreEqual(HttpStatusCode.Forbidden, deniedAfterRevocation.StatusCode);
+    }
+
     [TestMethod]
     public async Task HttpMcpAndSignalRBoundariesEnforceTheRoleAndPatMatrix()
     {
@@ -122,6 +160,29 @@ public sealed partial class SecurityApiTests
         Assert.AreEqual(HttpStatusCode.Forbidden, deniedByScope.StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, deniedAdministration.StatusCode);
 
+        var boundScope = $"/workspaces/{context.Context.WorkspaceId:D}";
+        var boundPermissions = await tokenClient.GetFromJsonAsync<string[]>($"/api/identity/permissions?scopeRef={Uri.EscapeDataString(boundScope)}");
+        CollectionAssert.AreEqual(new[] { "agents/list" }, boundPermissions);
+        var instancePermissions = await tokenClient.GetFromJsonAsync<string[]>("/api/identity/permissions?scopeRef=%2Finstance");
+        CollectionAssert.AreEqual(Array.Empty<string>(), instancePermissions);
+        using var explicitBoundRead = await tokenClient.GetAsync($"/api/agents?context={Uri.EscapeDataString(boundScope)}");
+        Assert.AreEqual(HttpStatusCode.OK, explicitBoundRead.StatusCode);
+        using var explicitBoundRunRead = await tokenClient.GetAsync($"/api/flowRuns?context={Uri.EscapeDataString(boundScope)}");
+        Assert.AreEqual(HttpStatusCode.Forbidden, explicitBoundRunRead.StatusCode);
+
+        foreach (var scope in new[] { boundScope, "/instance", $"/tenants/{context.Context.TenantId:D}" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/api/flowRuns");
+            request.Headers.Add(RequestContextMiddleware.ConsoleContextHeader, scope);
+            using var response = await tokenClient.SendAsync(request);
+            Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode, scope);
+        }
+
+        using var differentWorkspaceCookie = new HttpRequestMessage(HttpMethod.Get, "/api/agents");
+        differentWorkspaceCookie.Headers.Add("Cookie", $"{RequestContextMiddleware.WorkspaceCookie}={Guid.NewGuid():D}");
+        using var cookieDenied = await tokenClient.SendAsync(differentWorkspaceCookie);
+        Assert.AreEqual(HttpStatusCode.Forbidden, cookieDenied.StatusCode);
+
         using var crossWorkspace = UnredirectedClient(factory);
         crossWorkspace.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         crossWorkspace.DefaultRequestHeaders.Add("X-Agentstration-Workspace", Guid.NewGuid().ToString("D"));
@@ -132,6 +193,52 @@ public sealed partial class SecurityApiTests
         Assert.AreEqual(HttpStatusCode.NoContent, revoked.StatusCode);
         using var deniedAfterRevocation = await tokenClient.GetAsync("/api/agents");
         Assert.AreEqual(HttpStatusCode.Unauthorized, deniedAfterRevocation.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task AgentListTokenRotatesAtomicallyAndNeverAcquiresResourceRead()
+    {
+        await using var factory = Factory("Local");
+        using var owner = UnredirectedClient(factory);
+        await BootstrapAsync(owner, "catalog-token-owner");
+        var context = await owner.GetFromJsonAsync<ConsoleContextView>("/api/identity/context");
+        Assert.IsNotNull(context);
+
+        using var issued = await owner.PostAsJsonAsync("/api/identity/pat", new
+        {
+            name = "Agent inventory client",
+            workspaceId = context.Context.WorkspaceId,
+            permissions = new[] { "agents/list" },
+            expiresAt = DateTimeOffset.UtcNow.AddDays(1)
+        });
+        Assert.AreEqual(HttpStatusCode.Created, issued.StatusCode);
+        Assert.IsTrue(issued.Headers.CacheControl?.NoStore == true);
+        using var original = JsonDocument.Parse(await issued.Content.ReadAsStringAsync());
+        var originalToken = original.RootElement.GetProperty("token").GetString();
+        var originalId = original.RootElement.GetProperty("metadata").GetProperty("id").GetGuid();
+
+        using var client = UnredirectedClient(factory);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", originalToken);
+        using var agents = await client.GetAsync("/api/agents");
+        Assert.AreEqual(HttpStatusCode.OK, agents.StatusCode);
+        using var models = await client.GetAsync("/api/modelproviders");
+        Assert.AreEqual(HttpStatusCode.Forbidden, models.StatusCode);
+
+        using var rotated = await owner.PostAsync($"/api/identity/pat/{originalId:D}/rotate", null);
+        Assert.AreEqual(HttpStatusCode.Created, rotated.StatusCode);
+        Assert.IsTrue(rotated.Headers.CacheControl?.NoStore == true);
+        using var replacement = JsonDocument.Parse(await rotated.Content.ReadAsStringAsync());
+        var replacementToken = replacement.RootElement.GetProperty("token").GetString();
+        Assert.AreNotEqual(originalToken, replacementToken);
+        using var rejected = await client.GetAsync("/api/agents");
+        Assert.AreEqual(HttpStatusCode.Unauthorized, rejected.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", replacementToken);
+        using var accepted = await client.GetAsync("/api/agents");
+        Assert.AreEqual(HttpStatusCode.OK, accepted.StatusCode);
+        using var denied = await client.GetAsync("/api/modelproviders");
+        Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
+        using var repeated = await owner.PostAsync($"/api/identity/pat/{originalId:D}/rotate", null);
+        Assert.AreEqual(HttpStatusCode.NotFound, repeated.StatusCode);
     }
 
     [TestMethod]

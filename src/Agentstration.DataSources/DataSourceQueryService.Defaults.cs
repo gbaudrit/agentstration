@@ -14,7 +14,9 @@ public sealed partial class DataSourceQueryService
     public async Task<DataSourceQueryResource?> EnsureDefaultAsync(ResourceScopeRef scope, ResourceReference source, Guid sourceUid,
         CancellationToken ct)
     {
-        await WritePermissionAsync(ct);
+        await EnsureOwnerAsync(DataSourcePermissions.CreateQuery, scope, ct);
+        await EnsureOwnerAsync(DataSourcePermissions.UpdateQuery, scope, ct);
+        await EnsureOwnerAsync(DataSourcePermissions.PublishQueryVersion, scope, ct);
         var ns = source.Namespace ?? ResourceNamespace.Default;
         var name = DefaultName(sourceUid);
         var gate = defaultGates.GetOrAdd(sourceUid, _ => new(1, 1));
@@ -23,7 +25,7 @@ public sealed partial class DataSourceQueryService
         {
             var existing = await resources.GetExactAsync<DataSourceQueryResource>(new(scope, ns, DataSourceResourceKinds.DataSourceQuery, name), ct);
             DataSourceDocumentDescription description;
-            try { description = await documents.AuthoringSourceAsync(source, sourceUid, scope, null, ct); }
+            try { description = await documents.AuthoringForQueryAsync(source, sourceUid, scope, null, modelOnly: false, ct); }
             catch (DataSourceValidationException error) when (error.Code == "data_source_document_acquisition_unavailable")
             { return existing?.Value; }
 

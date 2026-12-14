@@ -145,7 +145,7 @@ public sealed partial class SourceSampleLifecycleTests
             AllowExecution(Owner);
             // These scenarios only capture raw responses and replay without transformation calls.
             var sequences = new SourceSequenceService(null!, null!, null!);
-            Service = new(Store, Executor.Object, Operations, Context, Context, Authorization.Object, Formats, sequences, Clock,
+            Service = new(Store, Executor.Object, Operations, Context, Context, Authorization.Object, ScopedAuthorization, Formats, sequences, Clock,
                 null!, null!, Resources, null!, null!);
         }
 
@@ -153,6 +153,7 @@ public sealed partial class SourceSampleLifecycleTests
         public RequestContext Owner { get; } = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         public CurrentRequestContext Context { get; } = new();
         public MemoryResourceStore Resources { get; }
+        public IScopedAuthorizationService ScopedAuthorization { get; } = Mock.Of<IScopedAuthorizationService>();
         public Mock<IAuthorizationService> Authorization { get; } = new(MockBehavior.Loose);
         public Mock<IResourceAccessPolicyService> Access => operation.Access;
         public ConnectedServiceOperationService Operations => operation.Operations;

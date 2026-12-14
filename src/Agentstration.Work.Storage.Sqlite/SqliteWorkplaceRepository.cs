@@ -371,9 +371,52 @@ public sealed class SqliteWorkplaceRepository(IDbContextFactory<WorkDbContext> c
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken); context.WorkNotifications.Add(new WorkNotificationDocument { Id = notification.Id.ToString(), WorkspaceId = notification.WorkspaceId.ToString(), Kind = notification.Kind, CreatedAt = notification.CreatedAt, ReadAt = notification.ReadAt, Version = notification.Version, Payload = JsonSerializer.Serialize(notification, JsonOptions) }); await context.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task<IReadOnlyList<WorkNotification>> ListNotificationsAsync(WorkspaceId workspaceId, bool? unreadOnly, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<WorkNotification>> ListNotificationsAsync(
+        WorkspaceId workspaceId, Guid principalId, bool? unreadOnly, CancellationToken cancellationToken)
     {
-        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken); var query = context.WorkNotifications.AsNoTracking().Where(value => value.WorkspaceId == workspaceId.ToString()); if (unreadOnly == true) query = query.Where(value => value.ReadAt == null); var payloads = await query.Select(value => value.Payload).ToArrayAsync(cancellationToken); return payloads.Select(Deserialize<WorkNotification>).OrderByDescending(value => value.CreatedAt).ToArray();
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var query = VisibleNotifications(context, workspaceId, principalId);
+        if (unreadOnly == true) query = query.Where(value => value.ReadAt == null);
+        var payloads = await query.Select(value => value.Payload).ToArrayAsync(cancellationToken);
+        return payloads.Select(Deserialize<WorkNotification>).OrderByDescending(value => value.CreatedAt).ToArray();
+    }
+
+    public async Task<int> CountUnreadNotificationsAsync(WorkspaceId workspaceId, Guid principalId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await VisibleNotifications(context, workspaceId, principalId).CountAsync(value => value.ReadAt == null, cancellationToken);
+    }
+
+    public async Task<WorkNotification?> GetVisibleNotificationAsync(
+        WorkspaceId workspaceId, Guid principalId, WorkNotificationId notificationId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var payload = await VisibleNotifications(context, workspaceId, principalId)
+            .Where(value => value.Id == notificationId.ToString()).Select(value => value.Payload).SingleOrDefaultAsync(cancellationToken);
+        return payload is null ? null : Deserialize<WorkNotification>(payload);
+    }
+
+    private static IQueryable<WorkNotificationDocument> VisibleNotifications(WorkDbContext context, WorkspaceId workspaceId, Guid principalId)
+    {
+        var workspace = workspaceId.ToString();
+        var scope = ResourceScopeRef.Workspace(workspaceId.Value).Value;
+        var owner = principalId.ToString("D");
+        // Older notifications keep their links in the document. Join both links in storage
+        // so deleted targets, different owners and historical payloads follow the same rule.
+        return context.WorkNotifications.FromSqlInterpolated($"""
+            SELECT n.* FROM "WorkNotifications" AS n
+            WHERE n."WorkspaceId" = {workspace}
+              AND (json_extract(n."Payload", '$.interactionId.value') IS NULL OR EXISTS (
+                    SELECT 1 FROM "Interactions" AS i
+                    WHERE i."WorkspaceId" = n."WorkspaceId" AND i."Id" = json_extract(n."Payload", '$.interactionId.value')
+                      AND i."OwnerPrincipalId" = {owner}))
+              AND (json_extract(n."Payload", '$.workTaskId.value') IS NULL OR EXISTS (
+                    SELECT 1 FROM "WorkItems" AS w
+                    WHERE w."WorkspaceId" = n."WorkspaceId" AND w."ScopeRef" = {scope}
+                      AND w."Id" = json_extract(n."Payload", '$.workTaskId.value') AND w."OwnerPrincipalId" = {owner}))
+              AND (json_extract(n."Payload", '$.interactionId.value') IS NOT NULL OR json_extract(n."Payload", '$.workTaskId.value') IS NOT NULL
+                   OR (json_extract(n."Payload", '$.pendingActionId.value') IS NULL AND n."Kind" = {nameof(WorkNotificationKind.Information)}))
+            """).AsNoTracking();
     }
 
     public async Task<WorkNotification?> GetNotificationAsync(WorkspaceId workspaceId, WorkNotificationId notificationId, CancellationToken cancellationToken)

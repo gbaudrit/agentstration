@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
+using AuthorizationDeniedException = Agentstration.Identity.Contracts.AuthorizationDeniedException;
 using WebAuthenticationOptions = Agentstration.Web.Configuration.ApiAuthenticationOptions;
 
 namespace Agentstration.Web;
@@ -38,7 +39,8 @@ public static class AuthenticationEndpoints
         CancellationToken cancellationToken)
     {
         if (!WebAuthenticationOptions.SupportsLocalAccounts(options.Value.Authentication.Mode)) return Results.NotFound();
-        return Results.Ok((await accounts.ListAsync(cancellationToken)).Select(ToResponse).ToArray());
+        try { return Results.Ok((await accounts.ListAsync(cancellationToken)).Select(ToResponse).ToArray()); }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
     }
 
     private static async Task<IResult> CreateAccountAsync(
@@ -55,6 +57,7 @@ public static class AuthenticationEndpoints
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["account"] = result.Errors.ToArray() });
             return Results.Created($"/api/identity/accounts/{result.Account.AccountId:D}", ToResponse(result.Account));
         }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
         catch (ArgumentException exception)
         {
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["account"] = [exception.Message] });
@@ -70,6 +73,7 @@ public static class AuthenticationEndpoints
     {
         if (!WebAuthenticationOptions.SupportsLocalAccounts(options.Value.Authentication.Mode)) return Results.NotFound();
         try { return Results.Ok(ToResponse(await accounts.SetEnabledAsync(accountId, request.Enabled, cancellationToken))); }
+        catch (AuthorizationDeniedException exception) { return Results.Problem(statusCode: 403, title: "authorization_denied", detail: exception.Message); }
         catch (ArgumentException exception) { return Results.NotFound(new { error = exception.Message }); }
         catch (InvalidOperationException exception) { return Results.Conflict(new { error = exception.Message }); }
     }

@@ -56,7 +56,7 @@ public sealed partial class DataSourceDatasetTests
         var contextScopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
         using (contextScopes.PushInstance(fixture.Context with
         {
-            Restriction = new(Guid.NewGuid(), fixture.Context.WorkspaceId, new HashSet<string> { AuthorizationPermissions.RunsRead })
+            Restriction = new(Guid.NewGuid(), fixture.Context.WorkspaceId, new HashSet<string> { DataSourcePermissions.ReadQuery }) { LogicalScope = Owner }
         }))
         {
             await queries.PreviewAsync(new(definition), default);

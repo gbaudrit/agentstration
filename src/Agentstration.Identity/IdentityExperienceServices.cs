@@ -54,8 +54,11 @@ public sealed class IdentityAdministrationService(
     IAuthorizationService authorization,
     TimeProvider timeProvider,
     IWorkspaceProvisioner workspaceProvisioner,
-    IOperationalTopologyProvisioner operationalTopology)
+    IOperationalTopologyProvisioner operationalTopology,
+    ScopedAuthorizationService scopedAuthorization)
 {
+    public static ScopedPermissionDefinition CreateTenantPermission { get; } = new("tenants/create", [ResourceScopeKind.Instance]);
+
     public async Task<OrganizationStructureResponse> GetStructureAsync(CancellationToken cancellationToken)
     {
         var context = requestContext.Current;
@@ -77,14 +80,15 @@ public sealed class IdentityAdministrationService(
                 && await authorization.HasPermissionAsync(context, AuthorizationPermissions.WorkspacesWrite, cancellationToken);
             result.Add(new(tenant, workspaces, canCreate));
         }
-        return new(result, instance
-            && await authorization.HasPermissionAsync(context, AuthorizationPermissions.TenantsManage, cancellationToken));
+        return new(result, instance && (await scopedAuthorization.ListEffectiveAsync(ResourceScopeRef.Instance, cancellationToken))
+            .Contains(CreateTenantPermission.Name, StringComparer.Ordinal));
     }
 
     public async Task<Tenant> CreateTenantAsync(string name, string displayName, CancellationToken cancellationToken)
     {
-        await EnsureInstanceAdministratorAsync(cancellationToken);
-        await authorization.EnsurePermissionAsync(requestContext.Current, AuthorizationPermissions.TenantsManage, cancellationToken);
+        if (requestContext.AccessMode != ControlPlaneAccessMode.Instance)
+            throw new AuthorizationDeniedException(CreateTenantPermission.Name);
+        await scopedAuthorization.EnsureAsync(CreateTenantPermission.Name, ResourceScopeRef.Instance, cancellationToken);
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(displayName);
         name = name.Trim().ToLowerInvariant();
@@ -118,26 +122,33 @@ public sealed class IdentityAdministrationService(
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.AuthorizationRead, cancellationToken);
         var tenant = await store.GetTenantAsync(context.TenantId, cancellationToken)
             ?? throw new InvalidOperationException("The current tenant no longer exists.");
-        var workspaces = (await store.ListWorkspacesAsync(context.TenantId, cancellationToken))
-            .Where(value => !OperationalTopologyIdentities.IsOperationalWorkspace(value))
-            .ToArray();
+        var workspaces = await ListBusinessWorkspacesAsync(context.TenantId, cancellationToken);
+        var visibleRoleScopes = await scopedAuthorization.ListTenantScopesWithPermissionAsync(
+            ScopedRoleService.List, tenant, workspaces, cancellationToken);
         var memberships = await store.ListMembershipsAsync(context.TenantId, cancellationToken);
         var members = new List<MemberAdministrationView>();
         foreach (var membership in memberships)
         {
             var principal = await store.GetPrincipalAsync(membership.PrincipalId, cancellationToken);
             if (principal is null) continue;
-            var assignments = await store.ListRoleAssignmentsAsync(context.TenantId, principal.Id, cancellationToken);
-            var roles = new List<AssignedRoleView>();
-            foreach (var assignment in assignments)
-            {
-                var role = await store.GetRoleDefinitionAsync(assignment.RoleDefinitionId, cancellationToken);
-                if (role is not null) roles.Add(new AssignedRoleView(role, assignment.Scope));
-            }
+            var grants = visibleRoleScopes.Count == 0 ? []
+                : await store.ListAssignedRolesAsync(principal.Id, context.TenantId, visibleRoleScopes, cancellationToken);
+            var roles = grants.Select(grant => new AssignedRoleView(grant.Role, grant.Assignment.Scope)).ToArray();
             members.Add(new MemberAdministrationView(principal, membership, await store.ListExternalIdentitiesAsync(principal.Id, cancellationToken), roles));
         }
         return new TenantAdministrationView(tenant, workspaces, members);
     }
+
+    public async Task<IReadOnlyList<Workspace>> ListWorkspacesAsync(CancellationToken cancellationToken)
+    {
+        var context = requestContext.Current;
+        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.AuthorizationRead, cancellationToken);
+        return await ListBusinessWorkspacesAsync(context.TenantId, cancellationToken);
+    }
+
+    private async Task<Workspace[]> ListBusinessWorkspacesAsync(Guid tenantId, CancellationToken cancellationToken) =>
+        (await store.ListWorkspacesAsync(tenantId, cancellationToken))
+            .Where(value => !OperationalTopologyIdentities.IsOperationalWorkspace(value)).ToArray();
 
     public Task<Workspace> CreateWorkspaceAsync(string name, string displayName, CancellationToken cancellationToken) =>
         CreateWorkspaceAsync(requestContext.Current.TenantId, name, displayName, cancellationToken);
@@ -201,12 +212,10 @@ public sealed class IdentityExperienceService(
         IReadOnlyList<WorkspaceMembership> workspaceMemberships = isPlatformAdministrator
             ? []
             : await store.ListWorkspaceMembershipsAsync(context.PrincipalId, cancellationToken);
-        IReadOnlyList<RoleAssignment> assignments = isPlatformAdministrator
-            ? []
-            : await store.ListRoleAssignmentsAsync(context.PrincipalId, cancellationToken);
-        IReadOnlyDictionary<Guid, RoleDefinition> roles = isPlatformAdministrator
-            ? new Dictionary<Guid, RoleDefinition>()
-            : (await store.ListRoleDefinitionsAsync(cancellationToken)).ToDictionary(value => value.Id);
+        var grants = isPlatformAdministrator ? []
+            : await store.ListAssignedRolesAsync(context.PrincipalId, null, null, cancellationToken);
+        var assignments = grants.Select(grant => grant.Assignment).ToArray();
+        var roles = grants.Select(grant => grant.Role).DistinctBy(role => role.Id).ToDictionary(role => role.Id);
         var activeTenants = tenants.Where(value => value.Status == TenantStatus.Active
             && !OperationalTopologyIdentities.IsSystemTenant(value)).ToArray();
         foreach (var tenant in activeTenants)
@@ -233,7 +242,8 @@ public sealed class IdentityExperienceService(
                         permissions.Order(StringComparer.Ordinal).ToArray()));
             }
         }
-        var contexts = BuildAvailableContexts(activeTenants, available, tenantPermissions, isPlatformAdministrator);
+        var contexts = BuildAvailableContexts(activeTenants, available, tenantPermissions,
+            isPlatformAdministrator && context.Restriction is null);
         ConsoleContextOptionView? selected;
         if (selectedScopeRef is { } requested)
         {
@@ -303,7 +313,8 @@ public sealed class IdentityExperienceService(
         CancellationToken cancellationToken)
     {
         var current = requestContext.Current;
-        if (current.PrincipalId != principalId)
+        if (current.PrincipalId != principalId
+            || current.Restriction is { } restriction && scopeRef != ResourceScopeRef.Workspace(restriction.WorkspaceId))
             throw new AuthorizationDeniedException(AuthorizationPermissions.WorkspacesRead);
         return scopeRef.Kind switch
         {
@@ -325,11 +336,14 @@ public sealed class IdentityExperienceService(
         Guid workspaceId,
         CancellationToken cancellationToken)
     {
-        var workspace = await store.GetWorkspaceAsync(workspaceId, cancellationToken)
-            ?? throw new AuthorizationDeniedException(AuthorizationPermissions.WorkspacesRead);
-        if (OperationalTopologyIdentities.IsOperationalWorkspace(workspace))
+        var current = requestContext.IsInitialized ? requestContext.Current : null;
+        if (current?.Restriction is { } restriction
+            && (current.PrincipalId != principalId || workspaceId != restriction.WorkspaceId))
             throw new AuthorizationDeniedException(AuthorizationPermissions.WorkspacesRead);
-        var context = new RequestContext(principalId, workspace.TenantId, workspaceId);
+        var workspace = await store.GetWorkspaceAsync(workspaceId, cancellationToken);
+        if (workspace is not { Status: WorkspaceStatus.Active, Kind: WorkspaceKind.Business })
+            throw new AuthorizationDeniedException(AuthorizationPermissions.WorkspacesRead);
+        var context = new RequestContext(principalId, workspace.TenantId, workspaceId, current?.Restriction);
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.WorkspacesRead, cancellationToken);
         return context;
     }
@@ -394,7 +408,7 @@ public sealed class IdentityExperienceService(
     {
         var tenantId = scopeRef.TargetId!.Value;
         var tenant = await store.GetTenantAsync(tenantId, cancellationToken);
-        if (tenant?.Status != TenantStatus.Active)
+        if (tenant is not { Status: TenantStatus.Active, Kind: TenantKind.Standard })
             throw new AuthorizationDeniedException(AuthorizationPermissions.TenantsRead);
         var isPlatformAdministrator = await platformAuthorization.IsPlatformAdministratorAsync(principalId, cancellationToken);
         if (!isPlatformAdministrator)

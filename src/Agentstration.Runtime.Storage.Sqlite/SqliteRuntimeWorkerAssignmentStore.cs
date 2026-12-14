@@ -51,6 +51,7 @@ internal static class RuntimeWorkerAssignmentModel
         assignment.Property(value => value.ETag).HasMaxLength(64).IsConcurrencyToken();
         assignment.HasIndex(value => new { value.ScopeRef, value.TargetKind, value.TargetRunId }).IsUnique();
         assignment.HasIndex(value => new { value.State, value.RuntimeCapability, value.CreatedAt });
+        assignment.HasIndex(value => new { value.ScopeRef, value.UpdatedAt, value.AssignmentId });
         assignment.HasIndex(value => new { value.State, value.LeaseExpiresAt });
         assignment.HasIndex(value => new { value.State, value.DeferredDispatchAt, value.CreatedAt, value.AssignmentId })
             .HasDatabaseName("IX_RuntimeWorkerAssignments_DeferredDispatch");
@@ -84,6 +85,8 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
                 CONSTRAINT PK_RuntimeWorkerAssignments PRIMARY KEY (ScopeRef, AssignmentId));
             CREATE UNIQUE INDEX IF NOT EXISTS IX_RuntimeWorkerAssignments_ScopeRef_TargetKind_TargetRunId
                 ON RuntimeWorkerAssignments (ScopeRef, TargetKind, TargetRunId);
+            CREATE INDEX IF NOT EXISTS IX_RuntimeWorkerAssignments_ScopeRef_UpdatedAt_AssignmentId
+                ON RuntimeWorkerAssignments (ScopeRef, UpdatedAt, AssignmentId);
             CREATE INDEX IF NOT EXISTS IX_RuntimeWorkerAssignments_State_RuntimeCapability_CreatedAt
                 ON RuntimeWorkerAssignments (State, RuntimeCapability, CreatedAt);
             CREATE INDEX IF NOT EXISTS IX_RuntimeWorkerAssignments_State_LeaseExpiresAt
@@ -166,6 +169,17 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             value.ScopeRef == scopeRef.Value && value.TargetKind == kind
             && value.TargetRunId == targetRunId, cancellationToken);
         return document is null ? null : Deserialize(document);
+    }
+
+    public async Task<IReadOnlyList<RuntimeAssignmentState>> ListRecentStatesAsync(
+        ResourceScopeRef scopeRef, int take, CancellationToken cancellationToken)
+    {
+        if (scopeRef == default || take is < 1 or > 500) throw new ArgumentOutOfRangeException(nameof(take));
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var states = await context.WorkerAssignments.AsNoTracking().Where(value => value.ScopeRef == scopeRef.Value)
+            .OrderByDescending(value => value.UpdatedAt).ThenByDescending(value => value.AssignmentId)
+            .Select(value => value.State).Take(take).ToArrayAsync(cancellationToken);
+        return states.Select(Enum.Parse<RuntimeAssignmentState>).ToArray();
     }
 
     public async Task<IReadOnlyList<StoredRuntimeWorkerAssignment>> ListAsync(

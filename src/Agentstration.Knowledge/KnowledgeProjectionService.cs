@@ -77,6 +77,7 @@ public sealed record KnowledgeProjectionFlowRunRequest(
     Guid PrincipalId)
 {
     public ResourceScopeRef? LogicalScopeRef { get; init; }
+    public Guid? DelegatingCredentialId { get; init; }
     public bool TransientPayloads { get; init; }
     public FlowRunParent? Parent { get; init; }
     public IReadOnlyDictionary<string, IReadOnlyList<FlowCompositionCall>> Compositions { get; init; } = new Dictionary<string, IReadOnlyList<FlowCompositionCall>>();
@@ -105,10 +106,10 @@ public interface IKnowledgeProjectionFlowGateway
 
 public sealed class KnowledgeProjectionService(
     IResourceStore store,
-    IResourceScopeOperations scopeOperations,
     ICurrentRequestContext requestContext,
     IRequestContextScopeFactory requestScopes,
-    IAuthorizationService authorization,
+    IScopedAuthorizationService authorization,
+    IPersonalAccessTokenExecutionAuthorizer delegatedExecution,
     KnowledgeSourceManagementService sources,
     IKnowledgeFlowResolver flows,
     IKnowledgeProjectionInputResolver inputs,
@@ -150,11 +151,16 @@ public sealed class KnowledgeProjectionService(
         bool admissionOnly, CancellationToken cancellationToken)
     {
         var context = RequireContext();
-        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsExecute, cancellationToken);
+        var executionScope = ResourceScopeRef.Workspace(context.WorkspaceId);
+        var logicalScope = KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? executionScope;
+        var credentialId = context.Restriction?.PersonalAccessTokenId;
+        if (credentialId is { } id)
+            _ = await delegatedExecution.RestoreAsync(id, context, logicalScope, KnowledgePermissions.StartProjection, cancellationToken);
+        else
+            await authorization.EnsureAsync(KnowledgePermissions.StartProjection, logicalScope, cancellationToken);
         ValidateParameters(request.Parameters);
         if (request.IdempotencyKey is { Length: > 200 })
             throw Error("knowledge_projection_idempotency_invalid", "The idempotency key exceeds 200 characters.");
-        var executionScope = ResourceScopeRef.Workspace(context.WorkspaceId);
         StoredResource<KnowledgeSourceResource> source;
         try { source = await sources.ResolveForUseAsync(sourceId, KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? executionScope, cancellationToken); }
         catch (KnowledgeSourceNotFoundException)
@@ -185,7 +191,8 @@ public sealed class KnowledgeProjectionService(
                     var existingId = "projection-" + Hash(JsonSerializer.SerializeToElement(new { source.Value.Uid, IdempotencyKey = request.IdempotencyKey }))[..32];
                     var existing = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeProjectionResource>(new(executionScope, source.Value.Namespace, KnowledgeResourceKinds.KnowledgeProjection, existingId), cancellationToken));
                     var digest = Hash(JsonSerializer.SerializeToElement(new { source.Value.Uid, source.Value.Generation, request.Parameters, request.AcquisitionIds, context.PrincipalId }));
-                    if (existing?.Value.RequestHash == digest) { admission.Release(); return existing; }
+                    if (existing?.Value.RequestHash == digest && existing.Value.DelegatingCredentialId == credentialId)
+                    { admission.Release(); return existing; }
                     if (existing is not null) throw Error("knowledge_projection_idempotency_conflict", "This request identity belongs to a different projection configuration.");
                 }
                 throw Error("knowledge_projection_capacity", "Another projection is executing for this Source. Follow its persisted status.");
@@ -212,7 +219,7 @@ public sealed class KnowledgeProjectionService(
                 scopeRef, source.Value.Namespace, KnowledgeResourceKinds.KnowledgeProjection, projectionId), cancellationToken));
             if (previous is not null)
             {
-                if (previous.Value.RequestHash != requestHash)
+                if (previous.Value.RequestHash != requestHash || previous.Value.DelegatingCredentialId != credentialId)
                     throw Error("knowledge_projection_idempotency_conflict", "This request identity belongs to a different projection configuration.");
                 if (previous.Value.State != KnowledgeProjectionState.Running) return previous;
                 if (admissionOnly)
@@ -278,6 +285,7 @@ public sealed class KnowledgeProjectionService(
                 RequestHash = requestHash,
                 IdempotencyKey = idempotencyKey,
                 LogicalScopeRef = KnowledgeOperationalRead.AdministrativeScope(requestContext),
+                DelegatingCredentialId = credentialId,
                 AcquisitionIds = request.AcquisitionIds,
                 Output = previous is null ? source.Value.Definition.Output : previous.Value.Output,
                 StructuredOutput = structuredOutput,
@@ -315,6 +323,7 @@ public sealed class KnowledgeProjectionService(
 
             try
             {
+                await RevalidateDelegationAsync(resource, cancellationToken);
                 await EnsureOrchestrationAsync(resource, cancellationToken);
                 foreach (var binding in resolvedInputs.Count == 0 ? source.Value.Definition.DataSources : [])
                 {
@@ -368,6 +377,7 @@ public sealed class KnowledgeProjectionService(
                     context.PrincipalId)
                 {
                     LogicalScopeRef = KnowledgeOperationalRead.AdministrativeScope(requestContext),
+                    DelegatingCredentialId = resource.DelegatingCredentialId,
                     Parent = ParentFor(resource, stage),
                     TransientPayloads = prepared.Any(value => value.DirectInput is not null),
                     Compositions = composition.ProjectionComposition?.Receipt?.Bindings ?? new Dictionary<string, IReadOnlyList<FlowCompositionCall>>()
@@ -383,6 +393,7 @@ public sealed class KnowledgeProjectionService(
                 await ReportStageAsync(resource, stage, FlowStepRunStatus.Succeeded, cancellationToken);
                 stage = KnowledgeProjectionStage.Publication;
                 await ReportStageAsync(resource, stage, FlowStepRunStatus.Running, cancellationToken);
+                await RevalidateDelegationAsync(resource, cancellationToken);
                 var snapshot = await PublishWithProgressAsync(source.Value, stored.Value with { Inputs = prepared },
                     manifest, context, cancellationToken);
                 published = snapshot;
@@ -496,8 +507,7 @@ public sealed class KnowledgeProjectionService(
                     if (page.Count < 200) break;
                 }
             }
-            return await InWorkspaceAsync(() => scopeOperations.WriteAsync(resource, scope, AuthorizationPermissions.RunsExecute,
-                write => store.PutExactAsync(scope, resource, null, true, write), token));
+            return await InWorkspaceAsync(() => store.PutExactAsync(scope, resource, null, true, token));
         }
         finally { if (admissionOnly) durableAdmission.Release(); }
     }
@@ -511,17 +521,13 @@ public sealed class KnowledgeProjectionService(
             var value = item.Value;
             if (gates.TryGetValue((value.WorkspaceId, value.KnowledgeSourceUid), out var activeGate) && activeGate.CurrentCount == 0)
                 continue;
-            var caller = new RequestContext(value.CreatedBy, value.TenantId, value.WorkspaceId);
-            using var callerScope = value.LogicalScopeRef?.Kind switch
-            {
-                ResourceScopeKind.Instance => requestScopes.PushInstance(caller),
-                ResourceScopeKind.Tenant => requestScopes.PushTenantAdministration(caller),
-                _ => requestScopes.Push(caller)
-            };
             try
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                var caller = new RequestContext(value.CreatedBy, value.TenantId, value.WorkspaceId,
+                    await RevalidateDelegationAsync(value, timeout.Token));
+                using var callerScope = requestScopes.PushExecution(caller, value.LogicalScopeRef ?? ResourceScopeRef.Workspace(value.WorkspaceId));
                 _ = await StartAsync(new(value.KnowledgeSourceName, value.KnowledgeSourceNamespace, value.KnowledgeSourceScopeRef),
                     new()
                     {
@@ -544,20 +550,27 @@ public sealed class KnowledgeProjectionService(
                 {
                     const string code = "knowledge_projection_recovery_refused";
                     const string message = "The original projection dependencies or authorization are unavailable.";
-                    await ReportStageAsync(latest.Value, null, FlowStepRunStatus.Failed, cancellationToken, new(code, message));
                     _ = await InWorkspaceAsync(() => store.PutExactAsync(value.ScopeRef!.Value, latest.Value with
                     {
                         Generation = checked(latest.Value.Generation + 1),
                         State = KnowledgeProjectionState.Failed,
                         CompletedAt = timeProvider.GetUtcNow(),
                         ErrorCode = code,
-                        ErrorMessage = message
+                        ErrorMessage = message,
+                        Status = new() { ProvisioningState = ProvisioningState.Failed }
                     }, latest.ETag, false, cancellationToken));
+                    await ReportStageAsync(latest.Value, null, FlowStepRunStatus.Failed, cancellationToken, new(code, message));
                 }
                 catch (ResourceConcurrencyException) { }
             }
         }
     }
+
+    private async Task<AuthorizationRestriction?> RevalidateDelegationAsync(KnowledgeProjectionResource projection, CancellationToken token) =>
+        projection.DelegatingCredentialId is { } id
+            ? await delegatedExecution.RestoreAsync(id, new(projection.CreatedBy, projection.TenantId, projection.WorkspaceId),
+                projection.LogicalScopeRef ?? ResourceScopeRef.Workspace(projection.WorkspaceId), KnowledgePermissions.StartProjection, token)
+            : null;
 
     public async Task<IReadOnlyList<KnowledgeProjectionResource>> ListAsync(
         KnowledgeSourceId? sourceId,
@@ -565,7 +578,15 @@ public sealed class KnowledgeProjectionService(
     {
         var administrative = KnowledgeOperationalRead.AdministrativeContext(requestContext);
         var context = administrative ?? RequireContext();
-        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsRead, cancellationToken);
+        await authorization.EnsureAsync(KnowledgePermissions.ListProjections,
+            KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? ResourceScopeRef.Workspace(context.WorkspaceId), cancellationToken);
+        return await ListAuthorizedAsync(sourceId, cancellationToken);
+    }
+
+    internal async Task<IReadOnlyList<KnowledgeProjectionResource>> ListAuthorizedAsync(KnowledgeSourceId? sourceId, CancellationToken cancellationToken)
+    {
+        var administrative = KnowledgeOperationalRead.AdministrativeContext(requestContext);
+        var context = administrative ?? RequireContext();
         var scopeRef = ResourceScopeRef.Workspace(context.WorkspaceId);
         Guid? sourceUid = null;
         if (sourceId is { } requested)
@@ -593,7 +614,8 @@ public sealed class KnowledgeProjectionService(
     {
         var administrative = KnowledgeOperationalRead.AdministrativeContext(requestContext);
         var context = administrative ?? RequireContext();
-        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsRead, cancellationToken);
+        await authorization.EnsureAsync(KnowledgePermissions.ReadProjection,
+            KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? ResourceScopeRef.Workspace(context.WorkspaceId), cancellationToken);
         using var operational = administrative is null ? null : requestScopes.Push(context);
         return await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeProjectionResource>(ScopedResourceAddress.Create(
             ResourceScopeRef.Workspace(context.WorkspaceId), @namespace, KnowledgeResourceKinds.KnowledgeProjection, id),
@@ -642,6 +664,7 @@ public sealed class KnowledgeProjectionService(
                     projection.CorrelationId, context.TenantId, context.WorkspaceId, context.PrincipalId)
                 {
                     LogicalScopeRef = KnowledgeOperationalRead.AdministrativeScope(requestContext),
+                    DelegatingCredentialId = projection.DelegatingCredentialId,
                     Parent = ParentFor(projection, KnowledgeProjectionStage.Transformation),
                     TransientPayloads = evidence.DirectInput is not null,
                     Compositions = sequence?.Receipt?.Bindings ?? new Dictionary<string, IReadOnlyList<FlowCompositionCall>>()

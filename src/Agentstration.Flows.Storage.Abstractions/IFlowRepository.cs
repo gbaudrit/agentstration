@@ -43,6 +43,8 @@ public interface IFlowRepository
     /// <see cref="GetRunAsync(FlowRunScope, string, CancellationToken)"/> overload.
     /// </summary>
     Task<StoredFlowRun?> GetRunExactAsync(ResourceScopeRef executionScopeRef, string runId, CancellationToken cancellationToken);
+    /// <summary>Reads only the stored execution scope for trusted system and runtime processing.</summary>
+    Task<FlowRunScope?> GetRunScopeExactAsync(ResourceScopeRef executionScopeRef, string runId, CancellationToken cancellationToken);
     Task<StoredFlowRun?> GetRunAsync(WorkspaceId workspaceId, string runId, CancellationToken cancellationToken) =>
         GetRunExactAsync(ResourceScopeRef.Workspace(workspaceId.Value), runId, cancellationToken);
     Task<StoredFlowRun?> GetRunAsync(FlowRunScope scope, string runId, CancellationToken cancellationToken);

@@ -34,6 +34,8 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<DataSourceFlowOutcomeService>();
         services.AddSingleton<Agentstration.Storage.Contracts.IStorageUsageProvider, DataSourceStorageUsageProvider>();
         services.AddSingleton<DataSourceAcquisitionService>();
+        foreach (var permission in DataSourcePermissions.Definitions.Concat(KnowledgePermissions.Definitions))
+            services.AddSingleton(permission);
         services.AddSingleton<DataSourceDocumentAccessService>();
         services.AddSingleton<IDataSourceQueryProfile, ODataDataSourceQueryProfile>();
         services.AddSingleton<DataSourceQueryService>();

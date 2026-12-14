@@ -21,7 +21,13 @@ public static class RuntimeDeferredToolProtocol
 
 public sealed record RuntimeDeferredToolCall(string ToolId, string CallId, Guid TurnId, Guid TurnAttemptId, JsonElement Arguments);
 
-public sealed record RuntimeDeferredToolDecision(bool Approved, Guid PrincipalId, DateTimeOffset DecidedAt);
+public sealed record RuntimeDeferredToolApprovalAuthority(Guid? DelegatingCredentialId);
+
+public sealed record RuntimeDeferredToolDecision(bool Approved, Guid PrincipalId, DateTimeOffset DecidedAt)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RuntimeDeferredToolApprovalAuthority? Authority { get; init; }
+}
 
 public sealed record RuntimeDeferredToolApproval(DateTimeOffset ExpiresAt, RuntimeDeferredToolDecision? Decision = null)
 {

@@ -27,7 +27,7 @@ public sealed partial class KnowledgeMetadataTests
         var scopeOperations = new Mock<IResourceScopeOperations>(MockBehavior.Loose);
         scopeOperations.Setup(value => value.DefaultScopeRef(DataSpaceResourceKinds.DataSpace)).Returns(owner);
         var policy = new Mock<IResourceAccessPolicyService>(MockBehavior.Loose);
-        var spaces = new DataSpaceService(f.Store, scopeOperations.Object, null!, null!, policy.Object, null!, [], f.Clock);
+        var spaces = new DataSpaceService(f.Store, scopeOperations.Object, null!, null!, policy.Object, null!, f.Context, Mock.Of<Agentstration.Identity.Contracts.IScopedAuthorizationService>(), [], f.Clock);
         var validator = new DataSpacePublicationQuery(spaces, null!, new());
         var gateway = new Mock<IDataSpacePublicationQuery>(MockBehavior.Loose);
         var empty = JsonSerializer.SerializeToElement(new { });

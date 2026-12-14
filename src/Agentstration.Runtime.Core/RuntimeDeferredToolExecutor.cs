@@ -120,18 +120,20 @@ public sealed class RuntimeDeferredToolExecutor(
             };
             var tool = agent.Tools.Single(value => value.Id == claim.ToolId
                 && value.Uid == claim.ToolUid && value.Generation == claim.ToolGeneration);
-            if (tool.RequiresApproval)
-            {
-                if (claim.Approval?.Decision is not { Approved: true } decision)
-                    throw new RuntimeRunValidationException("deferred_tool_approval_required", "An approval is required for this Tool.");
-                var scope = new RuntimeRunScope(material.TenantId, material.WorkspaceId, material.PrincipalId)
-                { LogicalScopeRef = material.LogicalScopeRef };
-                await executionScopes.ValidateAsync(scope, executionToken);
-                await executionScopes.ValidateAsync(scope with { PrincipalId = decision.PrincipalId }, executionToken);
-            }
             var arguments = payloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id, claim.CheckpointId + "/" + claim.Id.ToString("N") + "/arguments", protectedArguments);
             if (claim.AttemptNumber > 1 && !await operations.CanReplayDeferredToolAsync(material, tool, arguments, executionToken))
                 return (Error("deferred_tool_outcome_uncertain"), "deferred_tool_outcome_uncertain");
+            if (tool.RequiresApproval)
+            {
+                if (claim.Approval?.Decision is not { Approved: true, Authority: { } authority } decision)
+                    throw new RuntimeRunValidationException("deferred_tool_approval_required", "An approval is required for this Tool.");
+                await executionScopes.ValidateToolInputResponseAsync(
+                    new RuntimeRunScope(material.TenantId, material.WorkspaceId, decision.PrincipalId)
+                    {
+                        LogicalScopeRef = material.LogicalScopeRef,
+                        DelegatingCredentialId = authority.DelegatingCredentialId
+                    }, executionToken);
+            }
             var capture = RuntimeToolCapturePolicy.Resolve(material, assignment.TransientPayloads);
             var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
                 agent, tool, claim.Id, claim.TurnId, claim.TurnAttemptId, claim.StepExecutionId, material.TenantId,
@@ -139,6 +141,7 @@ public sealed class RuntimeDeferredToolExecutor(
             {
                 ExecutionScopeRef = material.ScopeRef,
                 LogicalScopeRef = material.LogicalScopeRef,
+                Delegation = material.Delegation,
                 PersistResponse = capture.PersistResponse,
                 HasSecretInputs = capture.HasSecretInputs,
                 TransientPayloads = assignment.TransientPayloads,

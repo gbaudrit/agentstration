@@ -53,10 +53,11 @@ public static class BffWorkloadEndpoints
             InternalDelegationService delegations,
             CancellationToken cancellationToken) =>
         {
-            var result = await delegations.IssueAsync(request, cancellationToken);
-            return result is null
-                ? Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "delegation_denied")
-                : Results.Ok(result);
+            var (delegation, authenticationFailed) = await delegations.IssueAsync(request, cancellationToken);
+            if (delegation is not null) return Results.Ok(delegation);
+            return authenticationFailed
+                ? Results.Unauthorized()
+                : Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "delegation_denied");
         })
             .RequireAuthorization(AgentstrationPolicies.BffWorkload)
             .ExcludeFromDescription();

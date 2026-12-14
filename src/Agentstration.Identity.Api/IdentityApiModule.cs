@@ -231,9 +231,12 @@ public static class IdentityApiModule
         services.AddSingleton<IAuthorizationHandler, WorkspaceResourcePermissionHandler>();
         services.AddSingleton<IAuthorizationHandler, PlatformAdministratorHandler>();
         services.AddSingleton<IAuthorizationHandler, InteractiveUserHandler>();
+        services.AddSingleton<IAuthorizationHandler, ScopedOperationHandler>();
         services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
             .AddPolicy(AgentstrationPolicies.Authenticated, policy => policy.RequireAuthenticatedUser())
+            .AddPolicy(AgentstrationPolicies.ScopedOperation, policy => policy.RequireAuthenticatedUser()
+                .AddRequirements(new ScopedOperationRequirement()))
             .AddPolicy(AgentstrationPolicies.BffWorkload, policy =>
             {
                 policy.AuthenticationSchemes.Add(AgentstrationAuthenticationDefaults.BffWorkloadScheme);
@@ -260,6 +263,12 @@ public static class IdentityApiModule
             {
                 policy.RequireAuthenticatedUser();
                 policy.AddRequirements(new InteractiveUserRequirement());
+            })
+            .AddPolicy(AgentstrationPolicies.ConsoleContextReader, policy =>
+            {
+                policy.RequireAuthenticatedUser();
+                policy.AddRequirements(new WorkspacePermissionRequirement(
+                    AuthorizationPermissions.WorkspacesRead, AllowsInstanceContext: true));
             })
             .AddPolicy(AgentstrationPolicies.WorkspaceReader, policy => WorkspacePolicy(policy, AuthorizationPermissions.WorkspacesRead))
             .AddPolicy(AgentstrationPolicies.WorkspaceAdmin, policy => WorkspacePolicy(policy, AuthorizationPermissions.WorkspacesWrite))

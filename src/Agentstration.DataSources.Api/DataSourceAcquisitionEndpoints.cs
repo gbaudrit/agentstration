@@ -1,5 +1,6 @@
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
+using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Storage;
@@ -17,19 +18,19 @@ internal static class DataSourceAcquisitionEndpoints
         sources.MapPost("/{name}/acquisitions", StartAsync)
             .WithSummary("Start a Data Source acquisition")
             .Produces<DataSourceAcquisitionResource>(StatusCodes.Status202Accepted)
-            .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         sources.MapGet("/{name}/acquisitions", ListForSourceAsync)
             .WithSummary("List Data Source acquisition history")
             .Produces<IEnumerable<DataSourceAcquisitionResource>>()
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         acquisitions.MapGet("/", ListAsync)
             .WithSummary("List Data Source acquisitions")
             .Produces<IEnumerable<DataSourceAcquisitionResource>>()
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         acquisitions.MapGet("/{id}", GetAsync)
             .WithSummary("Get a Data Source acquisition")
             .Produces<DataSourceAcquisitionResource>()
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         acquisitions.MapGet("/{id}/content", async (string id, string? @namespace, long? offset, int? maximumBytes,
             DataSourceAcquisitionService service, DataSourceDatasetAcquisitionService datasets, CancellationToken token) =>
             await ExecuteAsync(async () => Results.Ok(await datasets.ReadAsync(
@@ -115,6 +116,7 @@ internal static class DataSourceAcquisitionEndpoints
     private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
     {
         try { return await action(); }
+        catch (AuthorizationDeniedException) { return Results.Problem(statusCode: 403, title: "authorization_denied"); }
         catch (StorageException exception)
         { return Problem(exception.Code, "Storage operation refused", exception.StatusCode, exception.Message); }
         catch (Agentstration.ConnectedServices.ConnectedServiceOperationDiscoveryException exception)

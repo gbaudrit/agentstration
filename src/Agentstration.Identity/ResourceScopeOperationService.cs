@@ -10,8 +10,11 @@ public sealed class ResourceScopeOperationService(
     IAuthorizationService authorization,
     IPlatformAuthorizationService platformAuthorization,
     IIdentityStore identities,
-    IResourceScopeResolver scopes) : IResourceScopeOperations
+    IResourceScopeResolver scopes,
+    IScopedAuthorizationService? scopedAuthorization = null,
+    IEnumerable<ScopedPermissionDefinition>? definitions = null) : IResourceScopeOperations
 {
+    private readonly HashSet<string> scopedPermissions = (definitions ?? []).Select(value => value.Name).ToHashSet(StringComparer.Ordinal);
     public ResourceScopeRef DefaultScopeRef(string kind)
     {
         var allowed = ResourceScopePolicy.AllowedScopes(kind);
@@ -120,6 +123,30 @@ public sealed class ResourceScopeOperationService(
         return await WriteCoreAsync(scopeRef, permission, operation, cancellationToken);
     }
 
+    public async Task<T> WriteWithPermissionsAsync<T>(
+        Resource resource,
+        ResourceScopeRef scopeRef,
+        IReadOnlyList<string> permissions,
+        Func<IReadOnlyList<string>, CancellationToken, Task<T>> operation,
+        CancellationToken cancellationToken)
+    {
+        ResourceScopePolicy.EnsureAllowed(resource, scopeRef);
+        var granted = permissions;
+        if (requestContext.AccessMode != ControlPlaneAccessMode.System)
+        {
+            if (scopedAuthorization is null || permissions.Count == 0 || !permissions.All(scopedPermissions.Contains))
+                throw new InvalidOperationException("The resource operation requires registered scoped permissions.");
+            EnsureExactWriteScope(scopeRef);
+            var effective = await scopedAuthorization.ListEffectiveAsync(scopeRef, cancellationToken);
+            granted = permissions.Where(permission => effective.Contains(permission, StringComparer.Ordinal)).ToArray();
+            if (granted.Count == 0) throw new AuthorizationDeniedException(string.Join(" or ", permissions));
+        }
+
+        _ = await scopes.ResolveAsync(scopeRef, cancellationToken)
+            ?? throw new ResourceScopePolicyException($"Resource scope '{scopeRef}' does not exist.");
+        return await operation(granted, cancellationToken);
+    }
+
     private async Task<T> WriteCoreAsync<T>(
         ResourceScopeRef scopeRef,
         string permission,
@@ -128,6 +155,14 @@ public sealed class ResourceScopeOperationService(
     {
         if (requestContext.AccessMode == ControlPlaneAccessMode.System)
             return await operation(cancellationToken);
+        if (requestContext.SignedDelegationScope is { } signedScope && signedScope != scopeRef)
+            throw new ResourceScopeAccessDeniedException(scopeRef);
+        if (scopedAuthorization is not null && scopedPermissions.Contains(permission))
+        {
+            EnsureExactWriteScope(scopeRef);
+            await scopedAuthorization.EnsureAsync(permission, scopeRef, cancellationToken);
+            return await operation(cancellationToken);
+        }
         if (requestContext.AccessMode == ControlPlaneAccessMode.Instance
             && scopeRef == ResourceScopeRef.Instance)
             return await operation(cancellationToken);
@@ -161,6 +196,19 @@ public sealed class ResourceScopeOperationService(
             return await operation(cancellationToken);
         }
         throw new ResourceScopeAccessDeniedException(scopeRef);
+    }
+
+    private void EnsureExactWriteScope(ResourceScopeRef scopeRef)
+    {
+        var currentScope = requestContext.AccessMode switch
+        {
+            ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
+            ControlPlaneAccessMode.Tenant or ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(requestContext.Current.TenantId),
+            ControlPlaneAccessMode.Workspace => ResourceScopeRef.Workspace(requestContext.Current.WorkspaceId),
+            _ => default
+        };
+        if (currentScope != scopeRef || requestContext.SignedDelegationScope is { } signedScope && signedScope != scopeRef)
+            throw new ResourceScopeAccessDeniedException(scopeRef);
     }
 
     private static bool RequiresOwnerContext(string permission) =>

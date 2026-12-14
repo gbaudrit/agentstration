@@ -14,8 +14,9 @@ public sealed partial class RuntimeWorkerAssignmentService
     }
 
     public async Task<RuntimeToolApprovalInput> RespondToToolInputAsync(ResourceScopeRef scopeRef, string runId, Guid inputId,
-        Guid principalId, bool approved, CancellationToken cancellationToken)
+        Guid principalId, bool approved, CancellationToken cancellationToken, Guid? delegatingCredentialId = null)
     {
+        var authority = new RuntimeDeferredToolApprovalAuthority(delegatingCredentialId);
         for (var attempt = 0; attempt <= RuntimeDeferredToolProtocol.MaximumCalls; attempt++)
         {
             var stored = await assignments.GetByTargetExactAsync(scopeRef, RuntimeAssignmentTargetKind.RuntimeRun, runId, cancellationToken);
@@ -24,14 +25,18 @@ public sealed partial class RuntimeWorkerAssignmentService
                 throw new RuntimeRunValidationException("tool_approval_not_found", "The Tool approval is unavailable for this Run.");
             if (approval.Decision is { } existing)
             {
-                if (existing.Approved == approved && existing.PrincipalId == principalId) return ToApprovalInput(work);
+                if (existing.Approved == approved && existing.PrincipalId == principalId
+                    && existing.Authority == authority) return ToApprovalInput(work);
                 throw new InvalidOperationException("The Tool approval already has a decision.");
             }
             var now = timeProvider.GetUtcNow();
             if (!approval.CanAnswer(now) || stored.Value.State != RuntimeAssignmentState.WaitingForTool
                 || stored.Value.RunDeadline <= now || stored.Value.CancellationRequestedAt is not null || work.ProtectedResult is not null)
                 throw new InvalidOperationException("The Tool approval can no longer be answered.");
-            var decision = new RuntimeDeferredToolDecision(approved, principalId, now);
+            var decision = new RuntimeDeferredToolDecision(approved, principalId, now)
+            {
+                Authority = authority
+            };
             if (await assignments.TryResolveDeferredApprovalAsync(stored, inputId, decision, cancellationToken))
             {
                 availability.Pulse();
@@ -42,5 +47,6 @@ public sealed partial class RuntimeWorkerAssignmentService
     }
 
     private static RuntimeToolApprovalInput ToApprovalInput(RuntimeDeferredToolWork work) =>
-        new(work.Id, work.ToolId, work.Approval!.ExpiresAt, work.Approval.Decision);
+        new(work.Id, work.ToolId, work.Approval!.ExpiresAt,
+            work.Approval.Decision is { } decision ? decision with { Authority = null } : null);
 }

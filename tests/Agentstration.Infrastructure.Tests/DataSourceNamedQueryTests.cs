@@ -152,11 +152,12 @@ public sealed class DataSourceNamedQueryTests
             var references = new ResourceReferenceResolver(store, scope.Object);
             var sources = new DataSourceManagementService(store, references, null!, scopes, null!, null!, context, audit.Object);
             // Acquisitions are seeded at the persistence boundary. This path reads and leases those records without launching Flows.
-            var acquisitions = new DataSourceAcquisitionService(store, scopes, context, context, authorization.Object, audit.Object,
+            var scoped = Mock.Of<IScopedAuthorizationService>();
+            var acquisitions = new DataSourceAcquisitionService(store, context, context, authorization.Object, scoped, null!, audit.Object,
                 sources, null!, null!, null!, null!, null!, clock);
             var documents = new DataSourceDocumentAccessService(acquisitions, sources, store, context, context, authorization.Object,
                 new DescendantResourceUseAuthorizer(scope.Object), null!, protector, clock, DataSpace.Object);
-            Queries = new(store, scopes, null!, documents, context, context, authorization.Object, protector, clock, audit.Object, queryProfile);
+            Queries = new(store, scopes, null!, documents, context, context, scoped, protector, clock, audit.Object, queryProfile);
         }
 
         public DataSourceQueryService Queries { get; }

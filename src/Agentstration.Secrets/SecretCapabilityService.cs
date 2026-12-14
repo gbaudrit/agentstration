@@ -72,7 +72,7 @@ public sealed class SecretCapabilityService : ISecretCapabilityService, IDisposa
             || secretScope == default)
             throw Failure("binding_invalid", "The Secret requirement has no valid scoped binding.");
 
-        var resolution = new SecretResolutionContext(context.Consumer.ScopeRef, context.Consumer.Address);
+        var resolution = ResolutionContext(context);
         try
         {
             var status = await authorizer.GetAuthorizedStatusAsync(binding.Secret, resolution, cancellationToken);
@@ -174,7 +174,7 @@ public sealed class SecretCapabilityService : ISecretCapabilityService, IDisposa
             ResolvedSecret resolved;
             using (requestContexts.PushSystem())
                 resolved = await resolver.ResolveAsync(entry.Secret,
-                    new SecretResolutionContext(entry.Context.Consumer.ScopeRef, entry.Context.Consumer.Address),
+                    ResolutionContext(entry.Context),
                     cancellationToken)
                     ?? throw Failure("secret_unavailable", "The bound Secret is unavailable.");
             try
@@ -209,6 +209,10 @@ public sealed class SecretCapabilityService : ISecretCapabilityService, IDisposa
         ArgumentNullException.ThrowIfNull(handle);
         entries.TryRemove(Hash(handle.RevealForTransport()), out _);
     }
+
+    private static SecretResolutionContext ResolutionContext(SecretCapabilityContext context) =>
+        new(context.Consumer.ScopeRef, context.Consumer.Address)
+        { DestinationOrigin = context.DestinationOrigin, RequireDestinationBinding = true };
 
     public void RevokeExecution(SecretCapabilityContext context)
     {

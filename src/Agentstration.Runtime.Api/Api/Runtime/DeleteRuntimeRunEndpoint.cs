@@ -23,7 +23,7 @@ internal sealed class DeleteRuntimeRunEndpoint : IRuntimeEndpoint
                 ?? throw new RuntimeRunValidationException("if_match_required", "Deleting a Runtime Run requires an If-Match ETag.");
             var scope = RuntimeHttp.CurrentScope(requestContext,
                 string.IsNullOrWhiteSpace(scopeRef) ? null : ResourceScopeRef.Parse(scopeRef));
-            await service.AuthorizeAsync(scope, cancellationToken);
+            await service.AuthorizeDeleteAsync(scope, cancellationToken);
             await service.DeleteExactAsync(scope.ScopeRef, runId, expectedETag, cancellationToken);
             return Results.NoContent();
         });

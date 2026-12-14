@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.Resources;
 using Agentstration.Security.AspNetCoreIdentity;
 using Agentstration.Security.Contracts;
 using Microsoft.AspNetCore.Hosting;
@@ -339,10 +340,16 @@ public sealed partial class SecurityApiTests
         Assert.AreEqual(HttpStatusCode.NoContent, removed.StatusCode);
         Assert.IsNull(await resolver.ResolveAsync(firstIssuer, "same-subject", default));
 
-        using var details = await administrator.GetAsync(
-            $"/settings/organization/members/{first.PrincipalId:D}?context={Uri.EscapeDataString(context.SelectedScopeRef.Value)}");
-        Assert.AreEqual(HttpStatusCode.OK, details.StatusCode);
-        StringAssert.Contains(await details.Content.ReadAsStringAsync(), "External authentication");
+        var detailsPath = $"/settings/organization/members/{first.PrincipalId:D}";
+        var workspaceDetails = await administrator.GetStringAsync(
+            $"{detailsPath}?context={Uri.EscapeDataString(context.SelectedScopeRef.Value)}");
+        Assert.IsTrue(workspaceDetails.Contains("organization-member-open-instance", StringComparison.Ordinal));
+        Assert.IsFalse(workspaceDetails.Contains("organization-member-link-identity", StringComparison.Ordinal));
+
+        var instanceDetails = await administrator.GetStringAsync(
+            $"{detailsPath}?context={Uri.EscapeDataString(ResourceScopeRef.Instance.Value)}");
+        Assert.IsTrue(instanceDetails.Contains("External authentication", StringComparison.Ordinal));
+        Assert.IsTrue(instanceDetails.Contains("organization-member-link-identity", StringComparison.Ordinal));
         var auditEvents = await administrator.GetFromJsonAsync<SecurityAuditEvent[]>("/api/identity/audit-events");
         Assert.IsNotNull(auditEvents);
         Assert.IsTrue(auditEvents.Any(value => value.Action == SecurityAuditActions.ExternalIdentityLinked
@@ -403,10 +410,25 @@ public sealed partial class SecurityApiTests
         var account = await created.Content.ReadFromJsonAsync<LocalAccountView>();
         Assert.IsNotNull(account);
 
+        var store = factory.Services.GetRequiredService<IIdentityStore>();
+        var workspaceScope = AuthorizationScopes.Workspace(context.Context.WorkspaceId);
+        var rolePath = $"/api/identity/roles/catalog-reader?scopeRef={Uri.EscapeDataString(workspaceScope)}";
+        using var customRole = await client.PutAsJsonAsync(rolePath, new PutScopedRole("Catalog reader", ["agents/list"]));
+        Assert.AreEqual(HttpStatusCode.OK, customRole.StatusCode);
+        using var customAssignment = await client.PutAsync(
+            $"/api/identity/roles/catalog-reader/assignments/{account.PrincipalId:D}?scopeRef={Uri.EscapeDataString(workspaceScope)}", null);
+        Assert.AreEqual(HttpStatusCode.NoContent, customAssignment.StatusCode);
+
         using var promoted = await client.PutAsJsonAsync(
             $"/api/identity/workspaces/{context.Context.WorkspaceId:D}/memberships/{account.PrincipalId:D}",
             new { role = BuiltInIdentityRoles.Owner });
         Assert.AreEqual(HttpStatusCode.OK, promoted.StatusCode);
+        var storedRoles = await store.ListAssignedRolesAsync(account.PrincipalId, context.Context.TenantId, [workspaceScope], default);
+        Assert.IsTrue(storedRoles.Any(grant => !grant.Role.IsBuiltIn && grant.Role.Permissions.Contains("agents/list")));
+        var localOwner = storedRoles.Single(grant => grant.Role.Name == BuiltInIdentityRoles.Owner);
+        await store.AddRoleAssignmentAsync(localOwner.Assignment with
+        { Id = Guid.NewGuid(), Scope = AuthorizationScopes.Tenant(context.Context.TenantId) }, default);
+        await store.RemoveRoleAssignmentAsync(localOwner.Assignment.Id, default);
         var memberships = await client.GetFromJsonAsync<WorkspaceMemberView[]>(
             $"/api/identity/workspaces/{context.Context.WorkspaceId:D}/memberships");
         Assert.IsNotNull(memberships);

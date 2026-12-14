@@ -93,15 +93,19 @@ public sealed class OrganizationMembersCollectionTests
     }
 
     [TestMethod]
-    public async Task LocalAccountSectionRetainsItsCreateAndEnableCommandsAndClearsDraftsOnContextNotification()
+    public async Task LocalAccountCreationStaysInWorkspaceAndStatusChangesUseInstance()
     {
         var provider = new Provider();
         using var handler = new Handler(_ => Task.FromResult(Response(1))) { Administrator = true };
         using var context = Context(handler, provider);
         var cut = context.Render<OrganizationMembers>();
-        Assert.HasCount(1, cut.FindAll("#organization-local-accounts .collection-actions"));
-        await cut.Find("#organization-local-accounts .collection-actions button").ClickAsync(new());
-        Assert.AreEqual(1, handler.StatusWrites);
+        Assert.IsEmpty(cut.FindAll("#organization-local-accounts .collection-actions"));
+        Assert.AreEqual("/settings/organization/members?context=%2Finstance#organization-local-accounts",
+            cut.Find("#organization-local-accounts a").GetAttribute("href"));
+        Assert.AreEqual(0, handler.AccountReads);
+        var workspaceOptions = cut.FindAll("#organization-local-accounts select").First().QuerySelectorAll("option[value]:not([value=''])");
+        Assert.HasCount(1, workspaceOptions);
+        Assert.AreEqual(WorkspaceId.ToString("D"), workspaceOptions[0].GetAttribute("value"));
         var inputs = cut.FindAll("#organization-local-accounts input");
         await inputs[0].ChangeAsync(new() { Value = "fixture-new" });
         await inputs[1].ChangeAsync(new() { Value = "Fixture new" });
@@ -112,6 +116,12 @@ public sealed class OrganizationMembersCollectionTests
         await cut.Find("input[type=password]").ChangeAsync(new() { Value = "discard-on-reauthorization" });
         await cut.InvokeAsync(() => context.Services.GetRequiredService<ConsoleContextState>().LoadAsync(CancellationToken.None));
         cut.WaitForAssertion(() => Assert.AreEqual("", cut.Find("input[type=password]").GetAttribute("value") ?? ""));
+        provider.Instance = true;
+        await cut.InvokeAsync(() => context.Services.GetRequiredService<ConsoleContextState>().LoadAsync(CancellationToken.None));
+        cut.WaitForElement("#organization-local-accounts .collection-actions button");
+        Assert.IsEmpty(cut.FindAll("#organization-local-accounts input"));
+        await cut.Find("#organization-local-accounts .collection-actions button").ClickAsync(new());
+        Assert.AreEqual(1, handler.StatusWrites);
         handler.AccountsDenied = true;
         await cut.Find("[data-testid=console-admin-organization-members-refresh]").ClickAsync(new());
         Assert.HasCount(1, cut.FindAll("[data-testid=organization-member-row]"));
@@ -132,7 +142,9 @@ public sealed class OrganizationMembersCollectionTests
     private static HttpResponseMessage Response(int count) => new(HttpStatusCode.OK)
     {
         Content = JsonContent.Create(new OrganizationAdministrationResponse(new(TenantId, "tenant", "Tenant", TenantStatus.Active, DateTimeOffset.UnixEpoch),
-            [new(WorkspaceId, TenantId, "team", "Team", WorkspaceStatus.Active, DateTimeOffset.UnixEpoch)],
+            [new(WorkspaceId, TenantId, "team", "Team", WorkspaceStatus.Active, DateTimeOffset.UnixEpoch),
+             new(Guid.NewGuid(), TenantId, "sibling", "Sibling", WorkspaceStatus.Active, DateTimeOffset.UnixEpoch),
+             new(Guid.NewGuid(), TenantId, "technical", "Technical", WorkspaceStatus.Active, DateTimeOffset.UnixEpoch, WorkspaceKind.TenantOperations)],
             Enumerable.Range(0, count).Select(index =>
             {
                 var principal = Guid.ParseExact((index + 1).ToString("x32", CultureInfo.InvariantCulture), "N");
@@ -145,8 +157,19 @@ public sealed class OrganizationMembersCollectionTests
     {
         public Guid Tenant { get; set; } = TenantId;
         public IReadOnlySet<string> Permissions { get; set; } = new HashSet<string> { AuthorizationPermissions.AuthorizationRead };
-        public async Task<ConsoleContextSnapshot> GetAsync(CancellationToken cancellationToken) =>
-            await new ResourceListContextProvider().GetAsync(cancellationToken) with { TenantId = Tenant, Permissions = Permissions };
+        public bool Instance { get; set; }
+        public async Task<ConsoleContextSnapshot> GetAsync(CancellationToken cancellationToken)
+        {
+            var snapshot = await new ResourceListContextProvider().GetAsync(cancellationToken);
+            return snapshot with
+            {
+                TenantId = Tenant,
+                WorkspaceId = WorkspaceId,
+                Permissions = Permissions,
+                SelectedKind = Instance ? ConsoleContextKind.Instance : ConsoleContextKind.Workspace,
+                SelectedScopeRef = Instance ? "/instance" : WorkspaceScope
+            };
+        }
     }
     private static BunitContext Context(Handler handler, Provider? provider = null)
     {
@@ -163,6 +186,7 @@ public sealed class OrganizationMembersCollectionTests
         public int Requests { get; private set; }
         public int StatusWrites { get; private set; }
         public int CreateWrites { get; private set; }
+        public int AccountReads { get; private set; }
         public bool Administrator { get; set; }
         public bool AccountsDenied { get; set; }
         private static LocalAccountResponse Account => new(Guid.NewGuid(), Guid.NewGuid(), "fixture", "Fixture", null, PrincipalStatus.Active, 0, null, false);
@@ -171,7 +195,11 @@ public sealed class OrganizationMembersCollectionTests
             var path = request.RequestUri!.AbsolutePath;
             if (path == "/api/identity/organization") { Assert.AreEqual(HttpMethod.Get, request.Method); return await load(++Requests); }
             if (path == "/api/identity/administration-capabilities") return new(HttpStatusCode.OK) { Content = JsonContent.Create(new IdentityAdministrationCapabilitiesResponse(Guid.NewGuid(), WorkspaceId, Administrator, Administrator)) };
-            if (path == "/api/identity/accounts/" && request.Method == HttpMethod.Get) return AccountsDenied ? new(HttpStatusCode.Forbidden) : new(HttpStatusCode.OK) { Content = JsonContent.Create(new[] { Account }) };
+            if (path == "/api/identity/accounts/" && request.Method == HttpMethod.Get)
+            {
+                AccountReads++;
+                return AccountsDenied ? new(HttpStatusCode.Forbidden) : new(HttpStatusCode.OK) { Content = JsonContent.Create(new[] { Account }) };
+            }
             if (path.EndsWith("/status", StringComparison.Ordinal)) { Assert.AreEqual(HttpMethod.Put, request.Method); StatusWrites++; return new(HttpStatusCode.OK) { Content = JsonContent.Create(Account) }; }
             Assert.AreEqual("/api/identity/accounts/", path);
             Assert.AreEqual(HttpMethod.Post, request.Method);

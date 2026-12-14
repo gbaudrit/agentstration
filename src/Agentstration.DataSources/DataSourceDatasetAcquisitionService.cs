@@ -16,6 +16,8 @@ public sealed partial class DataSourceDatasetAcquisitionService(
     ICurrentRequestContext current,
     IRequestContextScopeFactory scopes,
     IAuthorizationService authorization,
+    IScopedAuthorizationService scopedAuthorization,
+    IPersonalAccessTokenExecutionAuthorizer delegatedExecution,
     DataSourceManagementService sources,
     DataSourceDatasetCompositionService compositions,
     IDataSourceAcquisitionFlowGateway flows,
@@ -82,7 +84,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
         Agentstration.Flows.FlowRunParent? parent, CancellationToken cancellationToken)
     {
         var context = execution.RequireContext("data_source_context_required");
-        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsExecute, cancellationToken);
+        await scopedAuthorization.EnsureAsync(DataSourcePermissions.StartAcquisition, execution.ConsumerScope, cancellationToken);
         if (callerParameters.ValueKind != JsonValueKind.Object || callerParameters.EnumerateObject().Any())
             throw Invalid("data_source_parameters_fixed", "Dataset acquisitions use saved parameters; callers cannot override them.");
         var records = await execution.InWorkspaceAsync(() => store.ListExactAsync<DataSourceAcquisitionResource>(
@@ -94,6 +96,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             if (prior is not null)
             {
                 if (prior.Value.DataSourceGeneration != source.Generation || prior.Value.Dataset is null || prior.Value.ParentFlow != parent
+                    || prior.Value.CreatedBy != context.PrincipalId || prior.Value.DelegatingCredentialId != context.Restriction?.PersonalAccessTokenId
                     || !JsonElement.DeepEquals(JsonSerializer.SerializeToElement(prior.Value.Dataset.Definition), JsonSerializer.SerializeToElement(source.Definition.Dataset))) throw Invalid("data_source_acquisition_idempotency_conflict", "The idempotency key identifies another configuration.");
                 if (prior.Value.ParentFlow is not null && !Terminal(prior.Value.State))
                     await EnsureStartedAsync(prior.Value, cancellationToken);
@@ -133,6 +136,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             TenantId = context.TenantId,
             WorkspaceId = context.WorkspaceId,
             LogicalScopeRef = execution.ConsumerScope,
+            DelegatingCredentialId = context.Restriction?.PersonalAccessTokenId,
             ParentFlow = parent,
             CreatedAt = clock.GetUtcNow()
         };
@@ -153,6 +157,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             acquisition.TenantId, acquisition.WorkspaceId, acquisition.CreatedBy)
         {
             LogicalScopeRef = acquisition.LogicalScopeRef,
+            DelegatingCredentialId = acquisition.DelegatingCredentialId,
             Parent = acquisition.ParentFlow,
             CompositionDefinitionUseScopes = acquisition.Dataset!.Composition is not null
                 ? new Dictionary<string, ResourceScopeRef> { ["acquisition"] = acquisition.Dataset.OperationFlow!.DefinitionUseScopeRef ?? acquisition.Dataset.Operation.ScopeRef!.Value }
@@ -166,9 +171,14 @@ public sealed partial class DataSourceDatasetAcquisitionService(
     public async Task ValidateExecutionAsync(DataSourceAcquisitionResource acquisition, CancellationToken cancellationToken)
     {
         var context = execution.RequireContext("data_source_context_required");
-        if (context.WorkspaceId != acquisition.WorkspaceId || context.TenantId != acquisition.TenantId)
+        var scope = acquisition.LogicalScopeRef ?? ResourceScopeRef.Workspace(acquisition.WorkspaceId);
+        if (context.WorkspaceId != acquisition.WorkspaceId || context.TenantId != acquisition.TenantId || execution.ConsumerScope != scope)
             throw Invalid("data_source_acquisition_not_found", "The acquisition is outside the execution Workspace.");
-        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsExecute, cancellationToken);
+        if (acquisition.DelegatingCredentialId is { } credentialId)
+            _ = await delegatedExecution.RestoreAsync(credentialId, new(acquisition.CreatedBy, acquisition.TenantId, acquisition.WorkspaceId), scope,
+                DataSourcePermissions.StartAcquisition, cancellationToken);
+        else
+            await scopedAuthorization.EnsureAsync(DataSourcePermissions.StartAcquisition, scope, cancellationToken);
         var source = await sources.ResolveForUseAsync(acquisition.DataSourceNamespace, acquisition.DataSourceName,
             acquisition.DataSourceScopeRef, execution.ConsumerScope, cancellationToken);
         if (source.Value.Uid != acquisition.DataSourceUid || !source.Value.Definition.Enabled)

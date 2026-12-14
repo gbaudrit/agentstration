@@ -41,6 +41,21 @@ public sealed class RuntimeRunService(
     public ValueTask AuthorizeReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
         executionScopes.ValidateReadAsync(scope, cancellationToken);
 
+    public ValueTask AuthorizeDeleteAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
+        executionScopes.ValidateDeleteAsync(scope, cancellationToken);
+
+    public async Task AuthorizeToolInputAsync(RuntimeRunScope caller, string runId, bool respond, CancellationToken cancellationToken)
+    {
+        if (respond)
+            await executionScopes.ValidateToolInputResponseAsync(caller, cancellationToken);
+        else
+            await executionScopes.ValidateToolInputReadAsync(caller, cancellationToken);
+
+        var storedScope = await runs.GetScopeExactAsync(caller.ScopeRef, runId, cancellationToken);
+        if (storedScope?.AccessScopeRef != caller.AccessScopeRef)
+            throw new RuntimeRunNotFoundException(runId);
+    }
+
     public async Task<StoredRuntimeRun> CreateAsync(
         RuntimeRunScope scope,
         RuntimeAgentReference agentReference,
@@ -59,6 +74,7 @@ public sealed class RuntimeRunService(
         try
         {
             await executionScopes.ValidateAsync(scope, cancellationToken);
+            if (execution.PersistModelPrompt) await executionScopes.ValidatePromptCaptureAsync(scope, cancellationToken);
             using var requestScope = executionScopes.Enter(scope);
             _ = await preparation.PrepareAsync(
                 agentReference.Namespace,

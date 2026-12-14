@@ -380,11 +380,24 @@ public sealed class SecretManagementService(
 
     public async Task<ResolvedSecret?> ResolveAsync(SecretReference reference, SecretResolutionContext resolution, CancellationToken cancellationToken = default)
     {
-        var authorized = await AuthorizeCoreAsync(reference, resolution, cancellationToken);
+        var authorized = await AuthorizeCoreAsync(reference, resolution with { RequireDestinationBinding = true }, cancellationToken);
         if (authorized is null) return null;
         var (secret, provider, context) = authorized.Value;
         var value = await provider.GetAsync(context, secret.Definition.Key, cancellationToken);
-        return value is null ? null : new ResolvedSecret(secret.Address, context.Vault, value);
+        if (value is null) return null;
+        if (OriginBoundSecret.IsWrapped(value))
+        {
+            using (value)
+                return new ResolvedSecret(secret.Address, context.Vault,
+                    OriginBoundSecret.Unwrap(value, resolution.DestinationOrigin)
+                    ?? throw new SecretAccessDeniedException(secret.Address));
+        }
+        if (secret.Metadata.Annotations.ContainsKey(OriginBoundSecret.BootstrapOwnerAnnotation))
+        {
+            value.Dispose();
+            throw new SecretAccessDeniedException(secret.Address);
+        }
+        return new ResolvedSecret(secret.Address, context.Vault, value);
     }
 
     public async Task<SecretValueStatus> GetAuthorizedStatusAsync(SecretReference reference, SecretResolutionContext resolution, CancellationToken cancellationToken = default)
@@ -409,6 +422,11 @@ public sealed class SecretManagementService(
         var secret = (await store.GetExactAsync<SecretResource>(ScopedResourceAddress.Create(
             secretScope, reference.Address.Namespace, SecretResourceKinds.Secret, reference.Address.Name), cancellationToken))?.Value;
         if (secret is null) return null;
+        if (resolution.RequireDestinationBinding
+            && secret.Metadata.Annotations.ContainsKey(OriginBoundSecret.BootstrapOwnerAnnotation)
+            && (resolution.DestinationOrigin is null
+                || secret.Metadata.Annotations.GetValueOrDefault(OriginBoundSecret.OriginAnnotation) != resolution.DestinationOrigin))
+            throw new SecretAccessDeniedException(reference.Address);
         if (!(await accessPolicies.EvaluateAsync(AccessIdentity(secret), resolution.ConsumerScopeRef,
                 ResourceAccessAction.Use, cancellationToken)).Allowed)
             throw new SecretAccessDeniedException(reference.Address);

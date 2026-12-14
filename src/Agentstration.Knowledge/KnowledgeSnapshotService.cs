@@ -46,7 +46,7 @@ public sealed class KnowledgeSnapshotService(
     KnowledgeSourceManagementService sources,
     ICurrentRequestContext requestContext,
     IRequestContextScopeFactory requestScopes,
-    IAuthorizationService authorization,
+    IScopedAuthorizationService authorization,
     IKnowledgeSnapshotArtifactResolver artifacts,
     ISecurityAuditWriter audit,
     TimeProvider timeProvider,
@@ -60,7 +60,7 @@ public sealed class KnowledgeSnapshotService(
     {
         var administrative = KnowledgeOperationalRead.AdministrativeContext(requestContext);
         var context = administrative ?? RequireContext();
-        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsRead, cancellationToken);
+        await authorization.EnsureAsync(KnowledgePermissions.ReadSnapshot, LogicalScope(context), cancellationToken);
         var scopeRef = ResourceScopeRef.Workspace(context.WorkspaceId);
         var snapshot = await RequireSnapshotAsync(scopeRef, id.Value, id.Namespace, cancellationToken);
         return await ViewAsync(snapshot.Value, scopeRef, cancellationToken);
@@ -72,7 +72,13 @@ public sealed class KnowledgeSnapshotService(
     {
         var administrative = KnowledgeOperationalRead.AdministrativeContext(requestContext);
         var context = administrative ?? RequireContext();
-        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsRead, cancellationToken);
+        await authorization.EnsureAsync(KnowledgePermissions.ListSnapshots, LogicalScope(context), cancellationToken);
+        return await ListAuthorizedAsync(sourceId, cancellationToken);
+    }
+
+    internal async Task<IReadOnlyList<KnowledgeSnapshotView>> ListAuthorizedAsync(KnowledgeSourceId sourceId, CancellationToken cancellationToken)
+    {
+        var context = RequireContext();
         var scopeRef = ResourceScopeRef.Workspace(context.WorkspaceId);
         var source = await RequireSourceAsync(KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? scopeRef, sourceId, cancellationToken);
         var values = await InWorkspaceAsync(() => store.ListExactAsync<KnowledgeSnapshotResource>(scopeRef,
@@ -90,7 +96,13 @@ public sealed class KnowledgeSnapshotService(
     {
         var administrative = KnowledgeOperationalRead.AdministrativeContext(requestContext);
         var context = administrative ?? RequireContext();
-        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsRead, cancellationToken);
+        await authorization.EnsureAsync(KnowledgePermissions.ReadActiveSnapshot, LogicalScope(context), cancellationToken);
+        return await GetActiveAuthorizedAsync(sourceId, cancellationToken);
+    }
+
+    internal async Task<KnowledgeSnapshotView?> GetActiveAuthorizedAsync(KnowledgeSourceId sourceId, CancellationToken cancellationToken)
+    {
+        var context = RequireContext();
         var scopeRef = ResourceScopeRef.Workspace(context.WorkspaceId);
         var source = await RequireSourceAsync(KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? scopeRef, sourceId, cancellationToken);
         var observed = await LoadObservedAsync(scopeRef, source.Value, cancellationToken);
@@ -102,13 +114,19 @@ public sealed class KnowledgeSnapshotService(
             : await ViewAsync(snapshot.Value, scopeRef, cancellationToken);
     }
 
-    public async Task<KnowledgeSnapshotResource> ResolveForRetrievalAsync(
+    public async Task<KnowledgeSnapshotResource> ResolveForRetrievalAsync(KnowledgeSourceId sourceId, string? snapshotName,
+        CancellationToken cancellationToken)
+    {
+        await authorization.EnsureAsync(KnowledgePermissions.Query, LogicalScope(RequireContext()), cancellationToken);
+        return await ResolveAuthorizedAsync(sourceId, snapshotName, cancellationToken);
+    }
+
+    internal async Task<KnowledgeSnapshotResource> ResolveAuthorizedAsync(
         KnowledgeSourceId sourceId,
         string? snapshotName,
         CancellationToken cancellationToken)
     {
         var context = RequireContext();
-        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsExecute, cancellationToken);
         var scopeRef = ResourceScopeRef.Workspace(context.WorkspaceId);
         var source = await RequireSourceAsync(KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? scopeRef, sourceId, cancellationToken);
         StoredResource<KnowledgeSnapshotResource> snapshot;
@@ -142,7 +160,7 @@ public sealed class KnowledgeSnapshotService(
         CancellationToken cancellationToken)
     {
         var context = RequireContext();
-        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.ResourcesWrite, cancellationToken);
+        await authorization.EnsureAsync(KnowledgePermissions.SetActiveSnapshot, LogicalScope(context), cancellationToken);
         var scopeRef = ResourceScopeRef.Workspace(context.WorkspaceId);
         var source = await RequireSourceAsync(KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? scopeRef, sourceId, cancellationToken);
         var snapshot = await RequireSnapshotAsync(scopeRef, snapshotName, sourceId.Namespace, cancellationToken);
@@ -286,6 +304,8 @@ public sealed class KnowledgeSnapshotService(
     private RequestContext RequireContext() => KnowledgeOperationalRead.AdministrativeContext(requestContext) ?? (requestContext.IsInitialized
         ? requestContext.Current
         : throw Error("knowledge_snapshot_context_required", "A Workspace request context is required."));
+    private ResourceScopeRef LogicalScope(RequestContext context) => KnowledgeOperationalRead.AdministrativeScope(requestContext)
+        ?? ResourceScopeRef.Workspace(context.WorkspaceId);
     private static string ObservedName(Guid sourceUid) => $"snapshot-state-{sourceUid:N}";
     private static bool SameDigest(string left, string right) =>
         string.Equals(left.Replace("sha256:", string.Empty, StringComparison.OrdinalIgnoreCase),

@@ -31,7 +31,13 @@ public sealed class ResolvedSecret(ResourceAddress secret, ResourceAddress vault
 
 public sealed record SecretReference(ResourceAddress Address, ResourceScopeRef? ScopeRef = null);
 public sealed record SecretBinding(string RequirementId, SecretReference Secret);
-public sealed record SecretResolutionContext(ResourceScopeRef ConsumerScopeRef, ResourceAddress Consumer);
+public sealed record SecretResolutionContext(ResourceScopeRef ConsumerScopeRef, ResourceAddress Consumer)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? DestinationOrigin { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool RequireDestinationBinding { get; init; }
+}
 public sealed record SecretVaultContext(ResourceScopeRef ScopeRef, ResourceAddress Vault, IReadOnlyDictionary<string, JsonElement> Options);
 
 public interface ISecretResolver
@@ -49,7 +55,10 @@ public sealed record SecretCapabilityContext(
     string ExtensionId,
     ScopedResourceAddress Consumer,
     string RequirementId,
-    string ExecutionId);
+    string ExecutionId)
+{
+    public string? DestinationOrigin { get; init; }
+}
 
 public sealed class SecretCapabilityHandle(string value)
 {

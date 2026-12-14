@@ -100,7 +100,7 @@ public static class LocalIdentityServiceCollectionExtensions
         services.AddDataProtection()
             .SetApplicationName("Agentstration")
             .PersistKeysToFileSystem(keysDirectory);
-        services.AddDbContext<LocalIdentityDbContext>(configureDatabase);
+        services.AddDbContextFactory<LocalIdentityDbContext>(configureDatabase);
         services.AddIdentityCore<LocalIdentityUser>(options =>
             {
                 options.Password.RequiredLength = useDevelopmentPasswordPolicy ? 5 : 12;
@@ -122,6 +122,7 @@ public static class LocalIdentityServiceCollectionExtensions
         services.AddScoped<LocalAccountAdministrationService>();
         services.AddScoped<LocalAccountSecurityService>();
         services.AddScoped<LocalAuthenticationService>();
+        services.AddSingleton<ILocalSessionValidator, LocalSessionValidator>();
         services.Configure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.Zero);
         services.AddSingleton<LocalBootstrapLock>();
         services.AddSingleton<LocalIdentityDatabaseInitializer>();

@@ -86,15 +86,20 @@ public sealed class PermissionAuthorizationService(
     IIdentityStore store,
     IPlatformAuthorizationService platformAuthorization) : IAuthorizationService
 {
-    public async Task<IReadOnlySet<string>> GetPermissionsAsync(RequestContext context, CancellationToken cancellationToken)
+    public async Task<IReadOnlySet<string>> GetPermissionsAsync(RequestContext context, CancellationToken cancellationToken) =>
+        (await EvaluateAsync(context, cancellationToken)).Effective;
+
+    internal async Task<(IReadOnlySet<string> Effective, IReadOnlySet<string> Direct)> EvaluateAsync(
+        RequestContext context, CancellationToken cancellationToken)
     {
+        var empty = new HashSet<string>(StringComparer.Ordinal);
         var principal = await store.GetPrincipalAsync(context.PrincipalId, cancellationToken);
-        if (principal?.Status != PrincipalStatus.Active) return new HashSet<string>(StringComparer.Ordinal);
+        if (principal?.Status != PrincipalStatus.Active) return (empty, empty);
         var tenant = await store.GetTenantAsync(context.TenantId, cancellationToken);
-        if (tenant?.Status != TenantStatus.Active) return new HashSet<string>(StringComparer.Ordinal);
+        if (tenant?.Status != TenantStatus.Active) return (empty, empty);
 
         if (await platformAuthorization.IsPlatformAdministratorAsync(context.PrincipalId, cancellationToken))
-            return ResolvePermissions(context, true, false, false, [], new Dictionary<Guid, RoleDefinition>());
+            return (ResolvePermissions(context, true, false, false, [], new Dictionary<Guid, RoleDefinition>()), empty);
 
         var tenantOnly = context.WorkspaceId == Guid.Empty;
         var workspace = tenantOnly
@@ -110,7 +115,7 @@ public sealed class PermissionAuthorizationService(
         }
         if (!tenantOnly)
         {
-            if (workspace?.Status != WorkspaceStatus.Active) return new HashSet<string>(StringComparer.Ordinal);
+            if (workspace?.Status != WorkspaceStatus.Active) return (empty, empty);
             if (tenantOperations)
                 hasWorkspaceMembership = hasTenantMembership;
             else
@@ -120,11 +125,22 @@ public sealed class PermissionAuthorizationService(
             }
         }
         if (tenantOnly ? !hasTenantMembership : !hasWorkspaceMembership)
-            return new HashSet<string>(StringComparer.Ordinal);
+            return (empty, empty);
 
-        var assignments = await store.ListRoleAssignmentsAsync(context.TenantId, context.PrincipalId, cancellationToken);
-        var roles = (await store.ListRoleDefinitionsAsync(cancellationToken)).ToDictionary(value => value.Id);
-        return ResolvePermissions(context, false, hasTenantMembership, hasWorkspaceMembership, assignments, roles);
+        var tenantScope = AuthorizationScopes.Tenant(context.TenantId);
+        var exactScope = tenantOnly ? tenantScope : AuthorizationScopes.Workspace(context.WorkspaceId);
+        var grants = await store.ListAssignedRolesAsync(context.PrincipalId, context.TenantId,
+            tenantOnly ? [tenantScope] : [tenantScope, exactScope], cancellationToken);
+        var effective = new HashSet<string>(StringComparer.Ordinal);
+        var direct = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (assignment, role) in grants)
+        {
+            effective.UnionWith(role.Permissions);
+            if (assignment.Scope == exactScope)
+                direct.UnionWith(role.Permissions);
+        }
+        ApplyRestriction(effective, context);
+        return (effective, direct);
     }
 
     internal static IReadOnlySet<string> ResolvePermissions(

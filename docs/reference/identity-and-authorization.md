@@ -263,17 +263,23 @@ The protected business verticals cover Management resources, Flow, Runtime, Work
 
 ## Personal access tokens
 
-PATs are delegated credentials for scripts and CLI clients. They are bound to one active human Principal and exactly one Workspace. Their effective authorization is always the intersection of the live authorization result and the token allow-list; a token can reduce access but never increase it. Ordinary Principals must retain active Workspace membership, while a global Platform administrator may use a Workspace-scoped PAT without materializing one.
+PATs are delegated credentials for scripts and CLI clients. They belong to one active human Principal and have an exact Instance, Tenant, or Workspace scope. Their effective authorization is always the intersection of the live authorization result and the token allow-list; a token can reduce access but never increase it. Ordinary Principals must retain active Workspace membership, while a global Platform administrator may use a Workspace-scoped PAT without materializing one.
 
 Supported permissions are `workspaces/read`, `resources/read`, `resources/write`, `resources/delete`, `runs/read`, `runs/execute`, and `runs/delete`. Expiration is mandatory and limited to 365 days. The complete `agt_pat_…` Bearer value is returned once. Only its SHA-256 digest and a non-secret prefix are persisted. A revoked or expired token and a disabled Principal or Workspace fail authentication immediately; inactive membership also fails for a non-Platform administrator.
 
-PAT administration is deliberately interactive: a PAT cannot create, list, revoke, or use Platform administration. The owner can revoke one or all tokens; a Platform administrator can list metadata and revoke one or all tokens of another Principal. Revocation affects the next request and does not interrupt already-running work.
+Interactive sessions can list, rotate, and revoke PATs. A PAT with `pats/issue-self` can issue a child token within its own scope, grants, and expiration. The owner can revoke one or all tokens, and a Platform administrator can list and revoke another Principal's tokens within the scope of the caller's authority. Workers revalidate the recorded PAT before starting delayed runs, invoking a Flow Tool, capturing a step output, writing through artifact processing, or reading or writing a generic AWP assignment artifact. In-flight work may complete, and workers can clean up artifacts already created by the run. PostgreSQL verifies the outcome of an ambiguous bulk-revocation commit so the confirmed revocation count reaches the security audit.
+
+PostgreSQL stores the execution scope of each new Flow and Runtime Run in a separate column for AWP Artifact authorization. An existing run's scope is populated on its first scope lookup or the next run update. The original run document remains available with its original input and messages.
 
 ## Platform administrator lifecycle
 
 `PlatformAdmin` is a persisted instance grant, not a Workspace role. Workspace Owner or Admin never implies Platform administrator. Conversely, a Platform administrator needs no membership or role assignment: the authorization boundary grants the complete permission catalog for every active Tenant and Workspace, subject to narrower credential restrictions such as PAT scope.
 
-An active Platform administrator can list grants, grant the role to another active Principal, and revoke another Principal. The supported handover is:
+An active Platform administrator can list grants, grant the role to another active Principal, and revoke another Principal. Console server delegations for administrator grants, external identity changes, local account listings and local account status changes must be signed for the Instance. From the organization member list, select Instance administration to list, enable or disable local accounts. A Workspace member’s details link to the same principal in Instance context for role and external identity administration. Creating a local account always requires an active business Workspace for its initial membership. A Workspace-signed delegation can create a local account in that Workspace. A Tenant-signed delegation can create one in a business Workspace belonging to that Tenant. The Console filters the Workspace picker to match the selected scope.
+
+A signed Tenant operations context uses active Tenant membership for a non-Platform administrator. The API still checks current permissions for each action. If an authenticated Console session requests an unavailable scope, the Console returns an access denial and retains that session.
+
+The supported handover is:
 
 1. grant the successor;
 2. have the successor authenticate;
@@ -346,15 +352,16 @@ There is no auto-linking by email, IdP tenant-to-Workspace mapping, provider use
 
 | Method and route | Policy | Purpose |
 | --- | --- | --- |
+| `GET /api/identity/principals/{principalId}/instance-administration` | PlatformAdmin in Instance context | load a Principal's Instance role and authentication links |
 | `GET /api/identity/pat` | InteractiveUser | list the caller's non-secret PAT metadata |
-| `POST /api/identity/pat` | InteractiveUser | create a Workspace-scoped PAT and return its secret once |
+| `POST /api/identity/pat` | InteractiveUser | issue a PAT at its selected scope and return its secret once |
 | `DELETE /api/identity/pat/{tokenId}` | InteractiveUser | revoke one of the caller's PATs |
 | `DELETE /api/identity/pat` | InteractiveUser | revoke all of the caller's PATs |
 | `GET /api/identity/principals/{principalId}/pat` | PlatformAdmin | list another Principal's PAT metadata |
 | `DELETE /api/identity/principals/{principalId}/pat/{tokenId}` | PlatformAdmin | revoke one PAT for another Principal |
 | `DELETE /api/identity/principals/{principalId}/pat` | PlatformAdmin | revoke all PATs for another Principal |
 
-API cookie handlers return 401/403 instead of redirecting. Independently deployed API clients should use audience-bound Bearer tokens.
+API cookie handlers return 401/403 instead of redirecting. Independently deployed API clients should use audience-bound Bearer tokens. In the separated Console, a requested context that is unavailable to an otherwise valid session returns 403 at selection or delegation issuance. The browser session remains available to open an authorized context.
 
 ## Console and Razor UI
 

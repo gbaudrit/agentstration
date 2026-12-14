@@ -15,13 +15,16 @@ internal sealed class ListRuntimeRunEventsEndpoint : IRuntimeEndpoint
         long? afterSequence,
         RuntimeRunService service,
         ICurrentRequestContext requestContext,
+        IScopedAuthorizationService authorization,
         CancellationToken cancellationToken) =>
         RuntimeHttp.ExecuteAsync(async () =>
         {
             var scope = RuntimeHttp.CurrentScope(requestContext,
                 string.IsNullOrWhiteSpace(scopeRef) ? null : ResourceScopeRef.Parse(scopeRef));
             await service.AuthorizeReadAsync(scope, cancellationToken);
-            return Results.Ok(await service.ListEventsExactAsync(scope.ScopeRef, runId,
-                Math.Max(0, afterSequence ?? 0), cancellationToken));
+            var events = await service.ListEventsExactAsync(scope.ScopeRef, runId,
+                Math.Max(0, afterSequence ?? 0), cancellationToken);
+            var includePayload = await DiagnosticsPayloadAccess.IsAllowedAsync(authorization, scope.AccessScopeRef, cancellationToken);
+            return Results.Ok(includePayload ? events : events.Select(value => value.WithoutToolPayload()).ToArray());
         });
 }

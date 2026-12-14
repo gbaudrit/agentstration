@@ -1,19 +1,25 @@
+using System.Data.Common;
 using System.Net;
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows.Storage.PostgreSql;
+using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 using Agentstration.Secrets;
+using Agentstration.Security.Contracts;
 using Agentstration.Work;
 using Agentstration.Work.Storage.Abstractions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using RuntimeRunDbContext = Agentstration.Runtime.Storage.PostgreSql.RuntimeRunDbContext;
 
 namespace Agentstration.Web.Tests;
 
@@ -46,7 +52,9 @@ public sealed class PostgreSqlStorageProfileTests
         if (string.IsNullOrWhiteSpace(connectionString))
             Assert.Inconclusive("Set AGENTSTRATION_TEST_POSTGRES to run PostgreSQL integration tests.");
 
-        var dataDirectory = Path.Combine(Path.GetTempPath(), $"agentstration-postgresql-profile-{Guid.NewGuid():N}");
+        var applicationName = $"agentstration-profile-{Guid.NewGuid():N}";
+        connectionString = new NpgsqlConnectionStringBuilder(connectionString) { ApplicationName = applicationName }.ConnectionString;
+        var dataDirectory = Path.Combine(Path.GetTempPath(), applicationName);
         var tenantId = Guid.NewGuid();
         var workspaceId = Guid.NewGuid();
         try
@@ -63,6 +71,7 @@ public sealed class PostgreSqlStorageProfileTests
 
     private static async Task StartAndAssertReadyAsync(string connectionString, string dataDirectory, Guid tenantId, Guid workspaceId, bool exerciseWorkplace)
     {
+        var commit = new LostCommitAcknowledgment();
         await using var host = new WebApplicationFactory<global::Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
@@ -70,6 +79,9 @@ public sealed class PostgreSqlStorageProfileTests
             builder.UseSetting("ConnectionStrings:Agentstration", connectionString);
             builder.UseSetting("Data:Directory", dataDirectory);
             builder.UseSetting("Agentstration:Bootstrap:InitialBootstrapEnabled", "false");
+            builder.ConfigureServices(services =>
+                services.ConfigureDbContext<Agentstration.ResourceManagement.Storage.PostgreSql.ResourceManagementDbContext>(
+                    options => options.AddInterceptors(commit)));
         });
         using var client = host.CreateClient();
         using var response = await client.GetAsync("/health/ready");
@@ -80,17 +92,124 @@ public sealed class PostgreSqlStorageProfileTests
         {
             await AssertWorkplaceDefaultReplacementAsync(host.Services);
             await AssertPrincipalPreferencesRoundTripAsync(host.Services);
+            await AssertBulkRevocationIncludesConcurrentReplacementAsync(connectionString, host.Services);
+            await AssertBulkRevocationSurvivesLostCommitAcknowledgmentAsync(host.Services, commit);
             await WriteScopedSecretsAsync(host.Services, tenantId, workspaceId);
             await AssertScopeReadAuthorizationAsync(host.Services, tenantId, workspaceId);
         }
         else await AssertScopedSecretsAfterRestartAsync(host.Services, tenantId, workspaceId);
     }
 
+    private static async Task AssertBulkRevocationIncludesConcurrentReplacementAsync(string connectionString, IServiceProvider services)
+    {
+        var context = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var now = DateTimeOffset.UtcNow;
+        var suffix = Guid.NewGuid().ToString("N");
+        var old = new PersonalAccessToken(Guid.NewGuid(), context.PrincipalId, context.WorkspaceId,
+            "Concurrent rotation fixture", $"fixture_{suffix}", [AuthorizationPermissions.RunsRead], now,
+            now.AddDays(1), null, null);
+        var next = old with { Id = Guid.NewGuid(), TokenPrefix = $"replacement_{suffix}", CreatedAt = now.AddSeconds(1) };
+        var tokens = services.GetRequiredService<IPersonalAccessTokenStore>();
+        var contextFactory = services.GetRequiredService<IDbContextFactory<Agentstration.ResourceManagement.Storage.PostgreSql.ResourceManagementDbContext>>();
+        await using var db = await contextFactory.CreateDbContextAsync();
+        Assert.IsTrue(db.Database.CreateExecutionStrategy().RetriesOnFailure);
+        var applicationName = new NpgsqlConnectionStringBuilder(connectionString).ApplicationName
+            ?? throw new InvalidOperationException("The PostgreSQL test application name is required.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        await tokens.AddAsync(new(old, new byte[32]), token);
+
+        await using var blocker = new NpgsqlConnection(connectionString);
+        await blocker.OpenAsync(token);
+        await using var observer = new NpgsqlConnection(connectionString);
+        await observer.OpenAsync(token);
+        await using var transaction = await blocker.BeginTransactionAsync(token);
+        await using var holdOriginal = new NpgsqlCommand(
+            @"SELECT ""Id"" FROM management.""PersonalAccessTokens""
+              WHERE ""Id"" = @id AND ""WorkspaceId"" = @workspace FOR UPDATE", blocker, transaction);
+        holdOriginal.Parameters.AddWithValue("id", old.Id);
+        holdOriginal.Parameters.AddWithValue("workspace", context.WorkspaceId);
+        Assert.AreEqual(old.Id, await holdOriginal.ExecuteScalarAsync(token));
+
+        var rotation = tokens.ReplaceAsync(old.Id, new(next, new byte[32]), token);
+        await WaitForBlockedMutationsAsync(1);
+        var revocation = tokens.RevokeAllAsync(context.PrincipalId, now.AddSeconds(2), token, context.WorkspaceId);
+        await WaitForBlockedMutationsAsync(2);
+        await transaction.CommitAsync(token);
+
+        Assert.IsTrue(await rotation);
+        Assert.AreEqual(1, await revocation);
+        var replacement = await tokens.GetCredentialAsync(next.Id, token);
+        Assert.IsNotNull(replacement?.Token.RevokedAt);
+
+        async Task WaitForBlockedMutationsAsync(long expected)
+        {
+            await using var command = new NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE application_name = @app AND wait_event_type = 'Lock'", observer);
+            command.Parameters.AddWithValue("app", applicationName);
+            while ((long)(await command.ExecuteScalarAsync(token))! < expected)
+                await Task.Delay(TimeSpan.FromMilliseconds(20), token);
+        }
+    }
+
+    private static async Task AssertBulkRevocationSurvivesLostCommitAcknowledgmentAsync(
+        IServiceProvider services, LostCommitAcknowledgment commit)
+    {
+        var context = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var tokens = services.GetRequiredService<IPersonalAccessTokenStore>();
+        var audit = services.GetRequiredService<ISecurityAuditStore>();
+        var now = DateTimeOffset.UtcNow;
+        var issued = Enumerable.Range(0, 2).Select(_ => new PersonalAccessToken(
+            Guid.NewGuid(), context.PrincipalId, context.WorkspaceId, "Acknowledgment fixture",
+            $"fixture_{Guid.NewGuid():N}", [AuthorizationPermissions.RunsRead], now, now.AddDays(1), null, null)).ToArray();
+        foreach (var credential in issued)
+            await tokens.AddAsync(new(credential, new byte[32]), default);
+
+        using var requestScope = services.GetRequiredService<IRequestContextScopeFactory>().Push(context);
+        await using var applicationScope = services.CreateAsyncScope();
+        var service = applicationScope.ServiceProvider.GetRequiredService<PersonalAccessTokenService>();
+        var before = await CountAuditAsync();
+        commit.Arm();
+        Assert.AreEqual(2, await service.RevokeAllCurrentAsync(default));
+        Assert.AreEqual(1, commit.Faults);
+        foreach (var credential in issued)
+            Assert.IsNotNull((await tokens.GetCredentialAsync(credential.Id, default))?.Token.RevokedAt);
+        Assert.AreEqual(0, await service.RevokeAllCurrentAsync(default));
+        Assert.AreEqual(before + 1, await CountAuditAsync());
+
+        async Task<int> CountAuditAsync() => (await audit.ListLatestAsync(200, default)).Count(value =>
+            value.Action == SecurityAuditActions.PersonalAccessTokensRevoked && value.TargetPrincipalId == context.PrincipalId);
+    }
+
+    private sealed class LostCommitAcknowledgment : DbTransactionInterceptor
+    {
+        private int armed;
+        public int Faults { get; private set; }
+
+        public void Arm() => Interlocked.Exchange(ref armed, 1);
+
+        public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Exchange(ref armed, 0) != 0)
+            {
+                Faults++;
+                throw new NpgsqlException("The test connection lost its commit acknowledgment.", new IOException("Fixture"));
+            }
+            return Task.CompletedTask;
+        }
+    }
+
     private static async Task AssertRuntimeRunVersionAsync(IServiceProvider services, Guid tenantId, Guid workspaceId, bool create)
     {
         var store = services.GetRequiredService<IRuntimeRunStore>();
-        var scope = RuntimeRunScope.Workspace(tenantId, new(workspaceId), Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc"));
+        var scope = RuntimeRunScope.Workspace(tenantId, new(workspaceId), Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc")) with
+        {
+            LogicalScopeRef = ResourceScopeRef.Tenant(tenantId),
+            DelegatingCredentialId = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd")
+        };
         const string runId = "canonical-api-version";
+        const string message = "before\0after";
         if (create)
         {
             var created = await store.CreateAsync(new RuntimeRun
@@ -102,23 +221,43 @@ public sealed class PostgreSqlStorageProfileTests
                 Properties = new()
                 {
                     Agent = new("test-agent", 1),
-                    Input = new() { Messages = [new(RuntimeMessageRole.User, "version test")] },
+                    Input = new() { Messages = [new(RuntimeMessageRole.User, message)] },
                     Execution = new(),
                     Scope = scope
                 },
                 Status = new() { CreatedAt = DateTimeOffset.UtcNow }
             }, default);
             Assert.AreEqual("agentstration.io/v1", created.Value.ApiVersion);
+            Assert.AreEqual(scope, await store.GetScopeExactAsync(scope.ScopeRef, runId, default));
             var updated = await store.UpdateAsync(created.Value with
             {
                 Status = created.Value.Status with { State = RuntimeRunState.Cancelled }
             }, created.ETag, default);
             Assert.AreEqual("agentstration.io/v1", updated.Value.ApiVersion);
+
+            // Existing rows have a null projection after the additive migration.
+            await using var context = await services.GetRequiredService<IDbContextFactory<RuntimeRunDbContext>>().CreateDbContextAsync();
+            await context.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE runtime."RuntimeRuns" SET "RunScopePayload" = NULL
+                WHERE "ScopeRef" = {scope.ScopeRef.Value} AND "RunId" = {runId}
+                """);
+            Assert.AreEqual(scope, await store.GetScopeExactAsync(scope.ScopeRef, runId, default));
+            var projected = await context.Database.SqlQuery<bool>($"""
+                SELECT "RunScopePayload" IS NOT NULL AS "Value" FROM runtime."RuntimeRuns"
+                WHERE "ScopeRef" = {scope.ScopeRef.Value} AND "RunId" = {runId}
+                """).SingleAsync();
+            Assert.IsTrue(projected);
+            var backfilled = await store.GetExactAsync(scope.ScopeRef, runId, default);
+            Assert.AreEqual(updated.ETag, backfilled?.ETag);
+            Assert.AreEqual(updated.UpdatedAt, backfilled?.UpdatedAt);
         }
 
         var restored = await store.GetExactAsync(scope.ScopeRef, runId, default);
         Assert.IsNotNull(restored);
         Assert.AreEqual("agentstration.io/v1", restored.Value.ApiVersion);
+        Assert.AreEqual(message, restored.Value.Properties.Input.Messages.Single().Content);
+        Assert.AreEqual(scope, await store.GetScopeExactAsync(scope.ScopeRef, runId, default));
+        Assert.IsNull(await store.GetScopeExactAsync(ResourceScopeRef.Workspace(Guid.NewGuid()), runId, default));
         Assert.AreEqual(RuntimeRunState.Cancelled, restored.Value.Status.State);
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(restored.Value, JsonOptions));
         Assert.AreEqual("agentstration.io/v1", document.RootElement.GetProperty("apiVersion").GetString());

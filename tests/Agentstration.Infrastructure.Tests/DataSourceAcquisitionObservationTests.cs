@@ -111,9 +111,9 @@ public sealed class DataSourceAcquisitionObservationTests
             var authorization = new Mock<IAuthorizationService>(MockBehavior.Loose);
             authorization.Setup(port => port.EnsurePermissionAsync(Caller, AuthorizationPermissions.RunsRead, default)).Returns(Task.CompletedTask);
             var sources = new DataSourceManagementService(Store, null!, null!, null!, null!, null!, Context, null!);
-            Datasets = new DataSourceDatasetAcquisitionService(Store, Context, Context, authorization.Object, sources, null!,
+            Datasets = new DataSourceDatasetAcquisitionService(Store, Context, Context, authorization.Object, Mock.Of<IScopedAuthorizationService>(), null!, sources, null!,
                 Flow.Object, TimeProvider.System, null!);
-            Service = new(Store, null!, Context, Context, authorization.Object, null!, sources, null!, null!, null!, Flow.Object, null!, TimeProvider.System, Datasets);
+            Service = new(Store, Context, Context, authorization.Object, Mock.Of<IScopedAuthorizationService>(), null!, null!, sources, null!, null!, null!, Flow.Object, null!, TimeProvider.System, Datasets);
         }
 
         public CurrentRequestContext Context { get; } = new();

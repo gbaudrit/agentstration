@@ -1,5 +1,6 @@
 using System.Net;
 using Agentstration.Identity.Contracts;
+using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
 using Microsoft.AspNetCore.Components.Forms;
 
@@ -21,6 +22,11 @@ public partial class OrganizationMembers
 
     private IReadOnlyList<LocalAccountResponse> localAccounts = [];
     private bool canManageLocalAccounts;
+    private bool IsInstanceContext => Context.Current?.SelectedKind == ConsoleContextKind.Instance;
+    private IEnumerable<Workspace> AccountWorkspaces => (view?.Workspaces ?? [])
+        .Where(workspace => workspace is { Kind: WorkspaceKind.Business, Status: WorkspaceStatus.Active }
+            && (Context.Current?.SelectedKind != ConsoleContextKind.Workspace || workspace.Id == Context.Current.WorkspaceId));
+    private bool CanCreateLocalAccount => canManageLocalAccounts && !IsInstanceContext && AccountWorkspaces.Any();
     private bool savingAccount;
     private bool accountError;
     private string newUserName = "", newDisplayName = "", newPassword = "";
@@ -96,10 +102,12 @@ public partial class OrganizationMembers
             localAccounts = [];
             var capabilities = await Client.GetCapabilitiesAsync(token);
             if (!IsCurrent(requestRevision, scope)) return;
-            var accounts = capabilities.SupportsLocalAccounts && capabilities.IsPlatformAdministrator
+            var accounts = IsInstanceContext && capabilities.SupportsLocalAccounts && capabilities.IsPlatformAdministrator
                 ? await Client.GetLocalAccountsAsync(token) : [];
             if (!IsCurrent(requestRevision, scope)) return;
-            if (newWorkspaceId == Guid.Empty || !result.Workspaces.Any(workspace => workspace.Id == newWorkspaceId)) newWorkspaceId = capabilities.WorkspaceId;
+            if (!AccountWorkspaces.Any(workspace => workspace.Id == newWorkspaceId))
+                newWorkspaceId = AccountWorkspaces.FirstOrDefault(workspace => workspace.Id == capabilities.WorkspaceId)?.Id
+                    ?? AccountWorkspaces.FirstOrDefault()?.Id ?? Guid.Empty;
             localAccounts = accounts;
             canManageLocalAccounts = capabilities.SupportsLocalAccounts && capabilities.IsPlatformAdministrator;
             CorrectPage();
@@ -154,7 +162,8 @@ public partial class OrganizationMembers
 
     private async Task CreateAccountAsync()
     {
-        if (invalidAccount || savingAccount || !canManageLocalAccounts) return;
+        if (invalidAccount || savingAccount || !CanCreateLocalAccount
+            || !AccountWorkspaces.Any(workspace => workspace.Id == newWorkspaceId)) return;
         var requestRevision = revision;
         var scope = CurrentContextKey;
         savingAccount = true; accountMessage = null;
@@ -173,7 +182,7 @@ public partial class OrganizationMembers
 
     private async Task SetEnabledAsync(LocalAccountResponse account, bool enabled)
     {
-        if (!canManageLocalAccounts || savingAccount) return;
+        if (!IsInstanceContext || !canManageLocalAccounts || savingAccount) return;
         var requestRevision = revision;
         var scope = CurrentContextKey;
         savingAccount = true;

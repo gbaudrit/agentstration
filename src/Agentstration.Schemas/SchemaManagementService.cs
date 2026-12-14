@@ -17,6 +17,16 @@ public sealed class SchemaManagementService(
     TimeProvider timeProvider)
 {
     public const int MaximumContentBytes = 1_048_576;
+    public const string CreatePermission = "schemas/create";
+    public const string PublishPermission = "schema-versions/publish";
+
+    public static IReadOnlyList<ScopedPermissionDefinition> Permissions { get; } =
+    [
+        new(CreatePermission, [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace],
+            AuthorizationPermissions.ResourcesWrite, AllowLegacyTokenGrant: false),
+        new(PublishPermission, [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace],
+            AuthorizationPermissions.ResourcesWrite, AllowLegacyTokenGrant: false)
+    ];
 
     public Task<IReadOnlyList<StoredResource<SchemaResource>>> ListAsync(CancellationToken cancellationToken) =>
         store.ListAllAsync<SchemaResource>(SchemaResourceKinds.Schema, cancellationToken);
@@ -57,7 +67,7 @@ public sealed class SchemaManagementService(
         var desired = resource with { ScopeRef = scopeRef, Generation = 1, Status = Succeeded() };
         await ValidateAsync(desired, cancellationToken);
         ResourceScopePolicy.EnsureAllowed(desired, scopeRef);
-        var stored = await scopeOperations.WriteAsync(desired, scopeRef, AuthorizationPermissions.ResourcesWrite,
+        var stored = await scopeOperations.WriteAsync(desired, scopeRef, CreatePermission,
             token => store.PutExactAsync(scopeRef, desired, null, true, token), cancellationToken);
         await AuditAsync(SecurityAuditActions.SchemaCreated, scopeRef, cancellationToken);
         return stored;
@@ -90,6 +100,11 @@ public sealed class SchemaManagementService(
     public async Task<StoredResource<SchemaVersionResource>> PublishAsync(ResourceScopeRef scopeRef,
         ResourceNamespace @namespace, string name, string version, CancellationToken cancellationToken,
         Guid? expectedSchemaUid = null, long? expectedGeneration = null)
+        => await scopeOperations.WriteAsync(SchemaResourceKinds.Schema, scopeRef, PublishPermission,
+            token => PublishCoreAsync(scopeRef, @namespace, name, version, expectedSchemaUid, expectedGeneration, token), cancellationToken);
+
+    private async Task<StoredResource<SchemaVersionResource>> PublishCoreAsync(ResourceScopeRef scopeRef,
+        ResourceNamespace @namespace, string name, string version, Guid? expectedSchemaUid, long? expectedGeneration, CancellationToken cancellationToken)
     {
         ValidateVersion(version);
         var source = await GetExactAsync(scopeRef, @namespace, name, cancellationToken)
@@ -131,9 +146,7 @@ public sealed class SchemaManagementService(
             Generation = 1,
             Status = Succeeded()
         };
-        var stored = await scopeOperations.WriteAsync(source.Value, scopeRef,
-            AuthorizationPermissions.ResourcesWrite,
-            token => store.CreateImmutableAsync(published, token), cancellationToken);
+        var stored = await store.CreateImmutableAsync(published, cancellationToken);
         await AuditAsync(SecurityAuditActions.SchemaVersionPublished, scopeRef, cancellationToken);
         return stored;
     }

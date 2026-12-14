@@ -44,6 +44,49 @@ public sealed partial class DataSourceDatasetTests
             ResourceScopeRef.Workspace(fixture.Context.WorkspaceId), DataSourceResourceKinds.DataSourceAcquisition, 0, 100, default));
     }
 
+    [TestMethod]
+    public async Task SampleIdentityCannotCrossWorkspaceOrPrincipalAndDeletePreventsQueuedExecution()
+    {
+        var operation = new SampleExecutor();
+        await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.Replace(ServiceDescriptor.Singleton<ISourceOperationSampleExecutor>(operation))));
+        await using var worker = await AwpTestWorker.StartAsync(factory);
+        var fixture = await PrepareAsync(factory.Services);
+        var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        using var owner = scopes.PushInstance(fixture.Context);
+        var samples = factory.Services.GetRequiredService<SourceSampleService>();
+        var sample = await samples.AcquireAsync(new(new(fixture.OperationReference, JsonSerializer.SerializeToElement(new { dataset = "raw" }))), default);
+        using (scopes.Push(fixture.Context))
+        {
+            await Assert.ThrowsExactlyAsync<AuthorizationDeniedException>(() => samples.GetAsync(sample.Id, default));
+        }
+        var otherWorkspace = await GetBootstrapContextAsync(factory);
+        using (scopes.Push(otherWorkspace))
+        {
+            Assert.AreNotEqual(fixture.Context.WorkspaceId, otherWorkspace.WorkspaceId);
+            var foreign = await Assert.ThrowsExactlyAsync<DataSourceAcquisitionException>(() => samples.GetAsync(sample.Id, default));
+            Assert.AreEqual("source_sample_unavailable", foreign.Code);
+        }
+        var sampleStore = factory.Services.GetRequiredService<ISourceSampleStore>();
+        sampleStore.Put(sample with { PrincipalId = Guid.NewGuid() });
+        var foreignPrincipal = await Assert.ThrowsExactlyAsync<DataSourceAcquisitionException>(() => samples.GetAsync(sample.Id, default));
+        Assert.AreEqual("source_sample_unavailable", foreignPrincipal.Code);
+        sampleStore.Put(sample);
+        await samples.DeleteAsync(sample.Id, default);
+        await samples.ProcessNextAsync(default);
+        Assert.AreEqual(0, operation.Calls);
+        var missing = await Assert.ThrowsExactlyAsync<DataSourceAcquisitionException>(() => samples.GetAsync(sample.Id, default));
+        Assert.AreEqual("source_sample_unavailable", missing.Code);
+        var cancelled = await samples.AcquireAsync(new(sample.Acquisition), default);
+        await samples.CancelAsync(cancelled.Id, default);
+        await samples.ProcessNextAsync(default);
+        Assert.AreEqual(0, operation.Calls);
+        Assert.AreEqual(SourceSampleState.Cancelled, (await samples.GetAsync(cancelled.Id, default)).State);
+        var cancelledReplay = await Assert.ThrowsExactlyAsync<DataSourceAcquisitionException>(() => samples.ReplayAsync(cancelled.Id,
+            new(ResourceNamespace.Default, []), default));
+        Assert.AreEqual("source_sample_not_conformant", cancelledReplay.Code);
+    }
+
     private sealed class SampleExecutor : ISourceOperationSampleExecutor
     {
         public int Calls { get; private set; }

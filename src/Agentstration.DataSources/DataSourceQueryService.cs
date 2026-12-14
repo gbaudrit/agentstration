@@ -13,7 +13,7 @@ namespace Agentstration.DataSources;
 /// <summary>Owns independently published queries; execution delegates to governed acquisition access.</summary>
 public sealed partial class DataSourceQueryService(IResourceStore resources, IResourceScopeOperations scopeOperations,
     IResourceAccessPolicyService policies, DataSourceDocumentAccessService documents,
-    ICurrentRequestContext current, IRequestContextScopeFactory scopes, IAuthorizationService authorization,
+    ICurrentRequestContext current, IRequestContextScopeFactory scopes, IScopedAuthorizationService authorization,
     IDataSourceDocumentCursorProtector protector, TimeProvider clock, ISecurityAuditWriter audit, IDataSourceQueryProfile profile,
     DataSourceContentOptions? contentOptions = null)
 {
@@ -27,7 +27,12 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
     public async Task<IReadOnlyList<StoredResource<DataSourceQueryResource>>> ListAsync(ResourceScopeRef scope,
         Guid sourceUid, CancellationToken ct)
     {
-        await ReadPermissionAsync(ct);
+        await EnsureVisibleAsync(DataSourcePermissions.ListQueries, scope, ct);
+        return await ListVisibleAsync(scope, sourceUid, ct);
+    }
+
+    internal async Task<IReadOnlyList<StoredResource<DataSourceQueryResource>>> ListVisibleAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct)
+    {
         var values = await resources.ListVisibleAsync<DataSourceQueryResource>(scope, DataSourceResourceKinds.DataSourceQuery, 0, 1001, ct);
         if (values.Count > 1000) throw Error("data_source_query_inventory_limit");
         return values.Where(v => v.Value.Definition.Selection.SourceUid == sourceUid).ToArray();
@@ -35,7 +40,12 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
 
     public async Task<StoredResource<DataSourceQueryResource>> GetAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct)
     {
-        await ReadPermissionAsync(ct);
+        await EnsureAsync(DataSourcePermissions.ReadQuery, ct);
+        return await GetExactAsync(scope, ns, name, ct);
+    }
+
+    internal async Task<StoredResource<DataSourceQueryResource>> GetExactAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct)
+    {
         return await resources.GetExactAsync<DataSourceQueryResource>(new(scope, ns, DataSourceResourceKinds.DataSourceQuery, name), ct)
             ?? throw Error("data_source_query_not_found");
     }
@@ -45,7 +55,6 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
 
     private async Task<StoredResource<DataSourceQueryResource>> CreateAsync(DataSourceQueryResource desired, bool managed, CancellationToken ct)
     {
-        await WritePermissionAsync(ct);
         var scope = desired.ScopeRef ?? execution.ConsumerScope;
         var definition = Normalize(desired.Definition);
         var value = desired with { ScopeRef = scope, Uid = Guid.NewGuid(), Generation = 1, Definition = definition };
@@ -53,7 +62,7 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
             throw Error("data_source_query_invalid");
         Name(value.Name);
         if (!managed && value.Name == DefaultName(definition.Selection.SourceUid)) throw Error("data_source_query_name_invalid");
-        var saved = await scopeOperations.WriteAsync(value, scope, AuthorizationPermissions.ResourcesWrite, async token =>
+        var saved = await scopeOperations.WriteAsync(value, scope, DataSourcePermissions.CreateQuery, async token =>
         {
             if (scope != definition.Selection.AcquisitionScope) throw Error("data_source_query_scope_invalid");
             await ValidateDraftAsync(definition, token);
@@ -70,14 +79,14 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
     private async Task<StoredResource<DataSourceQueryResource>> UpdateAsync(ResourceScopeRef scope, ResourceNamespace ns,
         string name, DataSourceQueryProperties definition, string? etag, bool managed, CancellationToken ct)
     {
-        await WritePermissionAsync(ct);
-        var previous = await GetAsync(scope, ns, name, ct);
+        await EnsureOwnerAsync(DataSourcePermissions.UpdateQuery, scope, ct);
+        var previous = await GetExactAsync(scope, ns, name, ct);
         definition = Normalize(definition);
         var old = previous.Value.Definition.Selection;
         if (!managed && name == DefaultName(old.SourceUid)) throw Error("data_source_query_managed");
         if (definition.Selection.Source != old.Source || definition.Selection.SourceUid != old.SourceUid
             || definition.Selection.AcquisitionScope != old.AcquisitionScope) throw Error("data_source_query_source_immutable");
-        var saved = await scopeOperations.WriteAsync(previous.Value, scope, AuthorizationPermissions.ResourcesWrite, async token =>
+        var saved = await scopeOperations.WriteAsync(previous.Value, scope, DataSourcePermissions.UpdateQuery, async token =>
         {
             if (definition.Enabled) await ValidateDraftAsync(definition, token);
             return await resources.PutExactAsync(scope, previous.Value with
@@ -90,7 +99,14 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
     public async Task<IReadOnlyList<DataSourceQueryVersionResource>> VersionsAsync(ResourceScopeRef scope,
         ResourceNamespace ns, string name, CancellationToken ct)
     {
-        var owner = await GetAsync(scope, ns, name, ct);
+        await EnsureAsync(DataSourcePermissions.ListQueryVersions, ct);
+        return await GetVersionsAsync(scope, ns, name, ct);
+    }
+
+    internal async Task<IReadOnlyList<DataSourceQueryVersionResource>> GetVersionsAsync(ResourceScopeRef scope,
+        ResourceNamespace ns, string name, CancellationToken ct)
+    {
+        var owner = await GetExactAsync(scope, ns, name, ct);
         return await VersionsAsync(owner.Value, ct);
     }
 
@@ -107,8 +123,8 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
     public async Task<DataSourceQueryVersionResource> PublishAsync(ResourceScopeRef scope, ResourceNamespace ns,
         string name, string version, string? etag, CancellationToken ct)
     {
-        await WritePermissionAsync(ct);
-        var owner = await GetAsync(scope, ns, name, ct);
+        await EnsureOwnerAsync(DataSourcePermissions.PublishQueryVersion, scope, ct);
+        var owner = await GetExactAsync(scope, ns, name, ct);
         var gate = publicationGates.GetOrAdd(owner.Value.Uid, _ => new(1, 1));
         await gate.WaitAsync(ct);
         try
@@ -123,12 +139,12 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
         string name, string version, string? etag, CancellationToken ct)
     {
         Version(version);
-        var draft = await GetAsync(scope, ns, name, ct);
+        var draft = await GetExactAsync(scope, ns, name, ct);
         if (etag is null || etag != draft.ETag) throw new ResourceConcurrencyException("Reload the Query draft before publication.");
-        return await scopeOperations.WriteAsync(draft.Value, scope, AuthorizationPermissions.ResourcesWrite, async token =>
+        return await scopeOperations.WriteAsync(draft.Value, scope, DataSourcePermissions.PublishQueryVersion, async token =>
         {
             if (!draft.Value.Definition.Enabled) throw Error("data_source_query_disabled");
-            var model = await documents.ResolveAsync(draft.Value.Definition.Selection, token);
+            var model = await documents.ResolveForQueryAsync(draft.Value.Definition.Selection, null, token);
             var shape = DescribeShape(draft.Value.Definition, model.Documents);
             var existing = await resources.GetExactAsync<DataSourceQueryVersionResource>(new(scope, ns,
                 DataSourceResourceKinds.DataSourceQueryVersion, VersionName(name, version)), token);
@@ -169,9 +185,15 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
 
     public async Task<DataSourceQueryVersionResource> ResolveAsync(DataSourceQueryReference reference, string? compatibleContract, CancellationToken ct)
     {
+        await EnsureAsync(DataSourcePermissions.ReadQuery, ct);
+        return await ResolveVersionAsync(reference, compatibleContract, ct);
+    }
+
+    internal async Task<DataSourceQueryVersionResource> ResolveVersionAsync(DataSourceQueryReference reference, string? compatibleContract, CancellationToken ct)
+    {
         if (reference.Query?.ScopeRef is not { } scope || reference.Query.Namespace is not { } ns || reference.QueryUid == Guid.Empty)
             throw Error("data_source_query_reference_invalid");
-        var owner = (await GetAsync(scope, ns, reference.Query.Name, ct)).Value;
+        var owner = (await GetExactAsync(scope, ns, reference.Query.Name, ct)).Value;
         if (owner.Uid != reference.QueryUid || !owner.Definition.Enabled) throw Error("data_source_query_unavailable");
         if (scope != execution.ConsumerScope)
         {
@@ -196,7 +218,7 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
 
     private async Task ValidateDraftAsync(DataSourceQueryProperties definition, CancellationToken ct)
     {
-        var description = await documents.ResolveAsync(definition.Selection, ct);
+        var description = await documents.ResolveForQueryAsync(definition.Selection, null, ct);
         if (definition.Fields is not null) _ = DescribeShape(definition, description.Documents);
     }
 
@@ -204,12 +226,17 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
         definition.Selection.Contract.Profile.Id == "odata/4.01" ? profile.Describe(definition, model)
             : definition.Fields is null ? null : throw Error("data_source_query_invalid");
 
-    public Task<DataSourceDocumentDescription> AuthoringSourceAsync(ResourceReference source, Guid sourceUid, ResourceScopeRef scope,
-        string? acquisitionId, CancellationToken ct) => documents.AuthoringSourceAsync(source, sourceUid, scope, acquisitionId, ct);
+    public async Task<DataSourceDocumentDescription> AuthoringSourceAsync(ResourceReference source, Guid sourceUid, ResourceScopeRef scope,
+        string? acquisitionId, CancellationToken ct)
+    {
+        await EnsureAsync(DataSourcePermissions.ReadQuery, ct);
+        return await documents.AuthoringForQueryAsync(source, sourceUid, scope, acquisitionId, modelOnly: false, ct);
+    }
 
     public async Task<JsonElement> DescribeRecordSchemaAsync(ResourceReference source, Guid sourceUid, ResourceScopeRef scope, CancellationToken ct)
     {
-        var description = await documents.DescribeSourceModelAsync(source, sourceUid, scope, ct);
+        await EnsureAsync(DataSourcePermissions.ReadQuery, ct);
+        var description = await documents.AuthoringForQueryAsync(source, sourceUid, scope, null, modelOnly: true, ct);
         var definition = new DataSourceQueryProperties
         {
             DisplayName = source.Name,
@@ -221,13 +248,14 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
 
     public async Task<DataSourceQueryPreview> PreviewAsync(DataSourceQueryPreviewRequest request, CancellationToken ct)
     {
+        await EnsureAsync(request.Execution is null ? DataSourcePermissions.ReadQuery : DataSourcePermissions.ExecuteQuery, ct);
         var definition = Normalize(request.Definition);
-        var description = await documents.ResolveAsync(definition.Selection, request.Execution?.AcquisitionId, ct);
+        var description = await documents.ResolveForQueryAsync(definition.Selection, request.Execution?.AcquisitionId, ct);
         var shape = DescribeShape(definition, description.Documents) ?? throw Error("data_source_query_invalid");
         if (request.Execution is null) return new(shape, null, shape.Query);
         if (request.Execution.Cursor is not null) throw Error("data_source_query_cursor_invalid");
         var effective = profile.Apply(definition, shape, request.Execution);
-        var result = await documents.QueryAsync(description.Selection, new()
+        var result = await documents.QueryForNamedQueryAsync(description.Selection, new()
         {
             Query = effective,
             Profile = description.Selection.Contract.Profile,
@@ -243,7 +271,22 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
     public async Task<DataSourceQueryExecutionResult> ExecuteAsync(DataSourceQueryReference reference,
         DataSourceQueryExecutionRequest request, string? expectedContract, DataSourceQueryAcquisitionPin? acquisition, bool followCompatible, CancellationToken ct)
     {
-        await authorization.EnsurePermissionAsync(execution.RequireContext("data_source_context_required"), AuthorizationPermissions.RunsExecute, ct);
+        await EnsureAsync(DataSourcePermissions.ExecuteQuery, ct);
+        return await ExecuteCoreAsync(reference, request, expectedContract, acquisition, followCompatible, ct);
+    }
+
+    public async Task<DataSourceQueryExecutionResult> ExecuteAsync(ResourceScopeRef scope, ResourceNamespace ns, string name,
+        string? version, DataSourceQueryExecutionRequest request, CancellationToken ct)
+    {
+        await EnsureAsync(DataSourcePermissions.ExecuteQuery, ct);
+        var owner = await GetExactAsync(scope, ns, name, ct);
+        return await ExecuteCoreAsync(new() { Query = new(name, scope, ns), QueryUid = owner.Value.Uid, Version = version },
+            request, null, null, false, ct);
+    }
+
+    private async Task<DataSourceQueryExecutionResult> ExecuteCoreAsync(DataSourceQueryReference reference,
+        DataSourceQueryExecutionRequest request, string? expectedContract, DataSourceQueryAcquisitionPin? acquisition, bool followCompatible, CancellationToken ct)
+    {
         DataSourceQueryVersionResource version;
         string? innerCursor = null;
         JsonElement? effective = null;
@@ -257,13 +300,13 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
             catch (Exception e) when (e is not OperationCanceledException) { throw Error("data_source_query_cursor_invalid"); }
             if (continuation.Format != "query/v1" || continuation.ReferenceHash != referenceHash || continuation.Exact is null
                 || string.IsNullOrEmpty(continuation.InnerCursor)) throw Error("data_source_query_cursor_invalid");
-            version = await ResolveAsync(continuation.Exact, ct);
+            version = await ResolveVersionAsync(continuation.Exact, null, ct);
             if (version.Uid != continuation.VersionUid || version.DefinitionDigest != continuation.DefinitionDigest)
                 throw Error("data_source_query_cursor_invalid");
             innerCursor = continuation.InnerCursor;
             effective = continuation.EffectiveQuery;
         }
-        else version = await ResolveAsync(reference, followCompatible ? expectedContract : null, ct);
+        else version = await ResolveVersionAsync(reference, followCompatible ? expectedContract : null, ct);
         if (expectedContract is not null && version.ContractDigest != expectedContract) throw Error("data_source_query_contract_mismatch");
         var selection = version.Definition.Selection;
         if (acquisition is not null)
@@ -273,7 +316,7 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
             selection = selection with { Mode = DataSourceDocumentSelectionModes.Exact, AcquisitionId = acquisition.Id, AcquisitionUid = acquisition.Uid };
         }
         effective ??= innerCursor is null ? profile.Apply(version.Definition, version.Shape, request) : null;
-        var result = await documents.QueryAsync(selection, new()
+        var result = await documents.QueryForNamedQueryAsync(selection, new()
         {
             Profile = selection.Contract.Profile,
             Query = innerCursor is null ? effective : null,
@@ -290,12 +333,25 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
         { EffectiveQuery = effective };
     }
 
-    private Task WritePermissionAsync(CancellationToken ct) => authorization.EnsurePermissionAsync(execution.RequireContext("data_source_context_required"), AuthorizationPermissions.ResourcesWrite, ct);
+    internal Task EnsureAsync(string permission, CancellationToken ct) => current.AccessMode == ControlPlaneAccessMode.System
+        ? Task.CompletedTask : authorization.EnsureAsync(permission, execution.ConsumerScope, ct);
+
+    internal Task EnsureOwnerAsync(string permission, ResourceScopeRef owner, CancellationToken ct)
+    {
+        if (current.AccessMode != ControlPlaneAccessMode.System && execution.ConsumerScope != owner)
+            throw new ResourceScopeAccessDeniedException(owner);
+        return EnsureAsync(permission, ct);
+    }
+
+    internal Task EnsureVisibleAsync(string permission, ResourceScopeRef owner, CancellationToken ct)
+    {
+        if (current.AccessMode != ControlPlaneAccessMode.System)
+            execution.EnsureVisible(owner);
+        return EnsureAsync(permission, ct);
+    }
     private Task AuditAsync(string action, ResourceScopeRef scope, CancellationToken ct) => audit.WriteAsync(new(action,
         TenantId: scope.Kind == ResourceScopeKind.Tenant ? scope.TargetId : null,
         WorkspaceId: scope.Kind == ResourceScopeKind.Workspace ? scope.TargetId : null), ct);
-    private Task ReadPermissionAsync(CancellationToken ct) => authorization.EnsurePermissionAsync(
-        execution.RequireContext("data_source_context_required"), AuthorizationPermissions.ResourcesRead, ct);
     private static DataSourceQueryProperties Normalize(DataSourceQueryProperties value)
     {
         if (value is null || value.Selection?.Contract?.Profile is null || string.IsNullOrWhiteSpace(value.DisplayName) || value.DisplayName.Length > 200

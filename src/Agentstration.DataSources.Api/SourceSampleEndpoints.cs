@@ -10,23 +10,23 @@ internal static class SourceSampleEndpoints
 {
     internal static void Map(IEndpointRouteBuilder endpoints)
     {
-        var samples = endpoints.MapGroup("/api/source-samples").RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+        var samples = endpoints.MapGroup("/api/source-samples");
         samples.MapGet("/consumed-candidates", async (string name, string scopeRef, string? @namespace, SourceSampleService service, CancellationToken ct) =>
-            await Execute(async () => Results.Ok(await service.CandidatesAsync(new(name, ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(@namespace)), ct)))).Produces<IReadOnlyList<ConsumedSampleCandidate>>().WithSummary("List retained acquisition candidates for authoring");
+            await Execute(async () => Results.Ok(await service.CandidatesAsync(new(name, ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(@namespace)), ct)))).Produces<IReadOnlyList<ConsumedSampleCandidate>>().WithSummary("List retained acquisition candidates for authoring").RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         samples.MapPost("/prepared-source", async (PrepareDataSourceSampleRequest body, SourceSampleService service, CancellationToken ct) =>
-            await Execute(async () => Results.Ok(await service.PrepareDataSourceAsync(body, ct)))).Produces<SourceSample>().WithSummary("Prepare a Data Source authoring input from a raw sample");
+            await Execute(async () => Results.Ok(await service.PrepareDataSourceAsync(body, ct)))).Produces<SourceSample>().WithSummary("Prepare a Data Source authoring input from a raw sample").RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         samples.MapPost("/consumed", async (PrepareConsumedSampleRequest body, SourceSampleService service, CancellationToken ct) =>
-            await Execute(async () => Results.Ok(await service.PrepareConsumedAsync(body, ct)))).Produces<SourceSample>().WithSummary("Prepare an authoring input from a retained Data Source acquisition");
+            await Execute(async () => Results.Ok(await service.PrepareConsumedAsync(body, ct)))).Produces<SourceSample>().WithSummary("Prepare an authoring input from a retained Data Source acquisition").RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         samples.MapPost("/", async (AcquireSourceSampleRequest body, SourceSampleService service, CancellationToken ct) =>
-            await Execute(async () => { var value = await service.AcquireAsync(body, ct); return Results.Accepted($"/api/source-samples/{value.Id}", value); })).Produces<SourceSample>(StatusCodes.Status202Accepted).WithSummary("Acquire an ephemeral raw operation sample");
+            await Execute(async () => { var value = await service.AcquireAsync(body, ct); return Results.Accepted($"/api/source-samples/{value.Id}", value); })).Produces<SourceSample>(StatusCodes.Status202Accepted).WithSummary("Acquire an ephemeral raw operation sample").RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         samples.MapGet("/{id}", async (string id, SourceSampleService service, CancellationToken ct) =>
-            await Execute(async () => Results.Ok(await service.GetAsync(id, ct)))).Produces<SourceSample>().WithSummary("Read an authorized authoring sample");
+            await Execute(async () => Results.Ok(await service.GetAsync(id, ct)))).Produces<SourceSample>().WithSummary("Read an authorized authoring sample").RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         samples.MapPost("/{id}/cancel", async (string id, SourceSampleService service, CancellationToken ct) =>
-            await Execute(async () => { await service.CancelAsync(id, ct); return Results.NoContent(); })).Produces(StatusCodes.Status204NoContent).WithSummary("Cancel a sample acquisition");
+            await Execute(async () => { await service.CancelAsync(id, ct); return Results.NoContent(); })).Produces(StatusCodes.Status204NoContent).WithSummary("Cancel a sample acquisition").RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         samples.MapDelete("/{id}", async (string id, SourceSampleService service, CancellationToken ct) =>
-            await Execute(async () => { await service.DeleteAsync(id, ct); return Results.NoContent(); })).Produces(StatusCodes.Status204NoContent).WithSummary("Delete an authoring sample");
+            await Execute(async () => { await service.DeleteAsync(id, ct); return Results.NoContent(); })).Produces(StatusCodes.Status204NoContent).WithSummary("Delete an authoring sample").RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         samples.MapPost("/{id}/preview", async (string id, ReplaySourceSampleRequest body, SourceSampleService service, CancellationToken ct) =>
-            await Execute(async () => Results.Ok(await service.ReplayAsync(id, body, ct)))).Produces<SourceSequencePreview>().WithSummary("Replay a source sequence on an existing sample");
+            await Execute(async () => Results.Ok(await service.ReplayAsync(id, body, ct)))).Produces<SourceSequencePreview>().WithSummary("Replay a source sequence on an existing sample").RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         endpoints.MapPost("/api/source-sequences/contracts", async (SourceSequenceRequest body, ISourceSequenceService service,
             ICurrentRequestContext current, CancellationToken ct) => await Execute(async () =>
             {
@@ -44,6 +44,7 @@ internal static class SourceSampleEndpoints
     private static async Task<IResult> Execute(Func<Task<IResult>> action)
     {
         try { return await action(); }
+        catch (AuthorizationDeniedException) { return Results.Problem(statusCode: 403, title: "authorization_denied"); }
         catch (DataSourceAcquisitionException error) { return Results.Problem(statusCode: error.Code == "source_sample_unavailable" ? 404 : 422, title: error.Code); }
         catch (DataSourceValidationException error) { return Results.Problem(statusCode: 422, title: error.Code); }
         catch (Agentstration.ConnectedServices.ConnectedServiceOperationDiscoveryException error) { return Results.Problem(statusCode: 422, title: error.Code); }

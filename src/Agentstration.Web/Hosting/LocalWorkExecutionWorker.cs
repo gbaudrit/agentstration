@@ -43,7 +43,11 @@ public sealed class LocalWorkExecutionWorker(
                     ExecutionScopeRef = scope.ScopeRef
                 };
                 await workItems.ApplyExecutionEventAsync(started, stoppingToken);
-                var runtimeScope = new RuntimeRunScope(scope.TenantId, scope.WorkspaceId, scope.PrincipalId);
+                var runtimeScope = new RuntimeRunScope(scope.TenantId, scope.WorkspaceId, scope.PrincipalId)
+                {
+                    LogicalScopeRef = scope.LogicalScopeRef,
+                    DelegatingCredentialId = scope.DelegatingCredentialId
+                };
                 var routed = await agentExecution.ExecuteSelectedAsync(
                     runtimeScope,
                     selected,

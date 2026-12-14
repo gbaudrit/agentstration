@@ -14,9 +14,15 @@ public sealed partial class KnowledgeSourceToolExposureService
     public async Task<KnowledgeSourceToolProposal> ProposeAsync(KnowledgeSourceId id, CancellationToken ct)
     {
         var scope = KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? CurrentWorkspaceScope();
+        await authorization.EnsureAsync(KnowledgePermissions.ReadToolProposal, scope, ct);
+        return await ProposeCoreAsync(id, scope, ct);
+    }
+
+    private async Task<KnowledgeSourceToolProposal> ProposeCoreAsync(KnowledgeSourceId id, ResourceScopeRef scope, CancellationToken ct)
+    {
         var source = (await sources.ResolveForUseAsync(id, scope, ct)).Value;
         var readiness = await sources.GetReadinessForUseAsync(id, scope, ct);
-        var previous = (await GetAsync(id, ct))?.Value;
+        var previous = (await GetCoreAsync(id, ct))?.Value;
         KnowledgeSnapshotView? active = null;
         try { if (snapshots is not null) active = await snapshots.GetActiveAsync(id, ct); }
         catch (Agentstration.Identity.Contracts.AuthorizationDeniedException) { /* Configuration remains inspectable without Snapshot metadata permission. */ }

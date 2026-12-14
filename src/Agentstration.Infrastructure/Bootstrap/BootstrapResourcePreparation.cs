@@ -45,7 +45,8 @@ public sealed class BootstrapResourcePreparation(
         var deferredInputs = new HashSet<string>(StringComparer.Ordinal);
         var plannedSecrets = new HashSet<ScopedResourceAddress>();
         IReadOnlyList<ConnectedServiceExportDescriptor>? selectedExports = null;
-        if (resource.Kind == "Secret" && root["valueFrom"] is JsonObject initializer)
+        if (resource.Kind == "Secret" && root["valueFrom"] is JsonObject initializer
+            && !initializer.ContainsKey("personalAccessToken"))
         {
             var existing = await secrets.GetSecretExactAsync(scope, resource.Metadata.Name, cancellationToken);
             var status = existing is null ? SecretValueStatus.Missing

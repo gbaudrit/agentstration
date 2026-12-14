@@ -10,8 +10,8 @@ internal sealed class RuntimeToolInputsEndpoint : IRuntimeEndpoint
 {
     public static void Map(RouteGroupBuilder group)
     {
-        group.MapGet("/{runId}/inputs", ListAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
-        group.MapPost("/{runId}/inputs/{inputId:guid}/response", RespondAsync).RequireAuthorization(AgentstrationPolicies.CanRunAgents);
+        group.MapGet("/{runId}/inputs", ListAsync).RequireAuthorization(AgentstrationPolicies.ScopedOperation);
+        group.MapPost("/{runId}/inputs/{inputId:guid}/response", RespondAsync).RequireAuthorization(AgentstrationPolicies.ScopedOperation);
     }
 
     private static Task<IResult> ListAsync(string runId, string? scopeRef, RuntimeRunService runs,
@@ -19,8 +19,7 @@ internal sealed class RuntimeToolInputsEndpoint : IRuntimeEndpoint
         RuntimeHttp.ExecuteAsync(async () =>
         {
             var scope = RuntimeHttp.CurrentScope(requestContext, string.IsNullOrWhiteSpace(scopeRef) ? null : ResourceScopeRef.Parse(scopeRef));
-            await runs.AuthorizeReadAsync(scope, cancellationToken);
-            _ = await runs.GetExactAsync(scope.ScopeRef, runId, cancellationToken) ?? throw new RuntimeRunNotFoundException(runId);
+            await runs.AuthorizeToolInputAsync(scope, runId, respond: false, cancellationToken);
             return Results.Ok(await assignments.ListToolInputsAsync(scope.ScopeRef, runId, cancellationToken));
         });
 
@@ -31,8 +30,9 @@ internal sealed class RuntimeToolInputsEndpoint : IRuntimeEndpoint
             if (body.Value is not { } approved)
                 throw new RuntimeRunValidationException("tool_approval_invalid", "The Tool approval requires a boolean response.");
             var scope = RuntimeHttp.CurrentScope(requestContext, string.IsNullOrWhiteSpace(scopeRef) ? null : ResourceScopeRef.Parse(scopeRef));
-            await runs.AuthorizeAsync(scope, cancellationToken);
-            var input = await assignments.RespondToToolInputAsync(scope.ScopeRef, runId, inputId, scope.PrincipalId, approved, cancellationToken);
+            await runs.AuthorizeToolInputAsync(scope, runId, respond: true, cancellationToken);
+            var input = await assignments.RespondToToolInputAsync(scope.ScopeRef, runId, inputId, scope.PrincipalId, approved,
+                cancellationToken, scope.DelegatingCredentialId);
             return Results.Accepted($"/api/runtime/runs/{runId}", input);
         });
 

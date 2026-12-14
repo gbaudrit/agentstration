@@ -1,3 +1,4 @@
+using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
@@ -8,13 +9,60 @@ public sealed class WorkspaceRuntimeRunExecutionScope(
     IIdentityStore identities,
     Agentstration.Identity.Contracts.IAuthorizationService authorization,
     IPlatformAuthorizationService platformAuthorization,
-    IRequestContextScopeFactory scopeFactory) : IRuntimeRunExecutionScope
+    IRequestContextScopeFactory scopeFactory,
+    IPersonalAccessTokenStore tokens,
+    IScopedAuthorizationService scopedAuthorization,
+    TimeProvider timeProvider, IPersonalAccessTokenExecutionAuthorizer delegatedExecution) : IRuntimeRunExecutionScope
 {
+    public static ScopedPermissionDefinition ListToolInputs { get; } = new("runtime-tool-inputs/list",
+        [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace],
+        AuthorizationPermissions.RunsRead, AllowLegacyTokenGrant: false);
+
+    public static ScopedPermissionDefinition RespondToToolInputs { get; } = new("runtime-tool-inputs/respond",
+        [ResourceScopeKind.Instance, ResourceScopeKind.Tenant, ResourceScopeKind.Workspace],
+        AuthorizationPermissions.RunsExecute, AllowLegacyTokenGrant: false);
+
+    public ValueTask ValidateToolInputReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
+        ValidateToolInputAsync(scope, ListToolInputs.Name, cancellationToken);
+
+    public ValueTask ValidateToolInputResponseAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
+        ValidateToolInputAsync(scope, RespondToToolInputs.Name, cancellationToken);
+
+    private async ValueTask ValidateToolInputAsync(RuntimeRunScope scope, string permission, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (scope.DelegatingCredentialId is { } credentialId)
+                _ = await delegatedExecution.RestoreAsync(credentialId, new(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value),
+                    scope.AccessScopeRef, permission, cancellationToken);
+            else if (!await scopedAuthorization.HasPrincipalPermissionAsync(scope.PrincipalId, permission, scope.AccessScopeRef, cancellationToken))
+                throw new AuthorizationDeniedException(permission);
+        }
+        catch (AuthorizationDeniedException)
+        {
+            throw new RuntimeRunValidationException("runtime_tool_input_authorization_denied",
+                "The principal is not authorized to access this Tool input in its exact scope.");
+        }
+    }
+
     public async ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken)
         => await ValidateAsync(scope, AuthorizationPermissions.RunsExecute, cancellationToken);
 
     public async ValueTask ValidateReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken)
         => await ValidateAsync(scope, AuthorizationPermissions.RunsRead, cancellationToken);
+
+    public async ValueTask ValidateDeleteAsync(RuntimeRunScope scope, CancellationToken cancellationToken)
+        => await ValidateAsync(scope, AuthorizationPermissions.RunsDelete, cancellationToken);
+
+    public async ValueTask ValidatePromptCaptureAsync(RuntimeRunScope scope, CancellationToken cancellationToken)
+    {
+        const string permission = DiagnosticsPayloadAccess.CapturePrompt;
+        if (scope.DelegatingCredentialId is { } credentialId)
+            _ = await delegatedExecution.RestoreAsync(credentialId, new(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value),
+                scope.AccessScopeRef, permission, cancellationToken);
+        else if (!await scopedAuthorization.HasPrincipalPermissionAsync(scope.PrincipalId, permission, scope.AccessScopeRef, cancellationToken))
+            throw new AuthorizationDeniedException(permission);
+    }
 
     private async ValueTask ValidateAsync(
         RuntimeRunScope scope,
@@ -23,6 +71,16 @@ public sealed class WorkspaceRuntimeRunExecutionScope(
     {
         var principal = await identities.GetPrincipalAsync(scope.PrincipalId, cancellationToken);
         if (principal?.Status != PrincipalStatus.Active) throw Denied();
+        if (scope.DelegatingCredentialId is { } credentialId)
+        {
+            var token = (await tokens.GetCredentialAsync(credentialId, cancellationToken))?.Token;
+            if (token is null || token.PrincipalId != scope.PrincipalId || token.WorkspaceId != scope.WorkspaceId.Value
+                || token.Scope != scope.AccessScopeRef || scope.AccessScopeRef.Kind != ResourceScopeKind.Workspace
+                || !token.Permissions.Contains(permission, StringComparer.Ordinal)
+                || !await PersonalAccessTokenService.IsActiveAsync(tokens, scopedAuthorization, token,
+                    timeProvider.GetUtcNow(), cancellationToken))
+                throw Denied();
+        }
         if (scope.AccessScopeRef.Kind == ResourceScopeKind.Instance)
         {
             if (!await platformAuthorization.IsPlatformAdministratorAsync(scope.PrincipalId, cancellationToken)) throw Denied();

@@ -27,6 +27,7 @@ public sealed class ExternalIdentityAdministrationService(
         string subject,
         CancellationToken cancellationToken)
     {
+        requestContext.EnsureInstanceDelegation();
         await lifecycleLock.Semaphore.WaitAsync(cancellationToken);
         try
         {
@@ -56,6 +57,7 @@ public sealed class ExternalIdentityAdministrationService(
 
     public async Task UnlinkAsync(Guid principalId, Guid externalIdentityId, CancellationToken cancellationToken)
     {
+        requestContext.EnsureInstanceDelegation();
         await lifecycleLock.Semaphore.WaitAsync(cancellationToken);
         try
         {

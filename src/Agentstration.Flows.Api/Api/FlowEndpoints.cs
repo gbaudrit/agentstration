@@ -20,7 +20,10 @@ public static partial class FlowEndpoints
         group.MapDelete("/{id}", DeleteAsync).RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
         group.MapGet("/{id}/versions", ListVersionsAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapGet("/{id}/versions/{version}", GetVersionAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
-        group.MapPost("/{id}/versions", CreateVersionAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapPost("/{id}/versions", CreateVersionAsync).RequireAuthorization(AgentstrationPolicies.ScopedOperation);
+        group.MapPost("/{id}/versions/{version}/activate", ActivateVersionAsync)
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation).Produces<FlowResponse>()
+            .WithSummary("Activate an existing Flow version");
         group.MapPost("/{id}/runs", CreateRunAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows);
         group.MapGet("/{id}/runs", ListFlowRunsAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         group.MapGet("/{id}/runs/{runId}", GetFlowRunAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
@@ -33,7 +36,7 @@ public static partial class FlowEndpoints
         group.MapPost("/{id}/validate", ValidateDraftAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapGet("/{id}/draft/source", GetDraftSourceAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPut("/{id}/draft/source", ReplaceDraftSourceAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
-        group.MapPost("/{id}/publish", PublishDraftAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapPost("/{id}/publish", PublishDraftAsync).RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         group.MapPost("/{id}/draft/runs", CreateDraftRunAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows);
         group.MapPost("/{id}/versions/{version}/draft", CreateDraftFromVersionAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         var namespaced = endpoints.MapGroup("/api/namespaces/{namespace}/flows").RequireAuthorization(AgentstrationPolicies.Authenticated);
@@ -44,13 +47,16 @@ public static partial class FlowEndpoints
         namespaced.MapDelete("/{id}", DeleteNamespacedAsync).RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
         namespaced.MapGet("/{id}/versions", ListNamespacedVersionsAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         namespaced.MapGet("/{id}/versions/{version}", GetNamespacedVersionAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
-        namespaced.MapPost("/{id}/versions", CreateNamespacedVersionAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        namespaced.MapPost("/{id}/versions", CreateNamespacedVersionAsync).RequireAuthorization(AgentstrationPolicies.ScopedOperation);
+        namespaced.MapPost("/{id}/versions/{version}/activate", ActivateNamespacedVersionAsync)
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation).Produces<FlowResponse>()
+            .WithSummary("Activate an existing namespaced Flow version");
         namespaced.MapGet("/{id}/draft", GetNamespacedDraftAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         namespaced.MapPut("/{id}/draft", SaveNamespacedDraftAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         namespaced.MapPost("/{id}/validate", ValidateNamespacedDraftAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         namespaced.MapGet("/{id}/draft/source", GetNamespacedDraftSourceAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         namespaced.MapPut("/{id}/draft/source", ReplaceNamespacedDraftSourceAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
-        namespaced.MapPost("/{id}/publish", PublishNamespacedDraftAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        namespaced.MapPost("/{id}/publish", PublishNamespacedDraftAsync).RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         namespaced.MapPost("/{id}/draft/runs", CreateNamespacedDraftRunAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows);
         namespaced.MapPost("/{id}/versions/{version}/draft", CreateNamespacedDraftFromVersionAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         namespaced.MapPost("/{id}/runs", CreateNamespacedRunAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows);

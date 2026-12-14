@@ -289,11 +289,11 @@ public sealed partial class SourceSampleLifecycleTests
                 fixture.Context, null!, Compositions);
             var sequences = new SourceSequenceService(flows, functions, bindings);
             datasets = new(fixture.Resources, fixture.Context, fixture.Context,
-                fixture.Authorization.Object, sources, Compositions, null!, fixture.Clock, null!, recordPublications: publications);
+                fixture.Authorization.Object, fixture.ScopedAuthorization, null!, sources, Compositions, null!, fixture.Clock, null!, recordPublications: publications);
             fixture.Authorization.Setup(port => port.EnsurePermissionAsync(fixture.Owner, AuthorizationPermissions.RunsRead, It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
             Samples = new(fixture.Store, fixture.Executor.Object, fixture.Operations, fixture.Context, fixture.Context,
-                fixture.Authorization.Object, fixture.Formats, sequences, fixture.Clock, sources, datasets, fixture.Resources, bindings, Compositions);
+                fixture.Authorization.Object, fixture.ScopedAuthorization, fixture.Formats, sequences, fixture.Clock, sources, datasets, fixture.Resources, bindings, Compositions);
             knowledgeFlows = new(flows);
             Preview = new(Samples, sequences, knowledgeFlows, fixture.Context, fixture.Authorization.Object);
         }

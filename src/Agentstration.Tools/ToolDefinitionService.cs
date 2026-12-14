@@ -60,8 +60,9 @@ public sealed partial class ToolDefinitionService(
         ToolDefinitionResource resource,
         string? ifMatch,
         bool ifNoneMatch,
-        CancellationToken cancellationToken) =>
-        WriteAsync(resource, ifMatch, ifNoneMatch, fromAcquisition: false, cancellationToken);
+        CancellationToken cancellationToken,
+        string permission = AuthorizationPermissions.ResourcesWrite) =>
+        WriteAsync(resource, ifMatch, ifNoneMatch, fromAcquisition: false, cancellationToken, permission);
 
     public Task<StoredResource<ToolDefinitionResource>> CreateFromAcquisitionAsync(
         ToolDefinitionResource resource,
@@ -69,10 +70,11 @@ public sealed partial class ToolDefinitionService(
         WriteAsync(resource, null, true, fromAcquisition: true, cancellationToken);
 
     private Task<StoredResource<ToolDefinitionResource>> WriteAsync(ToolDefinitionResource resource,
-        string? ifMatch, bool ifNoneMatch, bool fromAcquisition, CancellationToken cancellationToken) =>
+        string? ifMatch, bool ifNoneMatch, bool fromAcquisition, CancellationToken cancellationToken,
+        string permission = AuthorizationPermissions.ResourcesWrite) =>
         scopeOperations is null || resource.ScopeRef is not { } scope
             ? PutCoreAsync(resource, ifMatch, ifNoneMatch, fromAcquisition, cancellationToken)
-            : scopeOperations.WriteAsync(resource, scope, AuthorizationPermissions.ResourcesWrite,
+            : scopeOperations.WriteAsync(resource, scope, permission,
                 token => PutCoreAsync(resource, ifMatch, ifNoneMatch, fromAcquisition, token), cancellationToken);
 
     private async Task<StoredResource<ToolDefinitionResource>> PutCoreAsync(

@@ -47,6 +47,38 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             _ => throw new RuntimeExecutionMaterialException("execution_target_unsupported", "The assignment target is unsupported.")
         };
 
+    public async Task ValidateDelegationAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
+    {
+        try
+        {
+            switch (assignment.TargetKind)
+            {
+                case RuntimeAssignmentTargetKind.RuntimeRun:
+                    var runtime = await runtimeRuns.GetScopeExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
+                        ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Runtime Run was not found.");
+                    if (runtime.DelegatingCredentialId is not null)
+                        await runtimeScopes.ValidateAsync(runtime, cancellationToken);
+                    break;
+                case RuntimeAssignmentTargetKind.FlowRun:
+                    var flow = await flowRuns.GetRunScopeExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
+                        ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Flow Run was not found.");
+                    if (flow.DelegatingCredentialId is not null)
+                        await flowScopes.ValidateAsync(flow, cancellationToken);
+                    break;
+                default:
+                    throw new RuntimeExecutionMaterialException("execution_target_unsupported", "The assignment target is unsupported.");
+            }
+        }
+        catch (RuntimeRunValidationException exception)
+        {
+            throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+        }
+        catch (FlowValidationException exception)
+        {
+            throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+        }
+    }
+
     public async Task<RuntimeFlowStepMaterial> ResolveStepAsync(
         RuntimeWorkerAssignment assignment,
         string flowRunId,
@@ -100,7 +132,11 @@ public sealed partial class RuntimeExecutionMaterialResolver(
     {
         var stored = await runtimeRuns.GetExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
             ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Runtime Run was not found.");
-        await runtimeScopes.ValidateAsync(stored.Value.Scope, cancellationToken);
+        try { await runtimeScopes.ValidateAsync(stored.Value.Scope, cancellationToken); }
+        catch (RuntimeRunValidationException exception)
+        {
+            throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+        }
         using var scope = runtimeScopes.Enter(stored.Value.Scope);
         var agent = await ResolveAgentAsync("agent", stored.Value.Properties.Agent, cancellationToken);
         var directOutput = FlowDataContracts.AgentOutput(null, agent.ParticipantId, assignment.TargetRunId,
@@ -120,7 +156,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         {
             ScopeRef = stored.Value.ExecutionScopeRef,
             RunDeadline = assignment.RunDeadline ?? stored.Value.Status.CreatedAt.AddSeconds(stored.Value.Properties.Execution.TimeoutSeconds),
-            LogicalScopeRef = stored.Value.Scope.LogicalScopeRef
+            LogicalScopeRef = stored.Value.Scope.LogicalScopeRef,
+            Delegation = stored.Value.Scope.DelegatingCredentialId is { } credentialId ? new(credentialId) : null
         };
         if (assignment.ExecutionMaterialVersion == RuntimeDeferredToolProtocol.MaterialVersion)
             return ResolveDeferredTools(assignment, material, stored.Value.Properties.DeferredTools);
@@ -257,6 +294,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         {
             ScopeRef = run.ExecutionScopeRef,
             LogicalScopeRef = run.Scope.LogicalScopeRef,
+            Delegation = run.Scope.DelegatingCredentialId is { } credentialId ? new(credentialId, run.Scope.DelegatingPermission) : null,
             CompletedGraphSteps = assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DurableGraph
                 ? JsonSerializer.SerializeToElement(run.Steps.Where(step => step.Status == FlowStepRunStatus.Succeeded), JsonOptions) : null,
             FlowScopeRef = (run.DefinitionScopeRef ?? run.DefinitionSnapshot.ScopeRef).Value,

@@ -63,4 +63,7 @@ public sealed class RootFlowSubmissionAuthorizer(IFlowRunExecutionScope executio
 {
     public async Task AuthorizeAsync(FlowRunScope scope, CancellationToken cancellationToken) =>
         await executionScope.ValidateAsync(scope, cancellationToken);
+
+    public async Task AuthorizePromptCaptureAsync(FlowRunScope scope, CancellationToken cancellationToken) =>
+        await executionScope.ValidatePromptCaptureAsync(scope, cancellationToken);
 }

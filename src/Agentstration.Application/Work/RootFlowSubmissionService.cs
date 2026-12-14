@@ -60,6 +60,8 @@ public interface IRootFlowRunGateway
 public interface IRootFlowSubmissionAuthorizer
 {
     Task AuthorizeAsync(FlowRunScope scope, CancellationToken cancellationToken);
+    Task AuthorizePromptCaptureAsync(FlowRunScope scope, CancellationToken cancellationToken) =>
+        throw new WorkValidationException("flow_prompt_capture_denied", "Prompt capture requires a diagnostic permission.");
 }
 
 public sealed record SubmitRootFlowCommand(
@@ -165,6 +167,7 @@ public sealed class RootFlowSubmissionService(
         if (expectedOwnerPrincipalId is not null && scope.PrincipalId != expectedOwnerPrincipalId.Value)
             throw new WorkValidationException("work_owner_mismatch", "Conversation work must retain the conversation owner.");
         await authorizer.AuthorizeAsync(scope, cancellationToken);
+        if (command.PersistModelPrompt) await authorizer.AuthorizePromptCaptureAsync(scope, cancellationToken);
 
         var workItemId = command.WorkItemId ?? (string.IsNullOrWhiteSpace(command.IdempotencyKey)
             ? Agentstration.Work.WorkItemId.New()
@@ -301,6 +304,8 @@ public sealed class RootFlowSubmissionService(
         CancellationToken cancellationToken)
     {
         var target = item.Flow ?? throw new WorkValidationException("flow_invocation_target_missing", "The WorkItem has no root Flow target.");
+        if (scope.DelegatingCredentialId != item.DelegatingCredentialId)
+            throw new WorkValidationException("flow_invocation_credential_mismatch", "The invocation must retain its original execution credential.");
         return await runs.EnsureAsync(new RootFlowRunRequest(
             runId,
             target,

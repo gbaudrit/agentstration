@@ -17,8 +17,37 @@ public sealed class RequestContextMiddleware(RequestDelegate next)
         IRequestContextScopeFactory scopeFactory,
         IdentityExperienceService experience)
     {
+        if (current.SignedDelegationScope is { } signedScope)
+        {
+            if (TryGetConsoleScope(httpContext.Request, out var selectedScope)
+                && (!ResourceScopeRef.TryParse(selectedScope, out var requestedScope) || requestedScope != signedScope))
+                await DenySelectionAsync(httpContext);
+            else
+                await next(httpContext);
+            return;
+        }
+
         if (!current.IsInitialized)
         {
+            await next(httpContext);
+            return;
+        }
+
+        if (current.CredentialRestriction is { } restriction)
+        {
+            // A presentation selector cannot replace the context established by credential validation.
+            if (TryGetConsoleScope(httpContext.Request, out var selectedScope)
+                && (!ResourceScopeRef.TryParse(selectedScope, out var requestedScope)
+                    || requestedScope != restriction.Scope)
+                || !HasExplicitConsoleScope(httpContext.Request)
+                && httpContext.Request.Cookies.TryGetValue(WorkspaceCookie, out var restrictedCookie)
+                && Guid.TryParse(restrictedCookie, out var cookieWorkspace)
+                && cookieWorkspace != restriction.WorkspaceId)
+            {
+                await DenySelectionAsync(httpContext);
+                return;
+            }
+
             await next(httpContext);
             return;
         }
@@ -58,13 +87,9 @@ public sealed class RequestContextMiddleware(RequestDelegate next)
                 selection = await experience.ValidateConsoleContextSelectionAsync(
                     principalId.Value, scopeRef, httpContext.RequestAborted);
             }
-            catch (Exception exception) when (exception is AuthorizationDeniedException or ArgumentException)
+            catch (Exception exception) when (exception is AuthorizationDeniedException or ArgumentException or FormatException)
             {
-                await Results.Problem(
-                    statusCode: StatusCodes.Status403Forbidden,
-                    title: "console_context_access_denied",
-                    detail: "The requested Console context is invalid or unavailable.")
-                    .ExecuteAsync(httpContext);
+                await DenySelectionAsync(httpContext);
                 return;
             }
 
@@ -83,7 +108,12 @@ public sealed class RequestContextMiddleware(RequestDelegate next)
         }
     }
 
-    private static bool TryGetConsoleScope(HttpRequest request, out string scopeRef)
+    private static Task DenySelectionAsync(HttpContext context) => Results.Problem(
+        statusCode: StatusCodes.Status403Forbidden,
+        title: "console_context_access_denied",
+        detail: "The requested Console context is invalid or unavailable.").ExecuteAsync(context);
+
+    internal static bool TryGetConsoleScope(HttpRequest request, out string scopeRef)
     {
         scopeRef = request.Headers[ConsoleContextHeader].FirstOrDefault() ?? string.Empty;
         if (!string.IsNullOrWhiteSpace(scopeRef)) return true;

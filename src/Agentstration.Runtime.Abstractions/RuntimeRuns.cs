@@ -36,6 +36,8 @@ public sealed record RuntimeRunScope(
     Guid PrincipalId)
 {
     public ResourceScopeRef? LogicalScopeRef { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? DelegatingCredentialId { get; init; }
     public ResourceScopeRef ScopeRef => WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)
         : TenantId != Guid.Empty
@@ -111,6 +113,8 @@ public sealed record RuntimeToolCall
     public string? AgentName { get; init; }
     public int? EstimatedResultTokens { get; init; }
     public bool HasResponse { get; init; }
+    public RuntimeToolCall WithoutPayload() => Arguments is null && Result is null
+        ? this : this with { Arguments = null, Result = null };
     public string? Arguments { get; init; }
     public string? Result { get; init; }
     public string? Error { get; init; }
@@ -164,6 +168,11 @@ public sealed record RuntimeRun
     public required RuntimeRunStatus Status { get; init; }
     public string? ETag { get; init; }
     public ResourceScopeRef ExecutionScopeRef => Scope.ScopeRef;
+
+    public RuntimeRun WithoutToolPayloads() => this with
+    {
+        Status = Status with { ToolCalls = Status.ToolCalls.Select(call => call.WithoutPayload()).ToArray() }
+    };
 }
 
 public sealed record RuntimeDeferredToolObservation(Guid BatchId, int AssignmentAttempt, int CallCount,
@@ -188,6 +197,8 @@ public sealed record RuntimeRunEvent
     public RuntimeToolCall? ToolCall { get; init; }
     public RuntimeModelCall? ModelCall { get; init; }
     public RuntimeDeferredToolObservation? DeferredTool { get; init; }
+
+    public RuntimeRunEvent WithoutToolPayload() => ToolCall is null ? this : this with { ToolCall = ToolCall.WithoutPayload() };
 }
 
 public sealed record StoredRuntimeRun(RuntimeRun Value, string ETag, DateTimeOffset UpdatedAt);
@@ -205,6 +216,8 @@ public interface IRuntimeRunStore
     Task<IReadOnlyList<RuntimeRunEvent>> ListEventsAsync(WorkspaceId workspaceId, string runId, long afterSequence, CancellationToken cancellationToken);
     Task<StoredRuntimeRun?> GetExactAsync(ResourceScopeRef scopeRef, string runId, CancellationToken cancellationToken) =>
         GetAsync(RequiredWorkspace(scopeRef), runId, cancellationToken);
+    /// <summary>Reads only the stored execution scope for trusted system and runtime processing.</summary>
+    Task<RuntimeRunScope?> GetScopeExactAsync(ResourceScopeRef scopeRef, string runId, CancellationToken cancellationToken);
     Task<IReadOnlyList<StoredRuntimeRun>> ListExactAsync(ResourceScopeRef scopeRef, string? agentResourceId, int skip, int take, CancellationToken cancellationToken) =>
         ListAsync(RequiredWorkspace(scopeRef), agentResourceId, skip, take, cancellationToken);
     Task DeleteExactAsync(ResourceScopeRef scopeRef, string runId, string expectedETag, CancellationToken cancellationToken) =>
@@ -272,8 +285,15 @@ public interface IRuntimeRunQueue
 public interface IRuntimeRunExecutionScope
 {
     ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken);
+    ValueTask ValidatePromptCaptureAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
+        throw new RuntimeRunValidationException("runtime_prompt_capture_denied", "Prompt capture requires a diagnostic permission.");
     ValueTask ValidateReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
         ValidateAsync(scope, cancellationToken);
+    ValueTask ValidateDeleteAsync(RuntimeRunScope scope, CancellationToken cancellationToken);
+    ValueTask ValidateToolInputReadAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
+        throw new RuntimeRunValidationException("runtime_tool_input_authorization_denied", "Tool input access requires a dedicated permission.");
+    ValueTask ValidateToolInputResponseAsync(RuntimeRunScope scope, CancellationToken cancellationToken) =>
+        throw new RuntimeRunValidationException("runtime_tool_input_authorization_denied", "Tool input access requires a dedicated permission.");
     IDisposable Enter(RuntimeRunScope scope);
 }
 

@@ -69,13 +69,34 @@ public sealed partial class OrganizationMemberDetailsTests
         using var context = Context(handler, write: false);
         var rendered = Render(context, handler.First.Id);
         rendered.WaitForElement(".resource-identity-summary");
-        Assert.AreEqual(administrator ? 1 : 0, rendered.FindAll(".resource-navigation-rail a[data-resource-section=authentication]").Count);
-        Assert.AreEqual(administrator ? 1 : 0, rendered.FindAll(".resource-navigation-rail a[data-resource-section=administration]").Count);
+        Assert.IsEmpty(rendered.FindAll(".resource-navigation-rail a[data-resource-section=authentication]"));
+        Assert.IsEmpty(rendered.FindAll(".resource-navigation-rail a[data-resource-section=administration]"));
+        var links = rendered.FindAll("[data-testid=organization-member-open-instance]");
+        Assert.HasCount(administrator ? 1 : 0, links);
+        if (administrator)
+            Assert.Contains("?context=%2Finstance", links.Single().GetAttribute("href")!, StringComparison.Ordinal);
         Assert.AreEqual(administrator ? 1 : 0, handler.AdministratorReads);
         Section(context, "membership");
         Assert.IsTrue(rendered.Find("select").HasAttribute("disabled"));
         Assert.IsTrue(rendered.FindAll(".resource-details-content button.button-primary").First().HasAttribute("disabled"));
         Assert.IsNull(handler.WritePath);
+    }
+
+    [TestMethod]
+    public void InstanceAdministrationLoadsThePrincipalWithoutAnOperationalMembership()
+    {
+        using var handler = new MemberHandler { Administrator = true };
+        using var context = Context(handler, instance: true);
+        var rendered = Render(context, handler.First.Id);
+        rendered.WaitForElement(".resource-identity-summary");
+        Assert.IsEmpty(rendered.FindAll(".resource-navigation-rail a[data-resource-section=membership]"));
+        Assert.HasCount(1, rendered.FindAll(".resource-navigation-rail a[data-resource-section=authentication]"));
+        Assert.HasCount(1, rendered.FindAll(".resource-navigation-rail a[data-resource-section=administration]"));
+        Assert.IsEmpty(rendered.FindAll("[data-testid=organization-member-open-instance]"));
+        Assert.DoesNotContain(MemberHandler.WorkspaceId.ToString("D"), rendered.Markup, StringComparison.Ordinal);
+        Assert.AreEqual(0, handler.OrganizationReads);
+        Assert.AreEqual(0, handler.MembershipReads);
+        Assert.AreEqual(1, handler.InstanceReads);
     }
 
     [TestMethod]
@@ -123,7 +144,7 @@ public sealed partial class OrganizationMemberDetailsTests
         var nav = context.Services.GetRequiredService<NavigationManager>();
         nav.NavigateTo(nav.Uri.Split('#')[0] + "#" + section);
     }
-    private static BunitContext Context(MemberHandler handler, bool write = true)
+    private static BunitContext Context(MemberHandler handler, bool write = true, bool instance = false)
     {
         var context = new BunitContext().WithCollectionPresentation();
         var module = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
@@ -134,13 +155,14 @@ public sealed partial class OrganizationMemberDetailsTests
         context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true).SetVoidResult();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         context.Services.AddSingleton<IIdentityAdministrationApiClient>(new IdentityAdministrationApiClient(new HttpClient(handler) { BaseAddress = new("http://localhost/") }));
-        context.Services.AddSingleton(new ConsoleContextState(new ContextProvider(write)));
+        context.Services.AddSingleton(new ConsoleContextState(new ContextProvider(write, instance)));
         return context;
     }
-    private sealed class ContextProvider(bool write) : IConsoleContextProvider
+    private sealed class ContextProvider(bool write, bool instance) : IConsoleContextProvider
     {
         public Task<ConsoleContextSnapshot> GetAsync(CancellationToken cancellationToken) => Task.FromResult(new ConsoleContextSnapshot(
-            MemberHandler.OperatorId, "Operator", $"/workspaces/{MemberHandler.WorkspaceId:D}", ConsoleContextKind.Workspace,
+            MemberHandler.OperatorId, "Operator", instance ? "/instance" : $"/workspaces/{MemberHandler.WorkspaceId:D}",
+            instance ? ConsoleContextKind.Instance : ConsoleContextKind.Workspace,
             MemberHandler.TenantId, "acme", "Acme", MemberHandler.WorkspaceId, "default", "Default workspace",
             new HashSet<string>(write ? [AuthorizationPermissions.AuthorizationRead, AuthorizationPermissions.AuthorizationWrite] : [AuthorizationPermissions.AuthorizationRead]), [], []));
     }
@@ -164,6 +186,7 @@ public sealed partial class OrganizationMemberDetailsTests
         public int OrganizationReads { get; private set; }
         public int MembershipReads { get; private set; }
         public int AdministratorReads { get; private set; }
+        public int InstanceReads { get; private set; }
         public string? WritePath { get; private set; }
         public string? SavedRole { get; private set; }
         public Task<HttpResponseMessage>? FirstOrganization { get; init; }
@@ -181,6 +204,11 @@ public sealed partial class OrganizationMemberDetailsTests
                 if (PendingOrganization is { } pending) return await pending;
                 if (OrganizationReads == 1 && FirstOrganization is not null) return await FirstOrganization;
                 return OrganizationResponse();
+            }
+            if (path == $"/api/identity/principals/{First.Id:D}/instance-administration")
+            {
+                InstanceReads++;
+                return Ok(new InstancePrincipalAdministrationResponse(First, [], false));
             }
             if (path == "/api/identity/administration-capabilities") return Ok(new IdentityAdministrationCapabilitiesResponse(CapabilitiesPrincipal, CapabilitiesWorkspace, Administrator, true));
             if (path == "/api/identity/platform-administrators") { AdministratorReads++; return Ok(Array.Empty<PlatformAdministratorResponse>()); }

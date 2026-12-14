@@ -1,5 +1,6 @@
 using Agentstration.Identity.Api.Security;
 using Agentstration.Identity.Contracts;
+using Agentstration.Resources;
 using Agentstration.Security.AspNetCoreIdentity;
 using Agentstration.Web.Security;
 
@@ -62,6 +63,9 @@ public sealed class PrincipalResolutionMiddleware(RequestDelegate next)
             return;
         }
         var isPersonalAccessToken = Guid.TryParse(personalAccessTokenClaim, out var personalAccessTokenId);
+        ResourceScopeRef personalAccessTokenScope = default;
+        var hasPersonalAccessTokenScope = isPersonalAccessToken && ResourceScopeRef.TryParse(
+            httpContext.User.FindFirst(PersonalAccessTokenClaimTypes.Scope)?.Value, out personalAccessTokenScope);
         var personalAccessTokenWorkspaceId = Guid.TryParse(
             httpContext.User.FindFirst(PersonalAccessTokenClaimTypes.WorkspaceId)?.Value,
             out var parsedPersonalAccessTokenWorkspaceId)
@@ -81,12 +85,17 @@ public sealed class PrincipalResolutionMiddleware(RequestDelegate next)
         else if (isPersonalAccessToken)
         {
             if (personalAccessTokenWorkspaceId is not { } restrictedWorkspaceId
-                || requestedWorkspaceId is not null && requestedWorkspaceId != restrictedWorkspaceId)
+                || !hasPersonalAccessTokenScope
+                || requestedWorkspaceId is not null && requestedWorkspaceId != restrictedWorkspaceId
+                || RequestContextMiddleware.TryGetConsoleScope(httpContext.Request, out var rawScope)
+                && (!ResourceScopeRef.TryParse(rawScope, out var requestedScope) || requestedScope != personalAccessTokenScope))
             {
-                await next(httpContext);
+                await Results.Problem(statusCode: StatusCodes.Status403Forbidden,
+                    title: "personal_access_token_scope_denied",
+                    detail: "The requested Workspace is unavailable to this credential.").ExecuteAsync(httpContext);
                 return;
             }
-            workspace = isPlatformAdministrator
+            workspace = isPlatformAdministrator || personalAccessTokenScope.Kind != ResourceScopeKind.Workspace
                 ? await identityStore.GetWorkspaceAsync(restrictedWorkspaceId, httpContext.RequestAborted)
                 : await ResolveMembershipWorkspaceAsync(
                     identityStore,
@@ -130,8 +139,22 @@ public sealed class PrincipalResolutionMiddleware(RequestDelegate next)
                 httpContext.User.FindAll(PersonalAccessTokenClaimTypes.Permission)
                     .Select(claim => claim.Value)
                     .ToHashSet(StringComparer.Ordinal))
+            { LogicalScope = personalAccessTokenScope }
             : null;
-        using (scopeFactory.Push(new RequestContext(principal.Id, workspace.TenantId, workspace.Id, restriction)))
+        ResourceScopeRef? signedScope = isInternalDelegation ? workspace.Kind switch
+        {
+            WorkspaceKind.InstanceOperations => ResourceScopeRef.Instance,
+            WorkspaceKind.TenantOperations => ResourceScopeRef.Tenant(workspace.TenantId),
+            _ => ResourceScopeRef.Workspace(workspace.Id)
+        } : null;
+        var requestContext = new RequestContext(principal.Id, workspace.TenantId, workspace.Id, restriction)
+        { SignedDelegationScope = signedScope };
+        using ((restriction?.Scope ?? signedScope)?.Kind switch
+        {
+            ResourceScopeKind.Instance => scopeFactory.PushInstance(requestContext),
+            ResourceScopeKind.Tenant => scopeFactory.PushTenantAdministration(requestContext),
+            _ => scopeFactory.Push(requestContext)
+        })
             await next(httpContext);
     }
 

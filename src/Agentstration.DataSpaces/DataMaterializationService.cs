@@ -13,26 +13,41 @@ namespace Agentstration.DataSpaces;
 
 public sealed class DataMaterializationService(
     IResourceStore resources, IResourceScopeOperations scopes, IResourceAccessPolicyService access,
-    ISchemaBindingResolver bindings, TimeProvider clock)
+    ISchemaBindingResolver bindings, DataSpaceService spaces, TimeProvider clock)
 {
     public const string MappingVersion = "1";
     private const string Kind = DataMaterializationKinds.DataMaterialization;
     private static readonly string ConverterVersion = typeof(JsonSchemaConverter).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
 
-    public Task<IReadOnlyList<StoredResource<DataMaterializationResource>>> ListAsync(int skip, int take, CancellationToken ct)
+    public async Task<IReadOnlyList<StoredResource<DataMaterializationResource>>> ListAsync(int skip, int take, CancellationToken ct)
     {
         if (skip < 0 || take is < 1 or > 101)
             throw Error("data_materialization_page_invalid", "The requested page is invalid.");
-        return resources.ListVisibleAsync<DataMaterializationResource>(scopes.DefaultScopeRef(Kind), Kind, skip, take, ct);
+        var scope = scopes.DefaultScopeRef(Kind);
+        await spaces.EnsureAsync(DataSpacePermissions.ListMaterializations, scope, ct);
+        return await resources.ListVisibleAsync<DataMaterializationResource>(scope, Kind, skip, take, ct);
     }
 
-    public Task<StoredResource<DataMaterializationResource>?> FindAsync(
+    public async Task<StoredResource<DataMaterializationResource>?> FindAsync(
+        ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct)
+    {
+        await spaces.EnsureAsync(DataSpacePermissions.ReadMaterialization, scopes.DefaultScopeRef(Kind), ct);
+        return await FindExactAsync(scope, ns, name, ct);
+    }
+
+    internal Task<StoredResource<DataMaterializationResource>?> FindExactAsync(
         ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct) =>
         resources.GetExactAsync<DataMaterializationResource>(new(scope, ns, Kind, name), ct);
 
     public Task<DataMaterializationPreview> PreviewAsync(DataMaterializationPreviewRequest request, CancellationToken ct) =>
         PreviewAsync(request, bindings, ct);
+
+    public async Task<DataMaterializationPreview> PreviewForAuthoringAsync(DataMaterializationPreviewRequest request, CancellationToken ct)
+    {
+        await spaces.EnsureWriteAsync(DataSpacePermissions.ReadMaterialization, request.ScopeRef, ct);
+        return await PreviewAsync(request, ct);
+    }
 
     // Bootstrap supplies the same resolver with visibility of earlier planned Schema publications.
     public async Task<DataMaterializationPreview> PreviewAsync(DataMaterializationPreviewRequest request,
@@ -152,9 +167,9 @@ public sealed class DataMaterializationService(
             Status = new() { ProvisioningState = ProvisioningState.Succeeded }
         };
         ResourceScopePolicy.EnsureAllowed(draft, scope);
-        return await scopes.WriteAsync(draft, scope, AuthorizationPermissions.ResourcesWrite, async token =>
+        return await scopes.WriteAsync(draft, scope, DataSpacePermissions.PublishMaterialization, async token =>
         {
-            var previous = await FindAsync(scope, ns, name, token);
+            var previous = await FindExactAsync(scope, ns, name, token);
             if (previous?.Value.Versions.SingleOrDefault(version => version.Version == versionName) is { } published)
             {
                 if (published.AuthoringDigest != authoringDigest
@@ -186,7 +201,7 @@ public sealed class DataMaterializationService(
         var address = reference.Address;
         if (address.Kind != Kind || reference.Uid == Guid.Empty)
             throw Error("data_materialization_reference_invalid", "An exact published materialization is required.");
-        var resource = (await FindAsync(address.ScopeRef, address.Namespace, address.Name, ct))?.Value;
+        var resource = (await FindExactAsync(address.ScopeRef, address.Namespace, address.Name, ct))?.Value;
         if (resource is null || resource.Uid != reference.Uid)
             throw Error("data_materialization_unavailable", "The exact materialization is unavailable.", 404);
         var decision = await access.EvaluateAsync(new(resource.Uid, address.ScopeRef, address.Namespace, Kind, resource.Generation),

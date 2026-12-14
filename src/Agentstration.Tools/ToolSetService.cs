@@ -99,18 +99,18 @@ public sealed class ToolSetService(
 
     public async Task<StoredResource<ToolSetResource>> CreateAsync(
         ToolSetResource resource,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string permission = AuthorizationPermissions.ResourcesWrite)
     {
         var scopeRef = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(ToolResourceKinds.ToolSet);
         var desired = resource with { ScopeRef = scopeRef, Generation = 1, Status = Succeeded() };
         Validate(desired);
         ResourceScopePolicy.EnsureAllowed(desired, scopeRef);
         await ResolveMembersAsync(desired, scopeRef, cancellationToken);
-        var stored = await scopeOperations.WriteAsync(desired, scopeRef, AuthorizationPermissions.ResourcesWrite,
+        var stored = await scopeOperations.WriteAsync(desired, scopeRef, permission,
             token => store.PutExactAsync(scopeRef, desired, null, true, token), cancellationToken);
         await AuditAsync(SecurityAuditActions.ToolSetCreated, scopeRef, cancellationToken);
         if (stored.Value.Definition.Publish)
-            _ = await PublishExactAsync(scopeRef, stored.Value.Namespace, stored.Value.Name, stored.Value.Definition.Version, cancellationToken);
+            _ = await PublishExactAsync(scopeRef, stored.Value.Namespace, stored.Value.Name, stored.Value.Definition.Version, cancellationToken, permission);
         return stored;
     }
 
@@ -128,15 +128,15 @@ public sealed class ToolSetService(
 
     public async Task<StoredResource<ToolSetResource>> PutExactAsync(
         ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, ToolSetProperties definition,
-        string? ifMatch, CancellationToken cancellationToken)
+        string? ifMatch, CancellationToken cancellationToken, string permission = AuthorizationPermissions.ResourcesWrite)
     {
         var existing = await GetExactAsync(scopeRef, @namespace, name, cancellationToken)
             ?? throw new ResourceNotFoundException(new(ToolResourceKinds.ToolSet, name, @namespace));
-        return await PutCoreAsync(existing, definition, ifMatch, cancellationToken);
+        return await PutCoreAsync(existing, definition, ifMatch, cancellationToken, permission);
     }
 
     private async Task<StoredResource<ToolSetResource>> PutCoreAsync(StoredResource<ToolSetResource> existing,
-        ToolSetProperties definition, string? ifMatch, CancellationToken cancellationToken)
+        ToolSetProperties definition, string? ifMatch, CancellationToken cancellationToken, string permission = AuthorizationPermissions.ResourcesWrite)
     {
         await EnsureManagerAsync(existing.Value, cancellationToken);
         var scopeRef = RequiredScope(existing.Value);
@@ -148,11 +148,11 @@ public sealed class ToolSetService(
         };
         Validate(desired);
         await ResolveMembersAsync(desired, scopeRef, cancellationToken);
-        var stored = await scopeOperations.WriteAsync(existing.Value, scopeRef, AuthorizationPermissions.ResourcesWrite,
+        var stored = await scopeOperations.WriteAsync(existing.Value, scopeRef, permission,
             token => store.PutExactAsync(scopeRef, desired, ifMatch, false, token), cancellationToken);
         await AuditAsync(SecurityAuditActions.ToolSetUpdated, scopeRef, cancellationToken);
         if (stored.Value.Definition.Publish)
-            _ = await PublishExactAsync(scopeRef, stored.Value.Namespace, stored.Value.Name, stored.Value.Definition.Version, cancellationToken);
+            _ = await PublishExactAsync(scopeRef, stored.Value.Namespace, stored.Value.Name, stored.Value.Definition.Version, cancellationToken, permission);
         return stored;
     }
 
@@ -208,15 +208,16 @@ public sealed class ToolSetService(
 
     public async Task<StoredResource<ToolSetVersionResource>> PublishExactAsync(
         ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, string version,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string permission = AuthorizationPermissions.ResourcesWrite)
     {
         var source = await GetExactAsync(scopeRef, @namespace, name, cancellationToken)
             ?? throw new ResourceNotFoundException(new(ToolResourceKinds.ToolSet, name, @namespace));
-        return await PublishCoreAsync(source, version, cancellationToken);
+        return await PublishCoreAsync(source, version, cancellationToken, permission);
     }
 
     private async Task<StoredResource<ToolSetVersionResource>> PublishCoreAsync(
-        StoredResource<ToolSetResource> source, string version, CancellationToken cancellationToken)
+        StoredResource<ToolSetResource> source, string version, CancellationToken cancellationToken,
+        string permission = AuthorizationPermissions.ResourcesWrite)
     {
         await EnsureManagerAsync(source.Value, cancellationToken);
         ValidateVersion(version);
@@ -257,7 +258,7 @@ public sealed class ToolSetService(
             Generation = 1,
             Status = Succeeded()
         };
-        var stored = await scopeOperations.WriteAsync(source.Value, scopeRef, AuthorizationPermissions.ResourcesWrite,
+        var stored = await scopeOperations.WriteAsync(source.Value, scopeRef, permission,
             token => store.CreateImmutableAsync(published, token), cancellationToken);
         await AuditAsync(SecurityAuditActions.ToolSetVersionPublished, scopeRef, cancellationToken);
         return stored;

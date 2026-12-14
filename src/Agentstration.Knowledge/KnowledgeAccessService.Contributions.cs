@@ -34,14 +34,14 @@ public sealed partial class KnowledgeAccessService
 
     public async Task<KnowledgeStructureDescription> DescribeAsync(KnowledgeSourceId id, KnowledgeDescribeRequest request, CancellationToken ct, IReadOnlyCollection<ResourceReference>? exposedTools = null, bool agent = false)
     {
-        var source = await SourceAsync(id, false, ct);
+        var source = await SourceAsync(id, KnowledgePermissions.Describe, false, ct);
         var address = new ScopedResourceAddress(request.ExposureScope is null ? Consumer() : ResourceScopeRef.Parse(request.ExposureScope), source.Namespace, KnowledgeResourceKinds.KnowledgeToolExposureVersion, request.Exposure);
         var exposure = (await resources.GetExactAsync<KnowledgeToolExposureVersion>(address, ct))?.Value;
         if (exposure is null || exposure.SourceUid != source.Uid) throw Error("knowledge_exposure_not_found");
         // Model metadata only. No preparation, lease, publication inspection or content read.
         var view = request.SnapshotId is null
-            ? await snapshots.GetActiveAsync(Id(source), ct)
-            : (await snapshots.ListAsync(Id(source), ct)).SingleOrDefault(v => v.Snapshot.Name == request.SnapshotId) ?? throw Error("knowledge_access_snapshot_not_found");
+            ? await snapshots.GetActiveAuthorizedAsync(Id(source), ct)
+            : (await snapshots.ListAuthorizedAsync(Id(source), ct)).SingleOrDefault(v => v.Snapshot.Name == request.SnapshotId) ?? throw Error("knowledge_access_snapshot_not_found");
         if (agent && exposedTools is null) throw Error("knowledge_assignment_evidence_unavailable");
         var operations = exposure.Operations.Where(o => exposedTools is null || exposedTools.Any(t => t.Name == o.Tool.Name
             && t.ScopeRef == o.Tool.ScopeRef && (t.Namespace ?? source.Namespace) == (o.Tool.Namespace ?? source.Namespace))).ToArray();

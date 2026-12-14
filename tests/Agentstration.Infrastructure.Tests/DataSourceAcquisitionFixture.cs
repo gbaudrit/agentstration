@@ -58,10 +58,10 @@ internal sealed class DataSourceAcquisitionFixture
     public Mock<IDataSourceAcquisitionFlowGateway> Flow { get; } = new(MockBehavior.Loose);
 
     public DataSourceDatasetAcquisitionService Datasets(DataSourceDatasetCompositionService? compositions = null) =>
-        new(Store, Context, Context, authorization.Object, sources, compositions!, Flow.Object, clock, null!, recordPublications: Storage.Object);
+        new(Store, Context, Context, authorization.Object, Mock.Of<IScopedAuthorizationService>(), null!, sources, compositions!, Flow.Object, clock, null!, recordPublications: Storage.Object);
 
     public DataSourceAcquisitionService Acquisitions(ISecurityAuditWriter? audit = null) =>
-        new(Store, null!, Context, Context, authorization.Object, audit!, sources, null!, null!, null!, Flow.Object, null!, clock, Datasets());
+        new(Store, Context, Context, authorization.Object, Mock.Of<IScopedAuthorizationService>(), null!, audit!, sources, null!, null!, null!, Flow.Object, null!, clock, Datasets());
 
     public void AllowExecution() =>
         authorization.Setup(port => port.EnsurePermissionAsync(Caller, AuthorizationPermissions.RunsExecute, default)).Returns(Task.CompletedTask);

@@ -341,7 +341,7 @@ public sealed partial class KnowledgeMetadataTests
             var sources = new KnowledgeSourceManagementService(Store, null!, null!, null!, Context, new Audit(), Clock);
             Sources = sources;
             Snapshots = new(Store, sources, Context, Context, Authorization, Resolver, new Audit(), Clock, Publications);
-            Projections = new KnowledgeProjectionService(Store, null!, Context, Context, Authorization, sources,
+            Projections = new KnowledgeProjectionService(Store, Context, Context, Authorization, null!, sources,
                 null!, null!, null!, null!, Resolver, new Audit(), Clock, null!);
             Access = CreateAccess();
         }
@@ -349,7 +349,7 @@ public sealed partial class KnowledgeMetadataTests
         public KnowledgeAccessService CreateAccess(KnowledgeProjectionService? projections = null, TimeProvider? clock = null,
             IDataSpacePublicationQuery? documents = null)
         {
-            var reader = new KnowledgeSnapshotContentReader(Publications, null!, Store, Context, Context, Authorization);
+            var reader = new KnowledgeSnapshotContentReader(Publications, null!, Store, Context, Context);
             return new(Sources, Snapshots, projections ?? Projections, Store, Context, Context, Authorization, reader, new Protector(),
                 clock ?? Clock, structured: documents ?? Documents);
         }
@@ -362,13 +362,25 @@ public sealed partial class KnowledgeMetadataTests
         };
     }
 
-    private sealed class Authorization : IAuthorizationService
+    private sealed class Authorization : IAuthorizationService, IScopedAuthorizationService
     {
         public HashSet<string> Denied { get; } = [];
         public Task<IReadOnlySet<string>> GetPermissionsAsync(RequestContext context, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> HasPermissionAsync(RequestContext context, string permission, CancellationToken ct) => Task.FromResult(!Denied.Contains(permission));
         public Task EnsurePermissionAsync(RequestContext context, string permission, CancellationToken ct)
         { ct.ThrowIfCancellationRequested(); if (Denied.Contains(permission)) throw new AuthorizationDeniedException(permission); return Task.CompletedTask; }
+        public Task<IReadOnlyList<string>> ListEffectiveAsync(ResourceScopeRef scope, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<string>>(KnowledgePermissions.Definitions.Where(definition => Allowed(definition)).Select(definition => definition.Name).ToArray());
+        public Task<bool> HasPrincipalPermissionAsync(Guid principalId, string permission, ResourceScopeRef scope, CancellationToken ct) =>
+            Task.FromResult(Allowed(KnowledgePermissions.Definitions.Single(definition => definition.Name == permission)));
+        public async Task EnsureAsync(string permission, ResourceScopeRef scope, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!(await ListEffectiveAsync(scope, ct)).Contains(permission, StringComparer.Ordinal)) throw new AuthorizationDeniedException(permission);
+        }
+        private bool Allowed(ScopedPermissionDefinition definition) => !Denied.Contains(definition.Name)
+            && (definition.BuiltInGrant is null || !Denied.Contains(definition.BuiltInGrant))
+            && (definition.AdditionalBuiltInGrant is null || !Denied.Contains(definition.AdditionalBuiltInGrant));
     }
     private sealed class Resolver : IKnowledgeSnapshotArtifactResolver
     {

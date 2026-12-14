@@ -63,7 +63,7 @@ public sealed class DataSourcePublicationAdmissionTests
         var registrar = new Mock<IStoredArtifactRegistrar>(MockBehavior.Loose);
         var store = new MemoryResourceStore(context);
         store.Add(accepted);
-        var service = new DataSourceDatasetAcquisitionService(store, context, context, null!, null!, null!, flows.Object,
+        var service = new DataSourceDatasetAcquisitionService(store, context, context, null!, null!, null!, null!, null!, flows.Object,
             TimeProvider.System, registrar.Object);
 
         var error = await Assert.ThrowsExactlyAsync<DataSourceAcquisitionException>(() =>

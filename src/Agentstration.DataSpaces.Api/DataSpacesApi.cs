@@ -1,4 +1,5 @@
 using Agentstration.Api.Contracts;
+using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Schemas;
@@ -24,25 +25,25 @@ public static class DataSpacesApi
                 var next = values.Count > count ? $"{http.Path}?skip={checked(offset + count)}&take={count}" : null;
                 return Results.Ok(new PagedResponse<DataSpaceResource>(values.Take(count).Select(stored => stored.Value).ToArray(), next));
             })).Produces<PagedResponse<DataSpaceResource>>().WithSummary("List visible DataSpaces")
-            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
 
         group.MapGet("/{name}", (string scopeRef, string? resourceNamespace, string name, HttpResponse http,
             DataSpaceService spaces, CancellationToken ct) => ExecuteAsync(async () => Result(
                 await spaces.GetAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name, ct), http)))
             .Produces<DataSpaceResource>().WithSummary("Get an exact DataSpace")
-            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
 
         group.MapPost("/", (CreateDataSpaceRequest body, HttpResponse http, DataSpaceService spaces, CancellationToken ct) =>
             ExecuteAsync(async () => Result(await spaces.CreateAsync(body, ct), http, StatusCodes.Status201Created)))
             .Produces<DataSpaceResource>(StatusCodes.Status201Created).WithSummary("Create a DataSpace")
-            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
 
         group.MapPost("/{name}/adopt", (string scopeRef, string? resourceNamespace, string name, AdoptDataSpaceModelRequest body,
             HttpContext http, DataSpaceService spaces, CancellationToken ct) => ExecuteAsync(async () => Result(
                 await spaces.AdoptAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name,
                     body, http.Request.Headers.IfMatch.FirstOrDefault(), ct), http.Response)))
             .Produces<DataSpaceResource>().WithSummary("Adopt an exact model revision")
-            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         group.MapPost("/{name}/ingestion-tools", (string scopeRef, string? resourceNamespace, string name,
             PublishDataSpaceIngestionToolRequest body, IDataSpaceIngestionToolPublisher publisher, CancellationToken ct) =>
             ExecuteAsync(async () =>
@@ -53,13 +54,13 @@ public static class DataSpacesApi
                     throw new DataSpaceException("data_space_tool_destination_mismatch", "The Tool must use the route's exact DataSpace.");
                 return Results.Ok(await publisher.PublishAsync(target, body, ct));
             })).Produces<ResourceReference>().WithSummary("Publish a governed DataSpace ingestion Tool")
-            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         group.MapPost("/{name}/related-ingestions", (string scopeRef, string? resourceNamespace, string name,
             DataSpaceRelatedIngestionRequest body, IDataSpaceRelatedIngestion ingestion, CancellationToken ct) =>
             ExecuteAsync(async () => Results.Ok(await ingestion.PublishAsync(new(ResourceScopeRef.Parse(scopeRef),
                 ResourceNamespace.Parse(resourceNamespace), DataSpaceResourceKinds.DataSpace, name), body, ct))))
             .Produces<DataSpaceRelatedPublication>().WithSummary("Publish related DataSpace entity sets atomically")
-            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         group.MapPost("/{name}/writes", (string scopeRef, string? resourceNamespace, string name, Guid dataSpaceUid,
             DataSpaceWriteRequest body, IDataSpaceWriteService writes, CancellationToken ct) => ExecuteAsync(async () =>
             {
@@ -67,7 +68,7 @@ public static class DataSpacesApi
                     DataSpaceResourceKinds.DataSpace, name);
                 return Results.Ok(await writes.WriteAsync(new(address, dataSpaceUid, body.ModelRevisionUid), body, ct));
             })).Produces<DataSpaceWriteReceipt>().WithSummary("Apply a governed DataSpace write")
-            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         group.MapDelete("/{name}", (string scopeRef, string? resourceNamespace, string name,
             HttpRequest http, DataSpaceService spaces, CancellationToken ct) => ExecuteAsync(async () =>
             {
@@ -75,7 +76,7 @@ public static class DataSpacesApi
                     http.Headers.IfMatch.FirstOrDefault(), ct);
                 return Results.NoContent();
             })).Produces(StatusCodes.Status204NoContent).WithSummary("Delete a DataSpace")
-            .RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         DataMaterializationEndpoints.Map(endpoints);
         return endpoints;
     }
@@ -95,6 +96,7 @@ public static class DataSpacesApi
         catch (SchemaValidationException error) { return Problem(error.Code, error.Message, 422); }
         catch (ResourceConcurrencyException error) { return Problem("data_space_revision_conflict", error.Message, 409); }
         catch (ResourceScopeAccessDeniedException error) { return Problem("data_space_access_denied", error.Message, 403); }
+        catch (AuthorizationDeniedException error) { return Problem("data_space_access_denied", error.Message, 403); }
         catch (Exception error) when (error is ResourceScopePolicyException or ArgumentException or FormatException)
         { return Problem("data_space_invalid", error.Message, 422); }
     }

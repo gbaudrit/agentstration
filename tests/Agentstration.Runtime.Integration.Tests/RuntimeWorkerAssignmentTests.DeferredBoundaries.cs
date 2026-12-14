@@ -78,19 +78,25 @@ public sealed partial class RuntimeWorkerAssignmentTests
         await suspension.SendAsync(default);
         var approver = Guid.NewGuid();
         var approval = (await fixture.Service.ListToolInputsAsync(suspension.Proof.ExecutionScopeRef, fixture.RunId, default)).Single();
-        await fixture.Service.RespondToToolInputAsync(suspension.Proof.ExecutionScopeRef, fixture.RunId, approval.Id, approver, true, default);
+        var credentialId = Guid.NewGuid();
+        var answer = await fixture.Service.RespondToToolInputAsync(suspension.Proof.ExecutionScopeRef, fixture.RunId,
+            approval.Id, approver, true, default, credentialId);
+        Assert.IsNull(answer.Decision?.Authority);
         var checkedPrincipals = new List<Guid>();
         var scopes = new ControlledExecutionScope((scope, _) =>
         {
             checkedPrincipals.Add(scope.PrincipalId);
             if (scope.PrincipalId == approver)
-                throw new RuntimeRunValidationException("runtime_run_forbidden", "The approver no longer has access.");
+            {
+                Assert.AreEqual(credentialId, scope.DelegatingCredentialId);
+                throw new RuntimeRunValidationException("runtime_run_forbidden", "The approval credential was revoked.");
+            }
             return ValueTask.CompletedTask;
         });
 
         await DeferredExecutor(fixture, suspension.Materials, scopes).DrainAsync(default);
 
-        CollectionAssert.AreEqual(new[] { suspension.Materials.Material.PrincipalId, approver }, checkedPrincipals);
+        CollectionAssert.AreEqual(new[] { approver }, checkedPrincipals);
         Assert.AreEqual(0, fixture.Operations.ToolInvocations);
         var result = (await fixture.Assignments.GetAsync(Workspace, fixture.AssignmentId, default))!.Value;
         Assert.AreEqual(RuntimeAssignmentState.Pending, result.State);
@@ -220,6 +226,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
     {
         public RuntimeDirectAgentExecutionMaterial Material => material;
         public int Resolutions { get; private set; }
+        public Task ValidateDelegationAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
         {
@@ -238,6 +245,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         : IRuntimeRunExecutionScope
     {
         public ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => validate(scope, cancellationToken);
+        public ValueTask ValidateToolInputResponseAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => validate(scope, cancellationToken);
+        public ValueTask ValidateDeleteAsync(RuntimeRunScope scope, CancellationToken cancellationToken) => throw new AssertFailedException("Unexpected Run deletion.");
         public IDisposable Enter(RuntimeRunScope scope) => throw new AssertFailedException("Unexpected execution scope.");
     }
 

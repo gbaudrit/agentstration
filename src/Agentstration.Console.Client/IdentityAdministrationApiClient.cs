@@ -13,6 +13,7 @@ public interface IIdentityAdministrationApiClient
     Task<Tenant> CreateTenantAsync(string name, string displayName, CancellationToken cancellationToken);
     Task<Workspace> CreateTenantWorkspaceAsync(Guid tenantId, string name, string displayName, CancellationToken cancellationToken);
     Task<OrganizationAdministrationResponse> GetOrganizationAsync(CancellationToken cancellationToken);
+    Task<InstancePrincipalAdministrationResponse> GetInstancePrincipalAdministrationAsync(Guid principalId, CancellationToken cancellationToken);
     Task<Workspace> CreateWorkspaceAsync(string name, string displayName, CancellationToken cancellationToken);
     Task<IReadOnlyList<WorkspaceMemberResponse>> GetWorkspaceMembersAsync(Guid workspaceId, CancellationToken cancellationToken);
     Task<WorkspaceMemberResponse> SetWorkspaceMembershipAsync(Guid workspaceId, Guid principalId, string role, CancellationToken cancellationToken);
@@ -70,6 +71,10 @@ public sealed class IdentityAdministrationApiClient(HttpClient httpClient) : IId
         return await response.Content.ReadFromJsonAsync<Workspace>(cancellationToken)
             ?? throw new AgentstrationApiException("Agentstration API returned an empty response.", Guid.NewGuid().ToString("N"));
     }
+
+    public Task<InstancePrincipalAdministrationResponse> GetInstancePrincipalAdministrationAsync(Guid principalId, CancellationToken cancellationToken) =>
+        ApiResponse.ReadAsync<InstancePrincipalAdministrationResponse>(httpClient,
+            $"api/identity/principals/{principalId:D}/instance-administration", cancellationToken);
 
     public Task<OrganizationAdministrationResponse> GetOrganizationAsync(CancellationToken cancellationToken) =>
         ApiResponse.ReadAsync<OrganizationAdministrationResponse>(httpClient, "api/identity/organization", cancellationToken);

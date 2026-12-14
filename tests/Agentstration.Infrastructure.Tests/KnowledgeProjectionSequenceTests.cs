@@ -105,13 +105,8 @@ public sealed partial class KnowledgeMetadataTests
                     { Content = firstArtifact.Content }]);
         }
 
-        var scopeWrites = new Mock<IResourceScopeOperations>(MockBehavior.Loose);
-        scopeWrites.Setup(r => r.WriteAsync(It.Is<KnowledgeProjectionResource>(projection => projection.KnowledgeSourceUid == source.Uid),
-            owner, AuthorizationPermissions.RunsExecute, It.IsAny<Func<CancellationToken, Task<StoredResource<KnowledgeProjectionResource>>>>(), default))
-            .Returns((Resource _, ResourceScopeRef _, string _, Func<CancellationToken, Task<StoredResource<KnowledgeProjectionResource>>> write,
-                CancellationToken token) => write(token));
-        var projections = new KnowledgeProjectionService(fixture.Store, scopeWrites.Object, fixture.Context, fixture.Context,
-            fixture.Authorization, fixture.Sources, flows.Object, inputs.Object, gateway.Object, null!, artifacts.Object,
+        var projections = new KnowledgeProjectionService(fixture.Store, fixture.Context, fixture.Context,
+            fixture.Authorization, null!, fixture.Sources, flows.Object, inputs.Object, gateway.Object, null!, artifacts.Object,
             new Audit(), fixture.Clock, null!);
 
         if (required)

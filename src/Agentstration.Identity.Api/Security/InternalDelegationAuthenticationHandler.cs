@@ -74,10 +74,21 @@ public sealed class InternalDelegationAuthenticationHandler(
         var platformAdministrator = await identities.IsPlatformAdministratorAsync(principalId, Context.RequestAborted);
         if (principal is not { Status: PrincipalStatus.Active, Kind: PrincipalKind.Human }
             || workspace is not { Status: WorkspaceStatus.Active }
-            || workspace.TenantId != tenantId || tenant?.Status != TenantStatus.Active
-            || !platformAdministrator && (await identities.FindWorkspaceMembershipAsync(
-                workspaceId, principalId, Context.RequestAborted))?.Status != MembershipStatus.Active)
+            || workspace.TenantId != tenantId || tenant?.Status != TenantStatus.Active)
             return Invalid();
+
+        if (!platformAdministrator)
+        {
+            var activeMembership = workspace.Kind switch
+            {
+                WorkspaceKind.InstanceOperations => false,
+                WorkspaceKind.TenantOperations => (await identities.FindMembershipAsync(
+                    tenantId, principalId, Context.RequestAborted))?.Status == MembershipStatus.Active,
+                _ => (await identities.FindWorkspaceMembershipAsync(
+                    workspaceId, principalId, Context.RequestAborted))?.Status == MembershipStatus.Active
+            };
+            if (!activeMembership) return Invalid();
+        }
 
         var identity = new ClaimsIdentity(claims.Claims, Scheme.Name);
         identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, principalId.ToString("D")));

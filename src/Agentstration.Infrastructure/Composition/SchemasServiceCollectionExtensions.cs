@@ -20,6 +20,8 @@ internal static class SchemasServiceCollectionExtensions
             provider.GetRequiredService<AepSchemaFormatHandlerSource>(), provider.GetRequiredService<BootstrapStartupState>()));
         services.AddSingleton<ISchemaFormatRegistry, SchemaFormatRegistry>();
         services.AddSingleton<SchemaManagementService>();
+        foreach (var permission in SchemaManagementService.Permissions)
+            services.AddSingleton(permission);
         services.AddSingleton<ISchemaBindingResolver, ManagementSchemaBindingResolver>();
         services.AddSingleton<IStructuredModelAuthoring, StructuredModelAuthoring>();
         return services;

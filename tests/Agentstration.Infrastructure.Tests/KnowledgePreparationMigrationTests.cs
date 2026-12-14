@@ -76,12 +76,7 @@ public sealed partial class KnowledgeMetadataTests
             It.Is<IReadOnlyList<string>>(ids => ids.Count == 1 && ids[0] == artifact.ArtifactId), CancellationToken.None))
             .ReturnsAsync([new(artifact.ArtifactId, artifact.ProducerFlowRunId, artifact.ProducerFlowStepId!, artifact.StorageFlowRunId,
                 artifact.MediaType, artifact.Length, artifact.Sha256, artifact.Provenance) { Content = artifact.Content }]);
-        var scopeWrites = new Mock<IResourceScopeOperations>(MockBehavior.Loose);
-        scopeWrites.Setup(operations => operations.WriteAsync(It.Is<KnowledgeProjectionResource>(projection => projection.KnowledgeSourceUid == source.Uid),
-            owner, AuthorizationPermissions.RunsExecute, It.IsAny<Func<CancellationToken, Task<StoredResource<KnowledgeProjectionResource>>>>(), CancellationToken.None))
-            .Returns((Resource _, ResourceScopeRef _, string _, Func<CancellationToken, Task<StoredResource<KnowledgeProjectionResource>>> write,
-                CancellationToken token) => write(token));
-        var projections = new KnowledgeProjectionService(f.Store, scopeWrites.Object, f.Context, f.Context, f.Authorization,
+        var projections = new KnowledgeProjectionService(f.Store, f.Context, f.Context, f.Authorization, null!,
             f.Sources, flows.Object, inputs.Object, gateway.Object, null!, artifacts.Object, new Audit(), f.Clock, null!);
         using var clock = new PreparationWaitClock();
         var access = f.CreateAccess(projections, clock);

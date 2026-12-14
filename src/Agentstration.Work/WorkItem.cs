@@ -18,6 +18,7 @@ public sealed class WorkItem
         WorkspaceId = snapshot.WorkspaceId;
         ExecutionScopeRef = snapshot.ScopeRef ?? ResourceScopeRef.Workspace(snapshot.WorkspaceId.Value);
         OwnerPrincipalId = snapshot.OwnerPrincipalId;
+        DelegatingCredentialId = snapshot.DelegatingCredentialId;
         Type = snapshot.Type;
         Title = snapshot.Title;
         Instruction = snapshot.Instruction;
@@ -47,6 +48,7 @@ public sealed class WorkItem
     public WorkspaceId WorkspaceId { get; }
     public ResourceScopeRef ExecutionScopeRef { get; }
     public Guid OwnerPrincipalId { get; }
+    public Guid? DelegatingCredentialId { get; }
     public string Type { get; }
     public string? Title { get; }
     public string Instruction { get; }
@@ -88,7 +90,7 @@ public sealed class WorkItem
         FlowReference? flow = null)
         => CreateCore(id, ResourceScopeRef.Workspace(workspaceId.Value), workspaceId, ownerPrincipalId, type,
             instruction, now, title, description, requesterIdentity, correlationId, metadata, requestedAgentId,
-            inputs, attachments, flow);
+            inputs, attachments, flow, null);
 
     public static WorkItem Create(
         WorkItemId id,
@@ -104,10 +106,11 @@ public sealed class WorkItem
         string? requestedAgentId = null,
         IReadOnlyList<WorkInput>? inputs = null,
         IReadOnlyList<WorkAttachment>? attachments = null,
-        FlowReference? flow = null)
+        FlowReference? flow = null,
+        Guid? delegatingCredentialId = null)
         => CreateCore(id, executionScope.ScopeRef, executionScope.WorkspaceId ?? default,
             executionScope.PrincipalId, type, instruction, now, title, description, requesterIdentity,
-            correlationId, metadata, requestedAgentId, inputs, attachments, flow);
+            correlationId, metadata, requestedAgentId, inputs, attachments, flow, delegatingCredentialId);
 
     private static WorkItem CreateCore(
         WorkItemId id,
@@ -125,7 +128,8 @@ public sealed class WorkItem
         string? requestedAgentId,
         IReadOnlyList<WorkInput>? inputs,
         IReadOnlyList<WorkAttachment>? attachments,
-        FlowReference? flow)
+        FlowReference? flow,
+        Guid? delegatingCredentialId)
     {
         if (id.Value == Guid.Empty) throw new WorkValidationException("workitem_id_required", "A work item identifier is required.");
         if (ownerPrincipalId == Guid.Empty) throw new WorkValidationException("owner_principal_id_required", "An owner principal identifier is required.");
@@ -161,7 +165,8 @@ public sealed class WorkItem
             null,
             null,
             1,
-            scopeRef));
+            scopeRef)
+        { DelegatingCredentialId = delegatingCredentialId });
     }
 
     public static WorkItem Restore(WorkItemSnapshot snapshot) => new(snapshot);
@@ -169,7 +174,8 @@ public sealed class WorkItem
     public WorkItemSnapshot ToSnapshot() => new(
         Id, WorkspaceId, OwnerPrincipalId, Type, Title, Instruction, Description, Status, CreatedAt, UpdatedAt, RequesterIdentity, CorrelationId,
         Metadata, RequestedAgentId, Flow, SelectedAgentId, CurrentExecutionId, [.. _inputs], [.. _attachments], [.. _messages],
-        [.. _interactions], [.. _history], Result, Error, Version, ExecutionScopeRef);
+        [.. _interactions], [.. _history], Result, Error, Version, ExecutionScopeRef)
+    { DelegatingCredentialId = DelegatingCredentialId };
 
     public bool ApplyRuntimeEvent(WorkExecutionEvent executionEvent)
     {

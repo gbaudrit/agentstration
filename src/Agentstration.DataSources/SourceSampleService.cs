@@ -25,7 +25,7 @@ public interface ISourceOperationSampleExecutor
 /// <summary>Explicit authoring commands. Raw content uses the existing bounded ephemeral payload store.</summary>
 public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperationSampleExecutor executor,
     ConnectedServiceOperationService operations, ICurrentRequestContext current, IRequestContextScopeFactory scopes,
-    IAuthorizationService authorization, ISchemaFormatRegistry formats, ISourceSequenceService sequences, TimeProvider clock,
+    IAuthorizationService authorization, IScopedAuthorizationService scopedAuthorization, ISchemaFormatRegistry formats, ISourceSequenceService sequences, TimeProvider clock,
     DataSourceManagementService sources, DataSourceDatasetAcquisitionService datasets, Agentstration.ResourceManagement.IResourceStore resources, Agentstration.Schemas.Contracts.ISchemaBindingResolver schemaBindings, DataSourceDatasetCompositionService compositions) : ISourceAuthoringSamples
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(15);
@@ -64,14 +64,20 @@ public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperati
 
     public async Task<SourceSample> GetAsync(string id, CancellationToken ct)
     {
-        var sample = await GetOwnedAsync(id, ct);
+        await scopedAuthorization.EnsureAsync(DataSourcePermissions.ReadSamplePayload, execution.ConsumerScope, ct);
+        return await ReadAvailableAsync(id, ct);
+    }
+
+    private async Task<SourceSample> ReadAvailableAsync(string id, CancellationToken ct)
+    {
+        var sample = await GetOwnedAsync(id, ct, requireExecution: false);
         if (sample.InputSamples is { } inputs)
         {
-            foreach (var input in inputs.Values) _ = await GetAsync(input, ct);
+            foreach (var input in inputs.Values) _ = await ReadAvailableAsync(input, ct);
         }
         else if (sample.PreparedInput is { } prepared)
         {
-            _ = await GetAsync(prepared.RawSampleId, ct);
+            _ = await ReadAvailableAsync(prepared.RawSampleId, ct);
             var source = await sources.ResolveForUseAsync(prepared.Source.Namespace ?? ResourceNamespace.Default, prepared.Source.Name,
                 prepared.Source.ScopeRef, sample.Consumer, ct);
             if (source.Value.Uid != prepared.SourceUid || source.Value.Generation != prepared.SourceGeneration || !source.Value.Definition.Enabled)
@@ -233,10 +239,11 @@ public sealed class SourceSampleService(ISourceSampleStore store, ISourceOperati
         && acquisition.TenantId == context.TenantId && acquisition.WorkspaceId == context.WorkspaceId
         && JsonElement.DeepEquals(JsonSerializer.SerializeToElement(acquisition.Dataset.Definition), JsonSerializer.SerializeToElement(source.Definition.Dataset));
 
-    private async Task<SourceSample> GetOwnedAsync(string id, CancellationToken ct)
+    private async Task<SourceSample> GetOwnedAsync(string id, CancellationToken ct, bool requireExecution = true)
     {
         var context = execution.RequireContext("source_sample_context_required");
-        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsExecute, ct);
+        if (requireExecution)
+            await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsExecute, ct);
         var sample = store.Get(context.WorkspaceId, id);
         if (sample is null || sample.ExpiresAt <= clock.GetUtcNow() || sample.PrincipalId != context.PrincipalId
             || sample.TenantId != context.TenantId || sample.Consumer != execution.ConsumerScope) throw Error("source_sample_unavailable");

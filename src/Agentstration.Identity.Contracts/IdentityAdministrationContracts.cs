@@ -81,6 +81,11 @@ public sealed record WorkspaceMemberResponse(
     string? Role,
     bool Inherited);
 
+public sealed record InstancePrincipalAdministrationResponse(
+    Principal Principal,
+    IReadOnlyList<ExternalIdentity> ExternalIdentities,
+    bool IsPlatformAdministrator);
+
 public sealed record PlatformAdministratorResponse(Principal Principal, PlatformAdministrator Grant);
 
 public sealed record IdentityAdministrationCapabilitiesResponse(

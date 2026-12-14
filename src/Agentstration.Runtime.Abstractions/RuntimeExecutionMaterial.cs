@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Resources;
 using Agentstration.Schemas;
 
@@ -62,6 +63,8 @@ public sealed record RuntimeExecutionAgentMaterial(
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
 }
 
+public sealed record RuntimeExecutionDelegation(Guid CredentialId, string? Permission = null);
+
 public abstract record RuntimeExecutionMaterial(
     string MaterialId,
     string SchemaVersion,
@@ -76,6 +79,8 @@ public abstract record RuntimeExecutionMaterial(
         ? ResourceScopeRef.Instance
         : ResourceScopeRef.Workspace(WorkspaceId.Value);
     public ResourceScopeRef? LogicalScopeRef { get; init; }
+    [JsonIgnore]
+    public RuntimeExecutionDelegation? Delegation { get; init; }
 }
 
 public sealed record RuntimeDirectAgentExecutionMaterial(
@@ -160,6 +165,7 @@ public interface IRuntimeExecutionMaterialResolver
         Task.FromResult<IReadOnlyList<RuntimeToolReference>>([]);
 
     Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken);
+    Task ValidateDelegationAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken);
     Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(
         RuntimeWorkerAssignment assignment,
         string flowRunId,

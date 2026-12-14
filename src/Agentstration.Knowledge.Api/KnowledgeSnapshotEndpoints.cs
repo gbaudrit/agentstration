@@ -1,3 +1,4 @@
+using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
@@ -18,19 +19,19 @@ internal static class KnowledgeSnapshotEndpoints
         sources.MapGet("/{name}/snapshots", ListAsync)
             .WithSummary("List Knowledge Snapshot metadata without checking physical content")
             .Produces<IEnumerable<KnowledgeSnapshotView>>()
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         sources.MapGet("/{name}/snapshots/active", GetActiveAsync)
             .WithSummary("Get active Knowledge Snapshot metadata without checking physical content")
             .Produces<KnowledgeSnapshotView>()
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         sources.MapPut("/{name}/snapshots/active", SelectActiveAsync)
             .WithSummary("Select the active Knowledge Snapshot")
             .Produces<KnowledgeSnapshotView>()
-            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
         snapshots.MapGet("/{id}", GetAsync)
             .WithSummary("Get Knowledge Snapshot metadata without checking physical content")
             .Produces<KnowledgeSnapshotView>()
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+            .RequireAuthorization(AgentstrationPolicies.ScopedOperation);
     }
 
     private static Task<IResult> ListAsync(
@@ -75,6 +76,7 @@ internal static class KnowledgeSnapshotEndpoints
     private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
     {
         try { return await action(); }
+        catch (AuthorizationDeniedException) { return Results.Problem(statusCode: 403, title: "authorization_denied"); }
         catch (KnowledgeSnapshotException exception)
         {
             var status = exception.Code switch

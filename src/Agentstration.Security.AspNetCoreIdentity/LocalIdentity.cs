@@ -13,7 +13,7 @@ namespace Agentstration.Security.AspNetCoreIdentity;
 
 public static class LocalIdentityClaimTypes
 {
-    public const string AccountId = "agentstration:local_account_id";
+    public const string AccountId = ILocalSessionValidator.AccountClaim;
 }
 public sealed class LocalIdentityUser : IdentityUser<Guid> { }
 
@@ -56,6 +56,8 @@ public sealed class LocalIdentityClaimsPrincipalFactory(
     {
         var identity = await base.GenerateClaimsAsync(user);
         identity.AddClaim(new Claim(LocalIdentityClaimTypes.AccountId, user.Id.ToString("D")));
+        if (LocalAuthenticationService.AuthenticationVersion(user.SecurityStamp) is { } version)
+            identity.AddClaim(new Claim(ILocalSessionValidator.VersionClaim, version));
         return identity;
     }
 }

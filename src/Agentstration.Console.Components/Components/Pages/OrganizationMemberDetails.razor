@@ -3,6 +3,7 @@
 @inject Agentstration.Web.Console.IIdentityAdministrationApiClient Client
 @inject ConsoleContextState ContextState
 @inject IServiceProvider Services
+@inject NavigationManager Navigation
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 @inject Microsoft.Extensions.Localization.IStringLocalizer<OrganizationStrings> Localizer
 
@@ -17,11 +18,23 @@
         <Feedback>@if (newerBundle is not null) { <div class="form-alert form-alert-warning" role="status">@T("Member.RefreshDraftConflict")</div> }</Feedback>
         <Content>@if (member is not null) {
         <div hidden="@(section != "overview")">
-            <section class="metric-grid"><MetricCard Label="@T("Principal")" Value="@T($"Status.{member.Principal.Status}")" Status="@(member.Principal.Status == PrincipalStatus.Active ? UiStatus.Success : UiStatus.Neutral)" /><MetricCard Label="@T("Membership")" Value="@T($"Status.{member.Membership.Status}")" Detail="@T("JoinedAt", member.Membership.JoinedAt.ToLocalTime().ToString("g"))" Status="@(member.Membership.Status == MembershipStatus.Active ? UiStatus.Success : UiStatus.Warning)" /></section>
+            <section class="metric-grid"><MetricCard Label="@T("Principal")" Value="@T($"Status.{member.Principal.Status}")" Status="@(member.Principal.Status == PrincipalStatus.Active ? UiStatus.Success : UiStatus.Neutral)" />@if (member.Membership is { } membership) { <MetricCard Label="@T("Membership")" Value="@T($"Status.{membership.Status}")" Detail="@T("JoinedAt", membership.JoinedAt.ToLocalTime().ToString("g"))" Status="@(membership.Status == MembershipStatus.Active ? UiStatus.Success : UiStatus.Warning)" /> }</section>
             <FormSection Title="@Shared["Identity"]" Class="resource-identity-summary"><dl class="resource-details member-details"><dt>@T("DisplayName")</dt><dd>@member.Principal.DisplayName</dd><dt>@T("PrincipalId")</dt><dd><CopyableValue Value="@member.Principal.Id.ToString("D")" /></dd><dt>@T("Kind")</dt><dd>@T($"PrincipalKind.{member.Principal.Kind}")</dd><dt>@T("Email")</dt><dd>@(member.Principal.Email ?? "—")</dd>@foreach (var identity in member.ExternalIdentities) { <dt>@T("ExternalIdentity")</dt><dd><code>@identity.Issuer</code> · <code>@identity.Subject</code></dd> }</dl></FormSection>
             <FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary">@ConfigurationSummary</FormSection>
+            @if (isPlatformAdministrator && !IsInstanceContext)
+            {
+                <FormSection Title="@T("InstanceAdministration")">
+                    <p>@T("Member.InstanceAdministrationScope")</p>
+                    <FormActions><a class="button-secondary" href="@InstanceAdministrationUrl" @onclick="OpenInstanceAdministration" @onclick:preventDefault data-enhance-nav="false" data-testid="organization-member-open-instance">@T("Member.OpenInstanceAdministration")</a></FormActions>
+                </FormSection>
+            }
+            @if (member.Membership is not null)
+            {
             <FormSection Title="@T("RoleAssignments")">@if (member.Roles.Count == 0) { <EmptyState Title="@T("NoAccessAssigned")" Message="@T("MembershipNoAccess")" /> } else { @foreach (var assigned in member.Roles) { <article><p><strong>@assigned.Role.DisplayName</strong> @if (assigned.Scope.StartsWith("/tenants/", StringComparison.Ordinal)) { <StatusBadge Text="@T("Inherited")" Status="UiStatus.Info" /> }</p><code class="member-scope">@assigned.Scope</code></article> } }</FormSection>
+            }
         </div>
+        @if (IsWorkspaceContext && member.Membership is not null)
+        {
         <div hidden="@(section != "membership")">
     <FormSection Title="@T("CurrentWorkspaceMembership")"><ChildContent>
         @if (!string.IsNullOrWhiteSpace(message)) { <p class="form-alert @(hasError ? "form-alert-danger" : "form-alert-success")" role="@(hasError ? "alert" : "status")">@message</p> }
@@ -29,7 +42,8 @@
         <FormActions><button class="button-primary" disabled="@(IsBusy || !CanManageMembership)" @onclick="SaveMembershipAsync" data-testid="organization-member-save-role">@T("SaveRole")</button>@if(workspaceMembership is not null){<button class="button-secondary" disabled="@(IsBusy || !CanManageMembership)" @onclick="RemoveMembershipAsync" data-testid="organization-member-remove-membership">@T("RemoveFromWorkspace")</button>}</FormActions>
     </ChildContent></FormSection>
         </div>
-        @if (canManagePlatformAdministrators)
+        }
+        @if (CanManagePlatformAdministrators)
         {
             <div hidden="@(section != "authentication")">
         <FormSection Title="@T("ExternalAuthentication")"><ChildContent>
@@ -76,7 +90,16 @@
 
 @code {
     private sealed record ConfigurationRow(string Name, string Value);
-    private IReadOnlyList<ConfigurationRow> ConfigurationRows => [new(T("Workspace"), $"{ContextState.Current?.WorkspaceDisplayName} · {loadedWorkspace:D}"), new(T("CurrentWorkspaceMembership"), workspaceMembership?.Role ?? "—"), new(T("InstanceRole"), targetIsPlatformAdministrator ? T("PlatformAdministrator") : "—")];
+    private IReadOnlyList<ConfigurationRow> ConfigurationRows =>
+        ContextState.Current?.SelectedKind switch
+        {
+            ConsoleContextKind.Workspace => [new(T("Workspace"), $"{ContextState.Current.WorkspaceDisplayName} · {loadedWorkspace:D}"),
+                new(T("CurrentWorkspaceMembership"), workspaceMembership?.Role ?? "—"), InstanceRoleRow],
+            ConsoleContextKind.Tenant => [new(T("Tenant"), ContextState.Current.TenantDisplayName), InstanceRoleRow],
+            _ => [InstanceRoleRow]
+        };
+    private ConfigurationRow InstanceRoleRow =>
+        new(T("InstanceRole"), targetIsPlatformAdministrator ? T("PlatformAdministrator") : "—");
     private RenderFragment ConfigurationSummary => @<CollectionView TItem="ConfigurationRow" Items="ConfigurationRows" IdentityLabel="@Shared["Configuration"]" InformationLabels="@(new[] { T("Member.Value") })"><Identity Context="row"><strong class="configuration-key">@row.Name</strong></Identity><Information Context="row"><CollectionValue Label="@T("Member.Value")"><span class="configuration-value">@row.Value</span></CollectionValue></Information></CollectionView>;
     private readonly ResourceSectionState sectionState = new();
     private readonly CancellationToken lifetimeToken;
@@ -87,11 +110,18 @@
     private bool disposed;
     private bool IsBusy => loading || busy;
     private string section => sectionState.CurrentPath;
-    private string BackUrl => ResourceOwnershipContext.PreserveNavigation("/settings/organization/members", Services);
+    private string BackUrl => IsInstanceContext
+        ? ResourceScopeRef.TryParse(ReturnContext, out var previous) && previous.Kind is ResourceScopeKind.Workspace or ResourceScopeKind.Tenant
+            ? $"/settings/organization/members?context={Uri.EscapeDataString(previous.Value)}"
+            : "/settings/organization/structure?context=%2Finstance"
+        : ResourceOwnershipContext.PreserveNavigation("/settings/organization/members", Services);
+    private string InstanceAdministrationUrl =>
+        $"/settings/organization/members/{UserId:D}?context=%2Finstance&returnContext={Uri.EscapeDataString(ContextState.Current?.SelectedScopeRef ?? string.Empty)}#administration";
+    private void OpenInstanceAdministration() => Navigation.NavigateTo(InstanceAdministrationUrl, forceLoad: true);
     private void ClearPrivate()
     {
         member = null; workspaceMembership = null; newerBundle = null; selectedRole = roleBaseline = BuiltInIdentityRoleNames.Viewer; newIssuer = newSubject = "";
-        message = identityMessage = platformMessage = null; busy = hasError = platformError = identityError = canManagePlatformAdministrators = targetIsPlatformAdministrator = false;
+        message = identityMessage = platformMessage = null; busy = hasError = platformError = identityError = isPlatformAdministrator = targetIsPlatformAdministrator = false;
     }
     private static ResourceLoadStatus FailureStatus(Exception exception) => exception is AgentstrationApiException api ? api.StatusCode switch
     {
@@ -99,16 +129,16 @@
         System.Net.HttpStatusCode.NotFound => ResourceLoadStatus.NotFound,
         _ => ResourceLoadStatus.Failed
     } : ResourceLoadStatus.Failed;
-    private MemberBundle CurrentBundle => new(member!, workspaceMembership, canManagePlatformAdministrators, targetIsPlatformAdministrator);
+    private MemberBundle CurrentBundle => new(member!, workspaceMembership, isPlatformAdministrator, targetIsPlatformAdministrator);
     private static string Fingerprint(MemberBundle value) => JsonSerializer.Serialize(new
     {
-        value.Member.Principal, value.Member.Membership.Status, value.Member.ExternalIdentities, value.Member.Roles,
+        value.Member.Principal, MembershipStatus = value.Member.Membership?.Status, value.Member.ExternalIdentities, value.Member.Roles,
         WorkspaceRole = value.WorkspaceMembership?.Role, WorkspaceStatus = value.WorkspaceMembership?.Membership.Status,
-        value.CanManagePlatformAdministrators, value.TargetIsPlatformAdministrator
+        value.IsPlatformAdministrator, value.TargetIsPlatformAdministrator
     });
     private void Adopt(MemberBundle value)
     {
-        member = value.Member; workspaceMembership = value.WorkspaceMembership; canManagePlatformAdministrators = value.CanManagePlatformAdministrators;
+        member = value.Member; workspaceMembership = value.WorkspaceMembership; isPlatformAdministrator = value.IsPlatformAdministrator;
         targetIsPlatformAdministrator = value.TargetIsPlatformAdministrator; selectedRole = roleBaseline = value.WorkspaceMembership?.Role ?? BuiltInIdentityRoleNames.Viewer; newerBundle = null;
     }
     private void DiscardDrafts()
@@ -124,10 +154,18 @@
         var roleDraft = selectedRole != roleBaseline;
         member = latest.Member; workspaceMembership = latest.WorkspaceMembership; roleBaseline = latest.WorkspaceMembership?.Role ?? BuiltInIdentityRoleNames.Viewer;
         if (!roleDraft) selectedRole = roleBaseline;
-        canManagePlatformAdministrators = latest.CanManagePlatformAdministrators; targetIsPlatformAdministrator = latest.TargetIsPlatformAdministrator; newerBundle = null;
+        isPlatformAdministrator = latest.IsPlatformAdministrator; targetIsPlatformAdministrator = latest.TargetIsPlatformAdministrator; newerBundle = null;
     }
-    private async Task<OrganizationMemberResponse?> ReadSavedMemberAsync(long request, Guid user)
+    private async Task<MemberView?> ReadSavedMemberAsync(long request, Guid user)
     {
+        if (IsInstanceContext)
+        {
+            var instance = await Client.GetInstancePrincipalAdministrationAsync(user, lifetimeToken);
+            if (!IsCurrent(request)) return null;
+            if (instance.Principal.Id != user) throw new InvalidOperationException(T("Member.NotFound"));
+            AcceptLatestSavedView();
+            return new(instance.Principal, null, instance.ExternalIdentities, []);
+        }
         OrganizationAdministrationResponse organization;
         try { organization = await Client.GetOrganizationAsync(lifetimeToken); }
         catch (AgentstrationApiException exception) when (FailureStatus(exception) != ResourceLoadStatus.Failed)
@@ -141,22 +179,27 @@
         {
             ClearPrivate(); loadState = new(ResourceLoadStatus.Failed) { Message = T("Member.NotFound") }; return null;
         }
-        AcceptLatestSavedView(); return saved;
+        AcceptLatestSavedView(); return new(saved.Principal, saved.Membership, saved.ExternalIdentities, saved.Roles);
     }
-    private sealed record MemberBundle(OrganizationMemberResponse Member, WorkspaceMemberResponse? WorkspaceMembership, bool CanManagePlatformAdministrators, bool TargetIsPlatformAdministrator);
+    private sealed record MemberView(Principal Principal, TenantMembership? Membership, IReadOnlyList<ExternalIdentity> ExternalIdentities, IReadOnlyList<AssignedRoleResponse> Roles);
+    private sealed record MemberBundle(MemberView Member, WorkspaceMemberResponse? WorkspaceMembership, bool IsPlatformAdministrator, bool TargetIsPlatformAdministrator);
     [Parameter] public Guid UserId { get; set; }
+    [SupplyParameterFromQuery] public string? ReturnContext { get; set; }
     private readonly CancellationTokenSource lifetime = new();
-    private OrganizationMemberResponse? member;
+    private MemberView? member;
     private WorkspaceMemberResponse? workspaceMembership;
     private string selectedRole = BuiltInIdentityRoleNames.Viewer, roleBaseline = BuiltInIdentityRoleNames.Viewer;
     private string newIssuer = "", newSubject = "";
     private string? loadedKey, message, platformMessage, identityMessage;
     private Guid loadedWorkspace;
     private long loadVersion;
-    private bool loading = true, busy, hasError, platformError, identityError, canManagePlatformAdministrators, targetIsPlatformAdministrator;
-    private bool CanManageMembership => ContextState.HasPermission(AuthorizationPermissions.AuthorizationWrite);
+    private bool loading = true, busy, hasError, platformError, identityError, isPlatformAdministrator, targetIsPlatformAdministrator;
+    private bool IsInstanceContext => ContextState.Current?.SelectedKind == ConsoleContextKind.Instance;
+    private bool IsWorkspaceContext => ContextState.Current?.SelectedKind == ConsoleContextKind.Workspace;
+    private bool CanManagePlatformAdministrators => isPlatformAdministrator && IsInstanceContext;
+    private bool CanManageMembership => IsWorkspaceContext && ContextState.HasPermission(AuthorizationPermissions.AuthorizationWrite);
     private bool IsDirty => !disposed && member is not null && (selectedRole != roleBaseline || newIssuer.Length > 0 || newSubject.Length > 0);
-    private IReadOnlyList<ResourceNavigationItem> Sections => [new("overview", Shared["Overview"], "home"), new("membership", T("CurrentWorkspaceMembership"), "users"), new("authentication", T("ExternalAuthentication"), "key") { Visible = canManagePlatformAdministrators }, new("administration", T("InstanceAdministration"), "shield") { Visible = canManagePlatformAdministrators }];
+    private IReadOnlyList<ResourceNavigationItem> Sections => [new("overview", Shared["Overview"], "home"), new("membership", T("CurrentWorkspaceMembership"), "users") { Visible = IsWorkspaceContext }, new("authentication", T("ExternalAuthentication"), "key") { Visible = CanManagePlatformAdministrators }, new("administration", T("InstanceAdministration"), "shield") { Visible = CanManagePlatformAdministrators }];
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
     private string ContextKey => $"{UserId}|{ContextState.Current?.SelectedScopeRef}|{ContextState.Current?.WorkspaceId}";
     private void SelectSection(string? value) => sectionState.Select(value ?? "overview");
@@ -178,10 +221,19 @@
             loadedKey = ContextKey;
             var workspace = ContextState.Current!.WorkspaceId; var tenant = ContextState.Current.TenantId;
             if (!refresh) { loadedWorkspace = workspace; loadedTenant = tenant; loadedUser = userId; }
+            if (IsInstanceContext)
+            {
+                var instance = await Client.GetInstancePrincipalAdministrationAsync(userId, lifetimeToken);
+                if (!IsCurrent(request)) return;
+                if (instance.Principal.Id != userId) throw new InvalidOperationException(T("Member.NotFound"));
+                AcceptLoadedBundle(new(new(instance.Principal, null, instance.ExternalIdentities, []),
+                    null, true, instance.IsPlatformAdministrator));
+                return;
+            }
             var organization = await Client.GetOrganizationAsync(lifetimeToken);
             if (request != loadVersion || disposed) return;
             if (organization.Tenant.Id != tenant) { ClearPrivate(); loadState = new(ResourceLoadStatus.Forbidden); return; }
-            var memberships = await Client.GetWorkspaceMembersAsync(workspace, lifetimeToken);
+            var memberships = IsWorkspaceContext ? await Client.GetWorkspaceMembersAsync(workspace, lifetimeToken) : [];
             if (request != loadVersion || disposed) return;
             var capabilities = await Client.GetCapabilitiesAsync(lifetimeToken);
             if (request != loadVersion || disposed) return;
@@ -194,16 +246,8 @@
             {
                 ClearPrivate(); loadState = new(ResourceLoadStatus.Failed) { Message = T("Member.NotFound") }; return;
             }
-            var bundle = new MemberBundle(saved, membership, capabilities.IsPlatformAdministrator, administrators.Any(value => value.Principal.Id == userId));
-            if (IsDirty)
-            {
-                newerBundle = Fingerprint(bundle) == Fingerprint(CurrentBundle) ? null : bundle;
-                canManagePlatformAdministrators = bundle.CanManagePlatformAdministrators;
-                if (!canManagePlatformAdministrators) newIssuer = newSubject = "";
-                if (!IsDirty) Adopt(bundle);
-            }
-            else Adopt(bundle);
-            loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
+            AcceptLoadedBundle(new(new(saved.Principal, saved.Membership, saved.ExternalIdentities, saved.Roles),
+                membership, capabilities.IsPlatformAdministrator, administrators.Any(value => value.Principal.Id == userId)));
         }
         catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested) { }
         catch (Exception exception)
@@ -215,8 +259,21 @@
         }
         finally { if (request == loadVersion && !disposed) loading = false; }
     }
+    private void AcceptLoadedBundle(MemberBundle bundle)
+    {
+        if (IsDirty)
+        {
+            newerBundle = Fingerprint(bundle) == Fingerprint(CurrentBundle) ? null : bundle;
+            isPlatformAdministrator = bundle.IsPlatformAdministrator;
+            if (!CanManagePlatformAdministrators) newIssuer = newSubject = "";
+            if (!IsDirty) Adopt(bundle);
+        }
+        else Adopt(bundle);
+        loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
+    }
+
     private Task RefreshAsync() => IsBusy ? Task.CompletedTask : LoadAsync(member is not null);
-    private bool IsCurrent(long request) => !disposed && request == loadVersion && UserId == loadedUser && ContextState.Current?.WorkspaceId == loadedWorkspace && ContextState.Current?.TenantId == loadedTenant;
+    private bool IsCurrent(long request) => !disposed && request == loadVersion && UserId == loadedUser && ContextState.Current?.WorkspaceId == loadedWorkspace && ContextState.Current?.TenantId == loadedTenant && ContextKey == loadedKey;
     private async Task SaveMembershipAsync()
     {
         if (IsBusy || member is null || !CanManageMembership) return;
@@ -240,7 +297,7 @@
     }
     private async Task GrantPlatformAdministratorAsync()
     {
-        if (IsBusy || !canManagePlatformAdministrators || member?.Principal.Status != PrincipalStatus.Active) return;
+        if (IsBusy || !CanManagePlatformAdministrators || member?.Principal.Status != PrincipalStatus.Active) return;
         var request = loadVersion; var user = UserId; busy = true;
         try { await Client.GrantPlatformAdministratorAsync(user, lifetimeToken); if (IsCurrent(request)) { AcceptLatestSavedView(); targetIsPlatformAdministrator = true; platformError = false; platformMessage = T("PlatformAdminGranted"); } }
         catch (AgentstrationApiException exception) { if (IsCurrent(request)) { platformError = true; platformMessage = exception.Message; } }
@@ -250,7 +307,7 @@
     }
     private async Task RevokePlatformAdministratorAsync()
     {
-        if (IsBusy || member is null || !canManagePlatformAdministrators || UserId == ContextState.Current?.UserId) return;
+        if (IsBusy || member is null || !CanManagePlatformAdministrators || UserId == ContextState.Current?.UserId) return;
         var request = loadVersion; var user = UserId; busy = true;
         try { await Client.RevokePlatformAdministratorAsync(user, lifetimeToken); if (IsCurrent(request)) { AcceptLatestSavedView(); targetIsPlatformAdministrator = false; platformError = false; platformMessage = T("PlatformAdminRevoked"); } }
         catch (AgentstrationApiException exception) { if (IsCurrent(request)) { platformError = true; platformMessage = exception.Message; } }
@@ -260,7 +317,7 @@
     }
     private async Task LinkExternalIdentityAsync()
     {
-        if (IsBusy || member is null || !canManagePlatformAdministrators) return;
+        if (IsBusy || member is null || !CanManagePlatformAdministrators) return;
         var request = loadVersion; var user = UserId; var issuer = newIssuer; var subject = newSubject; busy = true;
         try { await Client.LinkExternalIdentityAsync(user, issuer, subject, lifetimeToken); var saved = await ReadSavedMemberAsync(request, user); if (saved is null || !IsCurrent(request)) return; member = saved; newIssuer = newIssuer == issuer ? "" : newIssuer; newSubject = newSubject == subject ? "" : newSubject; identityError = false; identityMessage = T("ExternalIdentityLinked"); }
         catch (AgentstrationApiException exception) { if (IsCurrent(request)) { identityError = true; identityMessage = exception.Message; } }
@@ -270,7 +327,7 @@
     }
     private async Task UnlinkExternalIdentityAsync(Guid externalIdentityId)
     {
-        if (IsBusy || member is null || !canManagePlatformAdministrators) return;
+        if (IsBusy || member is null || !CanManagePlatformAdministrators) return;
         var request = loadVersion; var user = UserId; busy = true;
         try { await Client.UnlinkExternalIdentityAsync(user, externalIdentityId, lifetimeToken); var saved = await ReadSavedMemberAsync(request, user); if (saved is not null && IsCurrent(request)) { member = saved; identityError = false; identityMessage = T("ExternalIdentityUnlinked"); } }
         catch (AgentstrationApiException exception) { if (IsCurrent(request)) { identityError = true; identityMessage = exception.Message; } }

@@ -166,16 +166,17 @@ public sealed partial class DataSourceDatasetTests
         using var incompatible = await client.PostAsJsonAsync($"/api/tools/{dynamicTool.Name}/run?scopeRef=/instance", new RunToolRequest(Empty, ToolRunMode.Execute));
         Assert.AreEqual(HttpStatusCode.UnprocessableEntity, incompatible.StatusCode);
         Assert.Contains("data_source_query_contract_mismatch", await incompatible.Content.ReadAsStringAsync());
-        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(fixture.Context))
+        var businessContext = await GetBootstrapContextAsync(factory);
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(businessContext))
         {
             var denied = await Assert.ThrowsAsync<DataSourceValidationException>(() => service.ExecuteAsync(reference, new(), null, null, default));
             Assert.AreEqual("data_source_query_not_found", denied.Code);
         }
         var policyStore = factory.Services.GetRequiredService<IResourceAccessPolicyStore>();
-        var workspace = ResourceScopeRef.Workspace(fixture.Context.WorkspaceId);
+        var workspace = ResourceScopeRef.Workspace(businessContext.WorkspaceId);
         var policy = await policyStore.PutAsync(new(new(query.Uid, Owner, query.Namespace, query.Kind),
             [new(workspace, [Agentstration.ResourceManagement.Contracts.ResourceAccessAction.Discover])]), null, default);
-        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(fixture.Context))
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(businessContext))
         {
             var denied = await Assert.ThrowsAsync<DataSourceValidationException>(() => service.ResolveAsync(reference, default));
             Assert.AreEqual("data_source_query_access_denied", denied.Code);
@@ -185,13 +186,13 @@ public sealed partial class DataSourceDatasetTests
             Grants = [new(workspace,
             [Agentstration.ResourceManagement.Contracts.ResourceAccessAction.Discover, Agentstration.ResourceManagement.Contracts.ResourceAccessAction.Use])]
         }, policy.ETag, default);
-        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(fixture.Context))
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(businessContext))
         {
             var shared = await service.ResolveAsync(reference with { Version = "9.0.0" }, default);
             Assert.AreEqual(a.Uid, shared.Uid, "Query Use authorizes its own exact versions without granting a separate version resource.");
         }
         using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context with
-        { Restriction = new(Guid.NewGuid(), fixture.Context.WorkspaceId, new HashSet<string> { AuthorizationPermissions.ResourcesRead, AuthorizationPermissions.RunsRead }) }))
+        { Restriction = new(Guid.NewGuid(), fixture.Context.WorkspaceId, new HashSet<string> { AuthorizationPermissions.ResourcesRead, AuthorizationPermissions.RunsRead }) { LogicalScope = Owner } }))
         {
             await Assert.ThrowsAsync<AuthorizationDeniedException>(() => service.ExecuteAsync(reference, new(), null, null, default));
             await Assert.ThrowsAsync<AuthorizationDeniedException>(() => service.PublishAsync(Owner, default, query.Name, "blocked", draft.ETag, default));

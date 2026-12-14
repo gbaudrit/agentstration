@@ -101,6 +101,7 @@ public sealed record RuntimeGovernedToolRequest(
             ? ResourceScopeRef.Tenant(TenantId)
             : ResourceScopeRef.Instance;
     public ResourceScopeRef? LogicalScopeRef { get; init; }
+    public RuntimeExecutionDelegation? Delegation { get; init; }
 }
 
 public sealed record RuntimeGovernedArtifact(
