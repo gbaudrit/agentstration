@@ -29,6 +29,9 @@ public sealed record EnsureRootFlowRunCommand(
     public bool AuthorityCoordinated { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string? CausalParentStepName { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ToolInvocationOwner? ToolInvocationOwner { get; init; }
+    public DateTimeOffset? ToolExecutionDeadline { get; init; }
     public bool TransientPayloads { get; init; }
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
@@ -79,6 +82,8 @@ public sealed partial class FlowRunService
                 : command.CompositionDefinitionUseScopes.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal),
             Composition = composed.Receipt,
             TransientPayloads = command.TransientPayloads,
+            ToolInvocationOwner = command.ToolInvocationOwner,
+            ToolExecutionDeadline = command.ToolExecutionDeadline,
             PersistToolArguments = command.PersistToolArguments,
             PersistToolResponses = command.PersistToolResponses,
             PersistModelPrompt = command.PersistModelPrompt,
@@ -161,6 +166,7 @@ public sealed partial class FlowRunService
             || run.NestingDepth != 0
             || run.Trigger != command.Trigger
             || !string.Equals(run.WorkItemResourceId, command.WorkItemResourceId, StringComparison.Ordinal)
+            || run.ToolInvocationOwner != command.ToolInvocationOwner
             || run.ResolvedFromActiveReference != command.ResolvedFromActiveReference
             || !string.Equals(run.ParentFlowRunId, command.ParentFlowRunId, StringComparison.Ordinal)
             || run.InvocationOrigin != command.Origin

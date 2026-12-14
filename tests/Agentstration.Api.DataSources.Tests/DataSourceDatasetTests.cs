@@ -19,6 +19,7 @@ using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
+using Agentstration.ModelProviders;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Storage;
@@ -38,7 +39,11 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     [DataRow(true)]
     public async Task InstanceKnowledgePublishesLogicalToolsAndExecutesAgainstItsOperationalSnapshot(bool explicitNullSelectors)
     {
-        await using var factory = Factory();
+        await using var factory = Factory().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+            builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(new KnowledgeToolsetProbeModel())));
+        });
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var fixture = await PrepareAsync(factory.Services);
         using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
@@ -89,16 +94,25 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
             }
             using var executed = await client.PostAsJsonAsync($"/api/tools/{operation.Tool.Name}/run?scopeRef=/instance",
                 new RunToolRequest(request, ToolRunMode.Execute));
-            Assert.AreEqual(HttpStatusCode.OK, executed.StatusCode, await executed.Content.ReadAsStringAsync());
-            var result = (await executed.Content.ReadFromJsonAsync<RunToolResponse>())!;
-            Assert.AreEqual("completed", result.Status, JsonSerializer.Serialize(result));
-            Assert.Contains(operation.Operation switch
+            if (operation.Operation is KnowledgeSourceOperation.Read or KnowledgeSourceOperation.SearchRegex)
             {
-                KnowledgeSourceOperation.GetStatus => "activeSnapshotId",
-                KnowledgeSourceOperation.Describe => "contributions",
-                _ => "instance-tool-content"
-            },
-                result.Output!.Value.GetRawText());
+                Assert.AreEqual(HttpStatusCode.Conflict, executed.StatusCode, await executed.Content.ReadAsStringAsync());
+                var problem = await executed.Content.ReadFromJsonAsync<JsonElement>();
+                StringAssert.EndsWith(problem.GetProperty("type").GetString(), "deferred_tool_admission_required");
+                var agent = await CreateDeferredKnowledgeAgentAsync(factory.Services,
+                    $"instance-content-{operation.Operation.ToString().ToLowerInvariant()}", [operation.Tool], default);
+                var input = "Invoke the assigned Tool.\n" + KnowledgeToolsetProbeModel.ContentProbePrefix + request.GetRawText();
+                var run = await RunKnowledgeAgentAsync(factory, agent, input, Owner);
+                StringAssert.Contains(run.Status.Response!, "instance-tool-content");
+            }
+            else
+            {
+                Assert.AreEqual(HttpStatusCode.OK, executed.StatusCode, await executed.Content.ReadAsStringAsync());
+                var result = (await executed.Content.ReadFromJsonAsync<RunToolResponse>())!;
+                Assert.AreEqual("completed", result.Status, JsonSerializer.Serialize(result));
+                Assert.Contains(operation.Operation == KnowledgeSourceOperation.GetStatus ? "activeSnapshotId" : "contributions",
+                    result.Output!.Value.GetRawText());
+            }
             var substituted = request.Deserialize<Dictionary<string, object?>>()!;
             substituted["source"] = new { name = "substituted" };
             using var overrideSource = await client.PostAsJsonAsync($"/api/tools/{operation.Tool.Name}/run?scopeRef=/instance",
