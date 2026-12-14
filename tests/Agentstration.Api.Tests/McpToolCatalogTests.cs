@@ -19,6 +19,8 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using ModelContextProtocol;
+using ModelContextProtocol.Client;
 using ModelContextProtocol.Server;
 
 namespace Agentstration.Web.Tests;
@@ -63,6 +65,66 @@ public sealed class McpToolCatalogTests
     {
         [McpServerTool(Name = "contract_fixture", UseStructuredContent = true)]
         public static ContractFixtureOutput Invoke() => new(true);
+
+        [McpServerTool(Name = "cancellation_fixture")]
+        public static async Task<string> WaitForCancellationAsync(TransportCancellationFixture fixture, CancellationToken cancellationToken)
+        {
+            fixture.Started.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                return "unexpected completion";
+            }
+            finally
+            {
+                if (cancellationToken.IsCancellationRequested) fixture.Cancelled.TrySetResult();
+            }
+        }
+    }
+
+    public sealed class TransportCancellationFixture
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    [TestMethod]
+    public async Task StreamableHttpToolCancelsTheProviderWhenItsCallerCancels()
+    {
+        var fixture = new TransportCancellationFixture();
+        await using var host = new WebApplicationFactory<UtilitiesExtension::Program>().WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton(fixture);
+                services.AddMcpServer().WithTools<ContractFixtureTools>();
+            }));
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+        var provider = Provider();
+        var adapter = new ToolProviderAdapter(new StubAepExtensionRegistrationResolver(),
+            new ConfigurationToolProviderEnvironmentResolver(new ConfigurationBuilder().Build()),
+            new TestHttpMessageHandlerFactory(host.Server.CreateHandler), NullLoggerFactory.Instance);
+        var discovered = (await adapter.DiscoverAsync(provider, limit.Token)).Tools.Single(tool => tool.ExternalId == "cancellation_fixture");
+        var baseline = Tool(provider.Name);
+        var tool = baseline with
+        {
+            Definition = baseline.Definition with
+            {
+                ExternalId = discovered.ExternalId,
+                Schema = new() { Input = discovered.InputSchema, Output = discovered.OutputSchema }
+            }
+        };
+        var invoking = adapter.InvokeAsync(provider, tool, JsonSerializer.SerializeToElement(new { }), caller.Token).AsTask();
+        try
+        {
+            await fixture.Started.Task.WaitAsync(limit.Token);
+        }
+        finally
+        {
+            await caller.CancelAsync();
+        }
+        await Assert.ThrowsAsync<OperationCanceledException>(() => invoking);
+        await fixture.Cancelled.Task.WaitAsync(limit.Token);
     }
 
     [TestMethod]
@@ -101,6 +163,37 @@ public sealed class McpToolCatalogTests
         var context = Context(descriptor) with { Arguments = JsonSerializer.SerializeToElement(new { text = "offline echo" }) };
         var result = await new ToolExecutionPipeline(new McpToolInvoker(store, adapter)).ExecuteAsync(context, cancellationToken);
         Assert.AreEqual("offline echo", result?.GetProperty("structuredContent").GetProperty("text").GetString());
+        Assert.IsFalse(result!.Value.GetProperty("structuredContent").GetProperty("progressRequested").GetBoolean());
+    }
+
+    [TestMethod]
+    public async Task StdioProgressIsDeliveredWhenTheCallerNegotiatesIt()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var executable = typeof(Agentstration.TestFixtures.McpStdio.Program).Assembly.Location;
+        var transport = new StdioClientTransport(new()
+        {
+            Name = "progress-fixture",
+            Command = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
+            Arguments = [executable]
+        });
+        await using var client = await McpClient.CreateAsync(transport, cancellationToken: limit.Token);
+        var progress = new StdioProgressProbe();
+        var result = await client.CallToolAsync("echo_message", new Dictionary<string, object?> { ["text"] = "offline echo" },
+            progress: progress, cancellationToken: limit.Token);
+        Assert.IsNotNull(result.StructuredContent);
+        Assert.IsTrue(result.StructuredContent.Value.GetProperty("progressRequested").GetBoolean());
+        Assert.AreEqual("offline echo", result.StructuredContent.Value.GetProperty("text").GetString());
+        var notification = await progress.Received.Task.WaitAsync(limit.Token);
+        Assert.AreEqual(1d, notification.Progress);
+        Assert.AreEqual<double?>(1d, notification.Total);
+        Assert.AreEqual("Echo ready", notification.Message);
+    }
+
+    private sealed class StdioProgressProbe : IProgress<ProgressNotificationValue>
+    {
+        public TaskCompletionSource<ProgressNotificationValue> Received { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Report(ProgressNotificationValue value) => Received.TrySetResult(value);
     }
 
     [TestMethod]
