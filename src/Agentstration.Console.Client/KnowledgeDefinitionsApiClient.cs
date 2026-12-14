@@ -36,6 +36,20 @@ public sealed class KnowledgeDefinitionsApiClient(HttpClient http)
     public Task<KnowledgeBindingStatus> GetBindingStatusAsync(ScopedResourceAddress address, CancellationToken ct) =>
         ApiResponse.ReadAsync<KnowledgeBindingStatus>(http, BindingPath(address, "/readiness"), ct);
 
+    public Task<KnowledgeToolOfferProposal> ReviewToolsAsync(ScopedResourceAddress address, CancellationToken ct) =>
+        ApiResponse.ReadAsync<KnowledgeToolOfferProposal>(http, BindingPath(address, "/tool-offers/preview"), ct);
+
+    public async Task<KnowledgeToolOfferPublication> PublishToolsAsync(ScopedResourceAddress address, KnowledgeToolOfferReview review,
+        string etag, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, BindingPath(address, "/tool-offers")) { Content = JsonContent.Create(review) };
+        request.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(etag));
+        using var response = await http.SendAsync(request, ct);
+        await ApiResponse.EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<KnowledgeToolOfferPublication>(ct)
+            ?? throw new InvalidOperationException("The Tool offer publication was empty.");
+    }
+
     private async Task<ResourceSnapshot<T>> SendAsync<T>(HttpMethod method, string path, object? body, string? etag, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(method, path);

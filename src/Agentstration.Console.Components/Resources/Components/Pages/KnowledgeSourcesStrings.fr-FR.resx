@@ -289,4 +289,15 @@
   <data name="Bindings.Incomplete" xml:space="preserve"><value>Une unité obligatoire est sans cible.</value></data>
   <data name="Bindings.Save" xml:space="preserve"><value>Enregistrer la liaison</value></data>
   <data name="Bindings.Error" xml:space="preserve"><value>Impossible de charger ou d’enregistrer la liaison locale de connaissances.</value></data>
+  <data name="Bindings.QueryToolName" xml:space="preserve"><value>Nom technique du Tool de requête publié</value></data>
+  <data name="Bindings.ReviewTools" xml:space="preserve"><value>Examiner l’offre de Tools</value></data>
+  <data name="Bindings.ToolOffer" xml:space="preserve"><value>Offre de Tools</value></data>
+  <data name="Bindings.OperationUnavailable" xml:space="preserve"><value>Opération indisponible</value></data>
+  <data name="Bindings.IncludeTool" xml:space="preserve"><value>Inclure dans l’offre</value></data>
+  <data name="Bindings.ToolName" xml:space="preserve"><value>Nom d’appel</value></data>
+  <data name="Bindings.ToolDescription" xml:space="preserve"><value>Description du Tool</value></data>
+  <data name="Bindings.RequiresApproval" xml:space="preserve"><value>Approbation requise.</value></data>
+  <data name="Bindings.CallerSchema" xml:space="preserve"><value>Schéma des entrées de l’appelant</value></data>
+  <data name="Bindings.PublishTools" xml:space="preserve"><value>Publier l’offre de Tools</value></data>
+  <data name="Bindings.OfferPublished" xml:space="preserve"><value>Offre de Tools publiée.</value></data>
 </root>

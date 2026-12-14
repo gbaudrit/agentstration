@@ -46,7 +46,7 @@ public sealed class KnowledgeBindingService(IResourceStore resources, IResourceS
         return await scopes.WriteAsync(current.Value, address.ScopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
         {
             var before = await definitions.ResolveAsync(current.Value.Definition.Version, address.ScopeRef, token);
-            var changed = current.Value with { Definition = definition, Generation = checked(current.Value.Generation + 1) };
+            var changed = current.Value with { Definition = definition, Generation = checked(current.Value.Generation + 1), ActiveToolOffer = null };
             var (after, _) = await ValidateAsync(changed, token);
             if (before.KnowledgeUid != after.KnowledgeUid)
                 throw Error("knowledge_binding_identity_changed", "Create a separate binding for a different Knowledge definition.");
@@ -85,7 +85,8 @@ public sealed class KnowledgeBindingService(IResourceStore resources, IResourceS
         var requirements = unit.Definition.Requirements;
         var count = (selection.DataSource is null ? 0 : 1) + (selection.ExistingStore is null ? 0 : 1)
             + (selection.StoreProfile is null ? 0 : 1);
-        if (count != 1 || selection.Operations is not { Count: <= 32 }
+        if (count != 1 || selection.PublishedQueryTool is not null && selection.DataSource is null
+            || selection.Operations is not { Count: <= 32 }
             || selection.Operations.Distinct().Count() != selection.Operations.Count
             || !selection.Operations.All(requirements.Operations.Contains))
             throw Error("knowledge_unit_selection_invalid", "Choose one target and only operations from the unit contract.");
@@ -95,7 +96,7 @@ public sealed class KnowledgeBindingService(IResourceStore resources, IResourceS
                 ? (await resources.GetExactAsync<DataSourceResource>(source.Address, ct))?.Value : null;
             if (selection.StorePolicy is not null || requirements.RequiredIsolation is not (null or InitiatorIsolationMode.None)
                 || requirements.MinimumRemoval != StoreDeletionGuarantee.None
-                || selection.Operations.Any(operation => operation != new StoreOperationRequirement("acquire"))
+                || selection.Operations.Any(operation => operation.Profile is not null || operation.Operation is not ("acquire" or "query"))
                 || resolved is null || resolved.Uid != source.Uid || resolved.Generation != source.Generation || !resolved.Definition.Enabled)
                 throw Error("knowledge_source_incompatible", "The exact Data Source does not satisfy this unit.");
             await RequireUseAsync(resolved, scope, ct);

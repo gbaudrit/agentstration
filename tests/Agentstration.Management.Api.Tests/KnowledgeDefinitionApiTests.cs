@@ -91,6 +91,31 @@ public sealed class KnowledgeDefinitionApiTests : ModelManagementApiTestBase
         Assert.HasCount(2, status.Units);
         Assert.IsTrue(status.Units.All(unit => unit.Readiness == KnowledgeUnitReadiness.Unbound));
 
+        const string reviewPath = "/api/knowledge-bindings/project-alpha/tool-offers";
+        const string scope = "?scopeRef=%2Finstance";
+        var proposal = await client.GetFromJsonAsync<KnowledgeToolOfferProposal>(reviewPath + "/preview" + scope);
+        Assert.IsNotNull(proposal);
+        Assert.IsEmpty(proposal.Operations);
+        using var forgedReview = new HttpRequestMessage(HttpMethod.Post, reviewPath + scope)
+        {
+            Content = JsonContent.Create(new KnowledgeToolOfferReview("stale", []))
+        };
+        forgedReview.Headers.IfMatch.Add(first.Headers.ETag!);
+        using var refused = await client.SendAsync(forgedReview);
+        Assert.AreEqual(HttpStatusCode.Conflict, refused.StatusCode);
+
+        using var publishReview = new HttpRequestMessage(HttpMethod.Post, reviewPath + scope)
+        {
+            Content = JsonContent.Create(new KnowledgeToolOfferReview(proposal.Digest, []))
+        };
+        publishReview.Headers.IfMatch.Add(first.Headers.ETag!);
+        using var accepted = await client.SendAsync(publishReview);
+        Assert.AreEqual(HttpStatusCode.OK, accepted.StatusCode, await accepted.Content.ReadAsStringAsync());
+        var offer = (await accepted.Content.ReadFromJsonAsync<KnowledgeToolOfferPublication>())!;
+        var bindingAfterReview = (await client.GetFromJsonAsync<KnowledgeBindingResource>("/api/knowledge-bindings/project-alpha" + scope))!;
+        Assert.AreEqual(offer.Digest, bindingAfterReview.ActiveToolOffer);
+        Assert.AreEqual(proposal.Version, bindingAfterReview.ToolOfferPublications.Single().Version);
+
         using var privateBinding = await client.PostAsJsonAsync("/api/knowledge-bindings", new CreateKnowledgeBindingRequest(
             "private-project", binding with { Policy = policy with { Visibility = StoreVisibility.Private } }, ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.UnprocessableEntity, privateBinding.StatusCode);

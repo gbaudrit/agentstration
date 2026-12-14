@@ -61,6 +61,10 @@
                 {
                     <FormField Label="@T("Version")"><ClearableText @bind-Value="draft.Version" Disabled="@(busy || !CanEdit)" /></FormField>
                 }
+                @if (sources.Any(source => source.Uid == draft.Target) && draft.Operations.Any(operation => operation.Operation == "query"))
+                {
+                    <FormField Label="@T("QueryToolName")"><ClearableText @bind-Value="draft.QueryToolName" Disabled="@(busy || !CanEdit)" /></FormField>
+                }
             </FormGrid>
             @if (draft.Target is not null)
             {
@@ -85,6 +89,34 @@
             <button type="button" class="button-primary" disabled="@(busy || string.IsNullOrWhiteSpace(name))" @onclick="SaveAsync">@T("Save")</button>
         </FormActions>
     }
+    @if (saved is not null)
+    {
+        <button type="button" class="button-secondary" disabled="@busy" @onclick="ReviewAsync">@T("ReviewTools")</button>
+    }
+    @if (proposal is not null)
+    {
+        <FormSection Title="@T("ToolOffer")">
+            @foreach (var unavailable in proposal.Unavailable) { <p>@unavailable · @T("OperationUnavailable")</p> }
+            @foreach (var draft in offer)
+            {
+                <FormSection @key="draft" Title="@(draft.Operation.UnitKey + " · " + draft.Operation.Contract.Label)">
+                    <label class="inline-field"><input type="checkbox" @bind="draft.Selected" disabled="@(busy || !CanEdit)" /> @T("IncludeTool")</label>
+                    <FormField Label="@T("ToolName")"><ClearableText @bind-Value="draft.Name" Disabled="@(busy || !CanEdit)" /></FormField>
+                    <FormField Label="@T("ToolDescription")"><ClearableText @bind-Value="draft.Description" Disabled="@(busy || !CanEdit)" /></FormField>
+                    @if (draft.Operation.Contract.RequiresApproval) { <p>@T("RequiresApproval")</p> }
+                    <details>
+                        <summary>@T("CallerSchema")</summary>
+                        <pre>@draft.Operation.Contract.CallerSchema.GetRawText()</pre>
+                    </details>
+                </FormSection>
+            }
+            @if (CanEdit)
+            {
+                <FormActions><button type="button" class="button-primary" disabled="@busy" @onclick="PublishToolsAsync">@T("PublishTools")</button></FormActions>
+            }
+        </FormSection>
+    }
+    @if (saved?.Value.ActiveToolOffer is not null) { <p role="status">@T("OfferPublished")</p> }
 </FormSection>
 
 @code {
@@ -98,6 +130,8 @@
     private IReadOnlyList<UnitDraft> drafts = [];
     private ResourceSnapshot<KnowledgeBindingResource>? saved;
     private KnowledgeBindingStatus? status;
+    private KnowledgeToolOfferProposal? proposal;
+    private IReadOnlyList<ToolDraft> offer = [];
     private InitiatorIsolationMode isolation;
     private LogicalContextKind? contextScope;
     private string name = "";
@@ -121,6 +155,7 @@
         {
             var found = await Client.GetBindingAsync(Address, ct);
             saved = found;
+            proposal = null;
             var definition = found.Value.Definition;
             isolation = definition.Policy.Isolation;
             contextScope = definition.Policy.ContextScope;
@@ -137,7 +172,9 @@
             if (draft.Target is not { } target) continue;
             var operations = draft.Unit.Definition.Requirements.Operations.Where(draft.Operations.Contains).ToArray();
             if (sources.SingleOrDefault(source => source.Uid == target) is { } source)
-                units.Add(new(draft.Unit.Uid, operations, DataSource: new(Exact(source), source.Uid, source.Generation)));
+                units.Add(new(draft.Unit.Uid, operations, DataSource: new(Exact(source), source.Uid, source.Generation),
+                    PublishedQueryTool: string.IsNullOrWhiteSpace(draft.QueryToolName) ? null
+                        : new(draft.QueryToolName.Trim(), source.ScopeRef, source.Namespace)));
             else if (stores.SingleOrDefault(store => store.Uid == target) is { } store)
                 units.Add(new(draft.Unit.Uid, operations, ExistingStore: new(Exact(store), store.Uid), StorePolicy: store.Provisioning?.Policy is { } inherited
                     ? Policy(inherited.ContextScope, inherited.Isolation) : Policy(null, InitiatorIsolationMode.None)));
@@ -155,13 +192,33 @@
         var binding = new KnowledgeBindingDefinition(Version, Policy(contextScope, isolation), units);
         saved = await Client.SaveBindingAsync(new(Address.Name, binding, Owner, Address.Namespace),
             saved is null ? null : Address, saved?.ETag, ct);
+        proposal = null;
         status = await Client.GetBindingStatusAsync(Address, ct);
+    });
+
+    private Task ReviewAsync() => ExecuteAsync(async ct =>
+    {
+        if (saved is null) return;
+        saved = await Client.GetBindingAsync(Address, ct);
+        proposal = await Client.ReviewToolsAsync(Address, ct);
+        offer = proposal.Operations.Select(operation => new ToolDraft(operation)).ToArray();
+    });
+
+    private Task PublishToolsAsync() => ExecuteAsync(async ct =>
+    {
+        if (!CanEdit || saved is null || proposal is null) return;
+        var choices = offer.Where(draft => draft.Selected).Select(draft => new KnowledgeToolOfferChoice(
+            draft.Operation.UnitUid, draft.Operation.Operation, draft.Name, draft.Description)).ToArray();
+        _ = await Client.PublishToolsAsync(Address, new(proposal.Digest, choices), saved.ETag, ct);
+        saved = await Client.GetBindingAsync(Address, ct);
+        proposal = null;
     });
 
     private void Reset()
     {
         saved = null;
         status = null;
+        proposal = null;
         isolation = InitiatorIsolationMode.None;
         contextScope = null;
         drafts = Publication.Units.Select(unit => new UnitDraft(unit)).ToArray();
@@ -209,6 +266,15 @@
         public KnowledgeUnitBinding? Saved { get; } = saved;
         public Guid? Target { get; set; } = saved?.DataSource?.Uid ?? saved?.ExistingStore?.Uid ?? saved?.StoreProfile?.Uid;
         public string Version { get; set; } = "1.0.0";
+        public string QueryToolName { get; set; } = saved?.PublishedQueryTool?.Name ?? "";
         public HashSet<StoreOperationRequirement> Operations { get; } = new(saved?.Operations ?? []);
+    }
+
+    private sealed class ToolDraft(KnowledgeUnitToolOffer operation)
+    {
+        public KnowledgeUnitToolOffer Operation { get; } = operation;
+        public bool Selected { get; set; }
+        public string Name { get; set; } = operation.Name;
+        public string Description { get; set; } = operation.Description ?? "";
     }
 }

@@ -9,7 +9,8 @@ public sealed record KnowledgeDataSourceReference(ScopedResourceAddress Address,
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record KnowledgeUnitBinding(Guid UnitUid, IReadOnlyList<StoreOperationRequirement> Operations,
     KnowledgeDataSourceReference? DataSource = null, BorrowedStoreReference? ExistingStore = null,
-    StoreProfileVersionReference? StoreProfile = null, StoreBindingPolicy? StorePolicy = null);
+    StoreProfileVersionReference? StoreProfile = null, StoreBindingPolicy? StorePolicy = null,
+    ResourceReference? PublishedQueryTool = null);
 
 public sealed record KnowledgeBindingDefinition(KnowledgeVersionReference Version, StoreBindingPolicy Policy,
     IReadOnlyList<KnowledgeUnitBinding> Units);
@@ -20,6 +21,8 @@ public sealed record CreateKnowledgeBindingRequest(string Name, KnowledgeBinding
 public sealed record KnowledgeBindingResource : Resource
 {
     public required KnowledgeBindingDefinition Definition { get; init; }
+    public string? ActiveToolOffer { get; init; }
+    public IReadOnlyList<KnowledgeToolOfferPublication> ToolOfferPublications { get; init; } = [];
 }
 
 public enum KnowledgeUnitReadiness { Unbound, Direct, Borrowed, NeedsProvisioning }

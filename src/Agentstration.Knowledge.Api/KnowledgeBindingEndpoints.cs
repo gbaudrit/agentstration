@@ -50,6 +50,21 @@ internal static class KnowledgeBindingEndpoints
     internal static ScopedResourceAddress Address(string scope, string? ns, string name) =>
         new(ResourceScopeRef.Parse(scope), ResourceNamespace.Parse(ns), KnowledgeKinds.Binding, name);
 
+    internal static void MapTools(RouteGroupBuilder group)
+    {
+        group.MapGet("/{name}/tool-offers/preview", (string scopeRef, string? resourceNamespace, string name,
+            KnowledgeToolOfferService service, CancellationToken ct) => KnowledgeProjectionEndpoints.ExecuteAsync(async () =>
+                Results.Ok(await service.PreviewAsync(Address(scopeRef, resourceNamespace, name), ct))))
+            .Produces<KnowledgeToolOfferProposal>().WithSummary("Preview governed operations from the selected Knowledge units")
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapPost("/{name}/tool-offers", (string scopeRef, string? resourceNamespace, string name, KnowledgeToolOfferReview body,
+            HttpRequest http, KnowledgeToolOfferService service, CancellationToken ct) =>
+            KnowledgeProjectionEndpoints.ExecuteAsync(async () => Results.Ok(await service.PublishAsync(Address(scopeRef, resourceNamespace, name),
+                body, http.Headers.IfMatch.FirstOrDefault(), ct))))
+            .Produces<KnowledgeToolOfferPublication>().WithSummary("Publish the reviewed Knowledge unit Tool offer")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+    }
+
     internal static void MapInstances(RouteGroupBuilder group)
     {
         group.MapPost("/{name}/instances", (string scopeRef, string? resourceNamespace, string name, bool? adoptChanges, HttpRequest http,
