@@ -337,6 +337,8 @@ public sealed record ToolExecutionScope
 
 public sealed record ToolExecutionContext
 {
+    [JsonIgnore] public RuntimeBoundToolExposure? BoundExposure { get; init; }
+    [JsonIgnore] public string? BoundParticipantId { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }
     public bool UsesAuthorityAttemptBudget { get; init; }
     public DateTimeOffset? RunDeadline { get; init; }

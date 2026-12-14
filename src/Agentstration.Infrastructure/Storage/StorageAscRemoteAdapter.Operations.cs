@@ -23,7 +23,7 @@ public sealed partial class StorageAscRemoteAdapter
     {
         AscValidation.Require(current.AccessMode == ControlPlaneAccessMode.System
             && AscStoreLifecycle.IsOperation(operation), "forbidden", "Only the Core lifecycle authority can admit this operation.");
-        return InvokeProtectedOperationAsync(storage, consumer, operation, type, target, profileVersion,
+        return InvokeProtectedOperationAsync(storage, consumer, operation, type, target, AscStoreLifecycle.Profile, profileVersion,
             async (mcp, mapping, ct) =>
             {
                 var client = new AscStoreLifecycleClient(mcp, new(target.InstallationUid, target.OwningScope, target.StoreUid),
@@ -39,18 +39,23 @@ public sealed partial class StorageAscRemoteAdapter
 
     internal Task<JsonElement> InvokeDirectNativeAsync(StorageRevisionReference storage, StorageResolutionContext consumer,
         string operation, JsonElement arguments, CancellationToken cancellationToken) =>
-        InvokeNativeAsync(storage, consumer, null, null, operation, arguments, cancellationToken);
-
-    internal Task<JsonElement> InvokeStoreNativeAsync(StorageRevisionReference storage, StorageResolutionContext consumer,
-        AepStoreTypePin type, AepStoreOperationTarget readyTarget, string operation, JsonElement arguments,
-        CancellationToken cancellationToken) =>
-        InvokeNativeAsync(storage, consumer, type, readyTarget, operation, arguments, cancellationToken);
-
-    private Task<JsonElement> InvokeNativeAsync(StorageRevisionReference storage, StorageResolutionContext consumer,
-        AepStoreTypePin? type, AepStoreOperationTarget? readyTarget, string operation, JsonElement arguments,
-        CancellationToken cancellationToken) =>
-        InvokeProtectedOperationAsync(storage, consumer, operation, type, readyTarget, null,
+        InvokeProtectedOperationAsync(storage, consumer, operation, null, null, null, null,
             (mcp, mapping, ct) => CallNativeAsync(mcp, mapping, arguments, ct), cancellationToken);
+
+    internal Task<JsonElement> InvokeStoreOperationAsync(StorageRevisionReference storage, StorageResolutionContext consumer,
+        AepStoreTypePin type, AepStoreOperationTarget readyTarget, string operation, string? profile, string? profileVersion,
+        string expectedMappingDigest, JsonElement arguments, CancellationToken cancellationToken)
+    {
+        AscValidation.Require(!AscStoreLifecycle.IsOperation(operation) && profile != AscStoreLifecycle.Profile,
+            "forbidden", "The operation requires Core lifecycle authority.");
+        return InvokeProtectedOperationAsync(storage, consumer, operation, type, readyTarget, profile, profileVersion,
+            (mcp, mapping, ct) =>
+            {
+                AscValidation.Require(AepStoreTypeDescriptorValidator.DigestOperation(profile, mapping) == expectedMappingDigest,
+                    "provider_stale", "The admitted Store operation has changed.");
+                return CallNativeAsync(mcp, mapping, arguments, ct);
+            }, cancellationToken);
+    }
 
     private static async Task<JsonElement> CallNativeAsync(McpClient mcp, AepStorageOperationBinding mapping,
         JsonElement arguments, CancellationToken ct)
@@ -74,7 +79,7 @@ public sealed partial class StorageAscRemoteAdapter
     }
 
     private async Task<T> InvokeProtectedOperationAsync<T>(StorageRevisionReference storage, StorageResolutionContext consumer,
-        string operation, AepStoreTypePin? storeType, AepStoreOperationTarget? target, string? profileVersion,
+        string operation, AepStoreTypePin? storeType, AepStoreOperationTarget? target, string? profile, string? profileVersion,
         Func<McpClient, AepStorageOperationBinding, CancellationToken, Task<T>> invoke, CancellationToken cancellationToken)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30), clock);
@@ -112,23 +117,23 @@ public sealed partial class StorageAscRemoteAdapter
             AscValidation.Require(selected is not null && !selected.Deprecated && AepStoreTypeProtocol.Digest(selected) == storeType.Digest
                 && selected.Supports(new(proof.ContributionId, proof.Version, proof.Digest)),
                 "provider_stale", "The pinned Store type selection has changed.");
-            mapping = profileVersion is null
+            mapping = profile is null
                 ? selected.NativeOperations.SingleOrDefault(item => item.Operation == operation)
-                : selected.FindOperation(AscStoreLifecycle.Profile, profileVersion, operation);
-            if (profileVersion is not null)
+                : selected.FindOperation(profile, profileVersion!, operation);
+            if (profile is not null)
                 AscValidation.Require(mapping is not null
-                    && AscSchemas.MatchesOperation(AscStoreLifecycle.Profile, operation, mapping.Input.Schema, mapping.Output.Schema),
-                    "incompatible_schema", "The exact Store lifecycle operation is unavailable.");
+                    && AscSchemas.MatchesOperation(profile, operation, mapping.Input.Schema, mapping.Output.Schema),
+                    "incompatible_schema", "The exact Store profile operation is unavailable.");
         }
         AscValidation.Require(mapping is not null, "unsupported_operation", "The exact Storage operation is unavailable.");
         var server = manifest.Mcp?.Servers.SingleOrDefault(item => item.Id == mapping.Mcp.Server)
             ?? throw new AscException("provider_unavailable", "The declared MCP server is unavailable.");
         var use = storeType is null ? AepStorageOperationUse.DirectStorage
-            : profileVersion is null ? AepStorageOperationUse.StoreUse : AepStorageOperationUse.StoreLifecycle;
+            : profile == AscStoreLifecycle.Profile ? AepStorageOperationUse.StoreLifecycle : AepStorageOperationUse.StoreUse;
         var selection = new AepStorageOperationSelection(use,
             new(storage.Storage.ScopeRef.Value, storage.StorageUid, storage.Generation, storage.BindingDigest),
             operation, mapping.Mcp.Server, mapping.Mcp.Tool, storeType, target,
-            profileVersion is null ? null : AscStoreLifecycle.Profile, profileVersion);
+            profile, profileVersion);
         var handles = new List<SecretCapabilityHandle>();
         AepStorageBindingLease? lease = null;
         using var http = transport.CreateConfigurationClient(extension);

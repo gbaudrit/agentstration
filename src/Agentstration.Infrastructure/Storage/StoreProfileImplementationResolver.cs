@@ -93,7 +93,7 @@ internal sealed class StoreProfileImplementationResolver(IResourceStore resource
     private static bool IsLocal(StorageTypeResource type) =>
         type.Governance.ManagedBy is { Kind: ResourceManagementAuthorityKind.Core, Reference: "storage.local" };
 
-    private async Task<(StorageTypeResource StorageType, StorageTypeVersionDescriptor Version, AepManifest? Manifest)> DiscoverBackendAsync(
+    internal async Task<(StorageTypeResource StorageType, StorageTypeVersionDescriptor Version, AepManifest? Manifest)> DiscoverBackendAsync(
         ProtectedStorageContext storage, CancellationToken ct)
     {
         var typeRef = storage.Type.Type;

@@ -52,9 +52,7 @@ internal sealed class StoreAllocationAdapter(StorageAscRemoteAdapter remote, Loc
                 || profile.StoreType == StoreProfileImplementationResolver.RetirableLocal))
                 return await LocalAsync(operation, installation, store, profile, digest, ct);
 
-            var address = new ScopedResourceAddress(owner, store.Namespace, LocatorKind, store.Uid.ToString("N"));
-            var protector = protection.CreateProtector("Agentstration.Stores.Allocation.v1", installation.Value.ToString("N"),
-                owner.Value, store.Uid.ToString("N"), profile.Storage.StorageUid.ToString("N"), profile.Storage.BindingDigest, digest);
+            var (address, protector) = Locator(installation, store, profile, digest);
             using var system = scopes.PushSystem();
             var saved = await resources.GetExactAsync<LocatorMetadata>(address, ct);
             var locator = saved is null ? null : protector.Unprotect(saved.Value.Ciphertext);
@@ -88,6 +86,35 @@ internal sealed class StoreAllocationAdapter(StorageAscRemoteAdapter remote, Loc
         {
             return StoreAllocationObservation.Uncertain;
         }
+    }
+
+    internal async Task<AepStoreOperationTarget> ReadReadyTargetAsync(InstallationUid installation, StoreResource store,
+        StoreProfileSnapshot profile, CancellationToken ct)
+    {
+        var digest = AscStoreLifecycle.ConfigurationDigest(profile.Options);
+        if (store.Status.ProvisioningState != ProvisioningState.Succeeded || !store.Definition.Enabled
+            || store.Provisioning?.ExpectedConfigurationDigest != digest || store.Definition.Storage != profile.Storage
+            || store.Uid == Guid.Empty || installation.Value == Guid.Empty)
+            throw new StoreException("store_allocation_unavailable", "The exact Store allocation is unavailable.", 409);
+
+        var (address, protector) = Locator(installation, store, profile, digest);
+        using var system = scopes.PushSystem();
+        var saved = await resources.GetExactAsync<LocatorMetadata>(address, ct);
+        string? reference;
+        try { reference = saved is null ? null : protector.Unprotect(saved.Value.Ciphertext); }
+        catch (CryptographicException)
+        { throw new StoreException("store_allocation_unavailable", "The previously adopted Store allocation is unavailable.", 409); }
+        return new(installation.Value, address.ScopeRef.Value, store.Uid, digest, profile.Options, reference);
+    }
+
+    private (ScopedResourceAddress Address, IDataProtector Protector) Locator(InstallationUid installation, StoreResource store,
+        StoreProfileSnapshot profile, string digest)
+    {
+        var owner = store.ScopeRef!.Value;
+        var address = new ScopedResourceAddress(owner, store.Namespace, LocatorKind, store.Uid.ToString("N"));
+        var protector = protection.CreateProtector("Agentstration.Stores.Allocation.v1", installation.Value.ToString("N"),
+            owner.Value, store.Uid.ToString("N"), profile.Storage.StorageUid.ToString("N"), profile.Storage.BindingDigest, digest);
+        return (address, protector);
     }
 
     private async Task<bool> MatchLocatorAsync(ScopedResourceAddress address, string? saved, string received,

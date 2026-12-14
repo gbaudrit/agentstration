@@ -193,7 +193,7 @@ public static partial class AepStoreTypeDescriptorValidator
         }
     }
 
-    private static string DigestOperation(string? profile, AepStorageOperationBinding operation)
+    public static string DigestOperation(string? profile, AepStorageOperationBinding operation)
     {
         var wire = JsonSerializer.SerializeToUtf8Bytes(new { profile, operation }, AepProtocol.JsonOptions);
         return Convert.ToHexStringLower(SHA256.HashData(wire));

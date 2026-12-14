@@ -205,6 +205,10 @@ public sealed class ToolProviderAdapter(
             var (descriptor, extension) = await DiscoverAepAsync(provider, cancellationToken);
             var mapping = (descriptor.Contributions.Tools ?? []).FirstOrDefault(value => value.Id == tool.Definition.ExternalId)
                 ?? throw new ToolResolutionException("aep_tool_not_found", $"AEP contribution '{tool.Definition.ExternalId}' was not found.");
+            if ((descriptor.Contributions.StoreTypes ?? []).SelectMany(type => type.Versions)
+                .SelectMany(version => version.NativeOperations.Concat(version.Profiles.SelectMany(profile => profile.Operations)))
+                .Any(operation => operation.Mcp == mapping.Mcp))
+                throw new ToolResolutionException("store_tool_binding_required", "This Store operation requires an admitted Store binding.");
             var server = descriptor.Mcp?.Servers.FirstOrDefault(value => value.Id == mapping.Mcp.Server)
                 ?? throw new ToolResolutionException("aep_mcp_server_not_found", $"AEP MCP server '{mapping.Mcp.Server}' was not found.");
             client = await ConnectHttpAsync(
@@ -409,7 +413,8 @@ public sealed class McpToolInvoker(
     ICurrentRequestContext? requestContext = null,
     Lazy<ISecretInputResolver>? secretInputs = null,
     AepMcpTransport? aepTransport = null,
-    TimeProvider? timeProvider = null) : IToolInvoker
+    TimeProvider? timeProvider = null,
+    IRuntimeBoundToolInvoker? boundTools = null) : IToolInvoker
 {
     public async ValueTask<JsonElement?> InvokeAsync(ToolExecutionContext context, CancellationToken cancellationToken = default) =>
         (await InvokeDetailedAsync(context, cancellationToken)).Output;
@@ -418,6 +423,11 @@ public sealed class McpToolInvoker(
     {
         using var discovery = aepTransport?.BeginDiscoveryOperation(cancellationToken);
         var (tool, provider) = await ResolveAsync(context, cancellationToken);
+        if (context.BoundExposure is not null)
+        {
+            await BoundTools().ValidateAsync(context, cancellationToken);
+            return;
+        }
         using var resolved = await ResolveInputsAsync(context, cancellationToken);
         ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, resolved.Value);
         var externalId = tool.Definition.ExternalId ?? tool.Name;
@@ -471,6 +481,8 @@ public sealed class McpToolInvoker(
         ToolExecutionContext context, DateTimeOffset deadline, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (context.BoundExposure is not null)
+            return new ToolInvocationResult(await BoundTools().InvokeAsync(context, deadline, cancellationToken), null);
         using var resolved = await ResolveInputsAsync(context, cancellationToken);
         ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, resolved.Value);
         if (provider.Definition.Mcp?.Internal == true)
@@ -532,6 +544,8 @@ public sealed class McpToolInvoker(
 
     public async ValueTask<ToolInvocationResult> SimulateDetailedAsync(ToolExecutionContext context, CancellationToken cancellationToken = default)
     {
+        if (context.BoundExposure is not null)
+            throw new ToolResolutionException("bound_tool_simulation_unavailable", "A bound Tool requires admitted execution.");
         var (tool, provider) = await ResolveAsync(context, cancellationToken);
         var arguments = context.Arguments ?? JsonSerializer.SerializeToElement(new { });
         if (provider.Definition.Mcp?.Internal != true)
@@ -556,6 +570,9 @@ public sealed class McpToolInvoker(
             arguments, callerKind, callerId, InvocationContext(context))
         { DefinitionScopeRef = tool.ScopeRef }, cancellationToken), null);
     }
+
+    private IRuntimeBoundToolInvoker BoundTools() => boundTools
+        ?? throw new ToolResolutionException("bound_tool_unavailable", "The protected Tool operation is unavailable.");
 
     private Task<ResolvedSecretInputs> ResolveInputsAsync(ToolExecutionContext context, CancellationToken cancellationToken)
     {
