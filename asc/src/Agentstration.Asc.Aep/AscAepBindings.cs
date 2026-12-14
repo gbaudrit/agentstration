@@ -36,7 +36,9 @@ public sealed class AscAepBindings(IAscAepBindingFactory factory, IHttpContextAc
         AscValidation.Require(canConfigure(caller), "forbidden", "The authenticated caller cannot configure logical bindings.");
         var version = factory.Contributions.SingleOrDefault(c => c.Id == request.ContributionId)?.Versions
             .SingleOrDefault(v => v.Version == request.Version);
-        AscValidation.Require(version is not null && AepStorageProtocol.Digest(version) == request.Digest,
+        var mapping = version?.Asc;
+        AscValidation.Require(mapping is { Profile: AscContract.Profile } && version is not null
+            && AepStorageProtocol.Digest(version) == request.Digest,
             "incompatible_provider", "The requested implementation is not available.");
         AscValidation.Require(request.ExpiresAt > clock.GetUtcNow() && request.ExpiresAt <= clock.GetUtcNow().AddSeconds(30)
             && request.AuthorizationRevision is { Length: 64 } && request.AuthorizationRevision.All(char.IsAsciiHexDigit)
@@ -60,8 +62,8 @@ public sealed class AscAepBindings(IAscAepBindingFactory factory, IHttpContextAc
         var binding = await factory.CreateAsync(request, caller, cancellationToken);
         AscValidation.Require(binding.Store == store, "invalid_policy", "The provider changed the logical target.");
         AscValidation.Policy(binding.Policy);
-        AscValidation.Require(binding.Provider.ProviderId == version.Asc.ProviderId
-            && binding.Provider.ProviderVersion == version.Asc.ProviderVersion
+        AscValidation.Require(binding.Provider.ProviderId == mapping.ProviderId
+            && binding.Provider.ProviderVersion == mapping.ProviderVersion
             && AepSchemaDigest.Compute(binding.Provider.ConfigurationSchema) == version.SchemaDigest,
             "incompatible_provider", "The provider identity or schema differs from its immutable contribution.");
         AscValidation.Require((!binding.Policy.CanList || version.Capabilities.List)

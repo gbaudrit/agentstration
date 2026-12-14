@@ -16,21 +16,22 @@ public sealed class StorageDescriptorTests
         var version = copy.Contributions.StorageTypes!.Single().Versions.Single();
         Assert.AreEqual(AepStorageProtocol.Digest(original), AepStorageProtocol.Digest(version));
         Assert.IsTrue(version.ConfigurationSchema.GetProperty("properties").TryGetProperty("Backend_KEY", out _));
-        Assert.AreNotEqual(AepStorageProtocol.Digest(original), AepStorageProtocol.Digest(original with { Asc = original.Asc with { ProviderVersion = "2.0" } }));
+        Assert.AreNotEqual(AepStorageProtocol.Digest(original), AepStorageProtocol.Digest(original with { Asc = original.Asc! with { ProviderVersion = "2.0" } }));
     }
 
     [TestMethod]
     public void ContractIdentityRevisionAndExposureAreExplicitAndValidated()
     {
         var version = Version();
+        var validMapping = version.Asc!;
         foreach (var mapping in new[]
         {
-            version.Asc with { Contract = "agentstration.storage.contracts.mcp.v2" },
-            version.Asc with { Contract = "" },
-            version.Asc with { Revision = "2.0" },
-            version.Asc with { Revision = "1.1" },
-            version.Asc with { McpProtocolVersion = "unknown" },
-            version.Asc with { Profile = "asc.documents/1" }
+            validMapping with { Contract = "agentstration.storage.contracts.mcp.v2" },
+            validMapping with { Contract = "" },
+            validMapping with { Revision = "2.0" },
+            validMapping with { Revision = "1.1" },
+            validMapping with { McpProtocolVersion = "unknown" },
+            validMapping with { Profile = "asc.documents/1" }
         })
             Assert.IsNotEmpty(AepStorageDescriptorValidator.Validate(Manifest(version with { Asc = mapping })));
         Assert.IsNotEmpty(AepStorageDescriptorValidator.Validate(Manifest(version with { Asc = null! })));
@@ -44,7 +45,7 @@ public sealed class StorageDescriptorTests
         var version = Version();
         Assert.IsNotEmpty(AepStorageDescriptorValidator.Validate(Manifest(version with { SchemaDigest = "sha256:wrong" })));
         Assert.IsNotEmpty(AepStorageDescriptorValidator.Validate(Manifest(version with { Capabilities = version.Capabilities with { StableVersions = true } })));
-        Assert.IsNotEmpty(AepStorageDescriptorValidator.Validate(Manifest(version with { Asc = version.Asc with { McpServer = "foreign" } })));
+        Assert.IsNotEmpty(AepStorageDescriptorValidator.Validate(Manifest(version with { Asc = version.Asc! with { McpServer = "foreign" } })));
         Assert.IsNotEmpty(AepStorageDescriptorValidator.Validate(Manifest(version with { Limits = version.Limits with { MaximumReadBytes = 65537 } })));
     }
 

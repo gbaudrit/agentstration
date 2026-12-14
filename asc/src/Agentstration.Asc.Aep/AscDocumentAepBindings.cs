@@ -34,7 +34,7 @@ public sealed class AscDocumentAepBindings(IAscDocumentAepBindingFactory factory
         var subject = Subject(caller);
         AscValidation.Require(canConfigure(caller), "forbidden", "The caller cannot configure document bindings.");
         var version = factory.Contributions.SingleOrDefault(c => c.Id == request.ContributionId)?.Versions.SingleOrDefault(v => v.Version == request.Version);
-        AscValidation.Require(version?.Documents is not null && version.Asc.Profile == AscDocuments.Profile
+        AscValidation.Require(version?.Documents is not null && version.Asc?.Profile == AscDocuments.Profile
             && AepStorageProtocol.Digest(version) == request.Digest, "incompatible_provider", "The exact document contribution is unavailable.");
         var now = clock.GetUtcNow();
         var deadline = now.Add(limits.DocumentBindingLifetime);
