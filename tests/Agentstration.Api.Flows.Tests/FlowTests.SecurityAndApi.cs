@@ -318,7 +318,7 @@ public sealed partial class FlowTests
             RuntimeCapabilityVersion = "1.0",
             ExecutionMaterialVersion = RuntimeExecutionMaterialVersions.V1,
             ExecutionMaterialId = $"flow-run:{pending.Value.Id}",
-            ExecutionMaterialDigest = "sha256:test",
+            ExecutionMaterialDigest = AwpRunIdentityProof.Flow(pending.Value),
             State = RuntimeAssignmentState.Pending,
             CreatedAt = Now,
             UpdatedAt = Now

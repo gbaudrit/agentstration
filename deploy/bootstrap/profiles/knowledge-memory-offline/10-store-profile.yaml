@@ -1,0 +1,20 @@
+apiVersion: agentstration.io/v1
+kind: StoreProfileDefinition
+metadata:
+  name: investigation-content
+definition:
+  displayName: Investigation content
+  description: Durable information on the example local Storage.
+  storage:
+    name: investigation-storage
+  storeType: local-content
+  storeTypeVersion: 1.0.0
+  options: {}
+  operations:
+    - operation: store.ensure
+      profile: asc.store/1
+      profileVersion: 1.0.0
+    - operation: store.inspect
+      profile: asc.store/1
+      profileVersion: 1.0.0
+  publish: 1.0.0

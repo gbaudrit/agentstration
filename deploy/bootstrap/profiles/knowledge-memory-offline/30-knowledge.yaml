@@ -1,0 +1,20 @@
+apiVersion: agentstration.io/v1
+kind: Knowledge
+metadata:
+  name: investigations
+definition:
+  publish: 1.0.0
+  content:
+    displayName: Investigation information
+    units:
+      - key: documentation
+        description: Common reference material
+        required: true
+        requirements:
+          operations: []
+      - key: observations
+        description: Material retained for an individual investigation
+        required: true
+        requirements:
+          operations: []
+          requiredIsolation: perInitiatorRun

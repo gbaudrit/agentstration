@@ -1,0 +1,31 @@
+apiVersion: agentstration.io/v1
+kind: KnowledgeBinding
+metadata:
+  name: investigations-local
+definition:
+  knowledge:
+    name: investigations
+  version: 1.0.0
+  policy:
+    visibility: shared
+    lifetime: durable
+    isolation: perInitiatorRun
+  units:
+    - unit: documentation
+      operations: []
+      existingStore:
+        name: common-documentation
+      storePolicy:
+        visibility: shared
+        lifetime: durable
+        isolation: none
+    - unit: observations
+      operations: []
+      storeProfile:
+        definition:
+          name: investigation-content
+        version: 1.0.0
+      storePolicy:
+        visibility: shared
+        lifetime: durable
+        isolation: perInitiatorRun
