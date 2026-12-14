@@ -1,0 +1,58 @@
+using Agentstration.Api.Contracts;
+using Agentstration.Knowledge.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.Resources;
+using Agentstration.Web.Security;
+
+namespace Agentstration.Knowledge.Api.Internal;
+
+internal static class KnowledgeBindingEndpoints
+{
+    internal static void Map(RouteGroupBuilder group)
+    {
+        group.MapGet("/", (int? skip, int? take, HttpRequest http, KnowledgeBindingService service, CancellationToken ct) =>
+            KnowledgeProjectionEndpoints.ExecuteAsync(async () =>
+            {
+                var offset = skip ?? 0;
+                var limit = take ?? 50;
+                if (offset < 0 || limit is < 1 or > 100)
+                    throw new KnowledgeProjectionException("knowledge_binding_page_invalid", "The requested Knowledge binding page is invalid.");
+                var page = await service.ListAsync(offset, limit + 1, ct);
+                var next = page.Count > limit ? $"{http.Path}?skip={checked(offset + limit)}&take={limit}" : null;
+                return Results.Ok(new PagedResponse<KnowledgeBindingResource>(page.Take(limit).Select(item => item.Value).ToArray(), next));
+            })).Produces<PagedResponse<KnowledgeBindingResource>>().WithSummary("List visible Knowledge bindings")
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapPost("/", (CreateKnowledgeBindingRequest body, HttpResponse http, KnowledgeBindingService service, CancellationToken ct) =>
+            KnowledgeProjectionEndpoints.ExecuteAsync(async () => Result(await service.CreateAsync(body, ct), http, StatusCodes.Status201Created)))
+            .Produces<KnowledgeBindingResource>(StatusCodes.Status201Created).WithSummary("Create a local Knowledge binding")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapGet("/{name}", (string scopeRef, string? resourceNamespace, string name, HttpResponse http,
+            KnowledgeBindingService service, CancellationToken ct) => KnowledgeProjectionEndpoints.ExecuteAsync(async () =>
+                Result(await service.GetAsync(Address(scopeRef, resourceNamespace, name), ct), http)))
+            .Produces<KnowledgeBindingResource>().WithSummary("Read an exact Knowledge binding")
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapPut("/{name}", (string scopeRef, string? resourceNamespace, string name, KnowledgeBindingDefinition body,
+            HttpContext http, KnowledgeBindingService service, CancellationToken ct) => KnowledgeProjectionEndpoints.ExecuteAsync(async () =>
+                Result(await service.UpdateAsync(Address(scopeRef, resourceNamespace, name), body,
+                    http.Request.Headers.IfMatch.FirstOrDefault(), ct), http.Response)))
+            .Produces<KnowledgeBindingResource>().WithSummary("Update the selected units and adopted Knowledge version")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapGet("/{name}/readiness", (string scopeRef, string? resourceNamespace, string name, KnowledgeBindingService service,
+            CancellationToken ct) => KnowledgeProjectionEndpoints.ExecuteAsync(async () =>
+            {
+                var stored = await service.GetAsync(Address(scopeRef, resourceNamespace, name), ct);
+                var (_, status) = await service.ValidateAsync(stored.Value, ct);
+                return Results.Ok(status);
+            })).Produces<KnowledgeBindingStatus>().WithSummary("Check unit readiness without accessing or provisioning content")
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+    }
+
+    internal static ScopedResourceAddress Address(string scope, string? ns, string name) =>
+        new(ResourceScopeRef.Parse(scope), ResourceNamespace.Parse(ns), KnowledgeKinds.Binding, name);
+
+    private static IResult Result(StoredResource<KnowledgeBindingResource> stored, HttpResponse http, int status = StatusCodes.Status200OK)
+    {
+        http.Headers.ETag = stored.ETag;
+        return Results.Json(stored.Value, statusCode: status);
+    }
+}

@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
+using Agentstration.Stores;
 
 namespace Agentstration.Management.Tests;
 
@@ -57,5 +58,46 @@ public sealed class KnowledgeDefinitionApiTests : ModelManagementApiTestBase
             $"/api/knowledge/development-project/versions/{version}?scopeRef=%2Finstance");
         request.Headers.TryAddWithoutValidation("If-Match", etag);
         return await client.SendAsync(request);
+    }
+
+    [TestMethod]
+    public async Task LocalBindingReportsMissingRequiredUnitAndRejectsPrivateOrUnknownTargets()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
+        var definition = new KnowledgeDefinition("Projects",
+        [
+            new("documentation", "Project documentation", true, new([])),
+            new("preferences", "Optional preferences", false, new([]))
+        ]);
+        using var created = await client.PostAsJsonAsync("/api/knowledge",
+            new CreateKnowledgeRequest("development-project", definition, ResourceScopeRef.Instance));
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
+        using var published = await PublishAsync(client, "1.0.0", created.Headers.ETag!.ToString());
+        var version = (await published.Content.ReadFromJsonAsync<KnowledgeVersionResource>())!;
+        var policy = new StoreBindingPolicy(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.PerInitiatorIdentity);
+        var binding = new KnowledgeBindingDefinition(KnowledgeDefinitionService.Reference(version), policy, []);
+        using var first = await client.PostAsJsonAsync("/api/knowledge-bindings",
+            new CreateKnowledgeBindingRequest("project-alpha", binding, ResourceScopeRef.Instance));
+        Assert.AreEqual(HttpStatusCode.Created, first.StatusCode, await first.Content.ReadAsStringAsync());
+        using var second = await client.PostAsJsonAsync("/api/knowledge-bindings",
+            new CreateKnowledgeBindingRequest("project-beta", binding, ResourceScopeRef.Instance));
+        Assert.AreEqual(HttpStatusCode.Created, second.StatusCode, await second.Content.ReadAsStringAsync());
+        Assert.AreNotEqual((await first.Content.ReadFromJsonAsync<KnowledgeBindingResource>())!.Uid,
+            (await second.Content.ReadFromJsonAsync<KnowledgeBindingResource>())!.Uid);
+        var status = await client.GetFromJsonAsync<KnowledgeBindingStatus>("/api/knowledge-bindings/project-alpha/readiness?scopeRef=%2Finstance");
+        Assert.IsFalse(status!.CanInstantiate);
+        Assert.HasCount(2, status.Units);
+        Assert.IsTrue(status.Units.All(unit => unit.Readiness == KnowledgeUnitReadiness.Unbound));
+
+        using var privateBinding = await client.PostAsJsonAsync("/api/knowledge-bindings", new CreateKnowledgeBindingRequest(
+            "private-project", binding with { Policy = policy with { Visibility = StoreVisibility.Private } }, ResourceScopeRef.Instance));
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, privateBinding.StatusCode);
+
+        using var invalidTarget = await client.PostAsJsonAsync("/api/knowledge-bindings", new CreateKnowledgeBindingRequest("foreign-target",
+            binding with { Units = [new(version.Units[0].Uid, [], DataSource: new(new(ResourceScopeRef.Instance, ResourceNamespace.Default,
+                "DataSource", "unavailable"), Guid.NewGuid(), 1))] }, ResourceScopeRef.Instance));
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, invalidTarget.StatusCode);
     }
 }

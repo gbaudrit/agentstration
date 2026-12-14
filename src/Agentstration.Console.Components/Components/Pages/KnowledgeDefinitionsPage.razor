@@ -68,6 +68,8 @@
                     @foreach (var unit in published.Units) { <li><strong>@unit.Definition.Key</strong> · @unit.Definition.Description</li> }
                 </ul>
             </FormSection>
+            <KnowledgeLocalBindings @key="published.Uid" Publication="published" Owner="Owner"
+                CanEdit="@Context.HasPermission(AuthorizationPermissions.ResourcesWrite)" />
         }
     }
 </FormSection>

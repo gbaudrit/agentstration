@@ -63,7 +63,7 @@ public static class ResourceScopePolicy
         "Vault" or "Secret" or "Parameter" or "ConnectedServiceType" or "ConnectedService"
             or "ConnectedServiceOperationType" or "ConnectedServiceOperation"
             or "FunctionKind" or "TransformationFunction" or "StorageType" or "Storage" or "Store" or "StoreProfileDefinition"
-            or "StoreProfileVersion" or "DataMaterialization" or "Projection" or "Knowledge" or "KnowledgeVersion" or "KnowledgeInstance"
+            or "StoreProfileVersion" or "DataMaterialization" or "Projection" or "Knowledge" or "KnowledgeVersion" or "KnowledgeBinding" or "KnowledgeInstance"
             or "Schema" or "SchemaVersion" or "DataSource"
             or "KnowledgeToolExposureVersion" or "DataSourceProfile" or "DataSourceProfileRevision" or "DataSourceQuery" or "DataSourceQueryVersion" or "KnowledgeSource" => InstanceTenantWorkspace,
         "ToolProvider" or "Tool" or "ToolSet" or "ToolSetVersion" or "ToolDefinition" or "ToolDefinitionVersion" => InstanceTenantWorkspace,

@@ -7,6 +7,7 @@ public static class KnowledgeKinds
 {
     public const string Knowledge = "Knowledge";
     public const string Version = "KnowledgeVersion";
+    public const string Binding = "KnowledgeBinding";
     public const string Instance = "KnowledgeInstance";
 }
 

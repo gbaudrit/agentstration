@@ -1,0 +1,214 @@
+@using Agentstration.Api.Contracts
+@using Agentstration.DataSources.Contracts
+@using Agentstration.Knowledge.Contracts
+@using Agentstration.Stores
+@implements IDisposable
+@inject KnowledgeDefinitionsApiClient Client
+@inject IStoresClient Stores
+@inject IDataSourcesClient Sources
+@inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Localizer
+
+<FormSection Title="@T("Title")">
+    @if (error) { <p role="alert">@T("Error")</p> }
+    <FormField Label="@T("Name")"><ClearableText @bind-Value="name" @bind-Value:after="Reset" Disabled="@busy" /></FormField>
+    <button type="button" class="button-secondary" disabled="@(busy || string.IsNullOrWhiteSpace(name))" @onclick="ReadAsync">@T("Read")</button>
+    <FormGrid>
+        <FormField Label="@T("Isolation")">
+            <ClearableSelect TValue="InitiatorIsolationMode" @bind-Value="isolation" Disabled="@(busy || !CanEdit)">
+                @foreach (var value in Enum.GetValues<InitiatorIsolationMode>())
+                {
+                    <option value="@value">@T(value.ToString())</option>
+                }
+            </ClearableSelect>
+        </FormField>
+        <FormField Label="@T("Context")">
+            <ClearableSelect TValue="LogicalContextKind?" @bind-Value="contextScope" Disabled="@(busy || !CanEdit)">
+                <option value="">@T("Durable")</option>
+                @foreach (var value in Enum.GetValues<LogicalContextKind>())
+                {
+                    <option value="@value">@T(value.ToString())</option>
+                }
+            </ClearableSelect>
+        </FormField>
+    </FormGrid>
+    @foreach (var draft in drafts)
+    {
+        <FormSection @key="draft.Unit.Uid" Title="@draft.Unit.Definition.Key">
+            <p>@draft.Unit.Definition.Description</p>
+            <FormGrid>
+                <FormField Label="@T("Target")">
+                    <ClearableSelect TValue="Guid?" @bind-Value="draft.Target" Disabled="@(busy || !CanEdit)">
+                        <option value="">@T("Unbound")</option>
+                        @if (draft.Saved?.StoreProfile is { } retained)
+                        {
+                            <option value="@retained.Uid">@T("RetainedProfile")</option>
+                        }
+                        @foreach (var source in sources)
+                        {
+                            <option value="@source.Uid">@T("DataSource") · @source.Definition.DisplayName · @source.Namespace/@source.Name</option>
+                        }
+                        @foreach (var store in stores)
+                        {
+                            <option value="@store.Uid">@T("Store") · @store.Definition.DisplayName · @store.Namespace/@store.Name</option>
+                        }
+                        @foreach (var profile in profiles)
+                        {
+                            <option value="@profile.Uid">@T("Profile") · @profile.Definition.DisplayName · @profile.Namespace/@profile.Name</option>
+                        }
+                    </ClearableSelect>
+                </FormField>
+                @if (profiles.Any(profile => profile.Uid == draft.Target))
+                {
+                    <FormField Label="@T("Version")"><ClearableText @bind-Value="draft.Version" Disabled="@(busy || !CanEdit)" /></FormField>
+                }
+            </FormGrid>
+            @if (draft.Target is not null)
+            {
+                @foreach (var operation in draft.Unit.Definition.Requirements.Operations)
+                {
+                    <label class="inline-field">
+                        <input type="checkbox" checked="@draft.Operations.Contains(operation)" disabled="@(busy || !CanEdit)"
+                            @onchange="args => Select(draft, operation, (bool)args.Value!)" /> @operation.Operation
+                    </label>
+                }
+            }
+            @if (status?.Units.SingleOrDefault(unit => unit.UnitUid == draft.Unit.Uid) is { } unitStatus)
+            {
+                <p>@T(unitStatus.Readiness.ToString())</p>
+            }
+        </FormSection>
+    }
+    @if (status is not null) { <p role="status">@T(status.CanInstantiate ? "Ready" : "Incomplete")</p> }
+    @if (CanEdit)
+    {
+        <FormActions>
+            <button type="button" class="button-primary" disabled="@(busy || string.IsNullOrWhiteSpace(name))" @onclick="SaveAsync">@T("Save")</button>
+        </FormActions>
+    }
+</FormSection>
+
+@code {
+    [Parameter, EditorRequired] public KnowledgeVersionResource Publication { get; set; } = null!;
+    [Parameter, EditorRequired] public ResourceScopeRef Owner { get; set; }
+    [Parameter] public bool CanEdit { get; set; }
+    private readonly CancellationTokenSource cancellation = new();
+    private IReadOnlyList<DataSourceResource> sources = [];
+    private IReadOnlyList<StoreResource> stores = [];
+    private IReadOnlyList<StoreProfileDefinitionResource> profiles = [];
+    private IReadOnlyList<UnitDraft> drafts = [];
+    private ResourceSnapshot<KnowledgeBindingResource>? saved;
+    private KnowledgeBindingStatus? status;
+    private InitiatorIsolationMode isolation;
+    private LogicalContextKind? contextScope;
+    private string name = "";
+    private bool busy, error;
+    private string T(string key) => Localizer["Bindings." + key].Value;
+    private ScopedResourceAddress Address => new(Owner, Publication.Namespace, KnowledgeKinds.Binding, name.Trim());
+    private KnowledgeVersionReference Version => new(Exact(Publication), Publication.Uid, Publication.Digest);
+
+    protected override Task OnInitializedAsync() => ExecuteAsync(async ct =>
+    {
+        drafts = Publication.Units.Select(unit => new UnitDraft(unit)).ToArray();
+        sources = (await Sources.GetAsync(ct)).Where(source => source.Definition.Enabled).ToArray();
+        stores = (await LoadAllAsync(Stores.ListAsync, ct)).Where(store => store.Definition.Enabled
+            && store.Status.ProvisioningState == ProvisioningState.Succeeded && store.Provisioning?.Policy?.Visibility != StoreVisibility.Private).ToArray();
+        profiles = (await LoadAllAsync(Stores.ListProfilesAsync, ct)).Where(profile => profile.Definition.Enabled).ToArray();
+    });
+
+    private async Task ReadAsync()
+    {
+        await ExecuteAsync(async ct =>
+        {
+            var found = await Client.GetBindingAsync(Address, ct);
+            saved = found;
+            var definition = found.Value.Definition;
+            isolation = definition.Policy.Isolation;
+            contextScope = definition.Policy.ContextScope;
+            drafts = Publication.Units.Select(unit => new UnitDraft(unit, definition.Units.SingleOrDefault(item => item.UnitUid == unit.Uid))).ToArray();
+            status = await Client.GetBindingStatusAsync(Address, ct);
+        });
+    }
+
+    private Task SaveAsync() => ExecuteAsync(async ct =>
+    {
+        var units = new List<KnowledgeUnitBinding>();
+        foreach (var draft in drafts)
+        {
+            if (draft.Target is not { } target) continue;
+            var operations = draft.Unit.Definition.Requirements.Operations.Where(draft.Operations.Contains).ToArray();
+            if (sources.SingleOrDefault(source => source.Uid == target) is { } source)
+                units.Add(new(draft.Unit.Uid, operations, DataSource: new(Exact(source), source.Uid, source.Generation)));
+            else if (stores.SingleOrDefault(store => store.Uid == target) is { } store)
+                units.Add(new(draft.Unit.Uid, operations, ExistingStore: new(Exact(store), store.Uid), StorePolicy: store.Provisioning?.Policy is { } inherited
+                    ? Policy(inherited.ContextScope, inherited.Isolation) : Policy(null, InitiatorIsolationMode.None)));
+            else if (profiles.SingleOrDefault(profile => profile.Uid == target) is { } profile)
+            {
+                var published = await Stores.GetProfileVersionAsync(Exact(profile), draft.Version.Trim(), ct);
+                var policy = Policy(contextScope, draft.Unit.Definition.Requirements.RequiredIsolation ?? isolation)
+                    with { MinimumRemoval = draft.Unit.Definition.Requirements.MinimumRemoval };
+                units.Add(new(draft.Unit.Uid, operations, StoreProfile: new(Exact(published), published.Uid, published.Digest), StorePolicy: policy));
+            }
+            else if (draft.Saved is { } existing && existing.StoreProfile?.Uid == target)
+                units.Add(existing with { Operations = operations });
+            else throw new InvalidOperationException("The selected unit target is unavailable.");
+        }
+        var binding = new KnowledgeBindingDefinition(Version, Policy(contextScope, isolation), units);
+        saved = await Client.SaveBindingAsync(new(Address.Name, binding, Owner, Address.Namespace),
+            saved is null ? null : Address, saved?.ETag, ct);
+        status = await Client.GetBindingStatusAsync(Address, ct);
+    });
+
+    private void Reset()
+    {
+        saved = null;
+        status = null;
+        isolation = InitiatorIsolationMode.None;
+        contextScope = null;
+        drafts = Publication.Units.Select(unit => new UnitDraft(unit)).ToArray();
+    }
+
+    private static StoreBindingPolicy Policy(LogicalContextKind? scope, InitiatorIsolationMode mode) =>
+        new(StoreVisibility.Shared, scope is null ? StoreLifetime.Durable : StoreLifetime.Contextual, mode, scope);
+
+    private static void Select(UnitDraft draft, StoreOperationRequirement operation, bool selected)
+    {
+        if (selected) draft.Operations.Add(operation);
+        else draft.Operations.Remove(operation);
+    }
+
+    private static ScopedResourceAddress Exact(Resource resource) =>
+        new(resource.ScopeRef!.Value, resource.Namespace, resource.Kind, resource.Name);
+
+    private static async Task<IReadOnlyList<T>> LoadAllAsync<T>(Func<int, int, CancellationToken, Task<PagedResponse<T>>> list, CancellationToken ct)
+    {
+        var result = new List<T>();
+        for (var skip = 0; ; skip += 100)
+        {
+            var page = await list(skip, 100, ct);
+            result.AddRange(page.Value);
+            if (page.NextLink is null || page.Value.Count == 0) return result;
+        }
+    }
+
+    private async Task ExecuteAsync(Func<CancellationToken, Task> action)
+    {
+        busy = true;
+        error = false;
+        try { await action(cancellation.Token); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or ArgumentException or InvalidOperationException)
+        { error = true; }
+        finally { busy = false; }
+    }
+
+    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
+
+    private sealed class UnitDraft(KnowledgeUnit unit, KnowledgeUnitBinding? saved = null)
+    {
+        public KnowledgeUnit Unit { get; } = unit;
+        public KnowledgeUnitBinding? Saved { get; } = saved;
+        public Guid? Target { get; set; } = saved?.DataSource?.Uid ?? saved?.ExistingStore?.Uid ?? saved?.StoreProfile?.Uid;
+        public string Version { get; set; } = "1.0.0";
+        public HashSet<StoreOperationRequirement> Operations { get; } = new(saved?.Operations ?? []);
+    }
+}

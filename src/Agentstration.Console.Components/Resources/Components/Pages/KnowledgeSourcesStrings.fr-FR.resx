@@ -262,4 +262,31 @@
   <data name="Definitions.ReadVersion" xml:space="preserve"><value>Consulter la version</value></data>
   <data name="Definitions.Publish" xml:space="preserve"><value>Publier la version</value></data>
   <data name="Definitions.Error" xml:space="preserve"><value>L’action sur les connaissances a échoué.</value></data>
+  <data name="Bindings.Title" xml:space="preserve"><value>Liaisons locales de connaissances</value></data>
+  <data name="Bindings.Name" xml:space="preserve"><value>Nom de la liaison</value></data>
+  <data name="Bindings.Read" xml:space="preserve"><value>Charger la liaison</value></data>
+  <data name="Bindings.Isolation" xml:space="preserve"><value>Isolation par initiateur</value></data>
+  <data name="Bindings.Context" xml:space="preserve"><value>Durée de vie et contexte</value></data>
+  <data name="Bindings.None" xml:space="preserve"><value>Mutualisé entre initiateurs</value></data>
+  <data name="Bindings.PerInitiatorIdentity" xml:space="preserve"><value>Par initiateur</value></data>
+  <data name="Bindings.PerInitiatorRun" xml:space="preserve"><value>Par déclenchement</value></data>
+  <data name="Bindings.Durable" xml:space="preserve"><value>Durable</value></data>
+  <data name="Bindings.Interaction" xml:space="preserve"><value>Interaction</value></data>
+  <data name="Bindings.Work" xml:space="preserve"><value>Dossier de travail</value></data>
+  <data name="Bindings.FlowRun" xml:space="preserve"><value>Exécution de flow</value></data>
+  <data name="Bindings.RuntimeRun" xml:space="preserve"><value>Exécution d’agent</value></data>
+  <data name="Bindings.Target" xml:space="preserve"><value>Cible de l’unité</value></data>
+  <data name="Bindings.DataSource" xml:space="preserve"><value>Source de données</value></data>
+  <data name="Bindings.Store" xml:space="preserve"><value>Store existant</value></data>
+  <data name="Bindings.Profile" xml:space="preserve"><value>Profil de Store</value></data>
+  <data name="Bindings.RetainedProfile" xml:space="preserve"><value>Publication de profil de Store adoptée</value></data>
+  <data name="Bindings.Version" xml:space="preserve"><value>Version exacte du profil</value></data>
+  <data name="Bindings.Unbound" xml:space="preserve"><value>Sans liaison</value></data>
+  <data name="Bindings.Direct" xml:space="preserve"><value>Acquisition directe</value></data>
+  <data name="Bindings.Borrowed" xml:space="preserve"><value>Store emprunté</value></data>
+  <data name="Bindings.NeedsProvisioning" xml:space="preserve"><value>Store à provisionner</value></data>
+  <data name="Bindings.Ready" xml:space="preserve"><value>Prêt à instancier.</value></data>
+  <data name="Bindings.Incomplete" xml:space="preserve"><value>Une unité obligatoire est sans cible.</value></data>
+  <data name="Bindings.Save" xml:space="preserve"><value>Enregistrer la liaison</value></data>
+  <data name="Bindings.Error" xml:space="preserve"><value>Impossible de charger ou d’enregistrer la liaison locale de connaissances.</value></data>
 </root>

@@ -25,6 +25,17 @@ public sealed class KnowledgeDefinitionsApiClient(HttpClient http)
     public Task<ResourceSnapshot<KnowledgeVersionResource>> ReadVersionAsync(ScopedResourceAddress address, string version, CancellationToken ct) =>
         SendAsync<KnowledgeVersionResource>(HttpMethod.Get, Path(address, version), null, null, ct);
 
+    public Task<ResourceSnapshot<KnowledgeBindingResource>> GetBindingAsync(ScopedResourceAddress address, CancellationToken ct) =>
+        SendAsync<KnowledgeBindingResource>(HttpMethod.Get, BindingPath(address), null, null, ct);
+
+    public Task<ResourceSnapshot<KnowledgeBindingResource>> SaveBindingAsync(CreateKnowledgeBindingRequest request,
+        ScopedResourceAddress? address, string? etag, CancellationToken ct) => address is { } exact
+        ? SendAsync<KnowledgeBindingResource>(HttpMethod.Put, BindingPath(exact), request.Definition, etag, ct)
+        : SendAsync<KnowledgeBindingResource>(HttpMethod.Post, "api/knowledge-bindings", request, null, ct);
+
+    public Task<KnowledgeBindingStatus> GetBindingStatusAsync(ScopedResourceAddress address, CancellationToken ct) =>
+        ApiResponse.ReadAsync<KnowledgeBindingStatus>(http, BindingPath(address, "/readiness"), ct);
+
     private async Task<ResourceSnapshot<T>> SendAsync<T>(HttpMethod method, string path, object? body, string? etag, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(method, path);
@@ -41,4 +52,7 @@ public sealed class KnowledgeDefinitionsApiClient(HttpClient http)
         var suffix = version is null ? "" : "/versions/" + Uri.EscapeDataString(version);
         return $"api/knowledge/{Uri.EscapeDataString(address.Name)}{suffix}?scopeRef={Uri.EscapeDataString(address.ScopeRef.Value)}&resourceNamespace={Uri.EscapeDataString(address.Namespace.Value)}";
     }
+
+    private static string BindingPath(ScopedResourceAddress address, string suffix = "") =>
+        $"api/knowledge-bindings/{Uri.EscapeDataString(address.Name)}{suffix}?scopeRef={Uri.EscapeDataString(address.ScopeRef.Value)}&resourceNamespace={Uri.EscapeDataString(address.Namespace.Value)}";
 }

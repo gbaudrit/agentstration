@@ -128,16 +128,18 @@ internal static class KnowledgeProjectionEndpoints
             var status = exception.Code switch
             {
                 "knowledge_projection_not_found" or "knowledge_projection_source_not_found" or "projection_definition_not_found"
-                    or "knowledge_definition_not_found" => 404,
+                    or "knowledge_definition_not_found" or "knowledge_binding_unavailable" => 404,
                 "knowledge_projection_activation_conflict" or "knowledge_projection_idempotency_conflict" => 409,
                 "knowledge_projection_capacity" => 429,
                 "knowledge_projection_publication_pending" => 503,
-                "projection_access_denied" or "knowledge_version_unavailable" => 403,
+                "projection_access_denied" or "knowledge_version_unavailable" or "knowledge_target_denied" => 403,
                 _ => 422
             };
             return Problem(exception.Code, "Invalid Knowledge projection", status, exception.Message);
         }
         catch (KnowledgeSourceValidationException exception) { return Problem(exception.Code, "Invalid Projection definition", 422, exception.Message); }
+        catch (Agentstration.Stores.StoreException exception)
+        { return Problem(exception.Code, "Invalid Store binding", exception.Status, exception.Message); }
         catch (ResourceScopeAccessDeniedException exception)
         { return Problem("resource-scope-access-denied", "Resource scope access denied", 403, exception.Message); }
         catch (ResourceConcurrencyException exception)
