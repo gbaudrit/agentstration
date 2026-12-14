@@ -25,6 +25,7 @@ public sealed class KnowledgeProjectionException(string code, string message, Ex
 public interface IKnowledgeProjectionInputResolver
 {
     Task ReleaseAsync(KnowledgeProjectionInputEvidence evidence, CancellationToken cancellationToken) => Task.CompletedTask;
+    Task AuthorizeDeliveryAsync(ResourceScopeRef scope, KnowledgeProjectionInputEvidence evidence, CancellationToken ct) => Task.CompletedTask;
 
     Task<ResolvedKnowledgeDataSourceBinding> ResolveDependencyAsync(
         ResourceScopeRef ownerScope,
@@ -640,14 +641,23 @@ public sealed class KnowledgeProjectionService(
         CancellationToken cancellationToken)
     {
         var administrative = KnowledgeOperationalRead.AdministrativeContext(requestContext);
+        var callerScope = KnowledgeOperationalRead.AdministrativeScope(requestContext);
         var context = administrative ?? RequireContext();
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsRead, cancellationToken);
-        using var operational = administrative is null ? null : requestScopes.Push(context);
-        var stored = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeProjectionResource>(ScopedResourceAddress.Create(
-            ResourceScopeRef.Workspace(context.WorkspaceId), @namespace, KnowledgeResourceKinds.KnowledgeProjection, id),
-            cancellationToken)) ?? throw Error("knowledge_projection_not_found", $"Knowledge projection '{id}' was not found.");
-        if (stored.Value.Projection is not null && stored.Value.CreatedBy != context.PrincipalId)
-            throw Error("projection_access_denied", "The Projection run is unavailable to this caller.");
+        var workspace = ResourceScopeRef.Workspace(context.WorkspaceId);
+        StoredResource<KnowledgeProjectionResource> stored;
+        using (administrative is null ? null : requestScopes.Push(context))
+            stored = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeProjectionResource>(ScopedResourceAddress.Create(
+                workspace, @namespace, KnowledgeResourceKinds.KnowledgeProjection, id),
+                cancellationToken)) ?? throw Error("knowledge_projection_not_found", $"Knowledge projection '{id}' was not found.");
+        if (stored.Value.Projection is not null)
+        {
+            if (stored.Value.CreatedBy != context.PrincipalId || stored.Value.LogicalScopeRef != callerScope)
+                throw Error("projection_access_denied", "The Projection run is unavailable to this caller.");
+            if (stored.Value.State == KnowledgeProjectionState.Succeeded)
+                foreach (var evidence in stored.Value.Inputs)
+                    await inputs.AuthorizeDeliveryAsync(callerScope ?? workspace, evidence, cancellationToken);
+        }
         return stored;
     }
 

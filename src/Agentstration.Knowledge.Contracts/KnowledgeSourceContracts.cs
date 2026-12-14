@@ -79,6 +79,7 @@ public sealed record KnowledgeDataSourceBinding
     public ResourceReference? AcquisitionTarget { get; init; }
     public KnowledgeFlowTarget? TransformationFlow { get; init; }
     public JsonElement Configuration { get; init; } = JsonSerializer.SerializeToElement(new { });
+    public JsonElement AcquisitionParameters { get; init; } = JsonSerializer.SerializeToElement(new { });
     public IReadOnlyList<FlowCompositionCall> Transformations { get; init; } = [];
     public bool Required { get; init; } = true;
     public TimeSpan? MaximumAge { get; init; }

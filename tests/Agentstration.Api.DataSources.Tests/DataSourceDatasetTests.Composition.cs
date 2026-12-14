@@ -55,6 +55,37 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsNull(result.SnapshotName);
         Assert.AreEqual(acquired.Uid, result.Inputs.Single().AcquisitionUid);
         Assert.AreEqual("direct result", ReadProjectionPayload(result.Manifest!.Artifacts.Single()));
+
+        using var shared = await client.PostAsJsonAsync("/api/projections",
+            new CreateProjectionRequest("project-dataset-shared", definition.Definition with { DisplayName = "Shared input" }, Owner));
+        Assert.AreEqual(HttpStatusCode.Created, shared.StatusCode, await shared.Content.ReadAsStringAsync());
+        using var sharedRun = await client.PostAsJsonAsync("/api/projections/project-dataset-shared/runs?scopeRef=%2Finstance",
+            new StartKnowledgeProjectionRequest { IdempotencyKey = "second-projection" });
+        Assert.AreEqual(HttpStatusCode.Accepted, sharedRun.StatusCode, await sharedRun.Content.ReadAsStringAsync());
+        using (requestScopes.PushSystem())
+            await factory.Services.GetRequiredService<KnowledgeProjectionService>().RecoverPendingAsync(default);
+        var reused = await client.GetFromJsonAsync<KnowledgeProjectionResource>(sharedRun.Headers.Location);
+        Assert.AreEqual(KnowledgeProjectionState.Succeeded, reused!.State, reused.ErrorMessage);
+        Assert.AreNotEqual(result.Uid, reused.Uid);
+        Assert.AreEqual(acquired.Uid, reused.Inputs.Single().AcquisitionUid);
+
+        var mismatched = definition.Definition with
+        {
+            DataSources = [definition.Definition.DataSources.Single() with
+            { AcquisitionParameters = JsonSerializer.SerializeToElement(new { filter = "different" }) }]
+        };
+        using var separate = await client.PostAsJsonAsync("/api/projections",
+            new CreateProjectionRequest("project-dataset-different", mismatched, Owner));
+        Assert.AreEqual(HttpStatusCode.Created, separate.StatusCode, await separate.Content.ReadAsStringAsync());
+        using var separateRun = await client.PostAsJsonAsync("/api/projections/project-dataset-different/runs?scopeRef=%2Finstance",
+            new StartKnowledgeProjectionRequest { AcquisitionIds = new Dictionary<string, string> { ["input"] = acquired.Name } });
+        Assert.AreEqual(HttpStatusCode.Accepted, separateRun.StatusCode, await separateRun.Content.ReadAsStringAsync());
+        using (requestScopes.PushSystem())
+            await factory.Services.GetRequiredService<KnowledgeProjectionService>().RecoverPendingAsync(default);
+        var refused = await client.GetFromJsonAsync<KnowledgeProjectionResource>(separateRun.Headers.Location);
+        Assert.AreEqual(KnowledgeProjectionState.Failed, refused!.State);
+        Assert.AreEqual("knowledge_projection_acquisition_missing", refused.ErrorCode);
+        Assert.IsNull(refused.Manifest);
     }
 
     private static string? ReadProjectionPayload(KnowledgeProjectionArtifact item)
