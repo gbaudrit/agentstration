@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.DataSources;
 using Agentstration.Flows;
@@ -13,6 +15,54 @@ namespace Agentstration.Management.Tests;
 
 public sealed partial class DataSourceDatasetTests
 {
+    [TestMethod]
+    public async Task ReusableProjectionProducesDirectResultThroughThePersistedExecutionPath()
+    {
+        await using var factory = Factory();
+        await using var worker = await AwpTestWorker.StartAsync(factory);
+        var fixture = await PrepareAsync(factory.Services);
+        var requestScopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        using var scope = requestScopes.PushInstance(fixture.Context);
+        var source = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(
+            Source("projection-input", fixture, JsonSerializer.SerializeToElement(new { dataset = "direct result" })), default);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, Owner);
+        var acquired = await AcquireAsync(client, source.Value.Name);
+        using var created = await client.PostAsJsonAsync("/api/projections", new CreateProjectionRequest("project-dataset", new()
+        {
+            DisplayName = "Project dataset",
+            ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
+            DataSources = [new() { Name = "input", DataSource = new(source.Value.Name, Owner) }]
+        }, Owner));
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
+        var definition = (await created.Content.ReadFromJsonAsync<ProjectionResource>())!;
+        Assert.AreEqual("Projection", definition.Kind);
+        Assert.IsNull(definition.Definition.StructuredOutput);
+        using var response = await client.PostAsJsonAsync("/api/projections/project-dataset/runs?scopeRef=%2Finstance",
+            new StartKnowledgeProjectionRequest
+            {
+                IdempotencyKey = "reusable-projection",
+                AcquisitionIds = new Dictionary<string, string> { ["input"] = acquired.Name }
+            });
+        Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync());
+        var accepted = (await response.Content.ReadFromJsonAsync<KnowledgeProjectionResource>())!;
+        Assert.AreEqual(ProjectionKinds.Run, accepted.Kind);
+        Assert.AreEqual(ProjectionManagementService.Reference(definition), accepted.Projection);
+        using (requestScopes.PushSystem())
+            await factory.Services.GetRequiredService<KnowledgeProjectionService>().RecoverPendingAsync(default);
+        var result = await client.GetFromJsonAsync<KnowledgeProjectionResource>(response.Headers.Location);
+        Assert.AreEqual(KnowledgeProjectionState.Succeeded, result!.State, result.ErrorMessage);
+        Assert.IsNull(result.SnapshotName);
+        Assert.AreEqual(acquired.Uid, result.Inputs.Single().AcquisitionUid);
+        Assert.AreEqual("direct result", ReadProjectionPayload(result.Manifest!.Artifacts.Single()));
+    }
+
+    private static string? ReadProjectionPayload(KnowledgeProjectionArtifact item)
+    {
+        using var parsed = JsonDocument.Parse(Convert.FromBase64String(item.ContentBase64!));
+        return parsed.RootElement[0].GetProperty("dataset").GetString();
+    }
+
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]

@@ -13,7 +13,7 @@ public static class KnowledgeResourceKinds
     public const string KnowledgeSource = "KnowledgeSource";
     public const string KnowledgeToolExposureVersion = "KnowledgeToolExposureVersion";
     public const string KnowledgeSourceToolExposure = "KnowledgeSourceToolExposure";
-    public const string KnowledgeProjection = "KnowledgeProjection";
+    public const string KnowledgeProjection = ProjectionKinds.Run;
     public const string KnowledgeSnapshot = "KnowledgeSnapshot";
     public const string KnowledgeSnapshotObservedState = "KnowledgeSnapshotObservedState";
 }
@@ -66,23 +66,9 @@ public sealed record KnowledgeFlowTarget
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record KnowledgeOutputStorage(StorageRevisionReference Storage, StorageContentPolicy Rule);
 
-public sealed record KnowledgeSourceProperties
+public sealed record KnowledgeSourceProperties : ProjectionDefinition
 {
-    public required string DisplayName { get; init; }
-    public string? Description { get; init; }
-    public bool Enabled { get; init; } = true;
     public KnowledgeFlowTarget? RetrievalFlow { get; init; }
-    public JsonElement ProjectionParameters { get; init; } = JsonSerializer.SerializeToElement(new { });
-    public IReadOnlyList<KnowledgeDataSourceBinding> DataSources { get; init; } = [];
-    public KnowledgeFlowTarget? ProjectionFlow { get; init; }
-    public KnowledgeOutputStorage? Output { get; init; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public StructuredIngestionDesign? StructuredOutput { get; init; }
-    public KnowledgeProjectionPolicy? Lifecycle { get; init; }
-    public FlowCallReference? Orchestration { get; init; }
-    public IReadOnlyList<FlowCompositionCall> Transformations { get; init; } = [];
-    public IReadOnlyDictionary<string, IReadOnlyList<FlowCompositionCall>> Compositions { get; init; }
-        = new Dictionary<string, IReadOnlyList<FlowCompositionCall>>();
 }
 
 public sealed record KnowledgeDataSourceBinding
@@ -308,6 +294,8 @@ public sealed record KnowledgePublicationLimitWarning(int ReceivedDocuments, int
 
 public sealed record KnowledgeProjectionResource : Resource
 {
+    public ProjectionReference? Projection { get; init; }
+    public ProjectionStoreEvidence? DestinationEvidence { get; init; }
     public string? OrchestrationFlowRunId { get; init; }
     public KnowledgeProjectionStage? FailureStage { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -12,6 +12,7 @@ public static class KnowledgeApiModule
         var projections = endpoints.MapGroup("/api/knowledgeprojections");
         KnowledgeSourceEndpoints.Map(sources);
         KnowledgeProjectionEndpoints.Map(sources, projections);
+        KnowledgeProjectionEndpoints.MapDefinitions(endpoints);
         KnowledgeSnapshotEndpoints.Map(sources, endpoints.MapGroup("/api/knowledgesnapshots"));
         KnowledgeRetrievalEndpoints.Map(sources);
         KnowledgeAccessEndpoints.Map(sources);
