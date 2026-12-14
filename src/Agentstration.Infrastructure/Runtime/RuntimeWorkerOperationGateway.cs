@@ -4,10 +4,12 @@ using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
+using Agentstration.Knowledge;
 using Agentstration.ModelProviders;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas;
+using Agentstration.Stores;
 using Agentstration.Tools;
 using Agentstration.Work;
 using Agentstration.Work.Storage.Abstractions;
@@ -34,7 +36,9 @@ public sealed class RuntimeWorkerOperationGateway(
     IFlowRunEventSink? flowEvents = null,
     ToolResponseCaptures? captures = null,
     ToolExecutionCaptureOptions? captureOptions = null,
-    IEnumerable<IDeferredToolReplayVerifier>? replayVerifiers = null) : IRuntimeWorkerOperationGateway
+    IEnumerable<IDeferredToolReplayVerifier>? replayVerifiers = null,
+    StoreProducerRegistry? storeProducers = null,
+    StoreProducerRefreshService? producerRefresh = null) : IRuntimeWorkerOperationGateway
 {
     private static readonly JsonSerializerOptions ProcessJson = new(JsonSerializerDefaults.Web);
     private static readonly JsonSerializerOptions CaptureJson = new(JsonSerializerDefaults.Web)
@@ -75,7 +79,7 @@ public sealed class RuntimeWorkerOperationGateway(
         using var requestScope = EnterScope(profileScopeRef, request.TenantId, request.PrincipalId, request.Delegation);
         var client = await chatClients.ResolveAsync(profileScopeRef, request.Agent.ModelProfileNamespace,
             request.Agent.ModelProfileName, cancellationToken);
-        var messages = ToMessages(request.Messages);
+        var messages = ToMessages(request);
         var options = ToOptions(request);
         var metadata = client.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
         var call = StartModelCall(request, metadata?.ContributionId);
@@ -119,7 +123,7 @@ public sealed class RuntimeWorkerOperationGateway(
             request.Agent.ModelProfileName, cancellationToken);
         var metadata = client.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
         var call = StartModelCall(request, metadata?.ContributionId);
-        var messages = ToMessages(request.Messages);
+        var messages = ToMessages(request);
         var options = ToOptions(request);
         var toolCallIds = new HashSet<Guid>();
         try
@@ -169,7 +173,8 @@ public sealed class RuntimeWorkerOperationGateway(
         var completedAt = timeProvider.GetUtcNow();
         if (request.Options.PersistModelPrompt && request.AllowToolInputCapture)
         {
-            var captured = await CaptureModelPromptAsync(request, runId, call.Id, messages, options, completedAt, cancellationToken);
+            var captured = await CaptureModelPromptAsync(request, runId, call.Id,
+                messages[request.PreparedContext.Count..], options, completedAt, cancellationToken);
             call = call with { HasPrompt = captured };
         }
         if (call.Succeeded)
@@ -320,7 +325,7 @@ public sealed class RuntimeWorkerOperationGateway(
             // AWP retains the request identity when retrying the same message.
             if (request.InvocationRequestId is { } requestId)
                 invocationId = $"{invocationId}:{requestId:D}";
-            return await toolExecution.ExecuteAsync(new ToolExecutionContext
+            var execution = new ToolExecutionContext
             {
                 OwnerKind = request.StepExecutionId is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun,
                 ToolCallId = request.ToolCallId.ToString("D"),
@@ -362,10 +367,26 @@ public sealed class RuntimeWorkerOperationGateway(
                 InvocationOwner = request.InvocationOwner,
                 UsesAuthorityAttemptBudget = request.InvocationOwner is not null,
                 RunDeadline = request.RunDeadline,
-                PersistArguments = request.TransientPayloads ? false : request.PersistArguments,
-                PersistResponse = request.PersistResponse,
+                PersistArguments = request.TransientPayloads || request.ContextPreparation is not null ? false : request.PersistArguments,
+                PersistResponse = request.ContextPreparation is not null ? false : request.PersistResponse,
                 Arguments = request.Arguments?.Clone()
-            }, cancellationToken);
+            };
+            if (request.ContextPreparation is not { } preparation)
+                return await toolExecution.ExecuteAsync(execution, cancellationToken);
+
+            await toolExecution.ValidateAsync(execution, cancellationToken);
+            if (execution.BoundExposure?.Resources.TryGetValue("target", out var target) == true
+                && target.Address.Kind == StoreResourceKinds.Store)
+                await EnsureFreshContextAsync(target.Address, cancellationToken);
+
+            var result = await toolExecution.ExecuteAsync(execution, cancellationToken) ?? throw ContextUnavailable();
+            return JsonSerializer.SerializeToElement(KnowledgeContextProviderService.Project(
+                preparation.OutputPointer, preparation.MaximumBytes, result));
+        }
+        catch (Exception exception) when (request.ContextPreparation is not null
+            && exception is KnowledgeProjectionException or StoreException)
+        {
+            throw ContextUnavailable();
         }
         catch (ToolInputValidationException exception)
         {
@@ -386,6 +407,24 @@ public sealed class RuntimeWorkerOperationGateway(
             { IsPublicDiagnostic = exception.IsPublicDiagnostic && !request.TransientPayloads && !request.HasSecretInputs };
         }
     }
+
+    private async Task EnsureFreshContextAsync(ScopedResourceAddress address, CancellationToken ct)
+    {
+        var registry = storeProducers ?? throw ContextUnavailable();
+        var refresh = producerRefresh ?? throw ContextUnavailable();
+        var inventory = await registry.ObserveAsync(address, ct);
+        foreach (var source in inventory.Producers)
+        {
+            var effective = source.State != StoreProducerFreshness.Fresh && source.Binding.Configuration.Freshness.RefreshOnDemand
+                ? await refresh.RefreshAsync(address, source.Binding.Uid, ct)
+                : source;
+            if (effective.State != StoreProducerFreshness.Fresh && !effective.CanServeStale)
+                throw ContextUnavailable();
+        }
+    }
+
+    private static RuntimeGovernedOperationException ContextUnavailable() =>
+        new("required_context_unavailable", "A required context contribution is unavailable.");
 
     public async Task<RuntimeGovernedArtifact> StoreArtifactAsync(
         Agentstration.Resources.WorkspaceId workspaceId,
@@ -669,9 +708,11 @@ public sealed class RuntimeWorkerOperationGateway(
         _ => ChatRole.User
     };
 
-    private static ChatMessage[] ToMessages(IEnumerable<RuntimeGovernedModelMessage> messages) => messages
-        .Select(value => new ChatMessage(ToRole(value.Role), value.Contents.Select(ToContent).ToList()))
-        .ToArray();
+    private static ChatMessage[] ToMessages(RuntimeGovernedModelRequest request) =>
+    [
+        .. request.PreparedContext.Select(value => new ChatMessage(ChatRole.User, value)),
+        .. request.Messages.Select(value => new ChatMessage(ToRole(value.Role), value.Contents.Select(ToContent).ToList()))
+    ];
 
     private ChatOptions ToOptions(RuntimeGovernedModelRequest request)
     {

@@ -5,6 +5,7 @@ namespace Agentstration.Awp.Abstractions;
 
 public static class AwpProtocol
 {
+    public const string ExecutionSuspendedCode = "assignment_execution_suspended";
     public const string Version = "1.1";
     public const string BasePath = "/api/awp/v1";
     public const string RegistrationPath = BasePath + "/workers/register";

@@ -12,7 +12,8 @@ public sealed partial class RuntimeWorkerExecutionService(
     RuntimeAssignmentLeaseGuardRegistry leaseGuards,
     IRuntimeDeferredPayloadProtector? deferredPayloads = null,
     TimeProvider? clock = null,
-    RuntimeDeferredToolOptions? deferredOptions = null)
+    RuntimeDeferredToolOptions? deferredOptions = null,
+    IRuntimeExecutionStateStore? executionStates = null)
 {
     private const int MaximumToolArgumentsLength = 2 * 1024 * 1024;
 
@@ -60,24 +61,42 @@ public sealed partial class RuntimeWorkerExecutionService(
     {
         var authorization = await assignments.AuthorizeAsync(proof, cancellationToken);
         IReadOnlyList<string> participants;
+        RuntimeExecutionMaterial selectedMaterial;
         if (authorization.Assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
+        {
+            selectedMaterial = await GetMaterialAsync(proof, cancellationToken);
             participants = ["agent"];
+        }
         else if (stepExecutionId is { } flowStepId)
         {
             var flowMaterial = await materials.ResolveFlowRunAsync(authorization.Assignment,
                 authorization.Assignment.StepExecutions.Single(value => value.Id == flowStepId).FlowRunId,
                 cancellationToken);
             participants = flowMaterial.Agents.Select(value => value.ParticipantId).ToArray();
+            selectedMaterial = flowMaterial;
         }
         else
         {
-            participants = (await GetMaterialAsync(proof, cancellationToken) as RuntimeRootFlowExecutionMaterial)?.Agents
+            selectedMaterial = await GetMaterialAsync(proof, cancellationToken);
+            participants = (selectedMaterial as RuntimeRootFlowExecutionMaterial)?.Agents
                 .Select(value => value.ParticipantId).ToArray() ?? [];
         }
         if (participantId is not null && !participants.Contains(participantId, StringComparer.Ordinal))
             throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The participant is not present in the assigned execution material.");
         if (authorization.Assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun && stepExecutionId is null)
             throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "A Flow Turn must belong to a server-authorized StepExecution.");
+        var selected = selectedMaterial switch
+        {
+            RuntimeDirectAgentExecutionMaterial direct => direct.Agent,
+            RuntimeRootFlowExecutionMaterial flow => flow.Agents.SingleOrDefault(value => value.ParticipantId == participantId),
+            _ => null
+        };
+        if (selected is not null && selected.ContextPreparations.Count > 0)
+        {
+            if (selectedMaterial.RunId != runId)
+                throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "Context preparation must use the authorized Run.");
+            await PrepareContextAsync(proof, authorization.Assignment, selectedMaterial, selected, stepExecutionId, cancellationToken);
+        }
         return await assignments.OpenTurnAsync(proof, commandId, runId, stepExecutionId, participantId, cancellationToken);
     }
 
@@ -142,6 +161,7 @@ public sealed partial class RuntimeWorkerExecutionService(
         {
             ExecutionScopeRef = material.ScopeRef,
             Delegation = material.VerifiedOrigin?.Delegation,
+            PreparedContext = await ReadPreparedContextAsync(authorization.Assignment, material, agent, turn.StepExecutionId, lease.Token),
             RunId = material.RunId,
             TurnId = turn.Id,
             StepName = StepName(authorization.Assignment, turn.StepExecutionId),
@@ -176,6 +196,7 @@ public sealed partial class RuntimeWorkerExecutionService(
             {
                 ExecutionScopeRef = material.ScopeRef,
                 Delegation = material.VerifiedOrigin?.Delegation,
+                PreparedContext = await ReadPreparedContextAsync(authorization.Assignment, material, agent, turn.StepExecutionId, lease.Token),
                 RunId = material.RunId,
                 TurnId = turn.Id,
                 StepName = StepName(authorization.Assignment, turn.StepExecutionId),

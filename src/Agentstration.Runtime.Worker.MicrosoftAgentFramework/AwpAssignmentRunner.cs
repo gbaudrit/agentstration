@@ -74,6 +74,10 @@ internal sealed class AwpAssignmentRunner(
             await client.CompleteAsync(new(session.Context, new(Guid.NewGuid()), null), stoppingToken);
             activity?.SetStatus(ActivityStatusCode.Ok, "waiting_for_input");
         }
+        catch (AwpContextSuspendedException)
+        {
+            activity?.SetStatus(ActivityStatusCode.Ok, "waiting_for_context");
+        }
         catch (OperationCanceledException) when (cancellationRequested && session.CanStartMutation())
         {
             activity?.SetStatus(ActivityStatusCode.Error, "assignment_cancelled");

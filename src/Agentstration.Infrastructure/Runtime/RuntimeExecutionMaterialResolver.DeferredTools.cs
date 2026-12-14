@@ -48,7 +48,7 @@ public sealed partial class RuntimeExecutionMaterialResolver
 
     private RuntimeDeferredToolResume? ReadDeferredToolResume(RuntimeWorkerAssignment assignment)
     {
-        if (assignment.DeferredBatch is { Next: null } batch && deferredPayloads is not null)
+        if (assignment.DeferredBatch is { Next: null, PreparationKey: null } batch && deferredPayloads is not null)
         {
             var results = batch.Calls.Select(call => new RuntimeDeferredToolResult(call.CallId,
                 deferredPayloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id,

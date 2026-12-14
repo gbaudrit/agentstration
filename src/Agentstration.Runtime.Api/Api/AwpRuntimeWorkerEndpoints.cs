@@ -609,6 +609,7 @@ public static class AwpRuntimeWorkerEndpoints
             var code = exception.Code switch
             {
                 RuntimeAssignmentErrorCodes.RunDeadlineExpired => RuntimeAssignmentErrorCodes.RunDeadlineExpired,
+                RuntimeAssignmentErrorCodes.ExecutionSuspended => AwpProtocol.ExecutionSuspendedCode,
                 RuntimeAssignmentErrorCodes.LeaseExpired => AwpErrorCodes.AssignmentLeaseExpired,
                 RuntimeAssignmentErrorCodes.FencingRejected => AwpErrorCodes.AssignmentFenced,
                 RuntimeAssignmentErrorCodes.TerminalConflict => AwpErrorCodes.TerminalConflict,

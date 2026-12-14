@@ -87,10 +87,13 @@ public sealed class KnowledgeContextProviderService(KnowledgeBindingService bind
         { throw Invalid("The supplied mapping does not satisfy the public operation schema."); }
     }
 
-    public static string Project(KnowledgeContextProviderDefinition definition, JsonElement result)
+    public static string Project(KnowledgeContextProviderDefinition definition, JsonElement result) =>
+        Project(definition.OutputPointer, definition.MaximumBytes, result);
+
+    public static string Project(string outputPointer, int maximumBytes, JsonElement result)
     {
-        if (definition.OutputPointer.Length != 0)
-            foreach (var segment in ToolRelayArguments.Segments(definition.OutputPointer))
+        if (outputPointer.Length != 0)
+            foreach (var segment in ToolRelayArguments.Segments(outputPointer))
             {
                 if (result.ValueKind != JsonValueKind.Object || !result.TryGetProperty(segment, out result))
                     throw Invalid("A required context contribution is missing.");
@@ -103,7 +106,7 @@ public sealed class KnowledgeContextProviderService(KnowledgeBindingService bind
             JsonValueKind.Array or JsonValueKind.Object => result.GetRawText(),
             _ => null
         };
-        if (string.IsNullOrWhiteSpace(text) || Encoding.UTF8.GetByteCount(text) > definition.MaximumBytes)
+        if (string.IsNullOrWhiteSpace(text) || Encoding.UTF8.GetByteCount(text) > maximumBytes)
             throw Invalid("A required context contribution is missing or exceeds its bound.");
         return text;
     }

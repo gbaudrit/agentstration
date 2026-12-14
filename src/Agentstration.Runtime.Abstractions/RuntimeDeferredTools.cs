@@ -15,8 +15,9 @@ public static class RuntimeDeferredToolProtocol
     public const string MaterialVersion = "1.4";
     public const string CheckpointSchema = "maf-deferred-tool/1";
     public const string WorkflowCheckpointSchema = "maf-sequential-deferred-tool/1";
+    public const string ContextCheckpointSchema = "context-preparation/1";
 
-    public static bool IsDeferredCheckpoint(string version) => version is CheckpointSchema or WorkflowCheckpointSchema;
+    public static bool IsDeferredCheckpoint(string version) => version is CheckpointSchema or WorkflowCheckpointSchema or ContextCheckpointSchema;
 }
 
 public sealed record RuntimeDeferredToolCall(string ToolId, string CallId, Guid TurnId, Guid TurnAttemptId, JsonElement Arguments);
@@ -46,6 +47,8 @@ public sealed record RuntimeDeferredToolWork(
     public string? ParticipantId { get; init; }
     public Guid? StepExecutionId { get; init; }
     public int AttemptNumber { get; init; }
+    public string? PreparationRunId { get; init; }
+    public string? ContextProviderDigest { get; init; }
 
     public DateTimeOffset GetDispatchAt()
     {
@@ -121,6 +124,7 @@ public sealed record RuntimeDeferredToolBatch(
     Guid Id, string CheckpointId, IReadOnlyList<RuntimeDeferredToolWork> Calls)
 {
     public string? SuspensionProof { get; init; }
+    public string? PreparationKey { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
     public RuntimeDeferredToolWork? Next => Calls.FirstOrDefault(call => call.ProtectedResult is null);

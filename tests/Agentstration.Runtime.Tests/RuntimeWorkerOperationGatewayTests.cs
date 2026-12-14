@@ -138,6 +138,36 @@ public sealed class RuntimeWorkerOperationGatewayTests
     }
 
     [TestMethod]
+    [DataRow("/text", true)]
+    [DataRow("/missing", false)]
+    public async Task RequiredContextProjectsTheGovernedResultAndDisablesOrdinaryCapture(string outputPath, bool present)
+    {
+        var pipeline = new RecordingToolPipeline { Result = JsonSerializer.SerializeToElement(new { text = "Required context", locator = "protected" }) };
+        var gateway = new RuntimeWorkerOperationGateway(null!, pipeline, null!, null!, null!, null!, null!, null!, null!,
+            TimeProvider.System, new RecordingRequestContextScopes(), NullLogger<RuntimeWorkerOperationGateway>.Instance);
+        var input = JsonSerializer.SerializeToElement(new { });
+        var tool = new RuntimeExecutionToolMaterial("catalog-tool", ResourceNamespace.Default, "Catalog Tool", null,
+            input, null, false, "provider", ResourceNamespace.Default, "external");
+        var request = new RuntimeGovernedToolRequest(Agent(), tool, Guid.NewGuid(), Guid.Empty, Guid.Empty, null, Guid.NewGuid(),
+            new WorkspaceId(Guid.NewGuid()), Guid.NewGuid(), "runtime-run", input, null)
+        {
+            ContextPreparation = new("provider", "sha256:digest", tool, input, outputPath, 100),
+            PersistArguments = true,
+            PersistResponse = true
+        };
+
+        if (present)
+            Assert.AreEqual("Required context", (await gateway.InvokeToolAsync(request, default))?.GetString());
+        else
+            Assert.AreEqual("required_context_unavailable",
+                (await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() => gateway.InvokeToolAsync(request, default))).Code);
+
+        var invocation = pipeline.Invocations.Single();
+        Assert.AreEqual(false, invocation.PersistArguments);
+        Assert.AreEqual(false, invocation.PersistResponse);
+    }
+
+    [TestMethod]
     public async Task ToolCallsReusingAProviderIdInTheSameTurnHaveDistinctInvocationIds()
     {
         var pipeline = new RecordingToolPipeline();
@@ -227,11 +257,15 @@ public sealed class RuntimeWorkerOperationGatewayTests
     private sealed class RecordingToolPipeline : IToolExecutionPipeline
     {
         public List<ToolExecutionContext> Invocations { get; } = [];
+        public JsonElement? Result { get; init; }
+
+        public ValueTask ValidateAsync(ToolExecutionContext context, CancellationToken cancellationToken = default) =>
+            ValueTask.CompletedTask;
 
         public ValueTask<JsonElement?> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken = default)
         {
             Invocations.Add(context);
-            return ValueTask.FromResult<JsonElement?>(null);
+            return ValueTask.FromResult(Result);
         }
     }
 

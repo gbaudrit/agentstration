@@ -23,6 +23,7 @@ public sealed record RuntimeGovernedModelRequest(
     Guid PrincipalId)
 {
     public ExecutionDelegationEvidence? Delegation { get; init; }
+    public IReadOnlyList<string> PreparedContext { get; init; } = [];
     public string? RunId { get; init; }
     public string? StepName { get; init; }
     public Guid? TurnId { get; init; }
@@ -90,6 +91,7 @@ public sealed record RuntimeGovernedToolRequest(
 {
     [System.Text.Json.Serialization.JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
     public ExecutionDelegationEvidence? Delegation { get; init; }
+    public RuntimeContextPreparationMaterial? ContextPreparation { get; init; }
     public Guid? InvocationRequestId { get; init; }
     public Guid? DeferredInvocationId { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }

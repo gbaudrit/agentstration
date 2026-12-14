@@ -49,8 +49,6 @@ internal sealed class RuntimeKnowledgeAdmission(
                 Tool = tool.Contract.Tool.Uid, Generation = tool.Contract.Tool.Generation, Provider = tool.Contract.Provider.Uid, ProviderGeneration = tool.Contract.Provider.Generation }) })
         });
         var existing = await executionStates.GetExactAsync(assignment.ExecutionScopeRef, runId, StateType, receiptKey, ct);
-        if (existing is not null)
-            return Apply(agent, Read(existing, assignment, expectedPlan));
 
         var instance = await installation.ReadAsync(ct);
         var admittedProviders = new Dictionary<string, IReadOnlyList<KnowledgeContextProviderPublication>>(StringComparer.Ordinal);
@@ -86,6 +84,8 @@ internal sealed class RuntimeKnowledgeAdmission(
         if (shared.SelectMany(use => use.Tools).Any(tool => tool.Offer.Contract.RequiresApproval)
             || local.SelectMany(use => use.Tools).Any(tool => tool.Contract.Tool.Definition.RequiresApproval))
             throw Invalid("bound_tool_approval_unavailable", "This assignment cannot execute an approval-required bound Tool.");
+        if (existing is not null)
+            return Apply(agent, Read(existing, assignment, expectedPlan));
 
         var admittedTools = new List<AdmittedTool>();
         var preparations = new List<PreparedSource>();

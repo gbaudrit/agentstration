@@ -110,24 +110,30 @@ public sealed class RuntimeDeferredToolExecutor(
     {
         try
         {
-            var material = await materials.ResolveAsync(assignment, executionToken);
+            var material = claim.PreparationRunId is { } preparationRun && assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun
+                ? await materials.ResolveFlowRunAsync(assignment, preparationRun, executionToken)
+                : await materials.ResolveAsync(assignment, executionToken);
             var agent = material switch
             {
                 RuntimeDirectAgentExecutionMaterial direct => direct.Agent,
-                RuntimeRootFlowExecutionMaterial { SchemaVersion: RuntimeExecutionMaterialVersions.DeferredSequentialFlow } flow =>
+                RuntimeRootFlowExecutionMaterial flow when claim.ContextProviderDigest is not null
+                    || flow.SchemaVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow =>
                     flow.Agents.Single(value => value.ParticipantId == claim.ParticipantId),
                 _ => throw new RuntimeExecutionMaterialException("deferred_tool_target_unsupported", "The deferred execution target is unavailable.")
             };
-            var tool = agent.Tools.Single(value => value.Id == claim.ToolId
+            var provider = claim.ContextProviderDigest is { } digest
+                ? agent.ContextPreparations.Single(value => value.Digest == digest && value.Name == claim.CallId) : null;
+            var available = provider is null ? agent.Tools : [provider.Tool];
+            var tool = available.Single(value => value.Id == claim.ToolId
                 && value.Uid == claim.ToolUid && value.Generation == claim.ToolGeneration);
             if (tool.RequiresApproval)
             {
                 if (claim.Approval?.Decision is not { Approved: true } decision)
                     throw new RuntimeRunValidationException("deferred_tool_approval_required", "An approval is required for this Tool.");
                 var scope = new RuntimeRunScope(material.TenantId, material.WorkspaceId, material.PrincipalId)
-                { LogicalScopeRef = material.LogicalScopeRef };
+                { LogicalScopeRef = material.LogicalScopeRef, Delegation = material.VerifiedOrigin?.Delegation };
                 await executionScopes.ValidateAsync(scope, executionToken);
-                await executionScopes.ValidateAsync(scope with { PrincipalId = decision.PrincipalId }, executionToken);
+                await executionScopes.ValidateAsync(scope with { PrincipalId = decision.PrincipalId, Delegation = null }, executionToken);
             }
             var arguments = payloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id, claim.CheckpointId + "/" + claim.Id.ToString("N") + "/arguments", protectedArguments);
             if (claim.AttemptNumber > 1 && !await operations.CanReplayDeferredToolAsync(material, tool, arguments, executionToken))
@@ -140,6 +146,7 @@ public sealed class RuntimeDeferredToolExecutor(
                 ExecutionScopeRef = material.ScopeRef,
                 Delegation = material.VerifiedOrigin?.Delegation,
                 VerifiedOrigin = material.VerifiedOrigin,
+                ContextPreparation = provider,
                 LogicalScopeRef = material.LogicalScopeRef,
                 PersistResponse = capture.PersistResponse,
                 HasSecretInputs = capture.HasSecretInputs,
@@ -165,6 +172,7 @@ public sealed class RuntimeDeferredToolExecutor(
             return (Error(code), code);
         }
     }
+
 
     private static JsonElement Error(string code) => JsonSerializer.SerializeToElement(new { state = "error", code });
 }
