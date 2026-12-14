@@ -67,21 +67,36 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
         const string knowledgePath = "knowledge/project-notes.json";
         var manifest = new PackManifest
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = PackKinds.Pack,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = PackKinds.Pack,
             Metadata = new() { Publisher = "tests", Name = "portable-information", Version = "1.0.0" },
-            Definition = new() { TargetScope = ResourceScopeKind.Instance, Resources = [profilePath, knowledgePath],
-                Bindings = [new() { Name = "documentation-storage", TargetKind = PackBindingTargetKind.Storage }] }
+            Definition = new()
+            {
+                TargetScope = ResourceScopeKind.Instance,
+                Resources = [profilePath, knowledgePath],
+                Bindings = [new() { Name = "documentation-storage", TargetKind = PackBindingTargetKind.Storage }]
+            }
         };
         var definition = JsonSerializer.SerializeToElement(new
         {
-            apiVersion = ResourceApiVersions.CoreV1, kind = StoreProfileKinds.Definition, metadata = new { name = "documentation" },
-            definition = new { displayName = "Documentation", storage = new { binding = "documentation-storage" },
-                storeType, options = new { }, operations = Array.Empty<StoreOperationRequirement>() },
+            apiVersion = ResourceApiVersions.CoreV1,
+            kind = StoreProfileKinds.Definition,
+            metadata = new { name = "documentation" },
+            definition = new
+            {
+                displayName = "Documentation",
+                storage = new { binding = "documentation-storage" },
+                storeType,
+                options = new { },
+                operations = Array.Empty<StoreOperationRequirement>()
+            },
             publication = "1.0.0"
         }, JsonSerializerOptions.Web);
         var knowledge = JsonSerializer.SerializeToElement(new
         {
-            apiVersion = ResourceApiVersions.CoreV1, kind = KnowledgeKinds.Knowledge, metadata = new { name = "project-notes" },
+            apiVersion = ResourceApiVersions.CoreV1,
+            kind = KnowledgeKinds.Knowledge,
+            metadata = new { name = "project-notes" },
             definition = new KnowledgeDefinition("Project notes", [new("reference", "Reference material", true, new([]))]),
             publication = "1.0.0"
         }, JsonSerializerOptions.Web);
@@ -98,9 +113,17 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
         var version = type.Definition.Versions.Single(item => item.Version == "1.0.0");
         var settings = new StorageProperties
         {
-            DisplayName = name, Configuration = JsonSerializer.SerializeToElement(new { }), Envelope = JsonSerializer.SerializeToElement(new { write = true }),
-            Type = new() { Type = new(type.Name, type.ScopeRef, type.Namespace), TypeUid = type.Uid, Version = version.Version,
-                SchemaDigest = version.SchemaDigest, ContractDigest = StorageDigests.Version(version) }
+            DisplayName = name,
+            Configuration = JsonSerializer.SerializeToElement(new { }),
+            Envelope = JsonSerializer.SerializeToElement(new { write = true }),
+            Type = new()
+            {
+                Type = new(type.Name, type.ScopeRef, type.Namespace),
+                TypeUid = type.Uid,
+                Version = version.Version,
+                SchemaDigest = version.SchemaDigest,
+                ContractDigest = StorageDigests.Version(version)
+            }
         };
         using var response = await client.PostAsJsonAsync("/api/storages", new CreateStorageRequest(name, settings, ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.Created, response.StatusCode, await response.Content.ReadAsStringAsync());

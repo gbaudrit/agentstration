@@ -16,7 +16,10 @@ public sealed class ExecutionOriginEvidenceTests
         var origin = ExecutionOriginEvidence.User(principal, "original-runtime-run", LogicalContextKind.RuntimeRun) with { Delegation = delegation };
         var run = new RuntimeRunProperties
         {
-            Agent = new("test-agent", 1), Input = new() { Messages = [] }, Execution = new(), VerifiedOrigin = origin
+            Agent = new("test-agent", 1),
+            Input = new() { Messages = [] },
+            Execution = new(),
+            VerifiedOrigin = origin
         };
         var publicJson = JsonSerializer.SerializeToElement(run, JsonSerializerOptions.Web);
         Assert.IsFalse(publicJson.TryGetProperty("verifiedOrigin", out _));

@@ -23,7 +23,11 @@ internal sealed class GetAgentEndpoint : IManagementEndpoint
         var scope = ResourceScopeRef.Parse(scopeRef);
         var agent = new AgentResource
         {
-            ApiVersion = draft.ApiVersion, Kind = draft.Kind, Metadata = draft.Metadata, ScopeRef = scope, Definition = draft.Definition
+            ApiVersion = draft.ApiVersion,
+            Kind = draft.Kind,
+            Metadata = draft.Metadata,
+            ScopeRef = scope,
+            Definition = draft.Definition
         };
         return Results.Ok(await service.PreviewKnowledgeAsync(agent, scope, ct));
     });

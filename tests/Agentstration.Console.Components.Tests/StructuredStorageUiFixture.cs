@@ -48,7 +48,8 @@ internal sealed class StructuredStorageUiFixture(bool collection) : HttpMessageH
     };
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
         Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-        { Content = request.RequestUri!.AbsolutePath switch
+        {
+            Content = request.RequestUri!.AbsolutePath switch
             {
                 "/api/storage-types" => JsonContent.Create(new { value = new[] { Type } }),
                 "/api/stores" => JsonContent.Create(new { value = new[] { Store } }),

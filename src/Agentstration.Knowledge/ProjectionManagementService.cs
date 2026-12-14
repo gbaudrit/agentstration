@@ -79,8 +79,12 @@ public sealed class ProjectionManagementService(IResourceStore resources, IResou
         var (readiness, composition) = await validation.ValidateAsync(ExecutionSource(resource), allowDirectResult: true, ct);
         if (composition is null)
             throw new KnowledgeProjectionException("projection_dependencies_unavailable", "The Projection requires exact executable dependencies.");
-        var compiled = resource with { Composition = composition, Status = resource.Status with
-            { ProvisioningState = readiness.Ready ? ProvisioningState.Succeeded : ProvisioningState.Accepted } };
+        var compiled = resource with
+        {
+            Composition = composition,
+            Status = resource.Status with
+            { ProvisioningState = readiness.Ready ? ProvisioningState.Succeeded : ProvisioningState.Accepted }
+        };
         return compiled with { Digest = Digest(compiled) };
     }
 

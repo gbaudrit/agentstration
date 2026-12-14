@@ -1,12 +1,12 @@
 using System.Text.Json;
 using Agentstration.ResourceManagement;
-using Agentstration.Stores;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.Infrastructure.Bootstrap;
 

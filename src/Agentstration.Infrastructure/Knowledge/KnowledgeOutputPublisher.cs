@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Json;
 using Agentstration.Artifacts.Contracts;
 using Agentstration.Asc.Abstractions;
-using Agentstration.Stores;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
@@ -12,6 +11,7 @@ using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.Infrastructure.Knowledge;
 

@@ -1,9 +1,9 @@
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
-using Agentstration.Stores;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.Infrastructure.Bootstrap;
 

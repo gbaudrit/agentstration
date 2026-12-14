@@ -135,7 +135,8 @@ public sealed class WorkspacePackResourceCatalog(
         {
             var local = requirement.Binding!.Address;
             dependencies.Add(BindingDependency(new(local.Name, local.ScopeRef, local.Namespace), local.Namespace,
-                KnowledgeKinds.Binding, PackBindingTargetKind.KnowledgeBinding, $"knowledge.{requirement.Key}") with { Required = requirement.Required });
+                KnowledgeKinds.Binding, PackBindingTargetKind.KnowledgeBinding, $"knowledge.{requirement.Key}") with
+            { Required = requirement.Required });
         }
         foreach (var requirement in agent.Definition.PrivateStores.Where(item => item.Target.Profile is not null))
         {
@@ -289,8 +290,11 @@ public sealed class WorkspacePackResourceCatalog(
         {
             var entry = new JsonObject
             {
-                ["key"] = use.Key, ["description"] = use.Description, ["required"] = use.Required,
-                ["operations"] = new JsonArray(), ["contextProviders"] = new JsonArray()
+                ["key"] = use.Key,
+                ["description"] = use.Description,
+                ["required"] = use.Required,
+                ["operations"] = new JsonArray(),
+                ["contextProviders"] = new JsonArray()
             };
             if (use.Binding is { } exact && use.Version is { } adopted)
             {
@@ -326,7 +330,9 @@ public sealed class WorkspacePackResourceCatalog(
                 var local = publication.Definition;
                 result.Add(new JsonObject
                 {
-                    ["key"] = use.Key, ["version"] = publication.Version, ["knowledgeKey"] = use.KnowledgeKey,
+                    ["key"] = use.Key,
+                    ["version"] = publication.Version,
+                    ["knowledgeKey"] = use.KnowledgeKey,
                     ["profile"] = BindingNode(bindings, new(local.Namespace, local.Kind, local.Name)),
                     ["policy"] = JsonSerializer.SerializeToNode(use.Target.Policy, JsonOptions),
                     ["operations"] = JsonSerializer.SerializeToNode(use.Operations, JsonOptions)
@@ -426,7 +432,8 @@ public sealed class WorkspacePackResourceCatalog(
             throw new InvalidOperationException("The selected Projection requires installation-specific output or acquisition targets.");
         var envelope = new DeclarativeResourceEnvelope<ProjectionDefinition>
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = ProjectionKinds.Projection,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ProjectionKinds.Projection,
             Metadata = new() { Name = stored.Value.Name },
             Definition = definition with
             {
@@ -455,11 +462,14 @@ public sealed class WorkspacePackResourceCatalog(
         var storage = definition.Storage.Storage;
         return ToElement(new JsonObject
         {
-            ["apiVersion"] = ResourceApiVersions.CoreV1, ["kind"] = StoreProfileKinds.Definition,
+            ["apiVersion"] = ResourceApiVersions.CoreV1,
+            ["kind"] = StoreProfileKinds.Definition,
             ["metadata"] = JsonSerializer.SerializeToNode(new ResourceMetadata { Name = stored.Value.Name }, JsonOptions),
             ["definition"] = new JsonObject
             {
-                ["displayName"] = definition.DisplayName, ["description"] = definition.Description, ["enabled"] = definition.Enabled,
+                ["displayName"] = definition.DisplayName,
+                ["description"] = definition.Description,
+                ["enabled"] = definition.Enabled,
                 ["storage"] = BindingNode(bindings, new(storage.Namespace, StorageResourceKinds.Storage, storage.Name)),
                 ["storeType"] = JsonSerializer.SerializeToNode(definition.StoreType, JsonOptions),
                 ["options"] = JsonNode.Parse(definition.Options.GetRawText()),
@@ -660,21 +670,28 @@ public sealed class WorkspacePackResourceCatalog(
     private static PackCompositionCatalogItem KnowledgeSourceItem(KnowledgeSourceResource value) => new() { Resource = new(KnowledgeResourceKinds.KnowledgeSource, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = value.Definition.Description, Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Definition.Enabled ? "Enabled" : "Disabled" };
     private static PackCompositionCatalogItem KnowledgeItem(KnowledgeResource value) => new()
     {
-        Resource = new(KnowledgeKinds.Knowledge, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = value.Definition.Description,
-        Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString()
+        Resource = new(KnowledgeKinds.Knowledge, value.Name, value.Namespace),
+        DisplayName = value.Definition.DisplayName,
+        Description = value.Definition.Description,
+        Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        Status = value.Status.ProvisioningState.ToString()
     };
     private static PackCompositionCatalogItem StoreProfileItem(StoreProfileDefinitionResource value) => new()
     {
-        Resource = new(StoreProfileKinds.Definition, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName,
-        Description = value.Definition.Description, Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        Resource = new(StoreProfileKinds.Definition, value.Name, value.Namespace),
+        DisplayName = value.Definition.DisplayName,
+        Description = value.Definition.Description,
+        Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
         Status = value.Status.ProvisioningState.ToString(),
         Availability = value.Definition.ExpectedModel is null ? PackCompositionAvailability.Selectable : PackCompositionAvailability.Unsupported,
         AvailabilityReason = value.Definition.ExpectedModel is null ? null : "The Store profile requires an installation-specific schema binding."
     };
     private static PackCompositionCatalogItem ProjectionItem(ProjectionResource value) => new()
     {
-        Resource = new(ProjectionKinds.Projection, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName,
-        Description = value.Definition.Description, Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        Resource = new(ProjectionKinds.Projection, value.Name, value.Namespace),
+        DisplayName = value.Definition.DisplayName,
+        Description = value.Definition.Description,
+        Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
         Status = value.Status.ProvisioningState.ToString(),
         Availability = ProjectionPackResourceHandler.IsPortable(value.Definition) ? PackCompositionAvailability.Selectable : PackCompositionAvailability.Unsupported,
         AvailabilityReason = ProjectionPackResourceHandler.IsPortable(value.Definition) ? null : "The Projection requires installation-specific output or acquisition targets."

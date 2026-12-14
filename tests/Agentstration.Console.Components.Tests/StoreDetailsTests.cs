@@ -1,11 +1,11 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Agentstration.Stores;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
@@ -50,8 +50,11 @@ public sealed class StoreDetailsTests
         using var context = Console(api);
         var target = new StoreResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = StoreResourceKinds.Store, ScopeRef = ResourceScopeRef.Instance,
-            Metadata = new() { Name = "existing" }, Definition = new("Store", new(new(ResourceScopeRef.Instance, ResourceNamespace.Default,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = StoreResourceKinds.Store,
+            ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "existing" },
+            Definition = new("Store", new(new(ResourceScopeRef.Instance, ResourceNamespace.Default,
                 StorageResourceKinds.Storage, "backend"), api.Storage.Uid, 1, "digest"))
         };
         var panel = context.Render<StoreProducersPanel>(parameters => parameters

@@ -4,7 +4,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
-using Agentstration.Stores;
 using Agentstration.Flows;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge.Contracts;
@@ -13,6 +12,7 @@ using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Security.Contracts;
 using Agentstration.Storage;
+using Agentstration.Stores;
 
 namespace Agentstration.Knowledge;
 
@@ -281,8 +281,11 @@ public sealed class KnowledgeProjectionService(
             if (previous is null && source.Value.Definition.StructuredOutput is { } design)
             {
                 if (ingestion is null) throw Error("knowledge_documents_unavailable", "Structured ingestion is unavailable.");
-                try { structuredOutput = await ingestion.AdmitAsync(design,
-                    new(source.Value.ScopeRef!.Value, source.Value.Namespace, specification?.Address.Kind ?? source.Value.Kind, source.Value.Name), cancellationToken); }
+                try
+                {
+                    structuredOutput = await ingestion.AdmitAsync(design,
+                    new(source.Value.ScopeRef!.Value, source.Value.Namespace, specification?.Address.Kind ?? source.Value.Kind, source.Value.Name), cancellationToken);
+                }
                 catch (StoreException exception) { throw Error(exception.Code, exception.Message, exception); }
             }
             var destinationEvidence = previous?.Value.DestinationEvidence;

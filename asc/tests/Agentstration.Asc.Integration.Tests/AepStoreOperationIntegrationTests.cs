@@ -247,7 +247,8 @@ public sealed class AepStoreOperationIntegrationTests
                 _ => new(use, Storage, Ensure.Operation, Server, Ensure.Mcp.Tool, BankPin, Store, AscStoreLifecycle.Profile, "1.0.0")
             };
             return new("backend", Backend.Version, AepStorageProtocol.Digest(Backend), Empty, [], Empty, Empty, Empty,
-                new string('b', 64), Clock.GetUtcNow().AddSeconds(30)) { OperationSelection = operation };
+                new string('b', 64), Clock.GetUtcNow().AddSeconds(30))
+            { OperationSelection = operation };
         }
 
         private static ValueTask<bool> Authorize(AepStorageBindingRequest request, ClaimsPrincipal caller, CancellationToken ct)

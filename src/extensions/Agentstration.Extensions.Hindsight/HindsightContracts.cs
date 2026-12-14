@@ -85,7 +85,9 @@ public static class HindsightContracts
         new(operation, new(Server, operation), AepStorageProtocol.McpProtocolVersion,
             AepStorageOperationSchema.From(JsonSerializer.SerializeToElement(new
             {
-                type = "object", additionalProperties = false, required = new[] { "storeUid", "query" },
+                type = "object",
+                additionalProperties = false,
+                required = new[] { "storeUid", "query" },
                 properties = new
                 {
                     storeUid = new { type = "string", format = "uuid" },
@@ -94,7 +96,9 @@ public static class HindsightContracts
             })),
             AepStorageOperationSchema.From(JsonSerializer.SerializeToElement(new
             {
-                type = "object", additionalProperties = false, required = new[] { "text" },
+                type = "object",
+                additionalProperties = false,
+                required = new[] { "text" },
                 properties = new { text = new { type = "string", maxLength = 8192 } }
             })), [new("/storeUid", "target", "Store")]);
 }

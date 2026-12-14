@@ -205,7 +205,8 @@ public sealed partial class SecurityApiTests
             ct.ThrowIfCancellationRequested();
             var input = JsonSerializer.SerializeToElement(new { });
             var tool = new RuntimeExecutionToolMaterial("approval-tool", ResourceNamespace.Default, "read-context", null, input, null,
-                true, "provider", ResourceNamespace.Default, "read-context") { Uid = toolUid, Generation = 1 };
+                true, "provider", ResourceNamespace.Default, "read-context")
+            { Uid = toolUid, Generation = 1 };
             var agent = new RuntimeExecutionAgentMaterial(assignment.ExecutionMaterialId, "agent", agentUid, "agent", 1, "revision",
                 "sha256:revision", "prompt-agent", "Agent", "", "", "model", ResourceNamespace.Default, [])
             {

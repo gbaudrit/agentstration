@@ -103,7 +103,9 @@ internal sealed class HindsightMcp(AscAepOperationBindings bindings, AscAepBusin
             Tools = request.User is { } caller && options.Value.Authorizes(caller)
                 ? Native.Select(mapping => new Tool
                 {
-                    Name = mapping.Mcp.Tool, InputSchema = mapping.Input.Schema, OutputSchema = mapping.Output.Schema,
+                    Name = mapping.Mcp.Tool,
+                    InputSchema = mapping.Input.Schema,
+                    OutputSchema = mapping.Output.Schema,
                     Description = HindsightContracts.Tools.Single(tool => tool.Mcp == mapping.Mcp).DisplayName
                 }).ToList()
                 : []

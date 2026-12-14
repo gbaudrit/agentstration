@@ -254,7 +254,8 @@ public sealed partial class WorkplaceService
             WorkInputs: [new WorkInput(Structured: JsonSerializer.SerializeToElement(context))],
             InteractionId: interaction.Id.ToString(),
             WorkTaskId: interaction.TaskId.Value.ToString(),
-            TriggerMessageId: message.Id.ToString("D")) { WorkAnchor = anchor.Value.Id }, interaction.OwnerPrincipalId, cancellationToken);
+            TriggerMessageId: message.Id.ToString("D"))
+        { WorkAnchor = anchor.Value.Id }, interaction.OwnerPrincipalId, cancellationToken);
         RequireConsistentOwner(interaction, rootSubmission.WorkItem.Value);
         var task = ToTask(rootSubmission.WorkItem.Value, interaction.TaskId);
         var action = new CreateTaskAction(interaction.TaskId.Value, task.Title, task.Description, $"/tasks/{interaction.TaskId.Value}");

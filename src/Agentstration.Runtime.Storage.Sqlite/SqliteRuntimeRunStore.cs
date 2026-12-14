@@ -300,7 +300,8 @@ public sealed class SqliteRuntimeExecutionStateStore(
         context.ExecutionStates.Add(ToDocument(state));
         try { await context.SaveChangesAsync(cancellationToken); return true; }
         catch (DbUpdateException exception) when (exception.InnerException is Microsoft.Data.Sqlite.SqliteException
-            { SqliteExtendedErrorCode: 1555 or 2067 }) { return false; }
+        { SqliteExtendedErrorCode: 1555 or 2067 })
+        { return false; }
     }
 
     public async Task StoreAsync(RuntimeExecutionState state, CancellationToken cancellationToken)
@@ -323,8 +324,14 @@ public sealed class SqliteRuntimeExecutionStateStore(
 
     private static RuntimeExecutionStateDocument ToDocument(RuntimeExecutionState state) => new()
     {
-        ScopeRef = state.ScopeRef.Value, WorkspaceId = state.WorkspaceId.Value, RunId = state.RunId, RuntimeType = state.RuntimeType,
-        StateId = state.StateId, ParentStateId = state.ParentStateId, Payload = state.Payload.GetRawText(), CreatedAt = state.CreatedAt.UtcTicks
+        ScopeRef = state.ScopeRef.Value,
+        WorkspaceId = state.WorkspaceId.Value,
+        RunId = state.RunId,
+        RuntimeType = state.RuntimeType,
+        StateId = state.StateId,
+        ParentStateId = state.ParentStateId,
+        Payload = state.Payload.GetRawText(),
+        CreatedAt = state.CreatedAt.UtcTicks
     };
 
     public async Task<RuntimeExecutionState?> GetAsync(WorkspaceId workspaceId, string runId, string runtimeType, string stateId, CancellationToken cancellationToken)

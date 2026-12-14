@@ -25,9 +25,12 @@ public sealed class KnowledgeBindingService(IResourceStore resources, IResourceS
         var scope = request.ScopeRef ?? scopes.DefaultScopeRef(KnowledgeKinds.Binding);
         var binding = new KnowledgeBindingResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = KnowledgeKinds.Binding,
-            ScopeRef = scope, Metadata = new() { Name = request.Name, Namespace = request.Namespace ?? ResourceNamespace.Default },
-            Definition = request.Definition, Generation = 1
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeKinds.Binding,
+            ScopeRef = scope,
+            Metadata = new() { Name = request.Name, Namespace = request.Namespace ?? ResourceNamespace.Default },
+            Definition = request.Definition,
+            Generation = 1
         };
         ResourceScopePolicy.EnsureAllowed(binding, scope);
         return scopes.WriteAsync(binding, scope, AuthorizationPermissions.ResourcesWrite, async token =>

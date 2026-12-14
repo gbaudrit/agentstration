@@ -149,7 +149,9 @@ public sealed class StoreProfileManagementService(IResourceStore resources, IRes
         var scope = request.ScopeRef ?? scopes.DefaultScopeRef(StoreProfileKinds.Definition);
         var candidate = new StoreProfileDefinitionResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = StoreProfileKinds.Definition, ScopeRef = scope,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = StoreProfileKinds.Definition,
+            ScopeRef = scope,
             Metadata = new() { Name = request.Name, Namespace = request.Namespace ?? ResourceNamespace.Default },
             Definition = request.Definition
         };

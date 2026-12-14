@@ -79,7 +79,9 @@ internal sealed class StoreProfilePackResourceHandler(StoreProfileManagementServ
             new(new(target, storageNamespace, StorageResourceKinds.Storage, storage.Name), stored.Value.Uid, stored.Value.Generation,
                 StorageDigests.Binding(stored.Value.Definition)), portable.StoreType, portable.Options, portable.Operations)
         {
-            Description = portable.Description, Enabled = portable.Enabled, MinimumDeletionGuarantee = portable.MinimumDeletionGuarantee
+            Description = portable.Description,
+            Enabled = portable.Enabled,
+            MinimumDeletionGuarantee = portable.MinimumDeletionGuarantee
         };
         var snapshot = await profiles.PreviewAsync(new(name, definition, scope, ns), ct);
         return (definition, snapshot);

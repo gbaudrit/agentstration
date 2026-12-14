@@ -124,12 +124,18 @@ internal static class AwpRunIdentityProof
 {
     public static string Runtime(RuntimeRun run) => Digest(JsonSerializer.SerializeToUtf8Bytes(new
     {
-        run.Scope.ScopeRef, run.Id, run.Properties.Agent, run.Properties.VerifiedOrigin
+        run.Scope.ScopeRef,
+        run.Id,
+        run.Properties.Agent,
+        run.Properties.VerifiedOrigin
     }));
 
     public static string Flow(FlowRun run) => Digest(JsonSerializer.SerializeToUtf8Bytes(new
     {
-        run.Scope.ScopeRef, run.Id, run.FlowId, run.FlowVersion,
+        run.Scope.ScopeRef,
+        run.Id,
+        run.FlowId,
+        run.FlowVersion,
         Definition = run.DefinitionHash ?? Digest(JsonSerializer.SerializeToUtf8Bytes(run.DefinitionSnapshot)),
         run.VerifiedOrigin
     }));

@@ -1,12 +1,12 @@
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
-using Agentstration.Stores;
 using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.JsonSchemaToEdm;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Schemas;
+using Agentstration.Stores;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Playwright.GovernedInventory;

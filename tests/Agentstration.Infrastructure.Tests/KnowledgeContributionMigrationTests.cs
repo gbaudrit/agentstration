@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Agentstration.Asc.Abstractions;
-using Agentstration.Stores;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
@@ -9,6 +8,7 @@ using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Moq;
 
 namespace Agentstration.Infrastructure.Tests;

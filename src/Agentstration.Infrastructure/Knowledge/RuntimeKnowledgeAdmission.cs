@@ -44,10 +44,23 @@ internal sealed class RuntimeKnowledgeAdmission(
         var receiptKey = Digest(new { assignment.ExecutionMaterialDigest, invocationId });
         var expectedPlan = Digest(new
         {
-            consumer, revision.Uid, evidence,
+            consumer,
+            revision.Uid,
+            evidence,
             Shared = shared.Select(item => new { item.Key, item.Binding.Uid, item.Binding.Generation, item.Tools, item.ContextProviders }),
-            Private = local.Select(item => new { item.Requirement, Tools = item.Tools.Select(tool => new { tool.Alias, tool.Contract.MappingDigest,
-                Tool = tool.Contract.Tool.Uid, Generation = tool.Contract.Tool.Generation, Provider = tool.Contract.Provider.Uid, ProviderGeneration = tool.Contract.Provider.Generation }) })
+            Private = local.Select(item => new
+            {
+                item.Requirement,
+                Tools = item.Tools.Select(tool => new
+                {
+                    tool.Alias,
+                    tool.Contract.MappingDigest,
+                    Tool = tool.Contract.Tool.Uid,
+                    Generation = tool.Contract.Tool.Generation,
+                    Provider = tool.Contract.Provider.Uid,
+                    ProviderGeneration = tool.Contract.Provider.Generation
+                })
+            })
         });
         var existing = await executionStates.GetExactAsync(assignment.ExecutionScopeRef, runId, StateType, receiptKey, ct);
 
@@ -191,8 +204,12 @@ internal sealed class RuntimeKnowledgeAdmission(
         var tool = new RuntimeExecutionToolMaterial(identity, source.Address.Namespace, alias, contract.Description, contract.CallerSchema,
             contract.OutputSchema, contract.RequiresApproval, source.Provider.Name, source.Provider.Namespace, source.ExternalId)
         {
-            ScopeRef = source.Address.ScopeRef, Uid = source.Uid, Generation = source.Generation,
-            ProviderScopeRef = source.Provider.ScopeRef, ProviderUid = source.ProviderUid, ProviderGeneration = source.ProviderGeneration
+            ScopeRef = source.Address.ScopeRef,
+            Uid = source.Uid,
+            Generation = source.Generation,
+            ProviderScopeRef = source.Provider.ScopeRef,
+            ProviderUid = source.ProviderUid,
+            ProviderGeneration = source.ProviderGeneration
         };
         return new(tool, source.Address.Name, proof);
     }

@@ -110,9 +110,15 @@ public sealed class KnowledgeInstanceService(IInstallationIdentity installation,
                 {
                     var value = new KnowledgeInstanceResource
                     {
-                        ApiVersion = ResourceApiVersions.CoreV1, Kind = KnowledgeKinds.Instance, ScopeRef = target.ScopeRef,
-                        Metadata = new() { Name = target.Name, Namespace = target.Namespace }, Generation = 1,
-                        Binding = bindingAddress, BindingGeneration = binding.Generation, ResolutionKey = key, Configuration = binding.Definition,
+                        ApiVersion = ResourceApiVersions.CoreV1,
+                        Kind = KnowledgeKinds.Instance,
+                        ScopeRef = target.ScopeRef,
+                        Metadata = new() { Name = target.Name, Namespace = target.Namespace },
+                        Generation = 1,
+                        Binding = bindingAddress,
+                        BindingGeneration = binding.Generation,
+                        ResolutionKey = key,
+                        Configuration = binding.Definition,
                         Units = planned.Select(unit => unit.Observation).ToArray()
                     };
                     return await resources.PutExactAsync(target.ScopeRef, WithStatus(value), null, true, ct);
@@ -133,7 +139,9 @@ public sealed class KnowledgeInstanceService(IInstallationIdentity installation,
                 var retained = instance.Units.ToDictionary(unit => unit.UnitUid);
                 var next = instance with
                 {
-                    BindingGeneration = binding.Generation, Generation = checked(instance.Generation + 1), Configuration = binding.Definition,
+                    BindingGeneration = binding.Generation,
+                    Generation = checked(instance.Generation + 1),
+                    Configuration = binding.Definition,
                     Units = planned.Select(unit => retained.TryGetValue(unit.Status.UnitUid, out var previous) && previous.TargetKind == unit.Status.Readiness
                         ? previous : unit.Observation).ToArray()
                 };

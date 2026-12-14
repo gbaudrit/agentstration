@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
-using Agentstration.Stores;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.DataSources;
@@ -10,6 +9,7 @@ using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Security.Contracts;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Microsoft.AspNetCore.DataProtection;
 using Moq;
 

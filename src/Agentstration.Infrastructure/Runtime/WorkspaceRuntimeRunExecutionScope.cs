@@ -42,8 +42,11 @@ public sealed class WorkspaceRuntimeRunExecutionScope(
         }
         var workspace = await identities.GetWorkspaceAsync(scope.TenantId, scope.WorkspaceId.Value, cancellationToken);
         if (workspace?.Status != WorkspaceStatus.Active || scope.AccessScopeRef != ResourceScopeRef.Workspace(scope.WorkspaceId.Value)) throw Denied();
-        try { await authorization.EnsurePermissionAsync(new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value,
-            ExecutionDelegationPolicy.Restriction(scope.Delegation)), permission, cancellationToken); }
+        try
+        {
+            await authorization.EnsurePermissionAsync(new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value,
+            ExecutionDelegationPolicy.Restriction(scope.Delegation)), permission, cancellationToken);
+        }
         catch (AuthorizationDeniedException) { throw Denied(); }
     }
 

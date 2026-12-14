@@ -44,9 +44,9 @@ public sealed class SchemaCollectionBindingTests : ResourceManagementApiTestBase
         var stores = product.Services.GetRequiredService<StoreService>();
         var current = await stores.GetAsync(owner, fixture.DocumentStore.Namespace, fixture.DocumentStore.Name, default);
         var declarations = current.Value.Definition.Collections.Select(c => c.Uid != fixture.Collection ? c : c with
-            {
-                SchemaBinding = new() { Reference = new() { Name = schema.Value.Name, Version = "A", ScopeRef = owner, SchemaPath = "/properties/results/items" } }
-            }).ToArray();
+        {
+            SchemaBinding = new() { Reference = new() { Name = schema.Value.Name, Version = "A", ScopeRef = owner, SchemaPath = "/properties/results/items" } }
+        }).ToArray();
         var adopted = await stores.ReplaceCollectionsAsync(owner, current.Value.Namespace, current.Value.Name, declarations, current.ETag, default);
         var collection = adopted.Value.Definition.Collections.Single(c => c.Uid == fixture.Collection);
         Assert.AreEqual(versionA.Value.DefinitionHash, collection.SchemaSnapshot!.ParentDefinitionHash);

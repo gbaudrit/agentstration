@@ -101,9 +101,17 @@ public sealed class KnowledgeInstanceApiTests : ModelManagementApiTestBase
         var empty = JsonSerializer.SerializeToElement(new { });
         var properties = new StorageProperties
         {
-            DisplayName = "Project content", Configuration = empty, Envelope = JsonSerializer.SerializeToElement(new { write = true }),
-            Type = new() { Type = new(local.Name, local.ScopeRef, local.Namespace), TypeUid = local.Uid, Version = version.Version,
-                SchemaDigest = version.SchemaDigest, ContractDigest = StorageDigests.Version(version) }
+            DisplayName = "Project content",
+            Configuration = empty,
+            Envelope = JsonSerializer.SerializeToElement(new { write = true }),
+            Type = new()
+            {
+                Type = new(local.Name, local.ScopeRef, local.Namespace),
+                TypeUid = local.Uid,
+                Version = version.Version,
+                SchemaDigest = version.SchemaDigest,
+                ContractDigest = StorageDigests.Version(version)
+            }
         };
         using var created = await client.PostAsJsonAsync("/api/storages", new CreateStorageRequest("project-storage", properties, ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());

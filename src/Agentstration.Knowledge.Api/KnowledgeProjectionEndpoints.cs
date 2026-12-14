@@ -1,5 +1,5 @@
-using Agentstration.Knowledge;
 using Agentstration.Api.Contracts;
+using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;

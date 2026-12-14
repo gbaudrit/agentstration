@@ -184,7 +184,8 @@ public sealed class RootFlowSubmissionService(
 
         var resolved = await targets.ResolveAsync(scope, command.Target, command.Input, command.SecretInputs, cancellationToken);
         var verified = command.VerifiedOrigin ?? (ExecutionOriginEvidence.User(scope.PrincipalId, runId, LogicalContextKind.FlowRun)
-            with { Delegation = scope.Delegation });
+            with
+        { Delegation = scope.Delegation });
         if (!verified.IsValid || command.Origin == FlowInvocationOrigin.Trigger && verified.Identity.Kind != InitiatorKind.Trigger)
             throw new WorkValidationException("work_origin_invalid", "The execution requires a verified origin.");
         verified = verified.WithCurrentContext(LogicalContextKind.FlowRun, runId)

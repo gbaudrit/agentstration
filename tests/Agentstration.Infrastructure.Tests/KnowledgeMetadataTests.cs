@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Agentstration.Stores;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Knowledge;
@@ -12,6 +11,7 @@ using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Tools;
 
 namespace Agentstration.Infrastructure.Tests;

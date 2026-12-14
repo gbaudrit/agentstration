@@ -47,8 +47,11 @@ public sealed partial class RuntimeWorkerExecutionService
             {
                 Approval = provider.Tool.RequiresApproval ? new(deadline) : null,
                 DeadlineAt = provider.Tool.RequiresApproval ? null : limit,
-                ApprovalRunDeadlineAt = limit, ParticipantId = agent.ParticipantId, StepExecutionId = stepId,
-                PreparationRunId = material.RunId, ContextProviderDigest = provider.Digest
+                ApprovalRunDeadlineAt = limit,
+                ParticipantId = agent.ParticipantId,
+                StepExecutionId = stepId,
+                PreparationRunId = material.RunId,
+                ContextProviderDigest = provider.Digest
             };
         }).ToArray();
         var checkpoint = new RuntimeAssignmentCheckpoint(checkpointId, RuntimeDeferredToolProtocol.ContextCheckpointSchema,
@@ -73,8 +76,15 @@ public sealed partial class RuntimeWorkerExecutionService
 
     private static string ContextKey(RuntimeWorkerAssignment assignment, RuntimeExecutionMaterial material, RuntimeExecutionAgentMaterial agent,
         Guid? stepId) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new { assignment.ExecutionMaterialDigest, material.RunId, agent.ParticipantId, agent.RevisionUid, stepId,
-                Sources = agent.ContextPreparations.Select(item => new { item.Name, item.Digest }) })));
+            new
+            {
+                assignment.ExecutionMaterialDigest,
+                material.RunId,
+                agent.ParticipantId,
+                agent.RevisionUid,
+                stepId,
+                Sources = agent.ContextPreparations.Select(item => new { item.Name, item.Digest })
+            })));
 
     private static RuntimeExecutionMaterialException ContextUnavailable() => new("required_context_unavailable", "A required context contribution is unavailable.");
 }

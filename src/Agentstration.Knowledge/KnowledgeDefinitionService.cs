@@ -28,9 +28,12 @@ public sealed partial class KnowledgeDefinitionService(IResourceStore resources,
         var target = request.ScopeRef ?? scopes.DefaultScopeRef(KnowledgeKinds.Knowledge);
         var resource = new KnowledgeResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = KnowledgeKinds.Knowledge,
-            ScopeRef = target, Metadata = new() { Name = request.Name, Namespace = request.Namespace ?? ResourceNamespace.Default },
-            Definition = request.Definition, Generation = 1,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeKinds.Knowledge,
+            ScopeRef = target,
+            Metadata = new() { Name = request.Name, Namespace = request.Namespace ?? ResourceNamespace.Default },
+            Definition = request.Definition,
+            Generation = 1,
             UnitIdentities = IdentityMap(request.Definition, [])
         };
         ResourceScopePolicy.EnsureAllowed(resource, target);
@@ -46,7 +49,8 @@ public sealed partial class KnowledgeDefinitionService(IResourceStore resources,
         RequireEtag(existing, etag);
         var updated = existing.Value with
         {
-            Definition = definition, Generation = checked(existing.Value.Generation + 1),
+            Definition = definition,
+            Generation = checked(existing.Value.Generation + 1),
             UnitIdentities = IdentityMap(definition, existing.Value.UnitIdentities)
         };
         return await scopes.WriteAsync(updated, address.ScopeRef, AuthorizationPermissions.ResourcesWrite,
@@ -68,10 +72,19 @@ public sealed partial class KnowledgeDefinitionService(IResourceStore resources,
             var target = new ScopedResourceAddress(address.ScopeRef, address.Namespace, KnowledgeKinds.Version, name);
             var publication = new KnowledgeVersionResource
             {
-                ApiVersion = ResourceApiVersions.CoreV1, Kind = KnowledgeKinds.Version, ScopeRef = target.ScopeRef, Generation = 1,
-                Metadata = new() { Name = name, Namespace = target.Namespace }, Version = version, Knowledge = address, KnowledgeUid = source.Uid,
-                DisplayName = source.Definition.DisplayName, Description = source.Definition.Description, PublishedAt = clock.GetUtcNow(),
-                Units = source.Definition.Units.Select(unit => new KnowledgeUnit(source.UnitIdentities[unit.Key], unit)).ToArray(), Digest = ""
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = KnowledgeKinds.Version,
+                ScopeRef = target.ScopeRef,
+                Generation = 1,
+                Metadata = new() { Name = name, Namespace = target.Namespace },
+                Version = version,
+                Knowledge = address,
+                KnowledgeUid = source.Uid,
+                DisplayName = source.Definition.DisplayName,
+                Description = source.Definition.Description,
+                PublishedAt = clock.GetUtcNow(),
+                Units = source.Definition.Units.Select(unit => new KnowledgeUnit(source.UnitIdentities[unit.Key], unit)).ToArray(),
+                Digest = ""
             };
             publication = publication with { Digest = Digest(publication) };
             var current = await GetAsync(address, token);

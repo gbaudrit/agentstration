@@ -98,7 +98,8 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
         KnowledgeVersionResource? version = null;
         try { version = (await definitions.GetVersionAsync(source, declaration.Version, ct)).Value; }
         catch (KnowledgeProjectionException error) when (planned is not null
-            && error.Code is "knowledge_definition_not_found" or "knowledge_version_unavailable") { }
+            && error.Code is "knowledge_definition_not_found" or "knowledge_version_unavailable")
+        { }
         IReadOnlyList<KnowledgeUnitDefinition> units;
         if (version is not null)
             units = version.Units.Select(unit => unit.Definition).ToArray();
@@ -141,7 +142,8 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                 StoreProfileVersionResource? local = null;
                 try { local = (await profiles.GetVersionAsync(target.ScopeRef, target.Namespace, target.Name, selection.StoreProfile.Version, ct)).Value; }
                 catch (StoreException error) when (planned is not null
-                    && error.Code is "store_profile_not_found" or "store_profile_version_unavailable") { }
+                    && error.Code is "store_profile_not_found" or "store_profile_version_unavailable")
+                { }
                 if (local is null && planned is not null && target.ScopeRef == owner.ScopeRef
                     && planned.TryGetDocument(target.Kind, target.Name, target.Namespace.Value, out var profileDocument)
                     && ResourceManifestSerializer.FromJson<StoreProfileBootstrapResourceHandler.Declaration>(profileDocument.Definition.GetRawText())
@@ -192,8 +194,11 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
     private static KnowledgeBindingResource CreateCandidate(ScopedResourceAddress owner, KnowledgeBindingDefinition definition) =>
         new()
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = owner.Kind, ScopeRef = owner.ScopeRef,
-            Metadata = new() { Name = owner.Name, Namespace = owner.Namespace }, Definition = definition
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = owner.Kind,
+            ScopeRef = owner.ScopeRef,
+            Metadata = new() { Name = owner.Name, Namespace = owner.Namespace },
+            Definition = definition
         };
 
     private static ScopedResourceAddress Address(ScopedResourceAddress owner, ResourceReference target, string kind) =>

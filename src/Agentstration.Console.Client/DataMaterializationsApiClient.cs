@@ -1,7 +1,7 @@
 using System.Net.Http.Json;
 using Agentstration.Api.Contracts;
-using Agentstration.Stores;
 using Agentstration.Resources;
+using Agentstration.Stores;
 
 namespace Agentstration.Web.Console;
 

@@ -86,7 +86,7 @@ public sealed class AepStorageTypeProvisioner(StorageTypeManagementService types
             Limits = new(version.Limits.MaximumPageSize, version.Limits.MaximumReadBytes, version.Limits.MaximumWriteBytes),
             Asc = version.Asc is { } mapping ? new(mapping.Profile, mapping.McpServer, mapping.ToolPrefix, mapping.ProviderId,
                 mapping.ProviderVersion, mapping.BindingPath)
-                { Contract = mapping.Contract, Revision = mapping.Revision, McpProtocolVersion = mapping.McpProtocolVersion } : null,
+            { Contract = mapping.Contract, Revision = mapping.Revision, McpProtocolVersion = mapping.McpProtocolVersion } : null,
             Contribution = new(provider, providerUid, generation, contributionId, version.Version, AepStorageProtocol.Digest(version)),
             Deprecated = version.Deprecated,
             Documents = version.Documents is { } documents ? new(documents.Get, documents.Put, documents.Delete, documents.Query,

@@ -62,8 +62,11 @@ public sealed partial class StoreService(
             Definition = definition,
             Generation = 1,
             Provisioning = intent,
-            Status = new() { ProvisioningState = intent.RequiresEnsure
-                ? ProvisioningState.Accepted : ProvisioningState.Succeeded }
+            Status = new()
+            {
+                ProvisioningState = intent.RequiresEnsure
+                ? ProvisioningState.Accepted : ProvisioningState.Succeeded
+            }
         };
         ResourceScopePolicy.EnsureAllowed(resource, scope);
         return await scopes.WriteAsync(resource, scope, AuthorizationPermissions.ResourcesWrite, async token =>

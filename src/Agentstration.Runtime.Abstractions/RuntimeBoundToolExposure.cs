@@ -14,8 +14,22 @@ public sealed record RuntimeBoundToolExposure(
     RuntimeBoundContractReference Contract, IReadOnlyDictionary<string, RuntimeBoundResourceReference> Resources)
 {
     public string Id => "exposure-" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-        new { Kind, Scope, RunId, InvocationId, ParticipantId, BindingUid, Alias, Operation, Profile, ProfileVersion, MappingDigest,
-            Contract, Resources = Resources.OrderBy(role => role.Key, StringComparer.Ordinal) },
+        new
+        {
+            Kind,
+            Scope,
+            RunId,
+            InvocationId,
+            ParticipantId,
+            BindingUid,
+            Alias,
+            Operation,
+            Profile,
+            ProfileVersion,
+            MappingDigest,
+            Contract,
+            Resources = Resources.OrderBy(role => role.Key, StringComparer.Ordinal)
+        },
         JsonSerializerOptions.Web)));
 }
 

@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Agentstration.Stores;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Knowledge;
@@ -7,6 +6,7 @@ using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Stores;
 using Agentstration.Tools;
 using Moq;
 

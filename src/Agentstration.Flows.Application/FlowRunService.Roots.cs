@@ -77,7 +77,8 @@ public sealed partial class FlowRunService
         resolved = composed.Definition;
         ValidateInput(resolved.Graph?.ResolveInputSchema(), command.Input, command.SecretInputs);
         var verified = command.VerifiedOrigin ?? (ExecutionOriginEvidence.User(command.Scope.PrincipalId, command.RunId, LogicalContextKind.FlowRun)
-            with { Delegation = command.Scope.Delegation });
+            with
+        { Delegation = command.Scope.Delegation });
         if (!verified.IsValid || command.Origin == FlowInvocationOrigin.Trigger && verified.Identity.Kind != InitiatorKind.Trigger)
             throw new FlowValidationException("flow_origin_invalid", "The execution requires a verified origin.");
         var now = timeProvider.GetUtcNow();

@@ -25,8 +25,12 @@ public sealed class StoreContextTargetAuthorizationTests
         var publication = new StoreProfileVersionReference(new(owner, ns, StoreProfileKinds.Version, "profile"), Guid.NewGuid(), "sha256:selection");
         var store = new StoreResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = owner, Kind = StoreResourceKinds.Store,
-            Metadata = new() { Name = address.Name, Namespace = ns }, Uid = Guid.NewGuid(), Generation = 2,
+            ApiVersion = ResourceApiVersions.CoreV1,
+            ScopeRef = owner,
+            Kind = StoreResourceKinds.Store,
+            Metadata = new() { Name = address.Name, Namespace = ns },
+            Uid = Guid.NewGuid(),
+            Generation = 2,
             Definition = new("Bound memory", null!) { ProfileVersion = publication },
             Status = new() { ProvisioningState = ProvisioningState.Succeeded }
         };

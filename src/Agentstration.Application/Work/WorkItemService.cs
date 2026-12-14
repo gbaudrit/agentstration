@@ -79,7 +79,8 @@ public sealed class WorkItemService(
             command.Id ?? WorkItemId.New(), executionScope.Exact, command.Type, command.Instruction, now, command.Title, command.Description,
             command.RequesterIdentity, command.CorrelationId, command.Metadata, command.RequestedAgentId, command.Inputs, command.Attachments, command.Flow);
         item.AdmitOrigin(command.VerifiedOrigin ?? (ExecutionOriginEvidence.User(executionScope.PrincipalId, item.Id.ToString(), LogicalContextKind.Work)
-            with { Delegation = executionScope.Delegation }));
+            with
+        { Delegation = executionScope.Delegation }));
         activity?.SetTag("work.item.id", item.Id.ToString());
         activity?.SetTag("work.correlation.id", item.CorrelationId.ToString());
         await repository.CreateAsync(item, cancellationToken);

@@ -260,7 +260,8 @@ public sealed class PostgreSqlRuntimeExecutionStateStore(
         context.ExecutionStates.Add(ToDocument(state));
         try { await context.SaveChangesAsync(cancellationToken); return true; }
         catch (DbUpdateException exception) when (exception.InnerException is Npgsql.PostgresException
-            { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation }) { return false; }
+        { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+        { return false; }
     }
 
     public async Task StoreAsync(RuntimeExecutionState state, CancellationToken cancellationToken)
@@ -283,8 +284,14 @@ public sealed class PostgreSqlRuntimeExecutionStateStore(
 
     private static RuntimeExecutionStateDocument ToDocument(RuntimeExecutionState state) => new()
     {
-        ScopeRef = state.ScopeRef.Value, WorkspaceId = state.WorkspaceId.Value, RunId = state.RunId, RuntimeType = state.RuntimeType,
-        StateId = state.StateId, ParentStateId = state.ParentStateId, Payload = state.Payload.GetRawText(), CreatedAt = state.CreatedAt.UtcTicks
+        ScopeRef = state.ScopeRef.Value,
+        WorkspaceId = state.WorkspaceId.Value,
+        RunId = state.RunId,
+        RuntimeType = state.RuntimeType,
+        StateId = state.StateId,
+        ParentStateId = state.ParentStateId,
+        Payload = state.Payload.GetRawText(),
+        CreatedAt = state.CreatedAt.UtcTicks
     };
 
     public async Task<RuntimeExecutionState?> GetAsync(WorkspaceId workspaceId, string runId, string runtimeType, string stateId, CancellationToken cancellationToken)

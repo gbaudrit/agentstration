@@ -32,8 +32,12 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
         var saved = (await created.Content.ReadFromJsonAsync<StoreResource>())!;
         Assert.IsTrue(saved.Definition.Collections.Single().Schema.GetProperty("$defs").TryGetProperty("alerte", out _), "Keep the original schema rather than replacing it with an expanded query model.");
-        request = request with { Name = "invalid-schema", Collections = [request.Collections!.Single()
-            with { Schema = StructuredStorageFixture.Json("""{"type":"object","properties":{"bad":{"type":"string","format":"unsupported"}}}""") }] };
+        request = request with
+        {
+            Name = "invalid-schema",
+            Collections = [request.Collections!.Single()
+            with { Schema = StructuredStorageFixture.Json("""{"type":"object","properties":{"bad":{"type":"string","format":"unsupported"}}}""") }]
+        };
         using var refused = await client.PostAsJsonAsync("/api/stores", request);
         Assert.AreEqual(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
         using var problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync());

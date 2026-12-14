@@ -121,8 +121,11 @@ public sealed class KnowledgeDefinitionApiTests : ModelManagementApiTestBase
         Assert.AreEqual(HttpStatusCode.UnprocessableEntity, privateBinding.StatusCode);
 
         using var invalidTarget = await client.PostAsJsonAsync("/api/knowledge-bindings", new CreateKnowledgeBindingRequest("foreign-target",
-            binding with { Units = [new(version.Units[0].Uid, [], DataSource: new(new(ResourceScopeRef.Instance, ResourceNamespace.Default,
-                "DataSource", "unavailable"), Guid.NewGuid(), 1))] }, ResourceScopeRef.Instance));
+            binding with
+            {
+                Units = [new(version.Units[0].Uid, [], DataSource: new(new(ResourceScopeRef.Instance, ResourceNamespace.Default,
+                "DataSource", "unavailable"), Guid.NewGuid(), 1))]
+            }, ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.UnprocessableEntity, invalidTarget.StatusCode);
     }
 }

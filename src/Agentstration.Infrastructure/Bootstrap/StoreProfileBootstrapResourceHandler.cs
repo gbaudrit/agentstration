@@ -68,7 +68,8 @@ internal sealed class StoreProfileBootstrapResourceHandler(StoreProfileManagemen
         if (match is not [var proved]) throw new InvalidOperationException("bootstrap_store_type_unavailable");
         var definition = new StoreProfileProperties(declaration.DisplayName, reference, proved.Type, declaration.Options, declaration.Operations)
         {
-            Description = declaration.Description, MinimumDeletionGuarantee = declaration.MinimumDeletionGuarantee
+            Description = declaration.Description,
+            MinimumDeletionGuarantee = declaration.MinimumDeletionGuarantee
         };
         await profiles.PreviewAsync(new(owner.Name, definition, owner.ScopeRef, owner.Namespace), ct);
         return definition;
