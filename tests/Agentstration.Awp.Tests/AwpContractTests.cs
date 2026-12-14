@@ -26,6 +26,18 @@ public sealed class AwpContractTests
     }
 
     [TestMethod]
+    public void HttpEnvelopeAndWorkerAgreeOnInitiatorKind()
+    {
+        var origin = new AwpExecutionOrigin(new(AwpInitiatorKind.Trigger, Guid.NewGuid()),
+            new(AwpInitiatorKind.Trigger, Guid.NewGuid()));
+        var result = new AwpEnvelope<AwpExecutionOrigin>(AwpProtocol.Version, Guid.NewGuid(), At(), origin);
+        var json = JsonSerializer.Serialize(result, JsonSerializerOptions.Web);
+
+        Assert.Contains("\"kind\":\"trigger\"", json, StringComparison.Ordinal);
+        Assert.AreEqual(origin, JsonSerializer.Deserialize<AwpEnvelope<AwpExecutionOrigin>>(json, AwpProtocol.JsonOptions)!.Payload);
+    }
+
+    [TestMethod]
     public void VersionDimensionsRemainIndependent()
     {
         var request = CreateRegistrationRequest();
