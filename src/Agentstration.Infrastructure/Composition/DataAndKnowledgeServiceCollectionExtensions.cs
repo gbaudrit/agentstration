@@ -55,6 +55,7 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<KnowledgeToolOfferService>();
         services.AddSingleton<KnowledgeContextProviderService>();
         services.AddSingleton<AgentKnowledgeBindings>();
+        services.AddSingleton<AgentPrivateStoreBindings>();
         services.AddSingleton<Agentstration.Agents.IAgentKnowledgeBindingValidator>(provider => provider.GetRequiredService<AgentKnowledgeBindings>());
         if (enableHostedServices) services.AddHostedService<KnowledgeProjectionWorker>();
         services.AddSingleton<IKnowledgeOutputPublisher, KnowledgeOutputPublisher>();

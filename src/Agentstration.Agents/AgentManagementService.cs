@@ -500,11 +500,13 @@ public sealed class AgentManagementService(
     {
         if (resource.Definition.Knowledge is not { Count: <= 16 })
             throw new AgentDefinitionValidationException("agent_knowledge_invalid", "Choose at most sixteen Knowledge requirements.");
-        if (resource.Definition.Knowledge.Count == 0)
+        if (resource.Definition.PrivateStores is not { Count: <= 16 })
+            throw new AgentDefinitionValidationException("agent_private_store_invalid", "Choose at most sixteen private Stores.");
+        if (resource.Definition.Knowledge.Count == 0 && resource.Definition.PrivateStores.Count == 0)
             return Task.FromResult(new AgentKnowledgePreview(independentTools, [], []));
         if (knowledge is null)
             throw new AgentDefinitionValidationException("agent_knowledge_unavailable", "Knowledge bindings are unavailable.");
-        return knowledge.PreviewAsync(resource.Definition.Knowledge, scope, independentTools, ct);
+        return knowledge.PreviewAsync(resource, scope, independentTools, ct);
     }
 
     private async Task<ResolvedResourceDependency> ResolveDependencyAsync(ResourceReference reference,

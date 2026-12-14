@@ -10,6 +10,6 @@ public sealed record AgentKnowledgePreview(IReadOnlyCollection<string> ExistingT
 
 public interface IAgentKnowledgeBindingValidator
 {
-    Task<AgentKnowledgePreview> PreviewAsync(IReadOnlyList<RuntimeKnowledgeRequirement> requirements, ResourceScopeRef consumer,
+    Task<AgentKnowledgePreview> PreviewAsync(AgentResource agent, ResourceScopeRef consumer,
         IReadOnlyCollection<string> independentTools, CancellationToken cancellationToken);
 }

@@ -14,7 +14,7 @@ internal sealed record PlannedAgentKnowledge(string Key, KnowledgeBindingResourc
 internal sealed class AgentKnowledgeBindings(KnowledgeBindingService bindings, IResourceAccessPolicyService access,
     AgentPrivateStoreBindings privateStores) : IAgentKnowledgeBindingValidator
 {
-    public async Task<AgentKnowledgePreview> PreviewAsync(IReadOnlyList<RuntimeKnowledgeRequirement> requirements, ResourceScopeRef consumer,
+    public async Task<AgentKnowledgePreview> PreviewAsync(AgentResource agent, ResourceScopeRef consumer,
         IReadOnlyCollection<string> independentTools, CancellationToken cancellationToken)
     {
         var plan = await PlanAsync(agent.Definition.Knowledge, consumer, independentTools, cancellationToken);

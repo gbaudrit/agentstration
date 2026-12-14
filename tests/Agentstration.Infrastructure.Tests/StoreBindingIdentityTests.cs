@@ -42,4 +42,17 @@ public sealed class StoreBindingIdentityTests
             policy with { Lifetime = StoreLifetime.Contextual, ContextScope = LogicalContextKind.Work, Isolation = InitiatorIsolationMode.None },
             context));
     }
+
+    [TestMethod]
+    public void AgentsInTheSameInvocationRetainSeparatePrivateStores()
+    {
+        var installation = new InstallationUid(Guid.NewGuid());
+        var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
+        var first = new StoreBindingResolutionContext(new("Agent", Guid.NewGuid()), Guid.NewGuid(), [],
+            new(InitiatorKind.User, Guid.NewGuid()), new(InitiatorKind.User, Guid.NewGuid()));
+        var second = first with { Owner = new("Agent", Guid.NewGuid()) };
+        var privateMemory = new StoreBindingPolicy(StoreVisibility.Private, StoreLifetime.Durable, InitiatorIsolationMode.PerInitiatorRun);
+        Assert.AreNotEqual(StoreBindingIdentity.Resolve(installation, scope, privateMemory, first),
+            StoreBindingIdentity.Resolve(installation, scope, privateMemory, second));
+    }
 }

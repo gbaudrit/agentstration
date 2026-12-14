@@ -34,6 +34,7 @@ public record AgentProperties
     public IReadOnlyList<string> Middleware { get; init; } = [];
     public IReadOnlyList<string> ContextProviders { get; init; } = [];
     public IReadOnlyList<RuntimeKnowledgeRequirement> Knowledge { get; init; } = [];
+    public IReadOnlyList<AgentPrivateStoreRequirement> PrivateStores { get; init; } = [];
     public IReadOnlyDictionary<string, JsonElement> Settings { get; init; } = new Dictionary<string, JsonElement>();
     public JsonElement? InputSchema { get; init; }
     public SchemaBinding? InputSchemaBinding { get; init; }
@@ -125,6 +126,7 @@ public sealed record ResolvedAgentDefinition
     public required IReadOnlyCollection<string> MiddlewareIds { get; init; }
     public required IReadOnlyCollection<string> ContextProviderIds { get; init; }
     public IReadOnlyList<RuntimeKnowledgeRequirement> Knowledge { get; init; } = [];
+    public IReadOnlyList<AgentPrivateStoreRequirement> PrivateStores { get; init; } = [];
     public required IReadOnlyCollection<string> Capabilities { get; init; }
     public required string Handler { get; init; }
     public required string DefinitionHash { get; init; }
