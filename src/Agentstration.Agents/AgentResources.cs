@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
 
@@ -32,6 +33,7 @@ public record AgentProperties
     public IReadOnlyList<string> Behaviors { get; init; } = [];
     public IReadOnlyList<string> Middleware { get; init; } = [];
     public IReadOnlyList<string> ContextProviders { get; init; } = [];
+    public IReadOnlyList<RuntimeKnowledgeRequirement> Knowledge { get; init; } = [];
     public IReadOnlyDictionary<string, JsonElement> Settings { get; init; } = new Dictionary<string, JsonElement>();
     public JsonElement? InputSchema { get; init; }
     public SchemaBinding? InputSchemaBinding { get; init; }
@@ -122,6 +124,7 @@ public sealed record ResolvedAgentDefinition
     public IReadOnlyCollection<ResolvedAgentToolSetAssignment> ToolSetAssignments { get; init; } = [];
     public required IReadOnlyCollection<string> MiddlewareIds { get; init; }
     public required IReadOnlyCollection<string> ContextProviderIds { get; init; }
+    public IReadOnlyList<RuntimeKnowledgeRequirement> Knowledge { get; init; } = [];
     public required IReadOnlyCollection<string> Capabilities { get; init; }
     public required string Handler { get; init; }
     public required string DefinitionHash { get; init; }

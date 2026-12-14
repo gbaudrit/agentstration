@@ -25,6 +25,7 @@ public sealed class AgentEditorModel
     public ResourceScopeRef? RuntimeProfileScopeRef { get; set; }
     public string ToolNames { get; set; } = string.Empty;
     public IReadOnlyList<AgentToolSetSelection> ToolSets { get; set; } = [];
+    public IReadOnlyList<Agentstration.Runtime.Abstractions.RuntimeKnowledgeRequirement> Knowledge { get; set; } = [];
     public string Tags { get; set; } = string.Empty;
     public string Annotations { get; set; } = string.Empty;
     public AgentProperties? SourceDefinition { get; set; }
@@ -72,6 +73,7 @@ public sealed class AgentEditorModel
                 RuntimeProfile = new ResourceReference(RuntimeProfileName.Trim(), RuntimeProfileScopeRef, ResourceNamespace.Parse(RuntimeProfileNamespace)),
                 Tools = tools,
                 ToolSets = ToolSets,
+                Knowledge = Knowledge,
                 InputSchema = InputSchema?.Clone(),
                 InputSchemaBinding = InputSchemaBinding,
                 OutputContract = OutputContract,
@@ -97,6 +99,7 @@ public sealed class AgentEditorModel
         RuntimeProfileScopeRef = resource.Definition.RuntimeProfile.ScopeRef,
         ToolNames = string.Join(Environment.NewLine, resource.Definition.Tools.Select(tool => tool.Name)),
         ToolSets = resource.Definition.ToolSets,
+        Knowledge = resource.Definition.Knowledge,
         InputSchema = resource.Definition.InputSchema?.Clone(),
         InputSchemaBinding = resource.Definition.InputSchemaBinding,
         OutputContract = resource.Definition.OutputContract,
@@ -123,6 +126,7 @@ public sealed class AgentEditorModel
         RuntimeProfileScopeRef = request.Definition.RuntimeProfile.ScopeRef,
         ToolNames = string.Join(Environment.NewLine, request.Definition.Tools.Select(tool => tool.Name)),
         ToolSets = request.Definition.ToolSets,
+        Knowledge = request.Definition.Knowledge,
         InputSchema = request.Definition.InputSchema?.Clone(),
         InputSchemaBinding = request.Definition.InputSchemaBinding,
         OutputContract = request.Definition.OutputContract,

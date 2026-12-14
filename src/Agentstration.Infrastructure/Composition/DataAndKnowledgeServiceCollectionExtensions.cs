@@ -54,6 +54,8 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<IKnowledgeUnitOperationTools, KnowledgeUnitOperationTools>();
         services.AddSingleton<KnowledgeToolOfferService>();
         services.AddSingleton<KnowledgeContextProviderService>();
+        services.AddSingleton<AgentKnowledgeBindings>();
+        services.AddSingleton<Agentstration.Agents.IAgentKnowledgeBindingValidator>(provider => provider.GetRequiredService<AgentKnowledgeBindings>());
         if (enableHostedServices) services.AddHostedService<KnowledgeProjectionWorker>();
         services.AddSingleton<IKnowledgeOutputPublisher, KnowledgeOutputPublisher>();
         services.AddSingleton<Agentstration.Storage.Contracts.IStorageUsageProvider, KnowledgeStorageUsageProvider>();

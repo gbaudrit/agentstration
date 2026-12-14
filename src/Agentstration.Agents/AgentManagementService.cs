@@ -52,7 +52,8 @@ public sealed class AgentManagementService(
     IAgentRevisionRunRetention revisionRunRetention,
     ISecurityAuditWriter audit,
     AgentRevisionRetentionOptions revisionRetentionOptions,
-    ISchemaBindingResolver? schemaBindingResolver = null)
+    ISchemaBindingResolver? schemaBindingResolver = null,
+    IAgentKnowledgeBindingValidator? knowledge = null)
 {
     private const string JsonSchemaFormat = "json-schema";
 
@@ -202,6 +203,8 @@ public sealed class AgentManagementService(
         var resolvedAgent = agent.Value with { Definition = contracts.Definition };
         var (toolSetTools, toolSetAssignments, toolSetPins) = await ResolveToolSetAssignmentsAsync(resolvedAgent, cancellationToken);
         var directToolPins = await ResolveToolPinsAsync(resolvedAgent, ownerScopeRef, cancellationToken);
+        _ = await PreviewKnowledgeAsync(resolvedAgent, ownerScopeRef, directToolPins.Concat(toolSetPins).Select(pin => pin.Name).ToArray(),
+            cancellationToken);
         var modelProfilePin = await modelProfiles.ResolveAsync(
             resolvedAgent.Definition.ModelProfile, resolvedAgent.Namespace, ownerScopeRef, cancellationToken)
             ?? await ResolveDependencyAsync(resolvedAgent.Definition.ModelProfile, resolvedAgent.Namespace,
@@ -480,8 +483,28 @@ public sealed class AgentManagementService(
         await modelProfiles.ValidateAsync(resource.Definition.ModelProfile, resource.Namespace, scopeRef, cancellationToken);
         _ = await ResolveDependencyAsync(resource.Definition.RuntimeProfile, resource.Namespace,
             RuntimeProfileResourceKinds.RuntimeProfile, scopeRef, cancellationToken);
-        _ = await ResolveToolPinsAsync(resource, scopeRef, cancellationToken);
-        _ = await ResolveToolSetAssignmentsAsync(resource with { ScopeRef = scopeRef }, cancellationToken);
+        var direct = await ResolveToolPinsAsync(resource, scopeRef, cancellationToken);
+        var set = await ResolveToolSetAssignmentsAsync(resource with { ScopeRef = scopeRef }, cancellationToken);
+        _ = await PreviewKnowledgeAsync(resource, scopeRef, direct.Concat(set.ToolPins).Select(pin => pin.Name).ToArray(), cancellationToken);
+    }
+
+    public async Task<AgentKnowledgePreview> PreviewKnowledgeAsync(AgentResource resource, ResourceScopeRef scope, CancellationToken ct)
+    {
+        var direct = await ResolveToolPinsAsync(resource, scope, ct);
+        var set = await ResolveToolSetAssignmentsAsync(resource with { ScopeRef = scope }, ct);
+        return await PreviewKnowledgeAsync(resource, scope, direct.Concat(set.ToolPins).Select(pin => pin.Name).ToArray(), ct);
+    }
+
+    private Task<AgentKnowledgePreview> PreviewKnowledgeAsync(AgentResource resource, ResourceScopeRef scope,
+        IReadOnlyCollection<string> independentTools, CancellationToken ct)
+    {
+        if (resource.Definition.Knowledge is not { Count: <= 16 })
+            throw new AgentDefinitionValidationException("agent_knowledge_invalid", "Choose at most sixteen Knowledge requirements.");
+        if (resource.Definition.Knowledge.Count == 0)
+            return Task.FromResult(new AgentKnowledgePreview(independentTools, [], []));
+        if (knowledge is null)
+            throw new AgentDefinitionValidationException("agent_knowledge_unavailable", "Knowledge bindings are unavailable.");
+        return knowledge.PreviewAsync(resource.Definition.Knowledge, scope, independentTools, ct);
     }
 
     private async Task<ResolvedResourceDependency> ResolveDependencyAsync(ResourceReference reference,

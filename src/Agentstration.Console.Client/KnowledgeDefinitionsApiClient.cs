@@ -1,6 +1,8 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Agentstration.Api.Contracts;
+using Agentstration.Agents;
+using Agentstration.Agents.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
 
@@ -27,6 +29,17 @@ public sealed class KnowledgeDefinitionsApiClient(HttpClient http)
 
     public Task<ResourceSnapshot<KnowledgeBindingResource>> GetBindingAsync(ScopedResourceAddress address, CancellationToken ct) =>
         SendAsync<KnowledgeBindingResource>(HttpMethod.Get, BindingPath(address), null, null, ct);
+
+    public Task<PagedResponse<KnowledgeBindingResource>> ListBindingsAsync(int skip, int take, CancellationToken ct) =>
+        ApiResponse.ReadAsync<PagedResponse<KnowledgeBindingResource>>(http, $"api/knowledge-bindings?skip={skip}&take={take}", ct);
+
+    public async Task<AgentKnowledgePreview> PreviewAgentKnowledgeAsync(AgentResourceRequest draft, ResourceScopeRef scope, CancellationToken ct)
+    {
+        using var response = await http.PostAsJsonAsync($"api/agents/knowledge-preview?scopeRef={Uri.EscapeDataString(scope.Value)}", draft, ct);
+        await ApiResponse.EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<AgentKnowledgePreview>(ct)
+            ?? throw new InvalidOperationException("The Agent Knowledge preview was empty.");
+    }
 
     public Task<ResourceSnapshot<KnowledgeBindingResource>> SaveBindingAsync(CreateKnowledgeBindingRequest request,
         ScopedResourceAddress? address, string? etag, CancellationToken ct) => address is { } exact

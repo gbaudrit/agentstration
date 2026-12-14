@@ -84,6 +84,7 @@ public sealed class AgentDefinitionCompiler : IAgentDefinitionCompiler
         };
         var canonicalBytes = JsonSerializer.SerializeToUtf8Bytes(canonical);
         if (agent.OutputContract is not null) canonicalBytes = [.. canonicalBytes, .. JsonSerializer.SerializeToUtf8Bytes(agent.OutputContract)];
+        if (agent.Knowledge.Count > 0) canonicalBytes = [.. canonicalBytes, .. JsonSerializer.SerializeToUtf8Bytes(agent.Knowledge)];
         var hash = Convert.ToHexString(SHA256.HashData(canonicalBytes)).ToLowerInvariant();
 
         return new ResolvedAgentDefinition
@@ -105,6 +106,7 @@ public sealed class AgentDefinitionCompiler : IAgentDefinitionCompiler
             ToolSetAssignments = toolSetAssignments ?? [],
             MiddlewareIds = middleware,
             ContextProviderIds = contextProviders,
+            Knowledge = agent.Knowledge.ToArray(),
             Capabilities = capabilities,
             Handler = agent.Handler,
             DefinitionHash = hash,

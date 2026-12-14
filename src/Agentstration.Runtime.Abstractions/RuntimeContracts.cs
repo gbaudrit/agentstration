@@ -145,6 +145,7 @@ public sealed record ExecutableAgentDefinition
     public IReadOnlyCollection<RuntimeToolReference> ToolReferences { get; init; } = [];
     public required IReadOnlyCollection<string> MiddlewareIds { get; init; }
     public required IReadOnlyCollection<string> ContextProviderIds { get; init; }
+    public IReadOnlyList<RuntimeKnowledgeRequirement> KnowledgeRequirements { get; init; } = [];
     public required IReadOnlyCollection<string> Capabilities { get; init; }
     public required string Handler { get; init; }
     public required string DefinitionHash { get; init; }

@@ -158,6 +158,7 @@ public static class RuntimeAgentDefinitionMapper
             value.Uid, value.Generation)).ToArray(),
         MiddlewareIds = definition.MiddlewareIds,
         ContextProviderIds = definition.ContextProviderIds,
+        KnowledgeRequirements = definition.Knowledge,
         Capabilities = definition.Capabilities,
         Handler = definition.Handler,
         DefinitionHash = definition.DefinitionHash

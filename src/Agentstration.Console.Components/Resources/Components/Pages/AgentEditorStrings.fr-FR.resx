@@ -140,4 +140,17 @@
   <data name="RefreshDraftConflict" xml:space="preserve"><value>Une définition plus récente est disponible. Votre brouillon et sa version d’origine sont conservés. Annulez les modifications pour charger cette nouvelle définition.</value></data>
 <data name="QuickActions" xml:space="preserve"><value>Actions rapides</value></data>
   <data name="Settings" xml:space="preserve"><value>Paramètres</value></data>
+  <data name="Knowledge.Title" xml:space="preserve"><value>Connaissances</value></data>
+  <data name="Knowledge.Load" xml:space="preserve"><value>Charger les liaisons de connaissances</value></data>
+  <data name="Knowledge.Error" xml:space="preserve"><value>Les liaisons de connaissances ou l’aperçu des Tools sont indisponibles.</value></data>
+  <data name="Knowledge.Requirement" xml:space="preserve"><value>Besoin de connaissances</value></data>
+  <data name="Knowledge.Prefix" xml:space="preserve"><value>Préfixe des noms d’appel</value></data>
+  <data name="Knowledge.Binding" xml:space="preserve"><value>Liaison locale de connaissances</value></data>
+  <data name="Knowledge.Unbound" xml:space="preserve"><value>Sans liaison</value></data>
+  <data name="Knowledge.Required" xml:space="preserve"><value>Obligatoire</value></data>
+  <data name="Knowledge.MandatoryContext" xml:space="preserve"><value>Contexte obligatoire</value></data>
+  <data name="Knowledge.Approval" xml:space="preserve"><value>Approbation requise</value></data>
+  <data name="Knowledge.Remove" xml:space="preserve"><value>Retirer le besoin</value></data>
+  <data name="Knowledge.Add" xml:space="preserve"><value>Ajouter un besoin de connaissances</value></data>
+  <data name="Knowledge.Preview" xml:space="preserve"><value>Prévisualiser les Tools</value></data>
 </root>

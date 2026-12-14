@@ -140,4 +140,17 @@
   <data name="RefreshDraftConflict" xml:space="preserve"><value>A newer definition is available. Your draft and its original version are preserved. Discard changes to load the newer definition.</value></data>
 <data name="QuickActions" xml:space="preserve"><value>Quick actions</value></data>
   <data name="Settings" xml:space="preserve"><value>Settings</value></data>
+  <data name="Knowledge.Title" xml:space="preserve"><value>Knowledge</value></data>
+  <data name="Knowledge.Load" xml:space="preserve"><value>Load Knowledge bindings</value></data>
+  <data name="Knowledge.Error" xml:space="preserve"><value>The Knowledge bindings or Tool preview are unavailable.</value></data>
+  <data name="Knowledge.Requirement" xml:space="preserve"><value>Knowledge requirement</value></data>
+  <data name="Knowledge.Prefix" xml:space="preserve"><value>Callable name prefix</value></data>
+  <data name="Knowledge.Binding" xml:space="preserve"><value>Local Knowledge binding</value></data>
+  <data name="Knowledge.Unbound" xml:space="preserve"><value>Unbound</value></data>
+  <data name="Knowledge.Required" xml:space="preserve"><value>Required</value></data>
+  <data name="Knowledge.MandatoryContext" xml:space="preserve"><value>Mandatory context</value></data>
+  <data name="Knowledge.Approval" xml:space="preserve"><value>Approval required</value></data>
+  <data name="Knowledge.Remove" xml:space="preserve"><value>Remove requirement</value></data>
+  <data name="Knowledge.Add" xml:space="preserve"><value>Add Knowledge requirement</value></data>
+  <data name="Knowledge.Preview" xml:space="preserve"><value>Preview Tools</value></data>
 </root>
