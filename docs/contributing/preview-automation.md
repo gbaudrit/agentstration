@@ -14,12 +14,13 @@ with the existing protected `preview-deployment` environment.
    labels. SQLite and size profile 1 are the fresh-environment defaults. Existing
    active previews retain their recorded database, target, data and expiry anchor.
 3. CI builds only catalogue-selected affected images, using the exact PR head.
-   **Preview image admission** waits for successful CI and completion of the other
-   PR workflows, then promotes those existing archives through **OCI images** on
-   `main`. Automatic promotion skips its build job. Adding `preview:auto` or an
-   extension label after CI can reuse its archives. Candidate builds have read-only
-   permissions; publication uses main tooling without Azure credentials.
-   Reconciliation itself never builds.
+   PR workflow completions wake **Preview image admission**, which checks that the
+   required CI job succeeded and promotes its archives through **OCI images** on
+   `main`. Automatic promotion skips its build job. A permissionless
+   **Preview PR metadata signal** also wakes admission when preview labels or PR
+   readiness change or a PR closes. Admission reads the live PR from `main`, so a
+   label added after CI can reuse its archives. Candidate builds have read-only
+   permissions, and publication uses main tooling without Azure credentials.
 4. Reconciliation creates/updates stable `pr-N`, using frozen private image
    receipts and exact digests. Live opt-in approval/head/labels are checked again
    under the provider lease. A single automatic feedback card reports the result;
@@ -32,15 +33,17 @@ workflow receives cloud credentials, and reconciliation ignores candidate artifa
 
 For an existing opt-in predating this automation, or after correcting a packaging
 failure, run **Actions → Preview image admission → Run workflow**, select `main`
-and enter the PR number in `preview_pr`. Existing PRs must first synchronize main
+and enter the PR number in `preview_pr`. GitHub suspends the PR metadata signal
+during a merge conflict. Manual admission remains available when the current PR
+head already has valid CI archives. Existing PRs must first synchronize main
 so their OCI archives identify the PR head instead of the merge commit. Missing
 or expired artifacts require rerunning CI; publication never rebuilds them.
 Missing package access fails instead of publishing to a public registry.
 No new PAT or secret is needed: each required private component package must
 already grant this repository **Manage Actions access → Write**. Removing opt-in,
 closing the PR or changing its head before publication stops the stale attempt.
-Per-component `preview/publication/<id>` statuses appear in the PR. They wait for
-all PR workflows, link publication progress and distinguish reused components.
+Per-component `preview/publication/<id>` statuses appear in the PR. They track
+required CI validation, link publication progress and distinguish reused components.
 On publication failure, the automatic card links the failed run and
 `preview:status:error` is set without removing a previous deployed status.
 See [ADR-0272](../decisions/0272-preview-publication-promotes-selective-ci-archives.md).

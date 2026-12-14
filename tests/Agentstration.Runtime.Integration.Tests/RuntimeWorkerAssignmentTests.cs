@@ -722,7 +722,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
             return fixture;
         }
 
-        public async Task CreateAssignmentAsync(string? runId = null, DateTimeOffset? runDeadline = null)
+        public async Task CreateAssignmentAsync(string? runId = null, DateTimeOffset? runDeadline = null,
+            string materialVersion = RuntimeExecutionMaterialVersions.V1)
         {
             runId ??= RunId;
             await Runs.CreateAsync(new RuntimeRun
@@ -740,7 +741,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
                 Status = new RuntimeRunStatus { State = RuntimeRunState.Pending, CreatedAt = Clock.GetUtcNow() }
             }, default);
             var assignment = await Service.CreateExactAsync(ResourceScopeRef.Workspace(Workspace.Value), null,
-                RuntimeAssignmentTargetKind.RuntimeRun, runId, "microsoft-agent-framework", "1.0", "1.0",
+                RuntimeAssignmentTargetKind.RuntimeRun, runId, "microsoft-agent-framework", "1.0", materialVersion,
                 $"material-{runId}", "sha256:test", default, runDeadline);
             AssignmentId = assignment.Value.Id;
         }
@@ -750,7 +751,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             new RuntimeWorkerSessionId(sessionId),
             "microsoft-agent-framework",
             new HashSet<string>(StringComparer.Ordinal) { "1.0" },
-            new HashSet<string>(StringComparer.Ordinal) { "1.0" },
+            new HashSet<string>(StringComparer.Ordinal) { "1.0", RuntimeDeferredToolProtocol.MaterialVersion },
             maximumConcurrentAssignments,
             default);
 
@@ -775,14 +776,25 @@ public sealed partial class RuntimeWorkerAssignmentTests
 
         public sealed class ControlledOperationGateway : IRuntimeWorkerOperationGateway
         {
+            private int toolInvocations;
             public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public int ToolInvocations => Volatile.Read(ref toolInvocations);
+            public bool AllowDeferredValidation { get; set; }
 
             public Task<RuntimeGovernedModelResponse> InvokeModelAsync(RuntimeGovernedModelRequest request, CancellationToken cancellationToken) => Unexpected<RuntimeGovernedModelResponse>();
             public IAsyncEnumerable<RuntimeGovernedModelUpdate> StreamModelAsync(
                 RuntimeGovernedModelRequest request,
                 CancellationToken cancellationToken) => throw new AssertFailedException("Unexpected operation.");
-            public Task<System.Text.Json.JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken) => Unexpected<System.Text.Json.JsonElement?>();
+            public void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, System.Text.Json.JsonElement arguments, bool redactPath = false)
+            {
+                if (!AllowDeferredValidation) throw new AssertFailedException("Unexpected deferred argument validation.");
+            }
+            public Task<System.Text.Json.JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken)
+            {
+                Interlocked.Increment(ref toolInvocations);
+                return Unexpected<System.Text.Json.JsonElement?>();
+            }
             public Task<RuntimeGovernedFlowToolResult> InvokeFlowToolAsync(ResourceScopeRef executionScopeRef, WorkspaceId workspaceId,
                 string flowRunId, string stepDefinitionId, System.Text.Json.JsonElement arguments,
                 CancellationToken cancellationToken) => Unexpected<RuntimeGovernedFlowToolResult>();

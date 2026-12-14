@@ -2,11 +2,8 @@ name: Preview image admission
 
 on:
   workflow_run:
-    workflows: [CI, CodeQL, Documentation, Dependency Review, Pull request metadata, Browser UX, Resource Plan UX, Preview deployment contracts, OpenDAL native packaging, Structured documents conformance]
+    workflows: [CI, CodeQL, Documentation, Dependency Review, Pull request metadata, Browser UX, Resource Plan UX, Preview deployment contracts, OpenDAL native packaging, Structured documents conformance, Preview PR metadata signal]
     types: [completed]
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review, converted_to_draft, closed]
   workflow_dispatch:
     inputs:
       preview_pr:
@@ -17,13 +14,17 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: preview-image-admission-${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha || inputs.preview_pr }}
-  cancel-in-progress: false
-
 jobs:
   admit:
-    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request') && (github.event_name != 'pull_request_target' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'preview:auto' || startsWith(github.event.label.name, 'preview:extension:'))
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.event == 'pull_request' &&
+         github.event.workflow_run.head_repository.full_name == github.repository &&
+         (github.event.workflow_run.name != 'Preview PR metadata signal' || github.event.workflow_run.conclusion == 'success')))
+    concurrency:
+      group: preview-image-admission-${{ github.event.workflow_run.head_sha || inputs.preview_pr }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
