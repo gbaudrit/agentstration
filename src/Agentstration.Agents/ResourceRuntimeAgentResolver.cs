@@ -159,6 +159,7 @@ public static class RuntimeAgentDefinitionMapper
         MiddlewareIds = definition.MiddlewareIds,
         ContextProviderIds = definition.ContextProviderIds,
         KnowledgeRequirements = definition.Knowledge,
+        HasPrivateStores = definition.PrivateStores.Count > 0,
         Capabilities = definition.Capabilities,
         Handler = definition.Handler,
         DefinitionHash = definition.DefinitionHash

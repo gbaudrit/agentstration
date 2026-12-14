@@ -103,8 +103,8 @@ internal sealed class StoreBoundToolInvoker(IResourceStore resources, IResourceA
         StoreToolContract Contract, JsonElement Arguments)> PrepareAsync(ToolExecutionContext context, CancellationToken ct)
     {
         var proof = context.BoundExposure;
-        if (proof is not { Kind: StoreResourceKinds.Store } || proof.Scope != context.ScopeRef || proof.RunId != context.RunId
-            || proof.InvocationId != context.InvocationId || proof.ParticipantId != context.BoundParticipantId
+        if (proof is not { Kind: StoreResourceKinds.Store } || proof.Scope != (context.BoundConsumerScope ?? context.ScopeRef) || proof.RunId != context.RunId
+            || proof.InvocationId != context.BoundInvocationId || proof.ParticipantId != context.BoundParticipantId
             || string.IsNullOrWhiteSpace(proof.ParticipantId) || proof.BindingUid == Guid.Empty || context.SecretInputs.Count != 0
             || !proof.Resources.TryGetValue("target", out var target) || target.Address.Kind != StoreResourceKinds.Store)
             throw Unavailable("store_tool_binding_invalid");

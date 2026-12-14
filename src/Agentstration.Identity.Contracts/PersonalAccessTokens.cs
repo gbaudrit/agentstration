@@ -1,3 +1,5 @@
+using Agentstration.Resources;
+
 namespace Agentstration.Identity.Contracts;
 
 public sealed record PersonalAccessToken(
@@ -33,4 +35,8 @@ public interface IPersonalAccessTokenStore
 public sealed record AuthorizationRestriction(
     Guid PersonalAccessTokenId,
     Guid WorkspaceId,
-    IReadOnlySet<string> Permissions);
+    IReadOnlySet<string> Permissions)
+{
+    public ExecutionDelegationEvidence ToExecutionEvidence() =>
+        new(PersonalAccessTokenId, WorkspaceId, Permissions.Order(StringComparer.Ordinal).ToArray());
+}

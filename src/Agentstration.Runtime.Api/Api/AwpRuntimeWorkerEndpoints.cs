@@ -103,7 +103,7 @@ public static class AwpRuntimeWorkerEndpoints
             throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The Worker capability registration is incomplete.");
         if (request.SupportedProtocolVersions.Count is < 1 or > 16
             || !request.SupportedProtocolVersions.Contains(AwpProtocol.Version, StringComparer.Ordinal))
-            throw new RuntimeWorkerDispatchException(AwpErrorCodes.ProtocolVersionUnsupported, "The Worker does not support AWP v1.");
+            throw new RuntimeWorkerDispatchException(AwpErrorCodes.ProtocolVersionUnsupported, $"The Worker does not support AWP {AwpProtocol.Version}.");
         ValidateIdentity(identity, request.Worker.WorkerId, request.Worker.SessionId);
         var capabilities = request.Worker.Capabilities.Select(value => new RuntimeWorkerCapabilityRegistration(
             value.RuntimeKind,
@@ -791,6 +791,7 @@ public static class AwpRuntimeWorkerEndpoints
             ToContract(direct.Agent))
         {
             RunDeadline = direct.RunDeadline,
+            Origin = ToContract(direct.VerifiedOrigin),
             DeferredToolIds = direct.DeferredToolIds,
             DeferredResume = direct.DeferredResume is { } resume
                 ? new(resume.CheckpointId, resume.Results.Select(result => new AwpDeferredToolResult(result.CallId, result.Result)).ToArray())
@@ -820,6 +821,7 @@ public static class AwpRuntimeWorkerEndpoints
             checked((int)Math.Ceiling(flow.OrchestrationTimeout.TotalMilliseconds)))
         {
             CompletedGraphSteps = flow.CompletedGraphSteps,
+            Origin = ToContract(flow.VerifiedOrigin),
             FlowScopeRef = flow.FlowScopeRef,
             DeferredWorkflowDeadline = flow.DeferredWorkflowDeadline,
             RunDeadline = flow.RunDeadline,
@@ -831,6 +833,9 @@ public static class AwpRuntimeWorkerEndpoints
         },
         _ => throw new ArgumentOutOfRangeException(nameof(material))
     };
+
+    private static AwpExecutionOrigin? ToContract(ExecutionOriginEvidence? origin) => origin is null ? null
+        : new(new((AwpInitiatorKind)origin.Identity.Kind, origin.Identity.Uid), new((AwpInitiatorKind)origin.Occurrence.Kind, origin.Occurrence.Uid));
 
     private static AwpExecutionAgentMaterial ToContract(RuntimeExecutionAgentMaterial agent) => new(
         agent.MaterialId,

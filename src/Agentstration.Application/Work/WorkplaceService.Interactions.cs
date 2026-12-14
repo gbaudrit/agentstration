@@ -217,6 +217,10 @@ public sealed partial class WorkplaceService
         }
 
         var context = await BuildContinuationContextAsync(interaction, message, cancellationToken);
+        var anchor = await workItems.GetAsync(workspaceId, interaction.TaskId.Value.ToWorkItemId(), cancellationToken);
+        if (anchor is null || anchor.Value.OwnerPrincipalId != interaction.OwnerPrincipalId
+            || anchor.Value.Metadata.GetValueOrDefault(InteractionMetadata) != interaction.Id.ToString())
+            throw new WorkValidationException("work_context_unavailable", "The public task anchor does not belong to this interaction.");
         var metadata = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [WorkspaceMetadata] = workspaceId.ToString(),
@@ -250,7 +254,7 @@ public sealed partial class WorkplaceService
             WorkInputs: [new WorkInput(Structured: JsonSerializer.SerializeToElement(context))],
             InteractionId: interaction.Id.ToString(),
             WorkTaskId: interaction.TaskId.Value.ToString(),
-            TriggerMessageId: message.Id.ToString("D")), interaction.OwnerPrincipalId, cancellationToken);
+            TriggerMessageId: message.Id.ToString("D")) { WorkAnchor = anchor.Value.Id }, interaction.OwnerPrincipalId, cancellationToken);
         RequireConsistentOwner(interaction, rootSubmission.WorkItem.Value);
         var task = ToTask(rootSubmission.WorkItem.Value, interaction.TaskId);
         var action = new CreateTaskAction(interaction.TaskId.Value, task.Title, task.Description, $"/tasks/{interaction.TaskId.Value}");

@@ -5,7 +5,7 @@ namespace Agentstration.Awp.Abstractions;
 
 public static class AwpProtocol
 {
-    public const string Version = "1.0";
+    public const string Version = "1.1";
     public const string BasePath = "/api/awp/v1";
     public const string RegistrationPath = BasePath + "/workers/register";
     public const string ClaimPath = BasePath + "/assignments/claim";

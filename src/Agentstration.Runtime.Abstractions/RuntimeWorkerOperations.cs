@@ -22,6 +22,7 @@ public sealed record RuntimeGovernedModelRequest(
     WorkspaceId WorkspaceId,
     Guid PrincipalId)
 {
+    public ExecutionDelegationEvidence? Delegation { get; init; }
     public string? RunId { get; init; }
     public string? StepName { get; init; }
     public Guid? TurnId { get; init; }
@@ -87,6 +88,8 @@ public sealed record RuntimeGovernedToolRequest(
     JsonElement? Arguments,
     bool? PersistArguments)
 {
+    [System.Text.Json.Serialization.JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
+    public ExecutionDelegationEvidence? Delegation { get; init; }
     public Guid? InvocationRequestId { get; init; }
     public Guid? DeferredInvocationId { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }

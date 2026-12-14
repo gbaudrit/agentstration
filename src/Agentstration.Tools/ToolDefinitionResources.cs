@@ -223,6 +223,7 @@ public sealed record ToolDefinitionInvocationContext(
     long? AgentGeneration = null,
     bool HasSensitiveArguments = false)
 {
+    [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }
     public DateTimeOffset? ExecutionDeadline { get; init; }
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }

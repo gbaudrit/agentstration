@@ -50,6 +50,11 @@ public sealed class RuntimeRunService(
         string initiator,
         CancellationToken cancellationToken,
         string? retryOfRunId = null)
+        => await CreateCoreAsync(scope, agentReference, input, execution, origin, initiator, retryOfRunId, null, cancellationToken);
+
+    private async Task<StoredRuntimeRun> CreateCoreAsync(RuntimeRunScope scope, RuntimeAgentReference agentReference,
+        RuntimeRunInput input, RuntimeExecutionOptions execution, RuntimeRunOrigin origin, string initiator,
+        string? retryOfRunId, ExecutionOriginEvidence? inherited, CancellationToken cancellationToken)
     {
         Validate(agentReference, input, execution, initiator);
         try { _ = scope.Exact; }
@@ -75,11 +80,15 @@ public sealed class RuntimeRunService(
         catch (RuntimeExecutionMaterialException exception) { throw new RuntimeRunValidationException(exception.Code, exception.Message); }
 
         var name = $"run-{Guid.NewGuid():N}";
+        var verified = inherited ?? (ExecutionOriginEvidence.User(scope.PrincipalId, name, LogicalContextKind.RuntimeRun) with
+        { Delegation = scope.Delegation });
+        if (!verified.IsValid)
+            throw new RuntimeRunValidationException("runtime_origin_invalid", "The execution requires a verified origin.");
         var now = timeProvider.GetUtcNow();
         var run = new RuntimeRun
         {
             WorkspaceId = scope.WorkspaceId,
-            Scope = scope,
+            Scope = scope with { Delegation = null },
             Id = name,
             Name = name,
             Properties = new RuntimeRunProperties
@@ -90,8 +99,9 @@ public sealed class RuntimeRunService(
                 DeferredTools = deferredTools,
                 Origin = origin,
                 Initiator = initiator,
+                VerifiedOrigin = verified,
                 RetryOfRunId = retryOfRunId,
-                Scope = scope
+                Scope = scope with { Delegation = null }
             },
             Status = new RuntimeRunStatus
             {
@@ -102,22 +112,24 @@ public sealed class RuntimeRunService(
         };
         var stored = await runs.CreateAsync(run, cancellationToken);
         await stateManager.AppendEventAsync(scope.ScopeRef, stored.Value.Id, RuntimeRunEventKind.RunCreated, "Run created", state: RuntimeRunState.Pending, cancellationToken: cancellationToken);
-        await queue.EnqueueAsync(new RuntimeRunQueueItem(scope, stored.Value.Id), cancellationToken);
+        await queue.EnqueueAsync(new RuntimeRunQueueItem(stored.Value.Scope, stored.Value.Id), cancellationToken);
         return stored;
     }
 
     public async Task<StoredRuntimeRun> RetryAsync(RuntimeRunScope scope, string runId, CancellationToken cancellationToken)
     {
+        await executionScopes.ValidateAsync(scope, cancellationToken);
         var source = await GetRequiredAsync(scope.ScopeRef, runId, cancellationToken);
-        return await CreateAsync(
-            scope,
+        var evidence = source.Value.Properties.VerifiedOrigin
+            ?? throw new RuntimeRunValidationException("runtime_origin_required", "The original execution origin is unavailable.");
+        return await CreateCoreAsync(
+            source.Value.Scope with { Delegation = evidence.Delegation },
             source.Value.Properties.Agent,
             source.Value.Properties.Input,
             source.Value.Properties.Execution,
             source.Value.Properties.Origin,
             scope.PrincipalId.ToString("D"),
-            cancellationToken,
-            retryOfRunId: source.Value.Id);
+            retryOfRunId: source.Value.Id, inherited: evidence, cancellationToken);
     }
 
     public Task<StoredRuntimeRun?> GetAsync(WorkspaceId workspaceId, string runId, CancellationToken cancellationToken) => runs.GetAsync(workspaceId, runId, cancellationToken);

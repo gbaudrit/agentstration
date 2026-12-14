@@ -283,7 +283,10 @@ public sealed class TriggerWorkSubmitter(RootFlowSubmissionService rootFlows, IW
             trigger.Definition.Description,
             Metadata: metadata,
             WorkInputs: inputs,
-            WorkItemId: new WorkItemId(occurrence.Id)), cancellationToken);
+            WorkItemId: new WorkItemId(occurrence.Id))
+        {
+            VerifiedOrigin = new(new(InitiatorKind.Trigger, trigger.Uid), new(InitiatorKind.Trigger, occurrence.Id), [])
+        }, cancellationToken);
         return new(submission.WorkItem.Value.Id.ToString());
     }
 

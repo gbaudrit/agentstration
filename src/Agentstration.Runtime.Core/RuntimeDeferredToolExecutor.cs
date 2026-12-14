@@ -138,6 +138,8 @@ public sealed class RuntimeDeferredToolExecutor(
                 material.WorkspaceId, material.PrincipalId, material.RunId, arguments, capture.PersistArguments)
             {
                 ExecutionScopeRef = material.ScopeRef,
+                Delegation = material.VerifiedOrigin?.Delegation,
+                VerifiedOrigin = material.VerifiedOrigin,
                 LogicalScopeRef = material.LogicalScopeRef,
                 PersistResponse = capture.PersistResponse,
                 HasSecretInputs = capture.HasSecretInputs,

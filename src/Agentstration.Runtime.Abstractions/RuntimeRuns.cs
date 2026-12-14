@@ -35,6 +35,7 @@ public sealed record RuntimeRunScope(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] WorkspaceId WorkspaceId,
     Guid PrincipalId)
 {
+    [JsonIgnore] public ExecutionDelegationEvidence? Delegation { get; init; }
     public ResourceScopeRef? LogicalScopeRef { get; init; }
     public ResourceScopeRef ScopeRef => WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)
@@ -83,8 +84,9 @@ public sealed record RuntimeExecutionOptions
     public IReadOnlyDictionary<string, JsonElement> Parameters { get; init; } = new Dictionary<string, JsonElement>();
 }
 
-public sealed record RuntimeRunProperties
+public sealed record RuntimeRunProperties : IExecutionOriginRecord
 {
+    [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; set; }
     public required RuntimeAgentReference Agent { get; init; }
     public required RuntimeRunInput Input { get; init; }
     public required RuntimeExecutionOptions Execution { get; init; }
@@ -246,6 +248,8 @@ public sealed record RuntimeExecutionState(
 public interface IRuntimeExecutionStateStore
 {
     Task StoreAsync(RuntimeExecutionState state, CancellationToken cancellationToken);
+    Task<bool> TryCreateAsync(RuntimeExecutionState state, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This Runtime state store does not support immutable admission receipts.");
     Task<RuntimeExecutionState?> GetAsync(WorkspaceId workspaceId, string runId, string runtimeType, string stateId, CancellationToken cancellationToken);
     Task<IReadOnlyList<RuntimeExecutionState>> ListAsync(WorkspaceId workspaceId, string runId, string runtimeType, string? parentStateId, CancellationToken cancellationToken);
     Task DeleteAsync(WorkspaceId workspaceId, string runId, string? runtimeType, CancellationToken cancellationToken);

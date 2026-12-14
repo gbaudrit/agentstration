@@ -33,6 +33,8 @@ public sealed record RuntimeExecutionToolMaterial(
     public Guid? ProviderUid { get; init; }
     public long? ProviderGeneration { get; init; }
     public RuntimeToolExecutionPolicy? Execution { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public RuntimeBoundToolExposure? BoundExposure { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public string? CanonicalToolId { get; init; }
 }
 
 public sealed record RuntimeExecutionAgentMaterial(
@@ -60,7 +62,12 @@ public sealed record RuntimeExecutionAgentMaterial(
     public DataContractDefinition? OutputContract { get; init; }
     public string RuntimeProfileName { get; init; } = string.Empty;
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
+    [System.Text.Json.Serialization.JsonIgnore] public bool HasInformationBindings { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<RuntimeContextPreparationMaterial> ContextPreparations { get; init; } = [];
 }
+
+public sealed record RuntimeContextPreparationMaterial(string Name, string Digest, RuntimeExecutionToolMaterial Tool,
+    JsonElement Arguments, string OutputPointer, int MaximumBytes);
 
 public abstract record RuntimeExecutionMaterial(
     string MaterialId,
@@ -72,6 +79,7 @@ public abstract record RuntimeExecutionMaterial(
     Guid PrincipalId,
     string RunId)
 {
+    [System.Text.Json.Serialization.JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
     public ResourceScopeRef ScopeRef { get; init; } = WorkspaceId.Value == Guid.Empty
         ? ResourceScopeRef.Instance
         : ResourceScopeRef.Workspace(WorkspaceId.Value);

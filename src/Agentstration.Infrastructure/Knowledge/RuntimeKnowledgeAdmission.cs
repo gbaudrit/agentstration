@@ -1,0 +1,201 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Agentstration.Agents;
+using Agentstration.Infrastructure.Storage;
+using Agentstration.Knowledge;
+using Agentstration.Knowledge.Contracts;
+using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Stores;
+
+namespace Agentstration.Infrastructure.Knowledge;
+
+public interface IRuntimeKnowledgeAdmission
+{
+    Task<RuntimeExecutionAgentMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, string runId, ResourceScopeRef consumer,
+        RuntimeExecutionAgentMaterial agent, ExecutionOriginEvidence? evidence, CancellationToken cancellationToken);
+}
+
+internal sealed class RuntimeKnowledgeAdmission(
+    AgentManagementService agents, KnowledgeInstanceService knowledge, KnowledgeBindingService localBindings, KnowledgeContextProviderService contexts,
+    IKnowledgeUnitOperationTools sources, StoreBindingService stores, IInstallationIdentity installation,
+    IRuntimeExecutionStateStore executionStates, IRuntimeDeferredPayloadProtector protection, TimeProvider clock,
+    AgentKnowledgeBindings bindings, AgentPrivateStoreBindings privateStores) : IRuntimeKnowledgeAdmission
+{
+    private const string StateType = "knowledge-admission";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public async Task<RuntimeExecutionAgentMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, string runId, ResourceScopeRef consumer,
+        RuntimeExecutionAgentMaterial agent, ExecutionOriginEvidence? evidence, CancellationToken ct)
+    {
+        if (!agent.HasInformationBindings) return agent;
+        if (evidence is not { IsValid: true }) throw Invalid("execution_origin_required", "Knowledge and private Stores require a verified execution origin.");
+        var revision = (await agents.GetRevisionAsync(agent.AgentNamespace, agent.AgentName, agent.RevisionId, agent.AgentScopeRef, ct)).Value;
+        if (revision.AgentUid != agent.AgentId || revision.Uid != agent.RevisionUid || revision.DefinitionHash != agent.DefinitionHash)
+            throw Invalid("agent_revision_changed", "The protected information binding cannot resolve the pinned Agent revision.");
+        var source = revision.Definition;
+        var aliases = agent.Tools.Select(tool => tool.Name).ToArray();
+        var shared = await bindings.PlanAsync(source.Knowledge, consumer, aliases, ct);
+        var local = await privateStores.PlanAsync(agent.AgentId, new(agent.AgentNamespace, AgentResourceKinds.Agent, agent.AgentName),
+            source.PrivateStores, shared.Select(item => item.Key).ToArray(), consumer,
+            [.. aliases, .. shared.SelectMany(item => item.Tools).Select(tool => tool.Alias)], ct);
+        var invocationId = $"{runId}:{agent.ParticipantId}:{revision.Uid:N}";
+        var receiptKey = Digest(new { assignment.ExecutionMaterialDigest, invocationId });
+        var expectedPlan = Digest(new
+        {
+            consumer, revision.Uid, evidence,
+            Shared = shared.Select(item => new { item.Key, item.Binding.Uid, item.Binding.Generation, item.Tools, item.ContextProviders }),
+            Private = local.Select(item => new { item.Requirement, Tools = item.Tools.Select(tool => new { tool.Alias, tool.Contract.MappingDigest,
+                Tool = tool.Contract.Tool.Uid, Generation = tool.Contract.Tool.Generation, Provider = tool.Contract.Provider.Uid, ProviderGeneration = tool.Contract.Provider.Generation }) })
+        });
+        var existing = await executionStates.GetExactAsync(assignment.ExecutionScopeRef, runId, StateType, receiptKey, ct);
+        if (existing is not null)
+            return Apply(agent, Read(existing, assignment, expectedPlan));
+
+        var instance = await installation.ReadAsync(ct);
+        var admittedProviders = new Dictionary<string, IReadOnlyList<KnowledgeContextProviderPublication>>(StringComparer.Ordinal);
+        foreach (var use in shared)
+        {
+            var binding = use.Binding;
+            var (version, status) = await localBindings.ValidateAsync(binding, ct);
+            if (!status.CanInstantiate)
+                throw Invalid("knowledge_required_unit_unbound", "A required Knowledge unit is unavailable.");
+            _ = StoreBindingIdentity.Resolve(instance, binding.ScopeRef!.Value, binding.Definition.Policy,
+                new(new(KnowledgeKinds.Knowledge, version.KnowledgeUid), binding.Uid, evidence.Contexts, evidence.Identity, evidence.Occurrence));
+            foreach (var unit in binding.Definition.Units)
+            {
+                if (unit.StorePolicy is { } policy)
+                    _ = await stores.PreviewAsync(new(unit.ExistingStore, unit.StoreProfile, policy), binding.ScopeRef.Value, binding.Namespace,
+                        Owner(new(KnowledgeKinds.Binding, binding.Uid), unit.UnitUid, evidence), ct);
+            }
+            var verified = new List<KnowledgeContextProviderPublication>();
+            foreach (var provider in use.ContextProviders)
+                verified.Add(await contexts.ResolveAsync(binding, provider.Digest, ct));
+            admittedProviders[use.Key] = verified;
+            foreach (var selected in use.Tools)
+            {
+                var unit = binding.Definition.Units.Single(item => item.UnitUid == selected.Offer.UnitUid);
+                var current = await sources.DescribeAsync(binding, unit, selected.Offer.Operation, ct);
+                if (current is null || Digest(current) != Digest(selected.Offer.Contract))
+                    throw Invalid("knowledge_tool_changed", "A reviewed Knowledge Tool contract has changed.");
+            }
+        }
+        foreach (var use in local)
+            _ = await stores.PreviewAsync(use.Requirement.Target, consumer, agent.AgentNamespace,
+                Owner(new(AgentResourceKinds.Agent, agent.AgentId), use.Requirement.BindingUid, evidence), ct);
+        if (shared.SelectMany(use => use.Tools).Any(tool => tool.Offer.Contract.RequiresApproval)
+            || local.SelectMany(use => use.Tools).Any(tool => tool.Contract.Tool.Definition.RequiresApproval))
+            throw Invalid("bound_tool_approval_unavailable", "This assignment cannot execute an approval-required bound Tool.");
+
+        var admittedTools = new List<AdmittedTool>();
+        var preparations = new List<PreparedSource>();
+        foreach (var use in shared)
+        {
+            var resolved = await knowledge.ResolveAsync(use.Binding, consumer, evidence.Identity, evidence.Occurrence, evidence.Contexts, false, ct);
+            if (resolved.Status.ProvisioningState != ProvisioningState.Succeeded)
+                throw Invalid("knowledge_instance_pending", "The selected Knowledge instance has unfinished Store provisioning.");
+            foreach (var selected in use.Tools)
+            {
+                var unit = resolved.Units.Single(item => item.UnitUid == selected.Offer.UnitUid);
+                admittedTools.Add(Admit(selected.Alias, selected.Offer.Operation, selected.Offer.Contract,
+                    Target(unit), consumer, runId, invocationId, agent.ParticipantId, use.Binding.Uid));
+            }
+            foreach (var provider in admittedProviders[use.Key])
+            {
+                var definition = provider.Definition;
+                var unit = resolved.Units.Single(item => item.UnitUid == definition.UnitUid);
+                var alias = $"{use.Key}_{definition.Name}";
+                preparations.Add(new(alias, provider.Digest, Admit(alias, definition.Operation, provider.Source, Target(unit), consumer, runId,
+                    invocationId, agent.ParticipantId, use.Binding.Uid), definition.Arguments, definition.OutputPointer, definition.MaximumBytes));
+            }
+        }
+        foreach (var use in local)
+        {
+            var store = await stores.ResolveAsync(use.Requirement.Target, consumer, agent.AgentNamespace,
+                Owner(new(AgentResourceKinds.Agent, agent.AgentId), use.Requirement.BindingUid, evidence), agent.DisplayName, ct);
+            if (store.Status.ProvisioningState != ProvisioningState.Succeeded)
+                throw Invalid("private_store_pending", "The Agent's private Store has unfinished provisioning.");
+            var target = new RuntimeBoundResourceReference(new(store.ScopeRef!.Value, store.Namespace, store.Kind, store.Name), store.Uid);
+            foreach (var tool in use.Tools)
+            {
+                var described = tool.Contract;
+                var sourceTool = described.Tool;
+                var provider = described.Provider;
+                var contract = new KnowledgeUnitToolContract(new(new(sourceTool.ScopeRef!.Value, sourceTool.Namespace, sourceTool.Kind, sourceTool.Name),
+                    sourceTool.Uid, sourceTool.Generation, new(provider.ScopeRef!.Value, provider.Namespace, provider.Kind, provider.Name),
+                    provider.Uid, provider.Generation, sourceTool.Definition.ExternalId!), described.MappingDigest, described.CallerSchema,
+                    described.Mapping.Output.Schema, sourceTool.Definition.DisplayName, sourceTool.Definition.Description, sourceTool.Definition.RequiresApproval,
+                    described.Profile);
+                admittedTools.Add(Admit(tool.Alias, described.Operation, contract, target, consumer, runId, invocationId, agent.ParticipantId, use.Requirement.BindingUid));
+            }
+        }
+        var receipt = new AdmissionReceipt(expectedPlan, admittedTools, preparations);
+        var sealedReceipt = protection.Protect(assignment.ExecutionScopeRef, assignment.Id, receiptKey, JsonSerializer.SerializeToElement(receipt, Json));
+        if (!await executionStates.TryCreateAsync(new(assignment.ExecutionScopeRef, runId, StateType, receiptKey,
+                JsonSerializer.SerializeToElement(sealedReceipt), clock.GetUtcNow()), ct))
+        {
+            var retained = await executionStates.GetExactAsync(assignment.ExecutionScopeRef, runId, StateType, receiptKey, ct)
+                ?? throw Invalid("execution_binding_unavailable", "The protected admission receipt is unavailable.");
+            receipt = Read(retained, assignment, expectedPlan);
+        }
+        return Apply(agent, receipt);
+    }
+
+    private AdmissionReceipt Read(RuntimeExecutionState state, RuntimeWorkerAssignment assignment, string expectedPlan)
+    {
+        AdmissionReceipt? receipt;
+        try
+        {
+            receipt = protection.Unprotect(state.ScopeRef, assignment.Id, state.StateId, state.Payload.GetString()!).Deserialize<AdmissionReceipt>(Json);
+        }
+        catch (Exception exception) when (exception is CryptographicException or JsonException or InvalidOperationException)
+        { throw Invalid("execution_binding_unavailable", "The protected admission receipt is invalid."); }
+        return receipt?.Plan == expectedPlan ? receipt
+            : throw Invalid("execution_binding_changed", "The reviewed bindings have changed after admission.");
+    }
+
+    private static RuntimeExecutionAgentMaterial Apply(RuntimeExecutionAgentMaterial agent, AdmissionReceipt receipt) => agent with
+    {
+        Tools = [.. agent.Tools, .. receipt.Tools.Select(Material)],
+        ContextPreparations = receipt.Contexts.Select(provider => new RuntimeContextPreparationMaterial(provider.Name, provider.Digest,
+            Material(provider.Tool), provider.Arguments, provider.OutputPointer, provider.MaximumBytes)).ToArray()
+    };
+
+    private static RuntimeExecutionToolMaterial Material(AdmittedTool admitted) => admitted.Material with
+    { BoundExposure = admitted.Exposure, CanonicalToolId = admitted.CanonicalId };
+
+    private static AdmittedTool Admit(string alias, StoreOperationRequirement operation, KnowledgeUnitToolContract contract,
+        RuntimeBoundResourceReference target, ResourceScopeRef scope, string runId, string invocationId, string participant, Guid binding)
+    {
+        var source = contract.Source;
+        var proof = contract.StoreProfile is { } profile
+            ? new RuntimeBoundToolExposure(StoreResourceKinds.Store, scope, runId, invocationId, participant, binding, alias, operation.Operation,
+                operation.Profile, operation.ProfileVersion, contract.MappingDigest, new(profile.Address, profile.Uid, profile.Digest),
+                new Dictionary<string, RuntimeBoundResourceReference>(StringComparer.Ordinal) { ["target"] = target })
+            : null;
+        var identity = proof?.Id ?? "exposure-" + Digest(new { scope, runId, invocationId, participant, binding, alias, target, contract.MappingDigest });
+        var tool = new RuntimeExecutionToolMaterial(identity, source.Address.Namespace, alias, contract.Description, contract.CallerSchema,
+            contract.OutputSchema, contract.RequiresApproval, source.Provider.Name, source.Provider.Namespace, source.ExternalId)
+        {
+            ScopeRef = source.Address.ScopeRef, Uid = source.Uid, Generation = source.Generation,
+            ProviderScopeRef = source.Provider.ScopeRef, ProviderUid = source.ProviderUid, ProviderGeneration = source.ProviderGeneration
+        };
+        return new(tool, source.Address.Name, proof);
+    }
+
+    private static RuntimeBoundResourceReference Target(KnowledgeInstanceUnit unit) =>
+        unit.Store is { } store ? new(store.Address, store.Uid)
+        : unit.DataSource is { } source ? new(source.Address, source.Uid)
+        : throw Invalid("knowledge_target_unavailable", "The selected Knowledge unit has no ready target.");
+
+    private static StoreBindingResolutionContext Owner(InstanceOwner owner, Guid binding, ExecutionOriginEvidence evidence) =>
+        new(owner, binding, evidence.Contexts, evidence.Identity, evidence.Occurrence);
+
+    private static string Digest<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, Json)));
+
+    private static RuntimeExecutionMaterialException Invalid(string code, string message) => new(code, message);
+
+    private sealed record AdmittedTool(RuntimeExecutionToolMaterial Material, string CanonicalId, RuntimeBoundToolExposure? Exposure);
+    private sealed record PreparedSource(string Name, string Digest, AdmittedTool Tool, JsonElement Arguments, string OutputPointer, int MaximumBytes);
+    private sealed record AdmissionReceipt(string Plan, IReadOnlyList<AdmittedTool> Tools, IReadOnlyList<PreparedSource> Contexts);
+}

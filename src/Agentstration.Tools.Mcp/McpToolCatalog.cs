@@ -656,6 +656,7 @@ public sealed class McpToolInvoker(
         context.InvocationId, context.AgentVersion, context.AgentGeneration, context.HasSensitiveArguments)
     {
         SecretInputs = context.SecretInputs,
+        VerifiedOrigin = context.VerifiedOrigin,
         TransientPayloads = context.TransientPayloads,
         ExposedTools = context.ExposedTools,
         InvocationOwner = context.InvocationOwner

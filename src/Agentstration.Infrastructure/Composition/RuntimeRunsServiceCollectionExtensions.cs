@@ -16,6 +16,7 @@ internal static class RuntimeRunsServiceCollectionExtensions
         var runtimeWorkerDispatchOptions = context.Options.RuntimeWorkerDispatch;
         services.AddSingleton<IRuntimeRunQueue, AwpRuntimeRunQueue>();
         services.AddSingleton<IRuntimeRunExecutionScope, WorkspaceRuntimeRunExecutionScope>();
+        services.AddSingleton<ExecutionDelegationPolicy>();
         services.AddSingleton<RuntimeRunStateManager>();
         services.AddSingleton<RuntimeRunService>();
         services.TryAddSingleton(runtimeWorkerLeaseOptions ?? new RuntimeWorkerLeaseOptions());

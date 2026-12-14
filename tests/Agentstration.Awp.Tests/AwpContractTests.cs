@@ -19,7 +19,7 @@ public sealed class AwpContractTests
         var json = JsonSerializer.Serialize(envelope, AwpProtocol.JsonOptions);
         var actual = JsonSerializer.Deserialize<AwpEnvelope<AwpWorkerRegistrationRequest>>(json, AwpProtocol.JsonOptions)!;
 
-        Assert.Contains("\"protocolVersion\":\"1.0\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"protocolVersion\":\"1.1\"", json, StringComparison.Ordinal);
         Assert.Contains("\"runtimeKind\":\"microsoft-agent-framework\"", json, StringComparison.Ordinal);
         Assert.AreEqual(AwpProtocol.Version, actual.ProtocolVersion);
         Assert.AreEqual(request.Worker.WorkerId, actual.Payload.Worker.WorkerId);
@@ -33,7 +33,7 @@ public sealed class AwpContractTests
         var actual = JsonSerializer.Deserialize<AwpWorkerRegistrationRequest>(json, AwpProtocol.JsonOptions)!;
         var capability = actual.Worker.Capabilities.Single();
 
-        CollectionAssert.AreEqual(new[] { "1.0" }, actual.SupportedProtocolVersions.ToArray());
+        CollectionAssert.AreEqual(new[] { "1.1" }, actual.SupportedProtocolVersions.ToArray());
         Assert.AreEqual("4.0.0", actual.Worker.SoftwareVersion);
         Assert.AreEqual("2.0", capability.CapabilityVersion);
         Assert.AreEqual("5.1.0", capability.RuntimeImplementationVersion);
@@ -336,7 +336,7 @@ public sealed class AwpContractTests
     {
         const string compatibleResponse = """
             {
-              "selectedProtocolVersion": "1.0",
+              "selectedProtocolVersion": "1.1",
               "registeredAt": "2026-10-03T08:00:00+00:00",
               "serverTime": "2026-10-03T08:00:01+00:00",
               "futureProperty": true

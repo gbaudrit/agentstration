@@ -141,6 +141,7 @@ public sealed partial class RuntimeWorkerExecutionService(
             agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
         {
             ExecutionScopeRef = material.ScopeRef,
+            Delegation = material.VerifiedOrigin?.Delegation,
             RunId = material.RunId,
             TurnId = turn.Id,
             StepName = StepName(authorization.Assignment, turn.StepExecutionId),
@@ -174,6 +175,7 @@ public sealed partial class RuntimeWorkerExecutionService(
                 agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
             {
                 ExecutionScopeRef = material.ScopeRef,
+                Delegation = material.VerifiedOrigin?.Delegation,
                 RunId = material.RunId,
                 TurnId = turn.Id,
                 StepName = StepName(authorization.Assignment, turn.StepExecutionId),
@@ -225,7 +227,9 @@ public sealed partial class RuntimeWorkerExecutionService(
             HasSecretInputs = capture.HasSecretInputs,
             StepName = StepName(authorization.Assignment, turn.StepExecutionId),
             ExecutionScopeRef = material.ScopeRef,
-            LogicalScopeRef = material.LogicalScopeRef
+            Delegation = material.VerifiedOrigin?.Delegation,
+            LogicalScopeRef = material.LogicalScopeRef,
+            VerifiedOrigin = material.VerifiedOrigin
         }, lease.Token);
     }
 

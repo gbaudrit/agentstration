@@ -72,7 +72,7 @@ public sealed class RuntimeWorkerOperationGateway(
         CancellationToken cancellationToken)
     {
         var profileScopeRef = request.Agent.ModelProfileScopeRef ?? request.ExecutionScopeRef;
-        using var requestScope = EnterScope(profileScopeRef, request.TenantId, request.PrincipalId);
+        using var requestScope = EnterScope(profileScopeRef, request.TenantId, request.PrincipalId, request.Delegation);
         var client = await chatClients.ResolveAsync(profileScopeRef, request.Agent.ModelProfileNamespace,
             request.Agent.ModelProfileName, cancellationToken);
         var messages = ToMessages(request.Messages);
@@ -114,7 +114,7 @@ public sealed class RuntimeWorkerOperationGateway(
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var profileScopeRef = request.Agent.ModelProfileScopeRef ?? request.ExecutionScopeRef;
-        using var requestScope = EnterScope(profileScopeRef, request.TenantId, request.PrincipalId);
+        using var requestScope = EnterScope(profileScopeRef, request.TenantId, request.PrincipalId, request.Delegation);
         var client = await chatClients.ResolveAsync(profileScopeRef, request.Agent.ModelProfileNamespace,
             request.Agent.ModelProfileName, cancellationToken);
         var metadata = client.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
@@ -292,7 +292,7 @@ public sealed class RuntimeWorkerOperationGateway(
         using var requestScope = material.ScopeRef.Kind == ResourceScopeKind.Workspace
             && material.ScopeRef.TargetId == material.WorkspaceId.Value
             ? EnterScope(new FlowRunScope(material.TenantId, material.WorkspaceId, material.PrincipalId)
-            { LogicalScopeRef = material.LogicalScopeRef })
+            { LogicalScopeRef = material.LogicalScopeRef, Delegation = material.VerifiedOrigin?.Delegation })
             : EnterScope(material.ScopeRef, material.TenantId, material.PrincipalId);
         foreach (var verifier in replayVerifiers)
             if (await verifier.CanReplayAsync(tool, arguments, cancellationToken)) return true;
@@ -304,7 +304,7 @@ public sealed class RuntimeWorkerOperationGateway(
         using var requestScope = request.ExecutionScopeRef.Kind == ResourceScopeKind.Workspace
             && request.ExecutionScopeRef.TargetId == request.WorkspaceId.Value
             ? EnterScope(new FlowRunScope(request.TenantId, request.WorkspaceId, request.PrincipalId)
-            { LogicalScopeRef = request.LogicalScopeRef })
+            { LogicalScopeRef = request.LogicalScopeRef, Delegation = request.Delegation })
             : EnterScope(request.ExecutionScopeRef, request.TenantId, request.PrincipalId);
         try
         {
@@ -325,7 +325,12 @@ public sealed class RuntimeWorkerOperationGateway(
                 OwnerKind = request.StepExecutionId is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun,
                 ToolCallId = request.ToolCallId.ToString("D"),
                 InvocationId = request.DeferredInvocationId is { } deferred ? $"awp-deferred:{deferred:D}" : invocationId,
-                ToolId = request.Tool.Id,
+                ToolId = request.Tool.CanonicalToolId ?? request.Tool.Id,
+                BoundExposure = request.Tool.BoundExposure,
+                BoundParticipantId = request.Agent.ParticipantId,
+                BoundInvocationId = request.Tool.BoundExposure?.InvocationId,
+                BoundConsumerScope = request.LogicalScopeRef ?? request.ExecutionScopeRef,
+                VerifiedOrigin = request.VerifiedOrigin,
                 ToolNamespace = request.Tool.Namespace,
                 ToolName = request.Tool.Name,
                 ToolProviderId = request.Tool.ProviderId,
@@ -730,18 +735,20 @@ public sealed class RuntimeWorkerOperationGateway(
                 "The StepDefinition is not present in the assigned Flow snapshot.");
         return (stored.Value, step);
     }
-    private IDisposable EnterScope(ResourceScopeRef scopeRef, Guid tenantId, Guid principalId) =>
+    private IDisposable EnterScope(ResourceScopeRef scopeRef, Guid tenantId, Guid principalId, ExecutionDelegationEvidence? delegation = null) =>
         scopeRef.Kind switch
         {
             ResourceScopeKind.Instance => requestScopes.PushSystem(),
             ResourceScopeKind.Tenant => requestScopes.PushTenant(principalId, scopeRef.TargetId!.Value),
-            ResourceScopeKind.Workspace => requestScopes.Push(new RequestContext(principalId, tenantId, scopeRef.TargetId!.Value)),
+            ResourceScopeKind.Workspace => requestScopes.Push(new RequestContext(principalId, tenantId, scopeRef.TargetId!.Value,
+                ExecutionDelegationPolicy.Restriction(delegation))),
             _ => throw new RuntimeExecutionMaterialException("execution_scope_invalid", "The execution scope is invalid.")
         };
 
     private IDisposable EnterScope(FlowRunScope scope)
     {
-        var operational = new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value);
+        var operational = new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value,
+            ExecutionDelegationPolicy.Restriction(scope.Delegation));
         return scope.AccessScopeRef.Kind switch
         {
             ResourceScopeKind.Instance => requestScopes.PushInstance(operational),

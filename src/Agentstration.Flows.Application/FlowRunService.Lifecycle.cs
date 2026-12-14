@@ -108,10 +108,12 @@ public sealed partial class FlowRunService
         resolved = composed.Definition;
         ValidateInput(resolved.Graph?.ResolveInputSchema(), input);
         var now = timeProvider.GetUtcNow();
+        var runId = $"flowrun-{Guid.NewGuid():N}";
         var run = new FlowRun
         {
+            VerifiedOrigin = ExecutionOriginEvidence.User(scope.PrincipalId, runId, LogicalContextKind.FlowRun) with { Delegation = scope.Delegation },
             WorkspaceId = scope.WorkspaceId,
-            Id = $"flowrun-{Guid.NewGuid():N}",
+            Id = runId,
             FlowId = flowId,
             FlowVersion = resolved.Version,
             Composition = composed.Receipt,
@@ -123,7 +125,7 @@ public sealed partial class FlowRunService
             InteractionId = interactionId,
             WorkTaskId = workTaskId,
             TriggerMessageId = triggerMessageId,
-            Scope = scope,
+            Scope = scope with { Delegation = null },
             Input = input.Clone(),
             CreatedAt = now,
             DefinitionSnapshot = resolved,
@@ -159,10 +161,12 @@ public sealed partial class FlowRunService
         }
         ValidateInput(snapshot.Graph?.ResolveInputSchema(), input);
         var now = timeProvider.GetUtcNow();
+        var runId = $"flowrun-{Guid.NewGuid():N}";
         var run = new FlowRun
         {
+            VerifiedOrigin = ExecutionOriginEvidence.User(scope.PrincipalId, runId, LogicalContextKind.FlowRun) with { Delegation = scope.Delegation },
             WorkspaceId = scope.WorkspaceId,
-            Id = $"flowrun-{Guid.NewGuid():N}",
+            Id = runId,
             FlowId = draft.FlowId,
             FlowVersion = validationVersion,
             DefinitionState = FlowDefinitionState.Draft,
@@ -178,7 +182,7 @@ public sealed partial class FlowRunService
             Trigger = trigger,
             StartedBy = string.IsNullOrWhiteSpace(startedBy) ? "local-user" : startedBy,
             CorrelationId = string.IsNullOrWhiteSpace(correlationId) ? Guid.NewGuid().ToString("N") : correlationId,
-            Scope = scope,
+            Scope = scope with { Delegation = null },
             Input = input.Clone(),
             CreatedAt = now,
             DefinitionSnapshot = snapshot,
