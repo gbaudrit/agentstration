@@ -1,0 +1,11 @@
+apiVersion: agentstration.io/v1
+kind: DataSourceProfile
+metadata:
+  name: investigation-reference
+definition:
+  displayName: Investigation reference profile
+  version: 1.0.0
+  acquisitionFlow:
+    name: investigation-reference-acquisition
+    version: 1.0.0
+    useActiveVersion: false

@@ -7,6 +7,11 @@ definition:
   content:
     displayName: Investigation information
     units:
+      - key: reference-feed
+        description: Direct reference acquisition
+        required: true
+        requirements:
+          operations: [{ operation: acquire }]
       - key: documentation
         description: Common reference material
         required: true

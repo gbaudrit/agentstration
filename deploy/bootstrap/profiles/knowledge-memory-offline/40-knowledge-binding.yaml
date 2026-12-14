@@ -11,6 +11,10 @@ definition:
     lifetime: durable
     isolation: perInitiatorRun
   units:
+    - unit: reference-feed
+      operations: [{ operation: acquire }]
+      dataSource:
+        name: investigation-reference
     - unit: documentation
       operations: []
       existingStore:
