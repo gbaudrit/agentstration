@@ -65,6 +65,16 @@ internal static class KnowledgeBindingEndpoints
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
     }
 
+    internal static void MapContextProviders(RouteGroupBuilder group)
+    {
+        group.MapPost("/{name}/context-providers", (string scopeRef, string? resourceNamespace, string name, KnowledgeContextProviderDefinition body,
+            HttpRequest http, KnowledgeContextProviderService service, CancellationToken ct) =>
+            KnowledgeProjectionEndpoints.ExecuteAsync(async () => Results.Ok(await service.PublishAsync(Address(scopeRef, resourceNamespace, name),
+                body, http.Headers.IfMatch.FirstOrDefault(), ct))))
+            .Produces<KnowledgeContextProviderPublication>().WithSummary("Publish an individual Context Provider for one governed operation")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+    }
+
     internal static void MapInstances(RouteGroupBuilder group)
     {
         group.MapPost("/{name}/instances", (string scopeRef, string? resourceNamespace, string name, bool? adoptChanges, HttpRequest http,

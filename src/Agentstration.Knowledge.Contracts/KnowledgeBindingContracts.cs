@@ -23,6 +23,7 @@ public sealed record KnowledgeBindingResource : Resource
     public required KnowledgeBindingDefinition Definition { get; init; }
     public string? ActiveToolOffer { get; init; }
     public IReadOnlyList<KnowledgeToolOfferPublication> ToolOfferPublications { get; init; } = [];
+    public IReadOnlyList<KnowledgeContextProviderPublication> ContextProviderPublications { get; init; } = [];
 }
 
 public enum KnowledgeUnitReadiness { Unbound, Direct, Borrowed, NeedsProvisioning }
