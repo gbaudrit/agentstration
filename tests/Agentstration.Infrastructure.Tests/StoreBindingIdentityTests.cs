@@ -1,0 +1,45 @@
+using Agentstration.Resources;
+using Agentstration.Stores;
+
+namespace Agentstration.Infrastructure.Tests;
+
+[TestClass]
+[TestCategory("Unit")]
+public sealed class StoreBindingIdentityTests
+{
+    [TestMethod]
+    public void RepeatedTriggerSharesOnlyTheRequestedIsolationDimensions()
+    {
+        var installation = new InstallationUid(Guid.NewGuid());
+        var origin = new InitiatorIdentity(InitiatorKind.Trigger, Guid.NewGuid());
+        var context = new StoreBindingResolutionContext(new("KnowledgeUnit", Guid.NewGuid()), Guid.NewGuid(), [], origin,
+            new(InitiatorKind.Trigger, Guid.NewGuid()));
+        var other = context with { Occurrence = new(InitiatorKind.Trigger, Guid.NewGuid()) };
+        var stable = new StoreBindingPolicy(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.PerInitiatorIdentity);
+        var perRun = stable with { Isolation = InitiatorIsolationMode.PerInitiatorRun };
+        var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
+        Assert.AreEqual(StoreBindingIdentity.Resolve(installation, scope, stable, context),
+            StoreBindingIdentity.Resolve(installation, scope, stable, other));
+        Assert.AreNotEqual(StoreBindingIdentity.Resolve(installation, scope, perRun, context),
+            StoreBindingIdentity.Resolve(installation, scope, perRun, other));
+        Assert.AreNotEqual(StoreBindingIdentity.Resolve(installation, scope, stable, context),
+            StoreBindingIdentity.Resolve(installation, ResourceScopeRef.Workspace(Guid.NewGuid()), stable, context));
+        Assert.AreNotEqual(StoreBindingIdentity.Resolve(installation, scope, stable, context),
+            StoreBindingIdentity.Resolve(new(Guid.NewGuid()), scope, stable, context));
+    }
+
+    [TestMethod]
+    public void MissingOriginOrAmbiguousContextFailsClosed()
+    {
+        var identity = new InstallationUid(Guid.NewGuid());
+        var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
+        var context = new StoreBindingResolutionContext(new("Agent", Guid.NewGuid()), Guid.NewGuid(),
+            [new(LogicalContextKind.Work, Guid.NewGuid()), new(LogicalContextKind.Work, Guid.NewGuid())],
+            null, new(InitiatorKind.User, Guid.NewGuid()));
+        var policy = new StoreBindingPolicy(StoreVisibility.Private, StoreLifetime.Durable, InitiatorIsolationMode.PerInitiatorIdentity);
+        Assert.ThrowsExactly<StoreException>(() => StoreBindingIdentity.Resolve(identity, scope, policy, context));
+        Assert.ThrowsExactly<StoreException>(() => StoreBindingIdentity.Resolve(identity, scope,
+            policy with { Lifetime = StoreLifetime.Contextual, ContextScope = LogicalContextKind.Work, Isolation = InitiatorIsolationMode.None },
+            context));
+    }
+}

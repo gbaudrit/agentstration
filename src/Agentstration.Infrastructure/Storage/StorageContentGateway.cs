@@ -9,6 +9,7 @@ using Agentstration.Resources;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Tools.Mcp;
 using Microsoft.AspNetCore.DataProtection;
 
@@ -18,7 +19,7 @@ public sealed class StorageContentGateway(
     IStorageResolver resolver, IResourceStore resources, ICurrentRequestContext current,
     IAuthorizationService authorization,
     LocalStorageObjectProvider local, StorageAscRemoteAdapter remote, IDataProtectionProvider protection,
-    TimeProvider clock, StorageContentOptions? options = null) : IStorageContentGateway
+    TimeProvider clock, StorageContentOptions? options = null, StoreBindingService? storeBindings = null) : IStorageContentGateway
 {
     private readonly StorageContentOptions limits = options ?? new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -119,6 +120,25 @@ public sealed class StorageContentGateway(
                 reference.Namespace ?? ResourceNamespace.Default, StorageResourceKinds.StorageType, reference.Name), deadline.Token))?.Value
                 ?? throw new AscException("provider_unavailable", "The exact implementation is unavailable.");
             var policy = Effective(context, target.Policy, IsLocal(type));
+            if (target.ManagedStore is { } managed)
+            {
+                if (!IsLocal(type) || storeBindings is null)
+                    throw new AscException("unsupported_capability", "This Store has no managed content binding.");
+                var (installation, storeResource, profile) = await storeBindings.ResolveContentAsync(managed, target.Consumer, deadline.Token);
+                AscValidation.Require(storeResource.Definition.Storage == target.Storage, "forbidden", "The Store uses a different exact Storage.");
+                var operations = profile.Implementation.Operations.Where(item => item.Profile == AscContract.Profile)
+                    .Select(item => item.Operation).ToHashSet(StringComparer.Ordinal);
+                policy = policy with
+                {
+                    CanList = policy.CanList && operations.Contains("list"),
+                    CanStat = policy.CanStat && operations.Contains("stat"),
+                    CanRead = policy.CanRead && operations.Contains("read_blob"),
+                    CanWrite = policy.CanWrite && operations.Contains("write_blob")
+                };
+                context = new(StoreAllocationAdapter.LocalPartition(installation, storeResource.Uid, context.Reference),
+                    context.Type, context.ConnectedService, context.ConnectedServiceType, context.Configuration, context.Envelope,
+                    context.Bindings, context.Capabilities, context.Limits, context.Documents);
+            }
             var subject = current.ActorPrincipalId?.ToString("N")
                 ?? (current.AccessMode == ControlPlaneAccessMode.System ? "system" : throw new AscException("forbidden", "An authenticated caller is required."));
             var store = new AscStoreRef(context.Reference.StorageUid.ToString("N"),
@@ -133,6 +153,10 @@ public sealed class StorageContentGateway(
             // Do not forward provider exception messages, paths, payloads or credentials.
             throw new StorageException("storage_content_" + SafeCode(exception.Code), "The Storage content operation was refused or could not complete.",
                 exception.Code == "forbidden" ? 403 : exception.Code is "conflict" or "idempotency_conflict" ? 409 : 422);
+        }
+        catch (StoreException exception)
+        {
+            throw new StorageException(exception.Code, exception.Message, exception.Status);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or HttpRequestException)
         { throw new StorageException("storage_content_unavailable", "The Storage content operation could not complete.", 503); }

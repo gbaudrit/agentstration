@@ -20,6 +20,29 @@ namespace Agentstration.Web.Tests;
 public sealed class StoreDetailsTests
 {
     [TestMethod]
+    public void BindingPreviewDoesNotApplyAndKeepsTheReviewedSelection()
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var api = new StoreApi();
+        using var context = Console(api);
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("/stores/bind?context=%2Finstance");
+        var page = context.Render<StoreBindingPage>();
+        var target = page.FindAll("select")[1];
+        var option = target.QuerySelector("option:not([value=''])")!;
+        target.Change(option.GetAttribute("value"));
+        page.FindAll("button").Single(button => button.TextContent == "Preview binding").Click();
+        Assert.IsNotNull(api.BindingPreview);
+        Assert.IsNull(api.AppliedBinding);
+        var reviewed = api.BindingPreview;
+        page.FindAll("button").Single(button => button.TextContent == "Preview binding").Click();
+        Assert.AreEqual(reviewed.BindingUid, api.BindingPreview.BindingUid);
+        page.FindAll("button").Single(button => button.TextContent == "Apply binding").Click();
+        Assert.AreEqual(reviewed, api.AppliedBinding);
+        Assert.AreEqual("/stores/page-1", new Uri(navigation.Uri).AbsolutePath);
+    }
+
+    [TestMethod]
     public void CreatesWithSharedIdentityAndOpensTheSavedOverview()
     {
         using var culture = new TestCultureScope("en-US");
@@ -234,6 +257,8 @@ public sealed class StoreDetailsTests
         };
         public List<int> Offsets { get; } = [];
         public CreateStoreRequest? Created { get; private set; }
+        public ManualStoreBindingRequest? BindingPreview { get; private set; }
+        public ManualStoreBindingRequest? AppliedBinding { get; private set; }
         public StorageResource Storage { get; } = new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -250,6 +275,17 @@ public sealed class StoreDetailsTests
             switch (request.RequestUri!.AbsolutePath)
             {
                 case "/api/storages": return Reply(new { value = new[] { Storage } });
+                case "/api/store-profiles":
+                    return Reply(new { value = Array.Empty<StoreProfileDefinitionResource>() });
+                case "/api/stores/bindings/preview":
+                    BindingPreview = await request.Content!.ReadFromJsonAsync<ManualStoreBindingRequest>(cancellationToken);
+                    var target = BindingPreview!.Existing!;
+                    return Reply(new StoreBindingPreview(target.Address, target.Uid, true,
+                        new(new(ResourceScopeRef.Instance, ResourceNamespace.Default, StoreProfileKinds.Version, "fixture"),
+                            Guid.NewGuid(), "fixture-digest")));
+                case "/api/stores/bindings":
+                    AppliedBinding = await request.Content!.ReadFromJsonAsync<ManualStoreBindingRequest>(cancellationToken);
+                    return Reply(ResourceForPage(1) with { Status = new() { ProvisioningState = ProvisioningState.Succeeded } });
                 case "/api/store-profiles/compatible-types":
                     return Reply(new StoreProfileTypeOption[] { new(new("fixture-documents", "1.0.0", "digest"), "Documents", Empty, []) });
                 case "/api/schemas":
@@ -268,7 +304,9 @@ public sealed class StoreDetailsTests
                     } }
                     });
                 case "/api/stores" when request.Method == HttpMethod.Get:
-                    var offset = int.Parse(QueryHelpers.ParseQuery(request.RequestUri.Query)["skip"].ToString(), System.Globalization.CultureInfo.InvariantCulture);
+                    var query = QueryHelpers.ParseQuery(request.RequestUri.Query);
+                    if (query["take"] == "100") return Reply(new { value = new[] { ResourceForPage(1) } });
+                    var offset = int.Parse(query["skip"].ToString(), System.Globalization.CultureInfo.InvariantCulture);
                     Offsets.Add(offset);
                     if (Offsets.Count == 2) return new(HttpStatusCode.ServiceUnavailable);
                     var item = ResourceForPage(offset == 0 ? 1 : 2);

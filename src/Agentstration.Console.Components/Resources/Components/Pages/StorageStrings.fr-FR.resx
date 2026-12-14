@@ -305,4 +305,17 @@
   <data name="Store.Adopted" xml:space="preserve"><value>Version {0} du modèle adoptée.</value></data>
   <data name="Store.AdoptionConflict" xml:space="preserve"><value>Cet espace de stockage a changé. Actualisez-le avant d’adopter un modèle.</value></data>
   <data name="Store.AdoptionFailed" xml:space="preserve"><value>Le schéma a été refusé. Vérifiez sa version publiée et sa compatibilité avec le modèle actuel.</value></data>
+  <data name="Store.Binding.Title" xml:space="preserve"><value>Associer un Store</value></data>
+  <data name="Store.Binding.Loading" xml:space="preserve"><value>Chargement des Stores disponibles…</value></data>
+  <data name="Store.Binding.Selection" xml:space="preserve"><value>Choix du Store</value></data>
+  <data name="Store.Binding.Existing" xml:space="preserve"><value>Utiliser un Store existant</value></data>
+  <data name="Store.Binding.Published" xml:space="preserve"><value>Profil de Store publié</value></data>
+  <data name="Store.Binding.Version" xml:space="preserve"><value>Version du profil</value></data>
+  <data name="Store.Binding.Preview" xml:space="preserve"><value>Prévisualiser la liaison</value></data>
+  <data name="Store.Binding.BorrowPreview" xml:space="preserve"><value>Cette liaison réutilise le Store existant.</value></data>
+  <data name="Store.Binding.ProvisionPreview" xml:space="preserve"><value>Cette liaison réserve un Store à partir de la version sélectionnée.</value></data>
+  <data name="Store.Binding.Apply" xml:space="preserve"><value>Appliquer la liaison</value></data>
+  <data name="Store.Binding.Pending" xml:space="preserve"><value>Le Store est réservé. Appliquez à nouveau la liaison pour vérifier le provisionnement.</value></data>
+  <data name="Store.Binding.Forbidden" xml:space="preserve"><value>Vous ne disposez pas des droits requis pour cette liaison.</value></data>
+  <data name="Store.Binding.Conflict" xml:space="preserve"><value>La liaison est incompatible avec une réservation ou un espace de stockage existant.</value></data>
 </root>

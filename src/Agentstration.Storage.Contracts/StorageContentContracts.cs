@@ -1,3 +1,5 @@
+using Agentstration.Resources;
+
 namespace Agentstration.Storage.Contracts;
 
 /// <summary>A consumer can only narrow the Storage envelope; omitted numeric bounds add no restriction to server configuration.</summary>
@@ -11,7 +13,11 @@ public sealed record StorageContentRequest(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StoreDocumentCollectionReference? DocumentCollection { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ManagedStorageContentTarget? ManagedStore { get; init; }
 }
+
+public sealed record ManagedStorageContentTarget(ScopedResourceAddress Address, Guid Uid);
 
 public sealed record StorageObject(string Key, string? Version, long Length, string? Sha256, string Reference);
 public sealed record StorageObjectPage(IReadOnlyList<StorageObject> Objects, string? Cursor);

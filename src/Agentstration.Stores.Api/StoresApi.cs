@@ -32,9 +32,46 @@ public static class StoresApi
             .Produces<StoreResource>().WithSummary("Get an exact Store")
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
 
-        group.MapPost("/", (CreateStoreRequest body, HttpResponse http, StoreService spaces, CancellationToken ct) =>
-            ExecuteAsync(async () => Result(await spaces.CreateAsync(body, ct), http, StatusCodes.Status201Created)))
+        group.MapPost("/", (CreateStoreRequest body, HttpResponse http, StoreService stores, StoreBindingService bindings, CancellationToken ct) =>
+            ExecuteAsync(async () =>
+            {
+                var reserved = await stores.CreateAsync(body, ct);
+                var observed = await bindings.ReconcileManualAsync(reserved, ct);
+                var status = observed.Value.Status.ProvisioningState is ProvisioningState.Accepted or ProvisioningState.Creating
+                    ? StatusCodes.Status202Accepted : StatusCodes.Status201Created;
+                return Result(observed, http, status);
+            }))
             .Produces<StoreResource>(StatusCodes.Status201Created).WithSummary("Reserve a Store from an exact Store profile publication")
+            .Produces<StoreResource>(StatusCodes.Status202Accepted)
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapPost("/bindings/preview", (ManualStoreBindingRequest body, StoreBindingService bindings, CancellationToken ct) =>
+            ExecuteAsync(async () => Results.Ok(await bindings.PreviewManualAsync(body, ct))))
+            .Produces<StoreBindingPreview>().WithSummary("Preview an existing Store or an exact publication")
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapPost("/bindings", (ManualStoreBindingRequest body, StoreBindingService bindings, CancellationToken ct) =>
+            ExecuteAsync(async () =>
+            {
+                var store = await bindings.ResolveManualAsync(body, ct);
+                return store.Status.ProvisioningState switch
+                {
+                    ProvisioningState.Succeeded => Results.Ok(store),
+                    ProvisioningState.Accepted or ProvisioningState.Creating => Results.Json(store, statusCode: StatusCodes.Status202Accepted),
+                    _ => Results.Json(store, statusCode: StatusCodes.Status409Conflict)
+                };
+            }))
+            .Produces<StoreResource>().Produces<StoreResource>(StatusCodes.Status202Accepted).Produces<StoreResource>(StatusCodes.Status409Conflict)
+            .WithSummary("Resolve or provision a Store binding")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapPost("/{name}/provisioning", (string scopeRef, string? resourceNamespace, string name, HttpResponse http,
+            StoreService stores, StoreBindingService bindings, CancellationToken ct) => ExecuteAsync(async () =>
+            {
+                var store = await stores.GetAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name, ct);
+                var observed = await bindings.ReconcileManualAsync(store, ct);
+                return Result(observed, http, observed.Value.Status.ProvisioningState is ProvisioningState.Accepted or ProvisioningState.Creating
+                    ? StatusCodes.Status202Accepted : StatusCodes.Status200OK);
+            }))
+            .Produces<StoreResource>().Produces<StoreResource>(StatusCodes.Status202Accepted)
+            .WithSummary("Recover the exact Store reservation or observe a ready allocation")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
 
         group.MapPost("/{name}/adopt", (string scopeRef, string? resourceNamespace, string name, AdoptStoreModelRequest body,

@@ -18,6 +18,8 @@ internal sealed class StoreProfileImplementationResolver(IResourceStore resource
     private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false });
     private static readonly StoreOperationRequirement[] LocalOperations =
     [
+        new(AscStoreLifecycle.Ensure, AscStoreLifecycle.Profile, "1.0.0"),
+        new(AscStoreLifecycle.Inspect, AscStoreLifecycle.Profile, "1.0.0"),
         new("describe", AscContract.Profile, "1.0.0"), new("list", AscContract.Profile, "1.0.0"),
         new("stat", AscContract.Profile, "1.0.0"), new("read_text", AscContract.Profile, "1.0.0"),
         new("read_blob", AscContract.Profile, "1.0.0"), new("write_text", AscContract.Profile, "1.0.0"),

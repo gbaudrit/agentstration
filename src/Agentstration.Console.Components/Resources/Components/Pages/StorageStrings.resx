@@ -305,4 +305,17 @@
   <data name="Store.Adopted" xml:space="preserve"><value>Model version {0} adopted.</value></data>
   <data name="Store.AdoptionConflict" xml:space="preserve"><value>This store changed. Refresh it before adopting a model.</value></data>
   <data name="Store.AdoptionFailed" xml:space="preserve"><value>The schema was refused. Check its published version and its compatibility with the current model.</value></data>
+  <data name="Store.Binding.Title" xml:space="preserve"><value>Bind a Store</value></data>
+  <data name="Store.Binding.Loading" xml:space="preserve"><value>Loading Store choices…</value></data>
+  <data name="Store.Binding.Selection" xml:space="preserve"><value>Store selection</value></data>
+  <data name="Store.Binding.Existing" xml:space="preserve"><value>Use an existing Store</value></data>
+  <data name="Store.Binding.Published" xml:space="preserve"><value>Published Store profile</value></data>
+  <data name="Store.Binding.Version" xml:space="preserve"><value>Profile version</value></data>
+  <data name="Store.Binding.Preview" xml:space="preserve"><value>Preview binding</value></data>
+  <data name="Store.Binding.BorrowPreview" xml:space="preserve"><value>This binding reuses the existing Store.</value></data>
+  <data name="Store.Binding.ProvisionPreview" xml:space="preserve"><value>This binding reserves a Store from the selected version.</value></data>
+  <data name="Store.Binding.Apply" xml:space="preserve"><value>Apply binding</value></data>
+  <data name="Store.Binding.Pending" xml:space="preserve"><value>The Store is reserved. Apply again to check provisioning.</value></data>
+  <data name="Store.Binding.Forbidden" xml:space="preserve"><value>You do not have access to this Store binding.</value></data>
+  <data name="Store.Binding.Conflict" xml:space="preserve"><value>The binding conflicts with an existing reservation or allocation.</value></data>
 </root>

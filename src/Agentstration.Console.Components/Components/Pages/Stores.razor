@@ -29,7 +29,10 @@
         : null;
 
     private RenderFragment? CreateAction => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
-        ? @<a class="button-primary" href="@ResourceOwnershipContext.PreserveNavigation("/stores/new", Services)">@T("Store.Create")</a>
+        ? @<div class="form-actions">
+            <a class="button-primary" href="@ResourceOwnershipContext.PreserveNavigation("/stores/new", Services)">@T("Store.Create")</a>
+            <a class="button-secondary" href="@ResourceOwnershipContext.PreserveNavigation("/stores/bind", Services)">@T("Store.Binding.Title")</a>
+        </div>
         : null;
 
     private RenderFragment<StoreResource> Actions => item => @<CollectionActions ResourceName="@item.Definition.DisplayName">

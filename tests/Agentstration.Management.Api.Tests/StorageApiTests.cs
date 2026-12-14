@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Agentstration.Api.Contracts;
 using Agentstration.ConnectedServices.Contracts;
@@ -131,6 +132,87 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
         Assert.AreEqual(replacement, adopted.Definition.ProfileVersion);
         var original = await client.GetFromJsonAsync<StoreProfileVersionResource>("/api/store-profiles/notes/versions/1.0.0?scopeRef=%2Finstance");
         Assert.AreEqual(reference, StoreProfileManagementService.Reference(original!));
+    }
+
+    [TestMethod]
+    public async Task StoreBindingPreviewIsReadOnlyAndConcurrentReservationsUseTheSameAllocation()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        await factory.Services.GetRequiredService<IWorkspacePlatformResourceProvisioner>().EnsureAllAsync(default);
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
+        var catalog = await client.GetFromJsonAsync<PagedResponse<StorageTypeResource>>("/api/storage-types");
+        var local = catalog!.Value.Single(type => type.Name == StoragePlatformResourceProvisioner.LocalTypeName);
+        using var backendResponse = await client.PostAsJsonAsync("/api/storages",
+            new CreateStorageRequest("binding-storage", Properties(local) with
+            { Envelope = JsonSerializer.SerializeToElement(new { write = true }) }, ResourceScopeRef.Instance));
+        await Status(backendResponse, HttpStatusCode.Created);
+        var backend = (await backendResponse.Content.ReadFromJsonAsync<StorageResource>())!;
+        var storage = new StorageRevisionReference(new(ResourceScopeRef.Instance, backend.Namespace, backend.Kind, backend.Name), backend.Uid,
+            backend.Generation, StorageDigests.Binding(backend.Definition));
+        using var choicesResponse = await client.PostAsJsonAsync("/api/store-profiles/compatible-types?scopeRef=%2Finstance", storage);
+        await Status(choicesResponse, HttpStatusCode.OK);
+        var choice = (await choicesResponse.Content.ReadFromJsonAsync<StoreProfileTypeOption[]>())!.Single();
+        var properties = new StoreProfileProperties("Binding notes", storage, choice.Type, Empty, choice.Operations);
+        using var definition = await client.PostAsJsonAsync("/api/store-profiles",
+            new CreateStoreProfileDefinitionRequest("binding-notes", properties, ResourceScopeRef.Instance));
+        await Status(definition, HttpStatusCode.Created);
+        using var publication = await Send(client, HttpMethod.Post, "/api/store-profiles/binding-notes/versions/1.0.0?scopeRef=%2Finstance",
+            null, definition.Headers.ETag!.ToString());
+        await Status(publication, HttpStatusCode.Created);
+        var profile = StoreProfileManagementService.Reference((await publication.Content.ReadFromJsonAsync<StoreProfileVersionResource>())!);
+        var request = new ManualStoreBindingRequest(Guid.NewGuid(), "Bound notes", Profile: profile, ScopeRef: ResourceScopeRef.Instance);
+        using var previewResponse = await client.PostAsJsonAsync("/api/stores/bindings/preview", request);
+        await Status(previewResponse, HttpStatusCode.OK);
+        var preview = (await previewResponse.Content.ReadFromJsonAsync<StoreBindingPreview>())!;
+        Assert.IsNull(preview.StoreUid);
+        Assert.IsFalse(preview.Borrows);
+        using var absent = await client.GetAsync($"/api/stores/{preview.Target.Name}?scopeRef=%2Finstance");
+        await Problem(absent, HttpStatusCode.NotFound, "store_not_found");
+
+        var concurrent = await Task.WhenAll(client.PostAsJsonAsync("/api/stores/bindings", request),
+            client.PostAsJsonAsync("/api/stores/bindings", request));
+        foreach (var response in concurrent)
+        {
+            using (response)
+                Assert.IsTrue(response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        }
+        using var recoveredResponse = await client.PostAsJsonAsync("/api/stores/bindings", request);
+        await Status(recoveredResponse, HttpStatusCode.OK);
+        var recovered = (await recoveredResponse.Content.ReadFromJsonAsync<StoreResource>())!;
+        Assert.AreEqual(preview.Target.Name, recovered.Name);
+        Assert.AreEqual("ready", recovered.Provisioning?.Observation);
+        Assert.AreEqual(ProvisioningState.Succeeded, recovered.Status.ProvisioningState);
+        using var borrowedResponse = await client.PostAsJsonAsync("/api/stores/bindings",
+            request with { BindingUid = Guid.NewGuid(), Existing = new(preview.Target, recovered.Uid), Profile = null });
+        await Status(borrowedResponse, HttpStatusCode.OK);
+        var borrowed = (await borrowedResponse.Content.ReadFromJsonAsync<StoreResource>())!;
+        Assert.AreEqual(recovered.Uid, borrowed.Uid);
+        Assert.AreEqual(recovered.Provisioning!.ResolutionKey, borrowed.Provisioning!.ResolutionKey);
+
+        using var anotherResponse = await client.PostAsJsonAsync("/api/stores/bindings", request with { BindingUid = Guid.NewGuid() });
+        await Status(anotherResponse, HttpStatusCode.OK);
+        var another = (await anotherResponse.Content.ReadFromJsonAsync<StoreResource>())!;
+        Assert.AreNotEqual(recovered.Uid, another.Uid);
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
+        {
+            var gateway = factory.Services.GetRequiredService<IStorageContentGateway>();
+            var firstTarget = new StorageContentRequest(storage, new(ResourceScopeRef.Instance, recovered.Address), new(Write: true))
+            { ManagedStore = new(preview.Target, recovered.Uid) };
+            var otherTarget = firstTarget with
+            { ManagedStore = new(new(ResourceScopeRef.Instance, another.Namespace, another.Kind, another.Name), another.Uid) };
+            var deadline = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(1);
+            var firstData = Convert.ToBase64String(Encoding.UTF8.GetBytes("first partition"));
+            var otherData = Convert.ToBase64String(Encoding.UTF8.GetBytes("other partition"));
+            var firstItem = await gateway.WriteAsync(firstTarget, new("write", deadline, "common.json", firstData));
+            var otherItem = await gateway.WriteAsync(otherTarget, new("write", deadline, "common.json", otherData));
+            Assert.AreEqual(firstData, (await gateway.ReadAsync(firstTarget, firstItem.Reference, 0, 100)).ContentBase64);
+            Assert.AreEqual(otherData, (await gateway.ReadAsync(otherTarget, otherItem.Reference, 0, 100)).ContentBase64);
+            await Assert.ThrowsAsync<StorageException>(() => gateway.ReadAsync(firstTarget, otherItem.Reference, 0, 100));
+            Assert.HasCount(1, (await gateway.ListAsync(firstTarget, "", 10)).Objects);
+            Assert.HasCount(1, (await gateway.ListAsync(otherTarget, "", 10)).Objects);
+            Assert.IsEmpty((await gateway.ListAsync(firstTarget with { ManagedStore = null }, "", 10)).Objects);
+        }
     }
 
     [TestMethod]

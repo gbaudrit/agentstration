@@ -13,6 +13,10 @@ public interface IStoresClient
     Task<ResourceSnapshot<StoreResource>> GetAsync(ScopedResourceAddress address, CancellationToken ct);
     Task<ResourceSnapshot<StoreResource>> CreateAsync(CreateStoreRequest request, CancellationToken ct);
     Task<IReadOnlyList<StoreProfileTypeOption>> ListCompatibleTypesAsync(StorageRevisionReference storage, ResourceScopeRef scope, CancellationToken ct);
+    Task<PagedResponse<StoreProfileDefinitionResource>> ListProfilesAsync(int skip, int take, CancellationToken ct);
+    Task<StoreProfileVersionResource> GetProfileVersionAsync(ScopedResourceAddress profile, string version, CancellationToken ct);
+    Task<StoreBindingPreview> PreviewBindingAsync(ManualStoreBindingRequest request, CancellationToken ct);
+    Task<StoreResource> ApplyBindingAsync(ManualStoreBindingRequest request, CancellationToken ct);
     Task<ResourceSnapshot<StoreResource>> AdoptAsync(ScopedResourceAddress address, AdoptStoreModelRequest request, string etag, CancellationToken ct);
 }
 
@@ -34,6 +38,26 @@ public sealed class StoresApiClient(HttpClient httpClient) : IStoresClient
         await ApiResponse.EnsureSuccessAsync(response, ct);
         return await response.Content.ReadFromJsonAsync<StoreProfileTypeOption[]>(ct)
             ?? throw new InvalidOperationException("The compatible Store type response was empty.");
+    }
+
+    public Task<PagedResponse<StoreProfileDefinitionResource>> ListProfilesAsync(int skip, int take, CancellationToken ct) =>
+        ApiResponse.ReadAsync<PagedResponse<StoreProfileDefinitionResource>>(httpClient, $"api/store-profiles?skip={skip}&take={take}", ct);
+
+    public Task<StoreProfileVersionResource> GetProfileVersionAsync(ScopedResourceAddress profile, string version, CancellationToken ct) =>
+        ApiResponse.ReadAsync<StoreProfileVersionResource>(httpClient,
+            $"api/store-profiles/{Uri.EscapeDataString(profile.Name)}/versions/{Uri.EscapeDataString(version)}?scopeRef={Uri.EscapeDataString(profile.ScopeRef.Value)}&resourceNamespace={Uri.EscapeDataString(profile.Namespace.Value)}", ct);
+
+    public Task<StoreBindingPreview> PreviewBindingAsync(ManualStoreBindingRequest request, CancellationToken ct) =>
+        PostBindingAsync<StoreBindingPreview>("api/stores/bindings/preview", request, ct);
+
+    public Task<StoreResource> ApplyBindingAsync(ManualStoreBindingRequest request, CancellationToken ct) =>
+        PostBindingAsync<StoreResource>("api/stores/bindings", request, ct);
+
+    private async Task<T> PostBindingAsync<T>(string path, ManualStoreBindingRequest request, CancellationToken ct)
+    {
+        using var response = await httpClient.PostAsJsonAsync(path, request, ct);
+        await ApiResponse.EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<T>(ct) ?? throw new InvalidOperationException("The Store binding response was empty.");
     }
 
     public Task<ResourceSnapshot<StoreResource>> AdoptAsync(ScopedResourceAddress address, AdoptStoreModelRequest request,

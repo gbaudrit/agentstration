@@ -40,7 +40,13 @@ public sealed record CreateStoreRequest(string Name, string DisplayName,
     IReadOnlyList<StoreDocumentCollection>? Collections = null, StoreProfileVersionReference? ProfileVersion = null,
     StoreProfileProperties? NewProfile = null);
 
-public sealed record StoreProvisioningIntent(string ExpectedConfigurationDigest, bool RequiresEnsure);
+public sealed record StoreProvisioningIntent(string ExpectedConfigurationDigest, bool RequiresEnsure)
+{
+    public InstanceResolutionKey? ResolutionKey { get; init; }
+    public StoreBindingPolicy? Policy { get; init; }
+    public DateTimeOffset? RetryAfter { get; init; }
+    public string? Observation { get; init; }
+}
 
 public sealed record AdoptStoreModelRequest(string Version, string Format, SchemaBinding Model,
     string? ExpectedSchemaHash = null);

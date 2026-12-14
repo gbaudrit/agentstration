@@ -33,7 +33,11 @@ public sealed partial class StoreService(
         await resources.GetExactAsync<StoreResource>(Address(scope, ns, name), ct)
         ?? throw new StoreException("store_not_found", "Store not found.", 404);
 
-    public async Task<StoredResource<StoreResource>> CreateAsync(CreateStoreRequest request, CancellationToken ct)
+    public Task<StoredResource<StoreResource>> CreateAsync(CreateStoreRequest request, CancellationToken ct) =>
+        CreateAsync(request, null, null, ct);
+
+    internal async Task<StoredResource<StoreResource>> CreateAsync(CreateStoreRequest request,
+        InstanceResolutionKey? key, StoreBindingPolicy? policy, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         var scope = request.ScopeRef ?? scopes.DefaultScopeRef(StoreResourceKinds.Store);
@@ -47,7 +51,8 @@ public sealed partial class StoreService(
             ProfileVersion = reference,
             Collections = request.Collections ?? []
         };
-        var intent = new StoreProvisioningIntent(StorageDigests.Schema(snapshot.Options), RequiresEnsure(snapshot));
+        var intent = new StoreProvisioningIntent(StorageDigests.Schema(snapshot.Options), RequiresEnsure(snapshot))
+        { ResolutionKey = key, Policy = policy };
         var resource = new StoreResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -180,6 +185,8 @@ public sealed partial class StoreService(
         var existing = await GetAsync(scope, ns, name, ct);
         if (etag is null || existing.ETag != etag)
             throw new StoreException("store_revision_conflict", "Refresh the Store before deleting it.", 409);
+        if (existing.Value.Provisioning?.RequiresEnsure == true)
+            throw new StoreException("store_retirement_required", "A managed Store requires retirement and provider confirmation.", 409);
         if (existing.Value.ModelRevisions.Count != 0)
             throw new StoreException("store_adoption_retained", "A Store with retained model adoptions cannot be deleted.", 409);
         var address = Address(scope, ns, name);

@@ -250,6 +250,8 @@ public sealed class StoreProfileManagementService(IResourceStore resources, IRes
             || properties.Operations.Any(operation => operation is null || string.IsNullOrWhiteSpace(operation.Operation)
                 || operation.Operation.Length > 128 || (operation.Profile is null) != (operation.ProfileVersion is null))
             || properties.Operations.Distinct().Count() != properties.Operations.Count
+            || properties.Operations.Where(operation => operation.Profile is not null).GroupBy(operation => operation.Profile)
+                .Any(group => group.Select(operation => operation.ProfileVersion).Distinct(StringComparer.Ordinal).Skip(1).Any())
             || !Enum.IsDefined(properties.MinimumDeletionGuarantee))
             throw new StoreException("store_profile_invalid", "The Store profile requires bounded options and an exact Storage and Store type.");
         var scope = source.ScopeRef!.Value;
