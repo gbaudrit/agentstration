@@ -120,18 +120,19 @@ internal static class KnowledgeProjectionEndpoints
     private static string Location(KnowledgeProjectionResource value) =>
         $"/api/knowledgeprojections/{Uri.EscapeDataString(value.Name)}?namespace={Uri.EscapeDataString(value.Namespace.Value)}";
 
-    private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
+    internal static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
     {
         try { return await action(); }
         catch (KnowledgeProjectionException exception)
         {
             var status = exception.Code switch
             {
-                "knowledge_projection_not_found" or "knowledge_projection_source_not_found" or "projection_definition_not_found" => 404,
+                "knowledge_projection_not_found" or "knowledge_projection_source_not_found" or "projection_definition_not_found"
+                    or "knowledge_definition_not_found" => 404,
                 "knowledge_projection_activation_conflict" or "knowledge_projection_idempotency_conflict" => 409,
                 "knowledge_projection_capacity" => 429,
                 "knowledge_projection_publication_pending" => 503,
-                "projection_access_denied" => 403,
+                "projection_access_denied" or "knowledge_version_unavailable" => 403,
                 _ => 422
             };
             return Problem(exception.Code, "Invalid Knowledge projection", status, exception.Message);

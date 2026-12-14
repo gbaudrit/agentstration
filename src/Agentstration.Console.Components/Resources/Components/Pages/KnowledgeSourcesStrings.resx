@@ -247,4 +247,19 @@
   <data name="OpenPublishedTool" xml:space="preserve"><value>Open published Tool</value></data>
   <data name="CloseToolContract" xml:space="preserve"><value>Close</value></data>
   <data name="OpenKnowledgeSourceTools" xml:space="preserve"><value>Knowledge Source Tools</value></data>
+  <data name="Definitions.Title" xml:space="preserve"><value>Knowledge definitions</value></data>
+  <data name="Definitions.Select" xml:space="preserve"><value>Knowledge definition</value></data>
+  <data name="Definitions.New" xml:space="preserve"><value>New definition</value></data>
+  <data name="Definitions.Unit" xml:space="preserve"><value>Knowledge unit</value></data>
+  <data name="Definitions.UnitKey" xml:space="preserve"><value>Unit key</value></data>
+  <data name="Definitions.UnitDescription" xml:space="preserve"><value>Unit description</value></data>
+  <data name="Definitions.Operations" xml:space="preserve"><value>Allowed operations, comma separated</value></data>
+  <data name="Definitions.UnitRequired" xml:space="preserve"><value>Required unit</value></data>
+  <data name="Definitions.RemoveUnit" xml:space="preserve"><value>Remove unit</value></data>
+  <data name="Definitions.AddUnit" xml:space="preserve"><value>Add a unit</value></data>
+  <data name="Definitions.Save" xml:space="preserve"><value>Save definition</value></data>
+  <data name="Definitions.Version" xml:space="preserve"><value>Version</value></data>
+  <data name="Definitions.ReadVersion" xml:space="preserve"><value>Read version</value></data>
+  <data name="Definitions.Publish" xml:space="preserve"><value>Publish version</value></data>
+  <data name="Definitions.Error" xml:space="preserve"><value>The Knowledge action could not complete.</value></data>
 </root>

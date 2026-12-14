@@ -85,6 +85,7 @@ public static class WebConsoleServiceCollectionExtensions
         AddClient<ToolsApiClient, IToolsClient>(services, configured.ManagementApi);
         AddClient<ToolSetsApiClient, IToolSetsClient>(services, configured.ManagementApi);
         AddClient<KnowledgeSourcesApiClient, IKnowledgeSourcesClient>(services, configured.ManagementApi);
+        AddClient<KnowledgeDefinitionsApiClient, KnowledgeDefinitionsApiClient>(services, configured.ManagementApi);
         AddClient<DataSourcesApiClient, IDataSourcesClient>(services, configured.ManagementApi);
         AddClient<DataSourceProfilesApiClient, IDataSourceProfilesClient>(services, configured.ManagementApi);
         AddClient<ArtifactsApiClient, IArtifactsClient>(services, configured.ManagementApi);

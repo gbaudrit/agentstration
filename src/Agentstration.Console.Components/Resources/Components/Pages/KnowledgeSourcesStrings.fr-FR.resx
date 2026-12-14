@@ -247,4 +247,19 @@
   <data name="OpenPublishedTool" xml:space="preserve"><value>Ouvrir le Tool publié</value></data>
   <data name="CloseToolContract" xml:space="preserve"><value>Fermer</value></data>
   <data name="OpenKnowledgeSourceTools" xml:space="preserve"><value>Tools de la source de connaissances</value></data>
+  <data name="Definitions.Title" xml:space="preserve"><value>Définitions de connaissances</value></data>
+  <data name="Definitions.Select" xml:space="preserve"><value>Définition de connaissances</value></data>
+  <data name="Definitions.New" xml:space="preserve"><value>Nouvelle définition</value></data>
+  <data name="Definitions.Unit" xml:space="preserve"><value>Unité de connaissance</value></data>
+  <data name="Definitions.UnitKey" xml:space="preserve"><value>Clé de l’unité</value></data>
+  <data name="Definitions.UnitDescription" xml:space="preserve"><value>Description de l’unité</value></data>
+  <data name="Definitions.Operations" xml:space="preserve"><value>Opérations autorisées, séparées par une virgule</value></data>
+  <data name="Definitions.UnitRequired" xml:space="preserve"><value>Unité requise</value></data>
+  <data name="Definitions.RemoveUnit" xml:space="preserve"><value>Retirer l’unité</value></data>
+  <data name="Definitions.AddUnit" xml:space="preserve"><value>Ajouter une unité</value></data>
+  <data name="Definitions.Save" xml:space="preserve"><value>Enregistrer la définition</value></data>
+  <data name="Definitions.Version" xml:space="preserve"><value>Version</value></data>
+  <data name="Definitions.ReadVersion" xml:space="preserve"><value>Consulter la version</value></data>
+  <data name="Definitions.Publish" xml:space="preserve"><value>Publier la version</value></data>
+  <data name="Definitions.Error" xml:space="preserve"><value>L’action sur les connaissances a échoué.</value></data>
 </root>
