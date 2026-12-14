@@ -694,13 +694,12 @@ public sealed partial class FlowTests
         var draft = await createdResponse.Content.ReadFromJsonAsync<FlowDraftResponse>(JsonOptions);
         Assert.IsNotNull(draft);
         Assert.AreEqual(1L, draft.Value.Revision);
-        var listedDrafts = await client.GetFromJsonAsync<FlowPageResponse>("/api/flows?allNamespaces=true&top=200", JsonOptions);
-        Assert.IsNotNull(listedDrafts);
-        var listedDraft = listedDrafts.Value.Single(flow => flow.Id == "designer-api-flow");
-        Assert.IsFalse(JsonSerializer.SerializeToElement(listedDraft, JsonOptions).TryGetProperty("draftRevision", out _), "The list must not enrich publication metadata with a draft counter.");
-        Assert.IsNull(listedDraft.ActiveVersion);
-        Assert.IsNull(listedDraft.PublishedVersion);
-        Assert.AreEqual(6, Enum.GetValues<FlowNodeKind>().Count(kind => kind is FlowNodeKind.Input or FlowNodeKind.Agent or FlowNodeKind.Router or FlowNodeKind.Condition or FlowNodeKind.Transform or FlowNodeKind.Output));
+        var listedDrafts = await client.GetFromJsonAsync<JsonElement>("/api/flows?allNamespaces=true&top=200", JsonOptions);
+        var listedDraft = listedDrafts.GetProperty("value").EnumerateArray().Single(flow => flow.GetProperty("id").GetString() == "designer-api-flow");
+        Assert.IsFalse(listedDraft.TryGetProperty("draftRevision", out _), "The list must not enrich publication metadata with a draft counter.");
+        var summary = listedDraft.Deserialize<FlowSummaryResponse>(JsonOptions)!;
+        Assert.IsNull(summary.ActiveVersion);
+        Assert.IsNull(summary.PublishedVersion);
 
         using var validationResponse = await client.PostAsync("/api/flows/designer-api-flow/validate", null);
         Assert.AreEqual(HttpStatusCode.OK, validationResponse.StatusCode);
@@ -709,7 +708,7 @@ public sealed partial class FlowTests
 
         var source = await client.GetFromJsonAsync<FlowSourceResponse>("/api/flows/designer-api-flow/draft/source?format=yaml", JsonOptions);
         Assert.IsNotNull(source);
-        StringAssert.Contains(source.Source, "entryStep:");
+        Assert.AreEqual("yaml", source.Format);
         StringAssert.Contains(source.Source, "type: router");
         using var replaceSource = new HttpRequestMessage(HttpMethod.Put, "/api/flows/designer-api-flow/draft/source")
         {
@@ -720,6 +719,7 @@ public sealed partial class FlowTests
         Assert.AreEqual(HttpStatusCode.OK, replacedResponse.StatusCode);
         var replaced = await replacedResponse.Content.ReadFromJsonAsync<FlowDraftResponse>(JsonOptions);
         Assert.AreEqual(2L, replaced!.Value.Revision);
+        Assert.AreEqual(draft.Value.DefinitionHash, replaced.Value.DefinitionHash, "Replacing a draft with its exported source must preserve the graph.");
         using var staleSource = new HttpRequestMessage(HttpMethod.Put, "/api/flows/designer-api-flow/draft/source")
         {
             Content = JsonContent.Create(new ReplaceFlowSourceRequest(source.Source, "yaml", "source-test"), options: JsonOptions)
@@ -738,8 +738,9 @@ public sealed partial class FlowTests
         using var acceptedRun = await client.PostAsJsonAsync("/api/flows/designer-api-flow/draft/runs", new CreateFlowRunRequest(input.RootElement.Clone()) { PersistToolArguments = true, PersistToolResponses = true, PersistModelPrompt = true }, JsonOptions);
         Assert.AreEqual(HttpStatusCode.Accepted, acceptedRun.StatusCode);
         var run = await acceptedRun.Content.ReadFromJsonAsync<FlowRun>(JsonOptions);
-        Assert.AreEqual(FlowDefinitionState.Draft, run!.DefinitionState);
-        Assert.AreEqual(2L, run.DraftRevision);
+        Assert.IsNotNull(run);
+        Assert.AreEqual(FlowDefinitionState.Draft, run.DefinitionState);
+        Assert.AreEqual(replaced.Value.Revision, run.DraftRevision);
         Assert.AreEqual(true, run.PersistToolArguments);
         Assert.AreEqual(true, run.PersistToolResponses);
         Assert.IsTrue(run.PersistModelPrompt);
@@ -753,15 +754,17 @@ public sealed partial class FlowTests
         var retainedDraft = await client.GetFromJsonAsync<FlowDraftResponse>("/api/flows/designer-api-flow/draft", JsonOptions);
         Assert.AreEqual(2L, retainedDraft!.Value.Revision, "Publishing preserves the draft revision counter.");
         Assert.IsNotNull(version.Graph);
-        Assert.AreNotEqual(replaced.Value.DefinitionHash, version.DefinitionHash,
-            "Publishing must hash the graph after Agent references are pinned to immutable generations.");
+        Assert.AreNotEqual(replaced.Value.DefinitionHash, version.DefinitionHash);
+        Assert.AreEqual(FlowDefinitionHash.Compute(version.Graph), version.DefinitionHash);
         var routing = Assert.IsInstanceOfType<RoutingFlowDefinition>(version.Definition);
         CollectionAssert.AreEqual(new[] { "sql-expert", "dotnet-expert" }, routing.Destinations.Select(target => target.Id).ToArray());
-        Assert.AreEqual("dotnet-expert", routing.Fallback?.Id);
-        Assert.IsTrue(routing.Destinations.All(target => target.ScopeRef?.Kind == ResourceScopeKind.Workspace
-            && long.TryParse(target.Version, out var generation) && generation > 0));
-        Assert.IsTrue(routing.Fallback?.ScopeRef?.Kind == ResourceScopeKind.Workspace);
-        Assert.IsTrue(long.TryParse(routing.Fallback?.Version, out var fallbackGeneration) && fallbackGeneration > 0);
+        Assert.IsNotNull(routing.Fallback);
+        Assert.AreEqual("dotnet-expert", routing.Fallback.Id);
+        foreach (var target in routing.Destinations.Append(routing.Fallback))
+        {
+            Assert.AreEqual(ResourceScopeKind.Workspace, target.ScopeRef?.Kind);
+            Assert.IsTrue(long.TryParse(target.Version, out var generation) && generation > 0);
+        }
 
         var current = await client.GetFromJsonAsync<FlowResponse>("/api/flows/designer-api-flow", JsonOptions);
         Assert.IsNotNull(current);
@@ -773,6 +776,14 @@ public sealed partial class FlowTests
         Assert.AreEqual(HttpStatusCode.OK, recreateResponse.StatusCode);
         var recreated = await recreateResponse.Content.ReadFromJsonAsync<FlowDraftResponse>(JsonOptions);
         Assert.AreEqual(3L, recreated!.Value.Revision);
+
+        var storedRun = await client.GetFromJsonAsync<FlowRun>($"/api/flowRuns/{run.Id}", JsonOptions);
+        Assert.IsNotNull(storedRun);
+        Assert.AreEqual(run.DefinitionState, storedRun.DefinitionState);
+        Assert.AreEqual(replaced.Value.Revision, storedRun.DraftRevision);
+        Assert.AreEqual(run.DefinitionSnapshotId, storedRun.DefinitionSnapshotId);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(run.DefinitionHash));
+        Assert.AreEqual(run.DefinitionHash, storedRun.DefinitionHash);
     }
 
     [TestMethod]

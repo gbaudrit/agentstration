@@ -160,7 +160,7 @@
   <data name="ContributionDescription" xml:space="preserve"><value>Contribution description for Agents</value></data>
   <data name="RefreshToolProposal" xml:space="preserve"><value>Refresh proposed Tools</value></data>
   <data name="ProposedTools" xml:space="preserve"><value>Proposed Tools</value></data>
-  <data name="ToolProposalHelp" xml:space="preserve"><value>Calculated from saved configuration. Refreshing publishes nothing and does not read content. Published Tools below keep their version until explicit publication and adoption.</value></data>
+  <data name="ToolProposalHelp" xml:space="preserve"><value>Calculated from saved configuration. Refreshing publishes nothing and does not read content.</value></data>
   <data name="ProposalChange" xml:space="preserve"><value>Change</value></data>
   <data name="ToolContract" xml:space="preserve"><value>Contract</value></data>
   <data name="InspectToolContract" xml:space="preserve"><value>Inspect input and output contracts</value></data>
@@ -232,4 +232,19 @@
   <data name="StructuredQueryInvalid" xml:space="preserve"><value>The OData query was rejected. {0}</value></data>
   <data name="StructuredQueryJsonInvalid" xml:space="preserve"><value>Enter a valid JSON object containing the OData options.</value></data>
   <data name="SnapshotOutputMode" xml:space="preserve"><value>Storage mode</value></data>
+  <data name="ProposedToolsCount" xml:space="preserve"><value>Proposed Tools ({0})</value></data>
+  <data name="PublishedToolsCount" xml:space="preserve"><value>Published Tools ({0})</value></data>
+  <data name="SearchTools" xml:space="preserve"><value>Search Tools</value></data>
+  <data name="AllToolChanges" xml:space="preserve"><value>All changes</value></data>
+  <data name="NoMatchingTools" xml:space="preserve"><value>No Tools match the filters.</value></data>
+  <data name="NoProposedTools" xml:space="preserve"><value>There are no proposed Tools.</value></data>
+  <data name="NoPublishedTools" xml:space="preserve"><value>There are no published Tools in this version.</value></data>
+  <data name="ToolScopeSource" xml:space="preserve"><value>Entire source</value></data>
+  <data name="ToolProposalRefreshed" xml:space="preserve"><value>Proposed Tools refreshed.</value></data>
+  <data name="ToolProposalStale" xml:space="preserve"><value>The Tool proposal changed. Close this dialog, then refresh and review the proposal.</value></data>
+  <data name="ConfirmToolPublication" xml:space="preserve"><value>Publish</value></data>
+  <data name="ToolSetVersionPublished" xml:space="preserve"><value>ToolSet v{0} published.</value></data>
+  <data name="OpenPublishedTool" xml:space="preserve"><value>Open published Tool</value></data>
+  <data name="CloseToolContract" xml:space="preserve"><value>Close</value></data>
+  <data name="OpenKnowledgeSourceTools" xml:space="preserve"><value>Knowledge Source Tools</value></data>
 </root>

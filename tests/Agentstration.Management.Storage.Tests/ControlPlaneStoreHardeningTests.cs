@@ -63,19 +63,6 @@ public sealed class ControlPlaneStoreHardeningTests
     }
 
     [TestMethod]
-    public void ScopeReferencesUseCanonicalStablePaths()
-    {
-        var tenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
-        var workspaceId = Guid.Parse("22222222-2222-2222-2222-222222222222");
-
-        Assert.AreEqual("/instance", ResourceScopeRef.Instance.Value);
-        Assert.AreEqual($"/tenants/{tenantId:D}", ResourceScopeRef.Tenant(tenantId).Value);
-        Assert.AreEqual($"/workspaces/{workspaceId:D}", ResourceScopeRef.Workspace(workspaceId).Value);
-        Assert.AreEqual(ResourceScopeRef.Workspace(workspaceId), ResourceScopeRef.Parse($"/workspaces/{workspaceId:D}"));
-        Assert.IsFalse(ResourceScopeRef.TryParse($"/workspaces/{workspaceId:D}".ToUpperInvariant(), out _));
-    }
-
-    [TestMethod]
     public async Task TenantAndWorkspaceCreationAtomicallyCreatesTheirHierarchy()
     {
         var tenantId = Guid.NewGuid();

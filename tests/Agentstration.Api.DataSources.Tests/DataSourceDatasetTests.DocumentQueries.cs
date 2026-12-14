@@ -22,6 +22,7 @@ public sealed partial class DataSourceDatasetTests
     [TestMethod]
     public async Task AcquisitionQueriesAndToolsDistinguishLatestAndExactDataSpacePublications()
     {
+        StructuredStorageFixture.RequirePostgreSql();
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" }))
             .ConfigureServices(UsePagedDataSpaceQueries));
@@ -143,6 +144,7 @@ public sealed partial class DataSourceDatasetTests
     [TestMethod]
     public async Task DynamicAcquisitionToolsRejectChangedParentVersionsEvenWhenDefinitionsAreIdentical()
     {
+        StructuredStorageFixture.RequirePostgreSql();
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
         await using var worker = await AwpTestWorker.StartAsync(factory);
@@ -215,6 +217,19 @@ public sealed partial class DataSourceDatasetTests
     private sealed class PagedAcquisitionGateway(IDataSpacePublicationQuery inner) : IDataSpacePublicationQuery
     {
         public bool PaginateNext { get; set; }
+        public Task<StorageDocumentDescription> DescribeModelAsync(DataSpaceReference reference, Guid entitySetUid,
+            StorageResolutionContext consumer, CancellationToken ct) => inner.DescribeModelAsync(reference, entitySetUid, consumer, ct);
+
+        public Task<StorageQueryProfilePin> ValidateQueryAsync(DataSpaceReference reference, Guid entitySetUid,
+            JsonElement query, StorageQueryProfilePin? requestedProfile, CancellationToken ct) =>
+            inner.ValidateQueryAsync(reference, entitySetUid, query, requestedProfile, ct);
+
+        public Task<JsonElement> DescribeRecordSchemaAsync(DataSpaceReference reference, Guid entitySetUid, CancellationToken ct) =>
+            inner.DescribeRecordSchemaAsync(reference, entitySetUid, ct);
+
+        public Task<StorageDocumentDescription> DescribeRetainedModelAsync(DataSpaceMaterializationReference publication,
+            StorageResolutionContext consumer, CancellationToken ct) => inner.DescribeRetainedModelAsync(publication, consumer, ct);
+
         public Task<StorageDocumentDescription> DescribeAsync(DataSpaceMaterializationReference publication,
             StorageResolutionContext consumer, CancellationToken ct, Guid? readModelRevisionUid = null) =>
             inner.DescribeAsync(publication, consumer, ct, readModelRevisionUid);

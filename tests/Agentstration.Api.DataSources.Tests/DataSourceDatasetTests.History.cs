@@ -14,9 +14,7 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task NativeAcquisitionHistoryDoesNotFinalizeOrRepairPublications(bool filterBySource)
+    public async Task NativeAcquisitionHistoryDoesNotFinalizeOrRepairPublications()
     {
         var flow = new HistoryFlowGateway();
         await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
@@ -37,9 +35,10 @@ public sealed partial class DataSourceDatasetTests
         var reads = flow.Reads;
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
-        var path = filterBySource ? $"/api/datasources/{source.Name}/acquisitions?scopeRef=/instance" : "/api/datasourceacquisitions";
-        using (var response = await client.GetAsync(path))
+        string[] routes = ["/api/datasourceacquisitions", $"/api/datasources/{source.Name}/acquisitions?scopeRef=/instance"];
+        foreach (var route in routes)
         {
+            using var response = await client.GetAsync(route);
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
             var history = (await response.Content.ReadFromJsonAsync<DataSourceAcquisitionResource[]>())!;
             var item = history.Single(value => value.Uid == accepted.Value.Uid);
@@ -52,8 +51,12 @@ public sealed partial class DataSourceDatasetTests
         // The durable recovery path, with its own lifetime, still completes the accepted publication.
         flow.RefuseReads = false;
         using (scopes.PushSystem()) await acquisitions.RecoverPendingAsync(default);
-        var recovered = (await client.GetFromJsonAsync<DataSourceAcquisitionResource[]>(path))!
-            .Single(value => value.Uid == accepted.Value.Uid);
+        var recovered = await ReadAcquisitionAsync(routes[0]);
+        var filtered = await ReadAcquisitionAsync(routes[1]);
+        Assert.AreEqual(recovered.Uid, filtered.Uid);
+        Assert.AreEqual(recovered.State, filtered.State);
+        Assert.AreEqual(recovered.Generation, filtered.Generation);
+        Assert.AreEqual(recovered.Manifest!.Artifacts.Single().ArtifactId, filtered.Manifest!.Artifacts.Single().ArtifactId);
         Assert.AreEqual(DataSourceAcquisitionState.Succeeded, recovered.State, recovered.ErrorCode);
         Assert.IsNotNull(recovered.Publication);
         Assert.HasCount(1, recovered.Manifest!.Artifacts);
@@ -70,10 +73,15 @@ public sealed partial class DataSourceDatasetTests
             legacy = await store.PutExactAsync(stored.Value.ScopeRef!.Value,
                 stored.Value with { Generation = stored.Value.Generation + 1, Manifest = null }, stored.ETag, false, default);
         }
-        var unchanged = (await client.GetFromJsonAsync<DataSourceAcquisitionResource[]>(path))!
-            .Single(value => value.Uid == legacy.Value.Uid);
-        Assert.IsNull(unchanged.Manifest);
-        Assert.AreEqual(legacy.Value.Generation, unchanged.Generation);
+        foreach (var route in routes)
+        {
+            var unchanged = await ReadAcquisitionAsync(route);
+            Assert.IsNull(unchanged.Manifest);
+            Assert.AreEqual(legacy.Value.Generation, unchanged.Generation);
+        }
+
+        async Task<DataSourceAcquisitionResource> ReadAcquisitionAsync(string route) =>
+            (await client.GetFromJsonAsync<DataSourceAcquisitionResource[]>(route))!.Single(value => value.Uid == accepted.Value.Uid);
     }
 
     private static DataSourceResource LegacyHistorySource(Fixture fixture)

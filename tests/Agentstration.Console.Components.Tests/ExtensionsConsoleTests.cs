@@ -242,12 +242,15 @@ public sealed partial class ExtensionsConsoleTests
             Assert.IsFalse(rendered.Markup.Contains("123456789", StringComparison.Ordinal));
             Assert.IsGreaterThanOrEqualTo(3, client.EnrollmentCalls);
         }, TimeSpan.FromSeconds(5));
-        var handoff = context.JSInterop.Invocations.Single(value =>
-            string.Equals(value.Identifier, "agentstrationEnrollment.postAndOpen", StringComparison.Ordinal));
-        Assert.AreEqual("123456789", handoff.Arguments[0]?.ToString());
-        Assert.AreEqual("http://localhost:5260/aep/enrollment/pair", handoff.Arguments[1]?.ToString());
-        Assert.IsFalse(context.JSInterop.Invocations.Any(value =>
-            string.Equals(value.Identifier, "agentstrationEnrollment.copyAndOpen", StringComparison.Ordinal)));
+        await rendered.InvokeAsync(() =>
+        {
+            var handoff = context.JSInterop.Invocations.Single(value =>
+                string.Equals(value.Identifier, "agentstrationEnrollment.postAndOpen", StringComparison.Ordinal));
+            Assert.AreEqual("123456789", handoff.Arguments[0]?.ToString());
+            Assert.AreEqual("http://localhost:5260/aep/enrollment/pair", handoff.Arguments[1]?.ToString());
+            Assert.IsFalse(context.JSInterop.Invocations.Any(value =>
+                string.Equals(value.Identifier, "agentstrationEnrollment.copyAndOpen", StringComparison.Ordinal)));
+        });
     }
 
     [TestMethod]

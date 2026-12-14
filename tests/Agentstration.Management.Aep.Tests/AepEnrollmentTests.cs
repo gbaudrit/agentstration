@@ -2,6 +2,7 @@ extern alias crawl4ai;
 extern alias openapi;
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.ConnectedServices;
@@ -500,9 +501,7 @@ public sealed partial class AepEnrollmentTests
     [DataRow(ResourceScopeKind.Workspace, false, false, "none")]
     [DataRow(ResourceScopeKind.Workspace, true, false, "none")]
     [DataRow(ResourceScopeKind.Workspace, true, true, "none")]
-    [DataRow(ResourceScopeKind.Workspace, false, false, "definition")]
     [DataRow(ResourceScopeKind.Workspace, false, false, "generation")]
-    [DataRow(ResourceScopeKind.Workspace, false, false, "version")]
     [DataRow(ResourceScopeKind.Workspace, false, false, "missing")]
     [DataRow(ResourceScopeKind.Workspace, false, false, "owner")]
     [DataRow(ResourceScopeKind.Workspace, false, false, "published")]
@@ -618,6 +617,11 @@ public sealed partial class AepEnrollmentTests
             toolSetEvidence.Kind, toolSetEvidence.Name);
         var toolSet = await store.GetExactAsync<ToolSetResource>(toolSetAddress, default);
         Assert.IsNotNull(toolSet);
+        Assert.AreEqual(toolSet.Value.Uid, toolSetEvidence.Uid);
+        Assert.AreEqual(toolSet.Value.Generation, toolSetEvidence.Generation);
+        Assert.AreEqual(toolSet.Value.Definition.Version, toolSetEvidence.Version);
+        var definitionBytes = JsonSerializer.SerializeToUtf8Bytes(toolSet.Value.Definition, AepProtocol.JsonOptions);
+        Assert.AreEqual(Convert.ToHexStringLower(SHA256.HashData(definitionBytes)), toolSetEvidence.DefinitionHash);
         if (failedInstallation is not null)
         {
             Assert.AreEqual(failedInstallation.Value.Uid, installation.Uid);

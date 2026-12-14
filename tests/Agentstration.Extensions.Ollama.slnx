@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Agentstration.Extensions.Ollama.Tests/Agentstration.Extensions.Ollama.Tests.csproj" />
+  <Project Path="Agentstration.Extensions.Ollama.Integration.Tests/Agentstration.Extensions.Ollama.Integration.Tests.csproj" />
+</Solution>
