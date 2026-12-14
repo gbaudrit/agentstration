@@ -228,7 +228,7 @@ jobs:
           for name in ('AZURE_CLIENT', 'AZURE_TENANT'):
               uuid.UUID(os.environ[name])
           PY
-      - uses: azure/login@v2
+      - uses: azure/login@v3
         with:
           client-id: ${{ vars.AZURE_PREVIEW_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_PREVIEW_TENANT_ID }}
