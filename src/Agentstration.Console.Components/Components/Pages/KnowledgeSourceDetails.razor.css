@@ -348,16 +348,6 @@
     line-height: 1.4;
 }
 
-.knowledge-tool-link {
-    display: inline-grid;
-    gap: .15rem;
-}
-
-.knowledge-tool-link span {
-    color: var(--muted);
-    font: .7rem/1.3 var(--font-mono);
-}
-
 .knowledge-yaml-field {
     display: grid;
     gap: .5rem;
@@ -470,23 +460,107 @@
 
 .knowledge-projection-failure{margin-bottom:16px}
 
-[data-testid="knowledge-source-tool-exposure"] {
+.knowledge-tools {
     min-width: 0;
+}
+
+.knowledge-tools ::deep .form-section {
     grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
 }
 
-[data-testid="knowledge-source-tool-exposure"] ::deep .data-grid-wrap {
-    max-width: 100%;
-    overflow-x: auto;
+.knowledge-tools ::deep .panel-header,
+.knowledge-tools-actions,
+.knowledge-tools-toolbar,
+.knowledge-tools-version {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
 }
 
-[data-testid="knowledge-proposed-tool"] code,
-[data-testid="knowledge-proposed-tool"] p {
+.knowledge-tools-actions .button-secondary {
+    gap: var(--space-2);
+}
+
+.knowledge-tools-version {
+    color: var(--muted);
+    font-size: var(--font-size-sm);
+}
+
+.knowledge-tools ::deep .resource-tabs {
+    margin-bottom: 0;
+}
+
+.knowledge-tools-view {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.knowledge-tools-view ::deep .data-grid {
+    min-width: 0;
+    table-layout: fixed;
+}
+
+.knowledge-tools-view ::deep .data-grid th:first-child {
+    width: 52%;
+}
+
+.knowledge-tools-view ::deep .data-grid th:nth-child(2) {
+    width: 25%;
+}
+
+.knowledge-tools-view ::deep .data-grid th:last-child {
+    width: 23%;
+}
+
+.knowledge-tools-view > p,
+.knowledge-tools ::deep .panel-heading-copy p {
+    margin: 0;
+}
+
+.knowledge-tools-toolbar ::deep .search-box {
+    flex: 1 1 12rem;
+    max-width: 22rem;
+}
+
+.knowledge-tools-toolbar button {
+    margin-inline-start: auto;
+}
+
+.knowledge-tool-identity,
+.knowledge-tools-approval > span {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-1);
+}
+
+.knowledge-tool-identity small,
+.knowledge-tools-approval small {
+    color: var(--muted);
+}
+
+.knowledge-tools ::deep code {
     overflow-wrap: anywhere;
-    white-space: normal;
 }
 
-[data-testid="knowledge-proposed-tool"] pre {
+.knowledge-tools-approval {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+}
+
+.knowledge-tool-preview,
+.knowledge-tool-preview ::deep code {
+    overflow-wrap: anywhere;
+}
+
+.knowledge-tool-preview ::deep pre {
     max-height: 20rem;
     overflow: auto;
     white-space: pre-wrap;
