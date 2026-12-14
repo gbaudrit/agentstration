@@ -378,7 +378,7 @@ agent relays, acquired JSON normalization and historical Snapshot queries. They
 require neither an LLM nor internet access at execution time.
 
 ```bash
-dotnet test --project tests/Agentstration.Extensions.PostgreSql.Tests -c Release
+dotnet test --solution tests/Agentstration.Extensions.PostgreSql.slnx -c Release
 dotnet test --project tests/Agentstration.Api.Resources.Tests -c Release \
   --filter 'FullyQualifiedName~TwoAgentRelaysUseLateBoundExports|FullyQualifiedName~AcquiredJsonProjectsToImmutableStructuredKnowledge'
 ```

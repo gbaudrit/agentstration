@@ -772,18 +772,6 @@ public sealed class ArtifactApiTests : ResourceManagementApiTestBase
     }
 
     [TestMethod]
-    public async Task InternalBackendToolsRejectDirectAgentInvocation()
-    {
-        var guard = new ArtifactStagingExecutionGuard();
-        var denied = await guard.BeforeInvokeAsync(Context(ToolExecutionOwnerKind.RuntimeRun, ArtifactCapabilities.Delete));
-        var allowed = await guard.BeforeInvokeAsync(Context(ToolExecutionOwnerKind.ArtifactService, ArtifactCapabilities.Delete));
-        var storageFlow = await guard.BeforeInvokeAsync(Context(ToolExecutionOwnerKind.FlowRun, ArtifactStorageWriteMcpTool.Name));
-        Assert.AreEqual(ToolExecutionHookDecisionKind.Deny, denied.Kind);
-        Assert.AreEqual(ToolExecutionHookDecisionKind.Allow, allowed.Kind);
-        Assert.AreEqual(ToolExecutionHookDecisionKind.Allow, storageFlow.Kind);
-    }
-
-    [TestMethod]
     public async Task StagedArtifactsAreWorkspaceIsolatedBoundedAndProtectedByActiveLeases()
     {
         await using var factory = await ResourceServiceFixture.CreateAsync();

@@ -1,21 +1,15 @@
 using System.Text.Json;
-using Agentstration.Flows;
-using Agentstration.Flows.Application;
-using Agentstration.Flows.Storage.Abstractions;
-using Agentstration.Flows.Storage.Sqlite;
-using Agentstration.Infrastructure.Flows;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
-using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Runtime.Tests;
 
 [TestClass]
-public sealed class ToolExecutionLifecycleTests
+public sealed partial class ToolExecutionLifecycleTests
 {
     [TestMethod]
+    [TestCategory("Component")]
     public async Task SimulationInvokesDryRunPathAndReturnsOutputWithoutPublishingLifecycleEvents()
     {
         var events = new RecordingSink();
@@ -39,6 +33,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task PipelinePublishesStartedAndCompletedWithoutPersistingProviderResult()
     {
         var events = new RecordingSink();
@@ -59,6 +54,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task PipelinePublishesFailureAndPreservesProviderException()
     {
         var events = new RecordingSink();
@@ -81,6 +77,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task TerminalProjectionFailureDoesNotMaskProviderException()
     {
         var expected = new ProviderDiagnosticException("provider diagnostic");
@@ -97,6 +94,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task PipelinePublishesCancellationAndPropagatesIt()
     {
         var events = new RecordingSink();
@@ -117,6 +115,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task HooksRunInStableOrderAndUnwindAfterInvocation()
     {
         var calls = new List<string>();
@@ -144,6 +143,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task DenyingHookShortCircuitsProviderAndIsProjectedDistinctly()
     {
         var providerCalls = 0;
@@ -201,6 +201,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task AfterHookFailureFailsGovernedCallAfterProviderEffect()
     {
         var lifecycle = new RecordingSink();
@@ -244,6 +245,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task BeforeHookFailureIsClassifiedAndShortCircuitsProvider()
     {
         var providerCalls = 0;
@@ -275,6 +277,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task GovernanceTraceIsPersistedBeforeProviderInvocationWithStableHookIdentity()
     {
         var lifecycle = new RecordingSink();
@@ -300,6 +303,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task GovernanceProjectionFailurePreventsProviderInvocation()
     {
         var providerCalls = 0;
@@ -321,6 +325,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task HookCancellationIsNotWrappedAndReachesTerminalHooks()
     {
         using var cancellation = new CancellationTokenSource();
@@ -358,6 +363,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task TerminalHookFailureDoesNotMaskProviderException()
     {
         var expected = new ProviderDiagnosticException("provider diagnostic");
@@ -382,6 +388,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task HooksRunAgainForEachPhysicalAtLeastOnceAttempt()
     {
         var beforeCalls = 0;
@@ -407,6 +414,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public void DuplicateHookIdsAreRejectedDeterministically()
     {
         var hooks = new IToolExecutionHook[]
@@ -423,30 +431,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
-    public async Task DependencyInjectionComposesLocallyRegisteredHooks()
-    {
-        var hookCalls = 0;
-        var services = new ServiceCollection();
-        services.AddSingleton(TimeProvider.System);
-        services.AddSingleton<IToolInvoker>(new DelegateInvoker((_, _) => ValueTask.FromResult<JsonElement?>(null)));
-        services.AddSingleton<IToolExecutionHook>(new DelegateHook(
-            "local-hook",
-            0,
-            (_, _) =>
-            {
-                hookCalls++;
-                return ValueTask.FromResult(ToolExecutionHookDecision.Allowed);
-            },
-            null));
-        services.AddSingleton<IToolExecutionPipeline, ToolExecutionPipeline>();
-        await using var provider = services.BuildServiceProvider();
-
-        await provider.GetRequiredService<IToolExecutionPipeline>().ExecuteAsync(Context(), default);
-
-        Assert.AreEqual(1, hookCalls);
-    }
-
-    [TestMethod]
+    [TestCategory("Component")]
     public async Task RuntimeProjectionKeepsOneLogicalCallAndTracksPhysicalAttempts()
     {
         var context = Context() with { InvocationId = "attempt-1" };
@@ -484,6 +469,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task RuntimeProjectionRetainsArgumentsOnlyWhenExplicitlyEnabled()
     {
         var store = new ProjectionRuntimeRunStore(Run());
@@ -504,6 +490,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     [DataRow(false, false)]
     [DataRow(true, false)]
     [DataRow(true, true)]
@@ -531,6 +518,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public void ArgumentCaptureIsBoundedWhenEnabled()
     {
         var capture = new ToolExecutionCaptureOptions
@@ -548,6 +536,7 @@ public sealed class ToolExecutionLifecycleTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public void RunOverrideWinsTheHostArgumentRetentionDefault()
     {
         var arguments = JsonSerializer.SerializeToElement(new { query = "dotnet" });
@@ -557,98 +546,6 @@ public sealed class ToolExecutionLifecycleTests
         Assert.AreEqual("{\"query\":\"dotnet\"}", disabledHost.CaptureArguments(arguments, persistArgumentsOverride: true));
         Assert.IsNull(enabledHost.CaptureArguments(arguments, persistArgumentsOverride: false));
     }
-
-    [TestMethod]
-    public async Task FlowProjectionUsesTheSamePipelineAndOmitsArgumentsAndResults()
-    {
-        var directory = Path.Combine(Path.GetTempPath(), $"agentstration-tool-flow-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
-        try
-        {
-            var services = new ServiceCollection();
-            services.AddSingleton(TimeProvider.System);
-            services.AddSqliteFlowStorage($"Data Source={Path.Combine(directory, "flow.db")}");
-            await using var provider = services.BuildServiceProvider();
-            var repository = provider.GetRequiredService<IFlowRepository>();
-            await repository.InitializeAsync(default);
-            await repository.CreateRunAsync(FlowRun(), default);
-            var published = new RecordingFlowRunEventSink();
-            var pipeline = new ToolExecutionPipeline(
-                new DelegateInvoker((_, _) => ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new { secret = "result" }))),
-                [new FlowToolExecutionEventSink(repository, published)],
-                new AdvancingTimeProvider());
-
-            await pipeline.ExecuteAsync(Context() with { OwnerKind = ToolExecutionOwnerKind.FlowRun, FlowStepId = "notify" }, default);
-
-            var events = await repository.ListRunEventsAsync(Workspace, "run-1", 0, default);
-            Assert.HasCount(3, events);
-            Assert.AreEqual(FlowRunEventType.ToolCallStarted, events[0].Type);
-            Assert.AreEqual("notify", events[0].StepId);
-            Assert.AreEqual(FlowRunEventType.ToolCallGovernanceEvaluated, events[1].Type);
-            Assert.AreEqual(FlowRunEventType.ToolCallCompleted, events[2].Type);
-            Assert.HasCount(3, published.Events);
-            var payload = events[1].Payload?.GetRawText();
-            Assert.IsNotNull(payload);
-            Assert.DoesNotContain("argument", payload, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("result", payload, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("logical-call", payload, StringComparison.Ordinal);
-        }
-        finally
-        {
-            SqliteConnection.ClearAllPools();
-            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-        }
-    }
-
-    [TestMethod]
-    public async Task FlowProjectionRetainsArgumentsWhenExplicitlyEnabled()
-    {
-        var directory = Path.Combine(Path.GetTempPath(), $"agentstration-tool-flow-capture-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
-        try
-        {
-            var services = new ServiceCollection();
-            services.AddSingleton(TimeProvider.System);
-            services.AddSqliteFlowStorage($"Data Source={Path.Combine(directory, "flow.db")}");
-            await using var provider = services.BuildServiceProvider();
-            var repository = provider.GetRequiredService<IFlowRepository>();
-            await repository.InitializeAsync(default);
-            await repository.CreateRunAsync(FlowRun(), default);
-            var pipeline = new ToolExecutionPipeline(
-                new DelegateInvoker((_, _) => ValueTask.FromResult<JsonElement?>(null)),
-                [new FlowToolExecutionEventSink(
-                    repository,
-                    new RecordingFlowRunEventSink(),
-                    new ToolExecutionCaptureOptions { PersistArguments = true })],
-                new AdvancingTimeProvider());
-
-            await pipeline.ExecuteAsync(Context() with { OwnerKind = ToolExecutionOwnerKind.FlowRun }, default);
-
-            var events = await repository.ListRunEventsAsync(Workspace, "run-1", 0, default);
-            var arguments = events[1].Payload?.GetProperty("Arguments").GetString();
-            Assert.AreEqual("{\"secret\":\"argument\"}", arguments);
-        }
-        finally
-        {
-            SqliteConnection.ClearAllPools();
-            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-        }
-    }
-
-    private static ToolExecutionContext Context() => new()
-    {
-        OwnerKind = ToolExecutionOwnerKind.RuntimeRun,
-        ToolCallId = "logical-call",
-        InvocationId = "attempt-1",
-        ToolId = "tool-resource",
-        ToolName = "lookup",
-        ToolProviderId = "provider-resource",
-        ExternalToolId = "lookup_external",
-        WorkspaceId = Workspace,
-        RunId = "run-1",
-        CorrelationId = "correlation-1",
-        Arguments = JsonSerializer.SerializeToElement(new { secret = "argument" })
-    };
 
     private static RuntimeRun Run() => new()
     {
@@ -669,33 +566,6 @@ public sealed class ToolExecutionLifecycleTests
         }
     };
 
-    private static FlowRun FlowRun()
-    {
-        var definition = new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "agent"));
-        var version = new FlowVersion(
-            ResourceScopeRef.Workspace(Workspace.Value),
-            new FlowId("flow"),
-            "1.0.0",
-            null,
-            definition,
-            new Dictionary<string, string>(),
-            new DateTimeOffset(2026, 8, 18, 10, 0, 0, TimeSpan.Zero));
-        return new FlowRun
-        {
-            WorkspaceId = Workspace,
-            Id = "run-1",
-            FlowId = version.FlowId,
-            FlowVersion = version.Version,
-            Trigger = FlowRunTrigger.Manual,
-            Scope = new FlowRunScope(Guid.NewGuid(), Workspace, Guid.NewGuid()),
-            Input = JsonSerializer.SerializeToElement(new { prompt = "test" }),
-            CreatedAt = version.PublishedAt,
-            DefinitionSnapshot = version
-        };
-    }
-
-    private static WorkspaceId Workspace { get; } = new(Guid.Parse("22222222-2222-2222-2222-222222222222"));
-
     private sealed class RecordingSink : IToolExecutionEventSink
     {
         public List<ToolExecutionLifecycleEvent> Events { get; } = [];
@@ -704,17 +574,6 @@ public sealed class ToolExecutionLifecycleTests
         {
             Events.Add(executionEvent);
             return ValueTask.CompletedTask;
-        }
-    }
-
-    private sealed class RecordingFlowRunEventSink : IFlowRunEventSink
-    {
-        public List<FlowRunEvent> Events { get; } = [];
-
-        public Task PublishAsync(FlowRunEvent runEvent, CancellationToken cancellationToken)
-        {
-            Events.Add(runEvent);
-            return Task.CompletedTask;
         }
     }
 
@@ -732,13 +591,6 @@ public sealed class ToolExecutionLifecycleTests
             executionEvent is ToolExecutionGovernanceEvaluated
                 ? ValueTask.FromException(new InvalidOperationException("governance projection failed"))
                 : ValueTask.CompletedTask;
-    }
-
-    private sealed class DelegateInvoker(
-        Func<ToolExecutionContext, CancellationToken, ValueTask<JsonElement?>> invoke) : IToolInvoker
-    {
-        public ValueTask<JsonElement?> InvokeAsync(ToolExecutionContext context, CancellationToken cancellationToken = default) =>
-            invoke(context, cancellationToken);
     }
 
     private sealed class RecordingSimulationInvoker : IToolInvoker
@@ -772,39 +624,6 @@ public sealed class ToolExecutionLifecycleTests
             calls.Add($"after:{id}:{outcome.Kind.ToString().ToLowerInvariant()}");
             return ValueTask.CompletedTask;
         });
-
-    private sealed class DelegateHook(
-        string id,
-        int order,
-        Func<ToolExecutionContext, CancellationToken, ValueTask<ToolExecutionHookDecision>>? before,
-        Func<ToolExecutionContext, ToolExecutionOutcome, CancellationToken, ValueTask>? after) : IToolExecutionHook
-    {
-        public string Id { get; } = id;
-        public int Order { get; } = order;
-
-        public ValueTask<ToolExecutionHookDecision> BeforeInvokeAsync(
-            ToolExecutionContext context,
-            CancellationToken cancellationToken = default) =>
-            before?.Invoke(context, cancellationToken) ?? ValueTask.FromResult(ToolExecutionHookDecision.Allowed);
-
-        public ValueTask AfterInvokeAsync(
-            ToolExecutionContext context,
-            ToolExecutionOutcome outcome,
-            CancellationToken cancellationToken = default) =>
-            after?.Invoke(context, outcome, cancellationToken) ?? ValueTask.CompletedTask;
-    }
-
-    private sealed class AdvancingTimeProvider : TimeProvider
-    {
-        private DateTimeOffset current = new(2026, 8, 18, 10, 0, 0, TimeSpan.Zero);
-
-        public override DateTimeOffset GetUtcNow()
-        {
-            var value = current;
-            current = current.AddMilliseconds(25);
-            return value;
-        }
-    }
 
     private sealed class ProviderDiagnosticException(string message) : Exception(message);
 

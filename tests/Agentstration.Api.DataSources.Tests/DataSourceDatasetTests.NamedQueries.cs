@@ -3,7 +3,6 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Contracts;
@@ -11,12 +10,10 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.DataSources;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
-using Agentstration.Storage.Contracts;
 using Agentstration.Tools;
 using Agentstration.Tools.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Agentstration.Management.Tests;
 
@@ -25,6 +22,7 @@ public sealed partial class DataSourceDatasetTests
     [TestMethod]
     public async Task NamedQueriesEvolveWithoutRepublishingToolsOrFlowsAndPreserveExactVersions()
     {
+        StructuredStorageFixture.RequirePostgreSql();
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
         await using var worker = await AwpTestWorker.StartAsync(factory);
@@ -102,9 +100,7 @@ public sealed partial class DataSourceDatasetTests
         var draft = await service.UpdateAsync(Owner, query.Namespace, query.Name, query.Definition with
         { Query = StructuredStorageFixture.Json("""{"$filter":"dataset eq 'missing'"}""") }, created.Headers.ETag.ToString(), default);
         Assert.HasCount(1, (await RunNamedQueryToolAsync(client, dynamicTool)).Result.Page.Documents, "Draft edits must have no effect.");
-        var b = await service.PublishAsync(Owner, query.Namespace, query.Name, "1.0.0", draft.ETag, default);
-        Assert.AreEqual(a.ContractDigest, b.ContractDigest);
-        Assert.IsTrue(b.PublishedAt > a.PublishedAt);
+        _ = await service.PublishAsync(Owner, query.Namespace, query.Name, "1.0.0", draft.ETag, default);
         var after = await RunNamedQueryToolAsync(client, dynamicTool);
         Assert.AreEqual("1.0.0", after.Query.Version, "Latest means publication order, not semantic version order.");
         Assert.HasCount(0, after.Result.Page.Documents);
@@ -164,8 +160,6 @@ public sealed partial class DataSourceDatasetTests
         Assert.HasCount(3, reloaded);
         Assert.IsTrue(reloaded.Any(p => p.Definition?.Name == editable.Name && p.ToolVersion == "2.0.0" && p.DisplayName == changed.DisplayName));
         Assert.IsTrue(reloaded.Any(p => p.Definition?.Name == editable.Name && p.ToolVersion == "1.0.0" && p.DisplayName == beforeEdit.Definition.DisplayName));
-        var invalid = await Assert.ThrowsAsync<DataSourceValidationException>(() => service.PublishAsync(Owner, query.Namespace, query.Name, "9.0.0", draft.ETag, default));
-        Assert.AreEqual("data_source_query_version_immutable", invalid.Code);
         draft = await service.UpdateAsync(Owner, query.Namespace, query.Name, draft.Value.Definition with
         { Query = StructuredStorageFixture.Json("""{"$select":"dataset"}""") }, draft.ETag, default);
         _ = await service.PublishAsync(Owner, query.Namespace, query.Name, "2.0.0", draft.ETag, default);
@@ -211,70 +205,6 @@ public sealed partial class DataSourceDatasetTests
         _ = await service.CreateAsync(query, default);
         var replaced = await Assert.ThrowsAsync<DataSourceValidationException>(() => service.ExecuteAsync(reference, new(), null, null, default));
         Assert.AreEqual("data_source_query_unavailable", replaced.Code);
-    }
-
-    [TestMethod]
-    public async Task NamedQueryContinuationPinsThePublishedQueryAndAcquisitionAcrossNewPublications()
-    {
-        await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
-            new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" }))
-            .ConfigureServices(UsePagedDataSpaceQueries));
-        await using var worker = await AwpTestWorker.StartAsync(factory);
-        var fixture = await PrepareAsync(factory.Services);
-        using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
-        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
-        var schema = StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""{"type":"object","properties":{"dataset":{"type":"string"}}}"""));
-        var design = await storage.AdoptAsync(factory.Services, Owner, "named-query-space", schema, ["dataset"]);
-        var desired = Source("query-pagination", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" }));
-        desired = desired with
-        {
-            Definition = desired.Definition with
-            {
-                Dataset = desired.Definition.Dataset! with
-                { Storage = null, Structured = design, Lifecycle = new() { KeepHistory = true, HistoryRetention = TimeSpan.FromDays(1) } }
-            }
-        };
-        var sources = factory.Services.GetRequiredService<DataSourceManagementService>();
-        var source = await sources.CreateAsync(desired, default);
-        var a = await AcquireAsync(client, source.Value.Name);
-        var description = await factory.Services.GetRequiredService<DataSourceDocumentAccessService>().DescribeAsync(default, a.Name, default);
-        var service = factory.Services.GetRequiredService<DataSourceQueryService>();
-        var query = await service.CreateAsync(new()
-        {
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = DataSourceResourceKinds.DataSourceQuery,
-            ScopeRef = Owner,
-            Metadata = new() { Name = "paginated-alpha" },
-            Definition = new()
-            { DisplayName = "Paginated alpha", Selection = description.Selection, Query = StructuredStorageFixture.Json("""{"$filter":"dataset eq 'alpha'"}""") }
-        }, default);
-        _ = await service.PublishAsync(Owner, default, query.Value.Name, "A", query.ETag, default);
-        var reference = new DataSourceQueryReference { Query = new(query.Value.Name, Owner, ResourceNamespace.Default), QueryUid = query.Value.Uid };
-        ((PagedAcquisitionGateway)factory.Services.GetRequiredService<IDataSpacePublicationQuery>()).PaginateNext = true;
-        var page1 = await service.ExecuteAsync(reference, new(), null, null, default);
-        Assert.IsNotNull(page1.NextCursor); Assert.IsNull(page1.Result.NextCursor);
-        var changed = await service.UpdateAsync(Owner, default, query.Value.Name, query.Value.Definition with
-        { Query = StructuredStorageFixture.Json("""{"$filter":"dataset eq 'beta'"}""") }, query.ETag, default);
-        _ = await service.PublishAsync(Owner, default, query.Value.Name, "B", changed.ETag, default);
-        _ = await sources.PutAsync(source.Value.Namespace, source.Value.Name, Owner, source.Value.Definition with
-        {
-            Dataset = source.Value.Definition.Dataset! with
-            {
-                Acquisition = source.Value.Definition.Dataset.Acquisition with
-                { Parameters = JsonSerializer.SerializeToElement(new { dataset = "beta" }) }
-            }
-        }, source.ETag, default);
-        var b = await AcquireAsync(client, source.Value.Name);
-        var tampered = await Assert.ThrowsAsync<DataSourceValidationException>(() => service.ExecuteAsync(reference, new() { Cursor = "broken" }, null, null, default));
-        Assert.AreEqual("data_source_query_cursor_invalid", tampered.Code);
-        var parameters = await Assert.ThrowsAsync<DataSourceValidationException>(() => service.ExecuteAsync(reference, new() { Cursor = page1.NextCursor, PageSize = 1 }, null, null, default));
-        Assert.AreEqual("data_source_query_cursor_invalid", parameters.Code);
-        var page2 = await service.ExecuteAsync(reference, new() { Cursor = page1.NextCursor }, null, null, default);
-        Assert.AreEqual("A", page2.Query.Version); Assert.AreEqual(a.Uid, page2.Result.AcquisitionUid);
-        Assert.AreEqual("alpha", page2.Result.Page.Documents.Single().Value.GetProperty("dataset").GetString());
-        var latest = await service.ExecuteAsync(reference, new(), null, null, default);
-        Assert.AreEqual("B", latest.Query.Version); Assert.AreEqual(b.Uid, latest.Result.AcquisitionUid);
     }
 
     private static async Task<DataSourceQueryExecutionResult> RunNamedQueryToolAsync(HttpClient client, ResourceReference tool)

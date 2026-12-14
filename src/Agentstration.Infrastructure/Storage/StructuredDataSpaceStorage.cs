@@ -124,37 +124,9 @@ internal sealed class StructuredDataSpaceStorage(
             var legacyTarget = new StorageDocumentTarget(storage.Reference, consumer, target.EntitySet.Uid, new(), publication?.Id);
             return await remote.ExecuteDocumentsAsync(storage, legacyTarget, effective, execute, timeout.Token);
         }
-        catch (AscException ex) when (ex.Code is "structured_ingestion_logical_limit" or "structured_ingestion_request_limit"
-            or "structured_ingestion_records_limit" or "structured_ingestion_receipt_limit")
+        catch (AscException error)
         {
-            var diagnostic = AscValidation.IsProviderDiagnostic(ex.ProviderFailure, ex.Code, ex.Message);
-            var message = diagnostic ? ex.Message : ex.Code switch
-            {
-                "structured_ingestion_records_limit" => "The projected collection exceeds the storage provider's configured record limit.",
-                "structured_ingestion_request_limit" => "The ingestion request exceeds the storage provider's configured request size limit.",
-                "structured_ingestion_receipt_limit" => "The ingestion receipt exceeds the storage provider's configured size limit.",
-                _ => "The logical input exceeds the storage provider's configured size limit."
-            };
-            throw new DataSpaceException(ex.Code, message) { IsPublicDiagnostic = diagnostic };
-        }
-        catch (AscException ex)
-        {
-            var isPublic = AscValidation.IsProviderDiagnostic(ex.ProviderFailure, ex.Code, ex.Message);
-            var status = ex.Code switch
-            {
-                "forbidden" => 403,
-                "provider_timeout" => 504,
-                "provider_unavailable" => 503,
-                "provider_stale" => 409,
-                _ when isPublic && ex.ProviderFailure == AscProviderFailureKind.Timeout => 504,
-                _ when isPublic && ex.ProviderFailure == AscProviderFailureKind.Unavailable => 503,
-                _ when isPublic => 422,
-                _ when ex.Code.Contains("conflict", StringComparison.Ordinal) => 409,
-                _ => 422
-            };
-            var code = (ex.Code.StartsWith("provider_", StringComparison.Ordinal) ? "data_space_" : "data_space_provider_") + ex.Code;
-            var message = isPublic ? ex.Message : DataSpaceProviderDiagnostics.Message(code) ?? "The provider refused the structured operation.";
-            throw new DataSpaceException(code, message, status) { IsPublicDiagnostic = isPublic };
+            throw TranslateProviderError(error);
         }
         catch (HttpRequestException error) when (error.StatusCode is null || (int)error.StatusCode >= 500)
         {
@@ -166,6 +138,39 @@ internal sealed class StructuredDataSpaceStorage(
             const string code = "data_space_provider_timeout";
             throw new DataSpaceException(code, DataSpaceProviderDiagnostics.Message(code)!, 504);
         }
+    }
+
+    internal static DataSpaceException TranslateProviderError(AscException error)
+    {
+        var isPublic = AscValidation.IsProviderDiagnostic(error.ProviderFailure, error.Code, error.Message);
+        if (error.Code is "structured_ingestion_logical_limit" or "structured_ingestion_request_limit" or "structured_ingestion_records_limit"
+            or "structured_ingestion_receipt_limit")
+        {
+            var limitMessage = isPublic ? error.Message : error.Code switch
+            {
+                "structured_ingestion_records_limit" => "The projected collection exceeds the storage provider's configured record limit.",
+                "structured_ingestion_request_limit" => "The ingestion request exceeds the storage provider's configured request size limit.",
+                "structured_ingestion_receipt_limit" => "The ingestion receipt exceeds the storage provider's configured size limit.",
+                _ => "The logical input exceeds the storage provider's configured size limit."
+            };
+            return new(error.Code, limitMessage) { IsPublicDiagnostic = isPublic };
+        }
+
+        var status = error.Code switch
+        {
+            "forbidden" => 403,
+            "provider_timeout" => 504,
+            "provider_unavailable" => 503,
+            "provider_stale" => 409,
+            _ when isPublic && error.ProviderFailure == AscProviderFailureKind.Timeout => 504,
+            _ when isPublic && error.ProviderFailure == AscProviderFailureKind.Unavailable => 503,
+            _ when isPublic => 422,
+            _ when error.Code.Contains("conflict", StringComparison.Ordinal) => 409,
+            _ => 422
+        };
+        var code = (error.Code.StartsWith("provider_", StringComparison.Ordinal) ? "data_space_" : "data_space_provider_") + error.Code;
+        var message = isPublic ? error.Message : DataSpaceProviderDiagnostics.Message(code) ?? "The provider refused the structured operation.";
+        return new(code, message, status) { IsPublicDiagnostic = isPublic };
     }
 }
 
