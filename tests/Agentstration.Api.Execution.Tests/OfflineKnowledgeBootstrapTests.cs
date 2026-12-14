@@ -33,7 +33,12 @@ public sealed class OfflineKnowledgeBootstrapTests
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
         var ct = timeout.Token;
         var actor = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(ct);
-        var bootstrap = factory.Services.GetRequiredService<IBootstrapProfileApiService>();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var identities = services.GetRequiredService<IIdentityStore>();
+        if (!await identities.IsPlatformAdministratorAsync(actor.PrincipalId, ct))
+            await identities.AddPlatformAdministratorAsync(new(actor.PrincipalId, services.GetRequiredService<TimeProvider>().GetUtcNow()), ct);
+        var bootstrap = services.GetRequiredService<IBootstrapProfileApiService>();
         var selection = new BootstrapProfileSelection(["knowledge-memory-offline"]);
         var before = await bootstrap.PreviewAsync(selection, actor.PrincipalId, ct);
         Assert.IsTrue(before.CanApply, string.Join("\n", before.Resources.Select(item => item.Message)));
