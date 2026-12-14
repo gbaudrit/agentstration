@@ -29,6 +29,9 @@ internal static class StorageResourcesServiceCollectionExtensions
         services.AddSingleton<StoreProfileManagementService>();
         services.AddSingleton<StoreBindingService>();
         services.AddSingleton<StoreRetirementService>();
+        services.AddSingleton<StoreProducerRegistry>();
+        services.AddSingleton<StoreProducerRefreshService>();
+        services.AddSingleton<IStoreProducerExecution, StoreProducerExecution>();
         services.AddSingleton<IStoreAllocation, StoreAllocationAdapter>();
         services.AddSingleton<IStoreProfileImplementationResolver, StoreProfileImplementationResolver>();
         services.AddSingleton<DataMaterializationService>();

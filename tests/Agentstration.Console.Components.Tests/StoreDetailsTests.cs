@@ -43,6 +43,29 @@ public sealed class StoreDetailsTests
     }
 
     [TestMethod]
+    public void ProducerRefreshUpdatesOnlyTheSelectedFeedEvidence()
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var api = new StoreApi();
+        using var context = Console(api);
+        var target = new StoreResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1, Kind = StoreResourceKinds.Store, ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "existing" }, Definition = new("Store", new(new(ResourceScopeRef.Instance, ResourceNamespace.Default,
+                StorageResourceKinds.Storage, "backend"), api.Storage.Uid, 1, "digest"))
+        };
+        var panel = context.Render<StoreProducersPanel>(parameters => parameters
+            .Add(value => value.Store, new ResourceSnapshot<StoreResource>(target, "\"1\"")).Add(value => value.CanRefresh, true));
+        panel.FindAll("button").Single(button => button.TextContent.Trim() == "Check producer freshness").Click();
+        Assert.Contains("Stale", panel.Markup);
+        Assert.Contains("Refresh failed", panel.Markup);
+        panel.FindAll("section.configuration-summary").First().QuerySelector("button")!.Click();
+        Assert.AreEqual(api.ProducerUid, api.RefreshedProducer);
+        Assert.Contains("Up to date", panel.Markup);
+        Assert.Contains("Refresh failed", panel.Markup);
+    }
+
+    [TestMethod]
     public void CreatesWithSharedIdentityAndOpensTheSavedOverview()
     {
         using var culture = new TestCultureScope("en-US");
@@ -259,6 +282,9 @@ public sealed class StoreDetailsTests
         public CreateStoreRequest? Created { get; private set; }
         public ManualStoreBindingRequest? BindingPreview { get; private set; }
         public ManualStoreBindingRequest? AppliedBinding { get; private set; }
+        public Guid ProducerUid { get; } = Guid.NewGuid();
+        private readonly Guid otherProducer = Guid.NewGuid();
+        public Guid? RefreshedProducer { get; private set; }
         public StorageResource Storage { get; } = new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -272,6 +298,11 @@ public sealed class StoreDetailsTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/refresh", StringComparison.Ordinal))
+            {
+                RefreshedProducer = Guid.Parse(request.RequestUri.Segments[^2].TrimEnd('/'));
+                return Reply(ProducerState().Producers.Single(item => item.Binding.Uid == RefreshedProducer));
+            }
             switch (request.RequestUri!.AbsolutePath)
             {
                 case "/api/storages": return Reply(new { value = new[] { Storage } });
@@ -319,6 +350,8 @@ public sealed class StoreDetailsTests
                     return Reply(Resource(Created!));
                 case "/api/stores/existing":
                     return Reply(Existing());
+                case "/api/stores/existing/producers":
+                    return Reply(ProducerState());
                 case "/api/stores/existing/adopt":
                     AdoptionETag = request.Headers.IfMatch.Single().Tag;
                     Adopted = await request.Content!.ReadFromJsonAsync<AdoptStoreModelRequest>(cancellationToken);
@@ -326,6 +359,19 @@ public sealed class StoreDetailsTests
                     return Reply(current with { ModelRevisions = [.. current.ModelRevisions, Revision(Adopted!.Version, Csdl(true))] });
                 default: return new(HttpStatusCode.NotFound);
             }
+        }
+
+        private StoreProducerInventory ProducerState()
+        {
+            var reference = new StoreProducerReference(new(ResourceScopeRef.Instance, ResourceNamespace.Default, "DataSource", "feed"),
+                Guid.NewGuid(), 1);
+            var binding = new StoreProducerBindingInput(reference, new(), new(TimeSpan.FromMinutes(10), true));
+            return new(StoreProducerFreshness.Failed,
+            [
+                new(new(ProducerUid, binding), RefreshedProducer is null ? StoreProducerFreshness.Stale : StoreProducerFreshness.Fresh, false),
+                new(new(otherProducer, binding with { Freshness = binding.Freshness with { RefreshOnDemand = false } }),
+                    StoreProducerFreshness.Failed, false)
+            ]);
         }
 
         private StoreResource Existing() => Resource(new("existing", "Existing Store", ResourceScopeRef.Instance))

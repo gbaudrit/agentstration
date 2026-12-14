@@ -89,6 +89,38 @@ public static class StoresApi
             }))
             .Produces<StoreResource>().Produces<StoreResource>(StatusCodes.Status202Accepted).WithSummary("Retire the exact Store")
             .RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
+        group.MapGet("/{name}/producers", (string scopeRef, string? resourceNamespace, string name,
+            StoreProducerRegistry producers, CancellationToken ct) => ExecuteAsync(async () => Results.Ok(
+                await producers.ObserveAsync(new(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace),
+                    StoreResourceKinds.Store, name), ct))))
+            .Produces<StoreProducerInventory>().WithSummary("Read Store producer freshness and publications")
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapGet("/{name}/producer-candidates", (string scopeRef, string? resourceNamespace, string name,
+            StoreProducerRegistry producers, CancellationToken ct) => ExecuteAsync(async () => Results.Ok(
+                await producers.ListCandidatesAsync(new(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace),
+                    StoreResourceKinds.Store, name), ct))))
+            .Produces<IReadOnlyList<StoreProducerCandidate>>().WithSummary("List authorized producers with an exact destination in the Store")
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        group.MapPut("/{name}/producers/{bindingUid:guid}", (string scopeRef, string? resourceNamespace, string name,
+            Guid bindingUid, StoreProducerBindingInput body, HttpContext http, StoreProducerRegistry producers, CancellationToken ct) =>
+            ExecuteAsync(async () => Result(await producers.ConfigureAsync(
+                new(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), StoreResourceKinds.Store, name),
+                bindingUid, body, http.Request.Headers.IfMatch.FirstOrDefault(), ct), http.Response)))
+            .Produces<StoreResource>().WithSummary("Configure a producer binding on a verified Store write scope")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapPost("/{name}/producers/{bindingUid:guid}/refresh", (string scopeRef, string? resourceNamespace, string name,
+            Guid bindingUid, StoreProducerRefreshService refresh, CancellationToken ct) => ExecuteAsync(async () =>
+                Results.Ok(await refresh.RefreshAsync(new(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace),
+                    StoreResourceKinds.Store, name), bindingUid, ct))))
+            .Produces<StoreProducerStatus>().WithSummary("Refresh one governed Store producer")
+            .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+        group.MapDelete("/{name}/producers/{bindingUid:guid}", (string scopeRef, string? resourceNamespace, string name,
+            Guid bindingUid, HttpContext http, StoreProducerRegistry producers, CancellationToken ct) =>
+            ExecuteAsync(async () => Result(await producers.DetachAsync(
+                new(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), StoreResourceKinds.Store, name),
+                bindingUid, http.Request.Headers.IfMatch.FirstOrDefault(), ct), http.Response)))
+            .Produces<StoreResource>().WithSummary("Detach a producer and retain previously published content")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
 
         group.MapPost("/{name}/adopt", (string scopeRef, string? resourceNamespace, string name, AdoptStoreModelRequest body,
             HttpContext http, StoreService spaces, CancellationToken ct) => ExecuteAsync(async () => Result(

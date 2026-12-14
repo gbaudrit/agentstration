@@ -142,7 +142,7 @@ public sealed class StoreRetirementService(StoreService stores, StoreProfileMana
     {
         var intent = store.Provisioning;
         var guarantee = profile.Implementation.DeletionGuarantee;
-        var grants = intent?.UseLeases.Count(lease => IsActive(lease, now)) ?? 0;
+        var grants = store.Producers.Count + (intent?.UseLeases.Count(lease => IsActive(lease, now)) ?? 0);
         var retainUntil = intent?.Policy?.RetainUntil;
         var state = store.Status.ProvisioningState;
         var reason = state switch

@@ -45,6 +45,8 @@ else
                 {
                     <StoreLifecyclePanel @key="saved.Uid" Store="space" OnChanged="LoadAsync" CanRetire="@(Context.HasPermission(AuthorizationPermissions.ResourcesDelete)
                         && ResourceOwnershipContext.CanManage(saved.ScopeRef, Services))" />
+                    <StoreProducersPanel @key="(saved.Uid, nameof(StoreProducersPanel))" Store="space" OnChanged="LoadAsync" CanConfigure="CanWrite"
+                        CanRefresh="@(Context.HasPermission(AuthorizationPermissions.RunsExecute))" />
                 }
             }
         </OverviewContent>

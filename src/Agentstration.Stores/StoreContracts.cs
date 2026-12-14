@@ -27,6 +27,7 @@ public sealed record StoreResource : Resource
     public StoreDefinition Definition { get; init; } = null!;
     public IReadOnlyList<StoreModelRevision> ModelRevisions { get; init; } = [];
     public StoreProvisioningIntent? Provisioning { get; init; }
+    public IReadOnlyList<StoreProducerBinding> Producers { get; init; } = [];
 }
 
 public sealed record StoreReference(ScopedResourceAddress Address, Guid Uid, Guid ModelRevisionUid);

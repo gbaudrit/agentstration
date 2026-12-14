@@ -37,6 +37,9 @@ public sealed record AcceptedStructuredIngestion(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DataMaterializationReference? Materialization { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StoreProducerReference? ProducerRevision { get; init; }
 }
 
 public sealed record StructuredIngestionMember(string Id, string ContentDigest);

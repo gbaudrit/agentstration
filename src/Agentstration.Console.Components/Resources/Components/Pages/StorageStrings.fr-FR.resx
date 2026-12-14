@@ -349,4 +349,23 @@
   <data name="Store.Retirement.State.Failed" xml:space="preserve"><value>Indisponible</value></data>
   <data name="Store.Retirement.State.Deleting" xml:space="preserve"><value>Retrait en cours</value></data>
   <data name="Store.Retirement.State.Canceled" xml:space="preserve"><value>Retiré</value></data>
+  <data name="Store.Producer.Title" xml:space="preserve"><value>Producteurs du Store</value></data>
+  <data name="Store.Producer.Fallback" xml:space="preserve"><value>Une publication antérieure reste utilisable pendant la durée de repli configurée.</value></data>
+  <data name="Store.Producer.Refresh" xml:space="preserve"><value>Actualiser le producteur</value></data>
+  <data name="Store.Producer.Edit" xml:space="preserve"><value>Modifier la politique du producteur</value></data>
+  <data name="Store.Producer.Observe" xml:space="preserve"><value>Vérifier la fraîcheur des producteurs</value></data>
+  <data name="Store.Producer.Add" xml:space="preserve"><value>Ajouter une liaison de producteur</value></data>
+  <data name="Store.Producer.Selection" xml:space="preserve"><value>Producteur</value></data>
+  <data name="Store.Producer.MaxAge" xml:space="preserve"><value>Âge maximal en minutes</value></data>
+  <data name="Store.Producer.FallbackAge" xml:space="preserve"><value>Âge de repli en minutes</value></data>
+  <data name="Store.Producer.OnDemand" xml:space="preserve"><value>Autoriser l’actualisation à la demande</value></data>
+  <data name="Store.Producer.Save" xml:space="preserve"><value>Enregistrer la liaison du producteur</value></data>
+  <data name="Store.Producer.WholeStore" xml:space="preserve"><value>Store entier</value></data>
+  <data name="Store.Producer.Conflict" xml:space="preserve"><value>Le périmètre d’écriture est déjà réservé ou la liaison a changé.</value></data>
+  <data name="Store.Producer.Error" xml:space="preserve"><value>L’action sur le producteur du Store a échoué.</value></data>
+  <data name="Store.Producer.State.Unknown" xml:space="preserve"><value>Aucune publication</value></data>
+  <data name="Store.Producer.State.Fresh" xml:space="preserve"><value>À jour</value></data>
+  <data name="Store.Producer.State.Stale" xml:space="preserve"><value>Obsolète</value></data>
+  <data name="Store.Producer.State.Refreshing" xml:space="preserve"><value>Actualisation en cours</value></data>
+  <data name="Store.Producer.State.Failed" xml:space="preserve"><value>Échec de l’actualisation</value></data>
 </root>

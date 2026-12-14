@@ -20,7 +20,7 @@ internal sealed class StructuredContentIngestion(
     StoreService spaces, DataMaterializationService definitions, StructuredStoreStorage storage, ISchemaBindingResolver bindings,
     TransformationFunctionService transformations, IStorageContentGateway content, StoreMaterialization materializations, IResourceScopeOperations scopes,
     ICurrentRequestContext current, IAuthorizationService authorization, AscStructuredIngestionLimits limits,
-    StorageContentOptions storageLimits) : IStructuredIngestion
+    StorageContentOptions storageLimits, IResourceIdentityCatalog identities, IResourceAccessPolicyService access) : IStructuredIngestion
 {
     public async Task<AcceptedStructuredIngestion> AdmitAsync(
         StructuredIngestionDesign design, ScopedResourceAddress producer, CancellationToken ct)
@@ -28,7 +28,10 @@ internal sealed class StructuredContentIngestion(
         ArgumentNullException.ThrowIfNull(design);
         var consumer = scopes.DefaultScopeRef(StoreResourceKinds.Store);
         var target = await spaces.ResolveAsync(design.Destination, design.EntitySetUid, ct);
+        var binding = StoreProducerRegistry.DemandWrite(target.Space, producer, design.EntitySetUid, design.Materialization);
         await RequireWriteAsync(ct);
+        if (binding is not null)
+            await StoreProducerRegistry.RequireProducerAsync(identities, access, binding.Configuration.Producer, consumer, ct);
         var mapping = design.Mapping;
         var mappingVersion = design.MappingVersion;
         SchemaBindingSnapshot source;
@@ -63,7 +66,7 @@ internal sealed class StructuredContentIngestion(
             && !JsonElement.DeepEquals(adaptation.Output.Content, source.Content))
             throw Error("adaptation_output_mismatch", "The technical adaptation must produce the admitted logical schema.");
         return new(design.Destination, design.EntitySetUid, source, mapping.Clone(), mappingVersion, producer, adaptation)
-        { Materialization = design.Materialization };
+        { Materialization = design.Materialization, ProducerRevision = binding?.Configuration.Producer };
     }
 
     private static void ValidateMapping(StoreModelTarget target, SchemaBindingSnapshot source, JsonElement declaration, CancellationToken ct)
@@ -156,6 +159,7 @@ internal sealed class StructuredContentIngestion(
     {
         await RequireWriteAsync(ct);
         var target = await spaces.ResolveAsync(plan.Destination, plan.EntitySetUid, ct);
+        await RequireProducerAsync(target.Space, plan, ct);
         var proof = new AscDocumentPublication(receipt.PublicationId, receipt.Digest, receipt.Count, receipt.ModelDigest);
         _ = await storage.ExecuteAsync(target, Consumer(plan), null, proof, true,
             (client, token) => client.SealAsync(new("seal-" + receipt.PublicationId, receipt.PublicationId, receipt.Digest), token), ct);
@@ -195,6 +199,7 @@ internal sealed class StructuredContentIngestion(
         IProgress<ModelContextProtocol.ProgressNotificationValue>? progress, CancellationToken ct)
     {
         var target = await spaces.ResolveAsync(plan.Destination, plan.EntitySetUid, ct);
+        await RequireProducerAsync(target.Space, plan, ct);
         var logical = await StructuredIngestionInput.ToLogicalAsync(mediaType, original, limits,
             plan.Adaptation is { } adaptation
                 ? (value, token) => transformations.AdaptContentAsync(adaptation, value, plan.Producer.ScopeRef,
@@ -238,6 +243,15 @@ internal sealed class StructuredContentIngestion(
     private StorageResolutionContext Consumer(AcceptedStructuredIngestion plan) =>
         new(scopes.DefaultScopeRef(StoreResourceKinds.Store),
             ResourceAddress.Create(plan.Producer.Namespace, plan.Producer.Kind, plan.Producer.Name));
+
+    private async Task RequireProducerAsync(StoreResource store, AcceptedStructuredIngestion plan, CancellationToken ct)
+    {
+        var binding = StoreProducerRegistry.DemandWrite(store, plan.Producer, plan.EntitySetUid, plan.Materialization);
+        if (binding?.Configuration.Producer != plan.ProducerRevision)
+            throw new StoreException("store_producer_write_denied", "The admitted producer binding has changed.", 403);
+        if (plan.ProducerRevision is { } exact)
+            await StoreProducerRegistry.RequireProducerAsync(identities, access, exact, Consumer(plan).ConsumerScopeRef, ct);
+    }
 
     private async Task RequireWriteAsync(CancellationToken ct)
     {

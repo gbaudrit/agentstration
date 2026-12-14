@@ -19,6 +19,10 @@ public interface IStoresClient
     Task<StoreResource> ApplyBindingAsync(ManualStoreBindingRequest request, CancellationToken ct);
     Task<StoreRetirementPreview> GetRetirementAsync(ScopedResourceAddress address, CancellationToken ct);
     Task<ResourceSnapshot<StoreResource>> RetireAsync(ScopedResourceAddress address, string etag, CancellationToken ct);
+    Task<StoreProducerInventory> GetProducersAsync(ScopedResourceAddress address, CancellationToken ct);
+    Task<StoreProducerCandidate[]> GetProducerCandidatesAsync(ScopedResourceAddress address, CancellationToken ct);
+    Task<ResourceSnapshot<StoreResource>> SaveProducerAsync(ScopedResourceAddress address, Guid id, StoreProducerBindingInput input, string etag, CancellationToken ct);
+    Task<StoreProducerStatus> RefreshProducerAsync(ScopedResourceAddress address, Guid id, CancellationToken ct);
     Task<ResourceSnapshot<StoreResource>> AdoptAsync(ScopedResourceAddress address, AdoptStoreModelRequest request, string etag, CancellationToken ct);
 }
 
@@ -60,6 +64,24 @@ public sealed class StoresApiClient(HttpClient httpClient) : IStoresClient
 
     public Task<ResourceSnapshot<StoreResource>> RetireAsync(ScopedResourceAddress address, string etag, CancellationToken ct) =>
         SendAsync(HttpMethod.Post, Path(address, "/retirement"), null, etag, ct);
+
+    public Task<StoreProducerInventory> GetProducersAsync(ScopedResourceAddress address, CancellationToken ct) =>
+        ApiResponse.ReadAsync<StoreProducerInventory>(httpClient, Path(address, "/producers"), ct);
+
+    public Task<StoreProducerCandidate[]> GetProducerCandidatesAsync(ScopedResourceAddress address, CancellationToken ct) =>
+        ApiResponse.ReadAsync<StoreProducerCandidate[]>(httpClient, Path(address, "/producer-candidates"), ct);
+
+    public Task<ResourceSnapshot<StoreResource>> SaveProducerAsync(ScopedResourceAddress address, Guid id,
+        StoreProducerBindingInput input, string etag, CancellationToken ct) =>
+        SendAsync(HttpMethod.Put, Path(address, $"/producers/{id:D}"), input, etag, ct);
+
+    public async Task<StoreProducerStatus> RefreshProducerAsync(ScopedResourceAddress address, Guid id, CancellationToken ct)
+    {
+        using var response = await httpClient.PostAsync(Path(address, $"/producers/{id:D}/refresh"), null, ct);
+        await ApiResponse.EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<StoreProducerStatus>(ct)
+            ?? throw new InvalidOperationException("The Store producer refresh response was empty.");
+    }
 
     private async Task<T> PostBindingAsync<T>(string path, ManualStoreBindingRequest request, CancellationToken ct)
     {

@@ -1,0 +1,58 @@
+using Agentstration.Resources;
+
+namespace Agentstration.Stores;
+
+public sealed record StoreProducerReference(ScopedResourceAddress Address, Guid Uid, long Generation);
+public sealed record StoreProducerWriteScope(Guid? EntitySetUid = null);
+public sealed record StoreProducerFreshnessPolicy(TimeSpan MaximumAge, bool RefreshOnDemand, TimeSpan? MaximumFallbackAge = null);
+public sealed record StoreProducerBindingInput(StoreProducerReference Producer, StoreProducerWriteScope Scope,
+    StoreProducerFreshnessPolicy Freshness, DataMaterializationReference? Materialization = null);
+public sealed record StoreProducerCandidate(StoreProducerReference Producer, string DisplayName, StoreProducerWriteScope Scope,
+    DataMaterializationReference? Materialization);
+public sealed record StoreProducerPublication(Guid ExecutionUid, string Reference, string Digest, DateTimeOffset AcquiredAt,
+    DateTimeOffset PublishedAt);
+
+public sealed record StoreProducerBinding(Guid Uid, StoreProducerBindingInput Configuration, StoreProducerPublication? Publication = null,
+    string? Failure = null, DateTimeOffset? RetryAfter = null, Guid? RefreshUid = null);
+
+public enum StoreProducerFreshness { Unknown, Fresh, Stale, Refreshing, Failed }
+public sealed record StoreProducerStatus(StoreProducerBinding Binding, StoreProducerFreshness State, bool CanServeStale);
+public sealed record StoreProducerInventory(StoreProducerFreshness State, IReadOnlyList<StoreProducerStatus> Producers);
+
+public static class StoreProducerPolicy
+{
+    public static bool Overlaps(StoreProducerWriteScope first, StoreProducerWriteScope second) =>
+        first.EntitySetUid is null || second.EntitySetUid is null || first.EntitySetUid == second.EntitySetUid;
+
+    public static StoreProducerStatus Observe(StoreProducerBinding binding, DateTimeOffset now)
+    {
+        var policy = binding.Configuration.Freshness;
+        var publication = binding.Publication;
+        var canServeStale = publication is not null && policy.MaximumFallbackAge is { } fallback
+            && now - publication.AcquiredAt <= fallback;
+        var state = binding switch
+        {
+            { RefreshUid: not null, RetryAfter: { } due } when due > now => StoreProducerFreshness.Refreshing,
+            { Failure: not null } => StoreProducerFreshness.Failed,
+            { Publication: null } => StoreProducerFreshness.Unknown,
+            _ when now - publication!.AcquiredAt <= policy.MaximumAge => StoreProducerFreshness.Fresh,
+            _ => StoreProducerFreshness.Stale
+        };
+        return new(binding, state, canServeStale);
+    }
+
+    public static StoreProducerInventory ObserveAll(IEnumerable<StoreProducerBinding> bindings, DateTimeOffset now)
+    {
+        var statuses = bindings.Select(binding => Observe(binding, now)).ToArray();
+        return new(statuses.Length == 0 ? StoreProducerFreshness.Unknown : statuses.MaxBy(status => Severity(status.State))!.State, statuses);
+    }
+
+    private static int Severity(StoreProducerFreshness state) => state switch
+    {
+        StoreProducerFreshness.Failed => 5,
+        StoreProducerFreshness.Refreshing => 4,
+        StoreProducerFreshness.Unknown => 3,
+        StoreProducerFreshness.Stale => 2,
+        _ => 1
+    };
+}

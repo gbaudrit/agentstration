@@ -349,4 +349,23 @@
   <data name="Store.Retirement.State.Failed" xml:space="preserve"><value>Unavailable</value></data>
   <data name="Store.Retirement.State.Deleting" xml:space="preserve"><value>Retiring</value></data>
   <data name="Store.Retirement.State.Canceled" xml:space="preserve"><value>Retired</value></data>
+  <data name="Store.Producer.Title" xml:space="preserve"><value>Store producers</value></data>
+  <data name="Store.Producer.Fallback" xml:space="preserve"><value>A prior publication is still within the configured fallback age.</value></data>
+  <data name="Store.Producer.Refresh" xml:space="preserve"><value>Refresh producer</value></data>
+  <data name="Store.Producer.Edit" xml:space="preserve"><value>Edit producer policy</value></data>
+  <data name="Store.Producer.Observe" xml:space="preserve"><value>Check producer freshness</value></data>
+  <data name="Store.Producer.Add" xml:space="preserve"><value>Add a producer binding</value></data>
+  <data name="Store.Producer.Selection" xml:space="preserve"><value>Producer</value></data>
+  <data name="Store.Producer.MaxAge" xml:space="preserve"><value>Maximum age in minutes</value></data>
+  <data name="Store.Producer.FallbackAge" xml:space="preserve"><value>Fallback age in minutes</value></data>
+  <data name="Store.Producer.OnDemand" xml:space="preserve"><value>Allow on-demand refresh</value></data>
+  <data name="Store.Producer.Save" xml:space="preserve"><value>Save producer binding</value></data>
+  <data name="Store.Producer.WholeStore" xml:space="preserve"><value>Entire Store</value></data>
+  <data name="Store.Producer.Conflict" xml:space="preserve"><value>The write scope is already reserved or the binding changed.</value></data>
+  <data name="Store.Producer.Error" xml:space="preserve"><value>The Store producer action could not complete.</value></data>
+  <data name="Store.Producer.State.Unknown" xml:space="preserve"><value>No publication</value></data>
+  <data name="Store.Producer.State.Fresh" xml:space="preserve"><value>Up to date</value></data>
+  <data name="Store.Producer.State.Stale" xml:space="preserve"><value>Stale</value></data>
+  <data name="Store.Producer.State.Refreshing" xml:space="preserve"><value>Refreshing</value></data>
+  <data name="Store.Producer.State.Failed" xml:space="preserve"><value>Refresh failed</value></data>
 </root>

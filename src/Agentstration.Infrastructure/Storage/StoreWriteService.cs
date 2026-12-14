@@ -23,6 +23,8 @@ internal sealed class StoreWriteService(StoreService spaces, StructuredStoreStor
         var consumer = scopes.DefaultScopeRef(StoreResourceKinds.Store);
         if (target.Space.ScopeRef != consumer)
             throw new StoreException("store_write_owner_required", "Mutable writes require the owning scope.", 403);
+        if (target.Space.Producers.Any(binding => StoreProducerPolicy.Overlaps(binding.Configuration.Scope, new(target.EntitySet.Uid))))
+            throw new StoreException("store_producer_scope_reserved", "This write target is reserved by a governed producer.", 403);
         var input = new AscStoreWrite(request.RequestId, clock.GetUtcNow().AddMinutes(2), request.Mode,
             request.ExpectedHead, request.Records, request.RecordId, request.ExpectedRevision);
         var result = await storage.ExecuteAsync(target, new(consumer, target.Space.Address), null, null, false,
