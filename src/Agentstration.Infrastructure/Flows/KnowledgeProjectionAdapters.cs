@@ -229,15 +229,16 @@ public sealed class KnowledgeProjectionInputResolver(
             try
             {
                 StoredResource<DataSourceAcquisitionResource> started;
+                var refreshParameters = acquisitionParameters ?? JsonSerializer.SerializeToElement(new { });
                 try
                 {
                     started = await acquisitions.StartAsync(source.Value.Namespace, source.Value.Name, source.Value.ScopeRef,
-                        acquisitionParameters, correlationId, requestId, binding.AcquisitionTarget?.Name, parent, cancellationToken);
+                        refreshParameters, correlationId, requestId, binding.AcquisitionTarget?.Name, parent, cancellationToken);
                 }
                 catch (DataSourceAcquisitionException exception) when (!directOnly && exception.Code == "data_source_acquisition_already_running")
                 {
                     var running = (await acquisitions.ListAsync(source.Value.Namespace, source.Value.Name, source.Value.ScopeRef, cancellationToken))
-                        .FirstOrDefault(value => MatchesAcquisition(value, source.Value, dependency, target, executionScope, acquisitionParameters)
+                        .FirstOrDefault(value => MatchesAcquisition(value, source.Value, dependency, target, executionScope, refreshParameters)
                             && value.DirectResult is null && value.CreatedBy == current.Current.PrincipalId
                             && value.State is DataSourceAcquisitionState.Pending or DataSourceAcquisitionState.Running)
                         ?? throw Error("knowledge_refresh_unavailable", "The concurrent refresh is unavailable.");
@@ -350,21 +351,21 @@ public sealed class KnowledgeProjectionInputResolver(
 
     private static IEnumerable<DataSourceAcquisitionResource> Compatible(IEnumerable<DataSourceAcquisitionResource> values,
         DataSourceResource source, ResolvedKnowledgeDataSourceBinding dependency, DataSourceAcquisitionTargetResource? target,
-        ResourceScopeRef scope, JsonElement parameters) => values.Where(value => value.State == DataSourceAcquisitionState.Succeeded
+        ResourceScopeRef scope, JsonElement? parameters) => values.Where(value => value.State == DataSourceAcquisitionState.Succeeded
             && value.CompletedAt is not null && value.ContentRetiredAt is null && !value.ContentRetirementPending
             && MatchesAcquisition(value, source, dependency, target, scope, parameters))
         .OrderByDescending(value => value.CompletedAt).ThenBy(value => value.Name, StringComparer.Ordinal);
 
     private static bool MatchesAcquisition(DataSourceAcquisitionResource value, DataSourceResource source,
-        ResolvedKnowledgeDataSourceBinding dependency, DataSourceAcquisitionTargetResource? target, ResourceScopeRef scope, JsonElement parameters) =>
+        ResolvedKnowledgeDataSourceBinding dependency, DataSourceAcquisitionTargetResource? target, ResourceScopeRef scope, JsonElement? parameters) =>
         value.DataSourceUid == source.Uid && value.DataSourceScopeRef == source.ScopeRef
             && value.DataSourceGeneration == source.Generation && value.Target?.Uid == target?.Uid
             && value.Target?.Generation == target?.Generation && (value.LogicalScopeRef ?? value.ScopeRef) == scope
             && (value.Dataset is not null && source.Definition.Dataset is { } dataset
-                ? !parameters.EnumerateObject().Any()
+                ? (parameters is null || !parameters.Value.EnumerateObject().Any())
                     && JsonElement.DeepEquals(value.Parameters, dataset.Acquisition.Parameters)
                     && JsonElement.DeepEquals(JsonSerializer.SerializeToElement(value.Dataset.Definition), JsonSerializer.SerializeToElement(dataset))
-                : JsonElement.DeepEquals(value.Parameters, parameters)
+                : (parameters is null || JsonElement.DeepEquals(value.Parameters, parameters.Value))
                     && JsonElement.DeepEquals(value.SourceConfiguration, source.Definition.Configuration)
                     && value.Composition?.Profile is { } profile
                     && profile.Uid == dependency.ProfileUid && profile.Version == dependency.ProfileVersion

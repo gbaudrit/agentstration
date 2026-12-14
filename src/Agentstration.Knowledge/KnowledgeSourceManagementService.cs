@@ -377,8 +377,9 @@ public sealed class KnowledgeSourceManagementService(
             if (binding.Configuration.ValueKind != JsonValueKind.Object)
                 throw new KnowledgeSourceValidationException("knowledge_source_transformation_configuration_invalid",
                     $"Binding '{binding.Name}' transformation configuration must be a JSON object.");
-            if (binding.AcquisitionParameters.ValueKind != JsonValueKind.Object
-                || Encoding.UTF8.GetByteCount(binding.AcquisitionParameters.GetRawText()) > KnowledgeProjectionService.MaximumParametersBytes)
+            if (binding.AcquisitionParameters is { } acquisitionParameters
+                && (acquisitionParameters.ValueKind != JsonValueKind.Object
+                    || Encoding.UTF8.GetByteCount(acquisitionParameters.GetRawText()) > KnowledgeProjectionService.MaximumParametersBytes))
                 throw new KnowledgeSourceValidationException("projection_acquisition_parameters_invalid", "Acquisition parameters must be a bounded JSON object.");
             if (binding.MaximumAge is { } maximumAge && maximumAge < TimeSpan.Zero)
                 throw new KnowledgeSourceValidationException("knowledge_source_data_source_maximum_age_invalid",

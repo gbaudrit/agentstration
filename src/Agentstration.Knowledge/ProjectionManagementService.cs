@@ -11,6 +11,8 @@ namespace Agentstration.Knowledge;
 public sealed class ProjectionManagementService(IResourceStore resources, IResourceScopeOperations scopes,
     IResourceAccessPolicyService access, KnowledgeSourceManagementService validation)
 {
+    private static readonly JsonElement EmptyParameters = JsonSerializer.SerializeToElement(new { });
+
     public Task<IReadOnlyList<StoredResource<ProjectionResource>>> ListAsync(int skip, int take, CancellationToken ct) =>
         resources.ListVisibleAsync<ProjectionResource>(scopes.DefaultScopeRef(ProjectionKinds.Projection),
             ProjectionKinds.Projection, skip, take, ct);
@@ -81,6 +83,11 @@ public sealed class ProjectionManagementService(IResourceStore resources, IResou
             throw new KnowledgeProjectionException("projection_dependencies_unavailable", "The Projection requires exact executable dependencies.");
         var compiled = resource with
         {
+            Definition = resource.Definition with
+            {
+                DataSources = resource.Definition.DataSources.Select(binding => binding with
+                    { AcquisitionParameters = binding.AcquisitionParameters ?? EmptyParameters }).ToArray()
+            },
             Composition = composition,
             Status = resource.Status with
             { ProvisioningState = readiness.Ready ? ProvisioningState.Succeeded : ProvisioningState.Accepted }
