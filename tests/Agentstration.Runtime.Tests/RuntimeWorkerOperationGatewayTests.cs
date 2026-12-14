@@ -256,10 +256,16 @@ public sealed class RuntimeWorkerOperationGatewayTests
     {
         public bool Revoked { get; set; }
         public Task<AuthorizationRestriction> RestoreAsync(Guid credentialId, RequestContext caller, ResourceScopeRef scope,
-            string permission, CancellationToken cancellationToken) => Revoked
-            ? throw new AuthorizationDeniedException(permission)
-            : Task.FromResult(new AuthorizationRestriction(credentialId, caller.WorkspaceId,
-                new HashSet<string>(StringComparer.Ordinal) { permission }) { LogicalScope = scope });
+            string permission, CancellationToken cancellationToken)
+        {
+            if (Revoked) throw new AuthorizationDeniedException(permission);
+
+            return Task.FromResult(new AuthorizationRestriction(credentialId, caller.WorkspaceId,
+                new HashSet<string>(StringComparer.Ordinal) { permission })
+            {
+                LogicalScope = scope
+            });
+        }
     }
 
     private sealed class RecordingToolPipeline(ICurrentRequestContext? scopes = null) : IToolExecutionPipeline
