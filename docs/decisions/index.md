@@ -421,3 +421,7 @@ Use **Proposed** when implementation or repository evidence does not establish a
 311. [ADR-0311 — Store profiles select Storage and StoreType](0311-store-profiles-select-storage-and-store-type.md)
 
 312. [ADR-0312 — Agents bind Tool exposures at admission](0312-agents-bind-tool-exposures-at-admission.md)
+
+313. [ADR-0313 — Store producers govern context freshness](0313-store-producers-govern-context-freshness.md)
+
+314. [ADR-0314 — Core preserves instance identity and delegation](0314-core-preserves-instance-identity-and-delegation.md)

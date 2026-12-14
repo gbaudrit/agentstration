@@ -14,6 +14,8 @@ describes the running product. The decisions below guide implementation.
 | Which execution can reuse it? | [ADR-0310](../decisions/0310-initiators-isolate-knowledge-and-store-instances.md) puts visibility, lifetime, context selection and initiator isolation on each requesting binding. The [admission review](knowledge-memory-initiators.md) distinguishes verified paths from gaps. |
 | Who selects the backend? | [ADR-0311](../decisions/0311-store-profiles-select-storage-and-store-type.md) moves Store operations to the independently versioned StoreType. A locally configured StoreProfileDefinition selects a Storage and a compatible StoreType before publication. |
 | Which Tools may the Agent call? | [ADR-0312](../decisions/0312-agents-bind-tool-exposures-at-admission.md) records the approved offer and selection per unit. Core resolves a participant's effective Tools and protects their exact targets at admission. |
+| What must happen before the first model call? | [ADR-0313](../decisions/0313-store-producers-govern-context-freshness.md) requires all selected contributions. Producer policy governs freshness. Approval suspends preparation before the protected effect. |
+| What survives a change of Worker? | [ADR-0314](../decisions/0314-core-preserves-instance-identity-and-delegation.md) requires versioned AWP delivery of both verified origin values. Core preserves identity and enforces current delegation limits. |
 
 In ADR-0309 the words `Store`, `StoreVersion` and `StoreInstance` referred
 respectively to today's target `StoreProfileDefinition`,
@@ -139,8 +141,10 @@ Preserve existing unstructured content paths.
 
 Declare freshness and input mappings per producer and destination. The Store
 coordinates refresh and consolidates status. A write by an Agent cannot certify
-an unrelated acquisition as fresh. Multiple producers require an explicit
-write boundary. Independently validate acquisition joins, caches and derived
+an unrelated acquisition as fresh. V1 allows one producer per verifiable
+write scope. Reject overlap, including replacement and cleanup. If the
+provider cannot enforce disjoint writes, allow one producer for the Store.
+Independently validate acquisition joins, caches and derived
 results against scope, partition, source and current rights. A shared input
 cannot widen access to a result containing private data.
 
@@ -157,6 +161,12 @@ approved version evidence separately from the stable identity.
 | Private durable | Stable Agent UID and private Store requirement |
 | Private contextual | Same Agent and binding plus one selected logical context |
 
+The two shared rows apply to KnowledgeInstances and Stores. The private
+rows apply only to Stores. A KnowledgeInstance can have a single authorized
+consumer. Reject private Knowledge requests. Management persists one
+immutable `InstallationUid` across restart and same-installation restore.
+Independent clones need distinct namespaces and local provider bindings.
+
 For each KnowledgeInstance and Store, `InitiatorIsolationMode`
 selects `None`, `PerInitiatorIdentity` or `PerInitiatorRun`. Respectively,
 omit the discriminator, add the stable initiator or add the logical occurrence.
@@ -166,9 +176,12 @@ Validate each binding against its declared target policy. The
 [matrix](knowledge-memory-initiators.md#complete-instantiation-matrix)
 expands all contextual choices.
 
-Core verifies and records both origin facts at admission. Authorized children,
-retries and resumes preserve them. Recheck effective rights and any delegation
-limits before use. Reject missing or ambiguous evidence without changing
+Core verifies and records both origin facts at admission. The new AWP version
+transmits the pair to compatible Workers from V1. Authorized children, retries
+and resumes preserve it. Check the original delegation ceiling and current
+rights before use or result delivery. A revoked or expired PAT blocks further
+protected access under that delegation. Preserve completed effects.
+Reject missing or ambiguous evidence without changing
 isolation, scope or target. Keep physical location and origin selection out of
 Agent arguments and provider control.
 
@@ -247,6 +260,20 @@ identical public schemas and reconstructed the two distinct calls. It rejected
 overrides, case variants, duplicate keys and missing values. This covers JSON
 binding only. #1594 still needs real admission, AEP and Worker recovery tests.
 
+### Context before the first model call
+
+An unbound optional Knowledge need contributes no provider. Every selected
+provider is mandatory. Prepare each contribution once per logical Agent
+invocation using the source acquisition or producer refresh policy. Reuse
+the authorized results across Tool loops and recovery. A new invocation
+evaluates freshness again.
+
+If a second contribution needs approval, protect the first result and
+suspend before the second effect. Resume the unfinished work only after a
+valid approval and fresh authorization checks. No prior model turn exists
+at this point. A refusal, expiry or missing contribution prevents the first
+model call. Test this boundary in #1589 and #1594 with a Worker change.
+
 ## Delivery order and verification
 
 | Increment | Exit evidence |
@@ -288,9 +315,9 @@ dual readers for old resources. Do not wipe existing state at startup.
 | Topic | Settled for milestone 22 | Review before expanding the scope |
 |---|---|---|
 | A1–A3 and C1 | Every Store adopts an exact, independently persisted StoreProfileVersion. A single-use wizard can chain definition, publication and provisioning. Direct Storage access remains available. | The wizard cannot promise an atomic transaction with a remote provider. Confirm the editor flow in #1574. |
-| A4–A5 | Use direct DataSource or Store bindings. Keep the mapping and freshness on the producer–destination link. | #1579 must decide the default writer policy and evidence for disjoint or overlapping writes. A conservative option is one writer per selected area. |
-| A6–A7 | The binding owns policy. Preserve the verified Work anchor across new submissions. Manual and scheduled Trigger launches share the Trigger UID, with independent occurrences. | Review the [technical admission choices](knowledge-memory-initiators.md#technical-choices-for-maintainer-review) before any transverse Runtime work. Private Knowledge compositions remain open. |
-| A8 | Select operations per unit and freeze the target per invocation. Use the same authorization boundary for an individual Context Provider. | #1585 and #1589 must decide injection timing, failure policy, refresh effects and interactive approval. Evaluate one read at invocation start, reused after current-rights checks, before adding approval-dependent preparation. #1588 must prove AWP compatibility. |
+| A4–A5 | Bind a direct DataSource or Store. Require one producer per verifiable write scope and keep mapping and freshness on that binding. | #1579 must demonstrate disjoint effects before allowing multiple producers. Direct Projection bindings and overlapping writes are outside V1. |
+| A6–A7 | The binding owns policy. Preserve the Work anchor and Trigger identity across independent submissions. Knowledge is shared. Agent-only memory uses private Stores. | Review [technical admission details](knowledge-memory-initiators.md#technical-choices-for-maintainer-review) before transverse Runtime work. #1588 must prove both verified origin values reach compatible Workers and revocation survives a restart. |
+| A8 | Freeze selected operations and targets. Prepare every selected contribution once per invocation under the source policy. Suspend for approval and block incomplete context. | #1585 and #1589 must demonstrate durable preparation before inference, without replay or partial injection. |
 
 An extension can expose more than one version of a contract. Under the
 [compatibility review #1603](https://github.com/gbaudrit/agentstration/issues/1603),
