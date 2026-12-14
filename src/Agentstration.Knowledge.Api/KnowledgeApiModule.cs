@@ -16,6 +16,7 @@ public static class KnowledgeApiModule
         KnowledgeDefinitionEndpoints.Map(endpoints.MapGroup("/api/knowledge").WithTags("Knowledge"));
         var localBindings = endpoints.MapGroup("/api/knowledge-bindings").WithTags("Knowledge");
         KnowledgeBindingEndpoints.Map(localBindings);
+        KnowledgeBindingEndpoints.MapInstances(localBindings);
         KnowledgeSnapshotEndpoints.Map(sources, endpoints.MapGroup("/api/knowledgesnapshots"));
         KnowledgeRetrievalEndpoints.Map(sources);
         KnowledgeAccessEndpoints.Map(sources);

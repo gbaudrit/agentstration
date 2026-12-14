@@ -50,6 +50,20 @@ internal static class KnowledgeBindingEndpoints
     internal static ScopedResourceAddress Address(string scope, string? ns, string name) =>
         new(ResourceScopeRef.Parse(scope), ResourceNamespace.Parse(ns), KnowledgeKinds.Binding, name);
 
+    internal static void MapInstances(RouteGroupBuilder group)
+    {
+        group.MapPost("/{name}/instances", (string scopeRef, string? resourceNamespace, string name, bool? adoptChanges, HttpRequest http,
+            KnowledgeInstanceService service, CancellationToken ct) => KnowledgeProjectionEndpoints.ExecuteAsync(async () =>
+            {
+                var instance = await service.ResolveManualAsync(Address(scopeRef, resourceNamespace, name),
+                    http.Headers["Idempotency-Key"].FirstOrDefault(), adoptChanges == true, ct);
+                var status = instance.Status.ProvisioningState == ProvisioningState.Succeeded ? StatusCodes.Status200OK : StatusCodes.Status202Accepted;
+                return Results.Json(KnowledgeInstanceService.View(instance), statusCode: status);
+            })).Produces<KnowledgeInstanceView>().Produces<KnowledgeInstanceView>(StatusCodes.Status202Accepted)
+            .WithSummary("Resolve or provision a Knowledge instance from an approved local binding")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+    }
+
     private static IResult Result(StoredResource<KnowledgeBindingResource> stored, HttpResponse http, int status = StatusCodes.Status200OK)
     {
         http.Headers.ETag = stored.ETag;

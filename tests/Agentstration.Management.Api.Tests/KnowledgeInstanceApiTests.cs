@@ -1,0 +1,126 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Agentstration.Api.Contracts;
+using Agentstration.Infrastructure.Storage;
+using Agentstration.Knowledge;
+using Agentstration.Knowledge.Contracts;
+using Agentstration.Resources;
+using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
+
+namespace Agentstration.Management.Tests;
+
+[TestClass]
+public sealed class KnowledgeInstanceApiTests : ModelManagementApiTestBase
+{
+    [TestMethod]
+    public async Task IsolatedLaunchesConvergeAndCanBorrowTheSameCommonStore()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
+        var profile = await CreateProfileAsync(client);
+        using var common = await client.PostAsJsonAsync("/api/stores/bindings",
+            new ManualStoreBindingRequest(Guid.NewGuid(), "Common documentation", Profile: profile, ScopeRef: ResourceScopeRef.Instance));
+        Assert.AreEqual(HttpStatusCode.OK, common.StatusCode, await common.Content.ReadAsStringAsync());
+        var borrowed = (await common.Content.ReadFromJsonAsync<StoreResource>())!;
+        var definition = new KnowledgeDefinition("Projects",
+        [
+            new("documentation", "Common documentation", true, new([])),
+            new("observations", "Observations specific to the launch", true, new([], InitiatorIsolationMode.PerInitiatorRun)),
+            new("optional", "Optional material", false, new([]))
+        ]);
+        using var created = await client.PostAsJsonAsync("/api/knowledge",
+            new CreateKnowledgeRequest("project", definition, ResourceScopeRef.Instance));
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
+        using var publish = new HttpRequestMessage(HttpMethod.Post, "/api/knowledge/project/versions/1.0.0?scopeRef=%2Finstance");
+        publish.Headers.IfMatch.Add(created.Headers.ETag!);
+        using var published = await client.SendAsync(publish);
+        Assert.AreEqual(HttpStatusCode.Created, published.StatusCode, await published.Content.ReadAsStringAsync());
+        var version = (await published.Content.ReadFromJsonAsync<KnowledgeVersionResource>())!;
+        var shared = new StoreBindingPolicy(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.None);
+        var eachRun = shared with { Isolation = InitiatorIsolationMode.PerInitiatorRun };
+        var commonReference = new BorrowedStoreReference(Exact(borrowed), borrowed.Uid);
+        using var bind = await client.PostAsJsonAsync("/api/knowledge-bindings", new CreateKnowledgeBindingRequest("project-local",
+            new(KnowledgeDefinitionService.Reference(version), eachRun,
+            [
+                new(version.Units[0].Uid, [], ExistingStore: commonReference, StorePolicy: shared),
+                new(version.Units[1].Uid, [], StoreProfile: profile, StorePolicy: eachRun)
+            ]), ResourceScopeRef.Instance));
+        Assert.AreEqual(HttpStatusCode.Created, bind.StatusCode, await bind.Content.ReadAsStringAsync());
+
+        using var missing = await LaunchAsync(client, null);
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, missing.StatusCode);
+        var concurrent = await Task.WhenAll(LaunchAsync(client, "launch-one"), LaunchAsync(client, "launch-one"));
+        var concurrentViews = new List<KnowledgeInstanceView>();
+        foreach (var response in concurrent)
+        {
+            using (response)
+            {
+                Assert.IsTrue(response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+                concurrentViews.Add((await response.Content.ReadFromJsonAsync<KnowledgeInstanceView>())!);
+            }
+        }
+        var first = await ResolveReadyAsync(client, "launch-one");
+        var second = await ResolveReadyAsync(client, "launch-two");
+        Assert.IsTrue(concurrentViews.All(instance => instance.Uid == first.Uid));
+        Assert.AreNotEqual(first.Uid, second.Uid);
+        Assert.AreEqual(commonReference, first.Units[0].Store);
+        Assert.AreEqual(commonReference, second.Units[0].Store);
+        Assert.AreNotEqual(first.Units[1].Store?.Uid, second.Units[1].Store?.Uid);
+        Assert.AreEqual(KnowledgeUnitReadiness.Unbound, first.Units[2].TargetKind);
+        Assert.AreEqual(KnowledgeDefinitionService.Reference(version), second.Version);
+    }
+
+    private static async Task<KnowledgeInstanceView> ResolveReadyAsync(HttpClient client, string launch)
+    {
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            using var response = await LaunchAsync(client, launch);
+            if (response.StatusCode == HttpStatusCode.OK)
+                return (await response.Content.ReadFromJsonAsync<KnowledgeInstanceView>())!;
+            Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync());
+            await Task.Delay(TimeSpan.FromMilliseconds(100));
+        }
+        throw new AssertFailedException("The Store allocation did not become ready.");
+    }
+
+    private static async Task<HttpResponseMessage> LaunchAsync(HttpClient client, string? key)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/knowledge-bindings/project-local/instances?scopeRef=%2Finstance");
+        if (key is not null) request.Headers.Add("Idempotency-Key", key);
+        return await client.SendAsync(request);
+    }
+
+    private static async Task<StoreProfileVersionReference> CreateProfileAsync(HttpClient client)
+    {
+        var available = (await client.GetFromJsonAsync<PagedResponse<StorageTypeResource>>("/api/storage-types"))!;
+        var local = available.Value.Single(type => type.Name == StoragePlatformResourceProvisioner.LocalTypeName);
+        var version = local.Definition.Versions.Single(type => type.Version == "1.0.0");
+        var empty = JsonSerializer.SerializeToElement(new { });
+        var properties = new StorageProperties
+        {
+            DisplayName = "Project content", Configuration = empty, Envelope = JsonSerializer.SerializeToElement(new { write = true }),
+            Type = new() { Type = new(local.Name, local.ScopeRef, local.Namespace), TypeUid = local.Uid, Version = version.Version,
+                SchemaDigest = version.SchemaDigest, ContractDigest = StorageDigests.Version(version) }
+        };
+        using var created = await client.PostAsJsonAsync("/api/storages", new CreateStorageRequest("project-storage", properties, ResourceScopeRef.Instance));
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
+        var storage = (await created.Content.ReadFromJsonAsync<StorageResource>())!;
+        var storageRef = new StorageRevisionReference(Exact(storage), storage.Uid, storage.Generation, StorageDigests.Binding(storage.Definition));
+        using var compatible = await client.PostAsJsonAsync("/api/store-profiles/compatible-types?scopeRef=%2Finstance", storageRef);
+        Assert.AreEqual(HttpStatusCode.OK, compatible.StatusCode, await compatible.Content.ReadAsStringAsync());
+        var chosen = (await compatible.Content.ReadFromJsonAsync<StoreProfileTypeOption[]>())!.Single(type => type.Type.Version == "1.0.0");
+        using var definition = await client.PostAsJsonAsync("/api/store-profiles",
+            new CreateStoreProfileDefinitionRequest("project-profile", new("Project content", storageRef, chosen.Type, empty, chosen.Operations), ResourceScopeRef.Instance));
+        Assert.AreEqual(HttpStatusCode.Created, definition.StatusCode, await definition.Content.ReadAsStringAsync());
+        using var publish = new HttpRequestMessage(HttpMethod.Post, "/api/store-profiles/project-profile/versions/1.0.0?scopeRef=%2Finstance");
+        publish.Headers.IfMatch.Add(definition.Headers.ETag!);
+        using var published = await client.SendAsync(publish);
+        Assert.AreEqual(HttpStatusCode.Created, published.StatusCode, await published.Content.ReadAsStringAsync());
+        return StoreProfileManagementService.Reference((await published.Content.ReadFromJsonAsync<StoreProfileVersionResource>())!);
+    }
+
+    private static ScopedResourceAddress Exact(Resource item) => new(item.ScopeRef!.Value, item.Namespace, item.Kind, item.Name);
+}

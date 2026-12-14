@@ -1,0 +1,185 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Agentstration.Identity.Contracts;
+using Agentstration.Knowledge.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.Stores;
+
+namespace Agentstration.Knowledge;
+
+public sealed class KnowledgeInstanceService(IInstallationIdentity installation, IResourceStore resources,
+    IResourceScopeOperations scopes, IResourceAccessPolicyService access, ICurrentRequestContext current,
+    KnowledgeBindingService bindings, StoreBindingService stores)
+{
+    public async Task<KnowledgeInstanceResource> GetAsync(ScopedResourceAddress address, CancellationToken ct) =>
+        (await resources.GetExactAsync<KnowledgeInstanceResource>(address, ct))?.Value
+        ?? throw Error("knowledge_instance_not_found", "The exact Knowledge instance is unavailable.");
+
+    public async Task<KnowledgeInstanceResource> ResolveManualAsync(ScopedResourceAddress address, string? idempotencyKey,
+        bool adoptChanges, CancellationToken ct)
+    {
+        var binding = (await bindings.GetAsync(address, ct)).Value;
+        if (current.ActorPrincipalId is not { } user || user == Guid.Empty || idempotencyKey?.Length > 128)
+            throw Error("knowledge_origin_unavailable", "Manual instantiation requires an authenticated origin and a bounded request key.");
+        if (binding.Definition.Policy.Isolation == InitiatorIsolationMode.PerInitiatorRun && string.IsNullOrWhiteSpace(idempotencyKey))
+            throw Error("knowledge_origin_unavailable", "Supply a request key to repeat this manual launch.");
+        var occurrence = string.IsNullOrWhiteSpace(idempotencyKey) ? Guid.NewGuid() : new Guid(SHA256.HashData(
+            JsonSerializer.SerializeToUtf8Bytes(new { user, binding.Uid, idempotencyKey })).AsSpan(0, 16));
+        return await ResolveAsync(binding, address.ScopeRef, new(InitiatorKind.User, user), new(InitiatorKind.User, occurrence), [],
+            adoptChanges, ct);
+    }
+
+    public async Task<KnowledgeInstanceResource> ResolveAsync(KnowledgeBindingResource binding, ResourceScopeRef consumer,
+        InitiatorIdentity initiator, InitiatorRun occurrence, IReadOnlyList<LogicalContextIdentity> logicalContexts,
+        bool adoptChanges, CancellationToken ct)
+    {
+        var scope = binding.ScopeRef!.Value;
+        var address = new ScopedResourceAddress(scope, binding.Namespace, binding.Kind, binding.Name);
+        var exact = (await bindings.GetAsync(address, ct)).Value;
+        if (binding.Uid != exact.Uid || binding.Generation != exact.Generation)
+            throw Error("knowledge_instance_conflict", "The exact Knowledge binding has changed.");
+        if (initiator.Uid == Guid.Empty || occurrence.Uid == Guid.Empty || !Enum.IsDefined(initiator.Kind)
+            || initiator.Kind != occurrence.Kind)
+            throw Error("knowledge_origin_unavailable", "Verified initiator and occurrence evidence is required.");
+        var permission = await access.EvaluateAsync(new(exact.Uid, scope, exact.Namespace, exact.Kind, exact.Generation),
+            consumer, ResourceAccessAction.Use, ct);
+        if (!permission.Allowed)
+            throw Error("knowledge_target_denied", "The exact Knowledge binding is unavailable to this scope.");
+        var (version, readiness) = await bindings.ValidateAsync(exact, ct);
+        if (!readiness.CanInstantiate)
+            throw Error("knowledge_required_unit_unbound", "Every required unit needs a compatible binding before instantiation.");
+        var definition = exact.Definition;
+        var evidence = new StoreBindingResolutionContext(new(KnowledgeKinds.Knowledge, version.KnowledgeUid), exact.Uid,
+            logicalContexts, initiator, occurrence);
+        var key = StoreBindingIdentity.Resolve(await installation.ReadAsync(ct), scope, definition.Policy, evidence);
+        var target = new ScopedResourceAddress(scope, exact.Namespace, KnowledgeKinds.Instance, StoreBindingIdentity.AddressName(key));
+        var planned = await PlanAsync(exact, readiness, evidence, ct);
+        return await scopes.WriteAsync(KnowledgeKinds.Instance, scope, AuthorizationPermissions.ResourcesWrite, async token =>
+        {
+            var stored = await ReserveAsync(exact, address, key, target, planned, adoptChanges, token);
+            foreach (var unit in planned.Where(unit => unit.Selection is not null && unit.Context is not null))
+            {
+                var previous = stored.Value.Units.Single(item => item.UnitUid == unit.Status.UnitUid);
+                var resolved = await stores.ResolveAsync(unit.Selection!, scope, exact.Namespace, unit.Context!,
+                    version.DisplayName, token);
+                var targetRef = new BorrowedStoreReference(new(resolved.ScopeRef!.Value, resolved.Namespace, resolved.Kind, resolved.Name), resolved.Uid);
+                if (previous.Store is { } retained && retained != targetRef)
+                    throw Error("knowledge_instance_conflict", "The Store identity differs from the original unit reservation.");
+                var ready = resolved.Status.ProvisioningState == ProvisioningState.Succeeded;
+                stored = await RecordAsync(stored.Value, previous with { Ready = ready, Store = targetRef }, token);
+            }
+            return stored.Value;
+        }, ct);
+    }
+
+    private async Task<UnitPlan[]> PlanAsync(KnowledgeBindingResource binding, KnowledgeBindingStatus status,
+        StoreBindingResolutionContext evidence, CancellationToken ct)
+    {
+        var targets = binding.Definition.Units.ToDictionary(unit => unit.UnitUid);
+        var result = new List<UnitPlan>(status.Units.Count);
+        foreach (var entry in status.Units)
+        {
+            var unit = targets.GetValueOrDefault(entry.UnitUid);
+            var observation = new KnowledgeInstanceUnit(entry.UnitUid, entry.Readiness,
+                entry.Readiness is KnowledgeUnitReadiness.Direct or KnowledgeUnitReadiness.Unbound, unit?.DataSource);
+            if (unit?.StorePolicy is not { } policy)
+            {
+                result.Add(new(entry, observation, null, null));
+                continue;
+            }
+            var selection = new StoreBindingSelection(unit.ExistingStore, unit.StoreProfile, policy);
+            var context = evidence with { Owner = new(KnowledgeKinds.Binding, binding.Uid), BindingUid = entry.UnitUid };
+            var preview = await stores.PreviewAsync(selection, binding.ScopeRef!.Value, binding.Namespace, context, ct);
+            observation = observation with { Store = unit.ExistingStore, StoreProfile = preview.Profile };
+            result.Add(new(entry, observation, selection, context));
+        }
+        return [.. result];
+    }
+
+    private async Task<StoredResource<KnowledgeInstanceResource>> ReserveAsync(KnowledgeBindingResource binding, ScopedResourceAddress bindingAddress,
+        InstanceResolutionKey key, ScopedResourceAddress target, IReadOnlyList<UnitPlan> planned, bool adopt, CancellationToken ct)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var current = await resources.GetExactAsync<KnowledgeInstanceResource>(target, ct);
+            try
+            {
+                if (current is null)
+                {
+                    var value = new KnowledgeInstanceResource
+                    {
+                        ApiVersion = ResourceApiVersions.CoreV1, Kind = KnowledgeKinds.Instance, ScopeRef = target.ScopeRef,
+                        Metadata = new() { Name = target.Name, Namespace = target.Namespace }, Generation = 1,
+                        Binding = bindingAddress, BindingGeneration = binding.Generation, ResolutionKey = key, Configuration = binding.Definition,
+                        Units = planned.Select(unit => unit.Observation).ToArray()
+                    };
+                    return await resources.PutExactAsync(target.ScopeRef, WithStatus(value), null, true, ct);
+                }
+                var instance = current.Value;
+                if (instance.ResolutionKey != key || instance.Binding != bindingAddress)
+                    throw Error("knowledge_instance_conflict", "The identity is already reserved by another binding.");
+                if (instance.BindingGeneration == binding.Generation)
+                    return current;
+                if (!adopt || instance.Configuration.Policy != binding.Definition.Policy)
+                    throw Error("knowledge_instance_adoption_required", "Explicit adoption of a compatible Knowledge binding is required.");
+
+                var oldUnits = instance.Configuration.Units.ToDictionary(unit => unit.UnitUid);
+                if (binding.Definition.Units.Any(unit => oldUnits.TryGetValue(unit.UnitUid, out var previous)
+                    && (previous.ExistingStore != unit.ExistingStore || previous.DataSource != unit.DataSource
+                        || previous.StoreProfile != unit.StoreProfile || previous.StorePolicy != unit.StorePolicy)))
+                    throw Error("knowledge_instance_conflict", "This adoption would redirect an established unit target.");
+                var retained = instance.Units.ToDictionary(unit => unit.UnitUid);
+                var next = instance with
+                {
+                    BindingGeneration = binding.Generation, Generation = checked(instance.Generation + 1), Configuration = binding.Definition,
+                    Units = planned.Select(unit => retained.TryGetValue(unit.Status.UnitUid, out var previous) && previous.TargetKind == unit.Status.Readiness
+                        ? previous : unit.Observation).ToArray()
+                };
+                return await resources.PutExactAsync(target.ScopeRef, WithStatus(next), current.ETag, false, ct);
+            }
+            catch (ResourceConcurrencyException) when (attempt < 5) { }
+        }
+    }
+
+    private async Task<StoredResource<KnowledgeInstanceResource>> RecordAsync(KnowledgeInstanceResource admitted, KnowledgeInstanceUnit unit,
+        CancellationToken ct)
+    {
+        var address = new ScopedResourceAddress(admitted.ScopeRef!.Value, admitted.Namespace, admitted.Kind, admitted.Name);
+        for (var attempt = 0; ; attempt++)
+        {
+            var current = await resources.GetExactAsync<KnowledgeInstanceResource>(address, ct);
+            if (current?.Value is not { } value || value.Uid != admitted.Uid || value.BindingGeneration != admitted.BindingGeneration)
+                throw Error("knowledge_instance_conflict", "The Knowledge binding changed during reconciliation.");
+            var previous = value.Units.Single(item => item.UnitUid == unit.UnitUid);
+            if (previous == unit || previous.Ready && !unit.Ready)
+                return current;
+            if (previous.Store is { } existing && existing != unit.Store)
+                throw Error("knowledge_instance_conflict", "The Store identity changed during reconciliation.");
+            try
+            {
+                return await resources.PutExactAsync(address.ScopeRef, WithStatus(value with
+                {
+                    Units = value.Units.Select(item => item.UnitUid == unit.UnitUid ? unit : item).ToArray()
+                }), current.ETag, false, ct);
+            }
+            catch (ResourceConcurrencyException) when (attempt < 5) { }
+        }
+    }
+
+    private static KnowledgeInstanceResource WithStatus(KnowledgeInstanceResource instance) => instance with
+    {
+        Status = instance.Status with
+        { ProvisioningState = instance.Units.All(unit => unit.Ready) ? ProvisioningState.Succeeded : ProvisioningState.Accepted }
+    };
+
+    public static KnowledgeInstanceView View(KnowledgeInstanceResource resource) =>
+        new(resource.Uid, new(resource.ScopeRef!.Value, resource.Namespace, resource.Kind, resource.Name),
+            resource.Configuration.Version, resource.Status.ProvisioningState, resource.Units);
+
+    private static KnowledgeProjectionException Error(string code, string message) => new(code, message);
+
+    private sealed record UnitPlan(KnowledgeBindingUnitStatus Status, KnowledgeInstanceUnit Observation, StoreBindingSelection? Selection,
+        StoreBindingResolutionContext? Context);
+}

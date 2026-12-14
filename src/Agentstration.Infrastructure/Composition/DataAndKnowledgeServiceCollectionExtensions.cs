@@ -50,6 +50,7 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<ProjectionManagementService>();
         services.AddSingleton<KnowledgeDefinitionService>();
         services.AddSingleton<KnowledgeBindingService>();
+        services.AddSingleton<KnowledgeInstanceService>();
         if (enableHostedServices) services.AddHostedService<KnowledgeProjectionWorker>();
         services.AddSingleton<IKnowledgeOutputPublisher, KnowledgeOutputPublisher>();
         services.AddSingleton<Agentstration.Storage.Contracts.IStorageUsageProvider, KnowledgeStorageUsageProvider>();
