@@ -327,10 +327,13 @@ public sealed partial class FlowTests
             new DeniedFlowRunExecutionScope(), null!, null!, null!,
             Options.Create(new FlowRunExecutionOptions()));
 
-        var exception = await Assert.ThrowsExactlyAsync<FlowValidationException>(() =>
+        // The resolver translates the Flow denial to the Runtime error that AWP maps to HTTP 403.
+        var material = await Assert.ThrowsExactlyAsync<RuntimeRunValidationException>(() =>
             resolver.ResolveAsync(assignment, default));
-
-        Assert.AreEqual("flow_run_authorization_denied", exception.Code);
+        Assert.AreEqual("runtime_run_authorization_denied", material.Code);
+        var resumedAccess = await Assert.ThrowsExactlyAsync<RuntimeRunValidationException>(() =>
+            resolver.ValidateAccessAsync(assignment, default));
+        Assert.AreEqual("runtime_run_authorization_denied", resumedAccess.Code);
     }
 
     [TestMethod]
