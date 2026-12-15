@@ -118,7 +118,7 @@ internal sealed class StoreProfilePackResourceHandler(StoreProfileManagementServ
         new(scopes.DefaultScopeRef(Kind), ns, Kind, name);
 
     private static Declaration Read(PackResourceDocument resource) =>
-        resource.Manifest.Deserialize<Declaration>(JsonSerializerOptions.Web) is { Definition.Storage: not null } declaration ? declaration
+        ResourceManifestSerializer.FromJson<Declaration>(resource.Manifest.GetRawText()) is { Definition.Storage: not null } declaration ? declaration
             : throw Invalid("A Store profile requires a named Storage binding and provider options.");
 
     private static PackValidationException Invalid(string message) => new("pack_store_profile_invalid", message);

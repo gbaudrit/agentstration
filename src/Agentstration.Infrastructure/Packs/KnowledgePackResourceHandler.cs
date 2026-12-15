@@ -89,8 +89,7 @@ internal sealed class KnowledgePackResourceHandler(KnowledgeDefinitionService kn
         new(scopes.DefaultScopeRef(Kind), ns, Kind, name);
 
     private static Declaration Read(PackResourceDocument resource) =>
-        resource.Manifest.Deserialize<Declaration>(JsonSerializerOptions.Web)
-        ?? throw new PackValidationException("pack_knowledge_invalid", "The Pack Knowledge declaration is invalid.");
+        ResourceManifestSerializer.FromJson<Declaration>(resource.Manifest.GetRawText());
 
     internal sealed record Declaration(KnowledgeDefinition Definition, string? Publication = null);
 }
