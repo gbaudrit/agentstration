@@ -21,6 +21,9 @@ public sealed class KnowledgeToolOfferService(KnowledgeBindingService bindings, 
     public async Task<KnowledgeToolOfferProposal> PreviewAsync(ScopedResourceAddress address, CancellationToken ct) =>
         await CompileAsync((await bindings.GetAsync(address, ct)).Value, ct);
 
+    public Task<KnowledgeToolOfferProposal> PreviewAsync(KnowledgeBindingResource binding, CancellationToken ct) =>
+        CompileAsync(binding, ct);
+
     public async Task<KnowledgeToolOfferPublication> PublishAsync(ScopedResourceAddress address, KnowledgeToolOfferReview review,
         string? etag, CancellationToken ct)
     {

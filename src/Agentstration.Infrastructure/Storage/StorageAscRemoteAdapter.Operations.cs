@@ -188,7 +188,7 @@ public sealed partial class StorageAscRemoteAdapter
         }
     }
 
-    private static void ValidateNativePayload(JsonElement payload, JsonElement schema, int maximumBytes, string error)
+    internal static void ValidateNativePayload(JsonElement payload, JsonElement schema, int maximumBytes, string error)
     {
         AscValidation.Require(payload.ValueKind == JsonValueKind.Object
             && Encoding.UTF8.GetByteCount(payload.GetRawText()) <= maximumBytes, error,

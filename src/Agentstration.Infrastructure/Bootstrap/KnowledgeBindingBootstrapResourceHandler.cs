@@ -28,6 +28,8 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
             var candidate = CreateCandidate(owner, definition);
             var (_, status) = await bindings.ValidateAsync(candidate, ct);
             if (!status.CanInstantiate) throw Invalid("required_unit_missing");
+            if (existing is null && declaration.ToolOffers is { } choices)
+                _ = ChooseOffers(await offers.PreviewAsync(candidate, ct), choices);
         }
         if (existing is not null)
         {
@@ -72,13 +74,16 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
         ScopedResourceAddress owner, IReadOnlyList<ToolOffer> selections, CancellationToken ct)
     {
         var proposal = await offers.PreviewAsync(owner, ct);
-        return (proposal, selections.Select(selection =>
+        return (proposal, ChooseOffers(proposal, selections));
+    }
+
+    private static KnowledgeToolOfferChoice[] ChooseOffers(KnowledgeToolOfferProposal proposal, IReadOnlyList<ToolOffer> selections) =>
+        selections.Select(selection =>
         {
             var chosen = proposal.Operations.SingleOrDefault(operation => operation.UnitKey == selection.Unit && operation.Operation == selection.Operation)
                 ?? throw Invalid("offered_operation_unavailable");
             return new KnowledgeToolOfferChoice(chosen.UnitUid, chosen.Operation, selection.Name ?? chosen.Name);
-        }).ToArray());
-    }
+        }).ToArray();
 
     private static bool MatchesOffer(KnowledgeBindingResource binding, KnowledgeToolOfferProposal proposal,
         IReadOnlyList<KnowledgeToolOfferChoice> choices)
