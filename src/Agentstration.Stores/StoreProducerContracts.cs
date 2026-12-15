@@ -9,8 +9,15 @@ public sealed record StoreProducerBindingInput(StoreProducerReference Producer, 
     StoreProducerFreshnessPolicy Freshness, DataMaterializationReference? Materialization = null);
 public sealed record StoreProducerCandidate(StoreProducerReference Producer, string DisplayName, StoreProducerWriteScope Scope,
     DataMaterializationReference? Materialization);
+public sealed record StoreProducerReceipt(string Reference, string Digest);
 public sealed record StoreProducerPublication(Guid ExecutionUid, string Reference, string Digest, DateTimeOffset AcquiredAt,
-    DateTimeOffset PublishedAt);
+    DateTimeOffset PublishedAt)
+{
+    public IReadOnlyList<StoreProducerReceipt> AdditionalReceipts { get; init; } = [];
+
+    public bool References(string id, string digest) => Reference == id && Digest == digest
+        || AdditionalReceipts.Any(item => item.Reference == id && item.Digest == digest);
+}
 
 public sealed record StoreProducerBinding(Guid Uid, StoreProducerBindingInput Configuration, StoreProducerPublication? Publication = null,
     string? Failure = null, DateTimeOffset? RetryAfter = null, Guid? RefreshUid = null)
@@ -24,6 +31,15 @@ public sealed record StoreProducerInventory(StoreProducerFreshness State, IReadO
 
 public static class StoreProducerPolicy
 {
+    public static StoreProducerPublication? Latest(StoreProducerPublication? current, StoreProducerPublication? candidate)
+    {
+        if (candidate is null) return current;
+        if (current is null) return candidate;
+        if (candidate.AcquiredAt != current.AcquiredAt)
+            return candidate.AcquiredAt > current.AcquiredAt ? candidate : current;
+        return candidate.PublishedAt > current.PublishedAt ? candidate : current;
+    }
+
     public static bool Overlaps(StoreProducerWriteScope first, StoreProducerWriteScope second) =>
         first.EntitySetUid is null || second.EntitySetUid is null || first.EntitySetUid == second.EntitySetUid;
 

@@ -22,7 +22,7 @@ internal sealed class AgentKnowledgeBindings(KnowledgeBindingService bindings, I
             new AgentKnowledgeToolPreview(tool.Alias, tool.Offer.Description, tool.Offer.Contract.CallerSchema, tool.Offer.Contract.OutputSchema,
                 tool.Offer.Contract.RequiresApproval)).ToArray();
         var privatePlan = await privateStores.PlanAsync(agent.Uid, agent.Address, agent.Definition.PrivateStores,
-            agent.Definition.Knowledge.Select(item => item.Key).ToArray(), consumer, [.. independentTools, .. tools.Select(tool => tool.Name)],
+            plan.Select(item => item.Key).ToArray(), consumer, [.. independentTools, .. tools.Select(tool => tool.Name)],
             cancellationToken);
         return new(independentTools, [.. tools, .. privatePlan.SelectMany(item => item.Tools).Select(tool =>
             new AgentKnowledgeToolPreview(tool.Alias, tool.Contract.Tool.Definition.Description, tool.Contract.CallerSchema,
@@ -33,6 +33,8 @@ internal sealed class AgentKnowledgeBindings(KnowledgeBindingService bindings, I
     internal async Task<IReadOnlyList<PlannedAgentKnowledge>> PlanAsync(IReadOnlyList<RuntimeKnowledgeRequirement> requirements, ResourceScopeRef consumer,
         IReadOnlyCollection<string> independentTools, CancellationToken ct)
     {
+        if (requirements.Sum(item => item?.ContextProviders?.Count ?? 0) > RuntimeDeferredToolProtocol.MaximumCalls)
+            throw Invalid("The selected Context Providers exceed the invocation preparation limit.");
         var names = new HashSet<string>(independentTools, StringComparer.OrdinalIgnoreCase);
         var requirementKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var result = new List<PlannedAgentKnowledge>();

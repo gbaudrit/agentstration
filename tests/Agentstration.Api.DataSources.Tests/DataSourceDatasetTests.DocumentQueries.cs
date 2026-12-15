@@ -4,8 +4,10 @@ using System.Text.Json;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Flows;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas;
@@ -109,7 +111,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(source.Value.Uid, producer.Configuration.Producer.Uid);
         Assert.AreEqual(changed.Value.Generation, producer.Configuration.Producer.Generation);
         Assert.AreEqual(b.Uid, producer.Publication?.ExecutionUid);
-        await VerifyBoundStoreQueryAsync(factory.Services, store.Value, destination, Empty);
+        await VerifyBoundStoreQueryAsync(factory.Services, store.Value, destination, Empty, "beta");
         var secondPage = await access.QueryAsync(dynamicSelection, new() { Profile = profile, Cursor = firstPage.NextCursor }, default);
         Assert.AreEqual(a.Uid, secondPage.AcquisitionUid, "Continuation must remain on A after B becomes latest.");
         Assert.AreEqual("alpha", secondPage.Page.Documents.Single().Value.GetProperty("dataset").GetString());
@@ -152,6 +154,73 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(HttpStatusCode.NotFound, foreign.StatusCode);
         Assert.IsNotNull(changed);
     }
+    [TestMethod]
+    public async Task RefreshingProjectionPublishesExactPostgreSqlReceiptForBoundStoreQuery()
+    {
+        StructuredStorageFixture.RequirePostgreSql();
+        await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
+            configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" }))
+            .ConfigureServices(services => services.AddHostedService<KnowledgeProjectionWorker>()));
+        await using var worker = await AwpTestWorker.StartAsync(factory);
+        var services = factory.Services;
+        var fixture = await PrepareAsync(services);
+        using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, Owner);
+        await using var storage = await StructuredStorageFixture.StartAsync(services, client, Owner, true, legacyCollections: false);
+        var logical = StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""
+            {"type":"array","items":{"type":"object","properties":{"dataset":{"type":"string"}}}}
+            """));
+        var design = await storage.AdoptAsync(services, Owner, "projection-dataset", logical, ["dataset"], pinProfileModel: true);
+        var address = design.Destination.Address;
+        var mappings = services.GetRequiredService<DataMaterializationService>();
+        var draft = new DataMaterializationPreviewRequest(new(logical, new("", [new("dataset")])), Owner, address.Namespace);
+        var preview = await mappings.PreviewAsync(draft, default);
+        Assert.IsNotNull(preview.Fingerprint);
+        var mapping = await mappings.PublishAsync(new("projection-mapping", "Projection mapping", "1.0.0", draft, preview.Fingerprint), default);
+        var source = await services.GetRequiredService<DataSourceManagementService>().CreateAsync(
+            Source("projection-input", fixture, JsonSerializer.SerializeToElement(new { dataset = "projected" })), default);
+        var acquired = await AcquireAsync(client, source.Value.Name);
+        var projection = await services.GetRequiredService<ProjectionManagementService>().CreateAsync(new("queryable-projection", new()
+        {
+            DisplayName = "Queryable projection",
+            StructuredOutput = new(design.Destination, design.EntitySetUid) { Materialization = mapping },
+            ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
+            DataSources = [new() { Name = "input", DataSource = new(source.Value.Name, Owner) }]
+        }, Owner), default);
+        var exact = ProjectionManagementService.Reference(projection.Value);
+        var stores = services.GetRequiredService<StoreService>();
+        var store = await stores.GetAsync(Owner, address.Namespace, address.Name, default);
+        var binding = Guid.NewGuid();
+        await services.GetRequiredService<StoreProducerRegistry>().ConfigureAsync(address, binding,
+            new(new(exact.Address, exact.Uid, exact.Generation), new(design.EntitySetUid), new(TimeSpan.FromHours(1), true), mapping),
+            store.ETag, default);
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var result = await services.GetRequiredService<StoreProducerRefreshService>().RefreshAsync(address, binding, deadline.Token);
+        using (services.GetRequiredService<IRequestContextScopeFactory>().Push(fixture.Context))
+        {
+            var resources = services.GetRequiredService<IResourceStore>();
+            var scope = ResourceScopeRef.Workspace(fixture.Context.WorkspaceId);
+            var runs = await resources.ListExactAsync<KnowledgeProjectionResource>(scope,
+                KnowledgeResourceKinds.KnowledgeProjection, 0, 10, default);
+            var run = runs.Single(item => item.Value.Projection == exact).Value;
+            Assert.AreEqual(KnowledgeProjectionState.Succeeded, run.State, $"{run.ErrorCode} {run.ErrorMessage}");
+            Assert.IsFalse(run.ProducerPublicationPending);
+            Assert.AreEqual(StoreProducerFreshness.Fresh, result.State, result.Binding.Failure);
+            Assert.IsNotNull(result.Binding.Publication);
+            Assert.AreEqual(run.Uid, result.Binding.Publication.ExecutionUid);
+            Assert.AreEqual(acquired.CompletedAt, result.Binding.Publication.AcquiredAt);
+            var snapshot = await resources.GetExactAsync<KnowledgeSnapshotResource>(
+                new(scope, run.Namespace, KnowledgeResourceKinds.KnowledgeSnapshot, run.SnapshotName!), default);
+            var receipt = snapshot!.Value.Artifacts.Single().Content!.Store!;
+            Assert.AreEqual(receipt.PublicationId, result.Binding.Publication.Reference);
+            Assert.AreEqual(receipt.PublicationDigest, result.Binding.Publication.Digest);
+        }
+        var current = await stores.GetAsync(Owner, address.Namespace, address.Name, default);
+        await VerifyBoundStoreQueryAsync(services, current.Value, address, Empty, "projected");
+    }
+
     [TestMethod]
     public async Task DynamicAcquisitionToolsRejectChangedParentVersionsEvenWhenDefinitionsAreIdentical()
     {
@@ -219,7 +288,7 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task VerifyBoundStoreQueryAsync(IServiceProvider services, StoreResource store,
-        ScopedResourceAddress address, JsonElement query)
+        ScopedResourceAddress address, JsonElement query, string expectedDataset)
     {
         var scope = address.ScopeRef;
         var operation = new StoreOperationRequirement("query", "asc.documents/1", "1.0.0");
@@ -267,7 +336,7 @@ public sealed partial class DataSourceDatasetTests
         };
         var deadline = services.GetRequiredService<TimeProvider>().GetUtcNow().AddSeconds(30);
         var result = await services.GetRequiredService<IRuntimeBoundToolInvoker>().InvokeAsync(call, deadline, default);
-        Assert.AreEqual("beta", result.GetProperty("documents").EnumerateArray().Single().GetProperty("dataset").GetString());
+        Assert.AreEqual(expectedDataset, result.GetProperty("documents").EnumerateArray().Single().GetProperty("dataset").GetString());
         Assert.IsFalse(contract.CallerSchema.GetProperty("properties").TryGetProperty("storeUid", out _));
     }
 

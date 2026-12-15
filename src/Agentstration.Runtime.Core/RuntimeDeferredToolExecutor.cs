@@ -118,7 +118,7 @@ public sealed class RuntimeDeferredToolExecutor(
                 RuntimeDirectAgentExecutionMaterial direct => direct.Agent,
                 RuntimeRootFlowExecutionMaterial flow when claim.ContextProviderDigest is not null
                     || flow.SchemaVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow =>
-                    flow.Agents.Single(value => value.ParticipantId == claim.ParticipantId),
+                    RuntimeWorkerExecutionService.RequireFlowParticipant(flow, assignment, claim.StepExecutionId, claim.ParticipantId),
                 _ => throw new RuntimeExecutionMaterialException("deferred_tool_target_unsupported", "The deferred execution target is unavailable.")
             };
             var provider = claim.ContextProviderDigest is { } digest

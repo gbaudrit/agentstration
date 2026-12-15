@@ -94,6 +94,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             if (prior is not null)
             {
                 if (prior.Value.DataSourceGeneration != source.Generation || prior.Value.Dataset is null || prior.Value.ParentFlow != parent
+                    || prior.Value.CreatedBy != context.PrincipalId || !ExecutionOriginEvidence.SameInvocation(prior.Value.VerifiedOrigin, context.VerifiedOrigin)
                     || !JsonElement.DeepEquals(JsonSerializer.SerializeToElement(prior.Value.Dataset.Definition), JsonSerializer.SerializeToElement(source.Definition.Dataset))) throw Invalid("data_source_acquisition_idempotency_conflict", "The idempotency key identifies another configuration.");
                 if (prior.Value.ParentFlow is not null && !Terminal(prior.Value.State))
                     await EnsureStartedAsync(prior.Value, cancellationToken);
@@ -123,6 +124,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             DataSourceNamespace = source.Namespace,
             DataSourceGeneration = source.Generation,
             Dataset = dataset,
+            VerifiedOrigin = context.VerifiedOrigin,
             FlowRunId = $"flowrun-dataset-{id[12..]}",
             State = DataSourceAcquisitionState.Pending,
             CorrelationId = string.IsNullOrWhiteSpace(correlationId) ? id : correlationId,
@@ -152,6 +154,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             acquisition.CreatedBy.ToString("D"), acquisition.CorrelationId, acquisition.Name,
             acquisition.TenantId, acquisition.WorkspaceId, acquisition.CreatedBy)
         {
+            VerifiedOrigin = acquisition.VerifiedOrigin,
             LogicalScopeRef = acquisition.LogicalScopeRef,
             Parent = acquisition.ParentFlow,
             CompositionDefinitionUseScopes = acquisition.Dataset!.Composition is not null

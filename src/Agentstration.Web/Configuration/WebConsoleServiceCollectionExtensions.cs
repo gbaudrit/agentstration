@@ -42,6 +42,7 @@ public static class WebConsoleServiceCollectionExtensions
         services.Replace(ServiceDescriptor.Scoped<IResourceSearchProvider, ConsoleResourceSearchProvider>());
         services.Replace(ServiceDescriptor.Scoped<ICommandPaletteFallbackProvider, ConsoleEntryCommandFallbackProvider>());
         services.AddAgentstrationFlowDesigner();
+        services.AddScoped<PackInformationTargets>();
         services.AddScoped<PlatformDashboardService>();
         services.Replace(ServiceDescriptor.Scoped<IPlatformStatusProvider>(provider => provider.GetRequiredService<PlatformDashboardService>()));
         services.AddScoped<IFlowDesignerBackend, FlowDesignerBackend>();

@@ -31,7 +31,9 @@ public sealed partial class PackManagementService
             throw new PackValidationException("pack_binding_selection_unknown", $"Pack binding '{unknownSelection.Name}' is not declared by this Pack.");
 
         var stored = await GetConfigurationAsync(identity, cancellationToken);
-        var targets = stored?.Value.Definition.Bindings.ToDictionary(binding => binding.Name, binding => binding.Target, StringComparer.Ordinal)
+        var targets = stored?.Value.Definition.Bindings
+            .Where(saved => archive.Manifest.Definition.Bindings.Any(binding => binding.Name == saved.Name && binding.TargetKind == saved.TargetKind))
+            .ToDictionary(binding => binding.Name, binding => binding.Target, StringComparer.Ordinal)
             ?? new Dictionary<string, ResourceReference>(StringComparer.Ordinal);
         foreach (var selection in requestedBindings)
         {

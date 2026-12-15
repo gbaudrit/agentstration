@@ -11,10 +11,9 @@ public sealed class ExecutionDelegationPolicy(IPersonalAccessTokenStore tokens, 
         if (principal == Guid.Empty || workspace.Value != evidence.WorkspaceUid || evidence.TokenUid == Guid.Empty
             || evidence.PermissionCeiling.Count == 0) return false;
         var current = (await tokens.GetCredentialAsync(evidence.TokenUid, ct))?.Token;
-        return current is { RevokedAt: null } && current.PrincipalId == principal && current.WorkspaceId == workspace.Value
-            && current.ExpiresAt > clock.GetUtcNow() && evidence.PermissionCeiling.All(current.Permissions.Contains);
+        return AuthorizationRestriction.IsCurrent(evidence, current, principal, workspace.Value, clock.GetUtcNow());
     }
 
     public static AuthorizationRestriction? Restriction(ExecutionDelegationEvidence? evidence) =>
-        evidence is null ? null : new(evidence.TokenUid, evidence.WorkspaceUid, evidence.PermissionCeiling.ToHashSet(StringComparer.Ordinal));
+        AuthorizationRestriction.FromEvidence(evidence);
 }

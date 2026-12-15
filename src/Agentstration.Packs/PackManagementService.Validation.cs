@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Agentstration.Resources;
+using Agentstration.Stores;
 
 namespace Agentstration.Packs;
 
@@ -32,6 +33,8 @@ public sealed partial class PackManagementService
             if (!Enum.IsDefined(binding.TargetKind))
                 throw new PackValidationException("pack_binding_kind_invalid", $"Pack binding '{binding.Name}' has an unsupported target kind.");
         }
+        foreach (var profile in archive.Resources.Where(resource => resource.Kind == StoreProfileKinds.Definition))
+            ValidateStoreProfileBinding(profile.Manifest, manifest.Definition.Bindings);
         var referencedBindings = archive.Resources.SelectMany(resource => BindingNames(resource.Manifest)).ToArray();
         var undeclaredBinding = referencedBindings.FirstOrDefault(name => !manifest.Definition.Bindings.Any(binding => string.Equals(binding.Name, name, StringComparison.Ordinal)));
         if (undeclaredBinding is not null)
@@ -46,6 +49,26 @@ public sealed partial class PackManagementService
         var duplicates = archive.Resources.GroupBy(value => (value.Kind, value.Name)).FirstOrDefault(value => value.Count() > 1);
         if (duplicates is not null)
             throw new PackValidationException("pack_resource_duplicate", $"Resource '{duplicates.Key.Kind}/{duplicates.Key.Name}' is declared more than once.");
+    }
+
+    // Check the raw selector before substituting the operator's choice. A mixed selector
+    // would otherwise deserialize as a local ResourceReference without any substitution.
+    private static void ValidateStoreProfileBinding(JsonElement manifest, IReadOnlyList<PackBindingRequirement> requirements)
+    {
+        if (!TryUniqueProperty(manifest, "definition", out var definition)
+            || !TryUniqueProperty(definition, "storage", out var selector)
+            || selector.ValueKind != JsonValueKind.Object || selector.EnumerateObject().Count() != 1
+            || !selector.TryGetProperty("binding", out var binding) || binding.ValueKind != JsonValueKind.String
+            || !requirements.Any(item => item.Required && item.TargetKind == PackBindingTargetKind.Storage
+                && item.Name == binding.GetString()))
+            throw new PackValidationException("pack_store_profile_invalid", "A Store profile must reference a single required Storage binding.");
+
+        static bool TryUniqueProperty(JsonElement parent, string name, out JsonElement value)
+        {
+            value = default;
+            return parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out value)
+                && parent.EnumerateObject().Count(item => item.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) == 1;
+        }
     }
 
     private static void ValidateName(string value, string field)

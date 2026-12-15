@@ -20,6 +20,14 @@ public sealed record ExecutionOriginEvidence(InitiatorIdentity Identity, Initiat
         && Identity.Kind == Occurrence.Kind && Contexts is { Count: <= 16 }
         && Contexts.All(context => context.Uid != Guid.Empty && Enum.IsDefined(context.Kind));
 
+    public static bool SameInvocation(ExecutionOriginEvidence? admitted, ExecutionOriginEvidence? caller) =>
+        admitted is null ? caller is null : caller is not null
+            && admitted.Identity == caller.Identity && admitted.Occurrence == caller.Occurrence
+            && admitted.Contexts.SequenceEqual(caller.Contexts)
+            && (admitted.Delegation is null ? caller.Delegation is null : caller.Delegation is { } current
+                && current.TokenUid == admitted.Delegation.TokenUid && current.WorkspaceUid == admitted.Delegation.WorkspaceUid
+                && current.PermissionCeiling.SequenceEqual(admitted.Delegation.PermissionCeiling, StringComparer.Ordinal));
+
     public ExecutionOriginEvidence WithContext(LogicalContextKind kind, string? coordinate)
     {
         if (string.IsNullOrWhiteSpace(coordinate)) return this;

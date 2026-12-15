@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
@@ -100,22 +99,25 @@ internal sealed class StoreProducerExecution(IResourceStore resources, DataSourc
             var started = await projections.AdmitProjectionAsync(ProjectionManagementService.Reference(definition),
                 new() { IdempotencyKey = key }, ct);
             var value = started.Value;
-            while (value.State == KnowledgeProjectionState.Running)
+            while (value.State == KnowledgeProjectionState.Running || value.ProducerPublicationPending)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(250), clock, ct);
                 value = (await projections.GetAsync(value.Name, value.Namespace, ct)).Value;
             }
-            if (value.State != KnowledgeProjectionState.Succeeded || value.SnapshotName is null || value.CompletedAt is not { } completed)
+            if (value.State != KnowledgeProjectionState.Succeeded || value.SnapshotName is null || value.OutputLifecycleState is not null)
                 throw new StoreProducerException("projection-failed");
-            var snapshot = (await resources.GetExactAsync<KnowledgeSnapshotResource>(new(value.ScopeRef!.Value, value.Namespace,
-                KnowledgeResourceKinds.KnowledgeSnapshot, value.SnapshotName), ct))?.Value;
-            var receipts = snapshot?.Artifacts.Select(artifact => ExactPublication(artifact.Content?.Store, store, binding)).ToArray();
-            if (receipts is not { Length: > 0 })
+            // The producer commits its exact ASC receipts after the whole Snapshot succeeds.
+            // Another completed run with more recent input may already own the head.
+            if (value.StructuredOutput is not { } plan || plan.ProducerRevision != producer
+                || plan.Destination.Uid != store.Uid || plan.Destination.Address != new ScopedResourceAddress(
+                    owner, store.Namespace, store.Kind, store.Name))
+                throw new StoreProducerException("publication-outside-destination");
+            var current = (await resources.GetExactAsync<StoreResource>(plan.Destination.Address, ct))?.Value;
+            var active = current?.Producers.SingleOrDefault(item => item.Uid == binding.Uid);
+            if (current?.Uid != store.Uid || active?.Configuration != binding.Configuration
+                || active.Publication is not { } publication)
                 throw new StoreProducerException("publication-unavailable");
-            var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-                receipts.Select(receipt => new { receipt.PublicationId, receipt.PublicationDigest }))));
-            var acquired = value.Inputs.Count == 0 ? completed : value.Inputs.Min(input => input.AcquiredAt);
-            return new(value.Uid, snapshot!.Name, digest, acquired, completed);
+            return publication;
         }
         catch (KnowledgeProjectionException) { throw new StoreProducerException("projection-unavailable"); }
     }

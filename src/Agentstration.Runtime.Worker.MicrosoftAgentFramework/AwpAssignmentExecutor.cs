@@ -160,7 +160,7 @@ internal sealed partial class AwpAssignmentExecutor(
         {
             DirectFlowDefinition direct => await ExecuteSimpleAsync(session, material, direct.Target, false, cancellationToken),
             RoutingFlowDefinition routing => await ExecuteSimpleAsync(session, material,
-                SelectTarget(routing, material.Input), true, cancellationToken),
+                FlowRoutingRules.Select(routing, material.Input), true, cancellationToken),
             OrchestrationFlowDefinition orchestration => await ExecuteTimedOrchestrationAsync(session, material,
                 orchestration, cancellationToken),
             _ => throw new AwpExecutionNotSupportedException("flow_kind_unsupported", "The assigned Flow kind is unsupported by this Worker.")
@@ -341,6 +341,8 @@ internal sealed partial class AwpAssignmentExecutor(
                 {
                     outputs[current] = checkpoint.Output?.Clone();
                     transitionOutput = checkpoint.Output?.Clone();
+                    transitionFailure = checkpoint.Error
+                        ?? (stepDefinition is TransformFlowStepDefinition or ConditionFlowStepDefinition ? transitionFailure : null);
                     var selected = graph.Transitions.SingleOrDefault(value => value.Id == checkpoint.SelectedTransition && value.FromStep == current)
                         ?? throw new AwpExecutionNotSupportedException("flow_checkpoint_invalid", "The persisted transition does not belong to this graph.");
                     current = selected.ToStep;
@@ -399,11 +401,7 @@ internal sealed partial class AwpAssignmentExecutor(
                             }
                             break;
                         case RouterFlowStepDefinition router:
-                            var routingInput = material.Input.GetRawText();
-                            var selection = router.Candidates.FirstOrDefault(candidate =>
-                                MatchesTarget(routingInput, candidate.Route)
-                                || candidate.Examples?.Any(example => routingInput.Contains(
-                                    example, StringComparison.OrdinalIgnoreCase)) == true);
+                            var selection = FlowRoutingRules.Select(router, material.Input);
                             if (selection is null && router.Fallback is null)
                                 throw new AwpExecutionNotSupportedException("router_no_route", $"Router step '{router.Name}' could not select a route.");
                             output = JsonSerializer.SerializeToElement(new
@@ -1087,18 +1085,6 @@ internal sealed partial class AwpAssignmentExecutor(
         await session.AppendEventAsync(AwpExecutionEventKind.StepCompleted, location,
             JsonSerializer.SerializeToElement(new { status = "succeeded", output, selectedTransition }), null, cancellationToken);
     }
-
-    private static FlowTargetReference SelectTarget(RoutingFlowDefinition routing, JsonElement input)
-    {
-        var text = input.GetRawText();
-        return routing.Destinations.FirstOrDefault(destination => MatchesTarget(text, destination.Id))
-            ?? routing.Fallback ?? routing.Destinations[0];
-    }
-
-    private static bool MatchesTarget(string input, string targetId) =>
-        input.Contains(targetId, StringComparison.OrdinalIgnoreCase)
-        || targetId.Split('-', StringSplitOptions.RemoveEmptyEntries)
-            .Any(part => part.Length > 2 && input.Contains(part, StringComparison.OrdinalIgnoreCase));
 
     private static JsonElement ResolveMappedInput(JsonElement? mapping, JsonElement fallback,
         IReadOnlyDictionary<string, JsonElement?> outputs)

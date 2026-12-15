@@ -48,8 +48,11 @@ public sealed record StoreProvisioningIntent(string ExpectedConfigurationDigest,
     public StoreBindingPolicy? Policy { get; init; }
     public DateTimeOffset? RetryAfter { get; init; }
     public string? Observation { get; init; }
+    public IReadOnlyList<StoreUseReference> RetainedReferences { get; init; } = [];
     public IReadOnlyList<StoreUseLease> UseLeases { get; init; } = [];
 }
+
+public sealed record StoreUseReference(Guid GrantUid, DateTimeOffset? ExpiresAt);
 
 public sealed record StoreUseLease(Guid GrantUid, DateTimeOffset? ExpiresAt)
 {

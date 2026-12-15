@@ -160,6 +160,7 @@ public sealed class SourceDetailsFoundationTests
     private static BunitContext Context(Client api, bool collection = false)
     {
         var context = new BunitContext().WithCollectionPresentation().WithResourceListContext(); context.JSInterop.Mode = JSRuntimeMode.Loose;
+        PackCatalogHandler.Register(context);
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources"); context.Services.AddSingleton<ISourceConsoleApiClient>(api); context.Services.AddSingleton(new NotificationState()); context.Services.AddSingleton(TimeProvider.System);
         var packs = new PackHandler(); context.Services.AddSingleton(packs); context.Services.AddSingleton<IPacksClient>(new PacksApiClient(new HttpClient(packs) { BaseAddress = new("http://localhost/") })); context.Services.AddSingleton<IResourceScopeInventoryClient>(new ScopeClient());
         var navigation = context.Services.GetRequiredService<NavigationManager>(); var url = "http://localhost/settings/sources" + (collection ? "" : "/public/source?scopeRef=%2Finstance"); navigation.NavigateTo(url);

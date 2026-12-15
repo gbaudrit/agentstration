@@ -277,13 +277,29 @@ public sealed class StoreProfileManagementService(IResourceStore resources, IRes
             throw new StoreException("store_profile_invalid", "The Store profile requires bounded options and an exact Storage and Store type.");
         var scope = source.ScopeRef!.Value;
         var storage = await storages.ResolveAsync(properties.Storage, new(scope, source.Address), ct);
-        var implementation = await implementations.ValidateAsync(storage, properties.StoreType, properties.Options, properties.Operations, ct);
+        // The published bytes feed both the provisioning intent and the ASC configuration digest.
+        // Normalize object order once while preserving array order and exact scalar representations.
+        var options = JsonSerializer.SerializeToElement(OrderedOptions(properties.Options));
+        if (Encoding.UTF8.GetByteCount(options.GetRawText()) > 16_384)
+            throw new StoreException("store_profile_options_invalid", "The published Store options exceed the configuration limit.");
+        var implementation = await implementations.ValidateAsync(storage, properties.StoreType, options, properties.Operations, ct);
         if (implementation.DeletionGuarantee < properties.MinimumDeletionGuarantee)
             throw new StoreException("store_profile_deletion_guarantee_unavailable", "The selected Store type cannot guarantee the requested deletion.");
         var model = properties.ExpectedModel is { } expected
             ? await models.ResolveAsync("/expectedModel", expected, new(scope, source.Namespace, SchemaFormatIds.CsdlJson), ct)
             : null;
-        return new(properties.Storage, properties.StoreType, properties.Options.Clone(), implementation, model, properties.MinimumDeletionGuarantee);
+        return new(properties.Storage, properties.StoreType, options, implementation, model, properties.MinimumDeletionGuarantee);
+    }
+
+    private static object OrderedOptions(JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.Array) return value.EnumerateArray().Select(OrderedOptions).ToArray();
+        if (value.ValueKind != JsonValueKind.Object) return value;
+        var properties = new SortedDictionary<string, object>(StringComparer.Ordinal);
+        foreach (var property in value.EnumerateObject())
+            if (!properties.TryAdd(property.Name, OrderedOptions(property.Value)))
+                throw new StoreException("store_profile_options_invalid", "Store options require unique property names.");
+        return properties;
     }
 
     public static StoreProfileVersionReference Reference(StoreProfileVersionResource version) =>

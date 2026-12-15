@@ -220,9 +220,13 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
         foreach (var unit in value.Units)
             if (unit.StoreProfile is { } profile) SchemaManagementService.ValidatePublicationVersion(profile.Version);
         if (value.ToolOffers is { } offers && (offers.Count > 64
+            || offers.Any(item => item?.Operation?.Operation is null)
             || offers.Select(item => (item.Unit, item.Operation)).Distinct().Count() != offers.Count
             || offers.Any(item => !value.Units.Any(unit => unit.Unit == item.Unit && unit.Operations.Contains(item.Operation)))))
             throw Invalid("offered_operation_unavailable");
+        if (value.ToolOffers?.GroupBy(item => item.Unit).Any(unit =>
+            !KnowledgeToolOfferService.ValidUnitNames(unit.Select(item => (item.Operation, item.Name)))) == true)
+            throw Invalid("offered_name_invalid");
         var owner = new ScopedResourceAddress(DataSourceProfileBootstrapResourceHandler.TargetScope(operation),
             resource.Metadata.Namespace, KnowledgeKinds.Binding, resource.Metadata.Name);
         return (owner, value);

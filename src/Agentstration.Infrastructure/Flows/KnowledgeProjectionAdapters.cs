@@ -531,24 +531,25 @@ public sealed class KnowledgeProjectionFlowGateway(FlowRunService runs) : IKnowl
             $"knowledge-projection:{projection.Name}", false, null, null, null, null, Scope(projection))
         {
             DefinitionScopeRef = ResourceScopeRef.Instance,
+            VerifiedOrigin = projection.VerifiedOrigin,
             AuthorityCoordinated = true
         }, token);
     }
 
     public Task ReportOrchestrationAsync(KnowledgeProjectionResource projection, KnowledgeProjectionStage? stage,
         FlowStepRunStatus status, FlowRunError? error, FlowOperationProgress? progress, JsonElement? output, CancellationToken token) =>
-        runs.ReportAuthorityStepAsync(projection.OrchestrationFlowRunId!, Scope(projection),
+        runs.ReportAuthorityStepAsync(projection.OrchestrationFlowRunId!, Scope(projection) with { Delegation = null },
             stage?.ToString().ToLowerInvariant(), status, error, progress, output, token);
 
     private static FlowRunScope Scope(KnowledgeProjectionResource projection) =>
         new(projection.TenantId, new WorkspaceId(projection.WorkspaceId), projection.CreatedBy)
-        { LogicalScopeRef = projection.LogicalScopeRef };
+        { LogicalScopeRef = projection.LogicalScopeRef, Delegation = projection.VerifiedOrigin?.Delegation };
 
     public async Task<KnowledgeProjectionFlowRunResult> ExecuteAsync(
         KnowledgeProjectionFlowRunRequest request,
         CancellationToken cancellationToken)
     {
-        var scope = new FlowRunScope(request.TenantId, new WorkspaceId(request.WorkspaceId), request.PrincipalId) { LogicalScopeRef = request.LogicalScopeRef };
+        var scope = new FlowRunScope(request.TenantId, new WorkspaceId(request.WorkspaceId), request.PrincipalId) { LogicalScopeRef = request.LogicalScopeRef, Delegation = request.VerifiedOrigin?.Delegation };
         try
         {
             var stored = await runs.EnsureRootAsync(new EnsureRootFlowRunCommand(
@@ -571,6 +572,7 @@ public sealed class KnowledgeProjectionFlowGateway(FlowRunService runs) : IKnowl
                 null,
                 scope)
             {
+                VerifiedOrigin = request.VerifiedOrigin,
                 DefinitionScopeRef = request.Flow.ScopeRef,
                 CausalParentStepName = request.Parent?.StepName,
                 Compositions = request.Compositions,

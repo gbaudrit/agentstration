@@ -4,6 +4,7 @@ using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Knowledge;
 using Agentstration.ModelProviders;
 using Agentstration.Resources;
@@ -67,7 +68,8 @@ public sealed class RuntimeWorkerOperationGateway(
         var (run, step) = await GetFlowStepAsync(executionScopeRef, flowRunId, stepDefinitionId, cancellationToken);
         if (run.WorkspaceId != workspaceId || step is not ForeachArtifactsFlowStepDefinition processing)
             throw new RuntimeGovernedOperationException("artifact_processing_scope_invalid", "Artifact processing requires its owning Flow step.");
-        using var requestScope = EnterScope(run.Scope);
+        var scope = await ValidateFlowScopeAsync(run, workspaceId, cancellationToken);
+        using var requestScope = flowScopes?.Enter(scope) ?? EnterScope(scope);
         return await (artifactProcessing ?? throw new RuntimeGovernedOperationException("artifact_processing_unavailable", "Artifact processing is unavailable."))
             .ExecuteOwnerAsync(run, processing, index, action, arguments, cancellationToken);
     }
@@ -310,7 +312,7 @@ public sealed class RuntimeWorkerOperationGateway(
         using var requestScope = request.ExecutionScopeRef.Kind == ResourceScopeKind.Workspace
             && request.ExecutionScopeRef.TargetId == request.WorkspaceId.Value
             ? EnterScope(new FlowRunScope(request.TenantId, request.WorkspaceId, request.PrincipalId)
-            { LogicalScopeRef = request.LogicalScopeRef, Delegation = request.Delegation })
+            { LogicalScopeRef = request.LogicalScopeRef, Delegation = request.Delegation }, request.VerifiedOrigin)
             : EnterScope(request.ExecutionScopeRef, request.TenantId, request.PrincipalId);
         try
         {
@@ -318,10 +320,7 @@ public sealed class RuntimeWorkerOperationGateway(
             {
                 var run = (await flowRunRepository.GetRunExactAsync(request.ExecutionScopeRef, request.RunId, cancellationToken))?.Value
                     ?? throw new RuntimeGovernedOperationException("artifact_processing_scope_invalid", "The processing Flow is unavailable.");
-                var operating = run.Scope with { Delegation = run.VerifiedOrigin?.Delegation };
-                if (flowScopes is not null) await flowScopes.ValidateAsync(operating, cancellationToken);
-                else if (operating.Delegation is not null)
-                    throw new RuntimeGovernedOperationException("execution_scope_denied", "The execution delegation cannot be verified.");
+                var operating = await ValidateFlowScopeAsync(run, request.WorkspaceId, cancellationToken);
                 using var artifactScope = flowScopes?.Enter(operating) ?? EnterScope(operating);
                 return await (artifactProcessing ?? throw new RuntimeGovernedOperationException("artifact_processing_unavailable", "Artifact processing is unavailable."))
                     .ExecuteToolAsync(run, request.Tool.ExternalId!, request.Arguments ?? JsonSerializer.SerializeToElement(new { }), cancellationToken);
@@ -380,11 +379,14 @@ public sealed class RuntimeWorkerOperationGateway(
                 return await toolExecution.ExecuteAsync(execution, cancellationToken);
 
             await toolExecution.ValidateAsync(execution, cancellationToken);
-            if (execution.BoundExposure?.Resources.TryGetValue("target", out var target) == true
-                && target.Address.Kind == StoreResourceKinds.Store)
-                await EnsureFreshContextAsync(target.Address, execution.BoundExposure.Scope, cancellationToken);
+            var exposure = execution.BoundExposure;
+            var target = exposure?.Resources.GetValueOrDefault("target");
+            if (target?.Address.Kind == StoreResourceKinds.Store)
+                await EnsureFreshContextAsync(target.Address, exposure!.Scope, preparation.ProducerDigest, cancellationToken);
 
             var result = await toolExecution.ExecuteAsync(execution, cancellationToken) ?? throw ContextUnavailable();
+            if (target?.Address.Kind == StoreResourceKinds.Store)
+                await RequireContextProducersAsync(target.Address, exposure!.Scope, preparation.ProducerDigest, cancellationToken);
             return JsonSerializer.SerializeToElement(KnowledgeContextProviderService.Project(
                 preparation.OutputPointer, preparation.MaximumBytes, result));
         }
@@ -413,14 +415,23 @@ public sealed class RuntimeWorkerOperationGateway(
         }
     }
 
-    private async Task EnsureFreshContextAsync(ScopedResourceAddress address, ResourceScopeRef consumer, CancellationToken ct)
+    private async Task<StoreProducerInventory> RequireContextProducersAsync(ScopedResourceAddress address,
+        ResourceScopeRef consumer, string? expected, CancellationToken ct)
+    {
+        var registry = storeProducers ?? throw ContextUnavailable();
+        var inventory = await registry.ObserveAsync(address, ct);
+        await ContextProducerAuthorization.RequireAsync(registry, inventory.Producers.Select(item => item.Binding).ToArray(),
+            expected, consumer, ct);
+        return inventory;
+    }
+
+    private async Task EnsureFreshContextAsync(ScopedResourceAddress address, ResourceScopeRef consumer, string? expected, CancellationToken ct)
     {
         var registry = storeProducers ?? throw ContextUnavailable();
         var refresh = producerRefresh ?? throw ContextUnavailable();
-        var inventory = await registry.ObserveAsync(address, ct);
+        var inventory = await RequireContextProducersAsync(address, consumer, expected, ct);
         foreach (var source in inventory.Producers)
         {
-            await registry.RequireProducerAsync(source.Binding.Configuration.Producer, consumer, ct);
             var effective = source.State != StoreProducerFreshness.Fresh && source.Binding.Configuration.Freshness.RefreshOnDemand
                 ? await refresh.RefreshAsync(address, source.Binding.Uid, ct)
                 : source;
@@ -464,11 +475,7 @@ public sealed class RuntimeWorkerOperationGateway(
         var stored = await flowRunRepository.GetRunExactAsync(executionScopeRef, flowRunId, cancellationToken)
             ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Flow Run was not found.");
         var run = stored.Value;
-        var scope = run.Scope with { Delegation = run.VerifiedOrigin?.Delegation };
-        if (flowScopes is not null)
-            await flowScopes.ValidateAsync(scope, cancellationToken);
-        else if (scope.Delegation is not null)
-            throw new RuntimeExecutionMaterialException("execution_scope_denied", "The execution delegation cannot be verified.");
+        var scope = await ValidateFlowScopeAsync(run, workspaceId, cancellationToken);
         using var requestScope = flowScopes?.Enter(scope) ?? EnterScope(scope);
         var step = run.DefinitionSnapshot.Graph?.Steps.SingleOrDefault(value =>
             string.Equals(value.Name, stepDefinitionId, StringComparison.Ordinal))
@@ -595,7 +602,8 @@ public sealed class RuntimeWorkerOperationGateway(
         var declaration = step.ArtifactOutput
             ?? throw new RuntimeExecutionMaterialException("flow_step_artifact_not_declared",
                 "The assigned Flow step does not declare an Artifact output.");
-        using var requestScope = EnterScope(run.Scope);
+        var scope = await ValidateFlowScopeAsync(run, workspaceId, cancellationToken);
+        using var requestScope = flowScopes?.Enter(scope) ?? EnterScope(scope);
         var trustedProvenance = new Dictionary<string, string>(provenance, StringComparer.Ordinal)
         {
             ["flowName"] = run.FlowId.Value,
@@ -607,7 +615,7 @@ public sealed class RuntimeWorkerOperationGateway(
         var attempt = Math.Max(1, run.Steps.Single(value => value.StepName == stepDefinitionId).Attempt);
         trustedProvenance["stepAttempt"] = attempt.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var artifact = await flowArtifactCapture.CaptureAsync(new(
-            run.Scope,
+            scope,
             run.Id,
             run.RootFlowRunId ?? run.Id,
             run.ParentFlowRunId,
@@ -633,8 +641,9 @@ public sealed class RuntimeWorkerOperationGateway(
         if (step.ArtifactOutput is null)
             throw new RuntimeExecutionMaterialException("flow_step_artifact_not_declared",
                 "The assigned Flow step does not declare an Artifact output.");
-        using var requestScope = EnterScope(run.Scope);
-        await flowArtifactCapture.CleanupAsync(run.Scope, run.Id, step.Name,
+        var scope = await ValidateFlowScopeAsync(run, workspaceId, cancellationToken);
+        using var requestScope = flowScopes?.Enter(scope) ?? EnterScope(scope);
+        await flowArtifactCapture.CleanupAsync(scope, run.Id, step.Name,
             new(artifact.ArtifactId, artifact.FileName, artifact.MediaType, artifact.Kind,
                 artifact.StorageFlowRunId, artifact.LocalArtifactId), cancellationToken);
     }
@@ -684,7 +693,8 @@ public sealed class RuntimeWorkerOperationGateway(
         try
         {
             var (owner, definition) = await GetFlowStepAsync(executionScopeRef, parentRunId, stepDefinitionId, cancellationToken);
-            using var context = EnterScope(owner.Scope);
+            var scope = await ValidateFlowScopeAsync(owner, workspaceId, cancellationToken);
+            using var context = flowScopes?.Enter(scope) ?? EnterScope(scope);
             InvocationDataContracts? contracts = null;
             if (purpose is "artifactProcessing" or "process" && iteration is { } index)
             {
@@ -781,6 +791,18 @@ public sealed class RuntimeWorkerOperationGateway(
     private static int? ToInt32(long? value) => value is null || value < 0 ? null : (int)Math.Min(value.Value, int.MaxValue);
     private static string AssignmentRunId(RuntimeAssignmentId assignmentId) => $"awp-assignment:{assignmentId.Value:N}";
 
+    private async ValueTask<FlowRunScope> ValidateFlowScopeAsync(FlowRun run, Agentstration.Resources.WorkspaceId workspaceId, CancellationToken cancellationToken)
+    {
+        if (run.WorkspaceId != workspaceId)
+            throw new RuntimeExecutionMaterialException("execution_scope_denied", "The Flow Run belongs to a different Workspace.");
+        var scope = run.Scope with { Delegation = run.VerifiedOrigin?.Delegation };
+        if (flowScopes is not null)
+            await flowScopes.ValidateAsync(scope, cancellationToken);
+        else if (scope.Delegation is not null)
+            throw new RuntimeExecutionMaterialException("execution_scope_denied", "The execution delegation cannot be verified.");
+        return scope;
+    }
+
     private async Task<(FlowRun Run, FlowStepDefinition Step)> GetFlowStepAsync(
         ResourceScopeRef executionScopeRef,
         string flowRunId,
@@ -805,10 +827,11 @@ public sealed class RuntimeWorkerOperationGateway(
             _ => throw new RuntimeExecutionMaterialException("execution_scope_invalid", "The execution scope is invalid.")
         };
 
-    private IDisposable EnterScope(FlowRunScope scope)
+    private IDisposable EnterScope(FlowRunScope scope, ExecutionOriginEvidence? origin = null)
     {
         var operational = new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value,
-            ExecutionDelegationPolicy.Restriction(scope.Delegation));
+            ExecutionDelegationPolicy.Restriction(scope.Delegation))
+        { VerifiedOrigin = origin };
         return scope.AccessScopeRef.Kind switch
         {
             ResourceScopeKind.Instance => requestScopes.PushInstance(operational),

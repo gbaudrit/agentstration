@@ -45,6 +45,27 @@ Expired receipts are pruned at a subsequent write. Capacity refusal is explicit.
 Overwritten object versions become unavailable; no stable-version or durable
 Snapshot retention capability is advertised.
 
+### Managed local Store allocations
+
+Only `store.ensure` initializes a managed local partition. It persists an
+allocation marker tied to the partition UID and the profile configuration,
+alongside the initial object inventory. Each content operation checks this
+evidence even when the profile omits `store.inspect`. Writes and retirement
+of individual objects check it under the provider lock. If the partition,
+marker or inventory disappears, the operation fails. Restore the original
+allocation before resuming use. Direct Storage writes retain lazy allocation.
+
+An omitted filter on a managed Store list starts at the Storage envelope's
+authorized prefix. Explicit filters and object keys must stay within that
+prefix. Cursors retain the effective query restrictions.
+
+For profiles offering inspection, a manual provisioning check records a
+confirmed missing allocation or configuration conflict as failed. An
+uncertain inspection is pending and the next check repeats inspection.
+Neither outcome authorizes a fresh allocation. Profile publication orders
+option object properties ordinally, including nested objects. Reordering
+properties preserves the configuration digest. Array order remains significant.
+
 ### Operator ceilings and per-Storage limits
 
 Configure the authoritative server in `appsettings.json` or environment variables:

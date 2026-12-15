@@ -18,10 +18,10 @@ public sealed partial class AwpAssignmentExecutorTests
             new DirectFlowDefinition(new(FlowTargetKind.Agent, "unused")),
             new Dictionary<string, string>(), publishedAt, graph, $"sha256:{name}");
 
-    private static readonly DateTimeOffset TestNow = DateTimeOffset.Parse("2026-10-10T08:00:00Z",
+    internal static readonly DateTimeOffset TestNow = DateTimeOffset.Parse("2026-10-10T08:00:00Z",
         System.Globalization.CultureInfo.InvariantCulture);
 
-    private static async Task<(AwpAssignmentExecutionResult Result, GraphHandler Handler)> ExecuteGraphAsync(
+    internal static async Task<(AwpAssignmentExecutionResult Result, GraphHandler Handler)> ExecuteGraphAsync(
         FlowGraphDefinition graph,
         JsonElement input,
         GraphHandler? configuredHandler = null,
@@ -65,7 +65,7 @@ public sealed partial class AwpAssignmentExecutorTests
         return (await executor.ExecuteAsync(session, material, cancellationToken), handler);
     }
 
-    private static AwpExecutionAgentMaterial AgentMaterial() => new(
+    internal static AwpExecutionAgentMaterial AgentMaterial() => new(
         "agent-material", "agent", Guid.NewGuid(), "echo-agent", 1, "revision", "sha256:agent",
         "prompt-agent", "Echo agent", "Echo agent", "Return an answer.", "default-reasoning", "default", []);
 
@@ -78,7 +78,7 @@ public sealed partial class AwpAssignmentExecutorTests
         public override DateTimeOffset GetUtcNow() => TestNow;
     }
 
-    private sealed class GraphHandler(DateTimeOffset now) : HttpMessageHandler
+    internal sealed class GraphHandler(DateTimeOffset now) : HttpMessageHandler
     {
         private readonly object protocolGate = new();
         public List<AwpExecutionEvent> Events { get; } = [];
@@ -112,6 +112,8 @@ public sealed partial class AwpAssignmentExecutorTests
         public string? FlowToolFailureCode { get; init; }
         public string? FlowToolFailureMessage { get; init; }
         public bool StallModel { get; init; }
+        public Func<AwpOpenStepExecutionRequest, CancellationToken, Task<AwpOpenStepExecutionResponse>>? OpenRuntimeStepAsync { get; init; }
+        public Func<AwpOpenTurnRequest, CancellationToken, Task<AwpOpenTurnResponse?>>? OpenRuntimeTurnAsync { get; init; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
             CancellationToken cancellationToken)
@@ -135,7 +137,19 @@ public sealed partial class AwpAssignmentExecutorTests
                     })
                 };
             object payload;
-            lock (protocolGate) payload = path switch
+            if (path == AwpProtocol.OpenStepExecutionPath && OpenRuntimeStepAsync is not null)
+                payload = await OpenRuntimeStepAsync(Payload<AwpOpenStepExecutionRequest>(bytes), cancellationToken);
+            else if (path == AwpProtocol.OpenTurnPath && OpenRuntimeTurnAsync is not null)
+            {
+                var response = await OpenRuntimeTurnAsync(Payload<AwpOpenTurnRequest>(bytes), cancellationToken);
+                if (response is null)
+                    return new(HttpStatusCode.Conflict)
+                    {
+                        Content = JsonContent.Create(new { code = AwpProtocol.ExecutionSuspendedCode, title = "Required context is pending." })
+                    };
+                payload = response;
+            }
+            else lock (protocolGate) payload = path switch
             {
                 AwpProtocol.OpenStepExecutionPath => OpenStep(bytes),
                 AwpProtocol.OpenTurnPath => OpenTurn(bytes),

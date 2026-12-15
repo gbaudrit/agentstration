@@ -37,7 +37,13 @@
                             <ClearableText @bind-Value="unit.Description" @bind-Value:after="Changed" Disabled="@busy" />
                         </FormField>
                         <FormField Label="@T("Operations")" Help="@T("OperationFormat")">
-                            <ClearableText @bind-Value="unit.Operations" @bind-Value:after="Changed" Disabled="@busy" />
+                            <ChildContent>
+                                <ClearableText @bind-Value="unit.Operations" @bind-Value:after="Changed" Disabled="@busy"
+                                               aria-invalid="@(unit.ParsedOperations is null ? "true" : null)" />
+                            </ChildContent>
+                            <Validation>
+                                @if (unit.ParsedOperations is null) { <span class="validation-message">@T("InvalidOperation")</span> }
+                            </Validation>
                         </FormField>
                         <label><input type="checkbox" @bind="unit.Required" @bind:after="Changed" disabled="@busy" /> @T("UnitRequired")</label>
                     </FormGrid>
@@ -88,7 +94,8 @@
     private bool CanEdit => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
         && (saved is null || saved.Value.ScopeRef == Owner);
     private bool Complete => !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(displayName)
-        && units.All(unit => !string.IsNullOrWhiteSpace(unit.Key) && !string.IsNullOrWhiteSpace(unit.Description));
+        && units.All(unit => !string.IsNullOrWhiteSpace(unit.Key) && !string.IsNullOrWhiteSpace(unit.Description)
+            && unit.ParsedOperations is not null);
     private ResourceScopeRef Owner => ResourceScopeRef.Parse(ScopeQuery ?? Context.Current?.SelectedScopeRef ?? ResourceScopeRef.Instance.Value);
     private string T(string key) => Localizer["Definitions." + key].Value;
 
@@ -130,12 +137,7 @@
     {
         if (!CanEdit || !Complete) return;
         var definitions = units.Select(unit => new KnowledgeUnitDefinition(unit.Key.Trim(), unit.Description.Trim(), unit.Required,
-            unit.Requirements with
-            {
-                Operations = unit.Operations.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Select(ParseOperation)
-                    .ToArray()
-            })).ToArray();
+            unit.Requirements with { Operations = unit.ParsedOperations! })).ToArray();
         saved = await Client.SaveAsync(new(name, new(displayName, definitions, saved?.Value.Definition.Description,
             saved?.Value.Definition.Enabled ?? true), Owner), saved is null ? null : Address(saved.Value), saved?.ETag, cancellation.Token);
         selection = saved.Value.Uid;
@@ -147,13 +149,24 @@
     private static string FormatOperation(StoreOperationRequirement operation) =>
         operation.Profile is null ? operation.Operation : $"{operation.Profile}@{operation.ProfileVersion}:{operation.Operation}";
 
-    private StoreOperationRequirement ParseOperation(string value)
+    private static IReadOnlyList<StoreOperationRequirement>? ParseOperations(string input)
     {
-        if (!value.Contains(':')) return new(value);
-        var parts = value.Split(['@', ':']);
-        if (parts.Length != 3 || parts.Any(string.IsNullOrWhiteSpace))
-            throw new InvalidOperationException(T("InvalidOperation"));
-        return new(parts[2], parts[0], parts[1]);
+        var result = new List<StoreOperationRequirement>();
+        foreach (var value in input.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!value.Contains(':') && !value.Contains('@'))
+            {
+                result.Add(new(value));
+                continue;
+            }
+
+            var parts = value.Split(['@', ':'], StringSplitOptions.TrimEntries);
+            if (parts.Length != 3 || parts.Any(string.IsNullOrEmpty) || value.IndexOf('@') < 0
+                || value.IndexOf(':') < value.IndexOf('@'))
+                return null;
+            result.Add(new(parts[2], parts[0], parts[1]));
+        }
+        return result;
     }
 
     private Task PublishAsync() => ExecuteAsync(async () =>
@@ -190,7 +203,16 @@
     {
         public string Key { get; set; } = "";
         public string Description { get; set; } = "";
-        public string Operations { get; set; } = "";
+        public IReadOnlyList<StoreOperationRequirement>? ParsedOperations { get; private set; } = [];
+        public string Operations
+        {
+            get;
+            set
+            {
+                field = value;
+                ParsedOperations = ParseOperations(value);
+            }
+        } = "";
         public bool Required { get; set; } = true;
         public bool Existing { get; set; }
         public KnowledgeUnitRequirements Requirements { get; init; } = new([]);

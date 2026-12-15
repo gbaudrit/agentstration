@@ -272,6 +272,10 @@ public interface IPackResourceHandler
     Task<bool> ExistsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken);
     Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace @namespace, string packVersion, CancellationToken cancellationToken);
     Task<ManagedPackResource> UpdateAsync(PackResourceDocument resource, ManagedPackResource current, PackIdentity pack, string packVersion, CancellationToken cancellationToken);
+    // Publish immutable versions only after the saved definition and its revision
+    // have entered the installation inventory for compensation and recovery.
+    Task PublishAsync(PackResourceDocument resource, ManagedPackResource saved, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
     Task<string?> GetVersionTokenAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken);
     Task ValidateRemovalAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken cancellationToken) =>
         Task.CompletedTask;

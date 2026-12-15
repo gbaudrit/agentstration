@@ -66,5 +66,6 @@ public interface IStructuredIngestion
     Task SealAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct);
     Task SealAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, Guid executionUid,
         DateTimeOffset acquiredAt, CancellationToken ct) => SealAsync(plan, receipt, ct);
+    Task RecordPublicationAsync(AcceptedStructuredIngestion plan, StoreProducerPublication publication, CancellationToken ct);
     Task<StoragePublicationReference> RetainAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct);
 }

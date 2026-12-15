@@ -43,11 +43,10 @@ public sealed class KnowledgeToolOfferService(KnowledgeBindingService bindings, 
                 var previous = proposal.Operations.SingleOrDefault(operation => operation.UnitUid == choice.UnitUid && operation.Operation == choice.Operation)
                     ?? throw Invalid("The selected operation does not belong to the current proposal.");
                 var name = choice.Name ?? previous.Name;
-                if (!ValidName(name)) throw Invalid("Choose a bounded Tool name using letters, digits, hyphens or underscores.");
                 return previous with { Name = name, Description = choice.Description ?? previous.Description };
             }).OrderBy(item => item.UnitUid).ThenBy(item => item.Name, StringComparer.Ordinal).ToArray();
-            if (selected.GroupBy(item => (item.UnitUid, item.Name)).Any(group => group.Count() != 1))
-                throw Invalid("Operations of one unit must have distinct callable names.");
+            if (selected.GroupBy(item => item.UnitUid).Any(unit => !ValidUnitNames(unit.Select(item => (item.Operation, (string?)item.Name)))))
+                throw Invalid("Operations of one unit must have valid and distinct callable names.");
             var digest = Digest(new { proposal.BindingUid, proposal.BindingGeneration, proposal.Version, selected });
             var retained = binding.ToolOfferPublications.SingleOrDefault(item => item.Digest == digest);
             if (retained is null && binding.ToolOfferPublications.Count >= 128)
@@ -91,6 +90,17 @@ public sealed class KnowledgeToolOfferService(KnowledgeBindingService bindings, 
 
     internal static string Normalize(string value) => string.Concat(value.Select(character =>
         char.IsAsciiLetterOrDigit(character) ? char.ToLowerInvariant(character) : '_'));
+
+    public static bool ValidUnitNames(IEnumerable<(StoreOperationRequirement Operation, string? Name)> operations)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (operation, alias) in operations)
+        {
+            var name = alias ?? Normalize(operation.Operation);
+            if (!ValidName(name) || !names.Add(name)) return false;
+        }
+        return true;
+    }
 
     internal static bool ValidName(string value) => value is { Length: > 0 and <= 64 } && char.IsAsciiLetter(value[0])
         && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-');

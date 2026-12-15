@@ -329,13 +329,7 @@ else
     private static string ResourceLabel(PackCompositionPreviewResource resource) => $"{resource.Resource.Kind} {resource.DisplayName}";
     private string AvailabilityLabel(PackCompositionCatalogItem item) => item.Availability switch { PackCompositionAvailability.Selectable => T($"Status.{item.Status}"), PackCompositionAvailability.BindingOnly => T("BindingOnly"), _ => T("NotSupported") };
     private static UiStatus AvailabilityTone(PackCompositionCatalogItem item) => item.Availability switch { PackCompositionAvailability.Selectable => UiStatus.Success, PackCompositionAvailability.BindingOnly => UiStatus.Info, _ => UiStatus.Neutral };
-    private string BindingLabel(PackBindingTargetKind kind) => kind switch
-    {
-        PackBindingTargetKind.Secret => T("Binding.Secret"),
-        PackBindingTargetKind.ModelProvider => T("Binding.ModelProvider"),
-        PackBindingTargetKind.RuntimeProfile => T("Binding.RuntimeProfile"),
-        _ => T("Binding.ModelProfile")
-    };
+    private string BindingLabel(PackBindingTargetKind kind) => T($"Binding.{kind}");
 
     public void Dispose() { if (disposed) return; disposed = true; ++loadVersion; ++previewVersion; ContextState.Changed -= ContextChanged; previewCancellation?.Cancel(); previewCancellation?.Dispose(); cancellation.Cancel(); cancellation.Dispose(); }
 }

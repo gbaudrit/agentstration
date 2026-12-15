@@ -84,10 +84,20 @@ public sealed class LocalEnvironmentBootstrapper(
 
 public sealed class PermissionAuthorizationService(
     IIdentityStore store,
-    IPlatformAuthorizationService platformAuthorization) : IAuthorizationService
+    IPlatformAuthorizationService platformAuthorization,
+    IPersonalAccessTokenStore? tokens = null, TimeProvider? clock = null) : IAuthorizationService
 {
     public async Task<IReadOnlySet<string>> GetPermissionsAsync(RequestContext context, CancellationToken cancellationToken)
     {
+        if (context.VerifiedOrigin?.Delegation is { } delegation)
+        {
+            if (context.Restriction is not { } restriction || restriction.PersonalAccessTokenId != delegation.TokenUid
+                || !restriction.Permissions.SetEquals(delegation.PermissionCeiling) || tokens is null || clock is null
+                || !AuthorizationRestriction.IsCurrent(delegation,
+                    (await tokens.GetCredentialAsync(delegation.TokenUid, cancellationToken))?.Token,
+                    context.PrincipalId, context.WorkspaceId, clock.GetUtcNow()))
+                return new HashSet<string>(StringComparer.Ordinal);
+        }
         var principal = await store.GetPrincipalAsync(context.PrincipalId, cancellationToken);
         if (principal?.Status != PrincipalStatus.Active) return new HashSet<string>(StringComparer.Ordinal);
         var tenant = await store.GetTenantAsync(context.TenantId, cancellationToken);

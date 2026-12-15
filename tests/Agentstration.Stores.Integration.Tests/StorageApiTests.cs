@@ -134,13 +134,9 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
         Assert.AreEqual(reference, StoreProfileManagementService.Reference(original!));
     }
 
-    [TestMethod]
-    public async Task StoreBindingPreviewIsReadOnlyAndConcurrentReservationsUseTheSameAllocation()
+    private static async Task<(StoreProfileProperties Properties, StoreProfileVersionReference Profile)> CreateBindingProfileAsync(
+        HttpClient client, bool inspect)
     {
-        await using var factory = Factory();
-        using var client = factory.CreateClient();
-        await factory.Services.GetRequiredService<IWorkspacePlatformResourceProvisioner>().EnsureAllAsync(default);
-        SelectConsoleContext(client, ResourceScopeRef.Instance);
         var catalog = await client.GetFromJsonAsync<PagedResponse<StorageTypeResource>>("/api/storage-types");
         var local = catalog!.Value.Single(type => type.Name == StoragePlatformResourceProvisioner.LocalTypeName);
         using var backendResponse = await client.PostAsJsonAsync("/api/storages",
@@ -153,7 +149,8 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
         using var choicesResponse = await client.PostAsJsonAsync("/api/store-profiles/compatible-types?scopeRef=%2Finstance", storage);
         await Status(choicesResponse, HttpStatusCode.OK);
         var choice = (await choicesResponse.Content.ReadFromJsonAsync<StoreProfileTypeOption[]>())!.Single(type => type.Type.Version == "1.1.0");
-        var properties = new StoreProfileProperties("Binding notes", storage, choice.Type, Empty, choice.Operations);
+        var operations = choice.Operations.Where(item => inspect || item.Operation != "store.inspect").ToArray();
+        var properties = new StoreProfileProperties("Binding notes", storage, choice.Type, Empty, operations);
         using var definition = await client.PostAsJsonAsync("/api/store-profiles",
             new CreateStoreProfileDefinitionRequest("binding-notes", properties, ResourceScopeRef.Instance));
         await Status(definition, HttpStatusCode.Created);
@@ -161,6 +158,104 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
             null, definition.Headers.ETag!.ToString());
         await Status(publication, HttpStatusCode.Created);
         var profile = StoreProfileManagementService.Reference((await publication.Content.ReadFromJsonAsync<StoreProfileVersionResource>())!);
+        return (properties, profile);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task LocalStoreUseRefusesMissingOrReplacedAllocations(bool inspect)
+    {
+        var root = Directory.CreateTempSubdirectory("store-allocation-");
+        void Configure(IWebHostBuilder builder) => builder
+            .UseSetting("Data:Directory", root.FullName)
+            .UseSetting("Data:WorkPlanePath", System.IO.Path.Combine(root.FullName, "work.db"))
+            .UseSetting("Data:FlowPath", System.IO.Path.Combine(root.FullName, "flow.db"))
+            .UseSetting("Data:RuntimePath", System.IO.Path.Combine(root.FullName, "runtime.db"))
+            .UseSetting("Data:ControlPlanePath", System.IO.Path.Combine(root.FullName, "control-plane.db"))
+            .UseSetting("ConnectionStrings:Identity", "Data Source=" + System.IO.Path.Combine(root.FullName, "identity.db"))
+            .UseSetting("Agentstration:Authentication:DataProtectionKeysPath", System.IO.Path.Combine(root.FullName, "keys"))
+            .UseSetting(LocalStorageOptions.ConfigurationKey, System.IO.Path.Combine(root.FullName, "storage"));
+        try
+        {
+            StoreResource store;
+            string directory;
+            await using (var factory = Factory().WithWebHostBuilder(Configure))
+            {
+                using var client = factory.CreateClient();
+                SelectConsoleContext(client, ResourceScopeRef.Instance);
+                var (properties, profile) = await CreateBindingProfileAsync(client, inspect);
+                var request = new ManualStoreBindingRequest(Guid.NewGuid(), "Bound notes", Profile: profile, ScopeRef: ResourceScopeRef.Instance);
+                using var created = await client.PostAsJsonAsync("/api/stores/bindings", request);
+                await Status(created, HttpStatusCode.OK);
+                store = (await created.Content.ReadFromJsonAsync<StoreResource>())!;
+                var marker = root.EnumerateFiles("store-configuration.json", SearchOption.AllDirectories).Single();
+                directory = marker.Directory!.FullName;
+                var target = new StorageContentRequest(properties.Storage, new(ResourceScopeRef.Instance, store.Address), new(Write: true))
+                { ManagedStore = new(new(ResourceScopeRef.Instance, store.Namespace, store.Kind, store.Name), store.Uid) };
+                var actor = await GetBootstrapContextAsync(factory);
+                using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(actor))
+                {
+                    var gateway = factory.Services.GetRequiredService<IStorageContentGateway>();
+                    var deadline = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(1);
+                    var write = new StorageWrite("original", deadline, "notes.txt", Convert.ToBase64String("original"u8));
+                    var original = await gateway.WriteAsync(target, write);
+                    var replacement = write with { RequestId = "replacement", Key = "other.txt" };
+                    foreach (var file in new[] { marker.FullName, System.IO.Path.Combine(directory, "objects.json") })
+                    {
+                        File.Move(file, file + ".missing");
+                        await Assert.ThrowsExactlyAsync<StorageException>(() => gateway.WriteAsync(target, replacement));
+                        await Assert.ThrowsExactlyAsync<StorageException>(() => gateway.ListAsync(target, "", 10));
+                        Assert.IsFalse(File.Exists(file));
+                        File.Move(file + ".missing", file);
+                    }
+                    var proof = await File.ReadAllTextAsync(marker.FullName);
+                    await File.WriteAllTextAsync(marker.FullName, new string('0', proof.Length));
+                    await Assert.ThrowsExactlyAsync<StorageException>(() => gateway.WriteAsync(target, replacement));
+                    await File.WriteAllTextAsync(marker.FullName, proof);
+                    Assert.AreEqual(write.ContentBase64, (await gateway.ReadAsync(target, original.Reference, 0, 100)).ContentBase64);
+                    Directory.Move(directory, directory + ".missing");
+                    await Assert.ThrowsExactlyAsync<StorageException>(() => gateway.WriteAsync(target, replacement));
+                    await Assert.ThrowsExactlyAsync<StorageException>(() => gateway.RetireAsync(target, original));
+                    Assert.IsFalse(Directory.Exists(directory));
+                    await gateway.WriteAsync(target with { ManagedStore = null }, replacement);
+                }
+                if (!inspect) return;
+                await AssertMissingAsync(client, store, directory);
+            }
+
+            // A new Core with the same control plane must remember the loss and never replay ensure.
+            await using var restarted = Factory().WithWebHostBuilder(Configure);
+            using var resumed = restarted.CreateClient();
+            SelectConsoleContext(resumed, ResourceScopeRef.Instance);
+            await AssertMissingAsync(resumed, store, directory);
+        }
+        finally { root.Delete(recursive: true); }
+
+        static async Task AssertMissingAsync(HttpClient client, StoreResource store, string directory)
+        {
+            var uri = $"/api/stores/{store.Name}";
+            using var response = await client.PostAsync(uri + "/provisioning?scopeRef=%2Finstance", null);
+            await Status(response, HttpStatusCode.OK);
+            var observed = (await response.Content.ReadFromJsonAsync<StoreResource>())!;
+            var persisted = (await client.GetFromJsonAsync<StoreResource>(uri + "?scopeRef=%2Finstance"))!;
+            Assert.AreEqual(ProvisioningState.Failed, observed.Status.ProvisioningState);
+            Assert.AreEqual(ProvisioningState.Failed, persisted.Status.ProvisioningState);
+            Assert.AreEqual("previous-allocation-unavailable", persisted.Provisioning!.Observation);
+            Assert.AreEqual(store.Uid, persisted.Uid);
+            Assert.IsFalse(Directory.Exists(directory));
+        }
+    }
+
+    [TestMethod]
+    public async Task StoreBindingPreviewIsReadOnlyAndConcurrentReservationsUseTheSameAllocation()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        await factory.Services.GetRequiredService<IWorkspacePlatformResourceProvisioner>().EnsureAllAsync(default);
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
+        var (properties, profile) = await CreateBindingProfileAsync(client, inspect: true);
+        var storage = properties.Storage;
         var request = new ManualStoreBindingRequest(Guid.NewGuid(), "Bound notes", Profile: profile, ScopeRef: ResourceScopeRef.Instance);
         using var previewResponse = await client.PostAsJsonAsync("/api/stores/bindings/preview", request);
         await Status(previewResponse, HttpStatusCode.OK);

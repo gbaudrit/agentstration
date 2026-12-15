@@ -67,7 +67,10 @@ public sealed record RuntimeExecutionAgentMaterial(
 }
 
 public sealed record RuntimeContextPreparationMaterial(string Name, string Digest, RuntimeExecutionToolMaterial Tool,
-    JsonElement Arguments, string OutputPointer, int MaximumBytes);
+    JsonElement Arguments, string OutputPointer, int MaximumBytes)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public string? ProducerDigest { get; init; }
+}
 
 public abstract record RuntimeExecutionMaterial(
     string MaterialId,

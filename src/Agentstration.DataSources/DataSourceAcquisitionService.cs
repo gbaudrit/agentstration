@@ -30,6 +30,7 @@ public sealed record DataSourceFlowRunRequest(
     Guid WorkspaceId,
     Guid PrincipalId)
 {
+    [System.Text.Json.Serialization.JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
     public IReadOnlyDictionary<string, ResourceScopeRef> CompositionDefinitionUseScopes { get; init; } = new Dictionary<string, ResourceScopeRef>();
     public bool TransientPayloads { get; init; }
     public FlowRunParent? Parent { get; init; }
@@ -291,7 +292,8 @@ public sealed class DataSourceAcquisitionService(
                     && string.Equals(item.Value.IdempotencyKey, idempotencyKey, StringComparison.Ordinal));
                 if (match is not null)
                 {
-                    if (!string.Equals(match.Value.RequestHash, requestHash, StringComparison.Ordinal) || match.Value.ParentFlow != parent)
+                    if (!string.Equals(match.Value.RequestHash, requestHash, StringComparison.Ordinal) || match.Value.ParentFlow != parent
+                        || !ExecutionOriginEvidence.SameInvocation(match.Value.VerifiedOrigin, context.VerifiedOrigin))
                         throw Error("data_source_acquisition_idempotency_conflict",
                             "The idempotency key is already bound to another acquisition request.");
                     return await SynchronizeAsync(match, context, cancellationToken);
@@ -326,6 +328,7 @@ public sealed class DataSourceAcquisitionService(
                 DataSourceGeneration = source.Value.Generation,
                 Target = target,
                 Composition = composition,
+                VerifiedOrigin = context.VerifiedOrigin,
                 FlowRunId = runId,
                 State = DataSourceAcquisitionState.Pending,
                 CorrelationId = effectiveCorrelationId,
@@ -350,7 +353,7 @@ public sealed class DataSourceAcquisitionService(
                         _ = await flowRuns.StartAsync(new(runId, composition.Flow, input,
                             context.PrincipalId.ToString("D"), effectiveCorrelationId, idempotencyKey,
                             context.TenantId, context.WorkspaceId, context.PrincipalId)
-                        { LogicalScopeRef = logicalScope, Parent = parent }, token);
+                        { LogicalScopeRef = logicalScope, Parent = parent, VerifiedOrigin = resource.VerifiedOrigin }, token);
                         return stored;
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
@@ -527,15 +530,15 @@ public sealed class DataSourceAcquisitionService(
         {
             var value = stored.Value;
             if (value.ScopeRef is not { Kind: ResourceScopeKind.Workspace, TargetId: { } workspaceId }) continue;
+            var caller = RequestContext.Resume(value.CreatedBy, value.TenantId, workspaceId, value.VerifiedOrigin);
+            using var nativeScope = value.LogicalScopeRef?.Kind switch
+            {
+                ResourceScopeKind.Instance => requestScopes.PushInstance(caller),
+                ResourceScopeKind.Tenant => requestScopes.PushTenantAdministration(caller),
+                _ => requestScopes.Push(caller)
+            };
             if (value.Dataset is not null)
             {
-                var caller = new RequestContext(value.CreatedBy, value.TenantId, workspaceId);
-                using var nativeScope = value.LogicalScopeRef?.Kind switch
-                {
-                    ResourceScopeKind.Instance => requestScopes.PushInstance(caller),
-                    ResourceScopeKind.Tenant => requestScopes.PushTenantAdministration(caller),
-                    _ => requestScopes.Push(caller)
-                };
                 if (datasets is not null)
                 {
                     try
@@ -564,10 +567,11 @@ public sealed class DataSourceAcquisitionService(
             var input = FlowInput(value, workspaceId);
             try
             {
+                await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, cancellationToken);
                 _ = await flowRuns.StartAsync(new(value.FlowRunId, value.Composition!.Flow, input,
                     value.CreatedBy.ToString("D"), value.CorrelationId, value.IdempotencyKey,
                     value.TenantId, workspaceId, value.CreatedBy)
-                { LogicalScopeRef = value.LogicalScopeRef, Parent = value.ParentFlow }, cancellationToken);
+                { LogicalScopeRef = value.LogicalScopeRef, Parent = value.ParentFlow, VerifiedOrigin = value.VerifiedOrigin }, cancellationToken);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {

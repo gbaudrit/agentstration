@@ -1,14 +1,64 @@
 using System.Text.Json;
+using Agentstration.Awp.Abstractions;
+using Agentstration.Flows;
+using Agentstration.Infrastructure.Runtime;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
+using Agentstration.Runtime.Worker.MicrosoftAgentFramework;
 
 namespace Agentstration.Runtime.Tests;
 
 public sealed partial class RuntimeWorkerAssignmentTests
 {
     [TestMethod]
-    public async Task ApprovedFlowPreparationSurvivesReassignmentAndStepReopening()
+    public async Task RehydratedTurnMustStillBelongToItsAgentStepWithoutContextProviders()
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        const string runId = "flowrun-two-agents";
+        var tenant = Guid.NewGuid();
+        _ = await fixture.Service.CreateAsync(Workspace, tenant, RuntimeAssignmentTargetKind.FlowRun,
+            runId, "microsoft-agent-framework", "1.0", "1.0", "material", "digest", default);
+        var worker = await fixture.ClaimRequiredAsync();
+        var empty = JsonSerializer.SerializeToElement(new { });
+        var allowed = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+        {
+            ["review"] = ["reviewer"],
+            ["prepare"] = ["author"]
+        };
+        var material = new RuntimeRootFlowExecutionMaterial("material", "1.0", "digest", Workspace, tenant, Guid.NewGuid(),
+            runId, "flow", "default", "1.0.0", "hash", empty, empty, [Agent("reviewer"), Agent("author")])
+        { ContextParticipants = allowed };
+        var resolver = new ContextFlowResolver(material);
+        var execution = new RuntimeWorkerExecutionService(fixture.Service, resolver, fixture.Operations, new(), fixture.LeaseGuards);
+        var step = await execution.OpenStepExecutionAsync(worker.Ownership, Guid.NewGuid(), runId, material.FlowVersion,
+            material.FlowDefinitionHash, "review", default);
+
+        await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() =>
+            execution.OpenTurnAsync(worker.Ownership, Guid.NewGuid(), runId, step.Id, "author", default));
+        var turn = await execution.OpenTurnAsync(worker.Ownership, Guid.NewGuid(), runId, step.Id, "reviewer", default);
+        var persisted = (await fixture.Assignments.GetAsync(Workspace, worker.Assignment.Id, default))!.Value;
+        Assert.AreEqual(turn, persisted.Turns.Single());
+
+        // Simulate a previously accepted Turn whose participant no longer matches the resolved step.
+        allowed["review"] = ["author"];
+        var denied = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() =>
+            execution.InvokeToolAsync(worker.Ownership, "reviewer", turn.Id, turn.AttemptId, Guid.NewGuid(),
+                "reviewer-private", empty, Guid.NewGuid(), default));
+        Assert.AreEqual("execution_coordinate_invalid", denied.Code);
+        Assert.AreEqual(0, fixture.Operations.ToolInvocations);
+
+        RuntimeExecutionAgentMaterial Agent(string name) =>
+            new(name, name, Guid.NewGuid(), name, 1, "revision", "definition", "maf", name, "", "",
+                "test-model", ResourceNamespace.Default,
+                [new(name + "-private", ResourceNamespace.Default, "read", null, empty, null, false,
+                    "fixture-provider", ResourceNamespace.Default, "read")]);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ApprovedFlowPreparationSurvivesReassignmentAndStepReopening(bool requiresApproval)
     {
         await using var fixture = await AssignmentFixture.CreateAsync();
         var runId = $"flowrun-{Guid.NewGuid():N}";
@@ -20,7 +70,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             runId, "microsoft-agent-framework", "1.0", "1.0", $"material-{runId}", digest, default);
         var firstWorker = await fixture.ClaimRequiredAsync();
         var empty = JsonSerializer.SerializeToElement(new { });
-        var tool = new RuntimeExecutionToolMaterial("reference", ResourceNamespace.Default, "reference", null, empty, null, true,
+        var tool = new RuntimeExecutionToolMaterial("reference", ResourceNamespace.Default, "reference", null, empty, null, requiresApproval,
             "fixture-provider", ResourceNamespace.Default, "reference")
         {
             Uid = Guid.NewGuid(),
@@ -33,7 +83,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             ContextPreparations = [new("reference", "fixture", tool, empty, "/text", 256)]
         };
         var material = new RuntimeRootFlowExecutionMaterial($"material-{runId}", "1.0", digest, Workspace,
-            tenant, principal, runId, "flow", "default", "1.0.0", "flow-definition", empty, empty,
+            tenant, principal, runId, "root", "default", "1.0", "sha256:root", empty, empty,
             [agent, agent with { ParticipantId = "other" }])
         {
             ContextParticipants = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
@@ -42,20 +92,22 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var execution = new RuntimeWorkerExecutionService(fixture.Service, new ContextFlowResolver(material),
             fixture.Operations, new(), fixture.LeaseGuards, new FixturePayloads(), fixture.Clock,
             executionStates: fixture.ExecutionStates);
-        var first = await execution.OpenStepExecutionAsync(firstWorker.Ownership, Guid.NewGuid(), runId, material.FlowVersion,
-            material.FlowDefinitionHash, "review", default);
-        await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() =>
-            execution.OpenTurnAsync(firstWorker.Ownership, Guid.NewGuid(), runId, first.Id, "other", default));
-        Assert.IsEmpty(await fixture.Service.ListToolInputsAsync(scope, runId, default, RuntimeAssignmentTargetKind.FlowRun));
-
-        var suspended = await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() =>
-            execution.OpenTurnAsync(firstWorker.Ownership, Guid.NewGuid(), runId, first.Id, "review", default));
-        Assert.AreEqual(RuntimeAssignmentErrorCodes.ExecutionSuspended, suspended.Code);
-        var approval = (await fixture.Service.ListToolInputsAsync(scope, runId, default, RuntimeAssignmentTargetKind.FlowRun)).Single();
-        await fixture.Service.RespondToToolInputAsync(scope, runId, approval.Id, principal, true, default, RuntimeAssignmentTargetKind.FlowRun);
+        var run = PreparedGraph(firstWorker.Assignment, principal);
+        var graph = run.DefinitionSnapshot.Graph!;
+        var participant = AwpAssignmentExecutorTests.AgentMaterial() with { ParticipantId = "review", AgentName = "reviewer" };
+        var first = Worker(firstWorker.Ownership);
+        await Assert.ThrowsExactlyAsync<AwpContextSuspendedException>(() =>
+            AwpAssignmentExecutorTests.ExecuteGraphAsync(graph, run.Input, first, runId, agentMaterial: participant));
+        Assert.IsEmpty(first.ModelRequests);
+        Assert.AreEqual(1, first.FlowToolInvocationCount);
+        var inputs = await fixture.Service.ListToolInputsAsync(scope, runId, default, RuntimeAssignmentTargetKind.FlowRun);
+        if (requiresApproval)
+            await fixture.Service.RespondToToolInputAsync(scope, runId, inputs.Single().Id, principal, true, default, RuntimeAssignmentTargetKind.FlowRun);
+        else
+            Assert.IsEmpty(inputs);
         var stored = (await fixture.Assignments.GetExactAsync(scope, firstWorker.Assignment.Id, default))!;
         var pending = stored.Value.DeferredBatch!.Calls.Single();
-        Assert.IsTrue(pending.Approval!.Decision!.Approved);
+        Assert.AreEqual(requiresApproval, pending.Approval?.Decision?.Approved == true);
         var now = fixture.Clock.GetUtcNow();
         var leased = pending with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
         Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(stored, leased, RuntimeAssignmentState.WaitingForTool, now, default));
@@ -65,12 +117,95 @@ public sealed partial class RuntimeWorkerAssignmentTests
 
         var secondWorker = await fixture.ClaimRequiredAsync();
         Assert.AreNotEqual(firstWorker.Ownership.WorkerId, secondWorker.Ownership.WorkerId);
-        var reopened = await execution.OpenStepExecutionAsync(secondWorker.Ownership, Guid.NewGuid(), runId, material.FlowVersion,
-            material.FlowDefinitionHash, "review", default);
-        Assert.AreNotEqual(first.Id, reopened.Id);
-        var resumed = await execution.OpenTurnAsync(secondWorker.Ownership, Guid.NewGuid(), runId, reopened.Id, "review", default);
-        Assert.AreEqual(reopened.Id, resumed.StepExecutionId);
+        var steps = first.Events.Where(item => item.Kind == AwpExecutionEventKind.StepCompleted)
+            .Select(item => new FlowStepRun
+            {
+                StepName = item.Location.FlowStep!.StepDefinitionId,
+                StepType = item.Location.FlowStep.StepType,
+                Status = FlowStepRunStatus.Succeeded,
+                Output = item.Payload!.Value.GetProperty("output"),
+                SelectedTransition = item.Payload.Value.GetProperty("selectedTransition").GetString()
+            }).ToArray();
+        var restored = RuntimeExecutionMaterialResolver.CompletedGraphSteps(secondWorker.Assignment, run with { Steps = steps });
+        var previous = restored!.Value.Deserialize<FlowStepRun[]>(JsonSerializerOptions.Web)!;
+        Assert.AreEqual("to-review", previous.Single(step => step.StepName == "notify").SelectedTransition);
+        Assert.ThrowsExactly<RuntimeExecutionMaterialException>(() =>
+            RuntimeExecutionMaterialResolver.CompletedGraphSteps(secondWorker.Assignment, run));
+
+        var (result, resumedWorker) = await AwpAssignmentExecutorTests.ExecuteGraphAsync(graph, run.Input,
+            Worker(secondWorker.Ownership), runId, agentMaterial: participant, completedSteps: previous);
+        Assert.AreEqual(0, resumedWorker.FlowToolInvocationCount);
+        Assert.HasCount(1, resumedWorker.ModelRequests);
+        Assert.AreEqual("found", result.Output?.GetProperty("answer").GetString());
+        var completed = (await fixture.Assignments.GetExactAsync(scope, secondWorker.Assignment.Id, default))!.Value;
+        var reviews = completed.StepExecutions.Where(step => step.StepDefinitionId == "review").ToArray();
+        Assert.HasCount(2, reviews);
+        Assert.AreNotEqual(reviews[0].Id, reviews[1].Id);
+        Assert.AreEqual(reviews[1].Id, completed.Turns.Single().StepExecutionId);
         Assert.AreEqual(0, fixture.Operations.ToolInvocations);
+
+        AwpAssignmentExecutorTests.GraphHandler Worker(RuntimeAssignmentOwnershipProof proof) => new(AwpAssignmentExecutorTests.TestNow)
+        {
+            OpenRuntimeStepAsync = async (request, token) =>
+            {
+                var step = await execution.OpenStepExecutionAsync(proof, Guid.NewGuid(), request.FlowRunId, request.FlowVersion,
+                    request.FlowDefinitionHash, request.StepDefinitionId, token);
+                return new(AwpAssignmentExecutorTests.TestNow, new(step.FlowRunId, step.FlowVersion, step.FlowDefinitionHash,
+                    step.StepDefinitionId, step.StepName, step.StepType, step.DefinitionPosition, new(step.Id)));
+            },
+            OpenRuntimeTurnAsync = async (request, token) =>
+            {
+                var stepId = request.FlowStep!.StepExecutionId.Value;
+                await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() =>
+                    execution.OpenTurnAsync(proof, Guid.NewGuid(), request.RunId, stepId, "other", token));
+                if (proof == firstWorker.Ownership)
+                    Assert.IsEmpty(await fixture.Service.ListToolInputsAsync(scope, runId, token, RuntimeAssignmentTargetKind.FlowRun));
+                try
+                {
+                    var turn = await execution.OpenTurnAsync(proof, Guid.NewGuid(), request.RunId, stepId, request.ParticipantId, token);
+                    return new(AwpAssignmentExecutorTests.TestNow, new(new(turn.Id), new(new(turn.AttemptId), turn.AttemptNumber), turn.ParticipantId));
+                }
+                catch (RuntimeAssignmentException exception) when (exception.Code == RuntimeAssignmentErrorCodes.ExecutionSuspended)
+                {
+                    return null;
+                }
+            }
+        };
+    }
+
+    private static FlowRun PreparedGraph(RuntimeWorkerAssignment assignment, Guid principal)
+    {
+        var flow = new FlowId("root", ResourceNamespace.Default);
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps =
+            [
+                new InputFlowStepDefinition { Name = "input" },
+                new ToolFlowStepDefinition { Name = "notify", Tool = new("notification.send") },
+                new AgentFlowStepDefinition { Name = "review", Agent = new("reviewer") },
+                new OutputFlowStepDefinition { Name = "output", OutputMapping = JsonSerializer.SerializeToElement("${steps.notify.output}") }
+            ],
+            Transitions =
+            [
+                new("to-notify", "input", "completed", "notify"),
+                new("to-review", "notify", "success", "review"),
+                new("to-output", "review", "success", "output")
+            ]
+        };
+        return new()
+        {
+            Id = assignment.TargetRunId,
+            FlowId = flow,
+            FlowVersion = "1.0",
+            DefinitionHash = "sha256:root",
+            Scope = new(assignment.TenantId, Workspace, principal),
+            Input = JsonSerializer.SerializeToElement(new { }),
+            CreatedAt = assignment.CreatedAt,
+            DefinitionSnapshot = new(assignment.ExecutionScopeRef, flow, "1.0", null,
+                new DirectFlowDefinition(new(FlowTargetKind.Agent, "unused")), new Dictionary<string, string>(),
+                assignment.CreatedAt, graph, "sha256:root")
+        };
     }
 
     private sealed class ContextFlowResolver(RuntimeRootFlowExecutionMaterial material) : IRuntimeExecutionMaterialResolver
@@ -83,6 +218,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
 
         public Task<RuntimeFlowStepMaterial> ResolveStepAsync(RuntimeWorkerAssignment assignment,
             string flowRunId, string flowVersion, string flowDefinitionHash, string stepDefinitionId, CancellationToken cancellationToken) =>
-            Task.FromResult(new RuntimeFlowStepMaterial(flowRunId, flowVersion, flowDefinitionHash, stepDefinitionId, stepDefinitionId, "agent", 0));
+            Task.FromResult(new RuntimeFlowStepMaterial(flowRunId, flowVersion, flowDefinitionHash, stepDefinitionId, stepDefinitionId,
+                stepDefinitionId switch { "input" => "input", "notify" => "tool", "output" => "output", _ => "agent" }, 0));
     }
 }

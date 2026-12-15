@@ -242,7 +242,9 @@ public sealed class WorkspacePackResourceCatalog(
         PackBindingTargetKind targetKind,
         CancellationToken token) where T : Resource
     {
-        var stored = await store.GetAsync<T>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), token);
+        var stored = key.BindingScope is { } scope
+            ? await store.GetExactAsync<T>(new(scope, key.NamespaceValue, key.Kind, key.Name), token)
+            : await store.GetAsync<T>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), token);
         if (stored is null) return null;
         var displayName = stored.Value switch
         {
@@ -420,8 +422,13 @@ public sealed class WorkspacePackResourceCatalog(
         if (stored is null) return null;
         var profile = stored.Value;
         var target = profile.Definition.Storage.Storage;
-        var binding = BindingDependency(new(target.Name, target.ScopeRef, target.Namespace), profile.Namespace,
-            StorageResourceKinds.Storage, PackBindingTargetKind.Storage, "storage");
+        var binding = new PackCompositionDependency
+        {
+            Target = new(StorageResourceKinds.Storage, target.Name, target.Namespace) { BindingScope = target.ScopeRef },
+            Relationship = "storage",
+            Mode = PackCompositionDependencyMode.Binding,
+            BindingTargetKind = PackBindingTargetKind.Storage
+        };
         return new(StoreProfileItem(profile) with { DependencyCount = 1 }, [binding]);
     }
 

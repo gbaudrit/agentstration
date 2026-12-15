@@ -1647,6 +1647,7 @@ public sealed class DependencyTests
             "tests/RuntimeTestFixtures/RuntimeExecutionScopePersistenceTests.Fixture.cs" or
             "tests/RuntimeTestFixtures/ToolExecutionLifecycleTests.Fixture.cs" =>
                 project is "Agentstration.Runtime.Tests" or "Agentstration.Runtime.Integration.Tests",
+            "tests/RuntimeTestFixtures/AwpAssignmentExecutorTests.Fixture.cs" or
             "tests/RuntimeTestFixtures/AwpWorkerClientTests.Fixture.cs" =>
                 project is "Agentstration.Awp.Tests" or "Agentstration.Runtime.Integration.Tests",
             "tests/ExtensionTestFixtures/GitSourceConfigurationFixture.cs" =>

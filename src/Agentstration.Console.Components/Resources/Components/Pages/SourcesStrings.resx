@@ -20,6 +20,7 @@
   <data name="BindingTargetKind.ModelProvider" xml:space="preserve"><value>Model provider</value></data>
   <data name="BindingTargetKind.RuntimeProfile" xml:space="preserve"><value>Runtime profile</value></data>
   <data name="BindingTargetKind.ExtensionRegistration" xml:space="preserve"><value>Extension registration</value></data>
+  <data name="BindingTargetKind.Parameter" xml:space="preserve"><value>Parameter</value></data>
   <data name="BindingTargetKind.Secret" xml:space="preserve"><value>Secret</value></data>
   <data name="PackResourceCount.One" xml:space="preserve"><value>{0} resource</value></data>
   <data name="PackResourceCount.Many" xml:space="preserve"><value>{0} resources</value></data>
@@ -102,4 +103,8 @@
   <data name="Disabled" xml:space="preserve"><value>Disabled</value></data>
   <data name="PackPreviewMismatch" xml:space="preserve"><value>The returned Pack does not match the requested Source selection. Refresh the preview before continuing.</value></data>
   <data name="BindingTargetKind.Storage" xml:space="preserve"><value>Storage</value></data>
+  <data name="BindingTargetKind.DataSource" xml:space="preserve"><value>Data Source</value></data>
+  <data name="BindingTargetKind.KnowledgeBinding" xml:space="preserve"><value>Knowledge binding</value></data>
+  <data name="BindingTargetKind.StoreProfile" xml:space="preserve"><value>Store profile</value></data>
+  <data name="NoBindingTarget" xml:space="preserve"><value>No available target in this scope</value></data>
 </root>

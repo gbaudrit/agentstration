@@ -112,15 +112,6 @@
         };
         return path is null ? null : ConsoleResourceUrls.WithOwnerScope(ResourceOwnershipContext.PreserveNavigation(path, Services), owner) + "#definition/configuration";
     }
-    private string BindingKindLabel(PackBindingTargetKind kind) => kind switch
-    {
-        PackBindingTargetKind.Secret => T("Binding.Secret"),
-        PackBindingTargetKind.Parameter => T("Binding.Parameter"),
-        PackBindingTargetKind.ModelProvider => T("Binding.ModelProvider"),
-        PackBindingTargetKind.RuntimeProfile => T("Binding.RuntimeProfile"),
-        PackBindingTargetKind.ExtensionRegistration => T("Binding.ExtensionRegistration"),
-        PackBindingTargetKind.Storage => T("Binding.Storage"),
-        _ => T("Binding.ModelProfile")
-    };
+    private string BindingKindLabel(PackBindingTargetKind kind) => T($"Binding.{kind}");
 
 }

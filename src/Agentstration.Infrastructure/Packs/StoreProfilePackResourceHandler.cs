@@ -18,12 +18,12 @@ internal sealed class StoreProfilePackResourceHandler(StoreProfileManagementServ
     public async Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken ct)
     {
         var declaration = Read(resource);
-        var archiveEntry = allResources.Single(item => item.Path == resource.Path);
-        if (!archiveEntry.Manifest.TryGetProperty("definition", out var definition)
-            || !definition.TryGetProperty("storage", out var selector)
-            || selector.ValueKind != JsonValueKind.Object || !selector.TryGetProperty("binding", out _))
-            throw Invalid("The Pack must declare an operator-selected Storage binding.");
-        if (declaration.Publication is { } version) SchemaManagementService.ValidatePublicationVersion(version);
+        if (declaration.Publication is { } version)
+        {
+            if (!declaration.Definition.Enabled)
+                throw Invalid("A disabled Store profile cannot be published.");
+            SchemaManagementService.ValidatePublicationVersion(version);
+        }
         if (declaration.Definition.Options.ValueKind != JsonValueKind.Object)
             throw Invalid("A Store profile requires an object of provider options.");
         if (declaration.Definition.Storage.ScopeRef is null && declaration.Definition.Storage.Name.StartsWith("binding-", StringComparison.Ordinal))
@@ -76,9 +76,13 @@ internal sealed class StoreProfilePackResourceHandler(StoreProfileManagementServ
         var saved = etag is null
             ? await profiles.CreateAsync(new(resource.Name, configured, scope, ns), ct)
             : await profiles.UpdateAsync(scope, ns, resource.Name, configured, etag, ct);
-        if (declaration.Publication is { } version)
-            await profiles.PublishAsync(scope, ns, resource.Name, version, saved.ETag, ct);
         return new() { Name = resource.Name, Namespace = ns, Kind = Kind, Path = resource.Path, VersionToken = saved.ETag };
+    }
+
+    public async Task PublishAsync(PackResourceDocument resource, ManagedPackResource saved, CancellationToken ct)
+    {
+        if (Read(resource).Publication is { } version)
+            await profiles.PublishAsync(scopes.DefaultScopeRef(Kind), saved.Namespace, saved.Name, version, saved.VersionToken, ct);
     }
 
     private async Task<(StoreProfileProperties Definition, StoreProfileSnapshot Snapshot)> ResolveAsync(

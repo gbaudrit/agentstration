@@ -49,6 +49,7 @@ public static class ConsoleHostServiceCollectionExtensions
         services.Replace(ServiceDescriptor.Scoped<IConsoleContextSwitchResolver, ConsoleContextSwitchResolver>());
         services.Replace(ServiceDescriptor.Scoped<IResourceSearchProvider, ConsoleResourceSearchProvider>());
         services.AddAgentstrationFlowDesigner();
+        services.AddScoped<PackInformationTargets>();
         services.AddScoped<PlatformDashboardService>();
         services.Replace(ServiceDescriptor.Scoped<IPlatformStatusProvider>(provider => provider.GetRequiredService<PlatformDashboardService>()));
         services.AddScoped<IFlowDesignerBackend, FlowDesignerBackend>();
@@ -91,6 +92,7 @@ public static class ConsoleHostServiceCollectionExtensions
         AddClient<ToolSetsApiClient, IToolSetsClient>(services, configured.ManagementApi);
         AddClient<KnowledgeSourcesApiClient, IKnowledgeSourcesClient>(services, configured.ManagementApi);
         AddClient<KnowledgeDefinitionsApiClient, KnowledgeDefinitionsApiClient>(services, configured.ManagementApi);
+        AddClient<DataSourcesApiClient, IDataSourcesClient>(services, configured.ManagementApi);
         AddClient<ArtifactsApiClient, IArtifactsClient>(services, configured.ManagementApi);
         AddClient<ToolCategoriesApiClient, IToolCategoriesClient>(services, configured.ManagementApi);
         AddClient<ToolDefinitionsApiClient, IToolDefinitionsClient>(services, configured.ManagementApi);

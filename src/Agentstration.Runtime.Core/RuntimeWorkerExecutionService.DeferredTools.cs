@@ -64,7 +64,7 @@ public sealed partial class RuntimeWorkerExecutionService
         var agent = material switch
         {
             RuntimeDirectAgentExecutionMaterial materialRun => materialRun.Agent,
-            RuntimeRootFlowExecutionMaterial flow when workflow => flow.Agents.SingleOrDefault(value => value.ParticipantId == turn?.ParticipantId),
+            RuntimeRootFlowExecutionMaterial flow when workflow => RequireFlowParticipant(flow, assigned, turn?.StepExecutionId, turn?.ParticipantId),
             _ => null
         };
         if (turn is null || agent is null || turn.ParticipantId != agent.ParticipantId || turn.RunId != material.RunId

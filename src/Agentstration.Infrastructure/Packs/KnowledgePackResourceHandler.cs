@@ -19,7 +19,11 @@ internal sealed class KnowledgePackResourceHandler(KnowledgeDefinitionService kn
         var declaration = Read(resource);
         KnowledgeDefinitionService.ValidateDefinition(declaration.Definition);
         if (declaration.Publication is { } version)
+        {
+            if (!declaration.Definition.Enabled)
+                throw new PackValidationException("knowledge_definition_disabled", "A disabled Knowledge definition cannot be published.");
             SchemaManagementService.ValidatePublicationVersion(version);
+        }
         return Task.CompletedTask;
     }
 
@@ -66,9 +70,13 @@ internal sealed class KnowledgePackResourceHandler(KnowledgeDefinitionService kn
         var saved = etag is null
             ? await knowledge.CreateAsync(new(resource.Name, declaration.Definition, address.ScopeRef, ns), ct)
             : await knowledge.UpdateAsync(address, declaration.Definition, etag, ct);
-        if (declaration.Publication is { } version)
-            await knowledge.PublishAsync(address, version, saved.ETag, ct);
         return new() { Name = resource.Name, Namespace = ns, Kind = Kind, Path = resource.Path, VersionToken = saved.ETag };
+    }
+
+    public async Task PublishAsync(PackResourceDocument resource, ManagedPackResource saved, CancellationToken ct)
+    {
+        if (Read(resource).Publication is { } version)
+            await knowledge.PublishAsync(Address(saved.Namespace, saved.Name), version, saved.VersionToken, ct);
     }
 
     private async Task ValidateRetainedPublicationAsync(ScopedResourceAddress address, string version,

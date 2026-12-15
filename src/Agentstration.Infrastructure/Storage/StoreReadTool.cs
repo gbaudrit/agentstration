@@ -131,7 +131,7 @@ internal sealed class StoreReadToolExecution(IStorageContentGateway content, Str
             throw Unavailable("store_tool_target_unavailable");
         var bindings = store.Producers.Where(item => item.Configuration.Scope.EntitySetUid is null
             || item.Configuration.Scope.EntitySetUid == entitySet.Uid).Take(2).ToArray();
-        if (bindings is not [{ Publication: { } publication } binding])
+        if (bindings is not [{ Publication: { AdditionalReceipts.Count: 0 } publication } binding])
             throw Unavailable("store_tool_publication_unavailable");
         await producers.RequireProducerAsync(binding.Configuration.Producer, consumer.ConsumerScopeRef, ct);
         var result = await structured.ExecuteAsync(new(store, revision, entitySet), consumer, "query", null, null, false,

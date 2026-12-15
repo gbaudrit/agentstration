@@ -10,9 +10,38 @@ public sealed class LocalStorageObjectProvider(LocalStoragePaths paths, TimeProv
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly StorageContentOptions limits = options ?? new();
+    private string? AllocationMarker { get; init; }
     private sealed record Entry(AscProviderObject Item, byte[] Content);
     private sealed record Receipt(string Fingerprint, AscProviderObject Item, DateTimeOffset Expires);
     private sealed record State(Dictionary<string, Entry> Objects, Dictionary<string, Receipt> Receipts);
+
+    internal LocalStorageObjectProvider BindAllocation(StorageRevisionReference partition, string configurationDigest) =>
+        new(paths, clock, limits) { AllocationMarker = Marker(partition, configurationDigest) };
+
+    internal static string Marker(StorageRevisionReference partition, string digest) => $"{partition.StorageUid:N}:{digest}";
+    internal static string MarkerPath(string directory) => LocalStoragePaths.Checked(Path.Combine(directory, "store-configuration.json"));
+    internal static string ContentPath(string directory) => LocalStoragePaths.Checked(Path.Combine(directory, "objects.json"));
+    internal static async Task<bool> MatchesAsync(string path, string marker, CancellationToken ct) =>
+        File.Exists(path) && new FileInfo(LocalStoragePaths.Checked(path)).Length == marker.Length && await File.ReadAllTextAsync(path, ct) == marker;
+
+    // Managed partitions are created exclusively by store.ensure. A direct Storage still allocates lazily.
+    private string WriteDirectory(StorageRevisionReference storage)
+    {
+        if (AllocationMarker is null) return paths.EnsureDirectoryFor(storage);
+        var directory = paths.DirectoryFor(storage);
+        AscValidation.Require(Directory.Exists(directory), "provider_unavailable", "The Store allocation is missing.");
+        return directory;
+    }
+
+    internal static async Task<bool> InitializeAsync(string directory, CancellationToken ct)
+    {
+        var empty = new State(new(StringComparer.Ordinal), new(StringComparer.Ordinal));
+        var path = ContentPath(directory);
+        // A crash before publishing the allocation marker can leave the initial empty state.
+        if (File.Exists(path)) return await MatchesAsync(path, JsonSerializer.Serialize(empty, Json), ct);
+        await CommitAsync(directory, empty, ct);
+        return true;
+    }
 
     public async Task<AscProviderObject> WriteAsync(StorageRevisionReference storage, AscAccessContext context,
         LocalContentWrite request, CancellationToken cancellationToken)
@@ -21,7 +50,7 @@ public sealed class LocalStorageObjectProvider(LocalStoragePaths paths, TimeProv
         AscValidation.Require(context.Policy.CanWrite, "forbidden", "Write is not authorized.");
         AscValidation.Require(request.Content.Length <= Math.Min(context.Policy.MaxWriteBytes, Math.Min(limits.MaximumWriteBytes, limits.MaximumObjectBytes)), "limit_exceeded", "Write limit exceeded.");
         request = request with { Content = request.Content.ToArray() };
-        var directory = paths.EnsureDirectoryFor(storage);
+        var directory = WriteDirectory(storage);
         await using var lease = await LockAsync(directory, cancellationToken);
         // Validate again after waiting for another process, at the commit boundary.
         AscValidation.RequestId(request.RequestId);
@@ -58,7 +87,7 @@ public sealed class LocalStorageObjectProvider(LocalStoragePaths paths, TimeProv
     {
         Validate(storage, context);
         AscValidation.DemandKey(context, exact.Key);
-        var directory = paths.EnsureDirectoryFor(storage);
+        var directory = WriteDirectory(storage);
         await using var lease = await LockAsync(directory, cancellationToken);
         var state = await ReadStateAsync(directory, cancellationToken);
         if (!state.Objects.TryGetValue(exact.Key, out var entry)) return true;
@@ -107,8 +136,11 @@ public sealed class LocalStorageObjectProvider(LocalStoragePaths paths, TimeProv
     private async Task<State> ReadStateAsync(string directory, CancellationToken cancellationToken)
     {
         AscValidation.Require(!File.Exists(RetiredPath(directory)), "forbidden", "The Store allocation has been retired.");
-        var path = LocalStoragePaths.Checked(Path.Combine(directory, "objects.json"));
-        if (!File.Exists(path)) return new(new(StringComparer.Ordinal), new(StringComparer.Ordinal));
+        var path = ContentPath(directory);
+        if (AllocationMarker is { } marker)
+            AscValidation.Require(await MatchesAsync(MarkerPath(directory), marker, cancellationToken) && File.Exists(path),
+                "provider_unavailable", "The original Store allocation is unavailable.");
+        else if (!File.Exists(path)) return new(new(StringComparer.Ordinal), new(StringComparer.Ordinal));
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
             65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         // The byte quota counts decoded content; state also contains base64 and bounded metadata/receipts.
@@ -132,7 +164,7 @@ public sealed class LocalStorageObjectProvider(LocalStoragePaths paths, TimeProv
 
     private static async Task CommitAsync(string directory, State state, CancellationToken cancellationToken)
     {
-        var destination = LocalStoragePaths.Checked(Path.Combine(directory, "objects.json"));
+        var destination = ContentPath(directory);
         var temporary = LocalStoragePaths.Checked(Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp"));
         try
         {

@@ -174,7 +174,9 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 var total = prepared.Sum(item => item.Receipt.Count);
                 foreach (var (item, receipt) in prepared)
                 {
-                    await ingestion!.SealAsync(plan, receipt, projection.Uid, projection.CreatedAt, cancellationToken);
+                    // Only the completed Projection can advance the producer head, after every
+                    // publication has been retained, registered and attached to its Snapshot.
+                    await ingestion!.SealAsync(plan, receipt, cancellationToken);
                     var reference = await ingestion.RetainAsync(plan, receipt, cancellationToken);
                     result.Add(new()
                     {

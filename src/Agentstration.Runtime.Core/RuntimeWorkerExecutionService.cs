@@ -60,48 +60,42 @@ public sealed partial class RuntimeWorkerExecutionService(
         CancellationToken cancellationToken)
     {
         var authorization = await assignments.AuthorizeAsync(proof, cancellationToken);
-        IReadOnlyList<string> participants;
         RuntimeExecutionMaterial selectedMaterial;
+        RuntimeExecutionAgentMaterial selected;
         if (authorization.Assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
         {
             selectedMaterial = await GetMaterialAsync(proof, cancellationToken);
-            participants = ["agent"];
-        }
-        else if (stepExecutionId is { } flowStepId)
-        {
-            var step = authorization.Assignment.StepExecutions.SingleOrDefault(value => value.Id == flowStepId && value.FlowRunId == runId)
-                ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The step is unavailable to this Run.");
-            var flowMaterial = await materials.ResolveFlowRunAsync(authorization.Assignment, step.FlowRunId, cancellationToken);
-            participants = flowMaterial.Agents.Select(value => value.ParticipantId).ToArray();
-            if (flowMaterial.Agents.Any(agent => agent.ContextPreparations.Count > 0) && participantId is not null
-                && !(flowMaterial.ContextParticipants.TryGetValue(step.StepDefinitionId, out var allowed) && allowed.Contains(participantId, StringComparer.Ordinal)))
-                throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The participant is not authorized for this step.");
-            selectedMaterial = flowMaterial;
+            if (selectedMaterial is not RuntimeDirectAgentExecutionMaterial direct || direct.RunId != runId
+                || participantId is not null && participantId != direct.Agent.ParticipantId)
+                throw InvalidParticipant();
+            selected = direct.Agent;
         }
         else
         {
-            selectedMaterial = await GetMaterialAsync(proof, cancellationToken);
-            participants = (selectedMaterial as RuntimeRootFlowExecutionMaterial)?.Agents
-                .Select(value => value.ParticipantId).ToArray() ?? [];
+            var step = authorization.Assignment.StepExecutions.SingleOrDefault(value => value.Id == stepExecutionId && value.FlowRunId == runId)
+                ?? throw InvalidParticipant();
+            var flow = await materials.ResolveFlowRunAsync(authorization.Assignment, step.FlowRunId, cancellationToken);
+            selected = RequireFlowParticipant(flow, authorization.Assignment, step.Id, participantId);
+            selectedMaterial = flow;
         }
-        if (participantId is not null && !participants.Contains(participantId, StringComparer.Ordinal))
-            throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The participant is not present in the assigned execution material.");
-        if (authorization.Assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun && stepExecutionId is null)
-            throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "A Flow Turn must belong to a server-authorized StepExecution.");
-        var selected = selectedMaterial switch
-        {
-            RuntimeDirectAgentExecutionMaterial direct => direct.Agent,
-            RuntimeRootFlowExecutionMaterial flow => flow.Agents.SingleOrDefault(value => value.ParticipantId == participantId),
-            _ => null
-        };
-        if (selected is not null && selected.ContextPreparations.Count > 0)
-        {
-            if (selectedMaterial.RunId != runId)
-                throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "Context preparation must use the authorized Run.");
+        if (selected.ContextPreparations.Count > 0)
             await PrepareContextAsync(proof, authorization.Assignment, selectedMaterial, selected, stepExecutionId, cancellationToken);
-        }
         return await assignments.OpenTurnAsync(proof, commandId, runId, stepExecutionId, participantId, cancellationToken);
     }
+
+    internal static RuntimeExecutionAgentMaterial RequireFlowParticipant(RuntimeRootFlowExecutionMaterial flow,
+        RuntimeWorkerAssignment assignment, Guid? stepId, string? participantId)
+    {
+        var step = assignment.StepExecutions.SingleOrDefault(value => value.Id == stepId && value.FlowRunId == flow.RunId);
+        if (participantId is null || step is null || step.FlowVersion != flow.FlowVersion || step.FlowDefinitionHash != flow.FlowDefinitionHash
+            || !flow.ContextParticipants.TryGetValue(step.StepDefinitionId, out var allowed)
+            || !allowed.Contains(participantId, StringComparer.Ordinal))
+            throw InvalidParticipant();
+        return flow.Agents.SingleOrDefault(agent => agent.ParticipantId == participantId) ?? throw InvalidParticipant();
+    }
+
+    private static RuntimeExecutionMaterialException InvalidParticipant() =>
+        new("execution_coordinate_invalid", "The participant is not authorized for this execution step.");
 
     public Task<RuntimeAssignmentEventAppendResult> AppendEventsAsync(
         RuntimeAssignmentOwnershipProof proof,
@@ -406,7 +400,7 @@ public sealed partial class RuntimeWorkerExecutionService(
         var agent = material switch
         {
             RuntimeDirectAgentExecutionMaterial direct when string.Equals(direct.Agent.ParticipantId, participantId, StringComparison.Ordinal) => direct.Agent,
-            RuntimeRootFlowExecutionMaterial flow => flow.Agents.SingleOrDefault(value => string.Equals(value.ParticipantId, participantId, StringComparison.Ordinal)),
+            RuntimeRootFlowExecutionMaterial flow => RequireFlowParticipant(flow, authorization.Assignment, turn.StepExecutionId, participantId),
             _ => null
         } ?? throw new RuntimeExecutionMaterialException("participant_not_authorized", "The participant is not present in the assigned execution material.");
         return (authorization, material, agent);

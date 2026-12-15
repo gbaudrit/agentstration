@@ -94,8 +94,9 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
             return await ObserveReadyAsync(current.Value, key.Installation, profile, ct);
         }
 
-        return await scopes.WriteAsync(current.Value, owner, AuthorizationPermissions.ResourcesWrite,
+        var reconciled = await scopes.WriteAsync(current.Value, owner, AuthorizationPermissions.ResourcesWrite,
             token => ReconcileAsync(current, key.Installation, profile, token), ct);
+        return reconciled.Value;
     }
 
     public async Task<StoredResource<StoreResource>> ReconcileManualAsync(StoredResource<StoreResource> current, CancellationToken ct)
@@ -106,9 +107,8 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
         var owner = store.ScopeRef!.Value;
         var profile = await profiles.ResolveAsync(exact, new StorageResolutionContext(owner, store.Address), ct);
         var scope = await installation.ReadAsync(ct);
-        _ = await scopes.WriteAsync(store, owner, AuthorizationPermissions.ResourcesWrite,
+        return await scopes.WriteAsync(store, owner, AuthorizationPermissions.ResourcesWrite,
             token => ReconcileAsync(current, scope, profile.Snapshot, token), ct);
-        return await stores.GetAsync(owner, store.Namespace, store.Name, ct);
     }
 
     public async Task<(InstallationUid Installation, StoreResource Store, StoreProfileSnapshot Profile)> ResolveContentAsync(
@@ -180,18 +180,24 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
         return stored;
     }
 
-    private async Task<StoreResource> ReconcileAsync(StoredResource<StoreResource> current, InstallationUid identity,
+    private async Task<StoredResource<StoreResource>> ReconcileAsync(StoredResource<StoreResource> current, InstallationUid identity,
         StoreProfileSnapshot profile, CancellationToken ct)
     {
         var store = current.Value;
         var intent = store.Provisioning!;
         var scope = store.ScopeRef!.Value;
-        if (store.Status.ProvisioningState == ProvisioningState.Succeeded)
-            return await ObserveReadyAsync(store, identity, profile, ct);
         if (store.Status.ProvisioningState is ProvisioningState.Deleting or ProvisioningState.Canceled
             || intent.Observation is "previous-allocation-unavailable" or "configuration-conflict"
             || intent.RetryAfter > clock.GetUtcNow())
-            return store;
+            return current;
+
+        // The persisted observation distinguishes an uncertain inspection from an uncertain initial ensure.
+        // Only re-inspect an allocation that has already been ready, even after a restart.
+        if (store.Status.ProvisioningState == ProvisioningState.Succeeded || intent.Observation == "inspection-uncertain")
+        {
+            var observed = await ObserveReadyAsync(store, identity, profile, ct);
+            return observed == store ? current : await resources.PutExactAsync(scope, observed, current.ETag, false, ct);
+        }
 
         StoredResource<StoreResource> admitted;
         try
@@ -225,29 +231,31 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
             throw BorrowUnavailable();
         if (!HasInspection(profile)) return store;
         var observation = await allocation.InspectAsync(identity, store, profile, ct);
-        if (observation is StoreAllocationObservation.Ready) return store;
-        // A previously successful reservation never goes through ensure again.
+        var (state, reason) = observation switch
+        {
+            StoreAllocationObservation.Ready => (ProvisioningState.Succeeded, "ready"),
+            StoreAllocationObservation.Missing or StoreAllocationObservation.Deleted => (ProvisioningState.Failed, "previous-allocation-unavailable"),
+            StoreAllocationObservation.Conflict => (ProvisioningState.Failed, "configuration-conflict"),
+            _ => (ProvisioningState.Accepted, "inspection-uncertain")
+        };
         return store with
         {
-            Status = store.Status with
-            {
-                ProvisioningState = observation is StoreAllocationObservation.Missing or StoreAllocationObservation.Conflict
-                ? ProvisioningState.Failed : ProvisioningState.Accepted
-            }
+            Status = store.Status with { ProvisioningState = state },
+            Provisioning = store.Provisioning! with { RetryAfter = null, Observation = reason }
         };
     }
 
-    private async Task<StoreResource> FinishAsync(StoredResource<StoreResource> admitted, ProvisioningState state,
+    private async Task<StoredResource<StoreResource>> FinishAsync(StoredResource<StoreResource> admitted, ProvisioningState state,
         string observation, DateTimeOffset? retry, CancellationToken ct)
     {
         var store = admitted.Value;
         try
         {
-            return (await resources.PutExactAsync(store.ScopeRef!.Value, store with
+            return await resources.PutExactAsync(store.ScopeRef!.Value, store with
             {
                 Status = store.Status with { ProvisioningState = state },
                 Provisioning = store.Provisioning! with { RetryAfter = retry, Observation = observation }
-            }, admitted.ETag, false, ct)).Value;
+            }, admitted.ETag, false, ct);
         }
         catch (ResourceConcurrencyException)
         {
@@ -255,10 +263,10 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
         }
     }
 
-    private async Task<StoreResource> ReloadAsync(StoreResource store, CancellationToken ct)
+    private async Task<StoredResource<StoreResource>> ReloadAsync(StoreResource store, CancellationToken ct)
     {
         var current = await resources.GetExactAsync<StoreResource>(new(store.ScopeRef!.Value, store.Namespace, store.Kind, store.Name), ct);
-        return current?.Value.Uid == store.Uid ? current.Value
+        return current?.Value.Uid == store.Uid ? current
             : throw new StoreException("store_binding_conflict", "The reserved Store is no longer available.", 409);
     }
 

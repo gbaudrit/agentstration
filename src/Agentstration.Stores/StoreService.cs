@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
@@ -155,7 +154,7 @@ public sealed partial class StoreService(
             var previous = (await ProfileManagement.ResolveAsync(current, consumer, token)).Snapshot;
             var next = (await ProfileManagement.ResolveAsync(reference, consumer, token)).Snapshot;
             if (previous.Storage != next.Storage || previous.StoreType != next.StoreType
-                || !JsonElement.DeepEquals(previous.Options, next.Options)
+                || StorageDigests.Schema(next.Options) != store.Provisioning?.ExpectedConfigurationDigest
                 || previous.Implementation.DeletionGuarantee > next.Implementation.DeletionGuarantee
                 || !previous.Implementation.Operations.All(next.Implementation.Operations.Contains)
                 || RequiresEnsure(previous) != RequiresEnsure(next))

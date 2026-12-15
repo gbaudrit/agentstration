@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject IPacksClient Client
 @inject ConsoleContextState Context
+@inject PackInformationTargets InformationTargets
 @inject IServiceProvider Services
 @inject NavigationManager Navigation
 @inject Microsoft.Extensions.Localization.IStringLocalizer<PackStrings> Localizer
@@ -139,11 +140,20 @@
                                                     <option value="@BindingValue(parameter.Name, parameter.Namespace, parameter.ScopeRef)">@parameter.Definition.DisplayName — @parameter.ScopeRef · @parameter.Namespace/@parameter.Name</option>
                                                 }
                                             }
-                                            else
+                                            else if (binding.TargetKind == PackBindingTargetKind.Secret)
                                             {
                                                 @foreach (var secret in secrets)
                                                 {
                                                     <option value="@BindingValue(secret.Resource.Name, secret.Resource.Namespace)">@secret.Resource.Definition.DisplayName — @secret.Resource.Namespace/@secret.Resource.Name (@T($"SecretStatus.{secret.ValueStatus}"))</option>
+                                                }
+                                            }
+                                            else
+                                            {
+                                                var targets = informationOptions.Choices(binding.TargetKind);
+                                                @if (targets.Count == 0) { <option disabled>@T("NoBindingTarget")</option> }
+                                                @foreach (var target in targets)
+                                                {
+                                                    <option value="@target.Key">@target.Label</option>
                                                 }
                                             }
                                         </ClearableSelect>

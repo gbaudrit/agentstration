@@ -72,8 +72,7 @@ public sealed class StoreProducerRefreshService(StoreService stores, StoreProduc
                     throw new StoreException("store_producer_refresh_stale", "The binding changed while the refresh ran.", 409);
                 var completed = active with
                 {
-                    Publication = publication is not null && (active.Publication is null || active.Publication.AcquiredAt <= publication.AcquiredAt)
-                        ? publication : active.Publication,
+                    Publication = StoreProducerPolicy.Latest(active.Publication, publication),
                     Failure = error,
                     RefreshUid = error == "refresh-pending" ? id : null,
                     RetryAfter = error == "refresh-pending" ? clock.GetUtcNow().AddSeconds(2) : null

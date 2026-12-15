@@ -76,7 +76,7 @@ public sealed class KnowledgeInstanceService(IInstallationIdentity installation,
                 var remaining = resolved.Units.Select(unit => unit.Store).OfType<BorrowedStoreReference>().ToHashSet();
                 foreach (var removed in previousInstance.Units.Select(unit => unit.Store).OfType<BorrowedStoreReference>()
                     .Distinct().Where(reference => !remaining.Contains(reference)))
-                    await retirement.ReleaseUseAsync(removed, resolved.Uid, token);
+                    await retirement.ReleaseReferenceAsync(removed, resolved.Uid, token);
             }
             return resolved;
         }, ct);
@@ -97,7 +97,7 @@ public sealed class KnowledgeInstanceService(IInstallationIdentity installation,
                     ? policy.RetainUntil : null;
                 var ready = resolved.Status.ProvisioningState == ProvisioningState.Succeeded && !(expiry <= clock.GetUtcNow());
                 if (ready && persist && resolved.Provisioning?.RequiresEnsure == true)
-                    await retirement.AcquireUseAsync(targetRef, consumer, new(stored.Value.Uid, expiry), token);
+                    await retirement.RetainReferenceAsync(targetRef, consumer, new(stored.Value.Uid, expiry), token);
                 var observation = previous with { Ready = ready, Store = targetRef };
                 if (persist)
                     stored = await RecordAsync(stored.Value, observation, token);
@@ -137,24 +137,61 @@ public sealed class KnowledgeInstanceService(IInstallationIdentity installation,
         {
             var instance = stored.Value;
             var (version, readiness) = await bindings.ValidateAsync(binding, token);
-            var prior = instance.Configuration.Units.ToDictionary(unit => unit.UnitUid);
             if (!readiness.CanInstantiate || version.KnowledgeUid != instance.ResolutionKey.FunctionalOwner.Uid
-                || binding.Definition.Policy != instance.Configuration.Policy || prior.Count != binding.Definition.Units.Count
+                || binding.Definition.Policy != instance.Configuration.Policy || instance.Configuration.Units.Count != binding.Definition.Units.Count
                 || readiness.Units.Count != instance.Units.Count
-                || readiness.Units.Any(unit => !instance.Units.Any(existing => existing.UnitUid == unit.UnitUid && existing.TargetKind == unit.Readiness))
-                || binding.Definition.Units.Any(unit => !prior.TryGetValue(unit.UnitUid, out var previous)
-                    || previous.ExistingStore != unit.ExistingStore || previous.DataSource != unit.DataSource
-                    || previous.StoreProfile != unit.StoreProfile || previous.StorePolicy != unit.StorePolicy))
-                throw Error("knowledge_instance_conflict", "This adoption would change an established target or partition.");
+                || readiness.Units.Any(unit => !instance.Units.Any(existing => existing.UnitUid == unit.UnitUid && existing.TargetKind == unit.Readiness)))
+                throw ChangedTarget();
             if (instance.BindingGeneration == binding.Generation) return stored;
+            var retained = await RetainedUnitsAsync(instance, binding, token);
             return await resources.PutExactAsync(bindingAddress.ScopeRef, instance with
             {
                 Configuration = binding.Definition,
+                Units = instance.Units.Select(unit => retained[unit.UnitUid]).ToArray(),
                 BindingGeneration = binding.Generation,
                 Generation = checked(instance.Generation + 1)
             }, etag, false, token);
         }, ct);
     }
+
+    private async Task<Dictionary<Guid, KnowledgeInstanceUnit>> RetainedUnitsAsync(KnowledgeInstanceResource instance,
+        KnowledgeBindingResource binding, CancellationToken ct)
+    {
+        var prior = instance.Configuration.Units.ToDictionary(unit => unit.UnitUid);
+        var retained = instance.Units.ToDictionary(unit => unit.UnitUid);
+        var scope = binding.ScopeRef!.Value;
+        foreach (var unit in binding.Definition.Units)
+        {
+            if (!prior.TryGetValue(unit.UnitUid, out var previous)) continue;
+            if (previous.ExistingStore != unit.ExistingStore || previous.DataSource != unit.DataSource || previous.StorePolicy != unit.StorePolicy)
+                throw ChangedTarget();
+            if (previous.StoreProfile == unit.StoreProfile) continue;
+
+            // Store adoption verifies compatibility. Follow it only on the already reserved
+            // target, even when an administrator is adopting on behalf of a Trigger.
+            if (unit.StoreProfile is null || previous.StoreProfile is null
+                || !retained.TryGetValue(unit.UnitUid, out var observed) || observed.Store is not { } target
+                || target.Address.ScopeRef != scope || target.Address.Namespace != binding.Namespace || target.Address.Kind != StoreResourceKinds.Store)
+                throw ChangedTarget();
+            var store = (await resources.GetExactAsync<StoreResource>(target.Address, ct))?.Value;
+            if (store is null || store.Uid != target.Uid || store.Definition.ProfileVersion != unit.StoreProfile
+                || !store.Definition.Enabled || store.Status.ProvisioningState != ProvisioningState.Succeeded
+                || store.Provisioning?.ResolutionKey is not { } key || store.Provisioning.Policy != unit.StorePolicy
+                || key.Installation != instance.ResolutionKey.Installation || key.OwningScope != scope
+                || key.FunctionalOwner != new InstanceOwner(KnowledgeKinds.Binding, binding.Uid)
+                || key.BindingUid != unit.UnitUid || StoreBindingIdentity.AddressName(key) != target.Address.Name)
+                throw ChangedTarget();
+            var permission = await access.EvaluateAsync(new(store.Uid, scope, store.Namespace, store.Kind, store.Generation),
+                scope, ResourceAccessAction.Use, ct);
+            if (!permission.Allowed)
+                throw Error("knowledge_target_denied", "The exact unit target is unavailable to this scope.");
+            retained[unit.UnitUid] = observed with { StoreProfile = unit.StoreProfile };
+        }
+        return retained;
+    }
+
+    private static KnowledgeProjectionException ChangedTarget() =>
+        Error("knowledge_instance_conflict", "This adoption would change an established target or partition.");
 
     private async Task<UnitPlan[]> PlanAsync(KnowledgeBindingResource binding, KnowledgeBindingStatus status,
         StoreBindingResolutionContext evidence, CancellationToken ct)
@@ -213,12 +250,7 @@ public sealed class KnowledgeInstanceService(IInstallationIdentity installation,
                 if (!adopt || instance.Configuration.Policy != binding.Definition.Policy)
                     throw Error("knowledge_instance_adoption_required", "Explicit adoption of a compatible Knowledge binding is required.");
 
-                var oldUnits = instance.Configuration.Units.ToDictionary(unit => unit.UnitUid);
-                if (binding.Definition.Units.Any(unit => oldUnits.TryGetValue(unit.UnitUid, out var previous)
-                    && (previous.ExistingStore != unit.ExistingStore || previous.DataSource != unit.DataSource
-                        || previous.StoreProfile != unit.StoreProfile || previous.StorePolicy != unit.StorePolicy)))
-                    throw Error("knowledge_instance_conflict", "This adoption would redirect an established unit target.");
-                var retained = instance.Units.ToDictionary(unit => unit.UnitUid);
+                var retained = await RetainedUnitsAsync(instance, binding, ct);
                 var next = instance with
                 {
                     BindingGeneration = binding.Generation,

@@ -21,7 +21,8 @@ internal sealed class RuntimeKnowledgeAdmission(
     AgentManagementService agents, KnowledgeInstanceService knowledge, KnowledgeBindingService localBindings, KnowledgeContextProviderService contexts,
     IKnowledgeUnitOperationTools sources, StoreBindingService stores, IInstallationIdentity installation,
     IRuntimeExecutionStateStore executionStates, IRuntimeDeferredPayloadProtector protection, TimeProvider clock,
-    AgentKnowledgeBindings bindings, AgentPrivateStoreBindings privateStores, StoreBoundToolInvoker storeTools, StoreRetirementService retirement) : IRuntimeKnowledgeAdmission
+    AgentKnowledgeBindings bindings, AgentPrivateStoreBindings privateStores, StoreBoundToolInvoker storeTools, StoreRetirementService retirement,
+    StoreProducerRegistry producers) : IRuntimeKnowledgeAdmission
 {
     private const string StateType = "knowledge-admission";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -99,20 +100,7 @@ internal sealed class RuntimeKnowledgeAdmission(
             || local.SelectMany(use => use.Tools).Any(tool => tool.Contract.Tool.Definition.RequiresApproval))
             throw Invalid("bound_tool_approval_unavailable", "This assignment cannot execute an approval-required bound Tool.");
         if (existing is not null)
-        {
-            var retained = Read(existing, assignment, expectedPlan);
-            try
-            {
-                foreach (var exposure in retained.Contexts.Select(provider => provider.Tool.Exposure).OfType<RuntimeBoundToolExposure>()
-                    .DistinctBy(proof => proof.Resources["target"]))
-                    await storeTools.RequireReadyTargetAsync(exposure, ct);
-            }
-            catch (Exception exception) when (exception is StoreException or ToolResolutionException)
-            {
-                throw Invalid("required_context_unavailable", "A required context contribution is unavailable.");
-            }
-            return Apply(agent, retained);
-        }
+            return await ReauthorizeAsync(Read(existing, assignment, expectedPlan));
 
         var admittedTools = new List<AdmittedTool>();
         var preparations = new List<PreparedSource>();
@@ -135,8 +123,13 @@ internal sealed class RuntimeKnowledgeAdmission(
                 var definition = provider.Definition;
                 var unit = resolved.Units.Single(item => item.UnitUid == definition.UnitUid);
                 var alias = $"{use.Key}_{definition.Name}";
-                preparations.Add(new(alias, provider.Digest, Admit(alias, definition.Operation, provider.Source, Target(unit), consumer, runId,
-                    invocationId, agent.ParticipantId, use.Binding.Uid), definition.Arguments, definition.OutputPointer, definition.MaximumBytes));
+                var admitted = Admit(alias, definition.Operation, provider.Source, Target(unit), consumer, runId,
+                    invocationId, agent.ParticipantId, use.Binding.Uid);
+                var digest = admitted.Exposure is { } exposure
+                    ? ContextProducerAuthorization.Digest((await storeTools.RequireReadyTargetAsync(exposure, ct)).Producers)
+                    : null;
+                preparations.Add(new(alias, provider.Digest, admitted, definition.Arguments, definition.OutputPointer,
+                    definition.MaximumBytes, digest));
             }
         }
         foreach (var use in local)
@@ -169,7 +162,25 @@ internal sealed class RuntimeKnowledgeAdmission(
                 ?? throw Invalid("execution_binding_unavailable", "The protected admission receipt is unavailable.");
             receipt = Read(retained, assignment, expectedPlan);
         }
-        return Apply(agent, receipt);
+        return await ReauthorizeAsync(receipt);
+
+        async Task<RuntimeExecutionAgentMaterial> ReauthorizeAsync(AdmissionReceipt retained)
+        {
+            try
+            {
+                foreach (var source in retained.Contexts)
+                {
+                    if (source.Tool.Exposure is not { } exposure) continue;
+                    var store = await storeTools.RequireReadyTargetAsync(exposure, ct);
+                    await ContextProducerAuthorization.RequireAsync(producers, store.Producers, source.ProducerDigest, consumer, ct);
+                }
+            }
+            catch (Exception exception) when (exception is StoreException or ToolResolutionException)
+            {
+                throw Invalid("required_context_unavailable", "A required context contribution is unavailable.");
+            }
+            return Apply(agent, retained);
+        }
 
         async Task RetainForExecutionAsync(RuntimeBoundResourceReference target, bool managed)
         {
@@ -196,7 +207,8 @@ internal sealed class RuntimeKnowledgeAdmission(
     {
         Tools = [.. agent.Tools, .. receipt.Tools.Select(Material)],
         ContextPreparations = receipt.Contexts.Select(provider => new RuntimeContextPreparationMaterial(provider.Name, provider.Digest,
-            Material(provider.Tool), provider.Arguments, provider.OutputPointer, provider.MaximumBytes)).ToArray()
+            Material(provider.Tool), provider.Arguments, provider.OutputPointer, provider.MaximumBytes)
+        { ProducerDigest = provider.ProducerDigest }).ToArray()
     };
 
     private static RuntimeExecutionToolMaterial Material(AdmittedTool admitted) => admitted.Material with
@@ -238,6 +250,6 @@ internal sealed class RuntimeKnowledgeAdmission(
     private static RuntimeExecutionMaterialException Invalid(string code, string message) => new(code, message);
 
     private sealed record AdmittedTool(RuntimeExecutionToolMaterial Material, string CanonicalId, RuntimeBoundToolExposure? Exposure);
-    private sealed record PreparedSource(string Name, string Digest, AdmittedTool Tool, JsonElement Arguments, string OutputPointer, int MaximumBytes);
+    private sealed record PreparedSource(string Name, string Digest, AdmittedTool Tool, JsonElement Arguments, string OutputPointer, int MaximumBytes, string? ProducerDigest);
     private sealed record AdmissionReceipt(string Plan, IReadOnlyList<AdmittedTool> Tools, IReadOnlyList<PreparedSource> Contexts);
 }

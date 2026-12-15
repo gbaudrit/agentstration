@@ -315,8 +315,11 @@ internal sealed class StructuredContentIngestion(
         }
     }
 
-    private async Task RecordPublicationAsync(AcceptedStructuredIngestion plan, StoreProducerPublication publication, CancellationToken ct)
+    public async Task RecordPublicationAsync(AcceptedStructuredIngestion plan, StoreProducerPublication publication, CancellationToken ct)
     {
+        if (plan.ProducerRevision is not { } exact) throw ProducerChanged();
+        await RequireWriteAsync(ct);
+        await StoreProducerRegistry.RequireProducerAsync(identities, access, exact, Consumer(plan).ConsumerScopeRef, ct);
         var address = plan.Destination.Address;
         for (var attempt = 0; ; attempt++)
         {
@@ -325,8 +328,7 @@ internal sealed class StructuredContentIngestion(
             var binding = StoreProducerRegistry.DemandWrite(store, plan.Producer, plan.EntitySetUid, plan.Materialization);
             if (store.Uid != plan.Destination.Uid || binding is null || binding.Configuration.Producer != plan.ProducerRevision)
                 throw ProducerChanged();
-            if (binding.Publication is { } retained && (retained.AcquiredAt > publication.AcquiredAt
-                || retained.ExecutionUid == publication.ExecutionUid && retained.Digest == publication.Digest))
+            if (StoreProducerPolicy.Latest(binding.Publication, publication) == binding.Publication)
                 return;
             try
             {
