@@ -39,8 +39,14 @@ internal sealed class RuntimeToolInputsEndpoint : IRuntimeEndpoint
     internal static void MapFlow(IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/runtime/flow-runs");
-        group.MapGet("/{runId}/inputs", ListFlowAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
-        group.MapPost("/{runId}/inputs/{inputId:guid}/response", RespondFlowAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows);
+        group.MapGet("/{runId}/inputs", ListFlowAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanReadRuns)
+            .Produces<IReadOnlyList<RuntimeToolApprovalInput>>()
+            .WithSummary("List tool approval inputs for a Flow Run");
+        group.MapPost("/{runId}/inputs/{inputId:guid}/response", RespondFlowAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanRunFlows)
+            .Produces<RuntimeToolApprovalInput>(StatusCodes.Status202Accepted)
+            .WithSummary("Respond to a tool approval for a Flow Run");
     }
 
     private static Task<IResult> ListFlowAsync(string runId, string? scopeRef, RuntimeRunService runs,
