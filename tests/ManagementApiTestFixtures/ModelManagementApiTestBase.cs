@@ -234,7 +234,7 @@ public abstract class ModelManagementApiTestBase
             base.ConfigureWebHost(builder);
             builder.UseSetting("Agentstration:Authentication:DevelopmentGrantPlatformAdministrator", "true");
             builder.UseSetting("ConnectionStrings:ollama-extension", "Endpoint=http://127.0.0.1:1");
-            AwpTestWorker.Configure(builder);
+            AwpTestHostConfiguration.Configure(builder);
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<IModelProviderDiscovery>();
