@@ -214,6 +214,29 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
             Assert.IsEmpty((await gateway.ListAsync(firstTarget with { ManagedStore = null }, "", 10)).Objects);
         }
 
+        using var optionalInspection = await client.PostAsJsonAsync("/api/store-profiles", new CreateStoreProfileDefinitionRequest(
+            "binding-without-inspection", properties with
+            { Operations = properties.Operations.Where(item => item.Operation != "store.inspect").ToArray() }, ResourceScopeRef.Instance));
+        await Status(optionalInspection, HttpStatusCode.Created);
+        using var publishedWithoutInspection = await Send(client, HttpMethod.Post,
+            "/api/store-profiles/binding-without-inspection/versions/1.0.0?scopeRef=%2Finstance", null, optionalInspection.Headers.ETag!.ToString());
+        await Status(publishedWithoutInspection, HttpStatusCode.Created);
+        var withoutInspection = StoreProfileManagementService.Reference((await publishedWithoutInspection.Content.ReadFromJsonAsync<StoreProfileVersionResource>())!);
+        using var provisioned = await client.PostAsJsonAsync("/api/stores/bindings", request with { BindingUid = Guid.NewGuid(), Profile = withoutInspection });
+        await Status(provisioned, HttpStatusCode.OK);
+        var withoutObservation = (await provisioned.Content.ReadFromJsonAsync<StoreResource>())!;
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
+        {
+            var gateway = factory.Services.GetRequiredService<IStorageContentGateway>();
+            var address = new ScopedResourceAddress(ResourceScopeRef.Instance, withoutObservation.Namespace, withoutObservation.Kind, withoutObservation.Name);
+            var target = new StorageContentRequest(storage, new(ResourceScopeRef.Instance, withoutObservation.Address), new(Write: true))
+            { ManagedStore = new(address, withoutObservation.Uid) };
+            var deadline = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(1);
+            var data = Convert.ToBase64String(Encoding.UTF8.GetBytes("a Store with optional inspection"));
+            var item = await gateway.WriteAsync(target, new("write", deadline, "test.json", data));
+            Assert.AreEqual(data, (await gateway.ReadAsync(target, item.Reference, 0, 100)).ContentBase64);
+        }
+
         var retiringAddress = new ScopedResourceAddress(ResourceScopeRef.Instance, another.Namespace, another.Kind, another.Name);
         var use = new BorrowedStoreReference(retiringAddress, another.Uid);
         var grant = new StoreUseLease(Guid.NewGuid(), null);

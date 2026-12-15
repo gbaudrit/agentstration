@@ -13,7 +13,7 @@ internal sealed class StorePublicationQuery(StoreService spaces, StructuredStore
         StorageResolutionContext consumer, CancellationToken ct, Guid? readModelRevisionUid = null)
     {
         var (target, original) = await ResolveAsync(publication, readModelRevisionUid, ct);
-        return await storage.ExecuteAsync(target, consumer, null, Proof(publication), false, async (client, token) =>
+        return await storage.ExecuteAsync(target, consumer, "inspect", null, Proof(publication), false, async (client, token) =>
         {
             var proof = Proof(publication);
             var confirmed = await client.InspectAsync(new("inspect-publication", proof.Id, proof.Digest), token);
@@ -27,7 +27,7 @@ internal sealed class StorePublicationQuery(StoreService spaces, StructuredStore
         StorageResolutionContext consumer, CancellationToken ct)
     {
         var target = await spaces.ResolveAsync(reference, entitySetUid, ct);
-        return await storage.ExecuteAsync(target, consumer, null, null, false,
+        return await storage.ExecuteAsync(target, consumer, "describe", null, null, false,
             (client, _) => Task.FromResult(Describe(client.Description, target)), ct);
     }
 
@@ -35,7 +35,7 @@ internal sealed class StorePublicationQuery(StoreService spaces, StructuredStore
         StorageResolutionContext consumer, CancellationToken ct)
     {
         var (target, _) = await ResolveAsync(publication, null, ct);
-        return await storage.ExecuteAsync(target, consumer, null, Proof(publication), false,
+        return await storage.ExecuteAsync(target, consumer, "describe", null, Proof(publication), false,
             (client, _) => Task.FromResult(Describe(client.Description, target)), ct);
     }
 
@@ -94,7 +94,7 @@ internal sealed class StorePublicationQuery(StoreService spaces, StructuredStore
         StorageResolutionContext consumer, StorageDocumentQuery request, CancellationToken ct, Guid? readModelRevisionUid = null)
     {
         var (target, original) = await ResolveAsync(publication, readModelRevisionUid, ct);
-        return await storage.ExecuteAsync(target, consumer, null, Proof(publication), false, async (client, token) =>
+        return await storage.ExecuteAsync(target, consumer, "query", null, Proof(publication), false, async (client, token) =>
         {
             var proof = Proof(publication);
             var confirmed = await client.InspectAsync(new("inspect-publication", proof.Id, proof.Digest), token);
@@ -104,7 +104,7 @@ internal sealed class StorePublicationQuery(StoreService spaces, StructuredStore
             var page = await client.QueryAsync(new(request.RequestId, profile, request.Query, request.PageSize, request.Cursor), token);
             return new StorageDocumentPage(page.Documents.Select(record => new StorageDocumentValue(record.Id, record.Revision, record.Value)).ToArray(),
                 page.Groups, page.Cursor);
-        }, ct, original);
+        }, ct, original, requiredOperation: "inspect");
     }
 
     private async Task<(StoreModelTarget Target, StoreModelRevision? Original)> ResolveAsync(

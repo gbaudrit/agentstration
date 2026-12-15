@@ -69,10 +69,13 @@ public sealed partial class RuntimeWorkerExecutionService(
         }
         else if (stepExecutionId is { } flowStepId)
         {
-            var flowMaterial = await materials.ResolveFlowRunAsync(authorization.Assignment,
-                authorization.Assignment.StepExecutions.Single(value => value.Id == flowStepId).FlowRunId,
-                cancellationToken);
+            var step = authorization.Assignment.StepExecutions.SingleOrDefault(value => value.Id == flowStepId && value.FlowRunId == runId)
+                ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The step is unavailable to this Run.");
+            var flowMaterial = await materials.ResolveFlowRunAsync(authorization.Assignment, step.FlowRunId, cancellationToken);
             participants = flowMaterial.Agents.Select(value => value.ParticipantId).ToArray();
+            if (flowMaterial.Agents.Any(agent => agent.ContextPreparations.Count > 0) && participantId is not null
+                && !(flowMaterial.ContextParticipants.TryGetValue(step.StepDefinitionId, out var allowed) && allowed.Contains(participantId, StringComparer.Ordinal)))
+                throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The participant is not authorized for this step.");
             selectedMaterial = flowMaterial;
         }
         else

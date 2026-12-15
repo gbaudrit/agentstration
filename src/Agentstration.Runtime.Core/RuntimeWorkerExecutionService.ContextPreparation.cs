@@ -82,7 +82,9 @@ public sealed partial class RuntimeWorkerExecutionService
                 material.RunId,
                 agent.ParticipantId,
                 agent.RevisionUid,
-                stepId,
+                Step = stepId is { } id
+                    ? assignment.StepExecutions.Single(step => step.Id == id && step.FlowRunId == material.RunId).StepDefinitionId
+                    : null,
                 Sources = agent.ContextPreparations.Select(item => new { item.Name, item.Digest })
             })));
 

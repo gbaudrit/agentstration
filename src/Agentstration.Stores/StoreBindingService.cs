@@ -86,6 +86,14 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
             || current.Value.Definition.ProfileVersion != preview.Profile)
             throw new StoreException("store_binding_conflict", "This Store reservation uses a different profile or policy.", 409);
 
+        if (current.Value.Status.ProvisioningState == ProvisioningState.Succeeded)
+        {
+            var permission = await access.EvaluateAsync(new(current.Value.Uid, owner, current.Value.Namespace,
+                current.Value.Kind, current.Value.Generation), owner, ResourceAccessAction.Use, ct);
+            if (!permission.Allowed) throw BorrowUnavailable();
+            return await ObserveReadyAsync(current.Value, key.Installation, profile, ct);
+        }
+
         return await scopes.WriteAsync(current.Value, owner, AuthorizationPermissions.ResourcesWrite,
             token => ReconcileAsync(current, key.Installation, profile, token), ct);
     }
@@ -115,7 +123,7 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
             throw BorrowUnavailable();
         var identity = await installation.ReadAsync(ct);
         var profile = (await profiles.ResolveAsync(store.Definition.ProfileVersion!, consumer, ct)).Snapshot;
-        if (await allocation.InspectAsync(identity, store, profile, ct) != StoreAllocationObservation.Ready)
+        if (HasInspection(profile) && await allocation.InspectAsync(identity, store, profile, ct) != StoreAllocationObservation.Ready)
             throw new StoreException("store_allocation_unavailable", "The previously admitted Store allocation is unavailable.", 409);
         return (identity, store, profile);
     }
@@ -154,7 +162,7 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
         if (!snapshot.Implementation.Operations.Any(operation => operation.Profile == "asc.store/1" && operation.Operation == "store.ensure")
             || snapshot.Implementation.DeletionGuarantee < selection.Policy.MinimumRemoval)
             throw new StoreException("store_binding_capability_missing", "The profile cannot satisfy provisioning or removal for this binding.");
-        var target = new ScopedResourceAddress(owner, ResourceNamespace.Default, consumer.Kind, consumer.Name);
+        var target = new ScopedResourceAddress(owner, ns, consumer.Kind, consumer.Name);
         var reserved = await resources.GetExactAsync<StoreResource>(target, ct);
         if (reserved is { Value: var present }
             && (present.Provisioning?.ResolutionKey != key || present.Provisioning.Policy != selection.Policy
@@ -179,15 +187,7 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
         var intent = store.Provisioning!;
         var scope = store.ScopeRef!.Value;
         if (store.Status.ProvisioningState == ProvisioningState.Succeeded)
-        {
-            if (profile.Implementation.Operations.Any(operation => operation.Profile == "asc.store/1" && operation.Operation == "store.inspect"))
-            {
-                var inspected = await allocation.InspectAsync(identity, store, profile, ct);
-                if (inspected != StoreAllocationObservation.Ready)
-                    return await FinishAsync(current, ProvisioningState.Failed, "previous-allocation-unavailable", null, ct);
-            }
-            return store;
-        }
+            return await ObserveReadyAsync(store, identity, profile, ct);
         if (store.Status.ProvisioningState is ProvisioningState.Deleting or ProvisioningState.Canceled
             || intent.Observation is "previous-allocation-unavailable" or "configuration-conflict"
             || intent.RetryAfter > clock.GetUtcNow())
@@ -212,6 +212,28 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
             StoreAllocationObservation.Ready => await FinishAsync(admitted, ProvisioningState.Succeeded, "ready", null, ct),
             StoreAllocationObservation.Conflict => await FinishAsync(admitted, ProvisioningState.Failed, "configuration-conflict", null, ct),
             _ => await FinishAsync(admitted, ProvisioningState.Accepted, "outcome-uncertain", clock.GetUtcNow().AddSeconds(2), ct)
+        };
+    }
+
+    private static bool HasInspection(StoreProfileSnapshot profile) => profile.Implementation.Operations
+        .Any(operation => operation is { Profile: "asc.store/1", Operation: "store.inspect" });
+
+    private async Task<StoreResource> ObserveReadyAsync(StoreResource store, InstallationUid identity, StoreProfileSnapshot profile,
+        CancellationToken ct)
+    {
+        if (!store.Definition.Enabled)
+            throw BorrowUnavailable();
+        if (!HasInspection(profile)) return store;
+        var observation = await allocation.InspectAsync(identity, store, profile, ct);
+        if (observation is StoreAllocationObservation.Ready) return store;
+        // A previously successful reservation never goes through ensure again.
+        return store with
+        {
+            Status = store.Status with
+            {
+                ProvisioningState = observation is StoreAllocationObservation.Missing or StoreAllocationObservation.Conflict
+                ? ProvisioningState.Failed : ProvisioningState.Accepted
+            }
         };
     }
 

@@ -38,6 +38,17 @@ public sealed partial class PackManagementService
         PackRemovalOptions removalOptions,
         CancellationToken cancellationToken)
     {
+        foreach (var resource in installed.Value.Definition.ManagedResources)
+        {
+            if (!handlers.TryGetValue(resource.Kind, out var handler))
+                throw new PackValidationException("pack_resource_kind_unsupported", $"Resource kind '{resource.Kind}' has no installed handler.");
+            var token = await handler.GetVersionTokenAsync(resource.Namespace, resource.Name, cancellationToken);
+            if (token is null) continue;
+            if (!string.Equals(token, resource.VersionToken, StringComparison.Ordinal))
+                throw new PackResourceModifiedException(resource.Kind, resource.Name);
+            await handler.ValidateRemovalAsync(resource, removalOptions, cancellationToken);
+        }
+
         installed = await UpdateAsync(installed, installed.Value.Definition with { State = InstalledPackState.Uninstalling }, ProvisioningState.Deleting, cancellationToken);
         var remaining = installed.Value.Definition.ManagedResources.ToList();
         try

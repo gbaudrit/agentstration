@@ -30,6 +30,7 @@ internal static class StorageResourcesServiceCollectionExtensions
         services.AddSingleton<StoreProfileManagementService>();
         services.AddSingleton<StoreBindingService>();
         services.AddSingleton<StoreRetirementService>();
+        services.AddSingleton<IStoreExecutionLeaseReader, StoreExecutionLeaseReader>();
         services.AddSingleton<StoreProducerRegistry>();
         services.AddSingleton<StoreProducerRefreshService>();
         services.AddSingleton<IStoreProducerExecution, StoreProducerExecution>();

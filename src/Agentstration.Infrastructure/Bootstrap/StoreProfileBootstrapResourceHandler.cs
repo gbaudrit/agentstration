@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Agentstration.Infrastructure.Storage;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -24,8 +25,15 @@ internal sealed class StoreProfileBootstrapResourceHandler(StoreProfileManagemen
         var dependency = declaration.Storage.Resolve(address.Namespace, StorageResourceKinds.Storage);
         var storage = new ScopedResourceAddress(declaration.Storage.ScopeRef ?? address.ScopeRef, dependency.Namespace, dependency.Kind, dependency.Name);
         var configured = await ConfigureAsync(address, storage, declaration, ct);
-        if (configured is null && !StoreBootstrapResourceHandler.Planned(planning, storage, address.ScopeRef))
-            throw new InvalidOperationException("bootstrap_store_storage_unavailable");
+        if (configured is null)
+        {
+            if (!StoreBootstrapResourceHandler.Planned(planning, storage, address.ScopeRef)
+                || !planning.TryGetDocument(storage.Kind, storage.Name, storage.Namespace.Value, out var document))
+                throw new InvalidOperationException("bootstrap_store_storage_unavailable");
+            if (PlannedStorageType(document.Definition) == StoragePlatformResourceProvisioner.LocalTypeName)
+                StoreProfileImplementationResolver.ValidatePlannedLocal(declaration.StoreType, declaration.StoreTypeVersion,
+                    declaration.Options, declaration.Operations, declaration.MinimumDeletionGuarantee);
+        }
         var existing = await resources.GetExactAsync<StoreProfileDefinitionResource>(address, ct);
         if (existing is not null && (configured is null || !Same(existing.Value.Definition, configured)))
             return new(BootstrapResourceDisposition.Conflict);
@@ -86,6 +94,17 @@ internal sealed class StoreProfileBootstrapResourceHandler(StoreProfileManagemen
             return true;
         }
         catch (StoreException exception) when (exception.Code == "store_profile_version_unavailable") { return false; }
+    }
+
+    private static string? PlannedStorageType(JsonElement definition)
+    {
+        if (!definition.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.Object)
+            return null;
+        if ((type.TryGetProperty("resourceRef", out var reference) || type.TryGetProperty("type", out reference))
+            && reference.ValueKind == JsonValueKind.Object && reference.TryGetProperty("name", out var name)
+            && name.ValueKind == JsonValueKind.String)
+            return name.GetString();
+        return null;
     }
 
     private static ScopedResourceAddress Address(BootstrapResourceOperationContext operation, ResourceMetadata metadata) =>

@@ -95,21 +95,23 @@ internal sealed class HindsightMcp(AscAepOperationBindings bindings, AscAepBusin
         HindsightContracts.Store.Versions.Single().Profiles.Single().Operations;
     private static IReadOnlyList<AepStorageOperationBinding> Native => HindsightContracts.Store.Versions.Single().NativeOperations;
 
-    public ValueTask<ListToolsResult> ListAsync(RequestContext<ListToolsRequestParams> request, CancellationToken ct)
+    public async ValueTask<ListToolsResult> ListAsync(RequestContext<ListToolsRequestParams> request, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
-        return ValueTask.FromResult(new ListToolsResult
+        if (request.User is not { } caller || !options.Value.Authorizes(caller))
+            return new() { Tools = [] };
+        var grant = await bindings.FindGrantedOperationAsync(caller, HindsightContracts.Server, ct);
+        var routes = grant?.Request.OperationSelection?.Use == AepStorageOperationUse.StoreLifecycle
+            ? Lifecycle.Where(mapping => mapping.Mcp == grant.Mapping.Mcp) : Native;
+        return new()
         {
-            Tools = request.User is { } caller && options.Value.Authorizes(caller)
-                ? Native.Select(mapping => new Tool
-                {
-                    Name = mapping.Mcp.Tool,
-                    InputSchema = mapping.Input.Schema,
-                    OutputSchema = mapping.Output.Schema,
-                    Description = HindsightContracts.Tools.Single(tool => tool.Mcp == mapping.Mcp).DisplayName
-                }).ToList()
-                : []
-        });
+            Tools = routes.Select(mapping => new Tool
+            {
+                Name = mapping.Mcp.Tool,
+                InputSchema = mapping.Input.Schema,
+                OutputSchema = mapping.Output.Schema,
+                Description = HindsightContracts.Tools.SingleOrDefault(tool => tool.Mcp == mapping.Mcp)?.DisplayName
+            }).ToList()
+        };
     }
 
     public ValueTask<CallToolResult> CallAsync(RequestContext<CallToolRequestParams> request, CancellationToken ct)

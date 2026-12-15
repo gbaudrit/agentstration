@@ -48,6 +48,9 @@ public sealed class KnowledgeBindingService(IResourceStore resources, IResourceS
             throw new ResourceConcurrencyException("Refresh the Knowledge binding before editing it.");
         return await scopes.WriteAsync(current.Value, address.ScopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
         {
+            if (System.Text.Json.JsonElement.DeepEquals(System.Text.Json.JsonSerializer.SerializeToElement(current.Value.Definition),
+                System.Text.Json.JsonSerializer.SerializeToElement(definition)))
+                return current;
             var before = await definitions.ResolveAsync(current.Value.Definition.Version, address.ScopeRef, token);
             var changed = current.Value with { Definition = definition, Generation = checked(current.Value.Generation + 1), ActiveToolOffer = null };
             var (after, _) = await ValidateAsync(changed, token);
@@ -110,6 +113,10 @@ public sealed class KnowledgeBindingService(IResourceStore resources, IResourceS
         if (!ValidPolicy(policy) || requirements.RequiredIsolation is { } isolation && policy!.Isolation != isolation
             || policy!.MinimumRemoval < requirements.MinimumRemoval)
             throw Error("knowledge_store_policy_incompatible", "The selected Store policy does not satisfy this unit.");
+        var parent = binding.Definition.Policy;
+        if (policy.Isolation > parent.Isolation
+            || policy.ContextScope is { } unitContext && parent.ContextScope != unitContext)
+            throw Error("knowledge_store_policy_incompatible", "An instance cannot retain a Store target that varies within its own partition.");
         var consumer = new StorageResolutionContext(scope, binding.Address);
         if (selection.ExistingStore is { } existing)
         {

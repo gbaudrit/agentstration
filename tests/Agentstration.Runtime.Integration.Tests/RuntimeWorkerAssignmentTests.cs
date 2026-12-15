@@ -682,6 +682,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         public RuntimeAssignmentLeaseGuardRegistry LeaseGuards { get; }
         public ControlledOperationGateway Operations { get; }
         public RuntimeWorkerExecutionService Execution { get; }
+        public IRuntimeExecutionStateStore ExecutionStates => provider.GetRequiredService<IRuntimeExecutionStateStore>();
         public string RunId { get; } = $"run-{Guid.NewGuid():N}";
         public RuntimeAssignmentId AssignmentId { get; private set; }
 

@@ -85,7 +85,8 @@ public sealed class StoreProducerRegistry(StoreService stores, IResourceStore re
         if (binding is { RefreshUid: not null } && binding.RetryAfter > clock.GetUtcNow())
             throw new StoreException("store_producer_refreshing", "Wait for the current refresh before detaching this binding.", 409);
         return await scopes.WriteAsync(store, address.ScopeRef, AuthorizationPermissions.ResourcesWrite, token =>
-            resources.PutExactAsync(address.ScopeRef, store with { Producers = store.Producers.Where(value => value.Uid != id).ToArray() },
+            resources.PutExactAsync(address.ScopeRef, store with
+            { Producers = store.Producers.Where(value => value.Uid != id).ToArray(), RequiresExplicitProducerBinding = true },
                 etag, false, token), ct);
     }
 
@@ -111,7 +112,7 @@ public sealed class StoreProducerRegistry(StoreService stores, IResourceStore re
         DataMaterializationReference? mapping)
     {
         RequireReady(store);
-        if (store.Producers.Count == 0) return null;
+        if (store.Producers.Count == 0 && !store.RequiresExplicitProducerBinding) return null;
         var matches = store.Producers.Where(binding => binding.Configuration.Producer.Address == producer
             && (binding.Configuration.Scope.EntitySetUid is null || binding.Configuration.Scope.EntitySetUid == entitySet)
             && binding.Configuration.Materialization == mapping).Take(2).ToArray();

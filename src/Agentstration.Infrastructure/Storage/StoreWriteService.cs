@@ -27,7 +27,7 @@ internal sealed class StoreWriteService(StoreService spaces, StructuredStoreStor
             throw new StoreException("store_producer_scope_reserved", "This write target is reserved by a governed producer.", 403);
         var input = new AscStoreWrite(request.RequestId, clock.GetUtcNow().AddMinutes(2), request.Mode,
             request.ExpectedHead, request.Records, request.RecordId, request.ExpectedRevision);
-        var result = await storage.ExecuteAsync(target, new(consumer, target.Space.Address), null, null, false,
+        var result = await storage.ExecuteAsync(target, new(consumer, target.Space.Address), "write", null, null, false,
             (client, token) => client.WriteAsync(input, token), ct, writeMode: request.Mode);
         return new(destination, target.EntitySet.Uid, result.Mode, result.PreviousHead, result.Publication.Id,
             result.Publication.Digest, result.Publication.Count, result.Publication.SchemaDigest,

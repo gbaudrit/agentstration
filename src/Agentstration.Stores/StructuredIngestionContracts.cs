@@ -64,5 +64,7 @@ public interface IStructuredIngestion
     Task ValidateRetentionSizeAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt,
         Action<StoragePublicationReference> validate, CancellationToken ct);
     Task SealAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct);
+    Task SealAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, Guid executionUid,
+        DateTimeOffset acquiredAt, CancellationToken ct) => SealAsync(plan, receipt, ct);
     Task<StoragePublicationReference> RetainAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct);
 }

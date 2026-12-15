@@ -128,6 +128,8 @@ public sealed record RuntimeRootFlowExecutionMaterial(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? CompletedGraphSteps { get; init; }
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> ContextParticipants { get; init; }
+        = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
     public string? FlowScopeRef { get; init; }
     public RuntimeDeferredToolResume? DeferredResume { get; init; }
     public DateTimeOffset? DeferredWorkflowDeadline { get; init; }

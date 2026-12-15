@@ -40,12 +40,16 @@ public sealed partial class KnowledgeApiTests
         var shared = new StoreBindingPolicy(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.None);
         var eachRun = shared with { Isolation = InitiatorIsolationMode.PerInitiatorRun };
         var commonReference = new BorrowedStoreReference(Exact(borrowed), borrowed.Uid);
+        var binding = new KnowledgeBindingDefinition(KnowledgeDefinitionService.Reference(version), eachRun,
+        [
+            new(version.Units[0].Uid, [], ExistingStore: commonReference, StorePolicy: shared),
+            new(version.Units[1].Uid, [], StoreProfile: profile, StorePolicy: eachRun)
+        ]);
+        using var invalid = await client.PostAsJsonAsync("/api/knowledge-bindings", new CreateKnowledgeBindingRequest("invalid-project",
+            binding with { Policy = shared }, ResourceScopeRef.Instance));
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
         using var bind = await client.PostAsJsonAsync("/api/knowledge-bindings", new CreateKnowledgeBindingRequest("project-local",
-            new(KnowledgeDefinitionService.Reference(version), eachRun,
-            [
-                new(version.Units[0].Uid, [], ExistingStore: commonReference, StorePolicy: shared),
-                new(version.Units[1].Uid, [], StoreProfile: profile, StorePolicy: eachRun)
-            ]), ResourceScopeRef.Instance));
+            binding, ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.Created, bind.StatusCode, await bind.Content.ReadAsStringAsync());
 
         using var missing = await LaunchAsync(client, null);
@@ -69,6 +73,19 @@ public sealed partial class KnowledgeApiTests
         Assert.AreNotEqual(first.Units[1].Store?.Uid, second.Units[1].Store?.Uid);
         Assert.AreEqual(KnowledgeUnitReadiness.Unbound, first.Units[2].TargetKind);
         Assert.AreEqual(KnowledgeDefinitionService.Reference(version), second.Version);
+
+        using var update = new HttpRequestMessage(HttpMethod.Put, "/api/knowledge-bindings/project-local?scopeRef=%2Finstance")
+        { Content = JsonContent.Create(binding) };
+        update.Headers.IfMatch.Add(bind.Headers.ETag!);
+        using var unchanged = await client.SendAsync(update);
+        Assert.AreEqual(HttpStatusCode.OK, unchanged.StatusCode);
+        Assert.AreEqual(bind.Headers.ETag, unchanged.Headers.ETag);
+        Assert.AreEqual(first.Uid, (await ResolveReadyAsync(client, "launch-one")).Uid);
+
+        var retirement = $"/api/stores/{borrowed.Name}/retirement?scopeRef=%2Finstance";
+        var preview = await client.GetFromJsonAsync<StoreRetirementPreview>(retirement);
+        Assert.AreEqual(2, preview!.ActiveReferences);
+        Assert.IsFalse(preview.CanRetire);
     }
 
     private static async Task<KnowledgeInstanceView> ResolveReadyAsync(HttpClient client, string launch)
@@ -117,7 +134,7 @@ public sealed partial class KnowledgeApiTests
         var storageRef = new StorageRevisionReference(Exact(storage), storage.Uid, storage.Generation, StorageDigests.Binding(storage.Definition));
         using var compatible = await client.PostAsJsonAsync("/api/store-profiles/compatible-types?scopeRef=%2Finstance", storageRef);
         Assert.AreEqual(HttpStatusCode.OK, compatible.StatusCode, await compatible.Content.ReadAsStringAsync());
-        var chosen = (await compatible.Content.ReadFromJsonAsync<StoreProfileTypeOption[]>())!.Single(type => type.Type.Version == "1.0.0");
+        var chosen = (await compatible.Content.ReadFromJsonAsync<StoreProfileTypeOption[]>())!.Single(type => type.Type.Version == "1.1.0");
         using var definition = await client.PostAsJsonAsync("/api/store-profiles",
             new CreateStoreProfileDefinitionRequest("project-profile", new("Project content", storageRef, chosen.Type, empty, chosen.Operations), ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.Created, definition.StatusCode, await definition.Content.ReadAsStringAsync());

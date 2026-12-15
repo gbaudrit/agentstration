@@ -46,12 +46,14 @@
             @if (binding is not null)
             {
                 @foreach (var provider in binding.ContextProviderPublications.Where(item => item.BindingGeneration == binding.Generation)
-                    .GroupBy(item => item.Definition.Name, StringComparer.Ordinal).Select(group => group.MaxBy(item => item.PublishedAt)!))
+                    .GroupBy(item => item.Definition.Name, StringComparer.Ordinal)
+                    .SelectMany(group => group.Where(item => requirement.ContextProviders?.Contains(item.Digest) == true)
+                        .Append(group.MaxBy(item => item.PublishedAt)!).DistinctBy(item => item.Digest)))
                 {
                     <label class="inline-field">
                         <input type="checkbox" checked="@(requirement.ContextProviders?.Contains(provider.Digest) == true)" disabled="@(ReadOnly || busy)"
                             @onchange="args => SelectProviderAsync(position, requirement, provider, (bool)args.Value!)" />
-                        @provider.Definition.Name · @T("MandatoryContext")
+                        @provider.Definition.Name · @provider.PublishedAt.ToLocalTime().ToString("g") · @T("MandatoryContext")
                         @if (provider.Source.RequiresApproval) { <span> · @T("Approval")</span> }
                     </label>
                 }
@@ -127,7 +129,14 @@
     private Task SelectProviderAsync(int index, RuntimeKnowledgeRequirement requirement, KnowledgeContextProviderPublication provider, bool include)
     {
         var selected = (requirement.ContextProviders ?? []).Where(digest => digest != provider.Digest).ToList();
-        if (include) selected.Add(provider.Digest);
+        if (include)
+        {
+            var binding = available.SingleOrDefault(item => item.Uid == requirement.Binding?.Uid);
+            var alternatives = binding?.ContextProviderPublications.Where(item => item.Definition.Name == provider.Definition.Name)
+                .Select(item => item.Digest).ToHashSet(StringComparer.Ordinal);
+            if (alternatives is not null) selected.RemoveAll(alternatives.Contains);
+            selected.Add(provider.Digest);
+        }
         return ChangeAsync(index, requirement with { ContextProviders = selected });
     }
 

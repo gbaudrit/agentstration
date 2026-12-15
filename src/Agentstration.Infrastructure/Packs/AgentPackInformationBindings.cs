@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
@@ -5,6 +6,7 @@ using Agentstration.Packs;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
 
 namespace Agentstration.Infrastructure.Packs;
@@ -52,10 +54,13 @@ internal sealed class AgentPackInformationBindings(IResourceStore resources, Kno
         {
             var item = offer?.Operations.SingleOrDefault(candidate => candidate.UnitKey == operation.Unit && candidate.Name == operation.Operation)
                 ?? throw Invalid("A selected Knowledge operation is unavailable.");
+            if (operation.Contract != OperationContract(item.Operation, item.Contract))
+                throw Invalid("The selected Knowledge operation has a different portable contract.");
             return new RuntimeKnowledgeOperationSelection(item.UnitUid, item.Name);
         }).ToArray();
         var providers = use.ContextProviders.Select(name => binding.ContextProviderPublications
-            .Where(item => item.Definition.Name == name && item.BindingGeneration == binding.Generation)
+            .Where(item => item.Definition.Name == name.Name && item.BindingGeneration == binding.Generation
+                && ProviderContract(version, item) == name.Contract)
             .MaxBy(item => item.PublishedAt)?.Digest ?? throw Invalid("A selected Context Provider is unavailable.")).ToArray();
         return new(use.Key, use.Required, new(address, binding.Uid), use.Description,
             new(binding.Definition.Version.Address, binding.Definition.Version.Uid, binding.Definition.Version.Digest), offer?.Digest, operations, providers);
@@ -76,8 +81,28 @@ internal sealed class AgentPackInformationBindings(IResourceStore resources, Kno
         public IReadOnlyList<PrivateRequirement> PrivateStoreRequirements { get; init; } = [];
     }
     internal sealed record SharedRequirement(string Key, bool Required, ResourceReference? Binding, string? Version,
-        string? Description, IReadOnlyList<SelectedOperation> Operations, IReadOnlyList<string> ContextProviders);
+        string? Description, IReadOnlyList<SelectedOperation> Operations, IReadOnlyList<SelectedProvider> ContextProviders);
     internal sealed record PrivateRequirement(string Key, ResourceReference? Profile, string Version,
         StoreBindingPolicy Policy, IReadOnlyList<StoreOperationRequirement> Operations, string? KnowledgeKey);
-    internal sealed record SelectedOperation(string Unit, string Operation);
+    internal sealed record SelectedOperation(string Unit, string Operation, string Contract);
+    internal sealed record SelectedProvider(string Name, string Contract);
+
+    internal static string OperationContract(StoreOperationRequirement operation, KnowledgeUnitToolContract tool) =>
+        StorageDigests.Schema(JsonSerializer.SerializeToElement(new
+        {
+            operation,
+            tool.CallerSchema,
+            tool.OutputSchema,
+            tool.RequiresApproval
+        }));
+
+    internal static string ProviderContract(KnowledgeVersionResource version, KnowledgeContextProviderPublication provider) =>
+        StorageDigests.Schema(JsonSerializer.SerializeToElement(new
+        {
+            operation = OperationContract(provider.Definition.Operation, provider.Source),
+            unit = version.Units.Single(item => item.Uid == provider.Definition.UnitUid).Definition.Key,
+            provider.Definition.Arguments,
+            provider.Definition.OutputPointer,
+            provider.Definition.MaximumBytes
+        }));
 }

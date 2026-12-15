@@ -19,7 +19,7 @@ internal sealed class StoreMaterialization(
             || members.Select(member => member.Id).Distinct(StringComparer.Ordinal).Count() != members.Count)
             throw Invalid();
         var publication = Proof(evidence);
-        return await storage.ExecuteAsync(target, consumer, null, publication, false, async (client, token) =>
+        return await storage.ExecuteAsync(target, consumer, "inspect", null, publication, false, async (client, token) =>
         {
             var retained = await client.InspectAsync(new("inspect-publication", publication.Id, publication.Digest), token);
             var expected = members.ToDictionary(member => member.Id, member => member.Digest, StringComparer.Ordinal);
@@ -79,7 +79,7 @@ internal sealed class StoreMaterialization(
             }
             aggregate.WriteByte((byte)']');
             return aggregate.ToArray();
-        }, ct);
+        }, ct, requiredOperation: "get");
     }
 
     public async Task<ReadOnlyMemory<byte>> ReadAsync(StoragePublicationReference reference, long offset, int length, CancellationToken ct)
@@ -103,7 +103,7 @@ internal sealed class StoreMaterialization(
             await authorization.EnsurePermissionAsync(current.Current, AuthorizationPermissions.ResourcesWrite, ct);
         var (target, consumer) = await ResolveAsync(reference, proof, ct);
         var publication = Proof(proof);
-        await storage.ExecuteAsync(target, consumer, null, publication, true,
+        await storage.ExecuteAsync(target, consumer, "retire", null, publication, true,
             (client, token) => client.RetireAsync(new("retire-publication", publication.Id, publication.Digest), token), ct);
         return true;
     }

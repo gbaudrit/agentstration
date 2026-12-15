@@ -38,7 +38,8 @@ public sealed class RuntimeWorkerOperationGateway(
     ToolExecutionCaptureOptions? captureOptions = null,
     IEnumerable<IDeferredToolReplayVerifier>? replayVerifiers = null,
     StoreProducerRegistry? storeProducers = null,
-    StoreProducerRefreshService? producerRefresh = null) : IRuntimeWorkerOperationGateway
+    StoreProducerRefreshService? producerRefresh = null,
+    IFlowRunExecutionScope? flowScopes = null) : IRuntimeWorkerOperationGateway
 {
     private static readonly JsonSerializerOptions ProcessJson = new(JsonSerializerDefaults.Web);
     private static readonly JsonSerializerOptions CaptureJson = new(JsonSerializerDefaults.Web)
@@ -317,7 +318,11 @@ public sealed class RuntimeWorkerOperationGateway(
             {
                 var run = (await flowRunRepository.GetRunExactAsync(request.ExecutionScopeRef, request.RunId, cancellationToken))?.Value
                     ?? throw new RuntimeGovernedOperationException("artifact_processing_scope_invalid", "The processing Flow is unavailable.");
-                using var artifactScope = EnterScope(run.Scope);
+                var operating = run.Scope with { Delegation = run.VerifiedOrigin?.Delegation };
+                if (flowScopes is not null) await flowScopes.ValidateAsync(operating, cancellationToken);
+                else if (operating.Delegation is not null)
+                    throw new RuntimeGovernedOperationException("execution_scope_denied", "The execution delegation cannot be verified.");
+                using var artifactScope = flowScopes?.Enter(operating) ?? EnterScope(operating);
                 return await (artifactProcessing ?? throw new RuntimeGovernedOperationException("artifact_processing_unavailable", "Artifact processing is unavailable."))
                     .ExecuteToolAsync(run, request.Tool.ExternalId!, request.Arguments ?? JsonSerializer.SerializeToElement(new { }), cancellationToken);
             }
@@ -377,7 +382,7 @@ public sealed class RuntimeWorkerOperationGateway(
             await toolExecution.ValidateAsync(execution, cancellationToken);
             if (execution.BoundExposure?.Resources.TryGetValue("target", out var target) == true
                 && target.Address.Kind == StoreResourceKinds.Store)
-                await EnsureFreshContextAsync(target.Address, cancellationToken);
+                await EnsureFreshContextAsync(target.Address, execution.BoundExposure.Scope, cancellationToken);
 
             var result = await toolExecution.ExecuteAsync(execution, cancellationToken) ?? throw ContextUnavailable();
             return JsonSerializer.SerializeToElement(KnowledgeContextProviderService.Project(
@@ -408,17 +413,20 @@ public sealed class RuntimeWorkerOperationGateway(
         }
     }
 
-    private async Task EnsureFreshContextAsync(ScopedResourceAddress address, CancellationToken ct)
+    private async Task EnsureFreshContextAsync(ScopedResourceAddress address, ResourceScopeRef consumer, CancellationToken ct)
     {
         var registry = storeProducers ?? throw ContextUnavailable();
         var refresh = producerRefresh ?? throw ContextUnavailable();
         var inventory = await registry.ObserveAsync(address, ct);
         foreach (var source in inventory.Producers)
         {
+            await registry.RequireProducerAsync(source.Binding.Configuration.Producer, consumer, ct);
             var effective = source.State != StoreProducerFreshness.Fresh && source.Binding.Configuration.Freshness.RefreshOnDemand
                 ? await refresh.RefreshAsync(address, source.Binding.Uid, ct)
                 : source;
-            if (effective.State != StoreProducerFreshness.Fresh && !effective.CanServeStale)
+            await registry.RequireProducerAsync(effective.Binding.Configuration.Producer, consumer, ct);
+            if (effective.Binding.Failure is "acquisition-unavailable" or "store_producer_unavailable"
+                || effective.State != StoreProducerFreshness.Fresh && !effective.CanServeStale)
                 throw ContextUnavailable();
         }
     }
@@ -456,7 +464,12 @@ public sealed class RuntimeWorkerOperationGateway(
         var stored = await flowRunRepository.GetRunExactAsync(executionScopeRef, flowRunId, cancellationToken)
             ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Flow Run was not found.");
         var run = stored.Value;
-        using var requestScope = EnterScope(run.Scope);
+        var scope = run.Scope with { Delegation = run.VerifiedOrigin?.Delegation };
+        if (flowScopes is not null)
+            await flowScopes.ValidateAsync(scope, cancellationToken);
+        else if (scope.Delegation is not null)
+            throw new RuntimeExecutionMaterialException("execution_scope_denied", "The execution delegation cannot be verified.");
+        using var requestScope = flowScopes?.Enter(scope) ?? EnterScope(scope);
         var step = run.DefinitionSnapshot.Graph?.Steps.SingleOrDefault(value =>
             string.Equals(value.Name, stepDefinitionId, StringComparison.Ordinal))
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid",
@@ -520,7 +533,7 @@ public sealed class RuntimeWorkerOperationGateway(
         try
         {
             result = await flowToolExecutor.ExecuteAsync(new(
-                run.Scope,
+                scope,
                 run.Id,
                 run.FlowId,
                 run.DefinitionScopeRef ?? run.ExecutionScopeRef,
@@ -530,7 +543,13 @@ public sealed class RuntimeWorkerOperationGateway(
                 tool,
                 arguments,
                 resolvedRoute)
-            { SecretInputs = run.SecretInputs, TransientPayloads = run.TransientPayloads, PersistToolResponses = run.PersistToolResponses, PersistToolArguments = run.PersistToolArguments }, cancellationToken);
+            {
+                SecretInputs = run.SecretInputs,
+                TransientPayloads = run.TransientPayloads,
+                VerifiedOrigin = run.VerifiedOrigin,
+                PersistToolResponses = run.PersistToolResponses,
+                PersistToolArguments = run.PersistToolArguments
+            }, cancellationToken);
             if (step is ToolFlowStepDefinition { FunctionBinding: not null, FunctionOutputSchema: { } expectedOutput } && result.Output is { } functionOutput)
                 Agentstration.Schemas.DataContracts.Validate(Agentstration.Schemas.DataContracts.Declared(expectedOutput, "function-output"), functionOutput, "function-output", run.Id, step.Name);
         }

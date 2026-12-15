@@ -49,8 +49,8 @@ public sealed class RuntimeRunService(
         RuntimeRunOrigin origin,
         string initiator,
         CancellationToken cancellationToken,
-        string? retryOfRunId = null)
-        => await CreateCoreAsync(scope, agentReference, input, execution, origin, initiator, retryOfRunId, null, cancellationToken);
+        string? retryOfRunId = null, ExecutionOriginEvidence? verifiedOrigin = null)
+        => await CreateCoreAsync(scope, agentReference, input, execution, origin, initiator, retryOfRunId, verifiedOrigin, cancellationToken);
 
     private async Task<StoredRuntimeRun> CreateCoreAsync(RuntimeRunScope scope, RuntimeAgentReference agentReference,
         RuntimeRunInput input, RuntimeExecutionOptions execution, RuntimeRunOrigin origin, string initiator,
@@ -80,8 +80,10 @@ public sealed class RuntimeRunService(
         catch (RuntimeExecutionMaterialException exception) { throw new RuntimeRunValidationException(exception.Code, exception.Message); }
 
         var name = $"run-{Guid.NewGuid():N}";
-        var verified = inherited ?? (ExecutionOriginEvidence.User(scope.PrincipalId, name, LogicalContextKind.RuntimeRun) with
-        { Delegation = scope.Delegation });
+        var verified = (inherited is null ? ExecutionOriginEvidence.User(scope.PrincipalId, name, LogicalContextKind.RuntimeRun)
+            : retryOfRunId is null ? inherited.WithCurrentContext(LogicalContextKind.RuntimeRun, name) : inherited)
+            with
+        { Delegation = scope.Delegation };
         if (!verified.IsValid)
             throw new RuntimeRunValidationException("runtime_origin_invalid", "The execution requires a verified origin.");
         var now = timeProvider.GetUtcNow();
@@ -122,8 +124,12 @@ public sealed class RuntimeRunService(
         var source = await GetRequiredAsync(scope.ScopeRef, runId, cancellationToken);
         var evidence = source.Value.Properties.VerifiedOrigin
             ?? throw new RuntimeRunValidationException("runtime_origin_required", "The original execution origin is unavailable.");
+        await executionScopes.ValidateReadAsync(scope, cancellationToken);
+        if (source.Value.Scope.PrincipalId != scope.PrincipalId || source.Value.Scope.AccessScopeRef != scope.AccessScopeRef
+            || !SameDelegation(evidence.Delegation, scope.Delegation))
+            throw new RuntimeRunValidationException("runtime_retry_denied", "The caller does not have the originating execution authority.");
         return await CreateCoreAsync(
-            source.Value.Scope with { Delegation = evidence.Delegation },
+            scope,
             source.Value.Properties.Agent,
             source.Value.Properties.Input,
             source.Value.Properties.Execution,
@@ -131,6 +137,11 @@ public sealed class RuntimeRunService(
             scope.PrincipalId.ToString("D"),
             retryOfRunId: source.Value.Id, inherited: evidence, cancellationToken);
     }
+
+    private static bool SameDelegation(ExecutionDelegationEvidence? original, ExecutionDelegationEvidence? current) =>
+        original is null ? current is null : current is not null && original.TokenUid == current.TokenUid
+            && original.WorkspaceUid == current.WorkspaceUid
+            && original.PermissionCeiling.ToHashSet(StringComparer.Ordinal).SetEquals(current.PermissionCeiling);
 
     public Task<StoredRuntimeRun?> GetAsync(WorkspaceId workspaceId, string runId, CancellationToken cancellationToken) => runs.GetAsync(workspaceId, runId, cancellationToken);
 

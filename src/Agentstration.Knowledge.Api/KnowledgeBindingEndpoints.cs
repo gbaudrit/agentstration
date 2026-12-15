@@ -83,9 +83,20 @@ internal static class KnowledgeBindingEndpoints
                 var instance = await service.ResolveManualAsync(Address(scopeRef, resourceNamespace, name),
                     http.Headers["Idempotency-Key"].FirstOrDefault(), adoptChanges == true, ct);
                 var status = instance.Status.ProvisioningState == ProvisioningState.Succeeded ? StatusCodes.Status200OK : StatusCodes.Status202Accepted;
+                http.HttpContext.Response.Headers.ETag = instance.ETag;
                 return Results.Json(KnowledgeInstanceService.View(instance), statusCode: status);
             })).Produces<KnowledgeInstanceView>().Produces<KnowledgeInstanceView>(StatusCodes.Status202Accepted)
             .WithSummary("Resolve or provision a Knowledge instance from an approved local binding")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapPost("/{name}/instances/{instanceName}/adoption", (string scopeRef, string? resourceNamespace, string name,
+            string instanceName, HttpContext http, KnowledgeInstanceService service, CancellationToken ct) =>
+            KnowledgeProjectionEndpoints.ExecuteAsync(async () =>
+            {
+                var adopted = await service.AdoptAsync(Address(scopeRef, resourceNamespace, name), instanceName,
+                    http.Request.Headers.IfMatch.FirstOrDefault(), ct);
+                http.Response.Headers.ETag = adopted.ETag;
+                return Results.Ok(KnowledgeInstanceService.View(adopted.Value));
+            })).Produces<KnowledgeInstanceView>().WithSummary("Adopt a compatible binding on an exact Knowledge instance")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
     }
 

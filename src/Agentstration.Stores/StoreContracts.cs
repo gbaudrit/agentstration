@@ -28,6 +28,7 @@ public sealed record StoreResource : Resource
     public IReadOnlyList<StoreModelRevision> ModelRevisions { get; init; } = [];
     public StoreProvisioningIntent? Provisioning { get; init; }
     public IReadOnlyList<StoreProducerBinding> Producers { get; init; } = [];
+    public bool RequiresExplicitProducerBinding { get; init; }
 }
 
 public sealed record StoreReference(ScopedResourceAddress Address, Guid Uid, Guid ModelRevisionUid);
@@ -50,7 +51,15 @@ public sealed record StoreProvisioningIntent(string ExpectedConfigurationDigest,
     public IReadOnlyList<StoreUseLease> UseLeases { get; init; } = [];
 }
 
-public sealed record StoreUseLease(Guid GrantUid, DateTimeOffset? ExpiresAt);
+public sealed record StoreUseLease(Guid GrantUid, DateTimeOffset? ExpiresAt)
+{
+    public ResourceScopeRef? ExecutionScope { get; init; }
+}
+
+public interface IStoreExecutionLeaseReader
+{
+    Task<bool> IsActiveAsync(ResourceScopeRef scope, Guid assignmentUid, CancellationToken ct);
+}
 
 public sealed record AdoptStoreModelRequest(string Version, string Format, SchemaBinding Model,
     string? ExpectedSchemaHash = null);

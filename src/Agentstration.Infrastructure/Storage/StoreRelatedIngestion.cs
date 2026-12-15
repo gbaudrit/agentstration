@@ -42,7 +42,7 @@ internal sealed class StoreRelatedIngestion(IStructuredIngestion admission, Stor
             Definition("structural-selection", parent.MappingVersion, parent.MappingVersion, parent.Mapping), request.Navigation);
         var id = "related-" + AscStructuredEvidence.Digest(JsonSerializer.SerializeToElement(new { owner, child.Destination.Uid, request.RequestId }));
         var requestInput = new AscStructuredIngest(id, clock.GetUtcNow().AddMinutes(2), id, request.Data, new("application/json", AscValidation.Digest(data)));
-        var result = await storage.ExecuteAsync(target, new StorageResolutionContext(consumer, target.Space.Address), binding, null, true,
+        var result = await storage.ExecuteAsync(target, new StorageResolutionContext(consumer, target.Space.Address), "ingest_related", binding, null, true,
             (client, token) => client.IngestRelatedAsync(requestInput, token), ct, related: relation);
         if (result.ParentTarget.EntitySetId != relation.EntitySetId || result.InputDigest != requestInput.Input.Digest)
             throw new StoreException("store_related_ingestion_evidence_invalid", "The related publication changed the accepted evidence.");

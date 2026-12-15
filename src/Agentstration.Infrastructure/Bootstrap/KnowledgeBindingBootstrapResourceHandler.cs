@@ -118,6 +118,12 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
         {
             var unit = units.SingleOrDefault(value => value.Key == selection.Unit) ?? throw Invalid("unit_unknown");
             if (!selection.Operations.All(unit.Requirements.Operations.Contains)) throw Invalid("operation_unavailable");
+            if (selection.StorePolicy is { } policy && (policy.Visibility != StoreVisibility.Shared
+                || policy.Isolation > declaration.Policy.Isolation
+                || policy.ContextScope is { } context && context != declaration.Policy.ContextScope
+                || unit.Requirements.RequiredIsolation is { } isolation && isolation != policy.Isolation
+                || policy.MinimumRemoval < unit.Requirements.MinimumRemoval))
+                throw Invalid("store_policy_incompatible");
             var unitUid = version?.Units.Single(value => value.Definition.Key == selection.Unit).Uid ?? Guid.Empty;
             if (selection.DataSource is { } dataSource)
             {

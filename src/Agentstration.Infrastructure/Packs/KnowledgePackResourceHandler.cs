@@ -35,11 +35,25 @@ internal sealed class KnowledgePackResourceHandler(KnowledgeDefinitionService kn
     public async Task<string?> GetVersionTokenAsync(ResourceNamespace ns, string name, CancellationToken ct) =>
         (await resources.GetExactAsync<KnowledgeResource>(Address(ns, name), ct))?.ETag;
 
+    public async Task ValidateRemovalAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken ct)
+    {
+        var address = Address(resource.Namespace, resource.Name);
+        var existing = await resources.GetExactAsync<KnowledgeResource>(address, ct);
+        if (existing is null) return;
+        const int pageSize = 100;
+        for (var skip = 0; ; skip += pageSize)
+        {
+            var page = await resources.ListExactAsync<KnowledgeVersionResource>(address.ScopeRef, KnowledgeKinds.Version, skip, pageSize, ct);
+            if (page.Any(version => version.Value.KnowledgeUid == existing.Value.Uid))
+                throw new PackValidationException("knowledge_definition_retained", "Published versions must retain their definition.");
+            if (page.Count < pageSize) return;
+        }
+    }
+
     public async Task DeleteAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken ct)
     {
-        // Definitions retain the stable owner and unit identities of publications and local bindings.
-        if (await ExistsAsync(resource.Namespace, resource.Name, ct))
-            throw new InvalidOperationException("knowledge_definition_retained");
+        await ValidateRemovalAsync(resource, options, ct);
+        await resources.DeleteExactAsync(Address(resource.Namespace, resource.Name), resource.VersionToken, ct);
     }
 
     private async Task<ManagedPackResource> SaveAsync(PackResourceDocument resource, ResourceNamespace ns,

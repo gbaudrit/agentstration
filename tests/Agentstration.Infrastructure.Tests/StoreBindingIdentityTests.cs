@@ -8,6 +8,18 @@ namespace Agentstration.Infrastructure.Tests;
 public sealed class StoreBindingIdentityTests
 {
     [TestMethod]
+    public void BindingRequiresAnExplicitIsolationChoice()
+    {
+        const string missing = """{"visibility":1,"lifetime":0}""";
+        const string shared = """{"visibility":1,"lifetime":0,"isolation":0}""";
+        Assert.ThrowsExactly<System.Text.Json.JsonException>(() =>
+            System.Text.Json.JsonSerializer.Deserialize<StoreBindingPolicy>(missing, System.Text.Json.JsonSerializerOptions.Web));
+        var selection = System.Text.Json.JsonSerializer.Deserialize<StoreBindingPolicy>(shared, System.Text.Json.JsonSerializerOptions.Web);
+        Assert.IsNotNull(selection);
+        Assert.AreEqual(InitiatorIsolationMode.None, selection.Isolation);
+    }
+
+    [TestMethod]
     public void RepeatedTriggerSharesOnlyTheRequestedIsolationDimensions()
     {
         var installation = new InstallationUid(Guid.NewGuid());

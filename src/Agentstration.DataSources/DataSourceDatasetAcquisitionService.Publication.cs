@@ -165,7 +165,7 @@ public sealed partial class DataSourceDatasetAcquisitionService
                     if (acquisition.PublicationSealedAt is not null) return;
                     if (acquisition.StructuredReceipt is not { } prepared)
                         throw Invalid("data_source_publication_not_prepared", "Publication must be prepared first.");
-                    await ingestion.SealAsync(plan, prepared, ct);
+                    await ingestion.SealAsync(plan, prepared, acquisition.Uid, acquisition.CreatedAt, ct);
                     acquisition = acquisition with { Generation = checked(acquisition.Generation + 1), PublicationSealedAt = clock.GetUtcNow() };
                     break;
                 case "register":

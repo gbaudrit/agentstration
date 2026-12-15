@@ -11,7 +11,7 @@ namespace Agentstration.Knowledge;
 
 public sealed class KnowledgeInstanceService(IInstallationIdentity installation, IResourceStore resources,
     IResourceScopeOperations scopes, IResourceAccessPolicyService access, ICurrentRequestContext current,
-    KnowledgeBindingService bindings, StoreBindingService stores)
+    KnowledgeBindingService bindings, StoreBindingService stores, StoreRetirementService retirement, TimeProvider clock)
 {
     public async Task<KnowledgeInstanceResource> GetAsync(ScopedResourceAddress address, CancellationToken ct) =>
         (await resources.GetExactAsync<KnowledgeInstanceResource>(address, ct))?.Value
@@ -56,9 +56,35 @@ public sealed class KnowledgeInstanceService(IInstallationIdentity installation,
         var key = StoreBindingIdentity.Resolve(await installation.ReadAsync(ct), scope, definition.Policy, evidence);
         var target = new ScopedResourceAddress(scope, exact.Namespace, KnowledgeKinds.Instance, StoreBindingIdentity.AddressName(key));
         var planned = await PlanAsync(exact, readiness, evidence, ct);
+        var existing = await resources.GetExactAsync<KnowledgeInstanceResource>(target, ct);
+        if (!adoptChanges && existing is { Value: var readyInstance } && readyInstance.Binding == address
+            && readyInstance.BindingGeneration == exact.Generation && readyInstance.ResolutionKey == key
+            && readyInstance.Status.ProvisioningState == ProvisioningState.Succeeded)
+        {
+            var checkedInstance = await ResolveStoresAsync(existing, ct);
+            if (checkedInstance.Units.Any(unit => !unit.Ready))
+                return WithStatus(checkedInstance);
+            return checkedInstance;
+        }
+
         return await scopes.WriteAsync(KnowledgeKinds.Instance, scope, AuthorizationPermissions.ResourcesWrite, async token =>
         {
             var stored = await ReserveAsync(exact, address, key, target, planned, adoptChanges, token);
+            var resolved = await ResolveStoresAsync(stored, token, persist: true);
+            if (existing is { Value: var previousInstance } && previousInstance.BindingGeneration != resolved.BindingGeneration)
+            {
+                var remaining = resolved.Units.Select(unit => unit.Store).OfType<BorrowedStoreReference>().ToHashSet();
+                foreach (var removed in previousInstance.Units.Select(unit => unit.Store).OfType<BorrowedStoreReference>()
+                    .Distinct().Where(reference => !remaining.Contains(reference)))
+                    await retirement.ReleaseUseAsync(removed, resolved.Uid, token);
+            }
+            return resolved;
+        }, ct);
+
+        async Task<KnowledgeInstanceResource> ResolveStoresAsync(StoredResource<KnowledgeInstanceResource> stored,
+            CancellationToken token, bool persist = false)
+        {
+            var observations = stored.Value.Units.ToDictionary(unit => unit.UnitUid);
             foreach (var unit in planned.Where(unit => unit.Selection is not null && unit.Context is not null))
             {
                 var previous = stored.Value.Units.Single(item => item.UnitUid == unit.Status.UnitUid);
@@ -67,10 +93,51 @@ public sealed class KnowledgeInstanceService(IInstallationIdentity installation,
                 var targetRef = new BorrowedStoreReference(new(resolved.ScopeRef!.Value, resolved.Namespace, resolved.Kind, resolved.Name), resolved.Uid);
                 if (previous.Store is { } retained && retained != targetRef)
                     throw Error("knowledge_instance_conflict", "The Store identity differs from the original unit reservation.");
-                var ready = resolved.Status.ProvisioningState == ProvisioningState.Succeeded;
-                stored = await RecordAsync(stored.Value, previous with { Ready = ready, Store = targetRef }, token);
+                var expiry = unit.Selection?.Existing is null && resolved.Provisioning?.Policy is { RetireOnExpiry: true } policy
+                    ? policy.RetainUntil : null;
+                var ready = resolved.Status.ProvisioningState == ProvisioningState.Succeeded && !(expiry <= clock.GetUtcNow());
+                if (ready && persist && resolved.Provisioning?.RequiresEnsure == true)
+                    await retirement.AcquireUseAsync(targetRef, consumer, new(stored.Value.Uid, expiry), token);
+                var observation = previous with { Ready = ready, Store = targetRef };
+                if (persist)
+                    stored = await RecordAsync(stored.Value, observation, token);
+                observations[observation.UnitUid] = observation;
             }
-            return stored.Value;
+            return persist ? stored.Value : stored.Value with { Units = stored.Value.Units.Select(unit => observations[unit.UnitUid]).ToArray() };
+        }
+    }
+
+    public async Task<StoredResource<KnowledgeInstanceResource>> AdoptAsync(ScopedResourceAddress bindingAddress, string instanceName,
+        string? etag, CancellationToken ct)
+    {
+        var binding = (await bindings.GetAsync(bindingAddress, ct)).Value;
+        var address = new ScopedResourceAddress(bindingAddress.ScopeRef, bindingAddress.Namespace, KnowledgeKinds.Instance, instanceName);
+        var stored = await resources.GetExactAsync<KnowledgeInstanceResource>(address, ct);
+        if (stored is null || stored.Value.Binding != bindingAddress || stored.Value.ResolutionKey.BindingUid != binding.Uid)
+            throw Error("knowledge_instance_not_found", "The binding does not own this instance.");
+        if (etag is null || stored.ETag != etag)
+            throw new ResourceConcurrencyException("Refresh the Knowledge instance before adoption.");
+
+        return await scopes.WriteAsync(stored.Value, address.ScopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
+        {
+            var instance = stored.Value;
+            var (version, readiness) = await bindings.ValidateAsync(binding, token);
+            var prior = instance.Configuration.Units.ToDictionary(unit => unit.UnitUid);
+            if (!readiness.CanInstantiate || version.KnowledgeUid != instance.ResolutionKey.FunctionalOwner.Uid
+                || binding.Definition.Policy != instance.Configuration.Policy || prior.Count != binding.Definition.Units.Count
+                || readiness.Units.Count != instance.Units.Count
+                || readiness.Units.Any(unit => !instance.Units.Any(existing => existing.UnitUid == unit.UnitUid && existing.TargetKind == unit.Readiness))
+                || binding.Definition.Units.Any(unit => !prior.TryGetValue(unit.UnitUid, out var previous)
+                    || previous.ExistingStore != unit.ExistingStore || previous.DataSource != unit.DataSource
+                    || previous.StoreProfile != unit.StoreProfile || previous.StorePolicy != unit.StorePolicy))
+                throw Error("knowledge_instance_conflict", "This adoption would change an established target or partition.");
+            if (instance.BindingGeneration == binding.Generation) return stored;
+            return await resources.PutExactAsync(address.ScopeRef, instance with
+            {
+                Configuration = binding.Definition,
+                BindingGeneration = binding.Generation,
+                Generation = checked(instance.Generation + 1)
+            }, etag, false, token);
         }, ct);
     }
 
@@ -161,7 +228,7 @@ public sealed class KnowledgeInstanceService(IInstallationIdentity installation,
             if (current?.Value is not { } value || value.Uid != admitted.Uid || value.BindingGeneration != admitted.BindingGeneration)
                 throw Error("knowledge_instance_conflict", "The Knowledge binding changed during reconciliation.");
             var previous = value.Units.Single(item => item.UnitUid == unit.UnitUid);
-            if (previous == unit || previous.Ready && !unit.Ready)
+            if (previous == unit)
                 return current;
             if (previous.Store is { } existing && existing != unit.Store)
                 throw Error("knowledge_instance_conflict", "The Store identity changed during reconciliation.");

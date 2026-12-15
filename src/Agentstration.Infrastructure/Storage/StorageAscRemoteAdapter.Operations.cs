@@ -11,6 +11,7 @@ using Agentstration.Resources;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Storage.Contracts;
 using Agentstration.Tools.Mcp;
+using Json.Schema;
 using ModelContextProtocol.Client;
 
 namespace Agentstration.Infrastructure.Storage;
@@ -193,6 +194,19 @@ public sealed partial class StorageAscRemoteAdapter
             && Encoding.UTF8.GetByteCount(payload.GetRawText()) <= maximumBytes, error,
             "The native Storage operation payload exceeds the declared contract.");
         AscDocumentValidation.ValidateJson(payload);
-        DocumentModel.Validate(schema, payload);
+        try
+        {
+            var compiled = JsonSchema.Build(schema, new BuildOptions
+            {
+                SchemaRegistry = new SchemaRegistry
+                { Fetch = (_, _) => throw new AscException("unsupported_schema", "Remote schema resolution is forbidden.") }
+            });
+            AscValidation.Require(compiled.Evaluate(payload, new EvaluationOptions { RequireFormatValidation = true }).IsValid,
+                error, "The protected Storage operation payload does not satisfy its declared schema.");
+        }
+        catch (JsonException)
+        {
+            throw new AscException("unsupported_schema", "The protected Storage operation schema is invalid.");
+        }
     }
 }

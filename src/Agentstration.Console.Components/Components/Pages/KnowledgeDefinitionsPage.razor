@@ -36,7 +36,7 @@
                         <FormField Label="@T("UnitDescription")">
                             <ClearableText @bind-Value="unit.Description" @bind-Value:after="Changed" Disabled="@busy" />
                         </FormField>
-                        <FormField Label="@T("Operations")">
+                        <FormField Label="@T("Operations")" Help="@T("OperationFormat")">
                             <ClearableText @bind-Value="unit.Operations" @bind-Value:after="Changed" Disabled="@busy" />
                         </FormField>
                         <label><input type="checkbox" @bind="unit.Required" @bind:after="Changed" disabled="@busy" /> @T("UnitRequired")</label>
@@ -121,7 +121,7 @@
         {
             Key = unit.Key, Description = unit.Description, Required = unit.Required,
             Existing = true, Requirements = unit.Requirements,
-            Operations = string.Join(", ", unit.Requirements.Operations.Select(operation => operation.Operation))
+            Operations = string.Join(", ", unit.Requirements.Operations.Select(FormatOperation))
         }).ToList();
         dirty = saved is null;
     });
@@ -133,7 +133,7 @@
             unit.Requirements with
             {
                 Operations = unit.Operations.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Select(name => unit.Requirements.Operations.FirstOrDefault(operation => operation.Operation == name) ?? new StoreOperationRequirement(name))
+                    .Select(ParseOperation)
                     .ToArray()
             })).ToArray();
         saved = await Client.SaveAsync(new(name, new(displayName, definitions, saved?.Value.Definition.Description,
@@ -143,6 +143,18 @@
         dirty = false;
         await LoadListAsync();
     });
+
+    private static string FormatOperation(StoreOperationRequirement operation) =>
+        operation.Profile is null ? operation.Operation : $"{operation.Profile}@{operation.ProfileVersion}:{operation.Operation}";
+
+    private StoreOperationRequirement ParseOperation(string value)
+    {
+        if (!value.Contains(':')) return new(value);
+        var parts = value.Split(['@', ':']);
+        if (parts.Length != 3 || parts.Any(string.IsNullOrWhiteSpace))
+            throw new InvalidOperationException(T("InvalidOperation"));
+        return new(parts[2], parts[0], parts[1]);
+    }
 
     private Task PublishAsync() => ExecuteAsync(async () =>
     {

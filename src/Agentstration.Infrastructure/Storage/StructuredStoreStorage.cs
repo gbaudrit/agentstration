@@ -48,25 +48,35 @@ internal sealed class CsdlStoreModelFormat(AscStructuredIngestionLimits limits) 
 }
 
 internal sealed class StructuredStoreStorage(
-    IStorageResolver storages, StorageAscRemoteAdapter remote, ICurrentRequestContext current, AscStructuredIngestionLimits limits) : IStoreProviderValidation
+    IStorageResolver storages, StorageAscRemoteAdapter remote, ICurrentRequestContext current, AscStructuredIngestionLimits limits,
+    StoreProfileManagementService profiles) : IStoreProviderValidation
 {
     public async Task CheckAsync(StoreModelTarget target, StorageResolutionContext consumer, CancellationToken cancellationToken)
     {
-        var validation = await ExecuteAsync(target, consumer, null, null, false,
+        var validation = await ExecuteAsync(target, consumer, "check_model", null, null, false,
             (client, token) => client.CheckModelAsync(Guid.NewGuid().ToString("N"), token), cancellationToken);
         if (!validation.Accepted)
             throw new StoreException("store_provider_model_incompatible", "The Storage provider refused this model or entity set.");
     }
 
     internal async Task<T> ExecuteAsync<T>(
-        StoreModelTarget target, StorageResolutionContext consumer, StructuredIngestionBinding? data,
+        StoreModelTarget target, StorageResolutionContext consumer, string operation, StructuredIngestionBinding? data,
         AscDocumentPublication? publication, bool publish, Func<AscDocumentClient, CancellationToken, Task<T>> execute,
-        CancellationToken cancellationToken, StoreModelRevision? publishedModel = null, string? writeMode = null, AscRelatedSetBinding? related = null)
+        CancellationToken cancellationToken, StoreModelRevision? publishedModel = null, string? writeMode = null,
+        AscRelatedSetBinding? related = null, string? requiredOperation = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(limits.DocumentOperationTimeout);
         try
         {
+            var reference = target.Space.Definition.ProfileVersion
+                ?? throw new StoreException("store_profile_version_unavailable", "The Store requires an exact profile publication.", 409);
+            var profile = await profiles.ResolveAsync(reference, consumer, timeout.Token);
+            var operations = profile.Snapshot.Implementation.Operations.Where(item => item.Profile == AscDocuments.Profile)
+                .Select(item => item.Operation).ToHashSet(StringComparer.Ordinal);
+            if (profile.Snapshot.Storage != target.Space.Definition.Storage
+                || !operations.Contains(operation) || requiredOperation is not null && !operations.Contains(requiredOperation))
+                throw new StoreException("store_operation_unavailable", "The adopted profile does not authorize this structured operation.", 403);
             var storage = await storages.ResolveAsync(target.Space.Definition.Storage, consumer, timeout.Token);
             var model = target.Revision.Model;
             var matching = storage.Documents?.Structured?.Where(capability => capability.ModelFormat == model.Format
@@ -91,8 +101,8 @@ internal sealed class StructuredStoreStorage(
             if (writeMode is not null && !matching.Any(capability =>
                     capability.SupportedConstructs.Contains("write-" + writeMode, StringComparer.Ordinal)))
                 throw new StoreException("store_write_unsupported", "The provider does not declare the requested write operation.");
-            var policy = new AscDocumentPolicy(selectionIdentity.EntitySetId, Get: publication is not null,
-                Query: true, Publish: publish, MaximumPageSize: Math.Min(limits.DefaultPageSize, limits.MaximumPageSize),
+            var policy = new AscDocumentPolicy(selectionIdentity.EntitySetId, Get: publication is not null && operations.Contains("get"),
+                Query: operations.Contains("query"), Publish: publish, MaximumPageSize: Math.Min(limits.DefaultPageSize, limits.MaximumPageSize),
                 MaximumDocumentBytes: limits.MaximumDocumentBytes, MaximumResultBytes: limits.MaximumResultBytes,
                 QueryProfiles: matching.Select(c => c.Query.Id).Distinct(StringComparer.Ordinal).ToArray())
             { WriteModes = writeMode is null ? null : [writeMode] };

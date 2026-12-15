@@ -304,10 +304,20 @@ public sealed class WorkspacePackResourceCatalog(
                     throw new InvalidOperationException("The Agent's Knowledge selection has changed.");
                 entry["binding"] = BindingNode(bindings, new(exact.Address.Namespace, KnowledgeKinds.Binding, exact.Address.Name));
                 entry["version"] = version.Version;
+                var offer = target.ToolOfferPublications.SingleOrDefault(item => item.Digest == use.ToolOfferDigest);
                 entry["operations"] = JsonSerializer.SerializeToNode((use.Operations ?? []).Select(item =>
-                    new AgentPackInformationBindings.SelectedOperation(version.Units.Single(unit => unit.Uid == item.UnitUid).Definition.Key, item.Name)).ToArray(), JsonOptions);
+                {
+                    var selected = offer?.Operations.SingleOrDefault(operation => operation.UnitUid == item.UnitUid && operation.Name == item.Name)
+                        ?? throw new InvalidOperationException("The selected Tool offer is missing.");
+                    return new AgentPackInformationBindings.SelectedOperation(selected.UnitKey, selected.Name,
+                        AgentPackInformationBindings.OperationContract(selected.Operation, selected.Contract));
+                }).ToArray(), JsonOptions);
                 entry["contextProviders"] = JsonSerializer.SerializeToNode((use.ContextProviders ?? []).Select(digest =>
-                    target.ContextProviderPublications.Single(item => item.Digest == digest).Definition.Name).ToArray(), JsonOptions);
+                {
+                    var provider = target.ContextProviderPublications.Single(item => item.Digest == digest);
+                    return new AgentPackInformationBindings.SelectedProvider(provider.Definition.Name,
+                        AgentPackInformationBindings.ProviderContract(version, provider));
+                }).ToArray(), JsonOptions);
             }
             else if (use.Required) throw new InvalidOperationException("The Agent's required Knowledge is unbound.");
             result.Add(entry);
@@ -387,12 +397,20 @@ public sealed class WorkspacePackResourceCatalog(
         var stored = await store.GetAsync<KnowledgeResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct)
             ?? throw new KeyNotFoundException($"Knowledge '{key.Name}' was not found.");
         var definition = stored.Value;
-        return JsonSerializer.SerializeToElement(new DeclarativeResourceEnvelope<KnowledgeDefinition>
+        var versions = await PublicationsAsync<KnowledgeVersionResource>(definition.ScopeRef!.Value, KnowledgeKinds.Version,
+            item => item.KnowledgeUid == definition.Uid, ct);
+        var publication = versions.Where(item => item.DisplayName == definition.Definition.DisplayName
+            && item.Description == definition.Definition.Description && SameJson(item.Units.Select(unit => unit.Definition).ToArray(), definition.Definition.Units))
+            .MaxBy(item => item.PublishedAt);
+        if (publication is null && versions.Count > 0)
+            throw new InvalidOperationException("Publish the current Knowledge definition before exporting it.");
+        return JsonSerializer.SerializeToElement(new
         {
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeKinds.Knowledge,
-            Metadata = new() { Name = definition.Name },
-            Definition = definition.Definition
+            apiVersion = ResourceApiVersions.CoreV1,
+            kind = KnowledgeKinds.Knowledge,
+            metadata = new ResourceMetadata { Name = definition.Name },
+            definition = definition.Definition,
+            publication = publication?.Version
         }, JsonOptions);
     }
 
@@ -460,10 +478,19 @@ public sealed class WorkspacePackResourceCatalog(
         if (definition.ExpectedModel is not null)
             throw new InvalidOperationException("The selected Store profile requires an installation-specific schema binding.");
         var storage = definition.Storage.Storage;
+        var versions = await PublicationsAsync<StoreProfileVersionResource>(stored.Value.ScopeRef!.Value, StoreProfileKinds.Version,
+            item => item.DefinitionUid == stored.Value.Uid, ct);
+        var publication = versions.Where(item => item.Snapshot.Storage == definition.Storage && item.Snapshot.StoreType == definition.StoreType
+            && item.Snapshot.ExpectedModel is null && item.Snapshot.MinimumDeletionGuarantee == definition.MinimumDeletionGuarantee
+            && item.Snapshot.Implementation.Operations.SequenceEqual(definition.Operations) && JsonElement.DeepEquals(item.Snapshot.Options, definition.Options))
+            .MaxBy(item => item.PublishedAt);
+        if (publication is null && versions.Count > 0)
+            throw new InvalidOperationException("Publish the current Store profile before exporting it.");
         return ToElement(new JsonObject
         {
             ["apiVersion"] = ResourceApiVersions.CoreV1,
             ["kind"] = StoreProfileKinds.Definition,
+            ["publication"] = publication?.Version,
             ["metadata"] = JsonSerializer.SerializeToNode(new ResourceMetadata { Name = stored.Value.Name }, JsonOptions),
             ["definition"] = new JsonObject
             {
@@ -477,6 +504,22 @@ public sealed class WorkspacePackResourceCatalog(
                 ["minimumDeletionGuarantee"] = JsonSerializer.SerializeToNode(definition.MinimumDeletionGuarantee, JsonOptions)
             }
         });
+    }
+
+    private static bool SameJson<T>(T left, T right) =>
+        JsonElement.DeepEquals(JsonSerializer.SerializeToElement(left), JsonSerializer.SerializeToElement(right));
+
+    private async Task<IReadOnlyList<T>> PublicationsAsync<T>(ResourceScopeRef scope, string kind, Func<T, bool> matches, CancellationToken ct)
+        where T : Resource
+    {
+        const int pageSize = 100;
+        var found = new List<T>();
+        for (var skip = 0; ; skip += pageSize)
+        {
+            var page = await store.ListExactAsync<T>(scope, kind, skip, pageSize, ct);
+            found.AddRange(page.Select(item => item.Value).Where(matches));
+            if (page.Count < pageSize) return found;
+        }
     }
 
     private async Task<JsonElement> ExportModelProfileAsync(

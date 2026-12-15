@@ -103,7 +103,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         var stored = await runtimeRuns.GetExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
             ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Runtime Run was not found.");
         var origin = stored.Value.Properties.VerifiedOrigin;
-        if (origin is not null && (!origin.IsValid || AwpRunIdentityProof.Runtime(stored.Value) != assignment.ExecutionMaterialDigest))
+        if (origin is not { IsValid: true } || AwpRunIdentityProof.Runtime(stored.Value) != assignment.ExecutionMaterialDigest)
             throw new RuntimeExecutionMaterialException("execution_origin_mismatch", "The protected execution origin differs from the assignment.");
         var operating = stored.Value.Scope with { Delegation = origin?.Delegation };
         await runtimeScopes.ValidateAsync(operating, cancellationToken);
@@ -160,15 +160,12 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             throw new RuntimeExecutionMaterialException("direct_intermediate_storage_refused", "Direct content cannot be captured into an intermediate Artifact.");
         if (!BelongsToAssignment(assignment, run))
             throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Flow Run does not belong to this root assignment.");
-        if (run.VerifiedOrigin is { } origin)
-        {
-            var root = run.Id == assignment.TargetRunId ? run : (await flowRuns.GetRunExactAsync(
-                assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken))?.Value;
-            if (!origin.IsValid || root?.VerifiedOrigin is not { IsValid: true } admitted
-                || admitted.Identity != origin.Identity || admitted.Occurrence != origin.Occurrence
-                || AwpRunIdentityProof.Flow(root) != assignment.ExecutionMaterialDigest)
-                throw new RuntimeExecutionMaterialException("execution_origin_mismatch", "The protected execution origin differs from its root assignment.");
-        }
+        var root = run.Id == assignment.TargetRunId ? run : (await flowRuns.GetRunExactAsync(
+            assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken))?.Value;
+        if (run.VerifiedOrigin is not { IsValid: true } origin || root?.VerifiedOrigin is not { IsValid: true } admitted
+            || admitted.Identity != origin.Identity || admitted.Occurrence != origin.Occurrence
+            || AwpRunIdentityProof.Flow(root) != assignment.ExecutionMaterialDigest)
+            throw new RuntimeExecutionMaterialException("execution_origin_mismatch", "The protected execution origin differs from its root assignment.");
         var operating = run.Scope with { Delegation = run.VerifiedOrigin?.Delegation };
         await flowScopes.ValidateAsync(operating, cancellationToken);
         using var scope = flowScopes.Enter(operating);
@@ -281,6 +278,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             LogicalScopeRef = run.Scope.LogicalScopeRef,
             CompletedGraphSteps = assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DurableGraph
                 ? JsonSerializer.SerializeToElement(run.Steps.Where(step => step.Status == FlowStepRunStatus.Succeeded), JsonOptions) : null,
+            ContextParticipants = ContextParticipants(run, resolvedAgents),
             FlowScopeRef = (run.DefinitionScopeRef ?? run.DefinitionSnapshot.ScopeRef).Value,
             DeferredResume = deferredWorkflow ? ReadDeferredToolResume(assignment) : null,
             DeferredWorkflowDeadline = deferredWorkflow
@@ -293,6 +291,34 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             PersistModelPrompt = run.PersistModelPrompt,
             HasSecretInputs = run.SecretInputs.Count > 0
         };
+    }
+
+    private static IReadOnlyDictionary<string, IReadOnlyList<string>> ContextParticipants(FlowRun run,
+        IReadOnlyList<RuntimeExecutionAgentMaterial> agents)
+    {
+        var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        if (run.DefinitionSnapshot.Graph is { } graph)
+        {
+            foreach (var step in graph.Steps.OfType<AgentFlowStepDefinition>())
+            {
+                result[step.Name] = agents.Where(agent => agent.ParticipantId == step.Name
+                    || agent.AgentName == step.Agent.ResourceId && (step.Agent.Namespace is null || agent.AgentNamespace == step.Agent.Namespace)
+                    && (step.Agent.ResourceUid is null || agent.AgentId == step.Agent.ResourceUid))
+                    .Select(agent => agent.ParticipantId).ToArray();
+            }
+        }
+        else if (run.DefinitionSnapshot.Definition is RoutingFlowDefinition)
+        {
+            var selected = run.Steps.SingleOrDefault(step => step.StepName == "Router")?.SelectedTransition;
+            if (selected is not null)
+                result["Agent"] = agents.Where(agent => agent.AgentName == selected).Select(agent => agent.ParticipantId).ToArray();
+        }
+        else
+        {
+            foreach (var agent in agents)
+                result[agent.ParticipantId] = [agent.ParticipantId];
+        }
+        return result;
     }
 
     private static bool BelongsToAssignment(RuntimeWorkerAssignment assignment, FlowRun run) =>

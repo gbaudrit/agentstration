@@ -161,6 +161,7 @@ public sealed class KnowledgeProjectionService(
         if (request.IdempotencyKey is { Length: > 200 })
             throw Error("knowledge_projection_idempotency_invalid", "The idempotency key exceeds 200 characters.");
         var executionScope = ResourceScopeRef.Workspace(context.WorkspaceId);
+        var callerScope = KnowledgeOperationalRead.AdministrativeScope(requestContext);
         StoredResource<KnowledgeSourceResource> source;
         try
         {
@@ -202,7 +203,12 @@ public sealed class KnowledgeProjectionService(
                     var existingId = "projection-" + Hash(JsonSerializer.SerializeToElement(new { source.Value.Uid, IdempotencyKey = request.IdempotencyKey }))[..32];
                     var existing = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeProjectionResource>(new(executionScope, source.Value.Namespace, KnowledgeResourceKinds.KnowledgeProjection, existingId), cancellationToken));
                     var digest = Hash(JsonSerializer.SerializeToElement(new { source.Value.Uid, source.Value.Generation, request.Parameters, request.AcquisitionIds, context.PrincipalId }));
-                    if (existing?.Value.RequestHash == digest) { admission.Release(); return existing; }
+                    if (existing?.Value.RequestHash == digest)
+                    {
+                        await AuthorizeDeliveryAsync(existing.Value, context, callerScope, cancellationToken);
+                        admission.Release();
+                        return existing;
+                    }
                     if (existing is not null) throw Error("knowledge_projection_idempotency_conflict", "This request identity belongs to a different projection configuration.");
                 }
                 throw Error("knowledge_projection_capacity", "Another projection is executing for this Source. Follow its persisted status.");
@@ -231,6 +237,7 @@ public sealed class KnowledgeProjectionService(
             {
                 if (previous.Value.RequestHash != requestHash)
                     throw Error("knowledge_projection_idempotency_conflict", "This request identity belongs to a different projection configuration.");
+                await AuthorizeDeliveryAsync(previous.Value, context, callerScope, cancellationToken);
                 if (previous.Value.State != KnowledgeProjectionState.Running) return previous;
                 if (admissionOnly)
                 {
@@ -634,7 +641,7 @@ public sealed class KnowledgeProjectionService(
         var values = await store.ListExactAsync<KnowledgeProjectionResource>(scopeRef,
             KnowledgeResourceKinds.KnowledgeProjection, 0, 1000, cancellationToken);
         return values.Select(value => value.Value)
-            .Where(value => sourceUid is null || value.KnowledgeSourceUid == sourceUid)
+            .Where(value => value.Projection is null && (sourceUid is null || value.KnowledgeSourceUid == sourceUid))
             .OrderByDescending(value => value.CreatedAt).ToArray();
     }
 
@@ -653,15 +660,19 @@ public sealed class KnowledgeProjectionService(
             stored = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeProjectionResource>(ScopedResourceAddress.Create(
                 workspace, @namespace, KnowledgeResourceKinds.KnowledgeProjection, id),
                 cancellationToken)) ?? throw Error("knowledge_projection_not_found", $"Knowledge projection '{id}' was not found.");
-        if (stored.Value.Projection is not null)
-        {
-            if (stored.Value.CreatedBy != context.PrincipalId || stored.Value.LogicalScopeRef != callerScope)
-                throw Error("projection_access_denied", "The Projection run is unavailable to this caller.");
-            if (stored.Value.State == KnowledgeProjectionState.Succeeded)
-                foreach (var evidence in stored.Value.Inputs)
-                    await inputs.AuthorizeDeliveryAsync(callerScope ?? workspace, evidence, cancellationToken);
-        }
+        await AuthorizeDeliveryAsync(stored.Value, context, callerScope, cancellationToken);
         return stored;
+    }
+
+    private async Task AuthorizeDeliveryAsync(KnowledgeProjectionResource projection, RequestContext context,
+        ResourceScopeRef? callerScope, CancellationToken ct)
+    {
+        if (projection.Projection is null) return;
+        if (projection.CreatedBy != context.PrincipalId || projection.LogicalScopeRef != callerScope)
+            throw Error("projection_access_denied", "The Projection run is unavailable to this caller.");
+        if (projection.State == KnowledgeProjectionState.Succeeded)
+            foreach (var evidence in projection.Inputs)
+                await inputs.AuthorizeDeliveryAsync(callerScope ?? ResourceScopeRef.Workspace(context.WorkspaceId), evidence, ct);
     }
 
     private async Task<(List<KnowledgeProjectionInputEvidence> Inputs, List<KnowledgeProjectionInputIssue> Issues)> TransformAsync(
@@ -841,6 +852,11 @@ public sealed class KnowledgeProjectionService(
         if (projection.Output is not null || projection.StructuredOutput is not null)
         {
             var retained = normalized.Where(artifact => artifact.BorrowedPublication).ToArray();
+            if (projection.DestinationEvidence is { } destination && retained.Any(artifact =>
+                artifact.Content?.Store is not { } item || item.Address != destination.Address
+                    || item.StoreUid != destination.StoreUid || item.EntitySetUid != destination.EntitySetUid
+                    || item.ModelRevisionUid != destination.ModelRevisionUid))
+                throw Error("projection_destination_mismatch", "The borrowed publication belongs to a different Store destination.");
             var retainedIds = retained.Select(artifact => artifact.ArtifactId).ToHashSet(StringComparer.Ordinal);
             var unpublished = manifest.Artifacts.Where(artifact => !retainedIds.Contains(artifact.ArtifactId)).ToArray();
             normalized = retained;

@@ -10,7 +10,7 @@ public sealed record StoreRetirementPreview(string State, StoreDeletionGuarantee
 
 public sealed class StoreRetirementService(StoreService stores, StoreProfileManagementService profiles, IInstallationIdentity installation,
     IResourceScopeOperations scopes, IResourceAccessPolicyService access, IResourceStore resources, IRequestContextScopeFactory requestScopes,
-    IStoreAllocation allocation, TimeProvider clock)
+    IStoreAllocation allocation, TimeProvider clock, IStoreExecutionLeaseReader? executionLeases = null)
 {
     public async Task ReconcileExpiredAsync(CancellationToken ct)
     {
@@ -27,7 +27,7 @@ public sealed class StoreRetirementService(StoreService stores, StoreProfileMana
                     || store.Provisioning?.Policy is not { RetireOnExpiry: true, RetainUntil: { } due } || due > now)
                     continue;
                 try { await RetireAsync(new(scope, store.Namespace, store.Kind, store.Name), stored.ETag, ct); }
-                catch (Exception exception) when (exception is StoreException or ResourceConcurrencyException)
+                catch (Exception exception) when (exception is StoreException or ResourceConcurrencyException or Agentstration.Storage.StorageException)
                 { /* An active grant, changed state or unavailable provider is reconsidered on a later pass. */ }
             }
             if (page.Count < pageSize) return;
@@ -38,7 +38,7 @@ public sealed class StoreRetirementService(StoreService stores, StoreProfileMana
     {
         var stored = await stores.GetAsync(address.ScopeRef, address.Namespace, address.Name, ct);
         var profile = await ProfileAsync(stored.Value, ct);
-        return Eligibility(stored.Value, profile, clock.GetUtcNow());
+        return await EligibilityAsync(stored.Value, profile, clock.GetUtcNow(), ct);
     }
 
     public async Task<StoredResource<StoreResource>> RetireAsync(ScopedResourceAddress address, string? etag, CancellationToken ct)
@@ -53,7 +53,7 @@ public sealed class StoreRetirementService(StoreService stores, StoreProfileMana
             if (store.Status.ProvisioningState == ProvisioningState.Canceled) return stored;
             var profile = await ProfileAsync(store, token);
             var now = clock.GetUtcNow();
-            var eligibility = Eligibility(store, profile, now);
+            var eligibility = await EligibilityAsync(store, profile, now, token);
             if (!eligibility.CanRetire)
                 throw new StoreException("store_retirement_" + eligibility.BlockReason, "The Store is not eligible for retirement.", 409);
             var identity = await installation.ReadAsync(token);
@@ -96,8 +96,12 @@ public sealed class StoreRetirementService(StoreService stores, StoreProfileMana
                 consumer, ResourceAccessAction.Use, ct);
             if (!permission.Allowed)
                 throw new StoreException("store_use_denied", "The Store is unavailable to the current scope.", 403);
-            var retained = intent.UseLeases.Where(item => item.GrantUid != grant.GrantUid && IsActive(item, now)).ToArray();
-            if (retained.Length >= 512)
+            if (intent.UseLeases.Contains(grant)) return;
+            var retained = new List<StoreUseLease>();
+            foreach (var item in intent.UseLeases)
+                if (item.GrantUid != grant.GrantUid && await IsActiveAsync(item, now, ct))
+                    retained.Add(item);
+            if (retained.Count >= 512)
                 throw new StoreException("store_use_capacity", "The Store has reached its concurrent reference limit.", 409);
             try
             {
@@ -138,11 +142,14 @@ public sealed class StoreRetirementService(StoreService stores, StoreProfileMana
         return (await profiles.ResolveForRetirementAsync(reference, new(store.ScopeRef!.Value, store.Address), ct)).Snapshot;
     }
 
-    private static StoreRetirementPreview Eligibility(StoreResource store, StoreProfileSnapshot profile, DateTimeOffset now)
+    private async Task<StoreRetirementPreview> EligibilityAsync(StoreResource store, StoreProfileSnapshot profile,
+        DateTimeOffset now, CancellationToken ct)
     {
         var intent = store.Provisioning;
         var guarantee = profile.Implementation.DeletionGuarantee;
-        var grants = store.Producers.Count + (intent?.UseLeases.Count(lease => IsActive(lease, now)) ?? 0);
+        var grants = store.Producers.Count;
+        foreach (var lease in intent?.UseLeases ?? [])
+            if (await IsActiveAsync(lease, now, ct)) grants++;
         var retainUntil = intent?.Policy?.RetainUntil;
         var state = store.Status.ProvisioningState;
         var reason = state switch
@@ -157,5 +164,10 @@ public sealed class StoreRetirementService(StoreService stores, StoreProfileMana
         return new(intent?.Observation ?? "unobserved", guarantee, grants, retainUntil, reason is null, reason);
     }
 
-    private static bool IsActive(StoreUseLease lease, DateTimeOffset now) => lease.ExpiresAt is null || lease.ExpiresAt > now;
+    private async Task<bool> IsActiveAsync(StoreUseLease lease, DateTimeOffset now, CancellationToken ct)
+    {
+        if (lease.ExpiresAt <= now) return false;
+        return lease.ExecutionScope is not { } scope || executionLeases is null
+            || await executionLeases.IsActiveAsync(scope, lease.GrantUid, ct);
+    }
 }

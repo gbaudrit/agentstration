@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Resources;
 
 namespace Agentstration.Stores;
@@ -7,7 +8,8 @@ namespace Agentstration.Stores;
 public enum StoreVisibility { Private, Shared }
 public enum StoreLifetime { Durable, Contextual }
 
-public sealed record StoreBindingPolicy(StoreVisibility Visibility, StoreLifetime Lifetime, InitiatorIsolationMode Isolation,
+public sealed record StoreBindingPolicy(StoreVisibility Visibility, StoreLifetime Lifetime,
+    [property: JsonRequired] InitiatorIsolationMode Isolation,
     LogicalContextKind? ContextScope = null, StoreDeletionGuarantee MinimumRemoval = StoreDeletionGuarantee.None,
     DateTimeOffset? RetainUntil = null, bool RetireOnExpiry = false);
 

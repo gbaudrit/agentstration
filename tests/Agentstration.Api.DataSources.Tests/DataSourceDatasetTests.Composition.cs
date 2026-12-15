@@ -86,6 +86,18 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(KnowledgeProjectionState.Failed, refused!.State);
         Assert.AreEqual("knowledge_projection_acquisition_missing", refused.ErrorCode);
         Assert.IsNull(refused.Manifest);
+
+        await factory.Services.GetRequiredService<DataSourceManagementService>().PutAsync(source.Value.Namespace, source.Value.Name,
+            Owner, source.Value.Definition with { Enabled = false }, source.ETag, default);
+        using var inaccessible = await client.GetAsync(response.Headers.Location);
+        Assert.AreEqual(HttpStatusCode.Forbidden, inaccessible.StatusCode);
+        using var repeated = await client.PostAsJsonAsync("/api/projections/project-dataset/runs?scopeRef=%2Finstance",
+            new StartKnowledgeProjectionRequest
+            {
+                IdempotencyKey = "reusable-projection",
+                AcquisitionIds = new Dictionary<string, string> { ["input"] = acquired.Name }
+            });
+        Assert.AreEqual(HttpStatusCode.Forbidden, repeated.StatusCode);
     }
 
     private static string? ReadProjectionPayload(KnowledgeProjectionArtifact item)

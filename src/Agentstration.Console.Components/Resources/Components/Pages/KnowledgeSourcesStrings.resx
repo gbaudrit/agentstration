@@ -300,4 +300,7 @@
   <data name="Bindings.CallerSchema" xml:space="preserve"><value>Caller input schema</value></data>
   <data name="Bindings.PublishTools" xml:space="preserve"><value>Publish Tool offer</value></data>
   <data name="Bindings.OfferPublished" xml:space="preserve"><value>Tool offer published.</value></data>
+  <data name="Definitions.OperationFormat" xml:space="preserve"><value>Use a native operation name or profile@version:operation, for example asc.content/1@1.0.0:read_text.</value></data>
+  <data name="Definitions.InvalidOperation" xml:space="preserve"><value>Enter a native operation name or a complete profile, version and operation.</value></data>
+  <data name="Bindings.BindingChanged" xml:space="preserve"><value>The binding changed. Reload it before reviewing its Tools.</value></data>
 </root>

@@ -90,6 +90,19 @@ internal sealed class StoreProfileImplementationResolver(IResourceStore resource
         return new(storage.Type, evidence, selected.OptionSchemaDigest, operations.ToArray(), deletionGuarantee);
     }
 
+    internal static void ValidatePlannedLocal(string storeType, string version, JsonElement options,
+        IReadOnlyList<StoreOperationRequirement> operations, StoreDeletionGuarantee minimum)
+    {
+        var supported = version == RetirableLocal.Version ? RetirableOperations : LocalOperations;
+        if (storeType != Local.ContributionId || version != Local.Version && version != RetirableLocal.Version
+            || operations.Count > 64 || operations.Distinct().Count() != operations.Count
+            || !operations.All(supported.Contains)
+            || minimum != StoreDeletionGuarantee.None && (minimum > StoreDeletionGuarantee.ActiveData
+                || !operations.Any(item => item.Profile == AscStoreLifecycle.Profile && item.Operation == AscStoreLifecycle.Delete)))
+            throw new StoreException("store_profile_type_incompatible", "The planned local Store profile does not satisfy its declared capabilities.");
+        ValidateOptions(EmptyOptions, options);
+    }
+
     private static bool IsLocal(StorageTypeResource type) =>
         type.Governance.ManagedBy is { Kind: ResourceManagementAuthorityKind.Core, Reference: "storage.local" };
 

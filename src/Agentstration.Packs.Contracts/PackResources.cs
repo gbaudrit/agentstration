@@ -273,5 +273,7 @@ public interface IPackResourceHandler
     Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace @namespace, string packVersion, CancellationToken cancellationToken);
     Task<ManagedPackResource> UpdateAsync(PackResourceDocument resource, ManagedPackResource current, PackIdentity pack, string packVersion, CancellationToken cancellationToken);
     Task<string?> GetVersionTokenAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken);
+    Task ValidateRemovalAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
     Task DeleteAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken cancellationToken);
 }

@@ -622,6 +622,7 @@ public sealed class ManagedFlowToolExecutor(
                 CorrelationId = request.CorrelationId,
                 SecretInputs = request.SecretInputs,
                 TransientPayloads = request.TransientPayloads,
+                VerifiedOrigin = request.VerifiedOrigin,
                 HasSensitiveArguments = request.TransientPayloads || request.SecretInputs.Count > 0,
                 PersistArguments = request.TransientPayloads || request.SecretInputs.Count > 0 ? false : request.PersistToolArguments,
                 Arguments = effectiveArguments.Clone()

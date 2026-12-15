@@ -97,7 +97,8 @@ public sealed partial class FlowRunService
         string? workTaskId,
         string? triggerMessageId,
         FlowRunScope scope,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ExecutionOriginEvidence? verifiedOrigin = null)
     {
         var resolved = await ResolveVersionAsync(scope.AccessScopeRef, flowId, version, null, cancellationToken);
         if (resolved.Metadata.GetValueOrDefault(FlowMetadataKeys.AuthorityCoordinated) == "true")
@@ -111,7 +112,9 @@ public sealed partial class FlowRunService
         var runId = $"flowrun-{Guid.NewGuid():N}";
         var run = new FlowRun
         {
-            VerifiedOrigin = ExecutionOriginEvidence.User(scope.PrincipalId, runId, LogicalContextKind.FlowRun) with { Delegation = scope.Delegation },
+            VerifiedOrigin = (verifiedOrigin?.WithCurrentContext(LogicalContextKind.FlowRun, runId)
+                ?? ExecutionOriginEvidence.User(scope.PrincipalId, runId, LogicalContextKind.FlowRun)) with
+            { Delegation = scope.Delegation },
             WorkspaceId = scope.WorkspaceId,
             Id = runId,
             FlowId = flowId,

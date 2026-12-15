@@ -2,9 +2,11 @@ using System.Text;
 using System.Text.Json;
 using Agentstration.Asc.Abstractions;
 using Agentstration.Asc.OData;
+using Agentstration.DataSources.Contracts;
 using Agentstration.Functions;
 using Agentstration.Identity.Contracts;
 using Agentstration.JsonSchemaToEdm;
+using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Schemas;
@@ -20,7 +22,7 @@ internal sealed class StructuredContentIngestion(
     StoreService spaces, DataMaterializationService definitions, StructuredStoreStorage storage, ISchemaBindingResolver bindings,
     TransformationFunctionService transformations, IStorageContentGateway content, StoreMaterialization materializations, IResourceScopeOperations scopes,
     ICurrentRequestContext current, IAuthorizationService authorization, AscStructuredIngestionLimits limits,
-    StorageContentOptions storageLimits, IResourceIdentityCatalog identities, IResourceAccessPolicyService access) : IStructuredIngestion
+    StorageContentOptions storageLimits, IResourceIdentityCatalog identities, IResourceAccessPolicyService access, IResourceStore resources, TimeProvider clock) : IStructuredIngestion
 {
     public async Task<AcceptedStructuredIngestion> AdmitAsync(
         StructuredIngestionDesign design, ScopedResourceAddress producer, CancellationToken ct)
@@ -30,8 +32,17 @@ internal sealed class StructuredContentIngestion(
         var target = await spaces.ResolveAsync(design.Destination, design.EntitySetUid, ct);
         var binding = StoreProducerRegistry.DemandWrite(target.Space, producer, design.EntitySetUid, design.Materialization);
         await RequireWriteAsync(ct);
-        if (binding is not null)
-            await StoreProducerRegistry.RequireProducerAsync(identities, access, binding.Configuration.Producer, consumer, ct);
+        var producerRevision = binding?.Configuration.Producer;
+        if (producerRevision is null && producer.Kind is "DataSource" or "Projection")
+        {
+            Resource? definition = producer.Kind == DataSourceResourceKinds.DataSource
+                ? (await resources.GetExactAsync<DataSourceResource>(producer, ct))?.Value
+                : (await resources.GetExactAsync<ProjectionResource>(producer, ct))?.Value;
+            if (definition is not null)
+                producerRevision = new(producer, definition.Uid, definition.Generation);
+        }
+        if (producerRevision is not null)
+            await StoreProducerRegistry.RequireProducerAsync(identities, access, producerRevision, consumer, ct);
         var mapping = design.Mapping;
         var mappingVersion = design.MappingVersion;
         SchemaBindingSnapshot source;
@@ -66,7 +77,7 @@ internal sealed class StructuredContentIngestion(
             && !JsonElement.DeepEquals(adaptation.Output.Content, source.Content))
             throw Error("adaptation_output_mismatch", "The technical adaptation must produce the admitted logical schema.");
         return new(design.Destination, design.EntitySetUid, source, mapping.Clone(), mappingVersion, producer, adaptation)
-        { Materialization = design.Materialization, ProducerRevision = binding?.Configuration.Producer };
+        { Materialization = design.Materialization, ProducerRevision = producerRevision };
     }
 
     private static void ValidateMapping(StoreModelTarget target, SchemaBindingSnapshot source, JsonElement declaration, CancellationToken ct)
@@ -155,14 +166,25 @@ internal sealed class StructuredContentIngestion(
         return await PrepareBytesAsync(plan, publicationId, input.MediaType, original, notAfter, null, ct);
     }
 
-    public async Task SealAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct)
+    public Task SealAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct) =>
+        SealCoreAsync(plan, receipt, null, ct);
+
+    public Task SealAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt,
+        Guid executionUid, DateTimeOffset acquiredAt, CancellationToken ct) =>
+        SealCoreAsync(plan, receipt, (executionUid, acquiredAt), ct);
+
+    private async Task SealCoreAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt,
+        (Guid ExecutionUid, DateTimeOffset AcquiredAt)? execution, CancellationToken ct)
     {
         await RequireWriteAsync(ct);
         var target = await spaces.ResolveAsync(plan.Destination, plan.EntitySetUid, ct);
         await RequireProducerAsync(target.Space, plan, ct);
         var proof = new AscDocumentPublication(receipt.PublicationId, receipt.Digest, receipt.Count, receipt.ModelDigest);
-        _ = await storage.ExecuteAsync(target, Consumer(plan), null, proof, true,
+        _ = await storage.ExecuteAsync(target, Consumer(plan), "seal", null, proof, true,
             (client, token) => client.SealAsync(new("seal-" + receipt.PublicationId, receipt.PublicationId, receipt.Digest), token), ct);
+        if (execution is { } exact && plan.ProducerRevision is not null)
+            await RecordPublicationAsync(plan, new(exact.ExecutionUid, receipt.PublicationId, receipt.Digest,
+                exact.AcquiredAt, clock.GetUtcNow()), ct);
     }
 
     public async Task ValidateRetentionSizeAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt,
@@ -217,7 +239,7 @@ internal sealed class StructuredContentIngestion(
             CsdlDocumentModel.Ingestion, adapter);
         var request = new AscStructuredIngest("ingest-" + publicationId, notAfter, publicationId, logical,
             new(mediaType, AscValidation.Digest(original), adapter?.Digest));
-        var receipt = await storage.ExecuteAsync(target, Consumer(plan), binding, null, true,
+        var receipt = await storage.ExecuteAsync(target, Consumer(plan), "ingest", binding, null, true,
             async (client, token) =>
             {
                 try
@@ -246,12 +268,66 @@ internal sealed class StructuredContentIngestion(
 
     private async Task RequireProducerAsync(StoreResource store, AcceptedStructuredIngestion plan, CancellationToken ct)
     {
-        var binding = StoreProducerRegistry.DemandWrite(store, plan.Producer, plan.EntitySetUid, plan.Materialization);
-        if (binding?.Configuration.Producer != plan.ProducerRevision)
-            throw new StoreException("store_producer_write_denied", "The admitted producer binding has changed.", 403);
-        if (plan.ProducerRevision is { } exact)
-            await StoreProducerRegistry.RequireProducerAsync(identities, access, exact, Consumer(plan).ConsumerScopeRef, ct);
+        if (plan.ProducerRevision is not { } exact)
+        {
+            _ = StoreProducerRegistry.DemandWrite(store, plan.Producer, plan.EntitySetUid, plan.Materialization);
+            if (plan.Producer.Kind is "DataSource" or "Projection")
+                throw ProducerChanged();
+            return;
+        }
+        var address = plan.Destination.Address;
+        var consumer = Consumer(plan).ConsumerScopeRef;
+        await StoreProducerRegistry.RequireProducerAsync(identities, access, exact, consumer, ct);
+        for (var attempt = 0; ; attempt++)
+        {
+            var current = await spaces.GetAsync(address.ScopeRef, address.Namespace, address.Name, ct);
+            if (current.Value.Uid != plan.Destination.Uid) throw ProducerChanged();
+            var binding = StoreProducerRegistry.DemandWrite(current.Value, plan.Producer, plan.EntitySetUid, plan.Materialization);
+            if (binding is not null)
+            {
+                if (binding.Configuration.Producer != exact) throw ProducerChanged();
+                return;
+            }
+
+            // The first production can reserve a new Store. Detaching a producer requires a new explicit binding.
+            if (current.Value.RequiresExplicitProducerBinding || address.ScopeRef != consumer) throw ProducerChanged();
+            var reserved = new StoreProducerBinding(Guid.NewGuid(), new(exact,
+                new(plan.Materialization is null ? null : plan.EntitySetUid), new(TimeSpan.FromHours(1), false), plan.Materialization));
+            try
+            {
+                await resources.PutExactAsync(address.ScopeRef, current.Value with { Producers = [reserved] }, current.ETag, false, ct);
+                return;
+            }
+            catch (ResourceConcurrencyException) when (attempt < 5) { }
+        }
     }
+
+    private async Task RecordPublicationAsync(AcceptedStructuredIngestion plan, StoreProducerPublication publication, CancellationToken ct)
+    {
+        var address = plan.Destination.Address;
+        for (var attempt = 0; ; attempt++)
+        {
+            var stored = await spaces.GetAsync(address.ScopeRef, address.Namespace, address.Name, ct);
+            var store = stored.Value;
+            var binding = StoreProducerRegistry.DemandWrite(store, plan.Producer, plan.EntitySetUid, plan.Materialization);
+            if (store.Uid != plan.Destination.Uid || binding is null || binding.Configuration.Producer != plan.ProducerRevision)
+                throw ProducerChanged();
+            if (binding.Publication is { } retained && (retained.AcquiredAt > publication.AcquiredAt
+                || retained.ExecutionUid == publication.ExecutionUid && retained.Digest == publication.Digest))
+                return;
+            try
+            {
+                var producers = store.Producers.Select(item => item.Uid == binding.Uid
+                    ? item with { Publication = publication, Failure = null } : item).ToArray();
+                await resources.PutExactAsync(address.ScopeRef, store with { Producers = producers }, stored.ETag, false, ct);
+                return;
+            }
+            catch (ResourceConcurrencyException) when (attempt < 5) { }
+        }
+    }
+
+    private static StoreException ProducerChanged() =>
+        new("store_producer_write_denied", "The admitted producer binding is unavailable or has changed.", 403);
 
     private async Task RequireWriteAsync(CancellationToken ct)
     {

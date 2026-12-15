@@ -4,6 +4,7 @@ using System.Text.Json;
 using Agentstration.Api.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Storage;
+using Agentstration.Infrastructure.Packs;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Packs;
@@ -32,6 +33,23 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
             var profile = await SelectTypeAsync(client, storageA);
             archive = Archive(profile.Type);
             firstPublications = await InstallAsync(first.Services, archive, storageA);
+            using var system = first.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+            var packs = first.Services.GetRequiredService<PackManagementService>();
+            var identity = new PackIdentity(archive.Manifest.Metadata.Publisher, archive.Manifest.Metadata.Name);
+            await Assert.ThrowsExactlyAsync<PackValidationException>(() => packs.UninstallAsync(identity, default));
+            var installed = await packs.GetAsync(identity, default);
+            Assert.AreEqual(InstalledPackState.Installed, installed!.Value.Definition.State);
+            Assert.HasCount(2, installed.Value.Definition.ManagedResources);
+            var catalog = first.Services.GetRequiredService<WorkspacePackResourceCatalog>();
+            var bindings = new Dictionary<ResourceAddress, string> { [storageA.Storage.Address] = "documentation-storage" };
+            var exported = new List<PackResourceDocument>();
+            foreach (var document in archive.Resources)
+            {
+                var content = await catalog.ExportAsync(new(document.Kind, document.Name, identity.Namespace), bindings, default);
+                Assert.AreEqual("1.0.0", content.GetProperty("publication").GetString());
+                exported.Add(document with { Manifest = content });
+            }
+            archive = archive with { Resources = exported };
         }
 
         await using var second = Factory();

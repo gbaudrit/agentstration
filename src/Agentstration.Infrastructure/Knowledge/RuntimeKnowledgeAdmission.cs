@@ -21,7 +21,7 @@ internal sealed class RuntimeKnowledgeAdmission(
     AgentManagementService agents, KnowledgeInstanceService knowledge, KnowledgeBindingService localBindings, KnowledgeContextProviderService contexts,
     IKnowledgeUnitOperationTools sources, StoreBindingService stores, IInstallationIdentity installation,
     IRuntimeExecutionStateStore executionStates, IRuntimeDeferredPayloadProtector protection, TimeProvider clock,
-    AgentKnowledgeBindings bindings, AgentPrivateStoreBindings privateStores, StoreBoundToolInvoker storeTools) : IRuntimeKnowledgeAdmission
+    AgentKnowledgeBindings bindings, AgentPrivateStoreBindings privateStores, StoreBoundToolInvoker storeTools, StoreRetirementService retirement) : IRuntimeKnowledgeAdmission
 {
     private const string StateType = "knowledge-admission";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -121,10 +121,13 @@ internal sealed class RuntimeKnowledgeAdmission(
             var resolved = await knowledge.ResolveAsync(use.Binding, consumer, evidence.Identity, evidence.Occurrence, evidence.Contexts, false, ct);
             if (resolved.Status.ProvisioningState != ProvisioningState.Succeeded)
                 throw Invalid("knowledge_instance_pending", "The selected Knowledge instance has unfinished Store provisioning.");
+            foreach (var unit in resolved.Units.Where(item => item.Store is not null && item.TargetKind == KnowledgeUnitReadiness.NeedsProvisioning))
+                await RetainForExecutionAsync(Target(unit), true);
             foreach (var selected in use.Tools)
             {
                 var unit = resolved.Units.Single(item => item.UnitUid == selected.Offer.UnitUid);
-                admittedTools.Add(Admit(selected.Alias, selected.Offer.Operation, selected.Offer.Contract,
+                admittedTools.Add(Admit(selected.Alias, selected.Offer.Operation,
+                    selected.Offer.Contract with { Description = selected.Offer.Description },
                     Target(unit), consumer, runId, invocationId, agent.ParticipantId, use.Binding.Uid));
             }
             foreach (var provider in admittedProviders[use.Key])
@@ -143,6 +146,7 @@ internal sealed class RuntimeKnowledgeAdmission(
             if (store.Status.ProvisioningState != ProvisioningState.Succeeded)
                 throw Invalid("private_store_pending", "The Agent's private Store has unfinished provisioning.");
             var target = new RuntimeBoundResourceReference(new(store.ScopeRef!.Value, store.Namespace, store.Kind, store.Name), store.Uid);
+            await RetainForExecutionAsync(target, store.Provisioning?.RequiresEnsure == true);
             foreach (var tool in use.Tools)
             {
                 var described = tool.Contract;
@@ -166,6 +170,13 @@ internal sealed class RuntimeKnowledgeAdmission(
             receipt = Read(retained, assignment, expectedPlan);
         }
         return Apply(agent, receipt);
+
+        async Task RetainForExecutionAsync(RuntimeBoundResourceReference target, bool managed)
+        {
+            if (!managed) return;
+            await retirement.AcquireUseAsync(new(target.Address, target.Uid), consumer,
+                new(assignment.Id.Value, null) { ExecutionScope = assignment.ExecutionScopeRef }, ct);
+        }
     }
 
     private AdmissionReceipt Read(RuntimeExecutionState state, RuntimeWorkerAssignment assignment, string expectedPlan)

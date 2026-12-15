@@ -147,6 +147,22 @@ public sealed class AscAepOperationBindings
         return ResolveAsync(caller, token, server, tool, use, cancellationToken);
     }
 
+    public async ValueTask<AscAepAuthorizedOperation?> FindGrantedOperationAsync(ClaimsPrincipal caller, string server,
+        CancellationToken ct)
+    {
+        var token = http.HttpContext?.Request.Headers[AepStorageProtocol.BindingHeader].ToString();
+        if (string.IsNullOrEmpty(token)) return null;
+        Lease? lease;
+        lock (gate) leases.TryGetValue(TokenDigest(token), out lease);
+        if (lease is null || lease.Operation.Mapping.Mcp.Server != server) return null;
+        try
+        {
+            return await ResolveAsync(caller, token, server, lease.Operation.Mapping.Mcp.Tool,
+                lease.Operation.Request.OperationSelection!.Use, ct);
+        }
+        catch (AscException ex) when (ex.Code == "forbidden") { return null; }
+    }
+
     public void Revoke(ClaimsPrincipal caller, string token)
     {
         var subject = Subject(caller);

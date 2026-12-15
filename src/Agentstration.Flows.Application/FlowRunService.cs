@@ -23,6 +23,7 @@ public sealed record FlowToolExecutionRequest(
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
+    public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
 }
 
 public sealed record FlowToolExecutionResult(

@@ -300,4 +300,7 @@
   <data name="Bindings.CallerSchema" xml:space="preserve"><value>Schéma des entrées de l’appelant</value></data>
   <data name="Bindings.PublishTools" xml:space="preserve"><value>Publier l’offre de Tools</value></data>
   <data name="Bindings.OfferPublished" xml:space="preserve"><value>Offre de Tools publiée.</value></data>
+  <data name="Definitions.OperationFormat" xml:space="preserve"><value>Saisissez le nom natif ou profil@version:opération, par exemple asc.content/1@1.0.0:read_text.</value></data>
+  <data name="Definitions.InvalidOperation" xml:space="preserve"><value>Saisissez un nom natif ou un profil, une version et une opération.</value></data>
+  <data name="Bindings.BindingChanged" xml:space="preserve"><value>La liaison a changé. Rechargez-la avant de vérifier ses Tools.</value></data>
 </root>

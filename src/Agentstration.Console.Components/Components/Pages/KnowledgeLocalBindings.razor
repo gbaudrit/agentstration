@@ -199,7 +199,9 @@
     private Task ReviewAsync() => ExecuteAsync(async ct =>
     {
         if (saved is null) return;
-        saved = await Client.GetBindingAsync(Address, ct);
+        var latest = await Client.GetBindingAsync(Address, ct);
+        if (latest.ETag != saved.ETag)
+            throw new InvalidOperationException(T("BindingChanged"));
         proposal = await Client.ReviewToolsAsync(Address, ct);
         offer = proposal.Operations.Select(operation => new ToolDraft(operation)).ToArray();
     });

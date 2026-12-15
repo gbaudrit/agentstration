@@ -43,14 +43,16 @@ public sealed class LocalWorkExecutionWorker(
                     ExecutionScopeRef = scope.ScopeRef
                 };
                 await workItems.ApplyExecutionEventAsync(started, stoppingToken);
-                var runtimeScope = new RuntimeRunScope(scope.TenantId, scope.WorkspaceId, scope.PrincipalId);
+                var runtimeScope = new RuntimeRunScope(scope.TenantId, scope.WorkspaceId, scope.PrincipalId)
+                { LogicalScopeRef = scope.LogicalScopeRef, Delegation = scope.Delegation };
                 var routed = await agentExecution.ExecuteSelectedAsync(
                     runtimeScope,
                     selected,
                     execution.Request.Instruction,
                     scope.PrincipalId.ToString("D"),
                     RuntimeRunOrigin.WorkItem,
-                    stoppingToken);
+                    stoppingToken,
+                    execution.Request.VerifiedOrigin);
                 var result = new WorkResult(
                     [new WorkResultContent(routed.Execution.Output)],
                     [],
@@ -125,7 +127,8 @@ public sealed class LocalWorkExecutionWorker(
                 execution.Request.Metadata.GetValueOrDefault("workplace.taskId") ?? execution.Request.WorkItemId.Value.ToString("D"),
                 execution.Request.Metadata.GetValueOrDefault("workplace.triggerMessageId"),
                 scope,
-                cancellationToken)).Value;
+                cancellationToken,
+                execution.Request.VerifiedOrigin)).Value;
         }
         FlowRun current = created;
         await foreach (var observed in flowRuns.ObserveAsync(created.Id, scope, cancellationToken)) current = observed;
