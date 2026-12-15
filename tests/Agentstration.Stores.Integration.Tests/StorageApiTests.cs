@@ -79,8 +79,27 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
         using var choicesResponse = await client.PostAsJsonAsync("/api/store-profiles/compatible-types?scopeRef=%2Finstance", storage);
         await Status(choicesResponse, HttpStatusCode.OK);
         var choice = (await choicesResponse.Content.ReadFromJsonAsync<StoreProfileTypeOption[]>())!.Single(type => type.Type.Version == "1.0.0");
-        var operation = choice.Operations.Single(item => item.Operation == "read_text");
-        var properties = new StoreProfileProperties("Notes", storage, choice.Type, Empty, [operation]);
+        var ensure = choice.Operations.Single(item => item.Operation == "store.ensure");
+        var list = choice.Operations.Single(item => item.Operation == "list");
+        Assert.IsFalse(choice.Operations.Any(item => item.Operation == "write_blob"));
+        var properties = new StoreProfileProperties("Notes", storage, choice.Type, Empty,
+            [ensure, list, .. choice.Operations.Where(item => item.Operation is "read_text" or "read_blob")]);
+        using var restrictedResponse = await client.PostAsJsonAsync("/api/storages", new CreateStorageRequest("restricted-storage",
+            Properties(local) with { Envelope = JsonSerializer.SerializeToElement(new { list = false }) }, scope));
+        await Status(restrictedResponse, HttpStatusCode.Created);
+        var restricted = (await restrictedResponse.Content.ReadFromJsonAsync<StorageResource>())!;
+        var restrictedRef = new StorageRevisionReference(new(scope, restricted.Namespace, restricted.Kind, restricted.Name),
+            restricted.Uid, restricted.Generation, StorageDigests.Binding(restricted.Definition));
+        foreach (var invalid in new[]
+        {
+            properties with { Operations = [list] },
+            properties with { Storage = restrictedRef, Operations = [ensure, list] },
+            properties with { Operations = [ensure, new("write_blob", "asc.content/1", "1.0.0")] }
+        })
+        {
+            using var refused = await client.PostAsJsonAsync("/api/stores", new CreateStoreRequest("invalid-local", "Invalid", scope, NewProfile: invalid));
+            await Problem(refused, HttpStatusCode.UnprocessableEntity, "store_profile_type_incompatible");
+        }
         using var invalidOptions = await client.PostAsJsonAsync("/api/store-profiles", new CreateStoreProfileDefinitionRequest("bad-options",
             properties with { Options = JsonSerializer.SerializeToElement(new { unsupported = true }) }, scope));
         await Problem(invalidOptions, HttpStatusCode.UnprocessableEntity, "store_profile_options_invalid");
@@ -113,6 +132,11 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
             request with { Name = "notes-invalid", ProfileVersion = reference with { Uid = Guid.NewGuid() } });
         await Problem(invalidReference, HttpStatusCode.Forbidden, "store_profile_version_unavailable");
 
+        using var renamed = await Send(client, HttpMethod.Put, Path(backend),
+            new PutStorageRequest(backend.Definition with { DisplayName = "Renamed" }), backendResponse.Headers.ETag!.ToString());
+        await Status(renamed, HttpStatusCode.OK);
+        Assert.AreNotEqual(backendResponse.Headers.ETag, renamed.Headers.ETag);
+        Assert.AreEqual(storage.Generation, (await renamed.Content.ReadFromJsonAsync<StorageResource>())!.Generation);
         using var updated = await Send(client, HttpMethod.Put, "/api/store-profiles/notes?scopeRef=%2Finstance",
             properties with { DisplayName = "Updated notes" }, definition.Headers.ETag!.ToString());
         await Status(updated, HttpStatusCode.OK);
@@ -221,6 +245,13 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
                     await gateway.WriteAsync(target with { ManagedStore = null }, replacement);
                 }
                 if (!inspect) return;
+                using var replayed = await client.PostAsJsonAsync("/api/stores/bindings", request);
+                await Status(replayed, HttpStatusCode.Conflict);
+                var failed = (await replayed.Content.ReadFromJsonAsync<StoreResource>())!;
+                Assert.AreEqual(ProvisioningState.Failed, failed.Status.ProvisioningState);
+                var persisted = (await client.GetFromJsonAsync<StoreResource>($"/api/stores/{store.Name}?scopeRef=%2Finstance"))!;
+                Assert.AreEqual(failed.Status.ProvisioningState, persisted.Status.ProvisioningState);
+                Assert.AreEqual(store.Generation, persisted.Generation);
                 await AssertMissingAsync(client, store, directory);
             }
 
@@ -248,6 +279,82 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task LocalInventoryMustMatchItsAllocationForAccessAndRetirement()
+    {
+        var root = Directory.CreateTempSubdirectory("store-restore-");
+        try
+        {
+            await using var factory = Factory().WithWebHostBuilder(builder =>
+                builder.UseSetting(LocalStorageOptions.ConfigurationKey, System.IO.Path.Combine(root.FullName, "storage")));
+            using var client = factory.CreateClient();
+            var scope = ResourceScopeRef.Instance;
+            SelectConsoleContext(client, scope);
+            // Without optional inspection, content operations must still enforce ownership under the provider lock.
+            var (properties, profile) = await CreateBindingProfileAsync(client, inspect: false);
+            var first = await CreateAsync();
+            var marker = root.EnumerateFiles("store-configuration.json", SearchOption.AllDirectories).Single();
+            var inventory = System.IO.Path.Combine(marker.Directory!.FullName, "objects.json");
+            var retired = System.IO.Path.Combine(marker.Directory.FullName, "retired-store");
+            var second = await CreateAsync();
+            var other = root.EnumerateFiles("objects.json", SearchOption.AllDirectories).Single(file => file.FullName != inventory);
+            var target = Target(first);
+            var actor = await GetBootstrapContextAsync(factory);
+            using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(actor);
+            var gateway = factory.Services.GetRequiredService<IStorageContentGateway>();
+            var deadline = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(1);
+            var write = new StorageWrite("original", deadline, "first.txt", Convert.ToBase64String("first"u8));
+            var original = await gateway.WriteAsync(target, write);
+            await gateway.WriteAsync(Target(second), write with { Key = "second.txt" });
+            var profileStore = factory.Services.GetRequiredService<StoreProfileManagementService>();
+            var snapshot = (await profileStore.ResolveAsync(profile, new(scope, first.Address), default)).Snapshot;
+            var identity = await factory.Services.GetRequiredService<IInstallationIdentity>().ReadAsync(default);
+            var allocation = factory.Services.GetRequiredService<IStoreAllocation>();
+            var saved = await File.ReadAllBytesAsync(inventory);
+            File.Copy(other.FullName, inventory, overwrite: true);
+            await Assert.ThrowsExactlyAsync<StorageException>(() => gateway.ListAsync(target, "", 10));
+            await Assert.ThrowsExactlyAsync<StorageException>(() => gateway.ReadAsync(target, original.Reference, 0, 100));
+            await Assert.ThrowsExactlyAsync<StorageException>(() => gateway.WriteAsync(target, write));
+            await Assert.ThrowsExactlyAsync<StorageException>(() => gateway.RetireAsync(target, original));
+            Assert.AreEqual(StoreAllocationObservation.Conflict, await allocation.EnsureAsync(identity, first, snapshot, default));
+            Assert.AreEqual(StoreAllocationObservation.Conflict, await allocation.DeleteAsync(identity, first, snapshot, default));
+            Assert.IsFalse(File.Exists(retired));
+            CollectionAssert.AreEqual(await File.ReadAllBytesAsync(other.FullName), await File.ReadAllBytesAsync(inventory));
+            await File.WriteAllBytesAsync(inventory, saved);
+            Assert.AreEqual(write.ContentBase64, (await gateway.ReadAsync(target, original.Reference, 0, 100)).ContentBase64);
+
+            // Missing proof cannot authorize a fresh deletion. A matching, pre-existing fence can complete a prior delete.
+            var proof = await File.ReadAllTextAsync(marker.FullName);
+            File.Delete(marker.FullName);
+            Assert.AreEqual(StoreAllocationObservation.Conflict, await allocation.DeleteAsync(identity, first, snapshot, default));
+            Assert.IsFalse(File.Exists(retired));
+            await File.WriteAllTextAsync(retired, "foreign");
+            Assert.AreEqual(StoreAllocationObservation.Conflict, await allocation.DeleteAsync(identity, first, snapshot, default));
+            CollectionAssert.AreEqual(saved, await File.ReadAllBytesAsync(inventory));
+            await File.WriteAllTextAsync(retired, proof);
+            Assert.AreEqual(StoreAllocationObservation.Deleted, await allocation.DeleteAsync(identity, first, snapshot, default));
+            Assert.IsFalse(File.Exists(inventory));
+            Assert.AreEqual(StoreAllocationObservation.Deleted, await allocation.DeleteAsync(identity, first, snapshot, default));
+
+            // Total absence is also safe to fence and must prevent a delayed ensure.
+            Directory.Delete(other.Directory!.FullName, recursive: true);
+            Assert.AreEqual(StoreAllocationObservation.Deleted, await allocation.DeleteAsync(identity, second, snapshot, default));
+            Assert.AreEqual(StoreAllocationObservation.Missing, await allocation.EnsureAsync(identity, second, snapshot, default));
+
+            async Task<StoreResource> CreateAsync()
+            {
+                var request = new ManualStoreBindingRequest(Guid.NewGuid(), "Bound notes", Profile: profile, ScopeRef: scope);
+                using var result = await client.PostAsJsonAsync("/api/stores/bindings", request);
+                await Status(result, HttpStatusCode.OK);
+                return (await result.Content.ReadFromJsonAsync<StoreResource>())!;
+            }
+
+            StorageContentRequest Target(StoreResource store) => new(properties.Storage, new(scope, store.Address), new(Write: true))
+            { ManagedStore = new(new(scope, store.Namespace, store.Kind, store.Name), store.Uid) };
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [TestMethod]
     public async Task StoreBindingPreviewIsReadOnlyAndConcurrentReservationsUseTheSameAllocation()
     {
         await using var factory = Factory();
@@ -265,17 +372,35 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
         using var absent = await client.GetAsync($"/api/stores/{preview.Target.Name}?scopeRef=%2Finstance");
         await Problem(absent, HttpStatusCode.NotFound, "store_not_found");
 
+        var namespaced = request with { Namespace = new ResourceNamespace("another") };
         var concurrent = await Task.WhenAll(client.PostAsJsonAsync("/api/stores/bindings", request),
-            client.PostAsJsonAsync("/api/stores/bindings", request));
+            client.PostAsJsonAsync("/api/stores/bindings", request), client.PostAsJsonAsync("/api/stores/bindings", namespaced));
         foreach (var response in concurrent)
         {
             using (response)
                 Assert.IsTrue(response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
         }
+        using var backend = await client.GetAsync("/api/storages/binding-storage?scopeRef=%2Finstance");
+        await Status(backend, HttpStatusCode.OK);
+        var originalStorage = (await backend.Content.ReadFromJsonAsync<StorageResource>())!;
+        using var renamed = await Send(client, HttpMethod.Put, Path(originalStorage),
+            new PutStorageRequest(originalStorage.Definition with { DisplayName = "Renamed" }), backend.Headers.ETag!.ToString());
+        await Status(renamed, HttpStatusCode.OK);
+        using var rebound = await Send(client, HttpMethod.Post, Path(originalStorage, "/reconcile"),
+            new ReconcileStorageRequest(originalStorage.Definition with { Envelope = Empty }), renamed.Headers.ETag!.ToString());
+        await Problem(rebound, HttpStatusCode.Conflict, "storage_in_use");
+
         using var recoveredResponse = await client.PostAsJsonAsync("/api/stores/bindings", request);
         await Status(recoveredResponse, HttpStatusCode.OK);
         var recovered = (await recoveredResponse.Content.ReadFromJsonAsync<StoreResource>())!;
         Assert.AreEqual(preview.Target.Name, recovered.Name);
+        using var repeated = await client.PostAsJsonAsync("/api/stores/bindings", namespaced);
+        await Status(repeated, HttpStatusCode.OK);
+        var separate = (await repeated.Content.ReadFromJsonAsync<StoreResource>())!;
+        Assert.AreNotEqual(recovered.Uid, separate.Uid);
+        Assert.AreNotEqual(recovered.Provisioning!.ResolutionKey, separate.Provisioning!.ResolutionKey);
+        Assert.AreEqual(namespaced.Namespace, separate.Provisioning.ResolutionKey!.OwningNamespace);
+        Assert.AreEqual(separate.Name, StoreBindingIdentity.AddressName(separate.Provisioning.ResolutionKey));
         Assert.AreEqual("ready", recovered.Provisioning?.Observation);
         Assert.AreEqual(ProvisioningState.Succeeded, recovered.Status.ProvisioningState);
         using var borrowedResponse = await client.PostAsJsonAsync("/api/stores/bindings",
@@ -349,6 +474,10 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
         using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
             await retirement.ReleaseUseAsync(use, grant.GrantUid, default);
         using var released = await client.GetAsync(uri);
+        var storeService = factory.Services.GetRequiredService<StoreService>();
+        StoredResource<StoreResource> previous;
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
+            previous = await storeService.GetAsync(ResourceScopeRef.Instance, another.Namespace, another.Name, default);
         using var deleted = await Send(client, HttpMethod.Post, retiringUri, null, released.Headers.ETag!.ToString());
         await Status(deleted, HttpStatusCode.OK);
         var retired = (await deleted.Content.ReadFromJsonAsync<StoreResource>())!;
@@ -365,6 +494,10 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
             var allocation = factory.Services.GetRequiredService<IStoreAllocation>();
             var lateEnsure = await allocation.EnsureAsync(identity, another, exact.Snapshot, default);
             Assert.AreEqual(StoreAllocationObservation.Missing, lateEnsure);
+            var bindings = factory.Services.GetRequiredService<StoreBindingService>();
+            await Assert.ThrowsExactlyAsync<ResourceConcurrencyException>(() => bindings.ReconcileManualAsync(previous, default));
+            var final = await storeService.GetAsync(ResourceScopeRef.Instance, another.Namespace, another.Name, default);
+            Assert.AreEqual(ProvisioningState.Canceled, final.Value.Status.ProvisioningState);
         }
     }
 

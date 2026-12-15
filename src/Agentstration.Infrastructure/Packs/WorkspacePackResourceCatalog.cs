@@ -89,6 +89,8 @@ public sealed class WorkspacePackResourceCatalog(
             ModelResourceKinds.ModelProvider => await GetModelProviderAsync(resource, cancellationToken),
             ParameterResourceKinds.Parameter => await GetParameterAsync(resource, cancellationToken),
             KnowledgeResourceKinds.KnowledgeSource => await GetKnowledgeSourceAsync(resource, cancellationToken),
+            StoreProfileKinds.Definition when resource.BindingScope is not null =>
+                await GetBindingAsync<StoreProfileDefinitionResource>(resource, PackBindingTargetKind.StoreProfile, cancellationToken),
             StoreProfileKinds.Definition => await GetStoreProfileAsync(resource, cancellationToken),
             StorageResourceKinds.Storage => await GetBindingAsync<StorageResource>(resource, PackBindingTargetKind.Storage, cancellationToken),
             ProjectionKinds.Projection => await GetProjectionAsync(resource, cancellationToken),
@@ -103,7 +105,7 @@ public sealed class WorkspacePackResourceCatalog(
 
     public async Task<JsonElement> ExportAsync(
         PackCompositionResourceKey resource,
-        IReadOnlyDictionary<ResourceAddress, string> bindings,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken cancellationToken) => resource.Kind switch
         {
             AgentResourceKinds.Agent => await ExportAgentAsync(resource, bindings, cancellationToken),
@@ -257,7 +259,7 @@ public sealed class WorkspacePackResourceCatalog(
 
     private async Task<JsonElement> ExportAgentAsync(
         PackCompositionResourceKey key,
-        IReadOnlyDictionary<ResourceAddress, string> bindings,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken token)
     {
         var agent = (await store.GetAsync<AgentResource>(ResourceKey.Create(AgentResourceKinds.Agent, key.Name, key.NamespaceValue), token))?.Value
@@ -275,8 +277,8 @@ public sealed class WorkspacePackResourceCatalog(
         var definition = node["definition"]!.AsObject();
         var modelProfile = agent.Definition.ModelProfile.Resolve(agent.Namespace, ModelResourceKinds.ModelProfile);
         var runtimeProfile = agent.Definition.RuntimeProfile.Resolve(agent.Namespace, RuntimeProfileResourceKinds.RuntimeProfile);
-        definition["modelProfile"] = ReferenceNode(bindings, modelProfile);
-        definition["runtimeProfile"] = ReferenceNode(bindings, runtimeProfile);
+        definition["modelProfile"] = ReferenceNode(bindings, modelProfile, agent.Definition.ModelProfile.ScopeRef);
+        definition["runtimeProfile"] = ReferenceNode(bindings, runtimeProfile, agent.Definition.RuntimeProfile.ScopeRef);
         definition.Remove("knowledge");
         definition.Remove("privateStores");
         if (agent.Definition.Knowledge.Count > 0) node["knowledgeRequirements"] = await ExportAgentKnowledgeAsync(agent, bindings, token);
@@ -285,7 +287,7 @@ public sealed class WorkspacePackResourceCatalog(
     }
 
     private async Task<JsonArray> ExportAgentKnowledgeAsync(AgentResource agent,
-        IReadOnlyDictionary<ResourceAddress, string> bindings, CancellationToken ct)
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings, CancellationToken ct)
     {
         var result = new JsonArray();
         foreach (var use in agent.Definition.Knowledge)
@@ -304,7 +306,7 @@ public sealed class WorkspacePackResourceCatalog(
                 var version = (await store.GetExactAsync<KnowledgeVersionResource>(adopted.Address, ct))?.Value;
                 if (target is null || target.Uid != exact.Uid || version is null || version.Uid != adopted.Uid || version.Digest != adopted.Digest)
                     throw new InvalidOperationException("The Agent's Knowledge selection has changed.");
-                entry["binding"] = BindingNode(bindings, new(exact.Address.Namespace, KnowledgeKinds.Binding, exact.Address.Name));
+                entry["binding"] = BindingNode(bindings, exact.Address.Address, exact.Address.ScopeRef);
                 entry["version"] = version.Version;
                 var offer = target.ToolOfferPublications.SingleOrDefault(item => item.Digest == use.ToolOfferDigest);
                 entry["operations"] = JsonSerializer.SerializeToNode((use.Operations ?? []).Select(item =>
@@ -328,7 +330,7 @@ public sealed class WorkspacePackResourceCatalog(
     }
 
     private async Task<JsonArray> ExportPrivateStoresAsync(AgentResource agent,
-        IReadOnlyDictionary<ResourceAddress, string> bindings, CancellationToken ct)
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings, CancellationToken ct)
     {
         var result = new JsonArray();
         foreach (var use in agent.Definition.PrivateStores)
@@ -345,7 +347,7 @@ public sealed class WorkspacePackResourceCatalog(
                     ["key"] = use.Key,
                     ["version"] = publication.Version,
                     ["knowledgeKey"] = use.KnowledgeKey,
-                    ["profile"] = BindingNode(bindings, new(local.Namespace, local.Kind, local.Name)),
+                    ["profile"] = BindingNode(bindings, local.Address, local.ScopeRef),
                     ["policy"] = JsonSerializer.SerializeToNode(use.Target.Policy, JsonOptions),
                     ["operations"] = JsonSerializer.SerializeToNode(use.Operations, JsonOptions)
                 });
@@ -357,7 +359,7 @@ public sealed class WorkspacePackResourceCatalog(
 
     private async Task<JsonElement> ExportFlowAsync(
         PackCompositionResourceKey key,
-        IReadOnlyDictionary<ResourceAddress, string> bindings,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken token)
     {
         var flow = (await flows.GetAsync(workplaceContext.WorkspaceId, new(key.Name, key.NamespaceValue), token))?.Value
@@ -448,7 +450,7 @@ public sealed class WorkspacePackResourceCatalog(
     }
 
     private async Task<JsonElement> ExportProjectionAsync(PackCompositionResourceKey key,
-        IReadOnlyDictionary<ResourceAddress, string> bindings, CancellationToken ct)
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings, CancellationToken ct)
     {
         var stored = await store.GetAsync<ProjectionResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct)
             ?? throw new KeyNotFoundException($"Projection '{key.Name}' was not found.");
@@ -469,7 +471,11 @@ public sealed class WorkspacePackResourceCatalog(
         var json = JsonSerializer.SerializeToNode(envelope, JsonOptions)!.AsObject();
         var sources = json["definition"]!["dataSources"]!.AsArray();
         for (var index = 0; index < sources.Count; index++)
-            sources[index]!["dataSource"] = BindingNode(bindings, definition.DataSources[index].DataSource.Resolve(stored.Value.Namespace, DataSourceResourceKinds.DataSource));
+        {
+            var source = definition.DataSources[index].DataSource;
+            sources[index]!["dataSource"] = BindingNode(bindings,
+                source.Resolve(stored.Value.Namespace, DataSourceResourceKinds.DataSource), source.ScopeRef);
+        }
         return ToElement(json);
     }
 
@@ -477,7 +483,7 @@ public sealed class WorkspacePackResourceCatalog(
         target is null ? null : target with { ScopeRef = null, Namespace = null };
 
     private async Task<JsonElement> ExportStoreProfileAsync(PackCompositionResourceKey key,
-        IReadOnlyDictionary<ResourceAddress, string> bindings, CancellationToken ct)
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings, CancellationToken ct)
     {
         var stored = await store.GetAsync<StoreProfileDefinitionResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct)
             ?? throw new KeyNotFoundException($"Store profile '{key.Name}' was not found.");
@@ -504,7 +510,7 @@ public sealed class WorkspacePackResourceCatalog(
                 ["displayName"] = definition.DisplayName,
                 ["description"] = definition.Description,
                 ["enabled"] = definition.Enabled,
-                ["storage"] = BindingNode(bindings, new(storage.Namespace, StorageResourceKinds.Storage, storage.Name)),
+                ["storage"] = BindingNode(bindings, storage.Address, storage.ScopeRef),
                 ["storeType"] = JsonSerializer.SerializeToNode(definition.StoreType, JsonOptions),
                 ["options"] = JsonNode.Parse(definition.Options.GetRawText()),
                 ["operations"] = JsonSerializer.SerializeToNode(definition.Operations, JsonOptions),
@@ -531,7 +537,7 @@ public sealed class WorkspacePackResourceCatalog(
 
     private async Task<JsonElement> ExportModelProfileAsync(
         PackCompositionResourceKey key,
-        IReadOnlyDictionary<ResourceAddress, string> bindings,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken token)
     {
         var profile = (await store.GetAsync<ModelProfileResource>(ResourceKey.Create(ModelResourceKinds.ModelProfile, key.Name, key.NamespaceValue), token))?.Value
@@ -547,13 +553,13 @@ public sealed class WorkspacePackResourceCatalog(
         };
         var node = JsonSerializer.SerializeToNode(clean, JsonOptions)!.AsObject();
         var target = profile.Definition.Provider.Resolve(profile.Namespace, ModelResourceKinds.ModelProvider);
-        node["definition"]!.AsObject()["provider"] = ReferenceNode(bindings, target);
+        node["definition"]!.AsObject()["provider"] = ReferenceNode(bindings, target, profile.Definition.Provider.ScopeRef);
         return ToElement(node);
     }
 
     private async Task<JsonElement> ExportModelProviderAsync(
         PackCompositionResourceKey key,
-        IReadOnlyDictionary<ResourceAddress, string> bindings,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken token)
     {
         var provider = (await store.GetAsync<ModelProviderResource>(ResourceKey.Create(ModelResourceKinds.ModelProvider, key.Name, key.NamespaceValue), token))?.Value
@@ -570,16 +576,16 @@ public sealed class WorkspacePackResourceCatalog(
         var node = JsonSerializer.SerializeToNode(clean, JsonOptions)!.AsObject();
         var target = provider.Definition.Extension.Resolve(provider.Namespace, ExtensionKinds.ExtensionRegistration);
         var definition = node["definition"]!.AsObject();
-        definition["extension"] = BindingNode(bindings, target);
+        definition["extension"] = BindingNode(bindings, target, provider.Definition.Extension.ScopeRef);
         var valueBindings = definition["valueBindings"]?.AsArray();
         for (var index = 0; index < provider.Definition.ValueBindings.Count; index++)
         {
             var binding = provider.Definition.ValueBindings[index];
             var bindingNode = valueBindings![index]!.AsObject();
             if (binding.Kind == ModelProviderValueBindingKind.Parameter && binding.Parameter is { } parameter)
-                bindingNode["parameter"] = ExactBindingNode(bindings, parameter.Address, "parameter");
+                bindingNode["parameter"] = BindingNode(bindings, parameter.Address, parameter.ScopeRef, "parameter");
             else if (binding.Kind == ModelProviderValueBindingKind.Secret && binding.Secret is { } secret)
-                bindingNode["secret"] = ExactBindingNode(bindings, secret.Address, "secret");
+                bindingNode["secret"] = BindingNode(bindings, secret.Address, secret.ScopeRef, "secret");
         }
         return ToElement(node);
     }
@@ -749,16 +755,31 @@ public sealed class WorkspacePackResourceCatalog(
     private static PackCompositionCatalogItem RuntimeProfileItem(RuntimeProfileResource value) => new() { Resource = new(RuntimeProfileResourceKinds.RuntimeProfile, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = $"Runtime type: {value.Definition.RuntimeType}", Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
     private static PackCompositionCatalogItem BindingItem(Resource value, string displayName, string reason) => new() { Resource = new(value.Kind, value.Name, value.Namespace), DisplayName = displayName, Status = value.Status.ProvisioningState.ToString(), Availability = PackCompositionAvailability.BindingOnly, AvailabilityReason = reason };
     private static PackCompositionDependency IncludeDependency(string name, ResourceNamespace @namespace, string kind, string relationship) => new() { Target = new(kind, name, @namespace), Relationship = relationship };
-    private static PackCompositionDependency BindingDependency(ResourceReference reference, ResourceNamespace owner, string kind, PackBindingTargetKind targetKind, string relationship) => new() { Target = new(kind, reference.Name, reference.Namespace ?? owner), Relationship = relationship, Mode = PackCompositionDependencyMode.Binding, BindingTargetKind = targetKind };
+    private static PackCompositionDependency BindingDependency(ResourceReference reference, ResourceNamespace owner, string kind,
+        PackBindingTargetKind targetKind, string relationship) => new()
+        {
+            Target = BindingKey(reference.Resolve(owner, kind), reference.ScopeRef),
+            Relationship = relationship,
+            Mode = PackCompositionDependencyMode.Binding,
+            BindingTargetKind = targetKind
+        };
     private static PackCompositionDependency UnsupportedDependency(ResourceReference reference, ResourceNamespace owner, string kind, string relationship) => new() { Target = new(kind, reference.Name, reference.Namespace ?? owner), Relationship = relationship, Mode = PackCompositionDependencyMode.Unsupported };
-    private static JsonObject BindingNode(IReadOnlyDictionary<ResourceAddress, string> bindings, ResourceAddress target) => new() { ["binding"] = bindings.TryGetValue(target, out var name) ? name : throw new InvalidOperationException($"No Pack binding was generated for '{target}'.") };
-    private static JsonObject ExactBindingNode(IReadOnlyDictionary<ResourceAddress, string> bindings, ResourceAddress target, string referenceKind) => new()
+    private static PackCompositionResourceKey BindingKey(ResourceAddress address, ResourceScopeRef? scope) =>
+        new(address.Kind, address.Name, address.Namespace) { BindingScope = scope };
+
+    private static JsonObject BindingNode(IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
+        ResourceAddress target, ResourceScopeRef? scope, string? referenceKind = null)
     {
-        ["binding"] = bindings.TryGetValue(target, out var name) ? name : throw new InvalidOperationException($"No Pack binding was generated for '{target}'."),
-        ["referenceKind"] = referenceKind
-    };
-    private static JsonNode ReferenceNode(IReadOnlyDictionary<ResourceAddress, string> bindings, ResourceAddress target) =>
-        bindings.TryGetValue(target, out var name)
+        if (!bindings.TryGetValue(BindingKey(target, scope), out var name))
+            throw new InvalidOperationException($"No Pack binding was generated for '{target}'.");
+        var node = new JsonObject { ["binding"] = name };
+        if (referenceKind is not null) node["referenceKind"] = referenceKind;
+        return node;
+    }
+
+    private static JsonNode ReferenceNode(IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
+        ResourceAddress target, ResourceScopeRef? scope = null) =>
+        bindings.TryGetValue(BindingKey(target, scope), out var name)
             ? new JsonObject { ["binding"] = name }
             : JsonSerializer.SerializeToNode(new ResourceReference(target.Name), JsonOptions)!;
     private static JsonElement ToElement(JsonNode node) { using var document = JsonDocument.Parse(node.ToJsonString(JsonOptions)); return document.RootElement.Clone(); }

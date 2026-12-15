@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.Asc.Abstractions;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Storage;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -68,6 +69,28 @@ public sealed class StoreAllocationTests
             Assert.AreEqual(observed, await fixture.Bindings().ReconcileManualAsync(observed, default));
         fixture.Allocation.Verify(value => value.EnsureAsync(It.IsAny<InstallationUid>(), It.IsAny<StoreResource>(),
             It.IsAny<StoreProfileSnapshot>(), default), Times.Once);
+    }
+
+    [TestMethod]
+    [DataRow("list", "list")]
+    [DataRow("stat", "stat")]
+    [DataRow("read_text", "read")]
+    [DataRow("read_text", "list")]
+    [DataRow("read_blob", "read")]
+    [DataRow("write_blob", "write")]
+    [DataRow("write_text", "write")]
+    public void LocalProfileRequiresProvisioningAndEffectiveContentPermissions(string operation, string capability)
+    {
+        var request = new StoreOperationRequirement(operation, "asc.content/1", "1.0.0");
+        var permitted = JsonSerializer.SerializeToElement(new { write = true });
+        var denied = JsonSerializer.SerializeToElement(new Dictionary<string, bool> { [capability] = false });
+        var options = JsonSerializer.SerializeToElement(new { });
+        void Validate(IReadOnlyList<StoreOperationRequirement> operations, JsonElement envelope) =>
+            StoreProfileImplementationResolver.ValidatePlannedLocal("local-content", "1.1.0", options, operations,
+                StoreDeletionGuarantee.None, envelope);
+        Validate([.. Operations, request], permitted);
+        Assert.ThrowsExactly<StoreException>(() => Validate([request], permitted));
+        Assert.ThrowsExactly<StoreException>(() => Validate([.. Operations, request], denied));
     }
 
     private sealed class Fixture

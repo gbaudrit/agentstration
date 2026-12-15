@@ -6,6 +6,7 @@ using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 using Agentstration.Runtime.Worker.MicrosoftAgentFramework;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agentstration.Runtime.Tests;
 
@@ -61,34 +62,10 @@ public sealed partial class RuntimeWorkerAssignmentTests
     public async Task ApprovedFlowPreparationSurvivesReassignmentAndStepReopening(bool requiresApproval)
     {
         await using var fixture = await AssignmentFixture.CreateAsync();
-        var runId = $"flowrun-{Guid.NewGuid():N}";
-        var tenant = Guid.NewGuid();
-        var principal = Guid.NewGuid();
-        var scope = ResourceScopeRef.Workspace(Workspace.Value);
-        const string digest = "sha256:flow-context";
-        _ = await fixture.Service.CreateAsync(Workspace, tenant, RuntimeAssignmentTargetKind.FlowRun,
-            runId, "microsoft-agent-framework", "1.0", "1.0", $"material-{runId}", digest, default);
-        var firstWorker = await fixture.ClaimRequiredAsync();
-        var empty = JsonSerializer.SerializeToElement(new { });
-        var tool = new RuntimeExecutionToolMaterial("reference", ResourceNamespace.Default, "reference", null, empty, null, requiresApproval,
-            "fixture-provider", ResourceNamespace.Default, "reference")
-        {
-            Uid = Guid.NewGuid(),
-            Generation = 1
-        };
-        var agent = new RuntimeExecutionAgentMaterial("agent-material", "review", Guid.NewGuid(), "reviewer", 1, "revision",
-            "definition", "maf", "Review", "", "", "test-model", ResourceNamespace.Default, [])
-        {
-            RevisionUid = Guid.NewGuid(),
-            ContextPreparations = [new("reference", "fixture", tool, empty, "/text", 256)]
-        };
-        var material = new RuntimeRootFlowExecutionMaterial($"material-{runId}", "1.0", digest, Workspace,
-            tenant, principal, runId, "root", "default", "1.0", "sha256:root", empty, empty,
-            [agent, agent with { ParticipantId = "other" }])
-        {
-            ContextParticipants = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
-            { ["review"] = ["review"] }
-        };
+        var (firstWorker, material) = await CreateContextFlowAsync(fixture, requiresApproval);
+        var scope = firstWorker.Ownership.ExecutionScopeRef;
+        var runId = material.RunId;
+        var principal = material.PrincipalId;
         var execution = new RuntimeWorkerExecutionService(fixture.Service, new ContextFlowResolver(material),
             fixture.Operations, new(), fixture.LeaseGuards, new FixturePayloads(), fixture.Clock,
             executionStates: fixture.ExecutionStates);
@@ -171,6 +148,91 @@ public sealed partial class RuntimeWorkerAssignmentTests
                 }
             }
         };
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DeniedPreparationStopsLaterProvidersAndReassignmentCannotOpenATurn(bool secondRequiresApproval)
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        var (first, original) = await CreateContextFlowAsync(fixture, true);
+        var agent = original.Agents[0];
+        var provider = agent.ContextPreparations.Single();
+        var next = provider with
+        {
+            Name = "follow-up",
+            Digest = "other",
+            Tool = provider.Tool with { Id = "second", Uid = Guid.NewGuid(), RequiresApproval = secondRequiresApproval }
+        };
+        var material = original with { Agents = [agent with { ContextPreparations = [provider, next] }] };
+        var resolver = new ContextFlowResolver(material);
+        var scope = first.Ownership.ExecutionScopeRef;
+        var execution = new RuntimeWorkerExecutionService(fixture.Service, resolver, fixture.Operations, new(),
+            fixture.LeaseGuards, new FixturePayloads(), fixture.Clock, executionStates: fixture.ExecutionStates);
+        async Task OpenReviewAsync(RuntimeAssignmentOwnershipProof proof)
+        {
+            var step = await execution.OpenStepExecutionAsync(proof, Guid.NewGuid(), material.RunId, material.FlowVersion,
+                material.FlowDefinitionHash, "review", default);
+            await execution.OpenTurnAsync(proof, Guid.NewGuid(), material.RunId, step.Id, "review", default);
+        }
+
+        var suspended = await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() => OpenReviewAsync(first.Ownership));
+        Assert.AreEqual(RuntimeAssignmentErrorCodes.ExecutionSuspended, suspended.Code);
+        var approval = (await fixture.Service.ListToolInputsAsync(scope, material.RunId, default, RuntimeAssignmentTargetKind.FlowRun)).Single();
+        Assert.AreEqual(provider.Tool.Id, approval.ToolId);
+        await fixture.Service.RespondToToolInputAsync(scope, material.RunId, approval.Id, material.PrincipalId, false, default,
+            RuntimeAssignmentTargetKind.FlowRun);
+        var dispatcher = new RuntimeDeferredToolExecutor(fixture.Assignments, resolver, fixture.Operations,
+            new FixturePayloads(), fixture.Availability, fixture.LeaseGuards,
+            new ControlledExecutionScope((_, _) => ValueTask.CompletedTask), fixture.Clock,
+            NullLogger<RuntimeDeferredToolExecutor>.Instance);
+        await dispatcher.DrainAsync(default);
+        await dispatcher.DrainAsync(default);
+
+        Assert.AreEqual(0, fixture.Operations.ToolInvocations);
+        var resumed = await fixture.ClaimRequiredAsync();
+        var batch = resumed.Assignment.DeferredBatch!;
+        Assert.IsNull(batch.Next);
+        Assert.AreEqual("deferred_tool_approval_denied", batch.Calls[0].OutcomeCode);
+        Assert.IsNull(batch.Calls[1].ExecutionId);
+        Assert.AreEqual(approval.Id, (await fixture.Service.ListToolInputsAsync(scope, material.RunId, default,
+            RuntimeAssignmentTargetKind.FlowRun)).Single().Id);
+        var unavailable = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => OpenReviewAsync(resumed.Ownership));
+        Assert.AreEqual("required_context_unavailable", unavailable.Code);
+    }
+
+    private static async Task<(ClaimedRuntimeWorkerAssignment Worker, RuntimeRootFlowExecutionMaterial Material)>
+        CreateContextFlowAsync(AssignmentFixture fixture, bool requiresApproval)
+    {
+        var runId = $"flowrun-{Guid.NewGuid():N}";
+        var tenant = Guid.NewGuid();
+        var principal = Guid.NewGuid();
+        const string digest = "sha256:flow-context";
+        _ = await fixture.Service.CreateAsync(Workspace, tenant, RuntimeAssignmentTargetKind.FlowRun,
+            runId, "microsoft-agent-framework", "1.0", "1.0", $"material-{runId}", digest, default);
+        var firstWorker = await fixture.ClaimRequiredAsync();
+        var empty = JsonSerializer.SerializeToElement(new { });
+        var tool = new RuntimeExecutionToolMaterial("reference", ResourceNamespace.Default, "reference", null, empty, null, requiresApproval,
+            "fixture-provider", ResourceNamespace.Default, "reference")
+        {
+            Uid = Guid.NewGuid(),
+            Generation = 1
+        };
+        var agent = new RuntimeExecutionAgentMaterial("agent-material", "review", Guid.NewGuid(), "reviewer", 1, "revision",
+            "definition", "maf", "Review", "", "", "test-model", ResourceNamespace.Default, [])
+        {
+            RevisionUid = Guid.NewGuid(),
+            ContextPreparations = [new("reference", "fixture", tool, empty, "/text", 256)]
+        };
+        var material = new RuntimeRootFlowExecutionMaterial($"material-{runId}", "1.0", digest, Workspace,
+            tenant, principal, runId, "root", "default", "1.0", "sha256:root", empty, empty,
+            [agent, agent with { ParticipantId = "other" }])
+        {
+            ContextParticipants = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+            { ["review"] = ["review"] }
+        };
+        return (firstWorker, material);
     }
 
     private static FlowRun PreparedGraph(RuntimeWorkerAssignment assignment, Guid principal)

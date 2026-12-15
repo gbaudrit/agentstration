@@ -427,3 +427,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 314. [ADR-0314 — Core preserves instance identity and delegation](0314-core-preserves-instance-identity-and-delegation.md)
 
 315. [ADR-0315 — Governed Store reads and Projection output retirement](0315-governed-store-reads-and-projection-output-retirement.md)
+
+316. [ADR-0316 — Namespace and Storage revision in Store resolution](0316-namespace-and-storage-revision-in-store-resolution.md)

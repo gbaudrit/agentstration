@@ -22,7 +22,7 @@ internal sealed class StructuredContentIngestion(
     StoreService spaces, DataMaterializationService definitions, StructuredStoreStorage storage, ISchemaBindingResolver bindings,
     TransformationFunctionService transformations, IStorageContentGateway content, StoreMaterialization materializations, IResourceScopeOperations scopes,
     ICurrentRequestContext current, IAuthorizationService authorization, AscStructuredIngestionLimits limits,
-    StorageContentOptions storageLimits, IResourceIdentityCatalog identities, IResourceAccessPolicyService access, IResourceStore resources, TimeProvider clock) : IStructuredIngestion
+    StorageContentOptions storageLimits, IResourceIdentityCatalog identities, IResourceAccessPolicyService access, IResourceStore resources) : IStructuredIngestion
 {
     public async Task<AcceptedStructuredIngestion> AdmitAsync(
         StructuredIngestionDesign design, ScopedResourceAddress producer, CancellationToken ct)
@@ -169,15 +169,7 @@ internal sealed class StructuredContentIngestion(
         return await PrepareBytesAsync(plan, publicationId, input.MediaType, original, notAfter, null, ct);
     }
 
-    public Task SealAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct) =>
-        SealCoreAsync(plan, receipt, null, ct);
-
-    public Task SealAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt,
-        Guid executionUid, DateTimeOffset acquiredAt, CancellationToken ct) =>
-        SealCoreAsync(plan, receipt, (executionUid, acquiredAt), ct);
-
-    private async Task SealCoreAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt,
-        (Guid ExecutionUid, DateTimeOffset AcquiredAt)? execution, CancellationToken ct)
+    public async Task SealAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt, CancellationToken ct)
     {
         await RequireWriteAsync(ct);
         var target = await spaces.ResolveAsync(plan.Destination, plan.EntitySetUid, ct);
@@ -185,9 +177,6 @@ internal sealed class StructuredContentIngestion(
         var proof = new AscDocumentPublication(receipt.PublicationId, receipt.Digest, receipt.Count, receipt.ModelDigest);
         _ = await storage.ExecuteAsync(target, Consumer(plan), "seal", null, proof, true,
             (client, token) => client.SealAsync(new("seal-" + receipt.PublicationId, receipt.PublicationId, receipt.Digest), token), ct);
-        if (execution is { } exact && plan.ProducerRevision is not null)
-            await RecordPublicationAsync(plan, new(exact.ExecutionUid, receipt.PublicationId, receipt.Digest,
-                exact.AcquiredAt, clock.GetUtcNow()), ct);
     }
 
     public async Task ValidateRetentionSizeAsync(AcceptedStructuredIngestion plan, StructuredIngestionReceipt receipt,
@@ -286,29 +275,21 @@ internal sealed class StructuredContentIngestion(
             var current = await spaces.GetAsync(address.ScopeRef, address.Namespace, address.Name, ct);
             if (current.Value.Uid != plan.Destination.Uid) throw ProducerChanged();
             var binding = StoreProducerRegistry.DemandWrite(current.Value, plan.Producer, plan.EntitySetUid, plan.Materialization);
-            IReadOnlyList<StoreProducerBinding> producers;
             if (binding is not null)
             {
-                var pinned = binding.Configuration.Producer;
-                if (pinned == exact) return;
-                if (!binding.AutomaticallyReserved || pinned.Uid != exact.Uid || pinned.Generation >= exact.Generation)
-                    throw ProducerChanged();
-                await StoreProducerRegistry.RequireProducerAsync(identities, access, exact, consumer, ct);
-                var adopted = new StoreProducerBinding(binding.Uid, binding.Configuration with { Producer = exact })
-                { AutomaticallyReserved = true };
-                producers = current.Value.Producers.Select(item => item.Uid == binding.Uid ? adopted : item).ToArray();
+                // A revised source must not discard the prior receipt during preparation.
+                // Adopt its revision atomically with the first successful publication.
+                RequireCompatibleProducer(binding, exact);
+                return;
             }
-            else
-            {
-                // Detachment requires a new explicit binding, even when the Store is otherwise empty.
-                if (current.Value.RequiresExplicitProducerBinding || address.ScopeRef != consumer) throw ProducerChanged();
-                producers = [new StoreProducerBinding(Guid.NewGuid(), new(exact,
-                    new(plan.Materialization is null ? null : plan.EntitySetUid), new(TimeSpan.FromHours(1), false), plan.Materialization))
-                { AutomaticallyReserved = true }];
-            }
+            // Detachment requires a new explicit binding, even when the Store is otherwise empty.
+            if (current.Value.RequiresExplicitProducerBinding || address.ScopeRef != consumer) throw ProducerChanged();
+            var reservation = new StoreProducerBinding(Guid.NewGuid(), new(exact,
+                new(plan.Materialization is null ? null : plan.EntitySetUid), new(TimeSpan.FromHours(1), false), plan.Materialization))
+            { AutomaticallyReserved = true };
             try
             {
-                await resources.PutExactAsync(address.ScopeRef, current.Value with { Producers = producers }, current.ETag, false, ct);
+                await resources.PutExactAsync(address.ScopeRef, current.Value with { Producers = [reservation] }, current.ETag, false, ct);
                 return;
             }
             catch (ResourceConcurrencyException) when (attempt < 5) { }
@@ -326,19 +307,26 @@ internal sealed class StructuredContentIngestion(
             var stored = await spaces.GetAsync(address.ScopeRef, address.Namespace, address.Name, ct);
             var store = stored.Value;
             var binding = StoreProducerRegistry.DemandWrite(store, plan.Producer, plan.EntitySetUid, plan.Materialization);
-            if (store.Uid != plan.Destination.Uid || binding is null || binding.Configuration.Producer != plan.ProducerRevision)
-                throw ProducerChanged();
-            if (StoreProducerPolicy.Latest(binding.Publication, publication) == binding.Publication)
+            if (store.Uid != plan.Destination.Uid || binding is null) throw ProducerChanged();
+            RequireCompatibleProducer(binding, exact);
+            if (binding.Configuration.Producer == exact && StoreProducerPolicy.Latest(binding.Publication, publication) == binding.Publication)
                 return;
             try
             {
                 var producers = store.Producers.Select(item => item.Uid == binding.Uid
-                    ? item with { Publication = publication, Failure = null } : item).ToArray();
+                    ? item with { Configuration = item.Configuration with { Producer = exact }, Publication = publication, Failure = null } : item).ToArray();
                 await resources.PutExactAsync(address.ScopeRef, store with { Producers = producers }, stored.ETag, false, ct);
                 return;
             }
             catch (ResourceConcurrencyException) when (attempt < 5) { }
         }
+    }
+
+    private static void RequireCompatibleProducer(StoreProducerBinding binding, StoreProducerReference exact)
+    {
+        var pinned = binding.Configuration.Producer;
+        if (pinned != exact && (!binding.AutomaticallyReserved || pinned.Address != exact.Address
+            || pinned.Uid != exact.Uid || pinned.Generation >= exact.Generation)) throw ProducerChanged();
     }
 
     private static StoreException ProducerChanged() =>

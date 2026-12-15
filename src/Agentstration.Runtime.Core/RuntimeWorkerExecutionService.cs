@@ -115,8 +115,9 @@ public sealed partial class RuntimeWorkerExecutionService(
         var authorization = await assignments.AuthorizeAsync(proof, cancellationToken);
         if (!string.Equals(compatibilityKey, authorization.Assignment.ExecutionMaterialDigest, StringComparison.Ordinal))
             throw new RuntimeExecutionMaterialException("checkpoint_incompatible", "The checkpoint compatibility key does not match the assigned execution material.");
+        await materials.ValidateAccessAsync(authorization.Assignment, cancellationToken);
         await assignments.StoreCheckpointAsync(proof, checkpointId, schemaVersion, compatibilityKey, payload, cancellationToken);
-        return await assignments.GetCheckpointAsync(proof, checkpointId, cancellationToken)
+        return await GetCheckpointAsync(proof, checkpointId, cancellationToken)
             ?? throw new InvalidOperationException("The persisted checkpoint could not be read back.");
     }
 
@@ -125,14 +126,19 @@ public sealed partial class RuntimeWorkerExecutionService(
         string checkpointId,
         CancellationToken cancellationToken)
     {
+        await ValidatePayloadAccessAsync(proof, cancellationToken);
         var checkpoint = await assignments.GetCheckpointAsync(proof, checkpointId, cancellationToken);
-        return checkpoint is not null && RuntimeDeferredToolProtocol.IsDeferredCheckpoint(checkpoint.SchemaVersion)
-            ? checkpoint with
+        if (checkpoint is null) return null;
+        if (RuntimeDeferredToolProtocol.IsDeferredCheckpoint(checkpoint.SchemaVersion))
+        {
+            checkpoint = checkpoint with
             {
                 Payload = DeferredPayloads.Unprotect(proof.ExecutionScopeRef, proof.AssignmentId,
                     checkpointId, checkpoint.Payload.GetString()!)
-            }
-            : checkpoint;
+            };
+        }
+        await ValidatePayloadAccessAsync(proof, cancellationToken);
+        return checkpoint;
     }
 
     public async Task<RuntimeGovernedModelResponse> InvokeModelAsync(
@@ -274,7 +280,10 @@ public sealed partial class RuntimeWorkerExecutionService(
         if (authorization.Assignment.TransientPayloads)
             throw new RuntimeExecutionMaterialException("direct_intermediate_storage_refused", "Direct content cannot be captured into an intermediate Artifact.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
-        return await operations.StoreArtifactAsync(proof.WorkspaceId, proof.AssignmentId, name, contentType, content, lease.Token);
+        await materials.ValidateAccessAsync(authorization.Assignment, lease.Token);
+        var artifact = await operations.StoreArtifactAsync(proof.WorkspaceId, proof.AssignmentId, name, contentType, content, lease.Token);
+        await ValidatePayloadAccessAsync(proof, lease.Token);
+        return artifact;
     }
 
     public async Task<RuntimeGovernedFlowToolResult> InvokeFlowToolAsync(
@@ -346,8 +355,16 @@ public sealed partial class RuntimeWorkerExecutionService(
         Guid artifactId,
         CancellationToken cancellationToken)
     {
-        _ = await assignments.AuthorizeAsync(proof, cancellationToken);
-        return await operations.GetArtifactAsync(proof.WorkspaceId, proof.AssignmentId, artifactId, cancellationToken);
+        await ValidatePayloadAccessAsync(proof, cancellationToken);
+        var artifact = await operations.GetArtifactAsync(proof.WorkspaceId, proof.AssignmentId, artifactId, cancellationToken);
+        await ValidatePayloadAccessAsync(proof, cancellationToken);
+        return artifact;
+    }
+
+    private async Task ValidatePayloadAccessAsync(RuntimeAssignmentOwnershipProof proof, CancellationToken cancellationToken)
+    {
+        var authorization = await assignments.AuthorizeAsync(proof, cancellationToken);
+        await materials.ValidateAccessAsync(authorization.Assignment, cancellationToken);
     }
 
     public async Task<RuntimeGovernedChildFlow> CreateOrGetChildFlowAsync(

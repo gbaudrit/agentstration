@@ -5,7 +5,6 @@ using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
-using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
 
 namespace Agentstration.Infrastructure.Storage;
@@ -78,15 +77,14 @@ internal sealed class StoreProducerExecution(IResourceStore resources, DataSourc
                 var started = await acquisitions.StartAsync(address.Namespace, address.Name, address.ScopeRef,
                     JsonSerializer.SerializeToElement(new { }), key, key, null, ct);
                 var value = started.Value;
-                while (value.State is DataSourceAcquisitionState.Pending or DataSourceAcquisitionState.Running)
+                while (value.State is DataSourceAcquisitionState.Pending or DataSourceAcquisitionState.Running || value.ProducerPublicationPending)
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(250), clock, ct);
                     value = (await acquisitions.GetAsync(value.Namespace, value.Name, ct)).Value;
                 }
-                if (value.State != DataSourceAcquisitionState.Succeeded || value.CompletedAt is not { } completed)
+                if (value.State != DataSourceAcquisitionState.Succeeded || value.Manifest is null || value.Publication?.Store is null)
                     throw new StoreProducerException("acquisition-failed");
-                var evidence = ExactPublication(value.Publication?.Store, store, binding);
-                return new(value.Uid, evidence.PublicationId, evidence.PublicationDigest, completed, value.PublicationSealedAt ?? completed);
+                return await CurrentPublicationAsync(value.Dataset?.StructuredIngestion, store, binding, ct);
             }
             catch (Exception exception) when (exception is DataSourceValidationException or DataSourceAcquisitionException)
             { throw new StoreProducerException("acquisition-unavailable"); }
@@ -106,18 +104,7 @@ internal sealed class StoreProducerExecution(IResourceStore resources, DataSourc
             }
             if (value.State != KnowledgeProjectionState.Succeeded || value.SnapshotName is null || value.OutputLifecycleState is not null)
                 throw new StoreProducerException("projection-failed");
-            // The producer commits its exact ASC receipts after the whole Snapshot succeeds.
-            // Another completed run with more recent input may already own the head.
-            if (value.StructuredOutput is not { } plan || plan.ProducerRevision != producer
-                || plan.Destination.Uid != store.Uid || plan.Destination.Address != new ScopedResourceAddress(
-                    owner, store.Namespace, store.Kind, store.Name))
-                throw new StoreProducerException("publication-outside-destination");
-            var current = (await resources.GetExactAsync<StoreResource>(plan.Destination.Address, ct))?.Value;
-            var active = current?.Producers.SingleOrDefault(item => item.Uid == binding.Uid);
-            if (current?.Uid != store.Uid || active?.Configuration != binding.Configuration
-                || active.Publication is not { } publication)
-                throw new StoreProducerException("publication-unavailable");
-            return publication;
+            return await CurrentPublicationAsync(value.StructuredOutput, store, binding, ct);
         }
         catch (KnowledgeProjectionException) { throw new StoreProducerException("projection-unavailable"); }
     }
@@ -133,12 +120,21 @@ internal sealed class StoreProducerExecution(IResourceStore resources, DataSourc
             throw new StoreProducerException("producer-destination-changed");
     }
 
-    private static StoreMaterializationReference ExactPublication(StoreMaterializationReference? publication,
-        StoreResource store, StoreProducerBinding binding)
+    // Refresh observes the same committed receipt as a direct run. Another completed
+    // acquisition or Projection with newer input may already own the head.
+    private async Task<StoreProducerPublication> CurrentPublicationAsync(AcceptedStructuredIngestion? plan,
+        StoreResource store, StoreProducerBinding binding, CancellationToken ct)
     {
-        if (publication is null || publication.StoreUid != store.Uid
-            || binding.Configuration.Scope.EntitySetUid is { } set && publication.EntitySetUid != set)
+        if (plan is null || plan.ProducerRevision != binding.Configuration.Producer
+            || plan.Destination.Uid != store.Uid || plan.Destination.Address != new ScopedResourceAddress(
+                store.ScopeRef!.Value, store.Namespace, store.Kind, store.Name)
+            || binding.Configuration.Scope.EntitySetUid is { } entitySet && plan.EntitySetUid != entitySet)
             throw new StoreProducerException("publication-outside-destination");
+        var current = (await resources.GetExactAsync<StoreResource>(plan.Destination.Address, ct))?.Value;
+        var active = current?.Producers.SingleOrDefault(item => item.Uid == binding.Uid);
+        if (current?.Uid != store.Uid || active?.Configuration != binding.Configuration
+            || active.Publication is not { } publication)
+            throw new StoreProducerException("publication-unavailable");
         return publication;
     }
 }

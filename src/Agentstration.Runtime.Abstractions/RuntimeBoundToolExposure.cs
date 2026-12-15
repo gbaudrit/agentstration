@@ -13,6 +13,8 @@ public sealed record RuntimeBoundToolExposure(
     string Alias, string Operation, string? Profile, string? ProfileVersion, string MappingDigest,
     RuntimeBoundContractReference Contract, IReadOnlyDictionary<string, RuntimeBoundResourceReference> Resources)
 {
+    [System.Text.Json.Serialization.JsonIgnore] public Guid? AssignmentId { get; init; }
+
     public string Id => "exposure-" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
         new
         {

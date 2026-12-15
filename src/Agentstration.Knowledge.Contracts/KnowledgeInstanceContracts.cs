@@ -14,6 +14,7 @@ public sealed record KnowledgeInstanceResource : Resource
     public required KnowledgeBindingDefinition Configuration { get; init; }
     public required InstanceResolutionKey ResolutionKey { get; init; }
     public IReadOnlyList<KnowledgeInstanceUnit> Units { get; init; } = [];
+    public IReadOnlyList<BorrowedStoreReference> PendingReferenceReleases { get; init; } = [];
 }
 
 public sealed record KnowledgeInstanceView(Guid Uid, ScopedResourceAddress Address, KnowledgeVersionReference Version,

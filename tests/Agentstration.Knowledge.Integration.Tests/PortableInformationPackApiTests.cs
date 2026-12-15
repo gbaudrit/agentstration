@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Agentstration.Agents;
 using Agentstration.Api.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Agents;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
@@ -41,8 +43,17 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
             var installed = await packs.GetAsync(identity, default);
             Assert.AreEqual(InstalledPackState.Installed, installed!.Value.Definition.State);
             Assert.HasCount(2, installed.Value.Definition.ManagedResources);
+            var other = (await ConfigureStorageAsync(client, "other-backend")).Storage;
+            PackBindingSelection[] redirect = [new("documentation-storage", new(other.Name, other.ScopeRef, other.Namespace))];
+            await Assert.ThrowsExactlyAsync<ResourceConcurrencyException>(() => packs.PreviewAsync(archive, redirect, default));
+            await Assert.ThrowsExactlyAsync<ResourceConcurrencyException>(() => packs.InstallAsync(archive, true, redirect, default));
+            Assert.AreEqual(installed.ETag, (await packs.GetAsync(identity, default))!.ETag);
             var catalog = first.Services.GetRequiredService<IPackWorkspaceResourceCatalog>();
-            var bindings = new Dictionary<ResourceAddress, string> { [storageA.Storage.Address] = "documentation-storage" };
+            var bindings = new Dictionary<PackCompositionResourceKey, string>
+            {
+                [new(storageA.Storage.Kind, storageA.Storage.Name, storageA.Storage.Namespace)
+                { BindingScope = storageA.Storage.ScopeRef }] = "documentation-storage"
+            };
             var exported = new List<PackResourceDocument>();
             foreach (var document in archive.Resources)
             {
@@ -182,6 +193,134 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
         Assert.IsFalse(plan.Contains(binding.Kind, binding.Metadata.Name, ResourceNamespace.Default.Value));
     }
 
+    [TestMethod]
+    public async Task BootstrapRequiresTheSelectedDeletionGuaranteeBeforePublishingDependencies()
+    {
+        await using var host = Factory();
+        using var client = host.CreateClient();
+        var storage = await ConfigureStorageAsync(client, "planned-local");
+        using var system = host.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+        var handlers = host.Services.GetServices<IBootstrapResourceHandler>();
+        var context = new BootstrapResourceOperationContext("knowledge", ".", BootstrapProfileScope.Instance);
+        var plan = new BootstrapPlanningContext();
+        var ensure = new StoreOperationRequirement("store.ensure", "asc.store/1", "1.0.0");
+        var delete = new StoreOperationRequirement("store.delete", "asc.store/1", "1.0.0");
+        var policy = new StoreBindingPolicy(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.None);
+        BootstrapResourceDocument Profile(bool retirable) => Document(StoreProfileKinds.Definition, "planned-docs", new
+        {
+            displayName = "Documentation",
+            storage = new { name = storage.Storage.Name },
+            storeType = "local-content",
+            storeTypeVersion = retirable ? "1.1.0" : "1.0.0",
+            operations = retirable ? new[] { ensure, delete } : new[] { ensure },
+            options = new { },
+            publish = "1.0.0"
+        });
+        var profile = Profile(false);
+        var knowledge = Document(KnowledgeKinds.Knowledge, "project", new
+        {
+            content = new KnowledgeDefinition("Projects", [new("docs", "Documentation", true, new([]))]),
+            publish = "1.0.0"
+        });
+        var binding = Document(KnowledgeKinds.Binding, "project", new
+        {
+            knowledge = new { name = knowledge.Metadata.Name },
+            version = "1.0.0",
+            policy,
+            units = new[] { new { unit = "docs", operations = Array.Empty<StoreOperationRequirement>(),
+                storePolicy = policy with { MinimumRemoval = StoreDeletionGuarantee.ActiveData },
+                storeProfile = new { definition = new { name = profile.Metadata.Name }, version = "1.0.0" } } }
+        });
+        var profileHandler = handlers.Single(handler => handler.Kind == profile.Kind);
+        var knowledgeHandler = handlers.Single(handler => handler.Kind == knowledge.Kind);
+        var bindingHandler = handlers.Single(handler => handler.Kind == binding.Kind);
+        await profileHandler.PlanAsync(profile, context, plan, default);
+        await knowledgeHandler.PlanAsync(knowledge, context, plan, default);
+        var failure = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => bindingHandler.PlanAsync(binding, context, plan, default));
+        Assert.AreEqual("bootstrap_knowledge_binding_profile_capability_unavailable", failure.Message);
+        Assert.IsFalse(plan.Contains(binding.Kind, binding.Metadata.Name, ResourceNamespace.Default.Value));
+        var resources = host.Services.GetRequiredService<IResourceStore>();
+        Assert.IsNull(await resources.GetExactAsync<StoreProfileDefinitionResource>(
+            new(ResourceScopeRef.Instance, ResourceNamespace.Default, profile.Kind, profile.Metadata.Name), default));
+        Assert.IsNull(await resources.GetExactAsync<KnowledgeResource>(
+            new(ResourceScopeRef.Instance, ResourceNamespace.Default, knowledge.Kind, knowledge.Metadata.Name), default));
+
+        profile = Profile(true);
+        await profileHandler.PlanAsync(profile, context, plan, default);
+        Assert.AreEqual(BootstrapResourceDisposition.Create, (await bindingHandler.PlanAsync(binding, context, plan, default)).Disposition);
+        await profileHandler.ApplyAsync(profile, context, default);
+        await knowledgeHandler.ApplyAsync(knowledge, context, default);
+        Assert.AreEqual(BootstrapResourceApplyResult.Created, await bindingHandler.ApplyAsync(binding, context, default));
+    }
+
+    [TestMethod]
+    public async Task AgentPackPinsTheLocalPrivateProfileSelectedForEachInstallation()
+    {
+        await using var host = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddSingleton<IModelProfileReferenceValidator, DeferredModelProfileReferenceValidator>()));
+        using var client = host.CreateClient();
+        var storage = await ConfigureStorageAsync(client, "profiles");
+        using var system = host.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+        var profileHandler = host.Services.GetServices<IBootstrapResourceHandler>().Single(handler => handler.Kind == StoreProfileKinds.Definition);
+        var context = new BootstrapResourceOperationContext("knowledge", ".", BootstrapProfileScope.Instance);
+        var packs = host.Services.GetRequiredService<PackManagementService>();
+        var profiles = host.Services.GetRequiredService<StoreProfileManagementService>();
+        var agents = host.Services.GetRequiredService<AgentManagementService>();
+        var manifest = JsonSerializer.SerializeToElement(new
+        {
+            apiVersion = ResourceApiVersions.CoreV1,
+            kind = AgentResourceKinds.Agent,
+            metadata = new { name = "helper" },
+            definition = new AgentProperties
+            {
+                DisplayName = "Helper",
+                Instructions = "Read notes",
+                ModelProfile = new("test", ResourceScopeRef.Instance, ResourceNamespace.Default),
+                RuntimeProfile = new("maf-builtin", ResourceScopeRef.Instance, ResourceNamespace.Default)
+            },
+            knowledgeRequirements = new[] { new { key = "optional", required = false } },
+            privateStoreRequirements = new[] { new
+            {
+                key = "notes", profile = new { binding = "memory" }, version = "1.0.0",
+                policy = new StoreBindingPolicy(StoreVisibility.Private, StoreLifetime.Durable, InitiatorIsolationMode.None),
+                operations = Array.Empty<StoreOperationRequirement>()
+            } }
+        }, JsonSerializerOptions.Web);
+        var agent = new PackResourceDocument("agents/helper.json", ResourceApiVersions.CoreV1, AgentResourceKinds.Agent, "helper", manifest);
+        foreach (var name in new[] { "local-a", "local-b" })
+        {
+            var profile = Document(StoreProfileKinds.Definition, name, new
+            {
+                displayName = name,
+                storage = new { name = storage.Storage.Name },
+                storeType = "local-content",
+                storeTypeVersion = "1.0.0",
+                operations = new[] { new StoreOperationRequirement("store.ensure", "asc.store/1", "1.0.0") },
+                options = new { },
+                publish = "1.0.0"
+            });
+            await profileHandler.ApplyAsync(profile, context, default);
+            var selected = await profiles.GetVersionAsync(ResourceScopeRef.Instance, ResourceNamespace.Default, name, "1.0.0", default);
+            var archive = new PackArchive(new PackManifest
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = PackKinds.Pack,
+                Metadata = new() { Publisher = "tests", Name = name, Version = "1.0.0" },
+                Definition = new()
+                {
+                    TargetScope = ResourceScopeKind.Instance,
+                    Resources = [agent.Path],
+                    Bindings = [new() { Name = "memory", TargetKind = PackBindingTargetKind.StoreProfile }]
+                }
+            }, [agent], "fixture");
+            Assert.IsTrue((await packs.PreviewAsync(archive, default)).RequiresConfiguration);
+            var installed = await packs.InstallAsync(archive, [new("memory", new(name, ResourceScopeRef.Instance))], default);
+            var saved = await agents.GetAgentAsync(installed.Value.Definition.Namespace, agent.Name, default);
+            Assert.AreEqual(selected.Value.Uid, saved!.Value.Definition.PrivateStores.Single().Target.Profile!.Uid);
+            Assert.IsNull(saved.Value.Definition.Knowledge.Single().Binding);
+        }
+    }
+
     private sealed class InterruptedPackHandler : IPackResourceHandler
     {
         internal const string ResourceKind = "InterruptedPackFixture";
@@ -189,7 +328,7 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
 
         public string Kind => ResourceKind;
         public int InstallOrder => int.MaxValue;
-        public Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken ct) =>
+        public Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken ct) =>
             Task.CompletedTask;
         public Task<bool> ExistsAsync(ResourceNamespace ns, string name, CancellationToken ct) => Task.FromResult(false);
         public Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace ns,
@@ -255,7 +394,7 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
                 storage = new { binding = "documentation-storage" },
                 storeType,
                 options = new { },
-                operations = Array.Empty<StoreOperationRequirement>()
+                operations = new[] { new StoreOperationRequirement("store.ensure", "asc.store/1", "1.0.0") }
             },
             publication = "1.0.0"
         }, JsonSerializerOptions.Web);

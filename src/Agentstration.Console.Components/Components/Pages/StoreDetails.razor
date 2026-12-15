@@ -73,7 +73,7 @@ else
     private readonly CancellationTokenSource cancellation = new();
     private readonly ResourceSectionState sections = new();
     private ResourceSnapshot<StoreResource>? space;
-    private IReadOnlyList<StoreCreationChoice> storageChoices = [];
+    private StoreCreationCatalog storageCatalog = new([], false);
     private IReadOnlyList<SchemaResource> models = [];
     private IReadOnlyList<SchemaVersionResource> versions = [];
     private ResourceLoadState load = new(ResourceLoadStatus.Loading);
@@ -283,12 +283,15 @@ else
             <FormField Label="@T("Storage")" Required="true">
                 <ChildContent><ClearableSelect TValue="Guid?" @bind-Value="creation.StorageUid" data-testid="store-storage">
                     <option value="">@T("Store.Select")</option>
-                    @foreach (var choice in storageChoices)
+                    @foreach (var choice in storageCatalog.Choices)
                     {
                         <option value="@choice.Id">@choice.StorageName · @choice.Type.DisplayName</option>
                     }
                 </ClearableSelect></ChildContent>
-                <Validation><ValidationMessage For="@(() => creation.StorageUid)" /></Validation>
+                <Validation>
+                    <ValidationMessage For="@(() => creation.StorageUid)" />
+                    @if (storageCatalog.HasUnavailableStorage) { <p role="status">@T("Store.UnavailableStorage")</p> }
+                </Validation>
             </FormField>
         </FormGrid>
     </FormSection>;
@@ -320,6 +323,7 @@ else
         requestedAddress = null;
         space = null;
         creation.StorageUid = null;
+        storageCatalog = new([], false);
         inspectedRevisionUid = null;
         adoptedVersion = null;
         CloseAdoption();
@@ -346,7 +350,7 @@ else
                 var available = await Storages.GetStoragesAsync(Scope, cancellation.Token);
                 var choices = await Client.StoreCreationChoicesAsync(available, Scope, cancellation.Token);
                 if (revision != loadRevision) return;
-                storageChoices = choices;
+                storageCatalog = choices;
             }
             else
             {
@@ -417,7 +421,7 @@ else
     private async Task CreateAsync(CreationWizardFinish _)
     {
         if (busy || !CanWrite || !ReadyToCreate || creation.StorageUid is not { } selected || !CreationContext.Validate()) return;
-        var choice = storageChoices.SingleOrDefault(value => value.Id == selected);
+        var choice = storageCatalog.Choices.SingleOrDefault(value => value.Id == selected);
         if (choice is null) return;
         busy = true;
         try

@@ -16,6 +16,66 @@ public sealed partial class KnowledgeMetadataTests
 {
     [TestMethod]
     [TestCategory("Component")]
+    public async Task DatasetMaintenanceWaitsForPromotionAndProtectsTheCurrentStoreReceipt()
+    {
+        var fixture = new Fixture(structured: true);
+        using var requestScope = fixture.Push();
+        var clock = new HistoryClock();
+        var publication = fixture.Snapshot.Artifacts.Single().Content!;
+        var target = publication.Store!;
+        var owner = target.Address.ScopeRef;
+        var dataset = new DataSourceResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = DataSourceResourceKinds.DataSource,
+            ScopeRef = owner,
+            Metadata = new() { Name = "inventory" },
+            Uid = Guid.NewGuid(),
+            Generation = 1,
+            Definition = new()
+            {
+                DisplayName = "Inventory",
+                Dataset = new(null, new(Write: true), null!)
+                {
+                    Structured = new(new(target.Address, target.StoreUid, target.ModelRevisionUid), target.EntitySetUid),
+                    Lifecycle = new()
+                }
+            }
+        };
+        fixture.Store.Add(dataset);
+        var first = Acquisition(fixture, dataset, clock.Now, publication);
+        var next = Acquisition(fixture, dataset, clock.Now.AddMinutes(1), publication with
+        { Key = "next", Store = target with { PublicationId = "next" } });
+        var store = new StoreResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = StoreResourceKinds.Store,
+            ScopeRef = owner,
+            Metadata = new() { Name = target.Address.Name, Namespace = target.Address.Namespace },
+            Uid = target.StoreUid,
+            Definition = new("Output", publication.Target.Storage)
+        };
+        var producer = new StoreProducerReference(new(owner, dataset.Namespace, dataset.Kind, dataset.Name), dataset.Uid, dataset.Generation);
+        var binding = new StoreProducerBinding(Guid.NewGuid(), new(producer, new(), new(TimeSpan.FromMinutes(10), true)),
+            new(first.Uid, target.PublicationId, target.PublicationDigest, first.CreatedAt, first.CreatedAt));
+        var (history, publications) = CreateHistory(fixture, clock, [dataset], publication.Target);
+        publications.Setup(port => port.RetireAsync(publication, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        clock.Now = clock.Now.AddHours(1);
+        fixture.Store.Add(store);
+        fixture.Store.Add(next with { ProducerPublicationPending = true });
+        await history.MaintainAsync(next, default);
+        fixture.Store.Add(next);
+        fixture.Store.Add(store with { Producers = [binding] });
+        await history.MaintainAsync(next, default);
+        publications.Verify(port => port.RetireAsync(It.IsAny<StoragePublicationReference>(), It.IsAny<CancellationToken>()), Times.Never());
+
+        fixture.Store.Add(store with { Producers = [binding with { Publication = binding.Publication! with { ExecutionUid = next.Uid, Reference = "next" } }] });
+        await history.MaintainAsync(next, default);
+        publications.Verify(port => port.RetireAsync(publication, It.IsAny<CancellationToken>()), Times.Once());
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     public async Task HistoryWindowsExpireIndependentlyAndProtectTheLatestSuccess()
     {
         var fixture = new Fixture();

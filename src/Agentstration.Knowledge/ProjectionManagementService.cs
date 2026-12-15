@@ -25,23 +25,32 @@ public sealed class ProjectionManagementService(IResourceStore resources, IResou
     {
         var scope = request.ScopeRef ?? scopes.DefaultScopeRef(ProjectionKinds.Projection);
         var ns = request.Namespace ?? ResourceNamespace.Default;
-        var resource = new ProjectionResource
-        {
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = ProjectionKinds.Projection,
-            Metadata = new() { Name = request.Name, Namespace = ns },
-            ScopeRef = scope,
-            Generation = 1,
-            Definition = request.Definition,
-            Composition = null!,
-            Digest = ""
-        };
-        ResourceScopePolicy.EnsureAllowed(resource, scope);
+        var resource = Candidate(new(scope, ns, ProjectionKinds.Projection, request.Name), request.Definition);
         return await scopes.WriteAsync(resource, scope, AuthorizationPermissions.ResourcesWrite, async token =>
         {
             var compiled = await CompileAsync(resource, token);
             return await resources.PutExactAsync(scope, compiled, null, true, token);
         }, ct);
+    }
+
+    public static void ValidateStructure(ScopedResourceAddress address, ProjectionDefinition definition) =>
+        KnowledgeSourceManagementService.ValidateStructure(ExecutionSource(Candidate(address, definition)));
+
+    private static ProjectionResource Candidate(ScopedResourceAddress address, ProjectionDefinition definition)
+    {
+        var resource = new ProjectionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ProjectionKinds.Projection,
+            Metadata = new() { Name = address.Name, Namespace = address.Namespace },
+            ScopeRef = address.ScopeRef,
+            Generation = 1,
+            Definition = definition,
+            Composition = null!,
+            Digest = ""
+        };
+        ResourceScopePolicy.EnsureAllowed(resource, address.ScopeRef);
+        return resource;
     }
 
     public async Task<StoredResource<ProjectionResource>> UpdateAsync(ScopedResourceAddress address,

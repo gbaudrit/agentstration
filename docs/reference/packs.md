@@ -131,6 +131,10 @@ Selections are stored against the stable `publisher/name` Pack identity and surv
 
 A `StoreProfileDefinition` requires a binding of target kind `storage`. Its `definition.storage` selector must contain only the binding name, for example `{ "binding": "documentation-storage" }`. Preview rejects a selector that also supplies a local name, namespace or scope. The Composer generates separate logical bindings for Storages with the same name in different scopes. Profiles that use the same scoped Storage share one choice.
 
+Agent information requirements use the same single-selector rule. Declare a required `storeProfile` binding for each `privateStoreRequirements[].profile` and a `knowledgeBinding` binding for each `knowledgeRequirements[].binding`. A required Knowledge requirement needs a required binding. An optional Knowledge requirement can omit the selector. The installer resolves each selected local publication before installing the Agent.
+
+The Composer keeps distinct choices for homonymous Data Sources, Knowledge bindings and Store profiles in different scopes, even when one resource uses both. Consumers of the same scoped dependency share a selection. The generated archive contains the binding names only.
+
 A Secret binding stores only the Secret resource namespace and name. Secret values remain in the selected Vault and are never included in the archive, preview, installed Pack, or browser state. Deleting a selected target makes the binding unavailable and blocks a required installation until a replacement is chosen.
 
 ## Creating a Pack from workspace resources
@@ -163,6 +167,8 @@ Read local archive
 ```
 
 Validation completes before mutation. Application must be an explicit durable operation: it either succeeds coherently or records enough state to compensate or resume. Direct cross-store writes that bypass module validation are not allowed.
+
+Preview and installation compare requested Knowledge and Store profile publications with retained versions in the Pack namespace. A conflicting publication blocks the replacement before any new definition is saved. Projection validation checks the selected Data Sources and the contracts of the projection and transformation Flows. A Flow provided by this Pack must publish the requested version and activate it when the Projection selects the active version. Unresolved required selections keep installation blocked.
 
 Uninstall checks Pack dependencies, live resource references, ownership, and local modifications. It removes only still-managed resources and then the InstalledPack record. Detached or changed resources are preserved unless a later explicit conflict policy authorizes another outcome.
 

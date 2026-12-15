@@ -56,24 +56,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         string stepDefinitionId,
         CancellationToken cancellationToken)
     {
-        if (assignment.TargetKind != RuntimeAssignmentTargetKind.FlowRun)
-            throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Flow Run does not belong to this assignment.");
-        var stored = await flowRuns.GetRunExactAsync(assignment.ExecutionScopeRef, flowRunId, cancellationToken)
-            ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Flow Run was not found.");
-        var run = stored.Value;
-        if (assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.V1
-            && run.DefinitionSnapshot.Graph?.Steps.Any(step => step is ForeachFlowStepDefinition
-                || step is ForeachArtifactsFlowStepDefinition { MaximumConcurrency: > 1 }) == true)
-            throw new RuntimeExecutionMaterialException("execution_material_version_unsupported",
-                "This process requires execution material 1.1. Start a new run with an updated Runtime Worker.");
-        if (run.TransientPayloads && !run.TransientPayloadsAvailable)
-            throw new RuntimeExecutionMaterialException("direct_content_unavailable", "The ephemeral execution payload is no longer available.");
-        if (run.TransientPayloads && run.DefinitionSnapshot.Graph?.Steps.Any(step => step.ArtifactOutput is not null) == true)
-            throw new RuntimeExecutionMaterialException("direct_intermediate_storage_refused", "Direct content cannot be captured into an intermediate Artifact.");
-        if (!BelongsToAssignment(assignment, run))
-            throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Flow Run does not belong to this root assignment.");
-        var operating = run.Scope with { Delegation = run.VerifiedOrigin?.Delegation };
-        await flowScopes.ValidateAsync(operating, cancellationToken);
+        var (run, operating) = await AuthorizeFlowRunAsync(assignment, flowRunId, cancellationToken);
         using var scope = flowScopes.Enter(operating);
         await ValidateDatasetAsync(run, cancellationToken);
         if (!string.Equals(run.FlowVersion, flowVersion, StringComparison.Ordinal)
@@ -96,9 +79,21 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             step.DisplayName, step.Type, position);
     }
 
-    private async Task<RuntimeExecutionMaterial> ResolveRuntimeRunAsync(
-        RuntimeWorkerAssignment assignment,
-        CancellationToken cancellationToken)
+    public async Task ValidateAccessAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
+    {
+        if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
+        {
+            _ = await AuthorizeRuntimeRunAsync(assignment, cancellationToken);
+            return;
+        }
+
+        var (run, operating) = await AuthorizeFlowRunAsync(assignment, assignment.TargetRunId, cancellationToken);
+        using var scope = flowScopes.Enter(operating);
+        await ValidateDatasetAsync(run, cancellationToken);
+    }
+
+    private async Task<(StoredRuntimeRun Stored, RuntimeRunScope Scope)> AuthorizeRuntimeRunAsync(
+        RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
     {
         var stored = await runtimeRuns.GetExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
             ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Runtime Run was not found.");
@@ -107,6 +102,15 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             throw new RuntimeExecutionMaterialException("execution_origin_mismatch", "The protected execution origin differs from the assignment.");
         var operating = stored.Value.Scope with { Delegation = origin?.Delegation };
         await runtimeScopes.ValidateAsync(operating, cancellationToken);
+        return (stored, operating);
+    }
+
+    private async Task<RuntimeExecutionMaterial> ResolveRuntimeRunAsync(
+        RuntimeWorkerAssignment assignment,
+        CancellationToken cancellationToken)
+    {
+        var (stored, operating) = await AuthorizeRuntimeRunAsync(assignment, cancellationToken);
+        var origin = stored.Value.Properties.VerifiedOrigin;
         using var scope = runtimeScopes.Enter(operating);
         var resolved = await ResolveAgentAsync(stored.Value.Properties.Agent, cancellationToken);
         var agent = await CreateAgentMaterialAsync("agent", resolved, cancellationToken);
@@ -140,10 +144,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         return material;
     }
 
-    public async Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(
-        RuntimeWorkerAssignment assignment,
-        string flowRunId,
-        CancellationToken cancellationToken)
+    private async Task<(FlowRun Run, FlowRunScope Scope)> AuthorizeFlowRunAsync(
+        RuntimeWorkerAssignment assignment, string flowRunId, CancellationToken cancellationToken)
     {
         if (assignment.TargetKind != RuntimeAssignmentTargetKind.FlowRun)
             throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "Only a Flow assignment can resolve Flow material.");
@@ -168,7 +170,23 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             || AwpRunIdentityProof.Flow(root) != assignment.ExecutionMaterialDigest)
             throw new RuntimeExecutionMaterialException("execution_origin_mismatch", "The protected execution origin differs from its root assignment.");
         var operating = run.Scope with { Delegation = run.VerifiedOrigin?.Delegation };
-        await flowScopes.ValidateAsync(operating, cancellationToken);
+        try
+        {
+            await flowScopes.ValidateAsync(operating, cancellationToken);
+        }
+        catch (FlowValidationException exception) when (exception.Code == "flow_run_authorization_denied")
+        {
+            throw new RuntimeRunValidationException("runtime_run_authorization_denied", exception.Message);
+        }
+        return (run, operating);
+    }
+
+    public async Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(
+        RuntimeWorkerAssignment assignment,
+        string flowRunId,
+        CancellationToken cancellationToken)
+    {
+        var (run, operating) = await AuthorizeFlowRunAsync(assignment, flowRunId, cancellationToken);
         using var scope = flowScopes.Enter(operating);
         await ValidateDatasetAsync(run, cancellationToken);
         if (!string.Equals(run.FlowVersion, run.DefinitionSnapshot.Version, StringComparison.Ordinal)
@@ -317,7 +335,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
                 RoutingFlowDefinition routing => routing.Destinations
                     .Append(routing.Fallback)
                     .Where(value => value is not null)
-                    .Select((value, index) => ($"Agent:{index}", value!)),
+                    .Select((value, index) => (FlowRoutingRules.ParticipantId(index), value!)),
                 OrchestrationFlowDefinition orchestration => orchestration.Participants
                     .Concat(orchestration.Pattern is MagenticOrchestrationPattern magentic ? [magentic.Manager] : [])
                     .Select(value => (value.Id, value)),

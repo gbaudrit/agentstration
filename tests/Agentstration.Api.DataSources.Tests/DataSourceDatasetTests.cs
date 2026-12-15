@@ -355,7 +355,14 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         var renamed = await factory.Services.GetRequiredService<StorageManagementService>().PutExactAsync(Owner, output.Value.Namespace,
             output.Value.Name, output.Value.Definition with { DisplayName = "Edited Storage" }, output.ETag, default);
         Assert.AreEqual(output.Value.Uid, renamed.Value.Uid);
-        var stale = await Assert.ThrowsAsync<StorageException>(() => publications.ReadAsync(published.Artifacts[0].Content!, 0, 100, default));
+        Assert.AreEqual(output.Value.Generation, renamed.Value.Generation);
+        var retained = published.Artifacts[0].Content!;
+        Assert.AreEqual(retainedJson, Encoding.UTF8.GetString((await publications.ReadAsync(retained, 0, 65536, default)).Span));
+        var wrongRevision = retained with
+        {
+            Target = retained.Target with { Storage = retained.Target.Storage with { Generation = renamed.Value.Generation + 1 } }
+        };
+        var stale = await Assert.ThrowsAsync<StorageException>(() => publications.ReadAsync(wrongRevision, 0, 100, default));
         Assert.AreEqual("storage_revision_stale", stale.Code);
         var restricted = await factory.Services.GetRequiredService<StorageManagementService>().CreateAsync(new()
         {

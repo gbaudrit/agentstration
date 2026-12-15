@@ -87,9 +87,9 @@ public sealed partial class PackCompositionService(
         var manifests = new List<(string Path, JsonElement Manifest)>();
         foreach (var resource in preview.Resources)
         {
-            // Different profiles can name distinct Storages with the same namespace and name.
+            // One consumer may use identically named resources in several scopes.
             var bindingMap = preview.Bindings.Where(binding => binding.UsedBy.Contains(resource.Resource))
-                .ToDictionary(binding => binding.WorkspaceResource.Address, binding => binding.Name);
+                .ToDictionary(binding => binding.WorkspaceResource, binding => binding.Name);
             manifests.Add((resource.Path, await catalog.ExportAsync(resource.Resource, bindingMap, cancellationToken)));
         }
 

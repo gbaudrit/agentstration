@@ -52,7 +52,10 @@ public sealed record StoreProvisioningIntent(string ExpectedConfigurationDigest,
     public IReadOnlyList<StoreUseLease> UseLeases { get; init; } = [];
 }
 
-public sealed record StoreUseReference(Guid GrantUid, DateTimeOffset? ExpiresAt);
+public sealed record StoreUseReference(Guid GrantUid, DateTimeOffset? ExpiresAt)
+{
+    public long BindingGeneration { get; init; }
+}
 
 public sealed record StoreUseLease(Guid GrantUid, DateTimeOffset? ExpiresAt)
 {

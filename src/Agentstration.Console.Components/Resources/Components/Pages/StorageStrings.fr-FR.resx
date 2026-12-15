@@ -363,6 +363,8 @@
   <data name="Store.Producer.WholeStore" xml:space="preserve"><value>Store entier</value></data>
   <data name="Store.Producer.Conflict" xml:space="preserve"><value>Le périmètre d’écriture est déjà réservé ou la liaison a changé.</value></data>
   <data name="Store.Producer.Error" xml:space="preserve"><value>L’action sur le producteur du Store a échoué.</value></data>
+  <data name="Store.Producer.Timeout" xml:space="preserve"><value>Le délai de réponse est dépassé. Vérifiez la fraîcheur du producteur avant de réessayer.</value></data>
+  <data name="Store.UnavailableStorage" xml:space="preserve"><value>Certaines ressources de stockage sont indisponibles et ont été retirées de la liste.</value></data>
   <data name="Store.Producer.State.Unknown" xml:space="preserve"><value>Aucune publication</value></data>
   <data name="Store.Producer.State.Fresh" xml:space="preserve"><value>À jour</value></data>
   <data name="Store.Producer.State.Stale" xml:space="preserve"><value>Obsolète</value></data>

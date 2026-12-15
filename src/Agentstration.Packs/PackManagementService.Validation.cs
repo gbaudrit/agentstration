@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Agentstration.Agents;
 using Agentstration.Resources;
 using Agentstration.Stores;
 
@@ -35,6 +36,8 @@ public sealed partial class PackManagementService
         }
         foreach (var profile in archive.Resources.Where(resource => resource.Kind == StoreProfileKinds.Definition))
             ValidateStoreProfileBinding(profile.Manifest, manifest.Definition.Bindings);
+        foreach (var agent in archive.Resources.Where(resource => resource.Kind == AgentResourceKinds.Agent))
+            ValidateAgentInformationBindings(agent.Manifest, manifest.Definition.Bindings);
         var referencedBindings = archive.Resources.SelectMany(resource => BindingNames(resource.Manifest)).ToArray();
         var undeclaredBinding = referencedBindings.FirstOrDefault(name => !manifest.Definition.Bindings.Any(binding => string.Equals(binding.Name, name, StringComparison.Ordinal)));
         if (undeclaredBinding is not null)
@@ -57,18 +60,54 @@ public sealed partial class PackManagementService
     {
         if (!TryUniqueProperty(manifest, "definition", out var definition)
             || !TryUniqueProperty(definition, "storage", out var selector)
-            || selector.ValueKind != JsonValueKind.Object || selector.EnumerateObject().Count() != 1
-            || !selector.TryGetProperty("binding", out var binding) || binding.ValueKind != JsonValueKind.String
-            || !requirements.Any(item => item.Required && item.TargetKind == PackBindingTargetKind.Storage
-                && item.Name == binding.GetString()))
+            || !IsBinding(selector, requirements, PackBindingTargetKind.Storage, required: true))
             throw new PackValidationException("pack_store_profile_invalid", "A Store profile must reference a single required Storage binding.");
+    }
 
-        static bool TryUniqueProperty(JsonElement parent, string name, out JsonElement value)
+    private static void ValidateAgentInformationBindings(JsonElement manifest, IReadOnlyList<PackBindingRequirement> requirements)
+    {
+        Validate("privateStoreRequirements", "profile", PackBindingTargetKind.StoreProfile);
+        Validate("knowledgeRequirements", "binding", PackBindingTargetKind.KnowledgeBinding);
+
+        void Validate(string property, string selectorName, PackBindingTargetKind kind)
         {
-            value = default;
-            return parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out value)
-                && parent.EnumerateObject().Count(item => item.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) == 1;
+            if (!HasProperty(manifest, property)) return;
+            if (!TryUniqueProperty(manifest, property, out var declarations) || declarations.ValueKind != JsonValueKind.Array)
+                throw Invalid();
+            foreach (var declaration in declarations.EnumerateArray())
+            {
+                if (declaration.ValueKind != JsonValueKind.Object) throw Invalid();
+                var required = kind == PackBindingTargetKind.StoreProfile;
+                if (!required && HasProperty(declaration, "required"))
+                {
+                    if (!TryUniqueProperty(declaration, "required", out var flag)
+                        || flag.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw Invalid();
+                    required = flag.GetBoolean();
+                }
+                if (!required && !HasProperty(declaration, selectorName)) continue;
+                if (!TryUniqueProperty(declaration, selectorName, out var selector)
+                    || !IsBinding(selector, requirements, kind, required)) throw Invalid();
+            }
         }
+
+        static bool HasProperty(JsonElement parent, string name) =>
+            parent.ValueKind == JsonValueKind.Object && parent.EnumerateObject().Any(item => item.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+        static PackValidationException Invalid() => new("pack_agent_information_binding_invalid",
+            "Use a declared local Knowledge binding or Store profile selection for each Agent information requirement.");
+    }
+
+    private static bool IsBinding(JsonElement selector, IReadOnlyList<PackBindingRequirement> requirements,
+        PackBindingTargetKind kind, bool required) =>
+        selector.ValueKind == JsonValueKind.Object && selector.EnumerateObject().Count() == 1
+        && selector.TryGetProperty("binding", out var binding) && binding.ValueKind == JsonValueKind.String
+        && requirements.Any(item => (!required || item.Required) && item.TargetKind == kind && item.Name == binding.GetString());
+
+    private static bool TryUniqueProperty(JsonElement parent, string name, out JsonElement value)
+    {
+        value = default;
+        return parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out value)
+            && parent.EnumerateObject().Count(item => item.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) == 1;
     }
 
     private static void ValidateName(string value, string field)

@@ -20,6 +20,41 @@ namespace Agentstration.Web.Tests;
 public sealed class StoreDetailsTests
 {
     [TestMethod]
+    [DataRow("en-US", "Some Storage resources are unavailable")]
+    [DataRow("fr-FR", "Certaines ressources de stockage sont indisponibles")]
+    public void CreationStillOffersHealthyStorageWhenAnotherRevisionBecomesUnavailable(string culture, string diagnostic)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var api = new StoreApi { OtherStorageFailure = HttpStatusCode.Conflict };
+        using var context = Console(api);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/stores/new?context=%2Finstance");
+        var screen = context.Render<StoreDetails>();
+        StringAssert.Contains(screen.Find("[role=status]").TextContent, diagnostic);
+        var option = screen.FindAll("[data-testid=store-storage] option:not([value=''])").Single();
+        StringAssert.Contains(option.TextContent, "PostgreSQL");
+        screen.Find("[data-testid=store-display-name]").Input("Articles");
+        screen.Find("[data-testid=store-storage]").Change(option.GetAttribute("value"));
+        screen.Find("[data-testid=store-create-submit]").Click();
+        Assert.IsNotNull(api.Created?.NewProfile);
+        Assert.AreEqual(api.Storage.Uid, api.Created.NewProfile.Storage.StorageUid);
+        Assert.Contains(new StoreOperationRequirement("store.ensure", "asc.store/1", "1.0.0"), api.Created.NewProfile.Operations);
+    }
+
+    [TestMethod]
+    [DataRow(HttpStatusCode.Forbidden)]
+    [DataRow(HttpStatusCode.ServiceUnavailable)]
+    public void StorageCatalogDoesNotHideAuthorizationOrServerFailures(HttpStatusCode failure)
+    {
+        using var api = new StoreApi { OtherStorageFailure = failure };
+        using var context = Console(api);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/stores/new?context=%2Finstance");
+        var screen = context.Render<StoreDetails>();
+        Assert.IsNotEmpty(screen.FindAll("[role=alert]"));
+        Assert.IsEmpty(screen.FindAll("[data-testid=store-storage] option:not([value=''])"));
+        Assert.IsNull(api.Created);
+    }
+
+    [TestMethod]
     public void BindingPreviewDoesNotApplyAndKeepsTheReviewedSelection()
     {
         using var culture = new TestCultureScope("en-US");
@@ -48,6 +83,42 @@ public sealed class StoreDetailsTests
         using var culture = new TestCultureScope("en-US");
         using var api = new StoreApi();
         using var context = Console(api);
+        var panel = RenderProducers(context, api);
+        panel.FindAll("button").Single(button => button.TextContent.Trim() == "Check producer freshness").Click();
+        Assert.Contains("Stale", panel.Markup);
+        Assert.Contains("Refresh failed", panel.Markup);
+        panel.FindAll("section.configuration-summary").First().QuerySelector("button")!.Click();
+        Assert.AreEqual(api.ProducerUid, api.RefreshedProducer);
+        Assert.Contains("Up to date", panel.Markup);
+        Assert.Contains("Refresh failed", panel.Markup);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "timed out", "Up to date", false)]
+    [DataRow("fr-FR", "délai de réponse", "À jour", true)]
+    public async Task TimedOutRefreshObservesThePendingPublicationWithoutSubmittingItAgain(string culture, string diagnostic, string fresh,
+        bool observationTimesOut)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var api = new StoreApi { TimeoutRefresh = true, TimeoutObservation = observationTimesOut };
+        using var context = Console(api);
+        var panel = RenderProducers(context, api);
+        await panel.Find("button").ClickAsync(new());
+        await panel.Find("section.configuration-summary button").ClickAsync(new());
+        StringAssert.Contains(panel.Find("[role=alert]").TextContent, diagnostic);
+        Assert.AreEqual(2, api.ProducerReads);
+        Assert.IsEmpty(panel.FindAll("section.configuration-summary button"));
+        Assert.IsFalse(panel.Find("button").HasAttribute("disabled"));
+
+        await panel.Find("button").ClickAsync(new());
+        StringAssert.Contains(panel.Find("section.configuration-summary").TextContent, fresh);
+        Assert.IsEmpty(panel.FindAll("[role=alert]"));
+        Assert.AreEqual(1, api.RefreshCalls);
+        Assert.AreEqual(3, api.ProducerReads);
+    }
+
+    private static IRenderedComponent<StoreProducersPanel> RenderProducers(BunitContext context, StoreApi api)
+    {
         var target = new StoreResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -57,15 +128,8 @@ public sealed class StoreDetailsTests
             Definition = new("Store", new(new(ResourceScopeRef.Instance, ResourceNamespace.Default,
                 StorageResourceKinds.Storage, "backend"), api.Storage.Uid, 1, "digest"))
         };
-        var panel = context.Render<StoreProducersPanel>(parameters => parameters
+        return context.Render<StoreProducersPanel>(parameters => parameters
             .Add(value => value.Store, new ResourceSnapshot<StoreResource>(target, "\"1\"")).Add(value => value.CanRefresh, true));
-        panel.FindAll("button").Single(button => button.TextContent.Trim() == "Check producer freshness").Click();
-        Assert.Contains("Stale", panel.Markup);
-        Assert.Contains("Refresh failed", panel.Markup);
-        panel.FindAll("section.configuration-summary").First().QuerySelector("button")!.Click();
-        Assert.AreEqual(api.ProducerUid, api.RefreshedProducer);
-        Assert.Contains("Up to date", panel.Markup);
-        Assert.Contains("Refresh failed", panel.Markup);
     }
 
     [TestMethod]
@@ -288,6 +352,11 @@ public sealed class StoreDetailsTests
         public Guid ProducerUid { get; } = Guid.NewGuid();
         private readonly Guid otherProducer = Guid.NewGuid();
         public Guid? RefreshedProducer { get; private set; }
+        public bool TimeoutRefresh { get; init; }
+        public bool TimeoutObservation { get; init; }
+        public int RefreshCalls { get; private set; }
+        public int ProducerReads { get; private set; }
+        public HttpStatusCode? OtherStorageFailure { get; init; }
         public StorageResource Storage { get; } = new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -303,12 +372,18 @@ public sealed class StoreDetailsTests
         {
             if (request.RequestUri!.AbsolutePath.EndsWith("/refresh", StringComparison.Ordinal))
             {
+                RefreshCalls++;
                 RefreshedProducer = Guid.Parse(request.RequestUri.Segments[^2].TrimEnd('/'));
+                if (TimeoutRefresh) throw new TaskCanceledException("Request timed out.", new TimeoutException());
                 return Reply(ProducerState().Producers.Single(item => item.Binding.Uid == RefreshedProducer));
             }
             switch (request.RequestUri!.AbsolutePath)
             {
-                case "/api/storages": return Reply(new { value = new[] { Storage } });
+                case "/api/storages":
+                    var storages = new List<StorageResource> { Storage };
+                    if (OtherStorageFailure is not null)
+                        storages.Add(Storage with { Metadata = new() { Name = "other" }, Uid = Guid.NewGuid() });
+                    return Reply(new { value = storages });
                 case "/api/store-profiles":
                     return Reply(new { value = Array.Empty<StoreProfileDefinitionResource>() });
                 case "/api/stores/bindings/preview":
@@ -321,7 +396,11 @@ public sealed class StoreDetailsTests
                     AppliedBinding = await request.Content!.ReadFromJsonAsync<ManualStoreBindingRequest>(cancellationToken);
                     return Reply(ResourceForPage(1) with { Status = new() { ProvisioningState = ProvisioningState.Succeeded } });
                 case "/api/store-profiles/compatible-types":
-                    return Reply(new StoreProfileTypeOption[] { new(new("fixture-documents", "1.0.0", "digest"), "Documents", Empty, []) });
+                    var backend = await request.Content!.ReadFromJsonAsync<StorageRevisionReference>(cancellationToken);
+                    if (backend!.Storage.Name == "other" && OtherStorageFailure is { } failure)
+                        return new(failure) { Content = JsonContent.Create(new { title = "storage_revision_stale" }) };
+                    return Reply(new StoreProfileTypeOption[] { new(new("fixture-documents", "1.0.0", "digest"), "Documents", Empty,
+                        [new("store.ensure", "asc.store/1", "1.0.0")]) });
                 case "/api/schemas":
                     CatalogReads++;
                     return RejectCatalog ? new(HttpStatusCode.ServiceUnavailable) : Reply(new { value = new[] { Schema } });
@@ -354,6 +433,9 @@ public sealed class StoreDetailsTests
                 case "/api/stores/existing":
                     return Reply(Existing());
                 case "/api/stores/existing/producers":
+                    ProducerReads++;
+                    if (TimeoutObservation && ProducerReads == 2)
+                        return new(HttpStatusCode.GatewayTimeout) { Content = JsonContent.Create(new { title = "Timeout" }) };
                     return Reply(ProducerState());
                 case "/api/stores/existing/adopt":
                     AdoptionETag = request.Headers.IfMatch.Single().Tag;
@@ -371,7 +453,8 @@ public sealed class StoreDetailsTests
             var binding = new StoreProducerBindingInput(reference, new(), new(TimeSpan.FromMinutes(10), true));
             return new(StoreProducerFreshness.Failed,
             [
-                new(new(ProducerUid, binding), RefreshedProducer is null ? StoreProducerFreshness.Stale : StoreProducerFreshness.Fresh, false),
+                new(new(ProducerUid, binding), RefreshedProducer is null ? StoreProducerFreshness.Stale
+                    : TimeoutRefresh && ProducerReads == 2 ? StoreProducerFreshness.Refreshing : StoreProducerFreshness.Fresh, false),
                 new(new(otherProducer, binding with { Freshness = binding.Freshness with { RefreshOnDemand = false } }),
                     StoreProducerFreshness.Failed, false)
             ]);

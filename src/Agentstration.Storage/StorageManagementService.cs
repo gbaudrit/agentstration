@@ -148,12 +148,15 @@ public sealed class StorageManagementService(
         {
             var changed = stored.Value with { Definition = definition };
             Shape(changed);
-            if (!definition.Enabled || StorageDigests.Binding(stored.Value.Definition) != StorageDigests.Binding(definition))
+            var bindingChanged = StorageDigests.Binding(stored.Value.Definition) != StorageDigests.Binding(definition);
+            if (!definition.Enabled || bindingChanged)
                 await EnsureUnusedAsync(stored.Value, ct);
             await ValidateAsync(changed, ct);
+            // The ETag covers every edit. Consumers pin the technical generation and recheck use grants on every resolution.
+            var revisionChanged = bindingChanged || stored.Value.Definition.Enabled != definition.Enabled;
             return await store.PutExactAsync(scope, changed with
             {
-                Generation = checked(stored.Value.Generation + 1),
+                Generation = revisionChanged ? checked(stored.Value.Generation + 1) : stored.Value.Generation,
                 ObservedState = Ready(definition)
             }, etag, false, ct);
         }, token);

@@ -155,7 +155,8 @@ public sealed class StorageContentGateway(
             var authorizationRevision = AscValidation.Digest(JsonSerializer.SerializeToUtf8Bytes(new
             { target.Consumer.ConsumerScopeRef, context.Reference.Generation, policy }, Json));
             var access = new AscAccessContext(store, subject, authorizationRevision, policy);
-            if (target.ManagedStore is not { } selected || retirement is null)
+            // The bound read Tool already holds a short-lived operation lease verified by ResolveContentAsync.
+            if (target.ManagedStore is not { OperationLeaseUid: null } selected || retirement is null)
                 return await operation(context, access, type, provider, deadline.Token);
             var borrowed = new BorrowedStoreReference(selected.Address, selected.Uid);
             var lease = new StoreUseLease(Guid.NewGuid(), clock.GetUtcNow().AddMinutes(1));

@@ -9,6 +9,6 @@ public readonly record struct InitiatorRun(InitiatorKind Kind, Guid Uid);
 public readonly record struct LogicalContextIdentity(LogicalContextKind Kind, Guid Uid);
 public readonly record struct InstanceOwner(string Kind, Guid Uid);
 
-public sealed record InstanceResolutionKey(InstallationUid Installation, ResourceScopeRef OwningScope,
+public sealed record InstanceResolutionKey(InstallationUid Installation, ResourceScopeRef OwningScope, ResourceNamespace OwningNamespace,
     InstanceOwner FunctionalOwner, Guid BindingUid, LogicalContextIdentity? Context,
     InitiatorIdentity? InitiatorIdentity, InitiatorRun? InitiatorRun);

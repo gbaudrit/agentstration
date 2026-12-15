@@ -37,9 +37,12 @@ internal sealed class StoreProfileImplementationResolver(IResourceStore resource
     {
         var (storageType, backend, manifest) = await DiscoverBackendAsync(storage, cancellationToken);
         if (backend.Contribution is not { } evidence)
-            return IsLocal(storageType)
-                ? [new(RetirableLocal, "Local content Store 1.1", EmptyOptions, RetirableOperations),
-                    new(Local, "Local content Store 1.0", EmptyOptions, LocalOperations)] : [];
+        {
+            if (!IsLocal(storageType)) return [];
+            var policy = LocalPolicy(storage.Envelope, storage.Capabilities);
+            return [new(RetirableLocal, "Local content Store 1.1", EmptyOptions, AvailableLocal(RetirableOperations, policy)),
+                new(Local, "Local content Store 1.0", EmptyOptions, AvailableLocal(LocalOperations, policy))];
+        }
         var compatible = new AepStorageTypePin(evidence.ContributionId, evidence.Version, evidence.Digest);
         return (manifest!.Contributions.StoreTypes ?? []).SelectMany(type => type.Versions
             .Where(version => !version.Deprecated && version.Supports(compatible))
@@ -57,12 +60,11 @@ internal sealed class StoreProfileImplementationResolver(IResourceStore resource
         {
             var supported = storeType == RetirableLocal ? RetirableOperations : LocalOperations;
             if (!IsLocal(storageType) || storeType != Local && storeType != RetirableLocal
-                || !operations.All(supported.Contains))
+                || !SupportsLocal(operations, supported, LocalPolicy(storage.Envelope, storage.Capabilities)))
                 throw new StoreException("store_profile_type_incompatible", "The requested Store type or operation is unavailable on this Storage.");
             ValidateOptions(EmptyOptions, options);
             return new(storage.Type, null, StorageDigests.Schema(EmptyOptions), operations.ToArray(),
-                operations.Any(operation => operation.Profile == AscStoreLifecycle.Profile && operation.Operation == AscStoreLifecycle.Delete)
-                    ? StoreDeletionGuarantee.ActiveData : StoreDeletionGuarantee.None);
+                LocalDeletionGuarantee(operations));
         }
 
         var selected = manifest!.Contributions.StoreTypes?.SingleOrDefault(type => type.Id == storeType.ContributionId)?
@@ -90,15 +92,48 @@ internal sealed class StoreProfileImplementationResolver(IResourceStore resource
         return new(storage.Type, evidence, selected.OptionSchemaDigest, operations.ToArray(), deletionGuarantee);
     }
 
+    private static StorageContentPolicy LocalPolicy(JsonElement envelope, StorageCapabilities? capabilities = null)
+    {
+        var policy = envelope.ValueKind == JsonValueKind.Undefined ? new StorageContentPolicy()
+            : envelope.Deserialize<StorageContentPolicy>(JsonSerializerOptions.Web)
+                ?? throw new StoreException("store_profile_type_incompatible", "A valid local Storage envelope is required.");
+        return capabilities is null ? policy : policy with
+        {
+            List = capabilities.List && policy.List,
+            Stat = capabilities.Stat && policy.Stat,
+            Read = capabilities.Read && policy.Read,
+            Write = capabilities.Write && policy.Write
+        };
+    }
+
+    private static StoreOperationRequirement[] AvailableLocal(StoreOperationRequirement[] supported, StorageContentPolicy policy) =>
+        supported.Where(item => item.Operation switch
+        {
+            "list" => policy.List,
+            "stat" => policy.Stat,
+            "read_text" => policy.List && policy.Read,
+            "read_blob" => policy.Read,
+            "write_blob" or "write_text" => policy.Write,
+            _ => true
+        }).ToArray();
+
+    private static bool SupportsLocal(IReadOnlyList<StoreOperationRequirement> operations, StoreOperationRequirement[] supported,
+        StorageContentPolicy policy) =>
+        operations.Any(item => item is { Profile: AscStoreLifecycle.Profile, Operation: AscStoreLifecycle.Ensure })
+        && operations.All(AvailableLocal(supported, policy).Contains);
+
+    internal static StoreDeletionGuarantee LocalDeletionGuarantee(IReadOnlyList<StoreOperationRequirement> operations) =>
+        operations.Any(operation => operation.Profile == AscStoreLifecycle.Profile && operation.Operation == AscStoreLifecycle.Delete)
+            ? StoreDeletionGuarantee.ActiveData : StoreDeletionGuarantee.None;
+
     internal static void ValidatePlannedLocal(string storeType, string version, JsonElement options,
-        IReadOnlyList<StoreOperationRequirement> operations, StoreDeletionGuarantee minimum)
+        IReadOnlyList<StoreOperationRequirement> operations, StoreDeletionGuarantee minimum, JsonElement envelope)
     {
         var supported = version == RetirableLocal.Version ? RetirableOperations : LocalOperations;
         if (storeType != Local.ContributionId || version != Local.Version && version != RetirableLocal.Version
             || operations.Count > 64 || operations.Distinct().Count() != operations.Count
-            || !operations.All(supported.Contains)
-            || minimum != StoreDeletionGuarantee.None && (minimum > StoreDeletionGuarantee.ActiveData
-                || !operations.Any(item => item.Profile == AscStoreLifecycle.Profile && item.Operation == AscStoreLifecycle.Delete)))
+            || !SupportsLocal(operations, supported, LocalPolicy(envelope))
+            || !Enum.IsDefined(minimum) || minimum > LocalDeletionGuarantee(operations))
             throw new StoreException("store_profile_type_incompatible", "The planned local Store profile does not satisfy its declared capabilities.");
         ValidateOptions(EmptyOptions, options);
     }

@@ -53,7 +53,6 @@ public sealed partial class KnowledgeMetadataTests
 
         Assert.AreEqual("retention_refused", error.Code);
         ingestion.Verify(api => api.SealAsync(plan, receipt, default), Times.Once);
-        ingestion.Verify(api => api.SealAsync(plan, receipt, It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), default), Times.Never);
         ingestion.Verify(api => api.RecordPublicationAsync(plan, It.IsAny<StoreProducerPublication>(), default), Times.Never);
     }
 
@@ -117,7 +116,7 @@ public sealed partial class KnowledgeMetadataTests
         scopes.Setup(api => api.DefaultScopeRef(StoreResourceKinds.Store)).Returns(scope);
         var stores = new StoreService(fixture.Store, scopes.Object, null!, null!, access.Object, null!, [], clock);
         var ingestion = new StructuredContentIngestion(stores, null!, null!, null!, null!, null!, null!, scopes.Object,
-            fixture.Context, fixture.Authorization, new(), new(), identities.Object, access.Object, fixture.Store, clock);
+            fixture.Context, fixture.Authorization, new(), new(), identities.Object, access.Object, fixture.Store);
         var projections = new KnowledgeProjectionService(fixture.Store, scopes.Object, fixture.Context, fixture.Context,
             fixture.Authorization, fixture.Sources, null!, Mock.Of<IKnowledgeProjectionInputResolver>(),
             null!, null!, fixture.Resolver, new Audit(), clock, null!, ingestion: ingestion);
@@ -148,7 +147,7 @@ public sealed partial class KnowledgeMetadataTests
             var tools = new StoreReadToolExecution(null!, null!, null!, null!);
             var failure = await Assert.ThrowsExactlyAsync<ToolResolutionException>(() =>
                 tools.InvokeAsync(StoreReadTool.QueryDefinition.Name, store with { ModelRevisions = [revision] }, profile,
-                    new(scope, store.Address), JsonSerializer.SerializeToElement(new { storeUid = store.Uid }), default));
+                    new(scope, store.Address), JsonSerializer.SerializeToElement(new { storeUid = store.Uid }), Guid.NewGuid(), default));
             Assert.AreEqual("store_tool_publication_unavailable", failure.Code);
         }
 

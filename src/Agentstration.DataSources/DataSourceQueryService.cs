@@ -240,8 +240,13 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
         DataSourceQueryExecutionRequest request, string? expectedContract, DataSourceQueryAcquisitionPin? acquisition, CancellationToken ct) =>
         ExecuteAsync(reference, request, expectedContract, acquisition, false, ct);
 
+    public Task<DataSourceQueryExecutionResult> ExecuteAsync(DataSourceQueryReference reference,
+        DataSourceQueryExecutionRequest request, string? expectedContract, DataSourceQueryAcquisitionPin? acquisition, bool followCompatible, CancellationToken ct) =>
+        ExecuteAsync(reference, request, expectedContract, acquisition, followCompatible, null, ct);
+
     public async Task<DataSourceQueryExecutionResult> ExecuteAsync(DataSourceQueryReference reference,
-        DataSourceQueryExecutionRequest request, string? expectedContract, DataSourceQueryAcquisitionPin? acquisition, bool followCompatible, CancellationToken ct)
+        DataSourceQueryExecutionRequest request, string? expectedContract, DataSourceQueryAcquisitionPin? acquisition, bool followCompatible,
+        Guid? contextPreparationId, CancellationToken ct)
     {
         await authorization.EnsurePermissionAsync(execution.RequireContext("data_source_context_required"), AuthorizationPermissions.RunsExecute, ct);
         DataSourceQueryVersionResource version;
@@ -280,7 +285,7 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
             PageSize = innerCursor is null ? request.PageSize : null,
             AcquisitionId = request.AcquisitionId,
             Cursor = innerCursor
-        }, ct);
+        }, contextPreparationId, ct);
         var exact = reference with { Version = version.Version };
         var next = result.NextCursor is null ? null : protector.Protect(JsonSerializer.Serialize(new Continuation("query/v1",
             referenceHash, exact, version.Uid, version.DefinitionDigest, result.NextCursor, effective), Json));

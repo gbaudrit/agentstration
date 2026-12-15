@@ -11,7 +11,13 @@ public enum StoreLifetime { Durable, Contextual }
 public sealed record StoreBindingPolicy(StoreVisibility Visibility, StoreLifetime Lifetime,
     [property: JsonRequired] InitiatorIsolationMode Isolation,
     LogicalContextKind? ContextScope = null, StoreDeletionGuarantee MinimumRemoval = StoreDeletionGuarantee.None,
-    DateTimeOffset? RetainUntil = null, bool RetireOnExpiry = false);
+    DateTimeOffset? RetainUntil = null, bool RetireOnExpiry = false)
+{
+    internal bool IsExpired(DateTimeOffset now) => RetireOnExpiry && RetainUntil <= now;
+
+    internal static StoreException Expired() =>
+        new("store_retention_expired", "The Store retention period has ended. New uses are unavailable.", 409);
+}
 
 public sealed record StoreBindingResolutionContext(InstanceOwner Owner, Guid BindingUid,
     IReadOnlyList<LogicalContextIdentity> Contexts, InitiatorIdentity? Initiator, InitiatorRun? Occurrence);
@@ -19,7 +25,7 @@ public sealed record StoreBindingResolutionContext(InstanceOwner Owner, Guid Bin
 public static class StoreBindingIdentity
 {
     public static InstanceResolutionKey Resolve(InstallationUid installation, ResourceScopeRef scope, StoreBindingPolicy policy,
-        StoreBindingResolutionContext admitted)
+        StoreBindingResolutionContext admitted, ResourceNamespace owningNamespace = default)
     {
         if (installation.Value == Guid.Empty || admitted.Owner.Uid == Guid.Empty || string.IsNullOrWhiteSpace(admitted.Owner.Kind)
             || admitted.BindingUid == Guid.Empty || !Enum.IsDefined(policy.Visibility) || !Enum.IsDefined(policy.Lifetime)
@@ -43,7 +49,7 @@ public static class StoreBindingIdentity
             || policy.Isolation == InitiatorIsolationMode.PerInitiatorRun && (occurrence is not { Uid: var run }
                 || run == Guid.Empty || !Enum.IsDefined(occurrence.Value.Kind)))
             throw Invalid();
-        return new(installation, scope, admitted.Owner, admitted.BindingUid, context, initiator, occurrence);
+        return new(installation, scope, owningNamespace, admitted.Owner, admitted.BindingUid, context, initiator, occurrence);
     }
 
     public static string AddressName(InstanceResolutionKey key) => "binding-" + Convert.ToHexStringLower(

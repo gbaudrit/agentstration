@@ -363,6 +363,8 @@
   <data name="Store.Producer.WholeStore" xml:space="preserve"><value>Entire Store</value></data>
   <data name="Store.Producer.Conflict" xml:space="preserve"><value>The write scope is already reserved or the binding changed.</value></data>
   <data name="Store.Producer.Error" xml:space="preserve"><value>The Store producer action could not complete.</value></data>
+  <data name="Store.Producer.Timeout" xml:space="preserve"><value>The request timed out. Check producer freshness before retrying.</value></data>
+  <data name="Store.UnavailableStorage" xml:space="preserve"><value>Some Storage resources are unavailable and have been omitted from the list.</value></data>
   <data name="Store.Producer.State.Unknown" xml:space="preserve"><value>No publication</value></data>
   <data name="Store.Producer.State.Fresh" xml:space="preserve"><value>Up to date</value></data>
   <data name="Store.Producer.State.Stale" xml:space="preserve"><value>Stale</value></data>

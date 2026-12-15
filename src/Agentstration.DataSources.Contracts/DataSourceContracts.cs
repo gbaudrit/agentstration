@@ -432,6 +432,8 @@ public sealed record DataSourceAcquisitionResource : Resource, IExecutionOriginR
     public DataSourceAcquisitionProgress? Progress { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? PublicationSealedAt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ProducerPublicationPending { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StructuredIngestionReceipt? StructuredReceipt { get; init; }
     public Agentstration.Schemas.ResolvedDataContract? RecordContract { get; init; }

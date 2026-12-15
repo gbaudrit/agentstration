@@ -70,6 +70,36 @@ public sealed class RuntimeExecutionMaterialResolverTests
     }
 
     [TestMethod]
+    [DataRow("support request", "Agent:0")]
+    [DataRow("hello", "Agent:1")]
+    public void SimpleRoutingOnlyAuthorizesTheSelectedRevisionAfterTheDecision(string input, string participant)
+    {
+        var route = new FlowTargetReference(FlowTargetKind.Agent, "support", "1", ResourceNamespace.Default);
+        var version = new FlowVersion(ResourceScopeRef.Workspace(Guid.NewGuid()), new FlowId("routing", ResourceNamespace.Default),
+            "1.0.0", null, new RoutingFlowDefinition(FlowRoutingStrategy.Deterministic, [route], route with { Version = "2" }),
+            new Dictionary<string, string>(), DateTimeOffset.UnixEpoch, null, "sha256:routing");
+        var run = new FlowRun
+        {
+            Id = "flowrun-routing",
+            FlowId = version.FlowId,
+            FlowVersion = version.Version,
+            DefinitionSnapshot = version,
+            CreatedAt = DateTimeOffset.UnixEpoch,
+            Scope = new(Guid.NewGuid(), new WorkspaceId(Guid.NewGuid()), Guid.NewGuid()),
+            Input = JsonSerializer.SerializeToElement(input)
+        };
+        Assert.IsFalse(RuntimeExecutionMaterialResolver.ContextParticipants(run, []).ContainsKey("Agent"));
+        var resolved = RuntimeExecutionMaterialResolver.ContextParticipants(run with
+        {
+            Steps = [new()
+            {
+                StepName = "Router", StepType = "router", Status = FlowStepRunStatus.Succeeded, SelectedTransition = "support"
+            }]
+        }, []);
+        Assert.AreEqual(participant, resolved["Agent"].Single());
+    }
+
+    [TestMethod]
     public void ContextPreparationRequiresAResumableRootBeforeTheFirstEffect()
     {
         var version = RoutedVersion();

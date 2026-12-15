@@ -106,6 +106,149 @@ public sealed class KnowledgeBindingSafetyTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task BorrowedProfileAdoptionRequiresAnExplicitDecisionAndUpdatesTheExactEvidence(bool byInstance)
+    {
+        var fixture = new Fixture();
+        var initial = await fixture.PublishAsync("1.0.0");
+        var next = await fixture.PublishAsync("2.0.0");
+        var common = await fixture.Allocations.ResolveManualAsync(new(Guid.NewGuid(), "Common", Profile: initial, ScopeRef: Scope), default);
+        var target = new BorrowedStoreReference(new(Scope, Namespace, common.Kind, common.Name), common.Uid);
+        var binding = (await fixture.BindAsync(null, target)).Value;
+        var initiator = new InitiatorIdentity(InitiatorKind.User, Guid.NewGuid());
+        var occurrence = new InitiatorRun(InitiatorKind.User, Guid.NewGuid());
+        var borrowed = await fixture.Instances.ResolveAsync(binding, Scope, initiator, occurrence, [], false, default);
+        Assert.AreEqual(initial, borrowed.Units.Single().StoreProfile);
+        var store = await fixture.Stores.GetAsync(Scope, Namespace, common.Name, default);
+        await fixture.Stores.AdoptProfileAsync(Scope, Namespace, common.Name, next, store.ETag, default);
+        var failure = await Assert.ThrowsExactlyAsync<KnowledgeProjectionException>(() =>
+            fixture.Instances.ResolveAsync(binding, Scope, initiator, occurrence, [], false, default));
+        Assert.AreEqual("knowledge_instance_adoption_required", failure.Code);
+        var before = await fixture.Instances.GetForAdoptionAsync(borrowed.Binding, borrowed.Name, default);
+        var adopted = byInstance
+            ? (await fixture.Instances.AdoptAsync(borrowed.Binding, borrowed.Name, before.ETag, default)).Value
+            : await fixture.Instances.ResolveAsync(binding, Scope, initiator, occurrence, [], true, default);
+        Assert.AreEqual(borrowed.Uid, adopted.Uid);
+        Assert.AreEqual(target, adopted.Units.Single().Store);
+        Assert.AreEqual(next, KnowledgeInstanceService.View(adopted).Units.Single().StoreProfile);
+        var again = await fixture.Instances.ResolveAsync(binding, Scope, initiator, occurrence, [], false, default);
+        Assert.AreEqual(next, again.Units.Single().StoreProfile);
+        Assert.AreEqual(1, (await fixture.Retirement.PreviewAsync(target.Address, default)).ActiveReferences);
+    }
+
+    [TestMethod]
+    public async Task InterruptedAdoptionRetainsTheOldStoreUntilTheReplacementIsReadyAndReleasesItOnRetry()
+    {
+        var fixture = new Fixture();
+        var profile = await fixture.PublishAsync("1.0.0");
+        var common = await fixture.Allocations.ResolveManualAsync(new(Guid.NewGuid(), "Common", Profile: profile, ScopeRef: Scope), default);
+        var target = new BorrowedStoreReference(new(Scope, Namespace, common.Kind, common.Name), common.Uid);
+        var original = await fixture.BindAsync(null, target);
+        var initiator = new InitiatorIdentity(InitiatorKind.User, Guid.NewGuid());
+        var occurrence = new InitiatorRun(InitiatorKind.User, Guid.NewGuid());
+        var instance = await fixture.Instances.ResolveAsync(original.Value, Scope, initiator, occurrence, [], false, default);
+        var address = new ScopedResourceAddress(Scope, Namespace, KnowledgeKinds.Knowledge, "notes");
+        var old = await fixture.Definitions.GetAsync(address, default);
+        var edited = await fixture.Definitions.UpdateAsync(address,
+            new("Next", [new("newdocs", "Replacement", true, new([]))]), old.ETag, default);
+        var next = (await fixture.Definitions.PublishAsync(address, "2.0.0", edited.ETag, default)).Value;
+        var changed = await fixture.Bindings.UpdateAsync(instance.Binding,
+            new(KnowledgeDefinitionService.Reference(next), original.Value.Definition.Policy,
+                [new(next.Units.Single().Uid, [], StoreProfile: profile, StorePolicy: Shared)]), original.ETag, default);
+        fixture.Provider.SetupSequence(provider => provider.EnsureAsync(It.IsAny<InstallationUid>(), It.IsAny<StoreResource>(),
+            It.IsAny<StoreProfileSnapshot>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException()).ReturnsAsync(StoreAllocationObservation.Ready);
+        await Assert.ThrowsExactlyAsync<TimeoutException>(() =>
+            fixture.Instances.ResolveAsync(changed.Value, Scope, initiator, occurrence, [], true, default));
+        var pending = await fixture.Instances.ResolveAsync(changed.Value, Scope, initiator, occurrence, [], false, default);
+        Assert.AreEqual(ProvisioningState.Accepted, pending.Status.ProvisioningState);
+        Assert.AreEqual(target, pending.PendingReferenceReleases.Single());
+        Assert.AreEqual(1, (await fixture.Retirement.PreviewAsync(target.Address, default)).ActiveReferences);
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(2));
+        var again = await fixture.Instances.ResolveAsync(changed.Value, Scope, initiator, occurrence, [], false, default);
+        Assert.AreEqual(instance.Uid, again.Uid);
+        Assert.AreEqual(ProvisioningState.Succeeded, again.Status.ProvisioningState);
+        Assert.AreNotEqual(target, again.Units.Single().Store);
+        Assert.IsEmpty(again.PendingReferenceReleases);
+        Assert.AreEqual(0, (await fixture.Retirement.PreviewAsync(target.Address, default)).ActiveReferences);
+
+        // A delayed cleanup from the same retry must not withdraw a reference established later.
+        await fixture.Retirement.RetainReferenceAsync(target, Scope,
+            new(again.Uid, null) { BindingGeneration = again.BindingGeneration + 1 }, default);
+        await fixture.Retirement.ReleaseReferenceAsync(target, again.Uid, again.BindingGeneration, default);
+        Assert.AreEqual(1, (await fixture.Retirement.PreviewAsync(target.Address, default)).ActiveReferences);
+    }
+
+    [TestMethod]
+    public async Task ExpiryRejectsPrivateAdmissionsAndPreservesOnlyTheAlreadyAdmittedExecution()
+    {
+        var fixture = new Fixture();
+        var profile = await fixture.PublishAsync("1.0.0");
+        var policy = Shared with
+        {
+            Visibility = StoreVisibility.Private,
+            RetireOnExpiry = true,
+            RetainUntil = fixture.Clock.GetUtcNow().AddMinutes(1),
+            MinimumRemoval = StoreDeletionGuarantee.ActiveData
+        };
+        var binding = new StoreBindingSelection(null, profile, policy);
+        var owner = new StoreBindingResolutionContext(new(AgentResourceKinds.Agent, Guid.NewGuid()), Guid.NewGuid(), [],
+            new(InitiatorKind.User, Guid.NewGuid()), new(InitiatorKind.User, Guid.NewGuid()));
+        var store = await fixture.Allocations.ResolveAsync(binding, Scope, Namespace, owner, "Private", default);
+        var target = new BorrowedStoreReference(new(Scope, Namespace, store.Kind, store.Name), store.Uid);
+        var admitted = new StoreUseLease(Guid.NewGuid(), null) { ExecutionScope = Scope };
+        await fixture.Retirement.AcquireUseAsync(target, Scope, admitted, default);
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        var later = admitted with { GrantUid = Guid.NewGuid() };
+        await Assert.ThrowsExactlyAsync<StoreException>(() => fixture.Allocations.PreviewAsync(binding, Scope, Namespace, owner, default));
+        await Assert.ThrowsExactlyAsync<StoreException>(() => fixture.Allocations.ResolveAsync(binding, Scope, Namespace, owner, "Private", default));
+        var failure = await Assert.ThrowsExactlyAsync<StoreException>(() => fixture.Retirement.AcquireUseAsync(target, Scope, later, default));
+        Assert.AreEqual("store_retention_expired", failure.Code);
+        var read = new StoreUseLease(Guid.NewGuid(), fixture.Clock.GetUtcNow().AddMinutes(1));
+        await Assert.ThrowsExactlyAsync<StoreException>(() => fixture.Retirement.AcquireUseAsync(target, Scope, read, later, default));
+
+        await fixture.Allocations.PreviewAsync(binding, Scope, Namespace, owner, admitted, default);
+        await fixture.Retirement.AcquireUseAsync(target, Scope, admitted, default);
+        await fixture.Retirement.AcquireUseAsync(target, Scope, read, admitted, default);
+        Assert.AreEqual(2, (await fixture.Retirement.PreviewAsync(target.Address, default)).ActiveReferences);
+        await fixture.Retirement.ReleaseUseAsync(target, read.GrantUid, default);
+        await fixture.Retirement.ReleaseUseAsync(target, admitted.GrantUid, default);
+        await Assert.ThrowsExactlyAsync<StoreException>(() => fixture.Retirement.AcquireUseAsync(target, Scope, read, admitted, default));
+        Assert.IsTrue((await fixture.Retirement.PreviewAsync(target.Address, default)).CanRetire);
+    }
+
+    [TestMethod]
+    public async Task SharedStoreExpiryBoundsBorrowersAndRejectsAnIndefiniteReferenceAfterExpiry()
+    {
+        var fixture = new Fixture();
+        var profile = await fixture.PublishAsync("1.0.0");
+        var policy = Shared with
+        {
+            RetireOnExpiry = true,
+            RetainUntil = fixture.Clock.GetUtcNow().AddMinutes(1),
+            MinimumRemoval = StoreDeletionGuarantee.ActiveData
+        };
+        var owner = new StoreBindingResolutionContext(new(KnowledgeKinds.Binding, Guid.NewGuid()), Guid.NewGuid(), [],
+            new(InitiatorKind.User, Guid.NewGuid()), new(InitiatorKind.User, Guid.NewGuid()));
+        var store = await fixture.Allocations.ResolveAsync(new(null, profile, policy), Scope, Namespace, owner, "Shared", default);
+        var target = new BorrowedStoreReference(new(Scope, Namespace, store.Kind, store.Name), store.Uid);
+        var binding = (await fixture.BindAsync(null, target)).Value;
+        var initiator = new InitiatorIdentity(InitiatorKind.User, Guid.NewGuid());
+        await fixture.Instances.ResolveAsync(binding, Scope, initiator, new(InitiatorKind.User, Guid.NewGuid()), [], false, default);
+        var held = (await fixture.Stores.GetAsync(Scope, Namespace, store.Name, default)).Value;
+        Assert.AreEqual(policy.RetainUntil, held.Provisioning!.RetainedReferences.Single().ExpiresAt);
+        fixture.Clock.Advance(TimeSpan.FromMinutes(2));
+        var refused = await Assert.ThrowsExactlyAsync<StoreException>(() =>
+            fixture.Instances.ResolveAsync(binding, Scope, initiator, new(InitiatorKind.User, Guid.NewGuid()), [], false, default));
+        Assert.AreEqual("store_retention_expired", refused.Code);
+        await Assert.ThrowsExactlyAsync<StoreException>(() =>
+            fixture.Retirement.RetainReferenceAsync(target, Scope, new(Guid.NewGuid(), null), default));
+        Assert.IsTrue((await fixture.Retirement.PreviewAsync(target.Address, default)).CanRetire);
+    }
+
+    [TestMethod]
     public async Task OptionalUnboundKnowledgeCannotAnchorPrivateMemoryInPreview()
     {
         var fixture = new Fixture();

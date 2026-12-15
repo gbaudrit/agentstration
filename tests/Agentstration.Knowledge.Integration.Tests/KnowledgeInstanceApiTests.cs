@@ -6,11 +6,14 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
+using Agentstration.Tools;
 using Agentstration.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -140,6 +143,115 @@ public sealed partial class KnowledgeApiTests
     {
         await using var application = Factory();
         using var client = application.CreateClient();
+        var (store, profile, _, bindingUid, offer, readOffer) = await ApproveLocalReadsAsync(client, prefix);
+        var services = application.Services;
+        var actor = await GetBootstrapContextAsync(application);
+        using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(actor);
+        var context = StoreToolContext(offer, bindingUid, store, profile, JsonSerializer.SerializeToElement(new { }));
+        var invoker = services.GetRequiredService<IRuntimeBoundToolInvoker>();
+        var deadline = services.GetRequiredService<TimeProvider>().GetUtcNow().AddSeconds(30);
+        var target = new StorageContentRequest(store.Definition.Storage, new(ResourceScopeRef.Instance, store.Address), new(Prefix: prefix, Write: true))
+        { ManagedStore = new(Exact(store), store.Uid) };
+        await services.GetRequiredService<IStorageContentGateway>().WriteAsync(target,
+            new("fixture-write", deadline, prefix + "notes.txt", Convert.ToBase64String("Fixture documentation"u8)));
+        var result = await invoker.InvokeAsync(context, deadline, default);
+        Assert.AreEqual(prefix + "notes.txt", result.GetProperty("objects").EnumerateArray().Single().GetProperty("key").GetString());
+        var readCall = StoreToolContext(readOffer, bindingUid, store, profile,
+            JsonSerializer.SerializeToElement(new { key = prefix + "notes.txt" }));
+        var text = await invoker.InvokeAsync(readCall, deadline, default);
+        Assert.AreEqual("Fixture documentation", text.GetProperty("text").GetString());
+        if (prefix.Length != 0)
+        {
+            await services.GetRequiredService<IStorageContentGateway>().WriteAsync(target,
+                new("fixture-page", deadline, prefix + "second.txt", Convert.ToBase64String("Second"u8)));
+            var first = await invoker.InvokeAsync(context with { Arguments = JsonSerializer.SerializeToElement(new { prefix, limit = 1 }) }, deadline, default);
+            var cursor = first.GetProperty("cursor").GetString();
+            var next = await invoker.InvokeAsync(context with { Arguments = JsonSerializer.SerializeToElement(new { prefix, limit = 1, cursor }) }, deadline, default);
+            Assert.AreEqual(prefix + "second.txt", next.GetProperty("objects")[0].GetProperty("key").GetString());
+            var invalid = await Assert.ThrowsExactlyAsync<StorageException>(() => invoker.InvokeAsync(
+                readCall with { Arguments = JsonSerializer.SerializeToElement(new { key = "private/notes.txt" }) }, deadline, default));
+            Assert.AreEqual("storage_content_forbidden", invalid.Code);
+        }
+        var otherPartition = new RuntimeBoundResourceReference(Exact(store), Guid.NewGuid());
+        var denied = await Assert.ThrowsExactlyAsync<ToolResolutionException>(() => invoker.ValidateAsync(
+            context with
+            {
+                BoundExposure = context.BoundExposure! with
+                {
+                    Resources = new Dictionary<string, RuntimeBoundResourceReference> { ["target"] = otherPartition }
+                }
+            }, default));
+        Assert.AreEqual("store_tool_target_unavailable", denied.Code);
+    }
+
+    [TestMethod]
+    public async Task WorkspaceUsesTheApprovedInstanceToolAndCannotFallBackToItsLocalCopyAfterRevocation()
+    {
+        await using var application = Factory();
+        using var client = application.CreateClient();
+        var (store, profile, version, bindingUid, offer, _) = await ApproveLocalReadsAsync(client, "");
+        var services = application.Services;
+        var actor = await GetBootstrapContextAsync(application);
+        var scopes = services.GetRequiredService<IRequestContextScopeFactory>();
+        using var owner = scopes.PushInstance(actor);
+        var resources = services.GetRequiredService<IResourceStore>();
+        var resource = (await resources.GetExactAsync<StoreProfileVersionResource>(profile.Address, default))!.Value;
+        var storage = (await resources.GetExactAsync<StorageResource>(store.Definition.Storage.Storage, default))!.Value;
+        var source = offer.Contract.Source;
+        var workspace = ResourceScopeRef.Workspace(actor.WorkspaceId);
+        var local = (await client.GetFromJsonAsync<PagedResponse<StorageTypeResource>>("/api/storage-types"))!.Value
+            .Single(type => type.Name == StoragePlatformResourceProvisioner.LocalTypeName);
+        var grants = new (Guid Uid, string Kind)[]
+        {
+            (local.Uid, local.Kind), (store.Uid, store.Kind), (storage.Uid, storage.Kind),
+            (resource.DefinitionUid, resource.Definition.Kind), (resource.Uid, resource.Kind),
+            (bindingUid, KnowledgeKinds.Binding), (version.KnowledgeUid, KnowledgeKinds.Knowledge), (version.Uid, version.Kind),
+            (source.Uid, source.Address.Kind), (source.ProviderUid, source.Provider.Kind)
+        };
+        // Keep discovery so an unauthorized call must fail the exact Use check.
+        using var revoke = new HttpRequestMessage(HttpMethod.Put, $"/api/resource-access-policies/{source.Uid:D}")
+        {
+            Content = JsonContent.Create(new ResourceAccessPolicy(
+                new(source.Uid, source.Address.ScopeRef, source.Address.Namespace, source.Address.Kind),
+                [new(workspace, [ResourceAccessAction.Discover])]))
+        };
+        foreach (var (uid, kind) in grants)
+        {
+            var grant = new ResourceAccessPolicy(new(uid, ResourceScopeRef.Instance, ResourceNamespace.Default, kind),
+                [new(workspace, [ResourceAccessAction.Discover, ResourceAccessAction.Use])]);
+            using var approval = await client.PutAsJsonAsync($"/api/resource-access-policies/{uid:D}", grant);
+            Assert.AreEqual(HttpStatusCode.OK, approval.StatusCode, await approval.Content.ReadAsStringAsync());
+            if (uid == source.Uid) revoke.Headers.IfMatch.Add(approval.Headers.ETag!);
+        }
+        var context = StoreToolContext(offer, bindingUid, store, profile, JsonSerializer.SerializeToElement(new { }));
+        var invoker = services.GetRequiredService<IRuntimeBoundToolInvoker>();
+        await invoker.ValidateAsync(context, default);
+        var inherited = context with
+        {
+            ScopeRef = workspace,
+            BoundConsumerScope = workspace,
+            BoundExposure = context.BoundExposure! with { Scope = workspace }
+        };
+        using (scopes.Push(actor))
+        {
+            var copy = await resources.GetExactAsync<ToolResource>(
+                new(workspace, source.Address.Namespace, source.Address.Kind, source.Address.Name), default);
+            Assert.IsNotNull(copy);
+            Assert.AreNotEqual(source.Uid, copy.Value.Uid);
+            await invoker.ValidateAsync(inherited, default);
+            var result = await invoker.InvokeAsync(inherited, services.GetRequiredService<TimeProvider>().GetUtcNow().AddSeconds(30), default);
+            Assert.AreEqual(0, result.GetProperty("objects").GetArrayLength());
+        }
+        using var revoked = await client.SendAsync(revoke);
+        Assert.AreEqual(HttpStatusCode.OK, revoked.StatusCode, await revoked.Content.ReadAsStringAsync());
+        using var consumer = scopes.Push(actor);
+        var failure = await Assert.ThrowsExactlyAsync<ToolResolutionException>(() => invoker.ValidateAsync(inherited, default));
+        Assert.AreEqual("store_tool_access_denied", failure.Code);
+    }
+
+    private static async Task<(StoreResource Store, StoreProfileVersionReference Profile, KnowledgeVersionResource Version,
+        Guid BindingUid, KnowledgeUnitToolOffer List, KnowledgeUnitToolOffer Read)> ApproveLocalReadsAsync(HttpClient client, string prefix)
+    {
         SelectConsoleContext(client, ResourceScopeRef.Instance);
         var profile = await CreateProfileAsync(client, prefix);
         using var createStore = await client.PostAsJsonAsync("/api/stores/bindings",
@@ -178,45 +290,7 @@ public sealed partial class KnowledgeApiTests
         var offers = (await approval.Content.ReadFromJsonAsync<KnowledgeToolOfferPublication>())!.Operations;
         var offer = offers.Single(item => item.Operation == list);
         Assert.IsFalse(offer.Contract.CallerSchema.GetProperty("properties").TryGetProperty("storeUid", out _));
-
-        var services = application.Services;
-        var actor = await GetBootstrapContextAsync(application);
-        using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(actor);
-        var context = StoreToolContext(offer, proposal.BindingUid, store, profile, JsonSerializer.SerializeToElement(new { }));
-        var invoker = services.GetRequiredService<IRuntimeBoundToolInvoker>();
-        var deadline = services.GetRequiredService<TimeProvider>().GetUtcNow().AddSeconds(30);
-        var target = new StorageContentRequest(store.Definition.Storage, new(ResourceScopeRef.Instance, store.Address), new(Prefix: prefix, Write: true))
-        { ManagedStore = new(Exact(store), store.Uid) };
-        await services.GetRequiredService<IStorageContentGateway>().WriteAsync(target,
-            new("fixture-write", deadline, prefix + "notes.txt", Convert.ToBase64String("Fixture documentation"u8)));
-        var result = await invoker.InvokeAsync(context, deadline, default);
-        Assert.AreEqual(prefix + "notes.txt", result.GetProperty("objects").EnumerateArray().Single().GetProperty("key").GetString());
-        var readCall = StoreToolContext(offers.Single(item => item.Operation == read), proposal.BindingUid, store, profile,
-            JsonSerializer.SerializeToElement(new { key = prefix + "notes.txt" }));
-        var text = await invoker.InvokeAsync(readCall, deadline, default);
-        Assert.AreEqual("Fixture documentation", text.GetProperty("text").GetString());
-        if (prefix.Length != 0)
-        {
-            await services.GetRequiredService<IStorageContentGateway>().WriteAsync(target,
-                new("fixture-page", deadline, prefix + "second.txt", Convert.ToBase64String("Second"u8)));
-            var first = await invoker.InvokeAsync(context with { Arguments = JsonSerializer.SerializeToElement(new { prefix, limit = 1 }) }, deadline, default);
-            var cursor = first.GetProperty("cursor").GetString();
-            var next = await invoker.InvokeAsync(context with { Arguments = JsonSerializer.SerializeToElement(new { prefix, limit = 1, cursor }) }, deadline, default);
-            Assert.AreEqual(prefix + "second.txt", next.GetProperty("objects")[0].GetProperty("key").GetString());
-            var invalid = await Assert.ThrowsExactlyAsync<StorageException>(() => invoker.InvokeAsync(
-                readCall with { Arguments = JsonSerializer.SerializeToElement(new { key = "private/notes.txt" }) }, deadline, default));
-            Assert.AreEqual("storage_content_forbidden", invalid.Code);
-        }
-        var otherPartition = new RuntimeBoundResourceReference(Exact(store), Guid.NewGuid());
-        var denied = await Assert.ThrowsExactlyAsync<ToolResolutionException>(() => invoker.ValidateAsync(
-            context with
-            {
-                BoundExposure = context.BoundExposure! with
-                {
-                    Resources = new Dictionary<string, RuntimeBoundResourceReference> { ["target"] = otherPartition }
-                }
-            }, default));
-        Assert.AreEqual("store_tool_target_unavailable", denied.Code);
+        return (store, profile, version, proposal.BindingUid, offer, offers.Single(item => item.Operation == read));
     }
 
     private static ToolExecutionContext StoreToolContext(KnowledgeUnitToolOffer offer, Guid bindingUid, StoreResource store,

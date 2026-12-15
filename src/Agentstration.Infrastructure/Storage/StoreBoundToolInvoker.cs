@@ -19,8 +19,11 @@ internal sealed class StoreBoundToolInvoker(IResourceStore resources, IResourceA
     StoreProfileImplementationResolver implementations, StoreRetirementService retirement, StoreAllocationAdapter allocation,
     StorageAscRemoteAdapter remote, TimeProvider clock, Lazy<StoreReadToolExecution>? reads = null) : IRuntimeBoundToolInvoker
 {
-    internal async Task<StoreToolContract> DescribeAsync(StoreProfileVersionReference profile, StoreOperationRequirement operation,
-        StorageResolutionContext consumer, CancellationToken ct)
+    internal Task<StoreToolContract> DescribeAsync(StoreProfileVersionReference profile, StoreOperationRequirement operation,
+        StorageResolutionContext consumer, CancellationToken ct) => DescribeAsync(profile, operation, consumer, null, ct);
+
+    private async Task<StoreToolContract> DescribeAsync(StoreProfileVersionReference profile, StoreOperationRequirement operation,
+        StorageResolutionContext consumer, ResourceScopeRef? approvedToolScope, CancellationToken ct)
     {
         if (AscStoreLifecycle.IsOperation(operation.Operation) || operation.Profile == AscStoreLifecycle.Profile)
             throw Unavailable("store_lifecycle_forbidden");
@@ -31,7 +34,7 @@ internal sealed class StoreBoundToolInvoker(IResourceStore resources, IResourceA
         {
             if (reads is not null && StoreReadTool.LocalDefinition(operation, snapshot.Implementation.Operations) is { } definition
                 && (snapshot.StoreType == StoreProfileImplementationResolver.Local || snapshot.StoreType == StoreProfileImplementationResolver.RetirableLocal))
-                return await DescribeCoreReadAsync(profile, operation, definition, consumer, ct);
+                return await DescribeCoreReadAsync(profile, operation, definition, consumer, approvedToolScope, ct);
             throw Unavailable("store_tool_not_supported");
         }
         var storage = await storages.ResolveAsync(snapshot.Storage, consumer, ct);
@@ -51,7 +54,7 @@ internal sealed class StoreBoundToolInvoker(IResourceStore resources, IResourceA
             && manifest.Extension.Id == "agentstration.extensions.postgresql" && exact.ContributionId == "postgresql.jsonb"
             && AscSchemas.MatchesOperation(AscDocuments.Profile, operation.Operation, mapping.Input.Schema, mapping.Output.Schema)
             && reads.Value.SupportsDocumentQuery(snapshot, ct))
-            return await DescribeCoreReadAsync(profile, operation, StoreReadTool.QueryDefinition, consumer, ct);
+            return await DescribeCoreReadAsync(profile, operation, StoreReadTool.QueryDefinition, consumer, approvedToolScope, ct);
         if (contributions is not [var declared])
             throw Unavailable("store_tool_source_unavailable");
         var providerAddress = new ScopedResourceAddress(exact.Provider.ScopeRef, exact.Provider.Namespace, ToolResourceKinds.ToolProvider, exact.Provider.Name);
@@ -75,10 +78,11 @@ internal sealed class StoreBoundToolInvoker(IResourceStore resources, IResourceA
     }
 
     private async Task<StoreToolContract> DescribeCoreReadAsync(StoreProfileVersionReference profile, StoreOperationRequirement operation,
-        InternalMcpToolDefinition definition, StorageResolutionContext consumer, CancellationToken ct)
+        InternalMcpToolDefinition definition, StorageResolutionContext consumer, ResourceScopeRef? approvedToolScope, CancellationToken ct)
     {
-        var scope = consumer.ConsumerScopeRef.Kind == ResourceScopeKind.Workspace
-            ? consumer.ConsumerScopeRef : ResourceScopeRef.Instance;
+        // An inherited offer pins the publisher's Core Tool. Authorize the consumer on that exact source.
+        var scope = approvedToolScope ?? (consumer.ConsumerScopeRef.Kind == ResourceScopeKind.Workspace
+            ? consumer.ConsumerScopeRef : ResourceScopeRef.Instance);
         var provider = (await resources.GetExactAsync<ToolProviderResource>(
             new(scope, ResourceNamespace.Default, ToolResourceKinds.ToolProvider, AgentstrationToolProvider.Name), ct))?.Value;
         var tool = (await resources.GetExactAsync<ToolResource>(new(scope, ResourceNamespace.Default, ToolResourceKinds.Tool,
@@ -110,7 +114,9 @@ internal sealed class StoreBoundToolInvoker(IResourceStore resources, IResourceA
         // The remote call is bounded independently. Allow the provider lease to
         // expire before a Store can be retired if delivery was interrupted.
         var lease = new StoreUseLease(Guid.NewGuid(), now.AddMinutes(1));
-        await retirement.AcquireUseAsync(storeRef, consumer.ConsumerScopeRef, lease, cancellationToken);
+        var continuation = context.BoundExposure?.AssignmentId is { } assignment && context.ScopeRef is { } executionScope
+            ? new StoreUseLease(assignment, null) { ExecutionScope = executionScope } : null;
+        await retirement.AcquireUseAsync(storeRef, consumer.ConsumerScopeRef, lease, continuation, cancellationToken);
         var completed = false;
         try
         {
@@ -121,7 +127,7 @@ internal sealed class StoreBoundToolInvoker(IResourceStore resources, IResourceA
             {
                 var execute = reads?.Value ?? throw Unavailable("store_tool_not_supported");
                 store = await RequireReadyTargetAsync(context.BoundExposure!, call.Token);
-                result = await execute.InvokeAsync(described.Tool.Definition.ExternalId!, store, profile, consumer, arguments, call.Token);
+                result = await execute.InvokeAsync(described.Tool.Definition.ExternalId!, store, profile, consumer, arguments, lease.GrantUid, call.Token);
                 StorageAscRemoteAdapter.ValidateNativePayload(result, described.Mapping.Output.Schema, described.Mapping.MaximumResultBytes, "invalid_result");
             }
             else
@@ -159,7 +165,7 @@ internal sealed class StoreBoundToolInvoker(IResourceStore resources, IResourceA
         var consumer = new StorageResolutionContext(proof.Scope, context.AgentId is { } agent && Guid.TryParse(agent, out var identity)
             ? new ResourceAddress(ResourceNamespace.Default, "Agent", identity.ToString("N")) : store.Address);
         var operation = new StoreOperationRequirement(proof.Operation, proof.Profile, proof.ProfileVersion);
-        var described = await DescribeAsync(adoption, operation, consumer, ct);
+        var described = await DescribeAsync(adoption, operation, consumer, context.ToolScopeRef, ct);
         if (described.MappingDigest != proof.MappingDigest || described.Tool.Name != context.ToolId
             || described.Tool.Uid != context.ToolUid || described.Tool.Generation != context.ToolGeneration
             || described.Tool.ScopeRef != context.ToolScopeRef || described.Tool.Namespace != context.ToolNamespace

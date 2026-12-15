@@ -158,9 +158,9 @@ internal sealed partial class AwpAssignmentExecutor(
             return await ExecuteGraphAsync(session, material, version.Graph, cancellationToken);
         var output = version.Definition switch
         {
-            DirectFlowDefinition direct => await ExecuteSimpleAsync(session, material, direct.Target, false, cancellationToken),
+            DirectFlowDefinition direct => await ExecuteSimpleAsync(session, material, (direct.Target, null), cancellationToken),
             RoutingFlowDefinition routing => await ExecuteSimpleAsync(session, material,
-                FlowRoutingRules.Select(routing, material.Input), true, cancellationToken),
+                FlowRoutingRules.SelectParticipant(routing, material.Input), cancellationToken),
             OrchestrationFlowDefinition orchestration => await ExecuteTimedOrchestrationAsync(session, material,
                 orchestration, cancellationToken),
             _ => throw new AwpExecutionNotSupportedException("flow_kind_unsupported", "The assigned Flow kind is unsupported by this Worker.")
@@ -281,17 +281,17 @@ internal sealed partial class AwpAssignmentExecutor(
     }
 
     private async Task<JsonElement?> ExecuteSimpleAsync(AwpAssignmentSession session,
-        AwpRootFlowExecutionMaterial material, FlowTargetReference target, bool routed,
+        AwpRootFlowExecutionMaterial material, (FlowTargetReference Target, string? ParticipantId) selection,
         CancellationToken cancellationToken)
     {
+        var (target, participant) = selection;
         await CompleteStepAsync(session, material, "Input", material.Input, null, cancellationToken);
-        if (routed)
+        if (participant is not null)
             await CompleteStepAsync(session, material, "Router",
                 JsonSerializer.SerializeToElement(new { selectedAgent = target.Id }), target.Id, cancellationToken);
-        var agent = material.Agents.FirstOrDefault(value => string.Equals(value.AgentName, target.Id, StringComparison.Ordinal)
-            && (target.Namespace is null || string.Equals(value.AgentNamespace,
-                target.Namespace.Value.Value, StringComparison.Ordinal)))
-            ?? material.Agents.FirstOrDefault(value => string.Equals(value.AgentName, target.Id, StringComparison.Ordinal))
+        var agent = material.Agents.SingleOrDefault(value => value.AgentName == target.Id
+            && (participant is null || value.ParticipantId == participant)
+            && (target.Namespace is null || value.AgentNamespace == target.Namespace.Value.Value))
             ?? throw new AwpExecutionNotSupportedException("flow_agent_material_missing", $"Agent '{target.Id}' is absent from the execution material.");
         var step = await OpenStepAsync(session, material, "Agent", cancellationToken);
         await session.AppendEventAsync(AwpExecutionEventKind.StepStarted,

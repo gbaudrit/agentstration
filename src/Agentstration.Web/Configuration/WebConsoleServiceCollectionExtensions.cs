@@ -103,7 +103,7 @@ public static class WebConsoleServiceCollectionExtensions
         AddClient<StoragesApiClient, IStorageTypesClient>(services, configured.ManagementApi);
         AddClient<SchemasApiClient, ISchemasClient>(services, configured.ManagementApi);
         AddClient<StructuredModelsApiClient, IStructuredModelsClient>(services, configured.ManagementApi);
-        AddClient<StoresApiClient, IStoresClient>(services, configured.ManagementApi);
+        AddSensitiveClient<StoresApiClient, IStoresClient>(services, configured.ManagementApi);
         AddClient<DataMaterializationsApiClient, IDataMaterializationsClient>(services, configured.ManagementApi);
         AddClient<ResourceScopeInventoryApiClient, IResourceScopeInventoryClient>(services, configured.ManagementApi);
         AddClient<ResourceAccessPolicyApiClient, IResourceAccessPolicyClient>(services, configured.ManagementApi);

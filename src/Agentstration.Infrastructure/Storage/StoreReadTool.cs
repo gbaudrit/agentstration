@@ -84,7 +84,7 @@ internal sealed class StoreReadToolExecution(IStorageContentGateway content, Str
         && profile.Implementation.Operations.Any(operation => operation.Profile == AscDocuments.Profile && operation.Operation == "inspect");
 
     internal async Task<JsonElement> InvokeAsync(string tool, StoreResource store, StoreProfileSnapshot profile, StorageResolutionContext consumer,
-        JsonElement arguments, CancellationToken ct)
+        JsonElement arguments, Guid leaseUid, CancellationToken ct)
     {
         if (arguments.GetProperty("storeUid").GetGuid() != store.Uid)
             throw Unavailable("store_tool_binding_invalid");
@@ -93,7 +93,7 @@ internal sealed class StoreReadToolExecution(IStorageContentGateway content, Str
         if (tool == StoreReadTool.ListDefinition.Name)
         {
             var target = new StorageContentRequest(profile.Storage, consumer, new(Stat: false, Read: false))
-            { ManagedStore = new(address, store.Uid) };
+            { ManagedStore = new(address, store.Uid) { OperationLeaseUid = leaseUid } };
             var prefix = arguments.TryGetProperty("prefix", out var filter) ? filter.GetString()! : string.Empty;
             var cursor = arguments.TryGetProperty("cursor", out var continuation) ? continuation.GetString() : null;
             var page = await content.ListAsync(target, prefix, limit, cursor, ct);
@@ -105,7 +105,7 @@ internal sealed class StoreReadToolExecution(IStorageContentGateway content, Str
         {
             const int maximumBytes = 8192;
             var target = new StorageContentRequest(profile.Storage, consumer, new(Stat: false))
-            { ManagedStore = new(address, store.Uid) };
+            { ManagedStore = new(address, store.Uid) { OperationLeaseUid = leaseUid } };
             var key = arguments.GetProperty("key").GetString()!;
             var listed = await content.ListAsync(target, key, 1, cancellationToken: ct);
             if (listed.Objects is not [var item] || item.Key != key)

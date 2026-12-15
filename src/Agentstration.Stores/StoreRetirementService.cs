@@ -78,19 +78,21 @@ public sealed class StoreRetirementService(StoreService stores, StoreProfileMana
         }, ct);
     }
 
+    public Task AcquireUseAsync(BorrowedStoreReference reference, ResourceScopeRef consumer, StoreUseLease grant, CancellationToken ct) =>
+        AcquireUseAsync(reference, consumer, grant, null, ct);
+
     public Task AcquireUseAsync(BorrowedStoreReference reference, ResourceScopeRef consumer,
-        StoreUseLease grant, CancellationToken ct) =>
-        AcquireAsync(reference, consumer, new(grant.GrantUid, grant.ExpiresAt), grant, ct);
+        StoreUseLease grant, StoreUseLease? continuation, CancellationToken ct) =>
+        AcquireAsync(reference, consumer, new(grant.GrantUid, grant.ExpiresAt), grant, continuation, ct);
 
     public Task RetainReferenceAsync(BorrowedStoreReference reference, ResourceScopeRef consumer,
         StoreUseReference grant, CancellationToken ct) =>
-        AcquireAsync(reference, consumer, grant, null, ct);
+        AcquireAsync(reference, consumer, grant, null, null, ct);
 
     private async Task AcquireAsync(BorrowedStoreReference reference, ResourceScopeRef consumer,
-        StoreUseReference grant, StoreUseLease? lease, CancellationToken ct)
+        StoreUseReference grant, StoreUseLease? lease, StoreUseLease? continuation, CancellationToken ct)
     {
-        var now = clock.GetUtcNow();
-        if (grant.GrantUid == Guid.Empty || grant.ExpiresAt <= now)
+        if (grant.GrantUid == Guid.Empty || grant.ExpiresAt <= clock.GetUtcNow())
             throw new StoreException("store_use_grant_invalid", "The Store use grant is invalid.");
         var address = reference.Address;
         for (var attempt = 0; ; attempt++)
@@ -104,10 +106,26 @@ public sealed class StoreRetirementService(StoreService stores, StoreProfileMana
                 consumer, ResourceAccessAction.Use, ct);
             if (!permission.Allowed)
                 throw new StoreException("store_use_denied", "The Store is unavailable to the current scope.", 403);
+            var now = clock.GetUtcNow();
+            if (grant.ExpiresAt <= now)
+                throw new StoreException("store_use_grant_invalid", "The Store use grant is invalid.");
+            // Recheck at each conditional write. A prior assignment can finish bounded operations,
+            // but another assignment or a new permanent reference cannot extend its lifetime.
+            if (intent.Policy?.IsExpired(now) == true)
+            {
+                if (lease is not null && intent.UseLeases.Contains(lease) && await IsActiveAsync(lease, now, ct)) return;
+                if (lease is not { ExecutionScope: null, ExpiresAt: not null } || continuation is not { ExecutionScope: not null }
+                    || !intent.UseLeases.Contains(continuation) || !await IsActiveAsync(continuation, now, ct))
+                    throw StoreBindingPolicy.Expired();
+            }
             // A retained instance protects the allocation without reserving an execution slot.
             if (lease is null)
             {
+                if (intent.Policy is { RetireOnExpiry: true, RetainUntil: { } limit } && (grant.ExpiresAt is null || grant.ExpiresAt > limit))
+                    grant = grant with { ExpiresAt = limit };
                 if (intent.RetainedReferences.Contains(grant)) return;
+                if (intent.RetainedReferences.Any(item => item.GrantUid == grant.GrantUid && item.BindingGeneration > grant.BindingGeneration))
+                    throw new StoreException("store_use_grant_stale", "The retained Store reference has changed.", 409);
                 var active = intent.RetainedReferences.Where(item => item.GrantUid != grant.GrantUid
                     && (item.ExpiresAt is null || item.ExpiresAt > now));
                 intent = intent with { RetainedReferences = [.. active, grant] };
@@ -134,12 +152,16 @@ public sealed class StoreRetirementService(StoreService stores, StoreProfileMana
     }
 
     public Task ReleaseUseAsync(BorrowedStoreReference reference, Guid grant, CancellationToken ct) =>
-        ReleaseAsync(reference, grant, retainedReference: false, ct);
+        ReleaseAsync(reference, grant, retainedReference: false, null, ct);
 
     public Task ReleaseReferenceAsync(BorrowedStoreReference reference, Guid grant, CancellationToken ct) =>
-        ReleaseAsync(reference, grant, retainedReference: true, ct);
+        ReleaseAsync(reference, grant, retainedReference: true, null, ct);
 
-    private async Task ReleaseAsync(BorrowedStoreReference reference, Guid grant, bool retainedReference, CancellationToken ct)
+    public Task ReleaseReferenceAsync(BorrowedStoreReference reference, Guid grant, long beforeGeneration, CancellationToken ct) =>
+        ReleaseAsync(reference, grant, retainedReference: true, beforeGeneration, ct);
+
+    private async Task ReleaseAsync(BorrowedStoreReference reference, Guid grant, bool retainedReference, long? beforeGeneration,
+        CancellationToken ct)
     {
         var address = reference.Address;
         using var system = requestScopes.PushSystem();
@@ -149,7 +171,8 @@ public sealed class StoreRetirementService(StoreService stores, StoreProfileMana
             if (stored?.Value is not { } store || store.Uid != reference.Uid || store.Provisioning is not { } intent) return;
             if (retainedReference)
             {
-                if (intent.RetainedReferences.All(item => item.GrantUid != grant)) return;
+                // A late cleanup must never withdraw a reference re-established by a newer adoption.
+                if (intent.RetainedReferences.All(item => item.GrantUid != grant || item.BindingGeneration >= beforeGeneration)) return;
                 intent = intent with { RetainedReferences = intent.RetainedReferences.Where(item => item.GrantUid != grant).ToArray() };
             }
             else

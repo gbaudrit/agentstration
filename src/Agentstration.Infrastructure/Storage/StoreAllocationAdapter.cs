@@ -155,24 +155,28 @@ internal sealed class StoreAllocationAdapter(StorageAscRemoteAdapter remote, Loc
         var retired = LocalStorageObjectProvider.RetiredPath(directory);
         var tombstone = File.Exists(retired);
         if (tombstone && operation != AscStoreLifecycle.Delete) return StoreAllocationObservation.Missing;
-        if (File.Exists(receipt))
+        var hasReceipt = File.Exists(receipt);
+        var inventory = LocalStorageObjectProvider.ContentPath(directory);
+        var hasInventory = File.Exists(inventory);
+        if (hasReceipt && !await LocalStorageObjectProvider.MatchesAsync(receipt, marker, ct)
+            || tombstone && !await LocalStorageObjectProvider.MatchesAsync(retired, marker, ct)
+            || hasInventory && !await LocalStorageObjectProvider.InventoryMatchesAsync(directory, marker, ct))
+            return StoreAllocationObservation.Conflict;
+
+        if (operation != AscStoreLifecycle.Delete)
         {
-            if (!await LocalStorageObjectProvider.MatchesAsync(receipt, marker, ct)) return StoreAllocationObservation.Conflict;
-            if (operation != AscStoreLifecycle.Delete)
-                return File.Exists(LocalStorageObjectProvider.ContentPath(directory))
-                    ? StoreAllocationObservation.Ready : StoreAllocationObservation.Missing;
-        }
-        else if (operation == AscStoreLifecycle.Ensure)
-        {
-            if (!await LocalStorageObjectProvider.InitializeAsync(directory, ct)) return StoreAllocationObservation.Conflict;
+            if (hasReceipt) return hasInventory ? StoreAllocationObservation.Ready : StoreAllocationObservation.Missing;
+            if (operation == AscStoreLifecycle.Inspect) return StoreAllocationObservation.Missing;
+            if (!await LocalStorageObjectProvider.InitializeAsync(directory, marker, ct)) return StoreAllocationObservation.Conflict;
             await WriteMarkerAsync(receipt, marker, ct);
             return StoreAllocationObservation.Ready;
         }
-        if (operation == AscStoreLifecycle.Inspect) return StoreAllocationObservation.Missing;
 
-        if (tombstone && !await LocalStorageObjectProvider.MatchesAsync(retired, marker, ct)) return StoreAllocationObservation.Conflict;
+        // A prior fenced delete may have removed the receipt. An orphaned inventory never authorizes its own removal.
+        if (!hasReceipt && !tombstone && (hasInventory || Directory.EnumerateFiles(directory, "*.tmp").Any()))
+            return StoreAllocationObservation.Conflict;
         if (!tombstone) await WriteMarkerAsync(retired, marker, ct);
-        File.Delete(LocalStorageObjectProvider.ContentPath(directory));
+        File.Delete(inventory);
         foreach (var abandoned in Directory.EnumerateFiles(directory, "*.tmp")
                      .Where(path => Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out _)))
             File.Delete(LocalStoragePaths.Checked(abandoned));

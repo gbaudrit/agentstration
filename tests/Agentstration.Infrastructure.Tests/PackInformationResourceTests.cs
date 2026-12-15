@@ -1,4 +1,10 @@
 using System.Text.Json;
+using Agentstration.Agents;
+using Agentstration.Application.Work;
+using Agentstration.DataSources.Contracts;
+using Agentstration.Flows;
+using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Packs;
@@ -39,6 +45,95 @@ public sealed class PackInformationResourceTests
         Assert.AreEqual("pack_store_profile_invalid", error.Code);
         await Assert.ThrowsExactlyAsync<PackValidationException>(() => packs.InstallAsync(archive, default));
         resources.VerifyNoOtherCalls();
+    }
+
+    [TestMethod]
+    [DataRow("""{"privateStoreRequirements":[{"profile":{"name":"existing","scopeRef":"/instance"}}]}""", PackBindingTargetKind.StoreProfile, true)]
+    [DataRow("""{"privateStoreRequirements":[{"profile":{"binding":"local","name":"existing","scopeRef":"/instance"}}]}""", PackBindingTargetKind.StoreProfile, true)]
+    [DataRow("""{"privateStoreRequirements":[{"profile":{"binding":"local"}}]}""", PackBindingTargetKind.KnowledgeBinding, true)]
+    [DataRow("""{"privateStoreRequirements":[{"profile":{"binding":"local"}}]}""", PackBindingTargetKind.StoreProfile, false)]
+    [DataRow("""{"knowledgeRequirements":[{"required":false,"binding":{"name":"existing","scopeRef":"/instance"}}]}""", PackBindingTargetKind.KnowledgeBinding, false)]
+    [DataRow("""{"knowledgeRequirements":[{"required":true,"binding":{"binding":"local"}}]}""", PackBindingTargetKind.StoreProfile, true)]
+    [DataRow("""{"knowledgeRequirements":[{"required":true,"binding":{"binding":"local"}}]}""", PackBindingTargetKind.KnowledgeBinding, false)]
+    [DataRow("""{"knowledgeRequirements":[{"binding":{"binding":"local"},"Binding":{"name":"existing","scopeRef":"/instance"}}]}""", PackBindingTargetKind.KnowledgeBinding, true)]
+    public async Task AgentInformationSelectorsRequireOneDeclaredLocalChoice(string json, PackBindingTargetKind kind, bool required)
+    {
+        var resources = new Mock<IResourceStore>(MockBehavior.Strict);
+        var packs = new PackManagementService(resources.Object, [], TimeProvider.System);
+        var archive = Archive(AgentResourceKinds.Agent, "helper", JsonSerializer.Deserialize<JsonElement>(json),
+            [new() { Name = "local", TargetKind = kind, Required = required }]);
+        var failure = await Assert.ThrowsExactlyAsync<PackValidationException>(() => packs.PreviewAsync(archive, default));
+        Assert.AreEqual("pack_agent_information_binding_invalid", failure.Code);
+        await Assert.ThrowsExactlyAsync<PackValidationException>(() => packs.InstallAsync(archive, default));
+        resources.VerifyNoOtherCalls();
+    }
+
+    [TestMethod]
+    public async Task ProjectionWithoutFlowRejectsInstallationBeforeEarlierPublications()
+    {
+        var fixture = new KnowledgeFixture();
+        var original = KnowledgeArchive("notes");
+        var projection = Archive(ProjectionKinds.Projection, "direct", new
+        {
+            definition = new ProjectionDefinition
+            {
+                DisplayName = "Projection",
+                DataSources = [new() { Name = "input", DataSource = new("docs", Scope) }]
+            }
+        }, []);
+        var archive = Combine(original, projection);
+        var failure = await Assert.ThrowsExactlyAsync<PackValidationException>(() => fixture.Packs.PreviewAsync(archive, default));
+        Assert.AreEqual("knowledge_source_projection_bindings_required", failure.Code);
+        await Assert.ThrowsExactlyAsync<PackValidationException>(() => fixture.Packs.InstallAsync(archive, default));
+        Assert.IsNull(fixture.Installation);
+        Assert.IsNull(fixture.Draft);
+        Assert.IsNull(fixture.Publication);
+    }
+
+    [TestMethod]
+    public async Task ProjectionPreflightChecksPlannedFlowPublicationAndResolvesTheSelectedSource()
+    {
+        var scopes = new Mock<IResourceScopeOperations>();
+        scopes.Setup(value => value.DefaultScopeRef(ProjectionKinds.Projection)).Returns(Scope);
+        var inputs = new Mock<IKnowledgeProjectionInputResolver>(MockBehavior.Strict);
+        var flows = new Mock<IKnowledgeFlowResolver>(MockBehavior.Strict);
+        var handler = new ProjectionPackResourceHandler(null!, null!, scopes.Object, flows.Object, inputs.Object);
+        var projection = Archive(ProjectionKinds.Projection, "direct", new
+        {
+            definition = new ProjectionDefinition
+            {
+                DisplayName = "Projection",
+                ProjectionFlow = new() { Name = "compose" },
+                DataSources = [new() { Name = "input", DataSource = new("docs", Scope, ResourceNamespace.Default) }]
+            }
+        }, []).Resources.Single();
+        PackResourcePlan Plan(string contract, bool activate) => new(Identity.Namespace,
+            [projection, Archive(FlowResourceKinds.Flow, "compose", new
+            {
+                apiVersion = ResourceApiVersions.CoreV1,
+                kind = FlowResourceKinds.Flow,
+                definition = new { version = "1.0.0", publish = true, activate,
+                    metadata = new Dictionary<string, string> { [FlowMetadataKeys.Contract] = contract } }
+            }, []).Resources.Single()], [], false);
+        await Assert.ThrowsExactlyAsync<PackValidationException>(() =>
+            handler.ValidateAsync(projection, Plan(KnowledgeFlowContracts.Projection, false), default));
+        await Assert.ThrowsExactlyAsync<PackValidationException>(() =>
+            handler.ValidateAsync(projection, Plan(KnowledgeFlowContracts.Retrieval, true), default));
+        inputs.VerifyNoOtherCalls();
+        inputs.Setup(value => value.ResolveDependencyAsync(Scope, Identity.Namespace,
+            It.Is<KnowledgeDataSourceBinding>(source => source.DataSource.Name == "docs" && source.DataSource.ScopeRef == Scope), default))
+            .ReturnsAsync(new ResolvedKnowledgeDataSourceBinding
+            {
+                BindingName = "input",
+                DataSourceName = "docs",
+                DataSourceNamespace = ResourceNamespace.Default,
+                DataSourceScopeRef = Scope,
+                DataSourceUid = Guid.NewGuid(),
+                DataSourceGeneration = 1
+            });
+        await handler.ValidateAsync(projection, Plan(KnowledgeFlowContracts.Projection, true), default);
+        inputs.VerifyAll();
+        flows.VerifyNoOtherCalls();
     }
 
     [TestMethod]
@@ -122,6 +217,128 @@ public sealed class PackInformationResourceTests
         Assert.AreSame(installed, fixture.Installation);
         Assert.AreSame(publication, fixture.Publication);
         Assert.AreEqual("notes", fixture.Draft!.Value.Name);
+    }
+
+    [TestMethod]
+    public async Task ReplacementRejectsConflictingPublicationBeforeCreatingAnotherDefinition()
+    {
+        var fixture = new KnowledgeFixture();
+        var original = KnowledgeArchive("z-notes");
+        var installed = await fixture.Packs.InstallAsync(original, default);
+        var publication = fixture.Publication;
+        var changed = Archive(KnowledgeKinds.Knowledge, "z-notes", new
+        {
+            definition = new KnowledgeDefinition("Changed title", [new("docs", "Documentation", true, new([]))]),
+            publication = "1.0.0"
+        }, []);
+        var replacement = Combine(KnowledgeArchive("a-new"), changed);
+        await Assert.ThrowsExactlyAsync<ResourceConcurrencyException>(() => fixture.Packs.PreviewAsync(replacement, default));
+        await Assert.ThrowsExactlyAsync<ResourceConcurrencyException>(() => fixture.Packs.InstallAsync(replacement, true, [], default));
+        Assert.AreSame(installed, fixture.Installation);
+        Assert.AreSame(publication, fixture.Publication);
+        Assert.AreEqual("z-notes", fixture.Draft!.Value.Name);
+        Assert.IsTrue((await fixture.Packs.PreviewAsync(original, default)).AlreadyInstalled);
+    }
+
+    [TestMethod]
+    public async Task ProjectionExportsSeparateBindingsForHomonymsEvenWithinOneConsumer()
+    {
+        var context = new CurrentRequestContext();
+        var workspace = Guid.NewGuid();
+        using var request = context.Push(new(Guid.NewGuid(), Guid.NewGuid(), workspace));
+        var owner = ResourceScopeRef.Workspace(workspace);
+        var sources = new MemoryResourceStore(context);
+        foreach (var scope in new[] { Scope, owner })
+            sources.Add(new DataSourceResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                ScopeRef = scope,
+                Kind = DataSourceResourceKinds.DataSource,
+                Uid = Guid.NewGuid(),
+                Metadata = new() { Name = "docs" }
+            });
+        var combined = AddProjection("all", Scope, owner);
+        var teamOnly = AddProjection("team", owner);
+        var repository = new Mock<IFlowRepository>();
+        var user = new Mock<IWorkplaceContext>();
+        user.SetupGet(ctx => ctx.WorkspaceId).Returns(new WorkspaceId(workspace));
+        var flow = new FlowResource(owner, new("format"), "format", null, "1.0.0", true, "1.0.0",
+            new WorkflowFlowDefinition("start", [], []), new Dictionary<string, string>(), DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
+        repository.Setup(repo => repo.GetAsync(new WorkspaceId(workspace), It.IsAny<FlowId>(), default))
+            .ReturnsAsync(new StoredFlow(flow, "etag", DateTimeOffset.UnixEpoch));
+        var catalog = new WorkspacePackResourceCatalog(sources, new FlowService(repository.Object, TimeProvider.System, [], null!), null!, user.Object);
+        var composer = new PackCompositionService(null!, null!, null!, catalog, TimeProvider.System);
+        var preview = await composer.PreviewAsync(new([teamOnly, combined]), default);
+        Assert.IsTrue(preview.CanCreate);
+        Assert.HasCount(2, preview.Bindings);
+        var global = preview.Bindings.Single(binding => binding.WorkspaceResource.BindingScope == Scope);
+        var team = preview.Bindings.Single(binding => binding.WorkspaceResource.BindingScope == owner);
+        Assert.HasCount(2, team.UsedBy);
+        Assert.AreNotEqual(global.Name, team.Name);
+        var manifest = await catalog.ExportAsync(combined,
+            preview.Bindings.ToDictionary(binding => binding.WorkspaceResource, binding => binding.Name), default);
+        var selectors = manifest.GetProperty("definition").GetProperty("dataSources");
+        Assert.AreEqual(global.Name, selectors[0].GetProperty("dataSource").GetProperty("binding").GetString());
+        Assert.AreEqual(team.Name, selectors[1].GetProperty("dataSource").GetProperty("binding").GetString());
+        Assert.DoesNotContain(workspace.ToString(), manifest.GetRawText());
+
+        var imported = Archive(combined.Kind, combined.Name, manifest, preview.Bindings.Select(item =>
+            new PackBindingRequirement { Name = item.Name, TargetKind = item.TargetKind }).ToArray());
+        var scopes = new Mock<IResourceScopeOperations>();
+        scopes.Setup(value => value.DefaultScopeRef(ProjectionKinds.Projection)).Returns(owner);
+        var flows = new Mock<IKnowledgeFlowResolver>();
+        flows.Setup(value => value.ResolveAsync(owner, Identity.Namespace, It.IsAny<KnowledgeFlowTarget>(), default))
+            .ReturnsAsync(new ResolvedKnowledgeFlowBinding("format", Identity.Namespace, "1.0.0", true, null, null, KnowledgeFlowContracts.Projection));
+        var inputs = new Mock<IKnowledgeProjectionInputResolver>();
+        var selected = new Dictionary<string, ResourceScopeRef>();
+        inputs.Setup(value => value.ResolveDependencyAsync(owner, Identity.Namespace, It.IsAny<KnowledgeDataSourceBinding>(), default))
+            .ReturnsAsync((ResourceScopeRef _, ResourceNamespace _, KnowledgeDataSourceBinding binding, CancellationToken _) =>
+            {
+                selected.Add(binding.Name, binding.DataSource.ScopeRef!.Value);
+                return new ResolvedKnowledgeDataSourceBinding
+                {
+                    BindingName = binding.Name,
+                    DataSourceName = binding.DataSource.Name,
+                    DataSourceNamespace = ResourceNamespace.Default,
+                    DataSourceScopeRef = binding.DataSource.ScopeRef.Value,
+                    DataSourceUid = Guid.NewGuid(),
+                    DataSourceGeneration = 1
+                };
+            });
+        var handler = new ProjectionPackResourceHandler(null!, sources, scopes.Object, flows.Object, inputs.Object);
+        var packs = new PackManagementService(sources, [handler], TimeProvider.System);
+        Assert.IsTrue((await packs.PreviewAsync(imported, default)).RequiresConfiguration);
+        Assert.IsEmpty(selected);
+        var configured = await packs.PreviewAsync(imported,
+            [new(global.Name, new("docs", owner)), new(team.Name, new("docs", Scope))], default);
+        Assert.IsFalse(configured.RequiresConfiguration);
+        Assert.AreEqual(owner, selected["source-0"]);
+        Assert.AreEqual(Scope, selected["source-1"]);
+
+        PackCompositionResourceKey AddProjection(string name, params ResourceScopeRef[] scopes)
+        {
+            sources.Add(new ProjectionResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                ScopeRef = owner,
+                Kind = ProjectionKinds.Projection,
+                Uid = Guid.NewGuid(),
+                Metadata = new() { Name = name },
+                Digest = "digest",
+                Composition = null!,
+                Definition = new ProjectionDefinition
+                {
+                    DisplayName = name,
+                    ProjectionFlow = new() { Name = "format" },
+                    DataSources = scopes.Select((scope, index) => new KnowledgeDataSourceBinding
+                    {
+                        Name = $"source-{index}",
+                        DataSource = new("docs", scope)
+                    }).ToArray()
+                }
+            });
+            return new(ProjectionKinds.Projection, name);
+        }
     }
 
     [TestMethod]
@@ -227,6 +444,17 @@ public sealed class PackInformationResourceTests
         }, [new(path, ResourceApiVersions.CoreV1, kind, name, JsonSerializer.SerializeToElement(manifest, JsonSerializerOptions.Web))], "fixture");
     }
 
+    private static PackArchive Combine(PackArchive first, PackArchive second) => first with
+    {
+        Manifest = first.Manifest with
+        {
+            Metadata = first.Manifest.Metadata with { Version = "2.0.0" },
+            Definition = first.Manifest.Definition with
+            { Resources = [.. first.Manifest.Definition.Resources, .. second.Manifest.Definition.Resources] }
+        },
+        Resources = [.. first.Resources, .. second.Resources]
+    };
+
     private static StoredResource<T> Stored<T>(T value) where T : Resource => new(value, "revision", DateTimeOffset.UnixEpoch);
 
     private sealed class KnowledgeFixture
@@ -241,6 +469,7 @@ public sealed class PackInformationResourceTests
         {
             var scopes = new Mock<IResourceScopeOperations>();
             scopes.Setup(value => value.DefaultScopeRef(KnowledgeKinds.Knowledge)).Returns(Scope);
+            scopes.Setup(value => value.DefaultScopeRef(ProjectionKinds.Projection)).Returns(Scope);
             AllowWrites<KnowledgeResource>();
             AllowWrites<KnowledgeVersionResource>();
             var resources = new Mock<IResourceStore>();
@@ -252,6 +481,8 @@ public sealed class PackInformationResourceTests
             resources.Setup(value => value.PutExactAsync(Scope, It.IsAny<KnowledgeResource>(), null, true, default))
                 .ReturnsAsync((ResourceScopeRef _, KnowledgeResource draft, string? _, bool _, CancellationToken _) =>
                     Draft = Stored(draft with { Uid = Guid.NewGuid() }));
+            resources.Setup(value => value.GetExactAsync<KnowledgeVersionResource>(It.IsAny<ScopedResourceAddress>(), default))
+                .ReturnsAsync((ScopedResourceAddress address, CancellationToken _) => address.Name == Publication?.Value.Name ? Publication : null);
             resources.Setup(value => value.CreateImmutableAsync(It.IsAny<KnowledgeVersionResource>(), default))
                 .ReturnsAsync((KnowledgeVersionResource publication, CancellationToken _) =>
                 {
@@ -264,7 +495,10 @@ public sealed class PackInformationResourceTests
             resources.Setup(value => value.DeleteExactAsync(It.IsAny<ScopedResourceAddress>(), "revision", default))
                 .Callback(() => Draft = null).Returns(Task.CompletedTask);
             var definitions = new KnowledgeDefinitionService(resources.Object, scopes.Object, null!, TimeProvider.System);
-            Packs = new PackManagementService(resources.Object, [new KnowledgePackResourceHandler(definitions, resources.Object, scopes.Object)], TimeProvider.System);
+            Packs = new PackManagementService(resources.Object, [
+                new KnowledgePackResourceHandler(definitions, resources.Object, scopes.Object),
+                new ProjectionPackResourceHandler(null!, resources.Object, scopes.Object, null!, null!)
+            ], TimeProvider.System);
 
             void AllowWrites<T>() where T : Resource =>
                 scopes.Setup(value => value.WriteAsync(It.IsAny<Resource>(), Scope, AuthorizationPermissions.ResourcesWrite,

@@ -1,7 +1,10 @@
 using System.Text.Json;
+using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
+using Agentstration.Stores;
+using Agentstration.Tools;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agentstration.Runtime.Tests;
@@ -169,6 +172,164 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.IsNull(await fixture.ClaimAsync(Guid.NewGuid(), Guid.NewGuid()));
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RevocationOnResumeWithholdsTheDeferredSessionAndRetainsCompletedEffects(bool revokeDuringRead)
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        var authorized = true;
+        var suspension = await PrepareSuspensionAsync(fixture, beforeResolve: () =>
+        {
+            if (!authorized) throw new RuntimeRunValidationException("runtime_run_authorization_denied", "Revoked");
+        });
+        fixture.Operations.DeferredResponse = _ => JsonSerializer.SerializeToElement("completed");
+        await suspension.SendAsync(default);
+        var dispatcher = DeferredExecutor(fixture, suspension.Materials, new ControlledExecutionScope((_, _) => ValueTask.CompletedTask));
+        await dispatcher.DrainAsync(default);
+        var resumed = await fixture.ClaimRequiredAsync();
+        await suspension.Execution.OpenTurnAsync(resumed.Ownership, Guid.NewGuid(), fixture.RunId, null, "agent", default);
+
+        var decrypted = false;
+        var reader = new RuntimeWorkerExecutionService(fixture.Service, suspension.Materials, fixture.Operations, new(),
+            fixture.LeaseGuards, new FixturePayloads(() =>
+            {
+                decrypted = true;
+                authorized = false;
+            }), fixture.Clock);
+        authorized = revokeDuringRead;
+        var denied = await Assert.ThrowsExactlyAsync<RuntimeRunValidationException>(() =>
+            reader.GetCheckpointAsync(resumed.Ownership, suspension.CheckpointId, default));
+
+        Assert.AreEqual(revokeDuringRead, decrypted);
+        Assert.AreEqual("runtime_run_authorization_denied", denied.Code);
+        await dispatcher.DrainAsync(default);
+        var stored = (await fixture.Assignments.GetAsync(Workspace, fixture.AssignmentId, default))!.Value;
+        Assert.AreEqual(JsonSerializer.Serialize("completed"), stored.DeferredBatch!.Calls.Single().ProtectedResult);
+        Assert.AreEqual(1, fixture.Operations.ToolInvocations);
+    }
+
+    [TestMethod]
+    public async Task RevocationDuringArtifactStorageWithholdsTheResultWithoutReplayingTheWrite()
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        var authorized = true;
+        var suspension = await PrepareSuspensionAsync(fixture, beforeResolve: () =>
+        {
+            if (!authorized) throw new RuntimeRunValidationException("runtime_run_authorization_denied", "Revoked");
+        });
+        var storing = suspension.Execution.StoreArtifactAsync(suspension.Proof, "test.txt", "text/plain", "fixture"u8.ToArray(), default);
+        await fixture.Operations.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        authorized = false;
+        fixture.Operations.Release.TrySetResult();
+
+        var denied = await Assert.ThrowsExactlyAsync<RuntimeRunValidationException>(() => storing);
+        Assert.AreEqual("runtime_run_authorization_denied", denied.Code);
+    }
+
+    [TestMethod]
+    [DataRow(true, false)]
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    public async Task StoreAndDeferredToolsRetainAdmittedBudgetsAndCallOrder(bool storeFirst, bool changePolicy)
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        var suspension = await PrepareSuspensionAsync(fixture);
+        var original = suspension.Materials.Material;
+        var store = AdmittedStoreTool(suspension.Proof, fixture.RunId);
+        Assert.IsNotNull(store.BoundExposure);
+        Assert.IsNotNull(store.Execution);
+        Assert.AreEqual(new RuntimeToolExecutionPolicy(false, TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(23)), store.Execution);
+        var material = original with { Agent = original.Agent with { Tools = [.. original.Agent.Tools, store] } };
+        var storeCall = suspension.Call with { ToolId = store.Id, CallId = "read" };
+        RuntimeDeferredToolCall[] calls = storeFirst ? [storeCall, suspension.Call] : [suspension.Call, storeCall];
+        var execution = SuspensionExecution(fixture, new(material, null));
+
+        await execution.SuspendForToolAsync(suspension.Proof, suspension.CheckpointId, RuntimeDeferredToolProtocol.CheckpointSchema,
+            material.Digest, suspension.Payload, calls, default);
+
+        var stored = (await fixture.Assignments.GetAsync(Workspace, fixture.AssignmentId, default))!.Value;
+        var work = stored.DeferredBatch!.Calls.Single(call => call.ToolId == store.Id);
+        Assert.AreEqual(store.Execution.AttemptTimeout, work.AttemptTimeout);
+        Assert.AreEqual(store.Execution.TotalTimeout, work.TotalTimeout);
+        if (changePolicy)
+        {
+            var changed = store with { Execution = store.Execution with { AttemptTimeout = TimeSpan.FromSeconds(8) } };
+            material = material with { Agent = original.Agent with { Tools = [.. original.Agent.Tools, changed] } };
+        }
+        var dispatched = new List<string>();
+        fixture.Operations.DeferredResponse = request =>
+        {
+            dispatched.Add(request.Tool.Id);
+            return JsonSerializer.SerializeToElement("result");
+        };
+        var dispatcher = DeferredExecutor(fixture, new(material, null), new ControlledExecutionScope((_, _) => ValueTask.CompletedTask));
+        await dispatcher.DrainAsync(default);
+        await dispatcher.DrainAsync(default);
+
+        var completed = (await fixture.ClaimRequiredAsync()).Assignment.DeferredBatch!.Calls;
+        CollectionAssert.AreEqual(calls.Select(call => call.CallId).ToArray(), completed.Select(call => call.CallId).ToArray());
+        CollectionAssert.AreEqual(calls.Where(call => !changePolicy || call != storeCall).Select(call => call.ToolId).ToArray(), dispatched);
+        Assert.AreEqual(changePolicy ? "deferred_tool_execution_denied_or_unavailable" : null,
+            completed.Single(call => call.ToolId == store.Id).OutcomeCode);
+    }
+
+    [TestMethod]
+    public async Task MixedBatchCannotPromoteAnUnpinnedStoreToolToDeferred()
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        var suspension = await PrepareSuspensionAsync(fixture);
+        var original = suspension.Materials.Material;
+        var store = AdmittedStoreTool(suspension.Proof, fixture.RunId);
+        var unpinned = store with { Execution = store.Execution! with { Deferred = true } };
+        var material = original with { Agent = original.Agent with { Tools = [.. original.Agent.Tools, unpinned] } };
+        var execution = SuspensionExecution(fixture, new(material, null));
+
+        var denied = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() =>
+            execution.SuspendForToolAsync(suspension.Proof, suspension.CheckpointId, RuntimeDeferredToolProtocol.CheckpointSchema,
+                material.Digest, suspension.Payload, [suspension.Call, suspension.Call with { ToolId = store.Id, CallId = "read" }], default));
+
+        Assert.AreEqual("deferred_tool_not_authorized", denied.Code);
+        Assert.IsNull((await fixture.Assignments.GetAsync(Workspace, fixture.AssignmentId, default))!.Value.DeferredBatch);
+    }
+
+    private static RuntimeExecutionToolMaterial AdmittedStoreTool(RuntimeAssignmentOwnershipProof proof, string runId)
+    {
+        var scope = proof.ExecutionScopeRef;
+        var tool = new ToolResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.Tool,
+            ScopeRef = scope,
+            Uid = Guid.NewGuid(),
+            Generation = 2,
+            Metadata = new() { Name = "read" },
+            Definition = new()
+            {
+                DisplayName = "Read",
+                Execution = new() { AttemptTimeout = TimeSpan.FromSeconds(7), TotalTimeout = TimeSpan.FromSeconds(23) }
+            }
+        };
+        var provider = new ToolProviderResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolProvider,
+            ScopeRef = scope,
+            Uid = Guid.NewGuid(),
+            Generation = 1,
+            Metadata = new() { Name = "provider" }
+        };
+        var target = new RuntimeBoundResourceReference(new(scope, tool.Namespace, StoreResourceKinds.Store, "notes"), Guid.NewGuid());
+        var contract = KnowledgeUnitOperationTools.Contract(tool, provider, "mapping", JsonSerializer.SerializeToElement(new { type = "object" }),
+            null, new(new(scope, tool.Namespace, StoreProfileKinds.Version, "profile"), Guid.NewGuid(), "digest"));
+        var admitted = RuntimeKnowledgeAdmission.Admit("notes_read", new("read"), contract, target, scope, runId,
+            "invocation", "agent", Guid.NewGuid());
+        var restored = JsonSerializer.SerializeToElement(admitted, JsonSerializerOptions.Web)
+            .Deserialize<RuntimeKnowledgeAdmission.AdmittedTool>(JsonSerializerOptions.Web);
+        Assert.IsNotNull(restored);
+        return RuntimeKnowledgeAdmission.Material(restored, proof.AssignmentId.Value);
+    }
+
     private static async Task<DeferredSuspension> PrepareSuspensionAsync(AssignmentFixture fixture, bool requiresApproval = false,
         Action? beforeResolve = null)
     {
@@ -242,10 +403,13 @@ public sealed partial class RuntimeWorkerAssignmentTests
     }
 
     // These cases qualify the authority and store transitions. AWP tests cover the real payload protector.
-    private sealed class FixturePayloads : IRuntimeDeferredPayloadProtector
+    private sealed class FixturePayloads(Action? onUnprotect = null) : IRuntimeDeferredPayloadProtector
     {
         public string Protect(ResourceScopeRef scope, RuntimeAssignmentId assignment, string purpose, JsonElement value) => value.GetRawText();
-        public JsonElement Unprotect(ResourceScopeRef scope, RuntimeAssignmentId assignment, string purpose, string value) =>
-            JsonSerializer.Deserialize<JsonElement>(value);
+        public JsonElement Unprotect(ResourceScopeRef scope, RuntimeAssignmentId assignment, string purpose, string value)
+        {
+            onUnprotect?.Invoke();
+            return JsonSerializer.Deserialize<JsonElement>(value);
+        }
     }
 }

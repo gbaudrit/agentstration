@@ -86,6 +86,9 @@ internal sealed class AwpTestWorker : IAsyncDisposable
     public Task<AwpClaimResponse> ClaimAsync(int maximumWaitSeconds = 5, CancellationToken cancellationToken = default) =>
         client.ClaimAsync(new(client.WorkerId, client.SessionId, 1, maximumWaitSeconds), cancellationToken);
 
+    public AwpWorker.AwpAssignmentSession OpenSession(AwpRunAssignment assignment, DateTimeOffset serverTime) =>
+        new(client, assignment, serverTime, TimeProvider.System, TimeSpan.FromSeconds(options.LeaseSafetyMarginSeconds));
+
     public Task RunAsync(
         AwpRunAssignment assignment,
         DateTimeOffset serverTime,

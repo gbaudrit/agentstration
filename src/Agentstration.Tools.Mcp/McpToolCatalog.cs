@@ -505,7 +505,7 @@ public sealed class McpToolInvoker(
                     callerId,
                     context.RunId,
                     context.FlowStepId)
-                { ExposedTools = context.ExposedTools }, cancellationToken)), null);
+                { ExposedTools = context.ExposedTools, ContextPreparationId = context.ContextPreparationId }, cancellationToken)), null);
             if (internalTools is null) throw new ToolResolutionException("internal_tool_executor_unavailable", "The Agentstration ToolDefinition executor is unavailable.");
             var result = await internalTools.Value.ExecuteAsync(new ToolDefinitionInvocation(
                 tenantId,
@@ -657,6 +657,7 @@ public sealed class McpToolInvoker(
     {
         SecretInputs = context.SecretInputs,
         VerifiedOrigin = context.VerifiedOrigin,
+        ContextPreparationId = context.ContextPreparationId,
         TransientPayloads = context.TransientPayloads,
         ExposedTools = context.ExposedTools,
         InvocationOwner = context.InvocationOwner

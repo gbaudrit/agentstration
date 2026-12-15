@@ -47,10 +47,11 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
         await EnsureUseAsync(source.Value, consumer, ct);
         var values = await WorkspaceListAsync<DataSourceAcquisitionResource>(DataSourceResourceKinds.DataSourceAcquisition, ct);
         var succeeded = values.Where(value => value.Value.DataSourceUid == source.Value.Uid && value.Value.State == DataSourceAcquisitionState.Succeeded
-            && value.Value.Content is not null && value.Value.ContentRetiredAt is null).OrderByDescending(value => value.Value.CompletedAt)
-            .ThenByDescending(value => value.Value.Name, StringComparer.Ordinal).ToArray();
+            && !value.Value.ProducerPublicationPending && value.Value.Content is not null && value.Value.ContentRetiredAt is null)
+            .OrderByDescending(value => value.Value.CompletedAt).ThenByDescending(value => value.Value.Name, StringComparer.Ordinal).ToArray();
         var hasCurrentSuccess = values.Any(value => value.Value.DataSourceUid == source.Value.Uid
-            && value.Value.DataSourceGeneration == source.Value.Generation && value.Value.State == DataSourceAcquisitionState.Succeeded);
+            && value.Value.DataSourceGeneration == source.Value.Generation && value.Value.State == DataSourceAcquisitionState.Succeeded
+            && !value.Value.ProducerPublicationPending);
         var latest = succeeded.FirstOrDefault(value => value.Value.DataSourceGeneration == source.Value.Generation)
             ?? (hasCurrentSuccess ? null : succeeded.FirstOrDefault());
         if (succeeded.Length == 0) return;
@@ -69,11 +70,11 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
                     && projection.Value.Inputs.Any(input => input.AcquisitionUid == item.Uid))
                 || item.Manifest is { } manifest && projections.Any(projection =>
                     manifest.Artifacts.Any(artifact => RetainedDirectArtifact(projection.Value, artifact.ArtifactId)))
-                || item.Publication?.Store is { } borrowed && snapshots.Any(snapshot =>
-                    !retiredSnapshots.Contains(snapshot.Value.Uid) && snapshot.Value.Artifacts.Any(artifact =>
+                || item.Publication?.Store is { } borrowed && (await HasStoreReferenceAsync(borrowed, ct)
+                    || snapshots.Any(snapshot => !retiredSnapshots.Contains(snapshot.Value.Uid) && snapshot.Value.Artifacts.Any(artifact =>
                         artifact.BorrowedPublication && artifact.Content?.Store is { } retained
                         && retained.StoreUid == borrowed.StoreUid && retained.EntitySetUid == borrowed.EntitySetUid
-                        && retained.PublicationId == borrowed.PublicationId && retained.PublicationDigest == borrowed.PublicationDigest))) continue;
+                        && retained.PublicationId == borrowed.PublicationId && retained.PublicationDigest == borrowed.PublicationDigest)))) continue;
             try
             {
                 var claimed = await InWorkspaceAsync(() => resources.PutExactAsync(item.ScopeRef!.Value, item with
@@ -293,7 +294,8 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
         foreach (var group in Batch(datasets, pass, 32, out var datasetRound))
         {
             var item = group.OrderByDescending(value => value.Value.DataSourceGeneration).ThenByDescending(value => value.Value.CompletedAt).First().Value;
-            if (item.CreatedBy == Guid.Empty || item.WorkspaceId == Guid.Empty || item.TenantId == Guid.Empty) continue;
+            if (item.CreatedBy == Guid.Empty || item.WorkspaceId == Guid.Empty || item.TenantId == Guid.Empty
+                || item.VerifiedOrigin is not { IsValid: true }) continue;
             using var actor = Enter(RequestContext.Resume(item.CreatedBy, item.TenantId, item.WorkspaceId, item.VerifiedOrigin), item.LogicalScopeRef);
             await MaintainAsync(item, datasetRound, ct);
         }

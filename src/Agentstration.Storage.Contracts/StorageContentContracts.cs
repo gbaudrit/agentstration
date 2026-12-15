@@ -17,7 +17,10 @@ public sealed record StorageContentRequest(
     public ManagedStorageContentTarget? ManagedStore { get; init; }
 }
 
-public sealed record ManagedStorageContentTarget(ScopedResourceAddress Address, Guid Uid);
+public sealed record ManagedStorageContentTarget(ScopedResourceAddress Address, Guid Uid)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public Guid? OperationLeaseUid { get; init; }
+}
 
 public sealed record StorageObject(string Key, string? Version, long Length, string? Sha256, string Reference);
 public sealed record StorageObjectPage(IReadOnlyList<StorageObject> Objects, string? Cursor);

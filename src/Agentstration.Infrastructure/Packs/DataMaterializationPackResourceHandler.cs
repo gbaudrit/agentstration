@@ -15,7 +15,7 @@ internal sealed class DataMaterializationPackResourceHandler(DataMaterialization
     public int InstallOrder => 51;
     private ResourceScopeRef Scope => scopes.DefaultScopeRef(Kind);
 
-    public async Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken ct)
+    public async Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken ct)
     {
         var manifest = Parse(resource);
         var definition = manifest.Definition;

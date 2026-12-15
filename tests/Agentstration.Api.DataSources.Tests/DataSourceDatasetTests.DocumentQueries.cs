@@ -16,6 +16,7 @@ using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
 using Agentstration.Tools.Contracts;
+using Agentstration.Tools.Mcp;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -154,6 +155,82 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(HttpStatusCode.NotFound, foreign.StatusCode);
         Assert.IsNotNull(changed);
     }
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task FailedRegistrationAfterPostgreSqlSealCannotReplaceTheBoundStorePublication(bool previousSuccess)
+    {
+        StructuredStorageFixture.RequirePostgreSql();
+        await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
+            configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" }))
+            .ConfigureServices(UsePagedStoreQueries));
+        await using var worker = await AwpTestWorker.StartAsync(factory);
+        var services = factory.Services;
+        var fixture = await PrepareAsync(services);
+        using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, Owner);
+        await using var storage = await StructuredStorageFixture.StartAsync(services, client, Owner, true, legacyCollections: false);
+        var logical = StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""{"type":"object","properties":{"dataset":{"type":"string"}}}"""));
+        var design = await storage.AdoptAsync(services, Owner, "registered-dataset", logical, ["dataset"], pinProfileModel: true);
+        var desired = Source("registered-dataset", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" }));
+        var source = await services.GetRequiredService<DataSourceManagementService>().CreateAsync(desired with
+        {
+            Definition = desired.Definition with
+            { Dataset = desired.Definition.Dataset! with { Storage = null, Structured = design } }
+        }, default);
+        var address = design.Destination.Address;
+        var stores = services.GetRequiredService<StoreService>();
+        var acquisitions = services.GetRequiredService<DataSourceAcquisitionService>();
+        StoreProducerPublication? previous = null;
+        if (previousSuccess)
+        {
+            var store = await stores.GetAsync(Owner, address.Namespace, address.Name, default);
+            var binding = Guid.NewGuid();
+            var producer = new StoreProducerReference(new(Owner, source.Value.Namespace, source.Value.Kind, source.Value.Name),
+                source.Value.Uid, source.Value.Generation);
+            await services.GetRequiredService<StoreProducerRegistry>().ConfigureAsync(address, binding,
+                new(producer, new(), new(TimeSpan.FromHours(1), true)), store.ETag, default);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var status = await services.GetRequiredService<StoreProducerRefreshService>().RefreshAsync(address, binding, timeout.Token);
+            Assert.AreEqual(StoreProducerFreshness.Fresh, status.State, status.Binding.Failure);
+            previous = status.Binding.Publication;
+            Assert.IsNotNull(previous);
+            var succeeded = (await acquisitions.ListAsync(source.Value.Namespace, source.Value.Name, Owner, default)).Single();
+            Assert.AreEqual(succeeded.Uid, previous.ExecutionUid);
+            Assert.AreEqual(succeeded.CreatedAt, previous.AcquiredAt);
+            Assert.AreEqual(succeeded.PublicationSealedAt, previous.PublishedAt);
+        }
+        var gateway = (PagedAcquisitionGateway)services.GetRequiredService<IStorePublicationQuery>();
+        gateway.RefuseRegistration = true;
+        var accepted = await acquisitions.StartAsync(source.Value.Namespace, source.Value.Name, Owner, Empty, null, null, default);
+        var failed = await WaitAsync(client, accepted.Value.Name, DataSourceAcquisitionState.Failed);
+        Assert.AreEqual("registration-failed", failed.ErrorCode);
+        Assert.IsNotNull(failed.PublicationSealedAt);
+        Assert.IsNull(failed.Manifest);
+        var after = await stores.GetAsync(Owner, address.Namespace, address.Name, default);
+        var current = after.Value.Producers.Single().Publication;
+        Assert.AreEqual(previous?.ExecutionUid, current?.ExecutionUid);
+        Assert.AreEqual(previous?.Reference, current?.Reference);
+        Assert.AreEqual(previous?.AcquiredAt, current?.AcquiredAt);
+        if (previousSuccess) await VerifyBoundStoreQueryAsync(services, after.Value, address, Empty, "alpha");
+        else
+        {
+            var unavailable = await Assert.ThrowsExactlyAsync<ToolResolutionException>(() =>
+                VerifyBoundStoreQueryAsync(services, after.Value, address, Empty, "alpha"));
+            Assert.AreEqual("store_tool_publication_unavailable", unavailable.Code);
+        }
+
+        gateway.RefuseRegistration = false;
+        var resumed = await acquisitions.RetryAsync(failed.Namespace, failed.Name, null, default);
+        Assert.AreEqual(failed.Uid, resumed.Value.Uid);
+        var published = await WaitAsync(client, failed.Name);
+        var head = (await stores.GetAsync(Owner, address.Namespace, address.Name, default)).Value.Producers.Single().Publication;
+        Assert.AreEqual(published.Uid, head?.ExecutionUid);
+        Assert.AreEqual(failed.CreatedAt, head?.AcquiredAt);
+        Assert.AreEqual(failed.PublicationSealedAt, head?.PublishedAt);
+    }
+
     [TestMethod]
     public async Task RefreshingProjectionPublishesExactPostgreSqlReceiptForBoundStoreQuery()
     {
@@ -350,6 +427,7 @@ public sealed partial class DataSourceDatasetTests
     private sealed class PagedAcquisitionGateway(IStorePublicationQuery inner) : IStorePublicationQuery
     {
         public bool PaginateNext { get; set; }
+        public bool RefuseRegistration { get; set; }
         public Task<StorageDocumentDescription> DescribeModelAsync(StoreReference reference, Guid entitySetUid,
             StorageResolutionContext consumer, CancellationToken ct) => inner.DescribeModelAsync(reference, entitySetUid, consumer, ct);
 
@@ -358,7 +436,8 @@ public sealed partial class DataSourceDatasetTests
             inner.ValidateQueryAsync(reference, entitySetUid, query, requestedProfile, ct);
 
         public Task<JsonElement> DescribeRecordSchemaAsync(StoreReference reference, Guid entitySetUid, CancellationToken ct) =>
-            inner.DescribeRecordSchemaAsync(reference, entitySetUid, ct);
+            RefuseRegistration ? throw new StoreException("registration-failed", "Registration refused.")
+                : inner.DescribeRecordSchemaAsync(reference, entitySetUid, ct);
 
         public Task<StorageDocumentDescription> DescribeRetainedModelAsync(StoreMaterializationReference publication,
             StorageResolutionContext consumer, CancellationToken ct) => inner.DescribeRetainedModelAsync(publication, consumer, ct);

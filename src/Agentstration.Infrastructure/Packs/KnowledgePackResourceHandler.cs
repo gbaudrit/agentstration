@@ -14,7 +14,7 @@ internal sealed class KnowledgePackResourceHandler(KnowledgeDefinitionService kn
     public string Kind => KnowledgeKinds.Knowledge;
     public int InstallOrder => 34;
 
-    public Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken ct)
+    public async Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken ct)
     {
         var declaration = Read(resource);
         KnowledgeDefinitionService.ValidateDefinition(declaration.Definition);
@@ -23,8 +23,9 @@ internal sealed class KnowledgePackResourceHandler(KnowledgeDefinitionService kn
             if (!declaration.Definition.Enabled)
                 throw new PackValidationException("knowledge_definition_disabled", "A disabled Knowledge definition cannot be published.");
             SchemaManagementService.ValidatePublicationVersion(version);
+            if (plan.Managed && await ExistsAsync(plan.Namespace, resource.Name, ct))
+                await ValidateRetainedPublicationAsync(Address(plan.Namespace, resource.Name), version, declaration.Definition, ct);
         }
-        return Task.CompletedTask;
     }
 
     public async Task<bool> ExistsAsync(ResourceNamespace ns, string name, CancellationToken ct) =>

@@ -38,6 +38,11 @@ public sealed class StoreBindingIdentityTests
             StoreBindingIdentity.Resolve(installation, ResourceScopeRef.Workspace(Guid.NewGuid()), stable, context));
         Assert.AreNotEqual(StoreBindingIdentity.Resolve(installation, scope, stable, context),
             StoreBindingIdentity.Resolve(new(Guid.NewGuid()), scope, stable, context));
+        var first = StoreBindingIdentity.Resolve(installation, scope, stable, context, new("notes"));
+        Assert.AreEqual(first, StoreBindingIdentity.Resolve(installation, scope, stable, context, new("NOTES")));
+        var second = StoreBindingIdentity.Resolve(installation, scope, stable, context, new("reports"));
+        Assert.AreNotEqual(first, second);
+        Assert.AreNotEqual(StoreBindingIdentity.AddressName(first), StoreBindingIdentity.AddressName(second));
     }
 
     [TestMethod]

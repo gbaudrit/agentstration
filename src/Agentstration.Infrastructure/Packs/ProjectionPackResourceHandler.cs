@@ -1,4 +1,7 @@
 using System.Text.Json;
+using Agentstration.DataSources.Contracts;
+using Agentstration.Flows;
+using Agentstration.Infrastructure.Flows;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Packs;
@@ -8,15 +11,75 @@ using Agentstration.Resources;
 namespace Agentstration.Infrastructure.Packs;
 
 internal sealed class ProjectionPackResourceHandler(ProjectionManagementService projections, IResourceStore resources,
-    IResourceScopeOperations scopes) : IPackResourceHandler
+    IResourceScopeOperations scopes, IKnowledgeFlowResolver flows, IKnowledgeProjectionInputResolver inputs) : IPackResourceHandler
 {
     public string Kind => ProjectionKinds.Projection;
-    public int InstallOrder => 54;
+    public int InstallOrder => 55; // Data Sources in this Pack must be installed first.
 
-    public Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken ct)
+    public async Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken ct)
     {
-        _ = Read(resource);
-        return Task.CompletedTask;
+        try { await ValidateDependenciesAsync(resource, plan, ct); }
+        catch (KnowledgeSourceValidationException error) { throw new PackValidationException(error.Code, error.Message); }
+        catch (KnowledgeProjectionException error) { throw new PackValidationException(error.Code, error.Message); }
+    }
+
+    private async Task ValidateDependenciesAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken ct)
+    {
+        var definition = Read(resource);
+        var address = Address(plan.Namespace, resource.Name);
+        ProjectionManagementService.ValidateStructure(address, definition);
+        await ValidateFlowAsync(definition.ProjectionFlow ?? throw Invalid(), KnowledgeFlowContracts.Projection);
+        var hasStoreInput = false;
+        var pending = false;
+        foreach (var binding in definition.DataSources)
+        {
+            if (binding.TransformationFlow is { } transformation)
+                await ValidateFlowAsync(transformation, KnowledgeFlowContracts.ArtifactTransformation);
+            var source = binding.DataSource;
+            if (source.ScopeRef is null && plan.Bindings.Any(item => !item.IsResolved
+                && item.TargetKind == PackBindingTargetKind.DataSource && source.Name == $"binding-{item.Name}"))
+            {
+                pending = true;
+                continue;
+            }
+
+            var planned = Planned(DataSourceResourceKinds.DataSource, source.Name, source.ScopeRef, source.Namespace);
+            if (planned is not null)
+            {
+                var dataset = DataSourcePackResourceHandler.Parse(planned).Definition.Dataset;
+                KnowledgeInputFreshness.ValidateFallback(binding, dataset);
+                hasStoreInput |= dataset?.Structured?.Destination is not null;
+            }
+            else
+            {
+                var resolved = await inputs.ResolveDependencyAsync(address.ScopeRef, plan.Namespace, binding, ct);
+                hasStoreInput |= resolved.Store is not null;
+            }
+        }
+        if (!pending && definition.Lifecycle is not null && !hasStoreInput)
+            throw Invalid();
+
+        PackResourceDocument? Planned(string kind, string name, ResourceScopeRef? scope, ResourceNamespace? ns) =>
+            (scope ?? address.ScopeRef) == address.ScopeRef && (ns ?? plan.Namespace) == plan.Namespace
+                ? plan.Resources.SingleOrDefault(item => item.Kind == kind && item.Name == name)
+                : null;
+
+        async Task ValidateFlowAsync(KnowledgeFlowTarget target, string contract)
+        {
+            var planned = Planned(FlowResourceKinds.Flow, target.Name, target.ScopeRef, target.Namespace);
+            if (planned is not null)
+            {
+                var flow = FlowPackResourceHandler.Parse(planned).Definition;
+                if (!flow.Publish || (target.UseActiveVersion ? !flow.Activate : flow.Version != target.Version)
+                    || flow.Metadata.GetValueOrDefault(FlowMetadataKeys.Contract) != contract)
+                    throw Invalid();
+                return;
+            }
+
+            var resolved = await flows.ResolveAsync(address.ScopeRef, plan.Namespace, target, ct);
+            if (resolved.Contract != contract) throw Invalid();
+            await flows.ValidatePinnedAsync(resolved, ct);
+        }
     }
 
     public async Task<bool> ExistsAsync(ResourceNamespace ns, string name, CancellationToken ct) =>
@@ -46,15 +109,19 @@ internal sealed class ProjectionPackResourceHandler(ProjectionManagementService 
 
     internal static bool IsPortable(ProjectionDefinition definition) =>
         definition is { Output: null, StructuredOutput: null, Orchestration: null, Transformations.Count: 0, Compositions.Count: 0 }
-        && definition.DataSources.All(source => source is { AcquisitionTarget: null, Transformations.Count: 0 });
+        && definition.DataSources is not null
+        && definition.DataSources.All(source => source is { DataSource: not null, AcquisitionTarget: null, Transformations.Count: 0 });
 
     private static ProjectionDefinition Read(PackResourceDocument resource)
     {
         if (resource.Manifest.TryGetProperty("definition", out var raw)
             && raw.Deserialize<ProjectionDefinition>(JsonSerializerOptions.Web) is { } definition && IsPortable(definition))
             return definition;
-        throw new PackValidationException("pack_projection_invalid", "Choose a portable direct-result Projection with named source and Flow dependencies.");
+        throw Invalid();
     }
+
+    private static PackValidationException Invalid() =>
+        new("pack_projection_invalid", "Choose a portable direct-result Projection with compatible Data Source and published Flow dependencies.");
 
     private ScopedResourceAddress Address(ResourceNamespace ns, string name) => new(scopes.DefaultScopeRef(Kind), ns, Kind, name);
 }

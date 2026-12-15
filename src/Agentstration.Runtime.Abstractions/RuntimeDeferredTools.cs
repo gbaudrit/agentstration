@@ -44,6 +44,7 @@ public sealed record RuntimeDeferredToolWork(
     public bool ExpiredWithoutResult { get; init; }
     public string? OutcomeCode { get; init; }
     public bool ReplaySafe { get; init; }
+    public bool Deferred { get; init; }
     public string? ParticipantId { get; init; }
     public Guid? StepExecutionId { get; init; }
     public int AttemptNumber { get; init; }
@@ -127,7 +128,9 @@ public sealed record RuntimeDeferredToolBatch(
     public string? PreparationKey { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
-    public RuntimeDeferredToolWork? Next => Calls.FirstOrDefault(call => call.ProtectedResult is null);
+    public RuntimeDeferredToolWork? Next => PreparationKey is not null && Calls.Any(call => call.OutcomeCode is not null)
+        ? null
+        : Calls.FirstOrDefault(call => call.ProtectedResult is null);
 
     public RuntimeDeferredToolBatch Replace(RuntimeDeferredToolWork work) =>
         this with { Calls = Calls.Select(call => call.Id == work.Id ? work : call).ToArray() };

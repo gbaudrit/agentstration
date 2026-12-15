@@ -58,6 +58,7 @@ internal sealed class RuntimeKnowledgeAdmission(
                     tool.Contract.MappingDigest,
                     Tool = tool.Contract.Tool.Uid,
                     Generation = tool.Contract.Tool.Generation,
+                    tool.Contract.Tool.Definition.Execution,
                     Provider = tool.Contract.Provider.Uid,
                     ProviderGeneration = tool.Contract.Provider.Generation
                 })
@@ -65,6 +66,8 @@ internal sealed class RuntimeKnowledgeAdmission(
         });
         var existing = await executionStates.GetExactAsync(assignment.ExecutionScopeRef, runId, StateType, receiptKey, ct);
 
+        var executionLease = new StoreUseLease(assignment.Id.Value, null) { ExecutionScope = assignment.ExecutionScopeRef };
+        var continuation = existing is null ? null : executionLease;
         var instance = await installation.ReadAsync(ct);
         var admittedProviders = new Dictionary<string, IReadOnlyList<KnowledgeContextProviderPublication>>(StringComparer.Ordinal);
         foreach (var use in shared)
@@ -74,12 +77,12 @@ internal sealed class RuntimeKnowledgeAdmission(
             if (!status.CanInstantiate)
                 throw Invalid("knowledge_required_unit_unbound", "A required Knowledge unit is unavailable.");
             _ = StoreBindingIdentity.Resolve(instance, binding.ScopeRef!.Value, binding.Definition.Policy,
-                new(new(KnowledgeKinds.Knowledge, version.KnowledgeUid), binding.Uid, evidence.Contexts, evidence.Identity, evidence.Occurrence));
+                new(new(KnowledgeKinds.Knowledge, version.KnowledgeUid), binding.Uid, evidence.Contexts, evidence.Identity, evidence.Occurrence), binding.Namespace);
             foreach (var unit in binding.Definition.Units)
             {
                 if (unit.StorePolicy is { } policy)
                     _ = await stores.PreviewAsync(new(unit.ExistingStore, unit.StoreProfile, policy), binding.ScopeRef.Value, binding.Namespace,
-                        Owner(new(KnowledgeKinds.Binding, binding.Uid), unit.UnitUid, evidence), ct);
+                        Owner(new(KnowledgeKinds.Binding, binding.Uid), unit.UnitUid, evidence), continuation, ct);
             }
             var verified = new List<KnowledgeContextProviderPublication>();
             foreach (var provider in use.ContextProviders)
@@ -95,7 +98,7 @@ internal sealed class RuntimeKnowledgeAdmission(
         }
         foreach (var use in local)
             _ = await stores.PreviewAsync(use.Requirement.Target, consumer, agent.AgentNamespace,
-                Owner(new(AgentResourceKinds.Agent, agent.AgentId), use.Requirement.BindingUid, evidence), ct);
+                Owner(new(AgentResourceKinds.Agent, agent.AgentId), use.Requirement.BindingUid, evidence), continuation, ct);
         if (shared.SelectMany(use => use.Tools).Any(tool => tool.Offer.Contract.RequiresApproval)
             || local.SelectMany(use => use.Tools).Any(tool => tool.Contract.Tool.Definition.RequiresApproval))
             throw Invalid("bound_tool_approval_unavailable", "This assignment cannot execute an approval-required bound Tool.");
@@ -109,7 +112,7 @@ internal sealed class RuntimeKnowledgeAdmission(
             var resolved = await knowledge.ResolveAsync(use.Binding, consumer, evidence.Identity, evidence.Occurrence, evidence.Contexts, false, ct);
             if (resolved.Status.ProvisioningState != ProvisioningState.Succeeded)
                 throw Invalid("knowledge_instance_pending", "The selected Knowledge instance has unfinished Store provisioning.");
-            foreach (var unit in resolved.Units.Where(item => item.Store is not null && item.TargetKind == KnowledgeUnitReadiness.NeedsProvisioning))
+            foreach (var unit in resolved.Units.Where(item => item.Store is not null))
                 await RetainForExecutionAsync(Target(unit), true);
             foreach (var selected in use.Tools)
             {
@@ -143,13 +146,8 @@ internal sealed class RuntimeKnowledgeAdmission(
             foreach (var tool in use.Tools)
             {
                 var described = tool.Contract;
-                var sourceTool = described.Tool;
-                var provider = described.Provider;
-                var contract = new KnowledgeUnitToolContract(new(new(sourceTool.ScopeRef!.Value, sourceTool.Namespace, sourceTool.Kind, sourceTool.Name),
-                    sourceTool.Uid, sourceTool.Generation, new(provider.ScopeRef!.Value, provider.Namespace, provider.Kind, provider.Name),
-                    provider.Uid, provider.Generation, sourceTool.Definition.ExternalId!), described.MappingDigest, described.CallerSchema,
-                    described.Mapping.Output.Schema, sourceTool.Definition.DisplayName, sourceTool.Definition.Description, sourceTool.Definition.RequiresApproval,
-                    described.Profile);
+                var contract = KnowledgeUnitOperationTools.Contract(described.Tool, described.Provider, described.MappingDigest,
+                    described.CallerSchema, described.Mapping.Output.Schema, described.Profile);
                 admittedTools.Add(Admit(tool.Alias, described.Operation, contract, target, consumer, runId, invocationId, agent.ParticipantId, use.Requirement.BindingUid));
             }
         }
@@ -179,14 +177,13 @@ internal sealed class RuntimeKnowledgeAdmission(
             {
                 throw Invalid("required_context_unavailable", "A required context contribution is unavailable.");
             }
-            return Apply(agent, retained);
+            return Apply(agent, retained, assignment.Id.Value);
         }
 
         async Task RetainForExecutionAsync(RuntimeBoundResourceReference target, bool managed)
         {
             if (!managed) return;
-            await retirement.AcquireUseAsync(new(target.Address, target.Uid), consumer,
-                new(assignment.Id.Value, null) { ExecutionScope = assignment.ExecutionScopeRef }, ct);
+            await retirement.AcquireUseAsync(new(target.Address, target.Uid), consumer, executionLease, ct);
         }
     }
 
@@ -203,18 +200,21 @@ internal sealed class RuntimeKnowledgeAdmission(
             : throw Invalid("execution_binding_changed", "The reviewed bindings have changed after admission.");
     }
 
-    private static RuntimeExecutionAgentMaterial Apply(RuntimeExecutionAgentMaterial agent, AdmissionReceipt receipt) => agent with
+    private static RuntimeExecutionAgentMaterial Apply(RuntimeExecutionAgentMaterial agent, AdmissionReceipt receipt, Guid assignmentId) => agent with
     {
-        Tools = [.. agent.Tools, .. receipt.Tools.Select(Material)],
+        Tools = [.. agent.Tools, .. receipt.Tools.Select(tool => Material(tool, assignmentId))],
         ContextPreparations = receipt.Contexts.Select(provider => new RuntimeContextPreparationMaterial(provider.Name, provider.Digest,
-            Material(provider.Tool), provider.Arguments, provider.OutputPointer, provider.MaximumBytes)
+            Material(provider.Tool, assignmentId), provider.Arguments, provider.OutputPointer, provider.MaximumBytes)
         { ProducerDigest = provider.ProducerDigest }).ToArray()
     };
 
-    private static RuntimeExecutionToolMaterial Material(AdmittedTool admitted) => admitted.Material with
-    { BoundExposure = admitted.Exposure, CanonicalToolId = admitted.CanonicalId };
+    internal static RuntimeExecutionToolMaterial Material(AdmittedTool admitted, Guid assignmentId) => admitted.Material with
+    {
+        BoundExposure = admitted.Exposure is { } exposure ? exposure with { AssignmentId = assignmentId } : null,
+        CanonicalToolId = admitted.CanonicalId
+    };
 
-    private static AdmittedTool Admit(string alias, StoreOperationRequirement operation, KnowledgeUnitToolContract contract,
+    internal static AdmittedTool Admit(string alias, StoreOperationRequirement operation, KnowledgeUnitToolContract contract,
         RuntimeBoundResourceReference target, ResourceScopeRef scope, string runId, string invocationId, string participant, Guid binding)
     {
         var source = contract.Source;
@@ -232,7 +232,8 @@ internal sealed class RuntimeKnowledgeAdmission(
             Generation = source.Generation,
             ProviderScopeRef = source.Provider.ScopeRef,
             ProviderUid = source.ProviderUid,
-            ProviderGeneration = source.ProviderGeneration
+            ProviderGeneration = source.ProviderGeneration,
+            Execution = new(contract.Execution.Deferred, contract.Execution.AttemptTimeout, contract.Execution.TotalTimeout)
         };
         return new(tool, source.Address.Name, proof);
     }
@@ -249,7 +250,7 @@ internal sealed class RuntimeKnowledgeAdmission(
 
     private static RuntimeExecutionMaterialException Invalid(string code, string message) => new(code, message);
 
-    private sealed record AdmittedTool(RuntimeExecutionToolMaterial Material, string CanonicalId, RuntimeBoundToolExposure? Exposure);
+    internal sealed record AdmittedTool(RuntimeExecutionToolMaterial Material, string CanonicalId, RuntimeBoundToolExposure? Exposure);
     private sealed record PreparedSource(string Name, string Digest, AdmittedTool Tool, JsonElement Arguments, string OutputPointer, int MaximumBytes, string? ProducerDigest);
     private sealed record AdmissionReceipt(string Plan, IReadOnlyList<AdmittedTool> Tools, IReadOnlyList<PreparedSource> Contexts);
 }

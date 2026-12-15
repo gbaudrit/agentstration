@@ -240,8 +240,8 @@ binding apply. A key requires a real owner and all selected evidence.
 | Store | Private and Shared, 15 cells each | Require a compatible binding and provider for each use. |
 | KnowledgeInstance | Shared, 15 cells, including isolation by entity or occurrence | Reject Private in V1 before reservation. Never convert it to Shared. Use a private Store for Agent-only memory. |
 
-- `P` and `S` include installation, owning scope, family, typed functional
-  owner and stable binding or requirement. `P` uses the private owner (the
+- `P` and `S` include installation, owning scope, normalized resource
+  namespace, family, typed functional owner and stable binding or requirement. `P` uses the private owner (the
   stable Agent UID for its memory). `S` uses a shared local owner and binding
   selected by all participants. A consuming Agent's requirement maps to that
   common binding. A separate local project binding gives a different key.

@@ -336,6 +336,7 @@ public sealed class RuntimeWorkerOperationGateway(
                 InvocationId = request.DeferredInvocationId is { } deferred ? $"awp-deferred:{deferred:D}" : invocationId,
                 ToolId = request.Tool.CanonicalToolId ?? request.Tool.Id,
                 BoundExposure = request.Tool.BoundExposure,
+                ContextPreparationId = request.ContextPreparation is null ? null : request.DeferredInvocationId ?? request.ToolCallId,
                 BoundParticipantId = request.Agent.ParticipantId,
                 BoundInvocationId = request.Tool.BoundExposure?.InvocationId,
                 BoundConsumerScope = request.LogicalScopeRef ?? request.ExecutionScopeRef,

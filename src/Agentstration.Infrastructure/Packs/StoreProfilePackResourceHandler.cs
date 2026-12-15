@@ -15,7 +15,7 @@ internal sealed class StoreProfilePackResourceHandler(StoreProfileManagementServ
     public string Kind => StoreProfileKinds.Definition;
     public int InstallOrder => 33;
 
-    public async Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken ct)
+    public async Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken ct)
     {
         var declaration = Read(resource);
         if (declaration.Publication is { } version)
@@ -29,7 +29,9 @@ internal sealed class StoreProfilePackResourceHandler(StoreProfileManagementServ
         if (declaration.Definition.Storage.ScopeRef is null && declaration.Definition.Storage.Name.StartsWith("binding-", StringComparison.Ordinal))
             return; // The Pack preview reports the unresolved required operator selection.
         var scope = scopes.DefaultScopeRef(Kind);
-        await ResolveAsync(declaration, scope, resource.Name, ResourceNamespace.Default, ct);
+        var (_, snapshot) = await ResolveAsync(declaration, scope, resource.Name, plan.Namespace, ct);
+        if (plan.Managed && declaration.Publication is { } requested && await ExistsAsync(plan.Namespace, resource.Name, ct))
+            await ValidateRetainedPublicationAsync(scope, plan.Namespace, resource.Name, requested, snapshot, ct);
     }
 
     public async Task<bool> ExistsAsync(ResourceNamespace ns, string name, CancellationToken ct) =>

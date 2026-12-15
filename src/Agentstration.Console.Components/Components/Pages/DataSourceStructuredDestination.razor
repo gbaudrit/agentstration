@@ -7,6 +7,7 @@
 @inject IStructuredModelsClient Models
 @inject IDataMaterializationsClient Materializations
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<StorageStrings> StorageLocalizer
 
 <FormSection Title="@T("StructuredModel.Destination")">
     @if (!editing)
@@ -35,6 +36,7 @@
     }
     else
     {
+        @if (storageCatalog.HasUnavailableStorage) { <p role="status">@StorageLocalizer["Store.UnavailableStorage"]</p> }
         <fieldset class="materialization-editor" disabled="@(busy || ReadOnly)" data-testid="structured-destination-editor">
             <MaterializationMapping Source="@(SelectedDefinition?.Version.Source ?? preview?.Source)"
                 SourceContent="sourceContent" Target="@(SelectedDefinition?.Version.Target ?? preview?.Target)"
@@ -148,7 +150,7 @@
                             <FormField Label="@T("StructuredModel.PhysicalStorage")" Required="true">
                                 <ClearableSelect TValue="Guid?" @bind-Value="storageId" @bind-Value:after="Invalidate" data-testid="structured-destination-storage">
                                     <option value="">@T("StructuredModel.Select")</option>
-                                    @foreach (var item in storageChoices)
+                                    @foreach (var item in storageCatalog.Choices)
                                     {
                                         <option value="@item.Id">@item.StorageName · @item.Type.DisplayName · @item.Storage.Storage.Namespace/@item.Storage.Storage.Name · @ScopeLabel(item.Storage.Storage.ScopeRef)</option>
                                     }
@@ -328,8 +330,8 @@
     private StoreResource? SelectedSpace => destinations.SingleOrDefault(item => item.Uid == spaceId);
     private StoreModelRevision? SelectedRevision => SelectedSpace?.ModelRevisions.SingleOrDefault(item => item.Uid == revisionId);
     private StoreEntitySet? SelectedSet => SelectedRevision?.EntitySets.SingleOrDefault(item => item.Uid == setId);
-    private IReadOnlyList<StoreCreationChoice> storageChoices = [];
-    private StoreCreationChoice? SelectedStorage => storageChoices.SingleOrDefault(item => item.Id == storageId);
+    private StoreCreationCatalog storageCatalog = new([], false);
+    private StoreCreationChoice? SelectedStorage => storageCatalog.Choices.SingleOrDefault(item => item.Id == storageId);
     private bool CanPreview => !ReadOnly && !busy && OwnerScope is not null && SelectedDefinition is null && source is not null &&
         (mode == "existing" ? SelectedSet is not null : mode == "reuse" ? sharedModel is not null
             : !string.IsNullOrWhiteSpace(entitySet) && !string.IsNullOrWhiteSpace(entityType));
@@ -350,9 +352,16 @@
         Invalidate();
         try
         {
+            storageCatalog = new([], false);
             if (OwnerScope is { } scope && Storages.Count > 0)
-                storageChoices = (await Spaces.StoreCreationChoicesAsync(Storages, scope, cancellation.Token))
-                    .Where(choice => choice.Type.Operations.Any(operation => operation.Profile == "asc.documents/1" && operation.Operation == "check_model")).ToArray();
+            {
+                var catalog = await Spaces.StoreCreationChoicesAsync(Storages, scope, cancellation.Token);
+                storageCatalog = catalog with
+                {
+                    Choices = catalog.Choices.Where(choice => choice.Type.Operations.Any(operation =>
+                        operation.Profile == "asc.documents/1" && operation.Operation == "check_model")).ToArray()
+                };
+            }
             var inventory = new List<StoreResource>();
             for (var skip = 0; ; skip += 100)
             {

@@ -56,9 +56,11 @@ public sealed class DataSourceStructuredDestinationTests
     }
 
     [TestMethod]
-    [DataRow("existing")]
-    [DataRow("generate")]
-    public async Task PreviewHasNoSideEffectsAndConfirmPinsTheAdoptedModel(string mode)
+    [DataRow("existing", false)]
+    [DataRow("generate", false)]
+    [DataRow("existing", true)]
+    [DataRow("generate", true)]
+    public async Task PreviewHasNoSideEffectsAndConfirmPinsTheAdoptedModel(string mode, bool includeUnavailable)
     {
         using var locale = new TestCultureScope("en-US");
         using var context = new BunitContext();
@@ -75,16 +77,20 @@ public sealed class DataSourceStructuredDestinationTests
             .Add(component => component.OwnerScope, ResourceScopeRef.Instance)
             .Add(component => component.OwnerNamespace, ResourceNamespace.Default)
             .Add(component => component.OwnerName, "rss")
-            .Add(component => component.Storages, [api.Storage])
+            .Add(component => component.Storages, includeUnavailable
+                ? [api.Storage with { Uid = Guid.NewGuid(), ObservedState = new(StorageAvailability.Stale, DateTimeOffset.UnixEpoch, null, []) }, api.Storage]
+                : [api.Storage])
             .Add(component => component.SampleContent, "<div data-testid='mock-source-sample'></div>")
             .Add(component => component.ValueChanged, value => saved = value));
         rendered.Find("[data-testid='structured-destination-configure']").Click();
+        if (includeUnavailable)
+            StringAssert.Contains(rendered.Find("[role=status]").TextContent, "Some Storage resources are unavailable");
         rendered.Find("[data-testid='structured-destination-mode']").Change(mode);
         if (mode == "generate")
         {
             rendered.Find("[data-testid='structured-destination-display-name']").Input("Feed");
             Assert.AreEqual("feed", rendered.Find("[data-testid='structured-destination-name']").GetAttribute("value"));
-            var storage = rendered.Find("[data-testid='structured-destination-storage'] option:not([value=''])");
+            var storage = rendered.FindAll("[data-testid='structured-destination-storage'] option:not([value=''])").Single();
             rendered.Find("[data-testid='structured-destination-storage']").Change(storage.GetAttribute("value"));
             rendered.Find("[data-testid='structured-destination-schema-name']").Input("feed-model");
         }

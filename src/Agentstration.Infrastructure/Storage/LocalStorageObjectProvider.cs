@@ -13,7 +13,8 @@ public sealed class LocalStorageObjectProvider(LocalStoragePaths paths, TimeProv
     private string? AllocationMarker { get; init; }
     private sealed record Entry(AscProviderObject Item, byte[] Content);
     private sealed record Receipt(string Fingerprint, AscProviderObject Item, DateTimeOffset Expires);
-    private sealed record State(Dictionary<string, Entry> Objects, Dictionary<string, Receipt> Receipts);
+    // Keep the allocation first so inspection can check the partition without loading every object.
+    private sealed record State(string? Allocation, Dictionary<string, Entry> Objects, Dictionary<string, Receipt> Receipts);
 
     internal LocalStorageObjectProvider BindAllocation(StorageRevisionReference partition, string configurationDigest) =>
         new(paths, clock, limits) { AllocationMarker = Marker(partition, configurationDigest) };
@@ -33,9 +34,26 @@ public sealed class LocalStorageObjectProvider(LocalStoragePaths paths, TimeProv
         return directory;
     }
 
-    internal static async Task<bool> InitializeAsync(string directory, CancellationToken ct)
+    internal static async Task<bool> InventoryMatchesAsync(string directory, string marker, CancellationToken ct)
     {
-        var empty = new State(new(StringComparer.Ordinal), new(StringComparer.Ordinal));
+        await using var stream = new FileStream(ContentPath(directory), FileMode.Open, FileAccess.Read, FileShare.Read,
+            4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        // A managed header contains only a partition GUID and a SHA-256 digest.
+        var header = new byte[256];
+        var read = await stream.ReadAtLeastAsync(header, header.Length, throwOnEndOfStream: false, ct);
+        try
+        {
+            var reader = new Utf8JsonReader(header.AsSpan(0, read), isFinalBlock: false, state: default);
+            return reader.Read() && reader.TokenType == JsonTokenType.StartObject
+                && reader.Read() && reader.TokenType == JsonTokenType.PropertyName && reader.ValueTextEquals("allocation"u8)
+                && reader.Read() && reader.TokenType == JsonTokenType.String && reader.ValueTextEquals(marker);
+        }
+        catch (JsonException) { return false; }
+    }
+
+    internal static async Task<bool> InitializeAsync(string directory, string marker, CancellationToken ct)
+    {
+        var empty = new State(marker, new(StringComparer.Ordinal), new(StringComparer.Ordinal));
         var path = ContentPath(directory);
         // A crash before publishing the allocation marker can leave the initial empty state.
         if (File.Exists(path)) return await MatchesAsync(path, JsonSerializer.Serialize(empty, Json), ct);
@@ -106,7 +124,7 @@ public sealed class LocalStorageObjectProvider(LocalStoragePaths paths, TimeProv
         AscValidation.Require(context.Policy.CanList && prefix.StartsWith(context.Policy.Prefix, StringComparison.Ordinal),
             "forbidden", "The list scope is not authorized.");
         AscValidation.Require(limit > 0 && limit <= context.Policy.MaxPageSize, "limit_exceeded", "Invalid page size.");
-        var state = await ReadStateAsync(paths.DirectoryFor(storage), cancellationToken);
+        var state = await SnapshotAsync(storage, cancellationToken);
         var page = state.Objects.Values.Select(e => e.Item)
             .Where(item => AscValidation.Allows(context.Policy, item.Key) && item.Key.StartsWith(prefix, StringComparison.Ordinal)
                 && (after is null || string.CompareOrdinal(item.Key, after) > 0))
@@ -133,6 +151,15 @@ public sealed class LocalStorageObjectProvider(LocalStoragePaths paths, TimeProv
         return new(entry.Item, content, offset + content.Length == entry.Content.Length);
     }
 
+    private async Task<State> SnapshotAsync(StorageRevisionReference storage, CancellationToken cancellationToken)
+    {
+        var directory = paths.DirectoryFor(storage);
+        if (AllocationMarker is null) return await ReadStateAsync(directory, cancellationToken);
+        AscValidation.Require(Directory.Exists(directory), "provider_unavailable", "The Store allocation is missing.");
+        await using var lease = await LockAsync(directory, cancellationToken);
+        return await ReadStateAsync(directory, cancellationToken);
+    }
+
     private async Task<State> ReadStateAsync(string directory, CancellationToken cancellationToken)
     {
         AscValidation.Require(!File.Exists(RetiredPath(directory)), "forbidden", "The Store allocation has been retired.");
@@ -140,7 +167,7 @@ public sealed class LocalStorageObjectProvider(LocalStoragePaths paths, TimeProv
         if (AllocationMarker is { } marker)
             AscValidation.Require(await MatchesAsync(MarkerPath(directory), marker, cancellationToken) && File.Exists(path),
                 "provider_unavailable", "The original Store allocation is unavailable.");
-        else if (!File.Exists(path)) return new(new(StringComparer.Ordinal), new(StringComparer.Ordinal));
+        else if (!File.Exists(path)) return new(null, new(StringComparer.Ordinal), new(StringComparer.Ordinal));
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
             65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         // The byte quota counts decoded content; state also contains base64 and bounded metadata/receipts.
@@ -149,6 +176,7 @@ public sealed class LocalStorageObjectProvider(LocalStoragePaths paths, TimeProv
         AscValidation.Require(stream.Length <= maximumStateBytes, "storage_state_invalid", "The local storage state exceeds its bound.");
         var state = await JsonSerializer.DeserializeAsync<State>(stream, Json, cancellationToken)
             ?? throw new AscException("storage_state_invalid", "The local storage state is invalid.");
+        AscValidation.Require(state.Allocation == AllocationMarker, "storage_state_invalid", "The inventory does not belong to this allocation.");
         AscValidation.Require(state.Objects is not null && state.Receipts is not null
             && state.Objects.Count <= limits.LocalMaximumObjects && state.Receipts.Count <= limits.LocalMaximumReceipts,
             "storage_state_invalid", "The local storage inventory is invalid.");
@@ -200,7 +228,7 @@ public sealed class LocalStorageObjectProvider(LocalStoragePaths paths, TimeProv
     {
         Validate(store: storage, context);
         AscValidation.DemandKey(context, key);
-        var state = await ReadStateAsync(paths.DirectoryFor(storage), cancellationToken);
+        var state = await SnapshotAsync(storage, cancellationToken);
         var entry = state.Objects.GetValueOrDefault(key)
             ?? throw new AscException("not_found", "The object was not found.");
         AscValidation.Require(entry.Item.Version == version, "version_unavailable", "The selected object version is unavailable.");

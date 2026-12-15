@@ -303,4 +303,5 @@
   <data name="Definitions.OperationFormat" xml:space="preserve"><value>Saisissez le nom natif ou profil@version:opération, par exemple asc.content/1@1.0.0:read_text.</value></data>
   <data name="Definitions.InvalidOperation" xml:space="preserve"><value>Saisissez un nom natif ou un profil, une version et une opération.</value></data>
   <data name="Bindings.BindingChanged" xml:space="preserve"><value>La liaison a changé. Rechargez-la avant de vérifier ses Tools.</value></data>
+  <data name="Bindings.PublicationMismatch" xml:space="preserve"><value>Cette liaison ne correspond pas à la publication de connaissances sélectionnée. Vérifiez le nom et la version de la liaison.</value></data>
 </root>

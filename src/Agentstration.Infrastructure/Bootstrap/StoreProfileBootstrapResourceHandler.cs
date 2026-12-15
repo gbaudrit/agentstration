@@ -33,7 +33,8 @@ internal sealed class StoreProfileBootstrapResourceHandler(StoreProfileManagemen
                 throw new InvalidOperationException("bootstrap_store_storage_unavailable");
             if (IsPlannedLocalStorage(document.Definition))
                 StoreProfileImplementationResolver.ValidatePlannedLocal(declaration.StoreType, declaration.StoreTypeVersion,
-                    declaration.Options, declaration.Operations, declaration.MinimumDeletionGuarantee);
+                    declaration.Options, declaration.Operations, declaration.MinimumDeletionGuarantee,
+                    document.Definition.TryGetProperty("envelope", out var envelope) ? envelope : default);
             else
                 details = [new(storage.Kind, storage.Name, BootstrapResourceDisposition.Create, "bootstrap_store_provider_contract_pending")];
         }
@@ -71,8 +72,15 @@ internal sealed class StoreProfileBootstrapResourceHandler(StoreProfileManagemen
     {
         var backend = await storages.GetExactAsync(target.ScopeRef, target.Namespace, target.Name, ct);
         if (backend is null) return null;
-        var reference = new StorageRevisionReference(target, backend.Value.Uid, backend.Value.Generation,
-            StorageDigests.Binding(backend.Value.Definition));
+        return (await PreviewAsync(profiles, owner, target, backend.Value, declaration, ct)).Definition;
+    }
+
+    internal static async Task<(StoreProfileProperties Definition, StoreProfileImplementation Implementation)> PreviewAsync(
+        StoreProfileManagementService profiles, ScopedResourceAddress owner, ScopedResourceAddress target, StorageResource backend,
+        Declaration declaration, CancellationToken ct)
+    {
+        var reference = new StorageRevisionReference(target, backend.Uid, backend.Generation,
+            StorageDigests.Binding(backend.Definition));
         var options = await profiles.ListStoreTypesAsync(reference, owner.ScopeRef, owner.Namespace, ct);
         var match = options.Where(option => option.Type.ContributionId == declaration.StoreType
             && option.Type.Version == declaration.StoreTypeVersion).Take(2).ToArray();
@@ -82,8 +90,8 @@ internal sealed class StoreProfileBootstrapResourceHandler(StoreProfileManagemen
             Description = declaration.Description,
             MinimumDeletionGuarantee = declaration.MinimumDeletionGuarantee
         };
-        await profiles.PreviewAsync(new(owner.Name, definition, owner.ScopeRef, owner.Namespace), ct);
-        return definition;
+        var snapshot = await profiles.PreviewAsync(new(owner.Name, definition, owner.ScopeRef, owner.Namespace), ct);
+        return (definition, snapshot.Implementation);
     }
 
     private async Task<bool> PublishedAsync(ScopedResourceAddress address, string version, StoreProfileProperties desired, CancellationToken ct)

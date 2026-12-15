@@ -151,8 +151,13 @@ cannot widen access to a result containing private data.
 ## Runtime and recovery
 
 The same lifecycle service resolves every provisioned space. In each case,
-isolate the installation and owning scope, retain the exact Storage and record
-approved version evidence separately from the stable identity.
+include the installation, owning scope and normalized resource namespace in
+the reservation key. As in [ADR-0068](../decisions/0068-triggers-submit-work-through-quartz-projection.md),
+a namespace distinguishes resource identities within a scope without granting
+access. Retain the exact Storage and record approved version evidence separately
+from the stable identity. Editing a Storage label changes its ETag and preserves
+the technical generation. A different binding requires explicit reconciliation.
+Each use still checks current permissions.
 
 | Use | Base identity within the authorized scope, before initiator isolation |
 |---|---|
@@ -175,6 +180,24 @@ borrow common documentation while requiring a separate personal Store.
 Validate each binding against its declared target policy. The
 [matrix](knowledge-memory-initiators.md#complete-instantiation-matrix)
 expands all contextual choices.
+
+With `RetireOnExpiry`, the Store's `RetainUntil` is the cutoff for new
+admissions, including borrowers. A KnowledgeInstance reference expires no
+later than that cutoff. An already admitted execution keeps its own lease
+while active or suspended. It can finish bounded operations on the same
+target after Core rechecks its lease and current permissions. Once these
+leases end, normal retirement checks still apply.
+
+When a borrowed Store adopts a compatible profile, explicitly adopt the
+updated evidence on its KnowledgeInstance before the next use. The Store and
+KnowledgeInstance retain their UIDs. If a binding replaces a unit, record the
+references to release with the new binding generation. Keep the old Store
+protected until all replacements are ready. Retry pending releases after
+interruption without withdrawing references established by a later adoption.
+
+An inherited Knowledge Tool offer pins the publisher's exact Tool and provider.
+Core checks the consuming scope's rights on both at use time. A same-named
+Workspace Tool cannot substitute for an approved Instance Tool after revocation.
 
 Core verifies and records both origin facts at admission. The new AWP version
 transmits the pair to compatible Workers from V1. Authorized children, retries
@@ -216,6 +239,15 @@ valid active or suspended uses. A provider offering deletion must account for
 requests already in flight, including business writes. In Hindsight, a repeated
 bank PUT can update configuration and a late retain can create a bank.
 Test both effects before claiming support for a policy that depends on them.
+
+Both local content Store types require `store.ensure`. Discovery and profile
+validation apply the Storage envelope to the operations available locally.
+The local provider records the allocation in both the directory marker and
+the inventory. A partial restore with conflicting ownership blocks use and
+deletion. An inventory without its marker requires recovery unless a matching
+retirement fence already exists. A completely absent partition can be fenced
+without deleting data. Replaying a ready binding persists a failed inspection
+under the same concurrency check as an explicit provisioning request.
 
 ### One source, two authorized calls
 

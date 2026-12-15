@@ -92,13 +92,10 @@ public sealed partial class RuntimeExecutionMaterialResolver
         }
         else if (run.DefinitionSnapshot.Definition is RoutingFlowDefinition routing)
         {
-            var target = FlowRoutingRules.Select(routing, run.Input);
+            var (target, participant) = FlowRoutingRules.SelectParticipant(routing, run.Input);
             if (run.Steps.SingleOrDefault(step => step.StepName == "Router") is { Status: FlowStepRunStatus.Succeeded } router
                 && router.SelectedTransition == target.Id)
-            {
-                var index = routing.Destinations.TakeWhile(destination => destination != target).Count();
-                result["Agent"] = [$"Agent:{index}"];
-            }
+                result["Agent"] = [participant];
         }
         else
         {

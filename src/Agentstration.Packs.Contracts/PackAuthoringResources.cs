@@ -171,7 +171,7 @@ public interface IPackWorkspaceResourceCatalog
     Task<PackCompositionResourceSnapshot?> GetAsync(PackCompositionResourceKey resource, CancellationToken cancellationToken);
     Task<JsonElement> ExportAsync(
         PackCompositionResourceKey resource,
-        IReadOnlyDictionary<ResourceAddress, string> bindings,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken cancellationToken);
 }
 

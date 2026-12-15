@@ -711,6 +711,7 @@ public sealed class PackTests
                 "flows/pack-retrieval.yaml",
                 "data-source-profiles/pack-profile.yaml",
                 "data-sources/pack-source.yaml",
+                "a-projections/pack-direct.yaml",
                 "knowledge-sources/pack-knowledge.yaml"),
             ["flows/pack-acquisition.yaml"] = """
                 apiVersion: agentstration.io/v1
@@ -823,6 +824,17 @@ public sealed class PackTests
                   enabled: true
                   profile: { name: pack-profile }
                 """,
+            ["a-projections/pack-direct.yaml"] = """
+                apiVersion: agentstration.io/v1
+                kind: Projection
+                metadata: { name: pack-direct }
+                definition:
+                  displayName: Pack direct projection
+                  dataSources:
+                    - name: input-1
+                      dataSource: { name: pack-source }
+                  projectionFlow: { name: pack-projection, version: 1.0.0, useActiveVersion: false }
+                """,
             ["knowledge-sources/pack-knowledge.yaml"] = """
                 apiVersion: agentstration.io/v1
                 kind: KnowledgeSource
@@ -855,6 +867,11 @@ public sealed class PackTests
         using var installedResponse = await client.PostAsync("/api/packs", installContent);
         Assert.AreEqual(HttpStatusCode.Created, installedResponse.StatusCode, await installedResponse.Content.ReadAsStringAsync());
         var ns = new ResourceNamespace("agentstration.test-pack");
+        var directAddress = new ScopedResourceAddress(ResourceScopeRef.Workspace(requestContext.WorkspaceId), ns, ProjectionKinds.Projection, "pack-direct");
+        var direct = await factory.Services.GetRequiredService<ProjectionManagementService>().GetAsync(directAddress, default);
+        Assert.AreEqual(ns, direct.Value.Composition.ProjectionFlow.Namespace);
+        Assert.AreEqual(ns, direct.Value.Composition.DataSources.Single().DataSourceNamespace);
+        Assert.AreEqual("pack-source", direct.Value.Composition.DataSources.Single().DataSourceName);
         var knowledgeSources = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
         var source = await knowledgeSources.GetAsync(new("pack-knowledge", ns), default);
         Assert.IsNotNull(source);
@@ -870,6 +887,7 @@ public sealed class PackTests
 
         using var removed = await client.DeleteAsync("/api/packs/agentstration/test-pack");
         Assert.AreEqual(HttpStatusCode.NoContent, removed.StatusCode, await removed.Content.ReadAsStringAsync());
+        Assert.IsNull(await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<ProjectionResource>(directAddress, default));
         Assert.IsNull(await knowledgeSources.GetAsync(new("pack-knowledge", ns), default));
         Assert.IsNull(await factory.Services.GetRequiredService<DataSourceManagementService>()
             .GetAsync(ns, "pack-source", ResourceScopeRef.Workspace(requestContext.WorkspaceId), default));
@@ -1169,7 +1187,7 @@ public sealed class PackTests
         public string CurrentToken { get; set; } = "v1";
         public JsonElement? LastInstalledManifest { get; private set; }
 
-        public Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<bool> ExistsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken) => Task.FromResult(Exists);
         public Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace @namespace, string packVersion, CancellationToken cancellationToken)
         {

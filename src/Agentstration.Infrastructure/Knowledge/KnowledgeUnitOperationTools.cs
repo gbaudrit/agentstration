@@ -64,11 +64,15 @@ internal sealed class KnowledgeUnitOperationTools(StoreBoundToolInvoker storeToo
         (await access.EvaluateAsync(new(resource.Uid, resource.ScopeRef!.Value, resource.Namespace, resource.Kind, resource.Generation),
             consumer, ResourceAccessAction.Use, ct)).Allowed;
 
-    private static KnowledgeUnitToolContract Contract(ToolResource tool, ToolProviderResource provider, string mapping,
-        JsonElement input, JsonElement? output, StoreProfileVersionReference? profile) =>
-        new(new(Exact(tool), tool.Uid, tool.Generation, Exact(provider), provider.Uid, provider.Generation,
+    internal static KnowledgeUnitToolContract Contract(ToolResource tool, ToolProviderResource provider, string mapping,
+        JsonElement input, JsonElement? output, StoreProfileVersionReference? profile)
+    {
+        var policy = tool.Definition.Execution;
+        return new(new(Exact(tool), tool.Uid, tool.Generation, Exact(provider), provider.Uid, provider.Generation,
             tool.Definition.ExternalId ?? tool.Name), mapping, input, output, tool.Definition.DisplayName,
-            tool.Definition.Description, tool.Definition.RequiresApproval, profile);
+            tool.Definition.Description, tool.Definition.RequiresApproval, profile,
+            new(policy.Mode == ToolExecutionMode.Deferred, policy.AttemptTimeout, policy.TotalTimeout));
+    }
 
     private static ScopedResourceAddress Exact(Resource item) => new(item.ScopeRef!.Value, item.Namespace, item.Kind, item.Name);
 }

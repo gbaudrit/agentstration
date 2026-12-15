@@ -342,6 +342,7 @@ public sealed record ToolExecutionContext
     [JsonIgnore] public RuntimeBoundToolExposure? BoundExposure { get; init; }
     [JsonIgnore] public string? BoundParticipantId { get; init; }
     [JsonIgnore] public string? BoundInvocationId { get; init; }
+    [JsonIgnore] public Guid? ContextPreparationId { get; init; }
     [JsonIgnore] public ResourceScopeRef? BoundConsumerScope { get; init; }
     [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }

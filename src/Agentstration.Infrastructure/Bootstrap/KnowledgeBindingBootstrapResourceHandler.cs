@@ -173,22 +173,31 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                     if (!selection.Operations.All(profile.Operations.Contains)
                         || !profile.Operations.Any(operation => operation is { Profile: "asc.store/1", Operation: "store.ensure" }))
                         throw Invalid("profile_capability_unavailable");
-                    if (declaration.ToolOffers?.Any(offer => offer.Unit == selection.Unit && StoreReadTool.LocalDefinition(offer.Operation, profile.Operations) is null) == true)
+                    var minimum = selection.StorePolicy!.MinimumRemoval;
+                    var checkLocalOffer = declaration.ToolOffers?.Any(offer =>
+                        offer.Unit == selection.Unit && StoreReadTool.LocalDefinition(offer.Operation, profile.Operations) is null) == true;
+                    if (checkLocalOffer || minimum != StoreDeletionGuarantee.None)
                     {
                         var storage = Address(target, profile.Storage, StorageResourceKinds.Storage);
                         var configured = (await resources.GetExactAsync<StorageResource>(storage, ct))?.Value;
-                        var localStorage = configured?.Definition.Type.Type is
-                        { ScopeRef: { } scope, Name: StoragePlatformResourceProvisioner.LocalTypeName } type
-                            && scope == ResourceScopeRef.Instance && (type.Namespace ?? ResourceNamespace.Default) == ResourceNamespace.Default;
-                        if (localStorage || (storage.ScopeRef == owner.ScopeRef
+                        var plannedLocal = configured is null && storage.ScopeRef == owner.ScopeRef
                             && planned.TryGetDocument(storage.Kind, storage.Name, storage.Namespace.Value, out var storageDocument)
-                            && StoreProfileBootstrapResourceHandler.IsPlannedLocalStorage(storageDocument.Definition)))
+                            && StoreProfileBootstrapResourceHandler.IsPlannedLocalStorage(storageDocument.Definition);
+                        var implementation = configured is null ? null
+                            : (await StoreProfileBootstrapResourceHandler.PreviewAsync(profiles, target, storage, configured, profile, ct)).Implementation;
+                        if (checkLocalOffer && (plannedLocal || implementation is { Extension: null }))
                             throw Invalid("offered_operation_unavailable");
+                        var guarantee = implementation?.DeletionGuarantee
+                            ?? (plannedLocal ? StoreProfileImplementationResolver.LocalDeletionGuarantee(profile.Operations)
+                                : StoreDeletionGuarantee.None);
+                        if (guarantee < minimum) throw Invalid("profile_capability_unavailable");
                     }
                     pending = true;
                     continue;
                 }
                 if (local is null) throw Invalid("profile_version_missing");
+                if (local.Snapshot.Implementation.DeletionGuarantee < selection.StorePolicy!.MinimumRemoval)
+                    throw Invalid("profile_capability_unavailable");
                 if (local.Snapshot.Implementation.Extension is null
                     && declaration.ToolOffers?.Any(offer => offer.Unit == selection.Unit
                         && StoreReadTool.LocalDefinition(offer.Operation, local.Snapshot.Implementation.Operations) is null) == true)

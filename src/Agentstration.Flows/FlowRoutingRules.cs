@@ -5,11 +5,20 @@ namespace Agentstration.Flows;
 /// <summary>Deterministic routing shared by the Worker and the Core that authorizes the selected participant.</summary>
 public static class FlowRoutingRules
 {
-    public static FlowTargetReference Select(RoutingFlowDefinition routing, JsonElement input)
+    public static string ParticipantId(int index) => $"Agent:{index}";
+
+    public static (FlowTargetReference Target, string ParticipantId) SelectParticipant(RoutingFlowDefinition routing, JsonElement input)
     {
         var text = input.GetRawText();
-        return routing.Destinations.FirstOrDefault(destination => Matches(text, destination.Id))
-            ?? routing.Fallback ?? routing.Destinations[0];
+        for (var index = 0; index < routing.Destinations.Count; index++)
+        {
+            var destination = routing.Destinations[index];
+            if (Matches(text, destination.Id)) return (destination, ParticipantId(index));
+        }
+
+        return routing.Fallback is { } fallback
+            ? (fallback, ParticipantId(routing.Destinations.Count))
+            : (routing.Destinations[0], ParticipantId(0));
     }
 
     public static FlowRouterCandidate? Select(RouterFlowStepDefinition router, JsonElement input)

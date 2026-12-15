@@ -12,7 +12,7 @@
     @if (Context.HasPermission(AuthorizationPermissions.ResourcesRead))
     {
         <FormField Label="@T("Select")">
-            <ClearableSelect TValue="Guid?" @bind-Value="selection" @bind-Value:after="LoadSelectedAsync" Disabled="@busy">
+            <ClearableSelect TValue="Guid?" Value="selection" ValueChanged="LoadSelectedAsync" Disabled="@busy">
                 <option value="">@T("New")</option>
                 @foreach (var definition in definitions)
                 {
@@ -23,7 +23,7 @@
         @if (CanEdit)
         {
             <fieldset disabled="@busy">
-                <ResourceIdentityFields @bind-DisplayName="displayName" @bind-DisplayName:after="Changed"
+                <ResourceIdentityFields @key="selection" @bind-DisplayName="displayName" @bind-DisplayName:after="Changed"
                     @bind-TechnicalName="name" @bind-TechnicalName:after="Changed" IsNew="@(saved is null)" />
             </fieldset>
             @foreach (var unit in units)
@@ -57,7 +57,7 @@
         }
         @if (saved is not null)
         {
-            <FormField Label="@T("Version")"><ClearableText @bind-Value="version" Disabled="@busy" /></FormField>
+            <FormField Label="@T("Version")"><ClearableText @bind-Value="version" @bind-Value:after="ClearPublication" Disabled="@busy" /></FormField>
             <FormActions>
                 <button type="button" class="button-secondary" disabled="@(busy || string.IsNullOrWhiteSpace(version))" @onclick="ReadVersionAsync">@T("ReadVersion")</button>
                 @if (CanEdit)
@@ -74,7 +74,7 @@
                     @foreach (var unit in published.Units) { <li><strong>@unit.Definition.Key</strong> · @unit.Definition.Description</li> }
                 </ul>
             </FormSection>
-            <KnowledgeLocalBindings @key="published.Uid" Publication="published" Owner="Owner"
+            <KnowledgeLocalBindings @key="(published.Uid, Owner)" Publication="published" Owner="Owner"
                 CanEdit="@Context.HasPermission(AuthorizationPermissions.ResourcesWrite)" />
         }
     }
@@ -88,10 +88,12 @@
     private ResourceSnapshot<KnowledgeResource>? saved;
     private KnowledgeVersionResource? publication;
     private Guid? selection;
+    private int selectionRevision;
     private string name = "", displayName = "", version = "1.0.0";
     private string? error;
     private bool busy, dirty = true;
     private bool CanEdit => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
+        && selection == saved?.Value.Uid
         && (saved is null || saved.Value.ScopeRef == Owner);
     private bool Complete => !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(displayName)
         && units.All(unit => !string.IsNullOrWhiteSpace(unit.Key) && !string.IsNullOrWhiteSpace(unit.Description)
@@ -117,21 +119,52 @@
         definitions = result;
     }
 
-    private Task LoadSelectedAsync() => ExecuteAsync(async () =>
+    private async Task LoadSelectedAsync(Guid? uid)
     {
+        if (busy) return;
+        var revision = ++selectionRevision;
+        selection = uid;
+        saved = null;
         publication = null;
-        var selected = definitions.SingleOrDefault(value => value.Uid == selection);
-        saved = selected is null ? null : await Client.GetAsync(Address(selected), cancellation.Token);
-        displayName = saved?.Value.Definition.DisplayName ?? "";
-        name = saved?.Value.Name ?? "";
-        units = saved is null ? [new()] : saved.Value.Definition.Units.Select(unit => new UnitDraft
+        error = null;
+        displayName = name = "";
+        units = [new()];
+        dirty = true;
+        if (uid is null) return;
+
+        var selected = definitions.SingleOrDefault(value => value.Uid == uid);
+        if (selected is null)
         {
-            Key = unit.Key, Description = unit.Description, Required = unit.Required,
-            Existing = true, Requirements = unit.Requirements,
-            Operations = string.Join(", ", unit.Requirements.Operations.Select(FormatOperation))
-        }).ToList();
-        dirty = saved is null;
-    });
+            error = T("Error");
+            return;
+        }
+        try
+        {
+            var address = Address(selected);
+            var loaded = await Client.GetAsync(address, cancellation.Token);
+            if (revision != selectionRevision) return;
+            if (loaded.Value.Uid != uid || loaded.Value.ScopeRef != address.ScopeRef || loaded.Value.Address != address.Address)
+            {
+                error = T("Error");
+                return;
+            }
+            saved = loaded;
+            displayName = loaded.Value.Definition.DisplayName;
+            name = loaded.Value.Name;
+            units = loaded.Value.Definition.Units.Select(unit => new UnitDraft
+            {
+                Key = unit.Key, Description = unit.Description, Required = unit.Required,
+                Existing = true, Requirements = unit.Requirements,
+                Operations = string.Join(", ", unit.Requirements.Operations.Select(FormatOperation))
+            }).ToList();
+            dirty = false;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (IsRequestFailure(exception))
+        {
+            if (revision == selectionRevision) error = T("Error");
+        }
+    }
 
     private Task SaveAsync() => ExecuteAsync(async () =>
     {
@@ -169,28 +202,38 @@
         return result;
     }
 
-    private Task PublishAsync() => ExecuteAsync(async () =>
-    {
-        if (saved is not null && CanEdit && !dirty)
-            publication = (await Client.PublishAsync(Address(saved.Value), version.Trim(), saved.ETag, cancellation.Token)).Value;
-    });
+    private void ClearPublication() => publication = null;
+    private Task PublishAsync() => LoadPublicationAsync(publish: true);
+    private Task ReadVersionAsync() => LoadPublicationAsync(publish: false);
 
-    private Task ReadVersionAsync() => ExecuteAsync(async () =>
+    private Task LoadPublicationAsync(bool publish) => ExecuteAsync(async () =>
     {
-        if (saved is not null)
-            publication = (await Client.ReadVersionAsync(Address(saved.Value), version.Trim(), cancellation.Token)).Value;
+        if (saved is null || saved.Value.Uid != selection || publish && (!CanEdit || dirty)) return;
+        publication = null;
+        var address = Address(saved.Value);
+        var result = publish
+            ? await Client.PublishAsync(address, version.Trim(), saved.ETag, cancellation.Token)
+            : await Client.ReadVersionAsync(address, version.Trim(), cancellation.Token);
+        if (result.Value.KnowledgeUid != selection || result.Value.Knowledge != address || result.Value.Version != version.Trim())
+            error = T("Error");
+        else
+            publication = result.Value;
     });
 
     private async Task ExecuteAsync(Func<Task> action)
     {
+        if (busy) return;
         busy = true;
         error = null;
         try { await action(); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or ArgumentException)
+        catch (Exception exception) when (IsRequestFailure(exception))
         { error = T("Error"); }
         finally { busy = false; }
     }
+
+    private static bool IsRequestFailure(Exception exception) => exception is HttpRequestException or AgentstrationApiException
+        or ArgumentException or OperationCanceledException or InvalidOperationException or System.Text.Json.JsonException;
 
     private void Changed() => dirty = true;
     private void Add() { units.Add(new()); Changed(); }

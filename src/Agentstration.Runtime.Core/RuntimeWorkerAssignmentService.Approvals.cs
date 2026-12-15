@@ -10,7 +10,7 @@ public sealed partial class RuntimeWorkerAssignmentService
     {
         var stored = await assignments.GetByTargetExactAsync(scopeRef, target, runId, cancellationToken);
         if (stored?.Value.DeferredBatch is not { } batch) return [];
-        return batch.Calls.Where(work => work.Approval is not null).Select(ToApprovalInput).ToArray();
+        return AvailableApprovals(batch).Select(ToApprovalInput).ToArray();
     }
 
     public async Task<RuntimeToolApprovalInput> RespondToToolInputAsync(ResourceScopeRef scopeRef, string runId, Guid inputId,
@@ -19,7 +19,8 @@ public sealed partial class RuntimeWorkerAssignmentService
         for (var attempt = 0; attempt <= RuntimeDeferredToolProtocol.MaximumCalls; attempt++)
         {
             var stored = await assignments.GetByTargetExactAsync(scopeRef, target, runId, cancellationToken);
-            var work = stored?.Value.DeferredBatch?.Calls.SingleOrDefault(candidate => candidate.Id == inputId);
+            var work = stored?.Value.DeferredBatch is { } batch
+                ? AvailableApprovals(batch).SingleOrDefault(candidate => candidate.Id == inputId) : null;
             if (stored is null || work?.Approval is not { } approval)
                 throw new RuntimeRunValidationException("tool_approval_not_found", "The Tool approval is unavailable for this Run.");
             if (approval.Decision is { } existing)
@@ -39,6 +40,14 @@ public sealed partial class RuntimeWorkerAssignmentService
             }
         }
         throw new RuntimeRunConcurrencyException(runId);
+    }
+
+    private static IEnumerable<RuntimeDeferredToolWork> AvailableApprovals(RuntimeDeferredToolBatch batch)
+    {
+        // Every context contribution is required. Ask for the next one only after its predecessors succeed.
+        var current = batch.Next;
+        return batch.Calls.Where(work => work.Approval is not null
+            && (batch.PreparationKey is null || work.Approval.Decision is not null || work.Id == current?.Id));
     }
 
     private static RuntimeToolApprovalInput ToApprovalInput(RuntimeDeferredToolWork work) =>

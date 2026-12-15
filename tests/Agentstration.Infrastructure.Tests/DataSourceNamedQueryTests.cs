@@ -106,6 +106,33 @@ public sealed class DataSourceNamedQueryTests
             It.IsAny<StorageResolutionContext>(), It.IsAny<StorageDocumentQuery>(), default, null), Times.Once());
     }
 
+    [TestMethod]
+    [TestCategory("Component")]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RequiredContextCannotReuseAnExpiredAcquisitionThroughAPinOrCursor(bool cursor)
+    {
+        var fixture = new Fixture(new() { TimeToLive = TimeSpan.FromDays(1), KeepHistory = true });
+        using var caller = fixture.Enter();
+        var alpha = fixture.Retain("alpha", DateTimeOffset.UnixEpoch);
+        fixture.ReturnPage(alpha, "alpha", next: "provider-next");
+        var draft = await fixture.CreateQueryAsync();
+        await fixture.PublishAsync(draft, "A");
+        var reference = fixture.Reference(draft.Value);
+
+        // A regular query may still read history. The context must respect expiry even
+        // when an exact reference or a valid continuation identifies that same input.
+        var history = await fixture.Queries.ExecuteAsync(reference, new(), null, null, default);
+        Assert.IsNotNull(history.NextCursor);
+        var request = new DataSourceQueryExecutionRequest { Cursor = cursor ? history.NextCursor : null };
+        var pin = cursor ? null : new DataSourceQueryAcquisitionPin(alpha.Name, alpha.Uid);
+        var failure = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() =>
+            fixture.Queries.ExecuteAsync(reference, request, null, pin, false, Guid.NewGuid(), default));
+        Assert.AreEqual("data_source_document_acquisition_unavailable", failure.Code);
+        fixture.Store.Verify(port => port.QueryAsync(It.IsAny<StoreMaterializationReference>(),
+            It.IsAny<StorageResolutionContext>(), It.IsAny<StorageDocumentQuery>(), default, null), Times.Once());
+    }
+
     private sealed class Fixture
     {
         private readonly CurrentRequestContext context = new();
@@ -119,7 +146,7 @@ public sealed class DataSourceNamedQueryTests
         private readonly Guid entitySet = Guid.NewGuid();
         private readonly ResourceScopeRef owner;
 
-        public Fixture()
+        public Fixture(DataSourceAcquisitionPolicy? policy = null)
         {
             owner = ResourceScopeRef.Workspace(caller.WorkspaceId);
             store = new(context);
@@ -131,7 +158,11 @@ public sealed class DataSourceNamedQueryTests
                 ScopeRef = owner,
                 Uid = Guid.NewGuid(),
                 Generation = 1,
-                Definition = new() { DisplayName = "Datasets" }
+                Definition = new()
+                {
+                    DisplayName = "Datasets",
+                    Dataset = policy is null ? null : new(null, new(), null!) { Lifecycle = policy }
+                }
             };
             store.Add(source);
             consumer = new(owner, source.Address);

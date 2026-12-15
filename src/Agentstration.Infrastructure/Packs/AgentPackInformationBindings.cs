@@ -93,7 +93,8 @@ internal sealed class AgentPackInformationBindings(IResourceStore resources, Kno
             operation,
             tool.CallerSchema,
             tool.OutputSchema,
-            tool.RequiresApproval
+            tool.RequiresApproval,
+            tool.Execution.Deferred
         }));
 
     internal static string ProviderContract(KnowledgeVersionResource version, KnowledgeContextProviderPublication provider) =>

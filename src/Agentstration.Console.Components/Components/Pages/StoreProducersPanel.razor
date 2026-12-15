@@ -18,7 +18,8 @@
                     }
                 </p>
                 @if (entry.CanServeStale && entry.State != StoreProducerFreshness.Fresh) { <p>@T("Store.Producer.Fallback")</p> }
-                @if (CanRefresh && entry.Binding.Configuration.Freshness.RefreshOnDemand && entry.State != StoreProducerFreshness.Fresh)
+                @if (CanRefresh && entry.Binding.Configuration.Freshness.RefreshOnDemand
+                    && entry.State is not (StoreProducerFreshness.Fresh or StoreProducerFreshness.Refreshing))
                 {
                     <button type="button" class="button-secondary" disabled="@busy" @onclick="() => RefreshAsync(entry.Binding.Uid)">
                         @T("Store.Producer.Refresh")
@@ -116,17 +117,32 @@
 
     private Task RefreshAsync(Guid id) => ExecuteAsync(async () =>
     {
-        await Client.RefreshProducerAsync(Address, id, cancellation.Token);
+        // A missing response cannot tell us whether the refresh has already published.
+        // Only a new observation can make this command available again.
+        inventory = null;
+        try { await Client.RefreshProducerAsync(Address, id, cancellation.Token); }
+        catch (Exception exception) when (IsTimeout(exception))
+        {
+            failure = T("Store.Producer.Timeout");
+        }
         inventory = await Client.GetProducersAsync(Address, cancellation.Token);
         await OnChanged.InvokeAsync();
     });
 
+    private bool IsTimeout(Exception exception) => !cancellation.IsCancellationRequested && exception is
+        OperationCanceledException or AgentstrationApiException
+        {
+            StatusCode: System.Net.HttpStatusCode.RequestTimeout or System.Net.HttpStatusCode.GatewayTimeout
+        };
+
     private async Task ExecuteAsync(Func<Task> action)
     {
+        if (busy) return;
         busy = true;
         failure = null;
         try { await action(); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (IsTimeout(exception)) { failure = T("Store.Producer.Timeout"); }
         catch (AgentstrationApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Conflict)
         { failure = T("Store.Producer.Conflict"); }
         catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException)

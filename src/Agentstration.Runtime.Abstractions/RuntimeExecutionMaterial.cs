@@ -173,6 +173,11 @@ public interface IRuntimeExecutionMaterialResolver
         Task.FromResult<IReadOnlyList<RuntimeToolReference>>([]);
 
     Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken);
+
+    /// <summary>Revalidate the assigned Run's protected origin and current authority for a checkpoint or Artifact.</summary>
+    Task ValidateAccessAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken) =>
+        ResolveAsync(assignment, cancellationToken);
+
     Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(
         RuntimeWorkerAssignment assignment,
         string flowRunId,

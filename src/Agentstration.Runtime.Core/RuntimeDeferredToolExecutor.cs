@@ -126,6 +126,10 @@ public sealed class RuntimeDeferredToolExecutor(
             var available = provider is null ? agent.Tools : [provider.Tool];
             var tool = available.Single(value => value.Id == claim.ToolId
                 && value.Uid == claim.ToolUid && value.Generation == claim.ToolGeneration);
+            if (provider is null && (tool.Execution is not { } policy || policy.Deferred != claim.Deferred
+                || policy.AttemptTimeout != claim.AttemptTimeout || policy.TotalTimeout != claim.TotalTimeout
+                || tool.RequiresApproval != (claim.Approval is not null)))
+                throw new RuntimeExecutionMaterialException("deferred_tool_policy_changed", "The suspended Tool execution policy has changed.");
             if (tool.RequiresApproval)
             {
                 if (claim.Approval?.Decision is not { Approved: true } decision)

@@ -54,17 +54,21 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
             new(new("AdministrativeScope", owner.TargetId ?? instance.Value), request.BindingUid, [], null, null));
     }
 
+    public Task<StoreBindingPreview> PreviewAsync(StoreBindingSelection selection, ResourceScopeRef owner,
+        ResourceNamespace ns, StoreBindingResolutionContext context, CancellationToken ct) =>
+        PreviewAsync(selection, owner, ns, context, null, ct);
+
     public async Task<StoreBindingPreview> PreviewAsync(StoreBindingSelection selection, ResourceScopeRef owner,
-        ResourceNamespace ns, StoreBindingResolutionContext context, CancellationToken ct)
+        ResourceNamespace ns, StoreBindingResolutionContext context, StoreUseLease? continuation, CancellationToken ct)
     {
-        var (preview, _, _) = await EvaluateAsync(selection, owner, ns, context, ct);
+        var (preview, _, _) = await EvaluateAsync(selection, owner, ns, context, continuation, ct);
         return preview;
     }
 
     public async Task<StoreResource> ResolveAsync(StoreBindingSelection selection, ResourceScopeRef owner,
         ResourceNamespace ns, StoreBindingResolutionContext context, string displayName, CancellationToken ct)
     {
-        var (preview, key, profile) = await EvaluateAsync(selection, owner, ns, context, ct);
+        var (preview, key, profile) = await EvaluateAsync(selection, owner, ns, context, null, ct);
         var target = preview.Target;
         var current = await resources.GetExactAsync<StoreResource>(target, ct);
         if (preview.Borrows)
@@ -91,7 +95,7 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
             var permission = await access.EvaluateAsync(new(current.Value.Uid, owner, current.Value.Namespace,
                 current.Value.Kind, current.Value.Generation), owner, ResourceAccessAction.Use, ct);
             if (!permission.Allowed) throw BorrowUnavailable();
-            return await ObserveReadyAsync(current.Value, key.Installation, profile, ct);
+            return (await ReconcileAsync(current, key.Installation, profile, ct)).Value;
         }
 
         var reconciled = await scopes.WriteAsync(current.Value, owner, AuthorizationPermissions.ResourcesWrite,
@@ -121,6 +125,9 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
             consumer.ConsumerScopeRef, ResourceAccessAction.Use, ct);
         if (!permission.Allowed || store.Provisioning?.RequiresEnsure != true)
             throw BorrowUnavailable();
+        if (target.OperationLeaseUid is { } grant && !store.Provisioning.UseLeases.Any(lease =>
+            lease.GrantUid == grant && lease.ExecutionScope is null && lease.ExpiresAt > clock.GetUtcNow()))
+            throw BorrowUnavailable();
         var identity = await installation.ReadAsync(ct);
         var profile = (await profiles.ResolveAsync(store.Definition.ProfileVersion!, consumer, ct)).Snapshot;
         if (HasInspection(profile) && await allocation.InspectAsync(identity, store, profile, ct) != StoreAllocationObservation.Ready)
@@ -129,12 +136,13 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
     }
 
     private async Task<(StoreBindingPreview Preview, InstanceResolutionKey Key, StoreProfileSnapshot Profile)> EvaluateAsync(
-        StoreBindingSelection selection, ResourceScopeRef owner, ResourceNamespace ns, StoreBindingResolutionContext context, CancellationToken ct)
+        StoreBindingSelection selection, ResourceScopeRef owner, ResourceNamespace ns, StoreBindingResolutionContext context,
+        StoreUseLease? continuation, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(selection);
         if ((selection.Existing is null) == (selection.Profile is null))
             throw new StoreException("store_binding_choice_invalid", "Choose one existing Store or one exact published profile.");
-        var key = StoreBindingIdentity.Resolve(await installation.ReadAsync(ct), owner, selection.Policy, context);
+        var key = StoreBindingIdentity.Resolve(await installation.ReadAsync(ct), owner, selection.Policy, context, ns);
         var consumer = new ResourceAddress(ns, StoreResourceKinds.Store, StoreBindingIdentity.AddressName(key));
         if (selection.Existing is { } existing)
         {
@@ -153,6 +161,7 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
                 owner, ResourceAccessAction.Use, ct);
             if (!permission.Allowed)
                 throw BorrowUnavailable();
+            RequireAdmission(scoped?.Policy, scoped, continuation);
             var reference = store.Definition.ProfileVersion!;
             var profile = await profiles.ResolveAsync(reference, new(owner, consumer), ct);
             return (new(existing.Address, store.Uid, true, reference), key, profile.Snapshot);
@@ -168,7 +177,15 @@ public sealed class StoreBindingService(IInstallationIdentity installation, Stor
             && (present.Provisioning?.ResolutionKey != key || present.Provisioning.Policy != selection.Policy
                 || present.Definition.ProfileVersion != selected))
             throw new StoreException("store_binding_conflict", "This Store reservation uses a different profile or policy.", 409);
+        RequireAdmission(selection.Policy, reserved?.Value.Provisioning, continuation);
         return (new(target, reserved?.Value.Uid, false, selected), key, snapshot);
+    }
+
+    private void RequireAdmission(StoreBindingPolicy? policy, StoreProvisioningIntent? intent, StoreUseLease? continuation)
+    {
+        if (policy?.IsExpired(clock.GetUtcNow()) == true
+            && (continuation is not { ExecutionScope: not null } || intent?.UseLeases.Contains(continuation) != true))
+            throw StoreBindingPolicy.Expired();
     }
 
     private static StoredResource<StoreResource> RequireBorrowed(BorrowedStoreReference target, StoredResource<StoreResource>? stored)
