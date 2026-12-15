@@ -22,16 +22,21 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
     [TestMethod]
     public async Task SamePackPublishesExactContractsAgainstDifferentLocalStorages()
     {
-        await using var first = Factory();
-        await using var second = Factory();
-        using var firstClient = first.CreateClient();
-        using var secondClient = second.CreateClient();
-        var storageA = await ConfigureStorageAsync(firstClient, "documentation-a");
-        var storageB = await ConfigureStorageAsync(secondClient, "documentation-b");
-        var profile = await SelectTypeAsync(firstClient, storageA);
-        var archive = Archive(profile.Type);
+        PackArchive archive;
+        StorageRevisionReference storageA;
+        (StoreProfileVersionResource Store, KnowledgeVersionResource Knowledge) firstPublications;
+        await using (var first = Factory())
+        {
+            using var client = first.CreateClient();
+            storageA = await ConfigureStorageAsync(client, "documentation-a");
+            var profile = await SelectTypeAsync(client, storageA);
+            archive = Archive(profile.Type);
+            firstPublications = await InstallAsync(first.Services, archive, storageA);
+        }
 
-        var firstPublications = await InstallAsync(first.Services, archive, storageA);
+        await using var second = Factory();
+        using var secondClient = second.CreateClient();
+        var storageB = await ConfigureStorageAsync(secondClient, "documentation-b");
         var secondPublications = await InstallAsync(second.Services, archive, storageB);
 
         Assert.AreEqual(storageA.StorageUid, firstPublications.Store.Snapshot.Storage.StorageUid);

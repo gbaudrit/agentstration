@@ -4,17 +4,25 @@ using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
 using Agentstration.Stores;
+using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Agentstration.Management.Tests;
 
 [TestClass]
-public sealed class KnowledgeDefinitionApiTests : ModelManagementApiTestBase
+public sealed partial class KnowledgeApiTests : ModelManagementApiTestBase
 {
+    private static WebApplicationFactory<Program> host = null!;
+
+    [ClassInitialize]
+    public static void InitializeHost(TestContext _) => host = Factory();
+
+    [ClassCleanup]
+    public static async Task DisposeHostAsync() => await host.DisposeAsync();
+
     [TestMethod]
     public async Task PublicationsKeepPortableUnitsAndTheirStableIdentitiesAcrossDefinitionEdits()
     {
-        await using var factory = Factory();
-        using var client = factory.CreateClient();
+        using var client = host.CreateClient();
         SelectConsoleContext(client, ResourceScopeRef.Instance);
         var documentation = new KnowledgeUnitDefinition("documentation", "Project documentation", true, new([]));
         var preferences = new KnowledgeUnitDefinition("preferences", "User preferences", false,
@@ -28,7 +36,7 @@ public sealed class KnowledgeDefinitionApiTests : ModelManagementApiTestBase
             new CreateKnowledgeRequest("development-project", definition, ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
         var originalResource = (await created.Content.ReadFromJsonAsync<KnowledgeResource>())!;
-        using var firstResponse = await PublishAsync(client, "1.0.0", created.Headers.ETag!.ToString());
+        using var firstResponse = await PublishAsync(client, "development-project", "1.0.0", created.Headers.ETag!.ToString());
         Assert.AreEqual(HttpStatusCode.Created, firstResponse.StatusCode, await firstResponse.Content.ReadAsStringAsync());
         var first = (await firstResponse.Content.ReadFromJsonAsync<KnowledgeVersionResource>())!;
         Assert.AreEqual(originalResource.Uid, first.KnowledgeUid);
@@ -41,7 +49,7 @@ public sealed class KnowledgeDefinitionApiTests : ModelManagementApiTestBase
         request.Headers.IfMatch.Add(created.Headers.ETag!);
         using var response = await client.SendAsync(request);
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
-        using var secondResponse = await PublishAsync(client, "2.0.0", response.Headers.ETag!.ToString());
+        using var secondResponse = await PublishAsync(client, "development-project", "2.0.0", response.Headers.ETag!.ToString());
         Assert.AreEqual(HttpStatusCode.Created, secondResponse.StatusCode, await secondResponse.Content.ReadAsStringAsync());
         var second = (await secondResponse.Content.ReadFromJsonAsync<KnowledgeVersionResource>())!;
         Assert.AreNotEqual(first.Uid, second.Uid);
@@ -52,10 +60,10 @@ public sealed class KnowledgeDefinitionApiTests : ModelManagementApiTestBase
         Assert.AreEqual("Project documentation", retained!.Units.Single(unit => unit.Definition.Key == documentation.Key).Definition.Description);
     }
 
-    private static async Task<HttpResponseMessage> PublishAsync(HttpClient client, string version, string etag)
+    private static async Task<HttpResponseMessage> PublishAsync(HttpClient client, string name, string version, string etag)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post,
-            $"/api/knowledge/development-project/versions/{version}?scopeRef=%2Finstance");
+            $"/api/knowledge/{name}/versions/{version}?scopeRef=%2Finstance");
         request.Headers.TryAddWithoutValidation("If-Match", etag);
         return await client.SendAsync(request);
     }
@@ -63,8 +71,7 @@ public sealed class KnowledgeDefinitionApiTests : ModelManagementApiTestBase
     [TestMethod]
     public async Task LocalBindingReportsMissingRequiredUnitAndRejectsPrivateOrUnknownTargets()
     {
-        await using var factory = Factory();
-        using var client = factory.CreateClient();
+        using var client = host.CreateClient();
         SelectConsoleContext(client, ResourceScopeRef.Instance);
         var definition = new KnowledgeDefinition("Projects",
         [
@@ -72,9 +79,9 @@ public sealed class KnowledgeDefinitionApiTests : ModelManagementApiTestBase
             new("preferences", "Optional preferences", false, new([]))
         ]);
         using var created = await client.PostAsJsonAsync("/api/knowledge",
-            new CreateKnowledgeRequest("development-project", definition, ResourceScopeRef.Instance));
+            new CreateKnowledgeRequest("binding-project", definition, ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
-        using var published = await PublishAsync(client, "1.0.0", created.Headers.ETag!.ToString());
+        using var published = await PublishAsync(client, "binding-project", "1.0.0", created.Headers.ETag!.ToString());
         var version = (await published.Content.ReadFromJsonAsync<KnowledgeVersionResource>())!;
         var policy = new StoreBindingPolicy(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.PerInitiatorIdentity);
         var binding = new KnowledgeBindingDefinition(KnowledgeDefinitionService.Reference(version), policy, []);

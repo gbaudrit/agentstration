@@ -11,14 +11,12 @@ using Agentstration.Stores;
 
 namespace Agentstration.Management.Tests;
 
-[TestClass]
-public sealed class KnowledgeInstanceApiTests : ModelManagementApiTestBase
+public sealed partial class KnowledgeApiTests
 {
     [TestMethod]
     public async Task IsolatedLaunchesConvergeAndCanBorrowTheSameCommonStore()
     {
-        await using var factory = Factory();
-        using var client = factory.CreateClient();
+        using var client = host.CreateClient();
         SelectConsoleContext(client, ResourceScopeRef.Instance);
         var profile = await CreateProfileAsync(client);
         using var common = await client.PostAsJsonAsync("/api/stores/bindings",
