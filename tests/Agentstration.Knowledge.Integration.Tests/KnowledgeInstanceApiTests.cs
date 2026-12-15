@@ -23,9 +23,10 @@ public sealed partial class KnowledgeApiTests
             new ManualStoreBindingRequest(Guid.NewGuid(), "Common documentation", Profile: profile, ScopeRef: ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.OK, common.StatusCode, await common.Content.ReadAsStringAsync());
         var borrowed = (await common.Content.ReadFromJsonAsync<StoreResource>())!;
+        var read = new StoreOperationRequirement("read_text", "asc.content/1", "1.0.0");
         var definition = new KnowledgeDefinition("Projects",
         [
-            new("documentation", "Common documentation", true, new([])),
+            new("documentation", "Common documentation", true, new([read])),
             new("observations", "Observations specific to the launch", true, new([], InitiatorIsolationMode.PerInitiatorRun)),
             new("optional", "Optional material", false, new([]))
         ]);
@@ -80,6 +81,25 @@ public sealed partial class KnowledgeApiTests
         using var unchanged = await client.SendAsync(update);
         Assert.AreEqual(HttpStatusCode.OK, unchanged.StatusCode);
         Assert.AreEqual(bind.Headers.ETag, unchanged.Headers.ETag);
+        Assert.AreEqual(first.Uid, (await ResolveReadyAsync(client, "launch-one")).Uid);
+
+        using var revise = new HttpRequestMessage(HttpMethod.Put, "/api/knowledge-bindings/project-local?scopeRef=%2Finstance")
+        { Content = JsonContent.Create(binding with { Units = [binding.Units[0] with { Operations = [read] }, binding.Units[1]] }) };
+        revise.Headers.IfMatch.Add(unchanged.Headers.ETag!);
+        using var revised = await client.SendAsync(revise);
+        Assert.AreEqual(HttpStatusCode.OK, revised.StatusCode);
+        using var needsAdoption = await LaunchAsync(client, "launch-one");
+        Assert.AreEqual(HttpStatusCode.Conflict, needsAdoption.StatusCode);
+
+        var instanceAddress = $"/api/knowledge-bindings/project-local/instances/{first.Address.Name}?scopeRef=%2Finstance";
+        using var selected = await client.GetAsync(instanceAddress);
+        Assert.AreEqual(HttpStatusCode.OK, selected.StatusCode);
+        using var adoption = new HttpRequestMessage(HttpMethod.Post,
+            $"/api/knowledge-bindings/project-local/instances/{first.Address.Name}/adoption?scopeRef=%2Finstance");
+        adoption.Headers.IfMatch.Add(selected.Headers.ETag!);
+        using var adopted = await client.SendAsync(adoption);
+        Assert.AreEqual(HttpStatusCode.OK, adopted.StatusCode);
+        Assert.AreEqual(first.Uid, (await adopted.Content.ReadFromJsonAsync<KnowledgeInstanceView>())!.Uid);
         Assert.AreEqual(first.Uid, (await ResolveReadyAsync(client, "launch-one")).Uid);
 
         var retirement = $"/api/stores/{borrowed.Name}/retirement?scopeRef=%2Finstance";

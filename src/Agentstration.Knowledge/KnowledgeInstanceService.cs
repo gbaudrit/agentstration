@@ -107,18 +107,33 @@ public sealed class KnowledgeInstanceService(IInstallationIdentity installation,
         }
     }
 
-    public async Task<StoredResource<KnowledgeInstanceResource>> AdoptAsync(ScopedResourceAddress bindingAddress, string instanceName,
-        string? etag, CancellationToken ct)
+    public async Task<StoredResource<KnowledgeInstanceResource>> GetForAdoptionAsync(ScopedResourceAddress bindingAddress,
+        string instanceName, CancellationToken ct)
+    {
+        var (_, instance) = await GetOwnedAsync(bindingAddress, instanceName, ct);
+        return await scopes.WriteAsync(instance.Value, bindingAddress.ScopeRef, AuthorizationPermissions.ResourcesWrite,
+            _ => Task.FromResult(instance), ct);
+    }
+
+    private async Task<(KnowledgeBindingResource Binding, StoredResource<KnowledgeInstanceResource> Instance)> GetOwnedAsync(
+        ScopedResourceAddress bindingAddress, string instanceName, CancellationToken ct)
     {
         var binding = (await bindings.GetAsync(bindingAddress, ct)).Value;
         var address = new ScopedResourceAddress(bindingAddress.ScopeRef, bindingAddress.Namespace, KnowledgeKinds.Instance, instanceName);
         var stored = await resources.GetExactAsync<KnowledgeInstanceResource>(address, ct);
         if (stored is null || stored.Value.Binding != bindingAddress || stored.Value.ResolutionKey.BindingUid != binding.Uid)
             throw Error("knowledge_instance_not_found", "The binding does not own this instance.");
+        return (binding, stored);
+    }
+
+    public async Task<StoredResource<KnowledgeInstanceResource>> AdoptAsync(ScopedResourceAddress bindingAddress, string instanceName,
+        string? etag, CancellationToken ct)
+    {
+        var (binding, stored) = await GetOwnedAsync(bindingAddress, instanceName, ct);
         if (etag is null || stored.ETag != etag)
             throw new ResourceConcurrencyException("Refresh the Knowledge instance before adoption.");
 
-        return await scopes.WriteAsync(stored.Value, address.ScopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
+        return await scopes.WriteAsync(stored.Value, bindingAddress.ScopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
         {
             var instance = stored.Value;
             var (version, readiness) = await bindings.ValidateAsync(binding, token);
@@ -132,7 +147,7 @@ public sealed class KnowledgeInstanceService(IInstallationIdentity installation,
                     || previous.StoreProfile != unit.StoreProfile || previous.StorePolicy != unit.StorePolicy))
                 throw Error("knowledge_instance_conflict", "This adoption would change an established target or partition.");
             if (instance.BindingGeneration == binding.Generation) return stored;
-            return await resources.PutExactAsync(address.ScopeRef, instance with
+            return await resources.PutExactAsync(bindingAddress.ScopeRef, instance with
             {
                 Configuration = binding.Definition,
                 BindingGeneration = binding.Generation,

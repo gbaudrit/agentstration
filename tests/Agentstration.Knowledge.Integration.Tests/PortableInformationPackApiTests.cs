@@ -4,7 +4,6 @@ using System.Text.Json;
 using Agentstration.Api.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Storage;
-using Agentstration.Infrastructure.Packs;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Packs;
@@ -40,7 +39,7 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
             var installed = await packs.GetAsync(identity, default);
             Assert.AreEqual(InstalledPackState.Installed, installed!.Value.Definition.State);
             Assert.HasCount(2, installed.Value.Definition.ManagedResources);
-            var catalog = first.Services.GetRequiredService<WorkspacePackResourceCatalog>();
+            var catalog = first.Services.GetRequiredService<IPackWorkspaceResourceCatalog>();
             var bindings = new Dictionary<ResourceAddress, string> { [storageA.Storage.Address] = "documentation-storage" };
             var exported = new List<PackResourceDocument>();
             foreach (var document in archive.Resources)

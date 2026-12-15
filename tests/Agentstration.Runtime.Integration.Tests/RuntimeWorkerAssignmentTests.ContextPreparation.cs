@@ -21,7 +21,11 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var firstWorker = await fixture.ClaimRequiredAsync();
         var empty = JsonSerializer.SerializeToElement(new { });
         var tool = new RuntimeExecutionToolMaterial("reference", ResourceNamespace.Default, "reference", null, empty, null, true,
-            "fixture-provider", ResourceNamespace.Default, "reference") { Uid = Guid.NewGuid(), Generation = 1 };
+            "fixture-provider", ResourceNamespace.Default, "reference")
+        {
+            Uid = Guid.NewGuid(),
+            Generation = 1
+        };
         var agent = new RuntimeExecutionAgentMaterial("agent-material", "review", Guid.NewGuid(), "reviewer", 1, "revision",
             "definition", "maf", "Review", "", "", "test-model", ResourceNamespace.Default, [])
         {

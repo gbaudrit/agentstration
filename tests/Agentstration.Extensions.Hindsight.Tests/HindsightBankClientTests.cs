@@ -1,15 +1,15 @@
+using System.Net.Http.Json;
 using System.Net;
 using System.Security.Claims;
-using Agentstration.Aep.AspNetCore;
-using Agentstration.Asc.Aep;
-using Microsoft.AspNetCore.Http;
-using ModelContextProtocol.Protocol;
-using ModelContextProtocol.Server;
-using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
+using Agentstration.Aep.AspNetCore;
 using Agentstration.Asc.Abstractions;
+using Agentstration.Asc.Aep;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 
 namespace Agentstration.Extensions.Hindsight.Tests;
 
@@ -56,7 +56,8 @@ public sealed class HindsightBankClientTests
             {
                 Storage = request.OperationSelection!.Storage with { BindingDigest = "sha256:" + new string('a', 64) },
                 StoreType = new(HindsightContracts.Store.Id, type.Version, AepStoreTypeProtocol.Digest(type)),
-                Profile = AscStoreLifecycle.Profile, ProfileVersion = "1.0.0"
+                Profile = AscStoreLifecycle.Profile,
+                ProfileVersion = "1.0.0"
             }
         };
         var lease = await bindings.ConfigureAsync(request, caller, default);
