@@ -295,7 +295,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [changes, build]
     if: needs.changes.outputs.dotnet == 'true'
-    timeout-minutes: 30
+    # The other group runs the remaining hosted modules sequentially.
+    timeout-minutes: ${{ matrix.group == 'other' && 40 || 30 }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -359,7 +360,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [changes, build]
     if: needs.changes.outputs.dotnet == 'true'
-    timeout-minutes: 20
+    # Shard A also collects coverage for the full Fast lane.
+    timeout-minutes: ${{ matrix.shard == 'a' && 30 || 20 }}
     strategy:
       fail-fast: false
       matrix:
