@@ -425,3 +425,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 313. [ADR-0313 — Store producers govern context freshness](0313-store-producers-govern-context-freshness.md)
 
 314. [ADR-0314 — Core preserves instance identity and delegation](0314-core-preserves-instance-identity-and-delegation.md)
+
+315. [ADR-0315 — Governed Store reads and Projection output retirement](0315-governed-store-reads-and-projection-output-retirement.md)
