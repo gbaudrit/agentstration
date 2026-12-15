@@ -92,9 +92,19 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
         };
         var profile = Document(StoreProfileKinds.Definition, "planned-documentation", settings);
         var profileHandler = handlers.Single(handler => handler.Kind == profile.Kind);
-        var invalid = profile with { Definition = JsonSerializer.SerializeToElement(
-            new { settings.displayName, settings.storage, settings.storeType, settings.storeTypeVersion, settings.operations,
-                options = new { unknown = true }, settings.publish }, JsonSerializerOptions.Web) };
+        var invalid = profile with
+        {
+            Definition = JsonSerializer.SerializeToElement(new
+            {
+                settings.displayName,
+                settings.storage,
+                settings.storeType,
+                settings.storeTypeVersion,
+                settings.operations,
+                options = new { unknown = true },
+                settings.publish
+            }, JsonSerializerOptions.Web)
+        };
         var invalidProfile = await Assert.ThrowsExactlyAsync<StoreException>(() => profileHandler.PlanAsync(invalid, context, plan, default));
         Assert.AreEqual("store_profile_options_invalid", invalidProfile.Code);
         Assert.AreEqual(BootstrapResourceDisposition.Create, (await profileHandler.PlanAsync(profile, context, plan, default)).Disposition);
@@ -121,8 +131,13 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
     }
 
     private static BootstrapResourceDocument Document<T>(string kind, string name, T definition) =>
-        new() { ApiVersion = ResourceApiVersions.CoreV1, Kind = kind, Metadata = new() { Name = name },
-            Definition = JsonSerializer.SerializeToElement(definition, JsonSerializerOptions.Web) };
+        new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = kind,
+            Metadata = new() { Name = name },
+            Definition = JsonSerializer.SerializeToElement(definition, JsonSerializerOptions.Web)
+        };
 
     private static async Task<(StoreProfileVersionResource Store, KnowledgeVersionResource Knowledge)> InstallAsync(
         IServiceProvider services, PackArchive archive, StorageRevisionReference storage)

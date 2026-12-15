@@ -178,7 +178,7 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                         var storage = Address(target, profile.Storage, StorageResourceKinds.Storage);
                         var configured = (await resources.GetExactAsync<StorageResource>(storage, ct))?.Value;
                         var localStorage = configured?.Definition.Type.Type is
-                            { ScopeRef: { } scope, Name: StoragePlatformResourceProvisioner.LocalTypeName } type
+                        { ScopeRef: { } scope, Name: StoragePlatformResourceProvisioner.LocalTypeName } type
                             && scope == ResourceScopeRef.Instance && (type.Namespace ?? ResourceNamespace.Default) == ResourceNamespace.Default;
                         if (localStorage || (storage.ScopeRef == owner.ScopeRef
                             && planned.TryGetDocument(storage.Kind, storage.Name, storage.Namespace.Value, out var storageDocument)
