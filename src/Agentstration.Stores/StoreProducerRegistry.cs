@@ -70,7 +70,7 @@ public sealed class StoreProducerRegistry(StoreService stores, IResourceStore re
                     throw new StoreException("store_producer_mapping_incompatible", "The published mapping targets a different model or EntitySet.");
                 await provider.CheckAsync(new(store, model, set), new(address.ScopeRef, store.Address), token);
             }
-            var binding = previous?.Configuration == input ? previous : new(id, input);
+            var binding = previous?.Configuration == input ? previous with { AutomaticallyReserved = false } : new(id, input);
             return await resources.PutExactAsync(address.ScopeRef, store with { Producers = [.. other, binding] }, etag, false, token);
         }, ct);
     }

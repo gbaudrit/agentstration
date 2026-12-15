@@ -33,13 +33,16 @@ internal sealed class StructuredContentIngestion(
         var binding = StoreProducerRegistry.DemandWrite(target.Space, producer, design.EntitySetUid, design.Materialization);
         await RequireWriteAsync(ct);
         var producerRevision = binding?.Configuration.Producer;
-        if (producerRevision is null && producer.Kind is "DataSource" or "Projection")
+        if ((producerRevision is null || binding?.AutomaticallyReserved == true) && producer.Kind is "DataSource" or "Projection")
         {
             Resource? definition = producer.Kind == DataSourceResourceKinds.DataSource
                 ? (await resources.GetExactAsync<DataSourceResource>(producer, ct))?.Value
                 : (await resources.GetExactAsync<ProjectionResource>(producer, ct))?.Value;
             if (definition is not null)
+            {
+                if (producerRevision is { } reserved && reserved.Uid != definition.Uid) throw ProducerChanged();
                 producerRevision = new(producer, definition.Uid, definition.Generation);
+            }
         }
         if (producerRevision is not null)
             await StoreProducerRegistry.RequireProducerAsync(identities, access, producerRevision, consumer, ct);
@@ -283,19 +286,29 @@ internal sealed class StructuredContentIngestion(
             var current = await spaces.GetAsync(address.ScopeRef, address.Namespace, address.Name, ct);
             if (current.Value.Uid != plan.Destination.Uid) throw ProducerChanged();
             var binding = StoreProducerRegistry.DemandWrite(current.Value, plan.Producer, plan.EntitySetUid, plan.Materialization);
+            IReadOnlyList<StoreProducerBinding> producers;
             if (binding is not null)
             {
-                if (binding.Configuration.Producer != exact) throw ProducerChanged();
-                return;
+                var pinned = binding.Configuration.Producer;
+                if (pinned == exact) return;
+                if (!binding.AutomaticallyReserved || pinned.Uid != exact.Uid || pinned.Generation >= exact.Generation)
+                    throw ProducerChanged();
+                await StoreProducerRegistry.RequireProducerAsync(identities, access, exact, consumer, ct);
+                var adopted = new StoreProducerBinding(binding.Uid, binding.Configuration with { Producer = exact })
+                { AutomaticallyReserved = true };
+                producers = current.Value.Producers.Select(item => item.Uid == binding.Uid ? adopted : item).ToArray();
             }
-
-            // The first production can reserve a new Store. Detaching a producer requires a new explicit binding.
-            if (current.Value.RequiresExplicitProducerBinding || address.ScopeRef != consumer) throw ProducerChanged();
-            var reserved = new StoreProducerBinding(Guid.NewGuid(), new(exact,
-                new(plan.Materialization is null ? null : plan.EntitySetUid), new(TimeSpan.FromHours(1), false), plan.Materialization));
+            else
+            {
+                // Detachment requires a new explicit binding, even when the Store is otherwise empty.
+                if (current.Value.RequiresExplicitProducerBinding || address.ScopeRef != consumer) throw ProducerChanged();
+                producers = [new StoreProducerBinding(Guid.NewGuid(), new(exact,
+                    new(plan.Materialization is null ? null : plan.EntitySetUid), new(TimeSpan.FromHours(1), false), plan.Materialization))
+                { AutomaticallyReserved = true }];
+            }
             try
             {
-                await resources.PutExactAsync(address.ScopeRef, current.Value with { Producers = [reserved] }, current.ETag, false, ct);
+                await resources.PutExactAsync(address.ScopeRef, current.Value with { Producers = producers }, current.ETag, false, ct);
                 return;
             }
             catch (ResourceConcurrencyException) when (attempt < 5) { }

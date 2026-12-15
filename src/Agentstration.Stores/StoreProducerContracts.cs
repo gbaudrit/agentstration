@@ -13,7 +13,10 @@ public sealed record StoreProducerPublication(Guid ExecutionUid, string Referenc
     DateTimeOffset PublishedAt);
 
 public sealed record StoreProducerBinding(Guid Uid, StoreProducerBindingInput Configuration, StoreProducerPublication? Publication = null,
-    string? Failure = null, DateTimeOffset? RetryAfter = null, Guid? RefreshUid = null);
+    string? Failure = null, DateTimeOffset? RetryAfter = null, Guid? RefreshUid = null)
+{
+    public bool AutomaticallyReserved { get; init; }
+}
 
 public enum StoreProducerFreshness { Unknown, Fresh, Stale, Refreshing, Failed }
 public sealed record StoreProducerStatus(StoreProducerBinding Binding, StoreProducerFreshness State, bool CanServeStale);

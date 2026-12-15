@@ -45,7 +45,11 @@ public sealed partial class PackManagementService
             var token = await handler.GetVersionTokenAsync(resource.Namespace, resource.Name, cancellationToken);
             if (token is null) continue;
             if (!string.Equals(token, resource.VersionToken, StringComparison.Ordinal))
-                throw new PackResourceModifiedException(resource.Kind, resource.Name);
+            {
+                var error = new PackResourceModifiedException(resource.Kind, resource.Name);
+                await RecordUninstallFailureAsync(installed, installed.Value.Definition.ManagedResources, error);
+                throw error;
+            }
             await handler.ValidateRemovalAsync(resource, removalOptions, cancellationToken);
         }
 
@@ -76,14 +80,20 @@ public sealed partial class PackManagementService
         }
         catch (Exception exception)
         {
-            _ = await UpdateAsync(installed, installed.Value.Definition with
-            {
-                State = InstalledPackState.Degraded,
-                ManagedResources = remaining.ToArray(),
-                ErrorCode = "pack_uninstallation_failed",
-                ErrorMessage = exception.Message
-            }, ProvisioningState.Failed, CancellationToken.None);
+            await RecordUninstallFailureAsync(installed, remaining.ToArray(), exception);
             throw;
         }
+    }
+
+    private async Task RecordUninstallFailureAsync(StoredResource<InstalledPackResource> installed,
+        IReadOnlyList<ManagedPackResource> remaining, Exception error)
+    {
+        _ = await UpdateAsync(installed, installed.Value.Definition with
+        {
+            State = InstalledPackState.Degraded,
+            ManagedResources = remaining,
+            ErrorCode = "pack_uninstallation_failed",
+            ErrorMessage = error.Message
+        }, ProvisioningState.Failed, CancellationToken.None);
     }
 }

@@ -1,11 +1,13 @@
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
+using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas;
+using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
 
 namespace Agentstration.Infrastructure.Bootstrap;
@@ -43,7 +45,12 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
             planning.Register(Kind, owner.Name, owner.Namespace.Value, resource);
             return new(BootstrapResourceDisposition.Skip);
         }
-        return WorkspaceBootstrapResource.Created(planning, Kind, owner.Name, owner.Namespace, resource);
+        planning.Register(Kind, owner.Name, owner.Namespace.Value, resource);
+        return definition is null
+            ? new(BootstrapResourceDisposition.Create, [new(Kind, owner.Name, BootstrapResourceDisposition.Create,
+                declaration.ToolOffers is { Count: > 0 } ? "bootstrap_knowledge_binding_tool_contract_pending"
+                    : "bootstrap_resource_dependency_pending")])
+            : new(BootstrapResourceDisposition.Create);
     }
 
     public async Task<BootstrapResourceApplyResult> ApplyAsync(BootstrapResourceDocument resource,
@@ -51,11 +58,14 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
     {
         var (owner, declaration) = Read(resource, operation);
         var definition = await ResolveAsync(owner, declaration, null, ct) ?? throw Invalid("dependency_missing");
-        var (_, status) = await bindings.ValidateAsync(CreateCandidate(owner, definition), ct);
+        var candidate = CreateCandidate(owner, definition);
+        var (_, status) = await bindings.ValidateAsync(candidate, ct);
         if (!status.CanInstantiate) throw Invalid("required_unit_missing");
         var existing = await resources.GetExactAsync<KnowledgeBindingResource>(owner, ct);
         if (existing is not null && !Same(existing.Value.Definition, definition))
             return BootstrapResourceApplyResult.Conflict;
+        if (existing is null && declaration.ToolOffers is { } pendingOffer)
+            _ = ChooseOffers(await offers.PreviewAsync(candidate, ct), pendingOffer);
         var stored = existing ?? await bindings.CreateAsync(new(owner.Name, definition, owner.ScopeRef, owner.Namespace), ct);
         if (declaration.ToolOffers is { } choices)
         {
@@ -163,10 +173,25 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                     if (!selection.Operations.All(profile.Operations.Contains)
                         || !profile.Operations.Any(operation => operation is { Profile: "asc.store/1", Operation: "store.ensure" }))
                         throw Invalid("profile_capability_unavailable");
+                    if (declaration.ToolOffers?.Any(offer => offer.Unit == selection.Unit) == true)
+                    {
+                        var storage = Address(target, profile.Storage, StorageResourceKinds.Storage);
+                        var configured = (await resources.GetExactAsync<StorageResource>(storage, ct))?.Value;
+                        var localStorage = configured?.Definition.Type.Type is
+                            { ScopeRef: { } scope, Name: StoragePlatformResourceProvisioner.LocalTypeName } type
+                            && scope == ResourceScopeRef.Instance && (type.Namespace ?? ResourceNamespace.Default) == ResourceNamespace.Default;
+                        if (localStorage || (storage.ScopeRef == owner.ScopeRef
+                            && planned.TryGetDocument(storage.Kind, storage.Name, storage.Namespace.Value, out var storageDocument)
+                            && StoreProfileBootstrapResourceHandler.IsPlannedLocalStorage(storageDocument.Definition)))
+                            throw Invalid("offered_operation_unavailable");
+                    }
                     pending = true;
                     continue;
                 }
                 if (local is null) throw Invalid("profile_version_missing");
+                if (local.Snapshot.Implementation.Extension is null
+                    && declaration.ToolOffers?.Any(offer => offer.Unit == selection.Unit) == true)
+                    throw Invalid("offered_operation_unavailable");
                 selected.Add(new(unitUid, selection.Operations, StoreProfile: StoreProfileManagementService.Reference(local), StorePolicy: selection.StorePolicy));
             }
         }

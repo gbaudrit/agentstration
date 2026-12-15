@@ -99,6 +99,13 @@ public sealed partial class DataSourceDatasetTests
             }, source.ETag, default);
         var b = await AcquireAsync(client, source.Value.Name);
         Assert.AreNotEqual(a.Uid, b.Uid);
+        var destination = design.Destination.Address;
+        var store = await factory.Services.GetRequiredService<StoreService>().GetAsync(destination.ScopeRef,
+            destination.Namespace, destination.Name, default);
+        var producer = store.Value.Producers.Single();
+        Assert.AreEqual(source.Value.Uid, producer.Configuration.Producer.Uid);
+        Assert.AreEqual(changed.Value.Generation, producer.Configuration.Producer.Generation);
+        Assert.AreEqual(b.Uid, producer.Publication?.ExecutionUid);
         var secondPage = await access.QueryAsync(dynamicSelection, new() { Profile = profile, Cursor = firstPage.NextCursor }, default);
         Assert.AreEqual(a.Uid, secondPage.AcquisitionUid, "Continuation must remain on A after B becomes latest.");
         Assert.AreEqual("alpha", secondPage.Page.Documents.Single().Value.GetProperty("dataset").GetString());

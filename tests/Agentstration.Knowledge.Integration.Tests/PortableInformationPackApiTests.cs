@@ -8,6 +8,7 @@ using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
@@ -63,6 +64,65 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
         Assert.AreEqual(firstPublications.Knowledge.Units.Single().Definition.Key, secondPublications.Knowledge.Units.Single().Definition.Key);
         Assert.IsFalse(archive.Resources.Any(document => document.Manifest.GetRawText().Contains(storageA.StorageUid.ToString(), StringComparison.Ordinal)));
     }
+
+    [TestMethod]
+    public async Task BootstrapRejectsUnavailableToolOnPlannedLocalStoreBeforeCreatingResources()
+    {
+        await using var host = Factory();
+        using var client = host.CreateClient();
+        using var system = host.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+        var handlers = host.Services.GetServices<IBootstrapResourceHandler>();
+        var context = new BootstrapResourceOperationContext("knowledge", ".", BootstrapProfileScope.Instance);
+        var plan = new BootstrapPlanningContext();
+        var read = new StoreOperationRequirement("read_text", "asc.content/1", "1.0.0");
+        var ensure = new StoreOperationRequirement("store.ensure", "asc.store/1", "1.0.0");
+        var policy = new StoreBindingPolicy(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.None);
+        var storage = Document(StorageResourceKinds.Storage, "planned-local",
+            new { type = new { resourceRef = new { name = StoragePlatformResourceProvisioner.LocalTypeName, scopeRef = "/instance" } } });
+        plan.Register(storage.Kind, storage.Metadata.Name, ResourceNamespace.Default.Value, storage);
+        var settings = new
+        {
+            displayName = "Documentation",
+            storage = new { name = storage.Metadata.Name },
+            storeType = "local-content",
+            storeTypeVersion = "1.0.0",
+            operations = new[] { ensure, read },
+            options = new { },
+            publish = "1.0.0"
+        };
+        var profile = Document(StoreProfileKinds.Definition, "planned-documentation", settings);
+        var profileHandler = handlers.Single(handler => handler.Kind == profile.Kind);
+        var invalid = profile with { Definition = JsonSerializer.SerializeToElement(
+            new { settings.displayName, settings.storage, settings.storeType, settings.storeTypeVersion, settings.operations,
+                options = new { unknown = true }, settings.publish }, JsonSerializerOptions.Web) };
+        var invalidProfile = await Assert.ThrowsExactlyAsync<StoreException>(() => profileHandler.PlanAsync(invalid, context, plan, default));
+        Assert.AreEqual("store_profile_options_invalid", invalidProfile.Code);
+        Assert.AreEqual(BootstrapResourceDisposition.Create, (await profileHandler.PlanAsync(profile, context, plan, default)).Disposition);
+        var knowledge = Document(KnowledgeKinds.Knowledge, "planned-project", new
+        {
+            content = new KnowledgeDefinition("Projects", [new("docs", "Documentation", true, new([read]))]),
+            publish = "1.0.0"
+        });
+        var definitionHandler = handlers.Single(handler => handler.Kind == knowledge.Kind);
+        Assert.AreEqual(BootstrapResourceDisposition.Create, (await definitionHandler.PlanAsync(knowledge, context, plan, default)).Disposition);
+        var binding = Document(KnowledgeKinds.Binding, "planned-project", new
+        {
+            knowledge = new { name = knowledge.Metadata.Name },
+            version = "1.0.0",
+            policy,
+            units = new[] { new { unit = "docs", operations = new[] { read }, storePolicy = policy,
+                storeProfile = new { definition = new { name = profile.Metadata.Name }, version = "1.0.0" } } },
+            toolOffers = new[] { new { unit = "docs", operation = read } }
+        });
+        var bindingHandler = handlers.Single(handler => handler.Kind == binding.Kind);
+        var unavailable = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => bindingHandler.PlanAsync(binding, context, plan, default));
+        Assert.AreEqual("bootstrap_knowledge_binding_offered_operation_unavailable", unavailable.Message);
+        Assert.IsFalse(plan.Contains(binding.Kind, binding.Metadata.Name, ResourceNamespace.Default.Value));
+    }
+
+    private static BootstrapResourceDocument Document<T>(string kind, string name, T definition) =>
+        new() { ApiVersion = ResourceApiVersions.CoreV1, Kind = kind, Metadata = new() { Name = name },
+            Definition = JsonSerializer.SerializeToElement(definition, JsonSerializerOptions.Web) };
 
     private static async Task<(StoreProfileVersionResource Store, KnowledgeVersionResource Knowledge)> InstallAsync(
         IServiceProvider services, PackArchive archive, StorageRevisionReference storage)
