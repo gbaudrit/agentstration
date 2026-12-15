@@ -38,6 +38,8 @@ internal static class StorageResourcesServiceCollectionExtensions
         services.AddSingleton<IStoreAllocation>(provider => provider.GetRequiredService<StoreAllocationAdapter>());
         services.AddSingleton<StoreProfileImplementationResolver>();
         services.AddSingleton<IStoreProfileImplementationResolver>(provider => provider.GetRequiredService<StoreProfileImplementationResolver>());
+        services.AddSingleton<StoreReadToolExecution>();
+        services.AddSingleton(provider => new Lazy<StoreReadToolExecution>(provider.GetRequiredService<StoreReadToolExecution>));
         services.AddSingleton<StoreBoundToolInvoker>();
         services.AddSingleton<IRuntimeBoundToolInvoker>(provider => provider.GetRequiredService<StoreBoundToolInvoker>());
         services.AddSingleton<DataMaterializationService>();

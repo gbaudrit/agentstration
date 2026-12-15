@@ -91,6 +91,12 @@ internal static class InternalToolsServiceCollectionExtensions
         services.AddSingleton<Agentstration.Stores.IStoreIngestionToolPublisher, StoreIngestionToolPublisher>();
         services.AddSingleton<IInternalMcpToolDefinitionProvider, StoreIngestionToolDefinition>();
         services.AddSingleton<IInternalMcpToolHandler, StoreIngestionTool>();
+        foreach (var definition in new[] { StoreReadTool.ListDefinition, StoreReadTool.ReadTextDefinition, StoreReadTool.QueryDefinition })
+        {
+            var tool = new StoreReadTool(definition);
+            services.AddSingleton<IInternalMcpToolDefinitionProvider>(tool);
+            services.AddSingleton<IInternalMcpToolHandler>(tool);
+        }
         AddInternalTool<KnowledgeDocumentQueryMcpTool>(services);
         AddInternalTool<KnowledgeContentReadMcpTool>(services);
         AddInternalTool<KnowledgeContentRegexMcpTool>(services);

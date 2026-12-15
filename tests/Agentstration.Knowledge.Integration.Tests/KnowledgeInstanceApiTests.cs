@@ -2,12 +2,16 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Api.Contracts;
+using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
+using Agentstration.Tools.Mcp;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Management.Tests;
 
@@ -126,6 +130,112 @@ public sealed partial class KnowledgeApiTests
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/knowledge-bindings/project-local/instances?scopeRef=%2Finstance");
         if (key is not null) request.Headers.Add("Idempotency-Key", key);
         return await client.SendAsync(request);
+    }
+
+    [TestMethod]
+    public async Task ApprovedLocalStoreReadsUseOnlyTheirAdmittedTarget()
+    {
+        await using var application = Factory();
+        using var client = application.CreateClient();
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
+        var profile = await CreateProfileAsync(client);
+        using var createStore = await client.PostAsJsonAsync("/api/stores/bindings",
+            new ManualStoreBindingRequest(Guid.NewGuid(), "Bound documentation", Profile: profile, ScopeRef: ResourceScopeRef.Instance));
+        Assert.AreEqual(HttpStatusCode.OK, createStore.StatusCode, await createStore.Content.ReadAsStringAsync());
+        var store = (await createStore.Content.ReadFromJsonAsync<StoreResource>())!;
+        var list = new StoreOperationRequirement("list", "asc.content/1", "1.0.0");
+        var read = new StoreOperationRequirement("read_text", "asc.content/1", "1.0.0");
+        var write = new StoreOperationRequirement("write_text", "asc.content/1", "1.0.0");
+        var definition = new KnowledgeDefinition("Documentation", [new("docs", "Documentation", true, new([list, read, write]))]);
+        using var created = await client.PostAsJsonAsync("/api/knowledge",
+            new CreateKnowledgeRequest("bound-list", definition, ResourceScopeRef.Instance));
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
+        using var published = await PublishAsync(client, "bound-list", "1.0.0", created.Headers.ETag!.ToString());
+        Assert.AreEqual(HttpStatusCode.Created, published.StatusCode, await published.Content.ReadAsStringAsync());
+        var version = (await published.Content.ReadFromJsonAsync<KnowledgeVersionResource>())!;
+        var policy = new StoreBindingPolicy(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.None);
+        var unit = version.Units.Single();
+        var binding = new KnowledgeBindingDefinition(KnowledgeDefinitionService.Reference(version), policy,
+            [new(unit.Uid, [list, read, write], ExistingStore: new(Exact(store), store.Uid), StorePolicy: policy)]);
+        using var bound = await client.PostAsJsonAsync("/api/knowledge-bindings",
+            new CreateKnowledgeBindingRequest("bound-list", binding, ResourceScopeRef.Instance));
+        Assert.AreEqual(HttpStatusCode.Created, bound.StatusCode, await bound.Content.ReadAsStringAsync());
+        const string review = "/api/knowledge-bindings/bound-list/tool-offers";
+        const string scopeQuery = "?scopeRef=%2Finstance";
+        var proposal = (await client.GetFromJsonAsync<KnowledgeToolOfferProposal>(review + "/preview" + scopeQuery))!;
+        CollectionAssert.AreEqual(new[] { list, read }, proposal.Operations.Select(operation => operation.Operation).ToArray());
+        CollectionAssert.AreEqual(new[] { "docs/write_text" }, proposal.Unavailable.ToArray());
+        using var confirm = new HttpRequestMessage(HttpMethod.Post, review + scopeQuery)
+        {
+            Content = JsonContent.Create(new KnowledgeToolOfferReview(proposal.Digest, [new(unit.Uid, list), new(unit.Uid, read)]))
+        };
+        confirm.Headers.IfMatch.Add(bound.Headers.ETag!);
+        using var approval = await client.SendAsync(confirm);
+        Assert.AreEqual(HttpStatusCode.OK, approval.StatusCode, await approval.Content.ReadAsStringAsync());
+        var offers = (await approval.Content.ReadFromJsonAsync<KnowledgeToolOfferPublication>())!.Operations;
+        var offer = offers.Single(item => item.Operation == list);
+        Assert.IsFalse(offer.Contract.CallerSchema.GetProperty("properties").TryGetProperty("storeUid", out _));
+
+        var services = application.Services;
+        var actor = await GetBootstrapContextAsync(application);
+        using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(actor);
+        var context = StoreToolContext(offer, proposal.BindingUid, store, profile, JsonSerializer.SerializeToElement(new { }));
+        var invoker = services.GetRequiredService<IRuntimeBoundToolInvoker>();
+        var deadline = services.GetRequiredService<TimeProvider>().GetUtcNow().AddSeconds(30);
+        var target = new StorageContentRequest(store.Definition.Storage, new(ResourceScopeRef.Instance, store.Address), new(Write: true))
+        { ManagedStore = new(Exact(store), store.Uid) };
+        await services.GetRequiredService<IStorageContentGateway>().WriteAsync(target,
+            new("fixture-write", deadline, "notes.txt", Convert.ToBase64String("Fixture documentation"u8)));
+        var result = await invoker.InvokeAsync(context, deadline, default);
+        Assert.AreEqual("notes.txt", result.GetProperty("objects").EnumerateArray().Single().GetProperty("key").GetString());
+        var readCall = StoreToolContext(offers.Single(item => item.Operation == read), proposal.BindingUid, store, profile,
+            JsonSerializer.SerializeToElement(new { key = "notes.txt" }));
+        var text = await invoker.InvokeAsync(readCall, deadline, default);
+        Assert.AreEqual("Fixture documentation", text.GetProperty("text").GetString());
+        var otherPartition = new RuntimeBoundResourceReference(Exact(store), Guid.NewGuid());
+        var denied = await Assert.ThrowsExactlyAsync<ToolResolutionException>(() => invoker.ValidateAsync(
+            context with
+            {
+                BoundExposure = context.BoundExposure! with
+                {
+                    Resources = new Dictionary<string, RuntimeBoundResourceReference> { ["target"] = otherPartition }
+                }
+            }, default));
+        Assert.AreEqual("store_tool_target_unavailable", denied.Code);
+    }
+
+    private static ToolExecutionContext StoreToolContext(KnowledgeUnitToolOffer offer, Guid bindingUid, StoreResource store,
+        StoreProfileVersionReference profile, JsonElement arguments)
+    {
+        var scope = store.ScopeRef!.Value;
+        var source = offer.Contract.Source;
+        var exposure = new RuntimeBoundToolExposure(StoreResourceKinds.Store, scope, "run", "invocation", "agent", bindingUid,
+            offer.Name, offer.Operation.Operation, offer.Operation.Profile, offer.Operation.ProfileVersion, offer.Contract.MappingDigest,
+            new(profile.Address, profile.Uid, profile.Digest),
+            new Dictionary<string, RuntimeBoundResourceReference> { ["target"] = new(Exact(store), store.Uid) });
+        return new()
+        {
+            ScopeRef = scope,
+            RunId = exposure.RunId,
+            InvocationId = exposure.InvocationId,
+            BoundInvocationId = exposure.InvocationId,
+            BoundParticipantId = exposure.ParticipantId,
+            BoundExposure = exposure,
+            ToolId = source.Address.Name,
+            ToolName = offer.Name,
+            ToolCallId = "call",
+            ToolScopeRef = source.Address.ScopeRef,
+            ToolNamespace = source.Address.Namespace,
+            ToolUid = source.Uid,
+            ToolGeneration = source.Generation,
+            ToolProviderId = source.Provider.Name,
+            ToolProviderScopeRef = source.Provider.ScopeRef,
+            ToolProviderNamespace = source.Provider.Namespace,
+            ToolProviderUid = source.ProviderUid,
+            ToolProviderGeneration = source.ProviderGeneration,
+            ExternalToolId = source.ExternalId,
+            Arguments = arguments
+        };
     }
 
     private static async Task<StoreProfileVersionReference> CreateProfileAsync(HttpClient client)

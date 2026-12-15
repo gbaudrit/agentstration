@@ -67,7 +67,8 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
         new(new(DocumentStore.ScopeRef!.Value, DocumentStore.Namespace, DocumentStore.Kind, DocumentStore.Name), DocumentStore.Uid, Collection),
         DocumentStore.Definition.Collections.Single(c => c.Uid == Collection).Policy);
     internal async Task<StructuredIngestionDesign> AdoptAsync(IServiceProvider services, ResourceScopeRef owner, string name,
-        SchemaBinding schema, IReadOnlyList<string> properties, string materializationPath = "", SchemaBinding? sharedModel = null, IReadOnlyList<PropertySelection>? selectedFields = null)
+        SchemaBinding schema, IReadOnlyList<string> properties, string materializationPath = "", SchemaBinding? sharedModel = null,
+        IReadOnlyList<PropertySelection>? selectedFields = null, bool pinProfileModel = false)
     {
         var models = services.GetRequiredService<IStructuredModelAuthoring>();
         var draft = new StructuredModelPreviewRequest(schema,
@@ -76,10 +77,11 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
         Assert.IsNotNull(preview.Model, JsonSerializer.Serialize(preview.Diagnostics));
         Assert.IsNotNull(preview.Mapping, JsonSerializer.Serialize(preview.Diagnostics));
         var spaces = services.GetRequiredService<StoreService>();
-        var space = await spaces.CreateAsync(new(name, name, owner, NewProfile: Profile(name)), default);
+        var model = sharedModel ?? InlineSchema(preview.Model.Value, preview.Format, preview.Dialect);
+        var profile = Profile(name) with { ExpectedModel = pinProfileModel ? model : null };
+        var space = await spaces.CreateAsync(new(name, name, owner, NewProfile: profile), default);
         var adopted = await spaces.AdoptAsync(owner, space.Value.Namespace, space.Value.Name,
-            new("1.0.0", preview.Format, sharedModel ?? InlineSchema(preview.Model.Value, preview.Format, preview.Dialect)),
-            space.ETag, default);
+            new("1.0.0", preview.Format, model), space.ETag, default);
         var revision = adopted.Value.ModelRevisions.Single();
         return new(new(new(owner, space.Value.Namespace, space.Value.Kind, space.Value.Name), space.Value.Uid, revision.Uid),
             revision.EntitySets.Single().Uid, schema, JsonSerializer.SerializeToElement(preview.Mapping, JsonSerializerOptions.Web));

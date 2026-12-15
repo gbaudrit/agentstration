@@ -298,6 +298,10 @@ public sealed record KnowledgeProjectionResource : Resource
 {
     public ProjectionReference? Projection { get; init; }
     public ProjectionStoreEvidence? DestinationEvidence { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgeProjectionPolicy? OutputRetention { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgeSnapshotLifecycleState? OutputLifecycleState { get; init; }
     public string? OrchestrationFlowRunId { get; init; }
     public KnowledgeProjectionStage? FailureStage { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

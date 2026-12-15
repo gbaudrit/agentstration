@@ -173,7 +173,7 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                     if (!selection.Operations.All(profile.Operations.Contains)
                         || !profile.Operations.Any(operation => operation is { Profile: "asc.store/1", Operation: "store.ensure" }))
                         throw Invalid("profile_capability_unavailable");
-                    if (declaration.ToolOffers?.Any(offer => offer.Unit == selection.Unit) == true)
+                    if (declaration.ToolOffers?.Any(offer => offer.Unit == selection.Unit && StoreReadTool.LocalDefinition(offer.Operation, profile.Operations) is null) == true)
                     {
                         var storage = Address(target, profile.Storage, StorageResourceKinds.Storage);
                         var configured = (await resources.GetExactAsync<StorageResource>(storage, ct))?.Value;
@@ -190,7 +190,8 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                 }
                 if (local is null) throw Invalid("profile_version_missing");
                 if (local.Snapshot.Implementation.Extension is null
-                    && declaration.ToolOffers?.Any(offer => offer.Unit == selection.Unit) == true)
+                    && declaration.ToolOffers?.Any(offer => offer.Unit == selection.Unit
+                        && StoreReadTool.LocalDefinition(offer.Operation, local.Snapshot.Implementation.Operations) is null) == true)
                     throw Invalid("offered_operation_unavailable");
                 selected.Add(new(unitUid, selection.Operations, StoreProfile: StoreProfileManagementService.Reference(local), StorePolicy: selection.StorePolicy));
             }

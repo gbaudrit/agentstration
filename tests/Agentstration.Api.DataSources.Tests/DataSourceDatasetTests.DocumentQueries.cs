@@ -4,7 +4,10 @@ using System.Text.Json;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.Knowledge;
+using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Storage;
@@ -32,7 +35,7 @@ public sealed partial class DataSourceDatasetTests
         using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
         await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
         var logical = StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""{"type":"object","properties":{"dataset":{"type":"string"}}}"""));
-        var design = await storage.AdoptAsync(factory.Services, Owner, "queryable-dataset", logical, ["dataset"]);
+        var design = await storage.AdoptAsync(factory.Services, Owner, "queryable-dataset", logical, ["dataset"], pinProfileModel: true);
         var desired = Source("queryable-dataset", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" }));
         desired = desired with
         {
@@ -106,6 +109,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(source.Value.Uid, producer.Configuration.Producer.Uid);
         Assert.AreEqual(changed.Value.Generation, producer.Configuration.Producer.Generation);
         Assert.AreEqual(b.Uid, producer.Publication?.ExecutionUid);
+        await VerifyBoundStoreQueryAsync(factory.Services, store.Value, destination, Empty);
         var secondPage = await access.QueryAsync(dynamicSelection, new() { Profile = profile, Cursor = firstPage.NextCursor }, default);
         Assert.AreEqual(a.Uid, secondPage.AcquisitionUid, "Continuation must remain on A after B becomes latest.");
         Assert.AreEqual("alpha", secondPage.Page.Documents.Single().Value.GetProperty("dataset").GetString());
@@ -212,6 +216,59 @@ public sealed partial class DataSourceDatasetTests
         var disabled = await Assert.ThrowsAsync<DataSourceValidationException>(() => access.QueryAsync(exact,
             new() { Profile = exact.Contract.Profile, Query = Empty }, default));
         Assert.AreEqual("data_source_document_source_unavailable", disabled.Code);
+    }
+
+    private static async Task VerifyBoundStoreQueryAsync(IServiceProvider services, StoreResource store,
+        ScopedResourceAddress address, JsonElement query)
+    {
+        var scope = address.ScopeRef;
+        var operation = new StoreOperationRequirement("query", "asc.documents/1", "1.0.0");
+        var profile = store.Definition.ProfileVersion!;
+        var policy = new StoreBindingPolicy(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.None);
+        var unit = new KnowledgeUnitBinding(Guid.NewGuid(), [operation], ExistingStore: new(address, store.Uid), StorePolicy: policy);
+        var binding = new KnowledgeBindingResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeKinds.Binding,
+            ScopeRef = scope,
+            Uid = Guid.NewGuid(),
+            Metadata = new() { Name = "inventory-tool-binding" },
+            Definition = new(null!, policy, [unit])
+        };
+        var contract = await services.GetRequiredService<IKnowledgeUnitOperationTools>().DescribeAsync(binding, unit, operation, default);
+        Assert.IsNotNull(contract);
+        var source = contract.Source;
+        var exposure = new RuntimeBoundToolExposure(StoreResourceKinds.Store, scope, "run", "invocation", "agent", binding.Uid,
+            "inventory_query", operation.Operation, operation.Profile, operation.ProfileVersion, contract.MappingDigest,
+            new(profile.Address, profile.Uid, profile.Digest),
+            new Dictionary<string, RuntimeBoundResourceReference> { ["target"] = new(address, store.Uid) });
+        var call = new ToolExecutionContext
+        {
+            ScopeRef = scope,
+            RunId = exposure.RunId,
+            InvocationId = exposure.InvocationId,
+            BoundInvocationId = exposure.InvocationId,
+            BoundParticipantId = exposure.ParticipantId,
+            BoundExposure = exposure,
+            ToolId = source.Address.Name,
+            ToolName = exposure.Alias,
+            ToolCallId = "call",
+            ToolScopeRef = source.Address.ScopeRef,
+            ToolNamespace = source.Address.Namespace,
+            ToolUid = source.Uid,
+            ToolGeneration = source.Generation,
+            ToolProviderId = source.Provider.Name,
+            ToolProviderScopeRef = source.Provider.ScopeRef,
+            ToolProviderNamespace = source.Provider.Namespace,
+            ToolProviderUid = source.ProviderUid,
+            ToolProviderGeneration = source.ProviderGeneration,
+            ExternalToolId = source.ExternalId,
+            Arguments = JsonSerializer.SerializeToElement(new { query, limit = 1 })
+        };
+        var deadline = services.GetRequiredService<TimeProvider>().GetUtcNow().AddSeconds(30);
+        var result = await services.GetRequiredService<IRuntimeBoundToolInvoker>().InvokeAsync(call, deadline, default);
+        Assert.AreEqual("beta", result.GetProperty("documents").EnumerateArray().Single().GetProperty("dataset").GetString());
+        Assert.IsFalse(contract.CallerSchema.GetProperty("properties").TryGetProperty("storeUid", out _));
     }
 
     private static void UsePagedStoreQueries(IServiceCollection services)

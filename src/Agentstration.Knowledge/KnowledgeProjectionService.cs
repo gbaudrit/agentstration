@@ -205,9 +205,9 @@ public sealed class KnowledgeProjectionService(
                     var digest = Hash(JsonSerializer.SerializeToElement(new { source.Value.Uid, source.Value.Generation, request.Parameters, request.AcquisitionIds, context.PrincipalId }));
                     if (existing?.Value.RequestHash == digest)
                     {
-                        await AuthorizeDeliveryAsync(existing.Value, context, callerScope, cancellationToken);
+                        var delivered = await AuthorizeDeliveryAsync(existing, context, callerScope, cancellationToken);
                         admission.Release();
-                        return existing;
+                        return delivered;
                     }
                     if (existing is not null) throw Error("knowledge_projection_idempotency_conflict", "This request identity belongs to a different projection configuration.");
                 }
@@ -237,7 +237,7 @@ public sealed class KnowledgeProjectionService(
             {
                 if (previous.Value.RequestHash != requestHash)
                     throw Error("knowledge_projection_idempotency_conflict", "This request identity belongs to a different projection configuration.");
-                await AuthorizeDeliveryAsync(previous.Value, context, callerScope, cancellationToken);
+                previous = await AuthorizeDeliveryAsync(previous, context, callerScope, cancellationToken);
                 if (previous.Value.State != KnowledgeProjectionState.Running) return previous;
                 if (admissionOnly)
                 {
@@ -322,6 +322,7 @@ public sealed class KnowledgeProjectionService(
                 StructuredOutput = structuredOutput,
                 Projection = specification,
                 DestinationEvidence = destinationEvidence,
+                OutputRetention = specification is not null && destinationEvidence is not null ? source.Value.Definition.Lifecycle : null,
                 KnowledgeSourceUid = source.Value.Uid,
                 KnowledgeSourceScopeRef = source.Value.ScopeRef,
                 KnowledgeSourceName = source.Value.Name,
@@ -448,7 +449,12 @@ public sealed class KnowledgeProjectionService(
                 await audit.WriteAsync(new(SecurityAuditActions.KnowledgeSnapshotPublished,
                     ActorPrincipalId: context.PrincipalId, TenantId: context.TenantId,
                     WorkspaceId: context.WorkspaceId, ReasonCode: projectionId), cancellationToken);
-                if (specification is null) await SaveObservedAsync(scopeRef, source.Value, snapshot.Value, cancellationToken);
+                var historyAddress = specification is null
+                    ? ScopedResourceAddress.Create(scopeRef, source.Value.Namespace, KnowledgeResourceKinds.KnowledgeSnapshotObservedState,
+                        $"snapshot-state-{source.Value.Uid:N}")
+                    : HistoryAddress(stored.Value);
+                if (historyAddress is { } ledger)
+                    await SaveObservedAsync(ledger, source.Value.Uid, snapshot.Value, cancellationToken);
                 var warning = snapshot.Value.PublicationWarning;
                 await ReportStageAsync(resource, stage, FlowStepRunStatus.Succeeded, cancellationToken,
                     progress: warning is null ? null : new FlowOperationProgress("Succeeded", 1, timeProvider.GetUtcNow())
@@ -472,7 +478,11 @@ public sealed class KnowledgeProjectionService(
                     Status = new() { ProvisioningState = ProvisioningState.Succeeded }
                 };
                 var result = await InWorkspaceAsync(() => store.PutExactAsync(scopeRef, completed, stored.ETag, false, cancellationToken));
-                if (history is not null && specification is null) await history.MaintainAsync(source.Value, cancellationToken);
+                if (history is not null)
+                {
+                    if (specification is null) await history.MaintainAsync(source.Value, cancellationToken);
+                    else if (historyAddress is not null) await history.MaintainAsync(result.Value, cancellationToken);
+                }
                 return result;
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
@@ -660,19 +670,52 @@ public sealed class KnowledgeProjectionService(
             stored = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeProjectionResource>(ScopedResourceAddress.Create(
                 workspace, @namespace, KnowledgeResourceKinds.KnowledgeProjection, id),
                 cancellationToken)) ?? throw Error("knowledge_projection_not_found", $"Knowledge projection '{id}' was not found.");
-        await AuthorizeDeliveryAsync(stored.Value, context, callerScope, cancellationToken);
+        return await AuthorizeDeliveryAsync(stored, context, callerScope, cancellationToken);
+    }
+
+    private async Task<StoredResource<KnowledgeProjectionResource>> AuthorizeDeliveryAsync(
+        StoredResource<KnowledgeProjectionResource> stored, RequestContext context, ResourceScopeRef? callerScope, CancellationToken ct)
+    {
+        var projection = stored.Value;
+        if (projection.Projection is null) return stored;
+        if (projection.CreatedBy != context.PrincipalId || projection.LogicalScopeRef != callerScope)
+            throw Error("projection_access_denied", "The Projection run is unavailable to this caller.");
+        if (projection.State != KnowledgeProjectionState.Succeeded) return stored;
+
+        foreach (var evidence in projection.Inputs)
+            await inputs.AuthorizeDeliveryAsync(callerScope ?? ResourceScopeRef.Workspace(context.WorkspaceId), evidence, ct);
+        if (HistoryAddress(projection) is not { } address || projection.SnapshotName is not { } name) return stored;
+        using var workspace = requestScopes.Push(context);
+        var observed = (await store.GetExactAsync<KnowledgeSnapshotObservedResource>(address, ct))?.Value;
+        var snapshot = (await store.GetExactAsync<KnowledgeSnapshotResource>(
+            new(address.ScopeRef, projection.Namespace, KnowledgeResourceKinds.KnowledgeSnapshot, name), ct))?.Value;
+        if (observed is null || snapshot is null || snapshot.ProjectionUid != projection.Uid) return stored;
+        if (observed.RetiredSnapshots.ContainsKey(snapshot.Uid))
+            return stored with { Value = projection with { Manifest = null, OutputLifecycleState = KnowledgeSnapshotLifecycleState.Retired } };
+        if (observed.RetiringSnapshots.Contains(snapshot.Uid) || observed.RetirementPendingSnapshots.Contains(snapshot.Uid))
+            return stored with { Value = projection with { Manifest = null, OutputLifecycleState = KnowledgeSnapshotLifecycleState.Retiring } };
         return stored;
     }
 
-    private async Task AuthorizeDeliveryAsync(KnowledgeProjectionResource projection, RequestContext context,
-        ResourceScopeRef? callerScope, CancellationToken ct)
+    public static ScopedResourceAddress? HistoryAddress(KnowledgeProjectionResource run)
     {
-        if (projection.Projection is null) return;
-        if (projection.CreatedBy != context.PrincipalId || projection.LogicalScopeRef != callerScope)
-            throw Error("projection_access_denied", "The Projection run is unavailable to this caller.");
-        if (projection.State == KnowledgeProjectionState.Succeeded)
-            foreach (var evidence in projection.Inputs)
-                await inputs.AuthorizeDeliveryAsync(callerScope ?? ResourceScopeRef.Workspace(context.WorkspaceId), evidence, ct);
+        if (run.Projection is not { } projection || run.OutputRetention is null || run.DestinationEvidence is not { } destination
+            || run.WorkspaceId == Guid.Empty || run.CreatedBy == Guid.Empty)
+            return null;
+        var scope = ResourceScopeRef.Workspace(run.WorkspaceId);
+        if (run.ScopeRef != scope) return null;
+        var partition = Hash(JsonSerializer.SerializeToElement(new
+        {
+            projection.Address,
+            projection.Uid,
+            run.LogicalScopeRef,
+            run.CreatedBy,
+            Destination = destination.Address,
+            destination.StoreUid,
+            destination.ModelRevisionUid,
+            destination.EntitySetUid
+        }));
+        return new(scope, run.Namespace, KnowledgeResourceKinds.KnowledgeSnapshotObservedState, $"projection-state-{partition}");
     }
 
     private async Task<(List<KnowledgeProjectionInputEvidence> Inputs, List<KnowledgeProjectionInputIssue> Issues)> TransformAsync(
@@ -921,24 +964,19 @@ public sealed class KnowledgeProjectionService(
         }
     }
 
-    private async Task SaveObservedAsync(
-        ResourceScopeRef scopeRef,
-        KnowledgeSourceResource source,
-        KnowledgeSnapshotResource snapshot,
-        CancellationToken cancellationToken)
+    private async Task SaveObservedAsync(ScopedResourceAddress address, Guid sourceUid,
+        KnowledgeSnapshotResource snapshot, CancellationToken cancellationToken)
     {
-        var name = $"snapshot-state-{source.Uid:N}";
-        var address = ScopedResourceAddress.Create(scopeRef, source.Namespace,
-            KnowledgeResourceKinds.KnowledgeSnapshotObservedState, name);
+        var scopeRef = address.ScopeRef;
         for (var attempt = 0; attempt < 3; attempt++)
         {
             var current = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeSnapshotObservedResource>(address, cancellationToken));
             if (current?.Value.LastProjectionId is { } priorId && priorId != snapshot.ProjectionId)
             {
                 var prior = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeProjectionResource>(
-                    ScopedResourceAddress.Create(scopeRef, source.Namespace, KnowledgeResourceKinds.KnowledgeProjection, priorId), cancellationToken));
+                    ScopedResourceAddress.Create(scopeRef, address.Namespace, KnowledgeResourceKinds.KnowledgeProjection, priorId), cancellationToken));
                 var incoming = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeProjectionResource>(
-                    ScopedResourceAddress.Create(scopeRef, source.Namespace, KnowledgeResourceKinds.KnowledgeProjection, snapshot.ProjectionId), cancellationToken));
+                    ScopedResourceAddress.Create(scopeRef, address.Namespace, KnowledgeResourceKinds.KnowledgeProjection, snapshot.ProjectionId), cancellationToken));
                 if (prior is not null && incoming is not null && (prior.Value.CreatedAt > incoming.Value.CreatedAt
                     || prior.Value.CreatedAt == incoming.Value.CreatedAt && string.CompareOrdinal(prior.Value.Name, incoming.Value.Name) > 0))
                     return; // A late completion cannot displace a newer accepted projection.
@@ -952,12 +990,12 @@ public sealed class KnowledgeProjectionService(
                 RetirementPendingSnapshots = current?.Value.RetirementPendingSnapshots ?? [],
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = KnowledgeResourceKinds.KnowledgeSnapshotObservedState,
-                Metadata = new() { Name = name, Namespace = source.Namespace },
+                Metadata = new() { Name = address.Name, Namespace = address.Namespace },
                 ScopeRef = scopeRef,
                 Uid = current?.Value.Uid ?? Guid.Empty,
                 Generation = current is null ? 1 : checked(current.Value.Generation + 1),
                 Status = new() { ProvisioningState = ProvisioningState.Succeeded },
-                KnowledgeSourceUid = source.Uid,
+                KnowledgeSourceUid = sourceUid,
                 ActiveSnapshotName = snapshot.Name,
                 ActiveSnapshotUid = snapshot.Uid,
                 LastProjectionId = snapshot.ProjectionId,

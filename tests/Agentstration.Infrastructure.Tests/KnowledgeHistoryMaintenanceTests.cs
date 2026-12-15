@@ -7,6 +7,7 @@ using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Moq;
 
 namespace Agentstration.Infrastructure.Tests;
@@ -150,6 +151,143 @@ public sealed partial class KnowledgeMetadataTests
         Assert.IsEmpty(cleaned.RetiringSnapshots);
         Assert.AreEqual(successor.Uid, cleaned.ActiveSnapshotUid);
         publications.Verify(p => p.RetireAsync(publication, It.IsAny<CancellationToken>()), Times.Once());
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    public async Task AutonomousHistoryPreservesBorrowedPublicationsAndSeparatesCallers()
+    {
+        var fixture = new Fixture(structured: true);
+        using var requestScope = fixture.Push();
+        var clock = new HistoryClock();
+        var scope = ResourceScopeRef.Workspace(fixture.Caller.WorkspaceId);
+        var definition = new ProjectionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ProjectionKinds.Projection,
+            ScopeRef = scope,
+            Metadata = new() { Name = "inventory" },
+            Uid = Guid.NewGuid(),
+            Generation = 1,
+            Definition = new() { DisplayName = "Inventory", Lifecycle = new() { KeepHistory = true, HistoryRetention = TimeSpan.FromHours(1) } },
+            Composition = null!,
+            Digest = "inventory-version"
+        };
+        fixture.Store.Add(definition);
+        var artifact = fixture.Snapshot.Artifacts.Single();
+        var publication = artifact.Content!;
+        var target = publication.Store!;
+        fixture.Store.Add(new StoreResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = StoreResourceKinds.Store,
+            ScopeRef = target.Address.ScopeRef,
+            Metadata = new() { Name = target.Address.Name, Namespace = target.Address.Namespace },
+            Uid = target.StoreUid,
+            Definition = new("Projection output", publication.Target.Storage)
+        });
+        var first = new KnowledgeProjectionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeResourceKinds.KnowledgeProjection,
+            ScopeRef = scope,
+            Metadata = new() { Name = "run-first" },
+            Uid = Guid.NewGuid(),
+            Projection = ProjectionManagementService.Reference(definition),
+            DestinationEvidence = new(target.Address, target.StoreUid, null!, target.ModelRevisionUid, target.EntitySetUid, null!),
+            OutputRetention = new() { KeepHistory = true, HistoryRetention = TimeSpan.FromHours(1) },
+            KnowledgeSourceUid = definition.Uid,
+            KnowledgeSourceName = definition.Name,
+            KnowledgeSourceNamespace = definition.Namespace,
+            KnowledgeSourceGeneration = definition.Generation,
+            ProjectionFlow = fixture.Snapshot.ProjectionFlow,
+            ProjectionFlowRunId = "flow-first",
+            State = KnowledgeProjectionState.Succeeded,
+            CorrelationId = "run-first",
+            CreatedBy = fixture.Caller.PrincipalId,
+            TenantId = fixture.Caller.TenantId,
+            WorkspaceId = fixture.Caller.WorkspaceId,
+            CreatedAt = clock.Now,
+            CompletedAt = clock.Now,
+            SnapshotName = "first-publication",
+            Manifest = new() { Artifacts = [] }
+        };
+        var firstSnapshot = fixture.Snapshot with
+        {
+            Uid = Guid.NewGuid(),
+            Metadata = new() { Name = first.SnapshotName },
+            PublishedAt = clock.Now,
+            KnowledgeSourceUid = definition.Uid,
+            ProjectionId = first.Name,
+            ProjectionUid = first.Uid
+        };
+        var successor = first with
+        {
+            Metadata = new() { Name = "run-next" },
+            Uid = Guid.NewGuid(),
+            SnapshotName = "next-publication",
+            CreatedAt = clock.Now.AddMinutes(2)
+        };
+        var nextSnapshot = firstSnapshot with
+        {
+            Metadata = new() { Name = successor.SnapshotName },
+            Uid = Guid.NewGuid(),
+            ProjectionId = successor.Name,
+            ProjectionUid = successor.Uid,
+            Artifacts = [artifact with { Content = publication with { Store = target with { PublicationId = "next" } } }]
+        };
+        var borrower = firstSnapshot with
+        {
+            Uid = Guid.NewGuid(),
+            Metadata = new() { Name = "borrowed-publication" },
+            KnowledgeSourceUid = fixture.Source.Uid,
+            Artifacts = [artifact with { BorrowedPublication = true }]
+        };
+        var address = KnowledgeProjectionService.HistoryAddress(first)!.Value;
+        Assert.AreEqual(address, KnowledgeProjectionService.HistoryAddress(successor));
+        Assert.AreNotEqual(address, KnowledgeProjectionService.HistoryAddress(first with { CreatedBy = Guid.NewGuid() }));
+        Assert.AreNotEqual(address, KnowledgeProjectionService.HistoryAddress(first with { LogicalScopeRef = ResourceScopeRef.Instance }));
+        fixture.Store.Add(first);
+        fixture.Store.Add(successor);
+        fixture.Store.Add(firstSnapshot);
+        fixture.Store.Add(nextSnapshot);
+        fixture.Store.Add(borrower);
+        fixture.Store.Add(fixture.Observed with
+        {
+            Metadata = new() { Name = address.Name },
+            KnowledgeSourceUid = definition.Uid,
+            ActiveSnapshotUid = nextSnapshot.Uid
+        });
+        fixture.Store.Add(fixture.Observed with
+        {
+            RetiredSnapshots = new Dictionary<Guid, DateTimeOffset> { [fixture.Snapshot.Uid] = clock.Now }
+        });
+        var (history, publications) = CreateHistory(fixture, clock, [definition], publication.Target);
+        publications.Setup(p => p.RetireAsync(publication, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        clock.Now = clock.Now.AddHours(1).AddTicks(-1);
+        await history.MaintainAsync(successor, default);
+        publications.Verify(p => p.RetireAsync(It.IsAny<StoragePublicationReference>(), It.IsAny<CancellationToken>()), Times.Never());
+
+        clock.Now = clock.Now.AddTicks(1);
+        await history.MaintainAsync(successor, default);
+        var pending = (await fixture.Store.GetExactAsync<KnowledgeSnapshotObservedResource>(address, default))!.Value;
+        CollectionAssert.Contains(pending.RetirementPendingSnapshots.ToArray(), firstSnapshot.Uid);
+        publications.Verify(p => p.RetireAsync(It.IsAny<StoragePublicationReference>(), It.IsAny<CancellationToken>()), Times.Never());
+
+        fixture.Store.Add(fixture.Observed with
+        {
+            RetiredSnapshots = new Dictionary<Guid, DateTimeOffset> { [fixture.Snapshot.Uid] = clock.Now, [borrower.Uid] = clock.Now }
+        });
+        await history.MaintainAsync(successor, default);
+        await history.MaintainAsync(successor, default);
+        publications.Verify(p => p.RetireAsync(publication, It.IsAny<CancellationToken>()), Times.Once());
+        publications.Verify(p => p.RetireAsync(It.IsAny<StoragePublicationReference>(), It.IsAny<CancellationToken>()), Times.Once());
+        var retained = (await fixture.Projections.GetAsync(first.Name, first.Namespace, default)).Value;
+        Assert.AreEqual(KnowledgeSnapshotLifecycleState.Retired, retained.OutputLifecycleState);
+        Assert.IsNull(retained.Manifest);
+        Assert.AreEqual(first.SnapshotName, retained.SnapshotName);
+        var current = (await fixture.Projections.GetAsync(successor.Name, successor.Namespace, default)).Value;
+        Assert.IsNotNull(current.Manifest);
     }
 
     private static KnowledgeSnapshotResource PublishSuccessor(Fixture fixture, KnowledgeSourceResource source,

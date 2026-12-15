@@ -63,7 +63,7 @@ internal sealed class StructuredStoreStorage(
         StoreModelTarget target, StorageResolutionContext consumer, string operation, StructuredIngestionBinding? data,
         AscDocumentPublication? publication, bool publish, Func<AscDocumentClient, CancellationToken, Task<T>> execute,
         CancellationToken cancellationToken, StoreModelRevision? publishedModel = null, string? writeMode = null,
-        AscRelatedSetBinding? related = null, string? requiredOperation = null)
+        AscRelatedSetBinding? related = null, string? requiredOperation = null, StoreProducerPublication? producerPublication = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(limits.DocumentOperationTimeout);
@@ -123,8 +123,8 @@ internal sealed class StructuredStoreStorage(
                 policy = limits.BoundPolicy(AscDocumentValidation.Intersect(policy with { MaximumPageSize = limits.MaximumPageSize },
                     StorageDocumentGateway.Map(requested, selectionIdentity.EntitySetId)));
             }
-            var selection = new AscDocumentSelection(selectionIdentity.EntitySetId, publication?.Id)
-            { Target = selectionIdentity, PublicationDigest = publication?.Digest };
+            var selection = new AscDocumentSelection(selectionIdentity.EntitySetId, publication?.Id ?? producerPublication?.Reference)
+            { Target = selectionIdentity, PublicationDigest = publication?.Digest ?? producerPublication?.Digest };
             var caller = current.ActorPrincipalId?.ToString("N") ?? (current.AccessMode == ControlPlaneAccessMode.System
                 ? "system" : throw new StoreException("store_access_denied", "Authentication is required.", 403));
             var effective = new AscDocumentContext(

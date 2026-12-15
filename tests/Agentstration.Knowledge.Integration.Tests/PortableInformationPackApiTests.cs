@@ -8,6 +8,7 @@ using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Packs;
 using Agentstration.Packs.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Storage.Contracts;
@@ -63,6 +64,57 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
         Assert.AreNotEqual(firstPublications.Knowledge.Uid, secondPublications.Knowledge.Uid);
         Assert.AreEqual(firstPublications.Knowledge.Units.Single().Definition.Key, secondPublications.Knowledge.Units.Single().Definition.Key);
         Assert.IsFalse(archive.Resources.Any(document => document.Manifest.GetRawText().Contains(storageA.StorageUid.ToString(), StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task InterruptedInstallationRetainsPublicationsAndCompensatesDrafts()
+    {
+        await using var host = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddSingleton<IPackResourceHandler, InterruptedPackHandler>()));
+        using var client = host.CreateClient();
+        var storage = await ConfigureStorageAsync(client, "documentation-compensation");
+        var profile = await SelectTypeAsync(client, storage);
+        var original = Archive(profile.Type);
+        const string draftPath = "knowledge/draft-notes.json";
+        const string interruptedPath = "fixture/interrupted.json";
+        var draft = JsonSerializer.SerializeToElement(new
+        {
+            definition = new KnowledgeDefinition("Draft notes", [new("reference", "Reference material", true, new([]))])
+        }, JsonSerializerOptions.Web);
+        var archive = original with
+        {
+            Manifest = original.Manifest with
+            {
+                Definition = original.Manifest.Definition with
+                {
+                    Resources = [.. original.Manifest.Definition.Resources, draftPath, interruptedPath]
+                }
+            },
+            Resources = [.. original.Resources, new(draftPath, ResourceApiVersions.CoreV1, KnowledgeKinds.Knowledge, "draft-notes", draft),
+                new(interruptedPath, ResourceApiVersions.CoreV1, InterruptedPackHandler.ResourceKind, "interrupted", draft)]
+        };
+        var identity = new PackIdentity(archive.Manifest.Metadata.Publisher, archive.Manifest.Metadata.Name);
+        var address = storage.Storage;
+        using var system = host.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+        var packs = host.Services.GetRequiredService<PackManagementService>();
+        var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => packs.InstallAsync(archive,
+            [new("documentation-storage", new(address.Name, address.ScopeRef, address.Namespace))], default));
+        Assert.AreEqual(InterruptedPackHandler.Error, error.Message);
+        var installed = (await packs.GetAsync(identity, default))!.Value;
+        Assert.AreEqual(InstalledPackState.Degraded, installed.Definition.State);
+        CollectionAssert.AreEquivalent(new[] { "documentation", "project-notes" },
+            installed.Definition.ManagedResources.Select(resource => resource.Name).ToArray());
+
+        var resources = host.Services.GetRequiredService<IResourceStore>();
+        Assert.IsNull(await resources.GetExactAsync<KnowledgeResource>(
+            new(ResourceScopeRef.Instance, identity.Namespace, KnowledgeKinds.Knowledge, "draft-notes"), default));
+        var profiles = host.Services.GetRequiredService<StoreProfileManagementService>();
+        var retained = (await profiles.GetVersionAsync(ResourceScopeRef.Instance, identity.Namespace, "documentation", "1.0.0", default)).Value;
+        Assert.AreEqual(storage.StorageUid, retained.Snapshot.Storage.StorageUid);
+        var knowledge = host.Services.GetRequiredService<KnowledgeDefinitionService>();
+        var publication = (await knowledge.GetVersionAsync(
+            new(ResourceScopeRef.Instance, identity.Namespace, KnowledgeKinds.Knowledge, "project-notes"), "1.0.0", default)).Value;
+        Assert.AreEqual("reference", publication.Units.Single().Definition.Key);
     }
 
     [TestMethod]
@@ -128,6 +180,24 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
         var unavailable = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => bindingHandler.PlanAsync(binding, context, plan, default));
         Assert.AreEqual("bootstrap_knowledge_binding_offered_operation_unavailable", unavailable.Message);
         Assert.IsFalse(plan.Contains(binding.Kind, binding.Metadata.Name, ResourceNamespace.Default.Value));
+    }
+
+    private sealed class InterruptedPackHandler : IPackResourceHandler
+    {
+        internal const string ResourceKind = "InterruptedPackFixture";
+        internal const string Error = "Interrupted after publication.";
+
+        public string Kind => ResourceKind;
+        public int InstallOrder => int.MaxValue;
+        public Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken ct) =>
+            Task.CompletedTask;
+        public Task<bool> ExistsAsync(ResourceNamespace ns, string name, CancellationToken ct) => Task.FromResult(false);
+        public Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace ns,
+            string version, CancellationToken ct) => throw new InvalidOperationException(Error);
+        public Task<ManagedPackResource> UpdateAsync(PackResourceDocument resource, ManagedPackResource current, PackIdentity pack,
+            string version, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string?> GetVersionTokenAsync(ResourceNamespace ns, string name, CancellationToken ct) => Task.FromResult<string?>(null);
+        public Task DeleteAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private static BootstrapResourceDocument Document<T>(string kind, string name, T definition) =>
