@@ -241,6 +241,36 @@ public sealed class PackInformationResourceTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ExplicitProviderKeepsItsScopedExtensionBindingInEitherSelectionOrder(bool providerFirst)
+    {
+        var profile = new PackCompositionResourceKey("ModelProfile", "reasoning");
+        var provider = new PackCompositionResourceKey("ModelProvider", "local");
+        var extension = new PackCompositionResourceKey("ExtensionRegistration", "inference") { BindingScope = Scope };
+        var catalog = new Mock<IPackWorkspaceResourceCatalog>(MockBehavior.Strict);
+        catalog.Setup(api => api.GetAsync(profile, default)).ReturnsAsync(new PackCompositionResourceSnapshot(
+            new() { Resource = profile, DisplayName = profile.Name },
+            [Dependency(provider with { BindingScope = Scope }, PackBindingTargetKind.ModelProvider)]));
+        catalog.Setup(api => api.GetAsync(It.Is<PackCompositionResourceKey>(key => key.Address == provider.Address), default))
+            .ReturnsAsync(new PackCompositionResourceSnapshot(new() { Resource = provider, DisplayName = provider.Name },
+                [Dependency(extension, PackBindingTargetKind.ExtensionRegistration)]));
+        catalog.Setup(api => api.GetAsync(extension, default)).ReturnsAsync(new PackCompositionResourceSnapshot(
+            new() { Resource = extension, DisplayName = extension.Name, Availability = PackCompositionAvailability.BindingOnly }, []));
+        var composer = new PackCompositionService(null!, null!, null!, catalog.Object, TimeProvider.System);
+
+        var preview = await composer.PreviewAsync(new(providerFirst ? [provider, profile] : [profile, provider]), default);
+
+        Assert.IsTrue(preview.CanCreate);
+        var binding = preview.Bindings.Single();
+        Assert.AreEqual(extension, binding.WorkspaceResource);
+        Assert.AreEqual(provider, binding.UsedBy.Single());
+
+        static PackCompositionDependency Dependency(PackCompositionResourceKey key, PackBindingTargetKind kind) =>
+            new() { Target = key, Relationship = key.Kind, Mode = PackCompositionDependencyMode.Binding, BindingTargetKind = kind };
+    }
+
+    [TestMethod]
     public async Task ProjectionExportsSeparateBindingsForHomonymsEvenWithinOneConsumer()
     {
         var context = new CurrentRequestContext();

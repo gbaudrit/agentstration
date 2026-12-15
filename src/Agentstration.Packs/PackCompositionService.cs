@@ -225,7 +225,9 @@ public sealed partial class PackCompositionService(
                     usage = new(dependency.Target, targetKind, target.Resource.DisplayName, dependency.Required);
                     bindings[dependency.Target] = usage;
                 }
-                usage.UsedBy.Add(resource);
+                // A scoped dependency can also be explicitly included. Export indexes the consumer
+                // by its catalog identity, while the binding retains the target's exact scope.
+                usage.UsedBy.Add(snapshot.Resource.Resource);
                 usage.Required |= dependency.Required;
                 continue;
             }

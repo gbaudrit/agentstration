@@ -187,7 +187,7 @@ public sealed class PackTests
             DisplayName = "Pack .NET",
             Resources = [agent.Resource, modelProfile.Resource, modelProvider.Resource, runtimeProfile.Resource]
         });
-        Assert.AreEqual(HttpStatusCode.Created, createResponse.StatusCode);
+        Assert.AreEqual(HttpStatusCode.Created, createResponse.StatusCode, await createResponse.Content.ReadAsStringAsync());
         var project = await createResponse.Content.ReadFromJsonAsync<PackProjectResource>();
         Assert.IsNotNull(project);
         Assert.AreEqual(PackProjectSourceKind.WorkspaceSnapshot, project.Definition.SourceKind);
