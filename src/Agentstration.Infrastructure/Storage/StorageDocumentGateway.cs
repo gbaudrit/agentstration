@@ -11,8 +11,10 @@ namespace Agentstration.Infrastructure.Storage;
 
 /// <summary>The same governed boundary serves API, Flow, Agent Tools and Knowledge publication.</summary>
 public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRequestContext current,
-    IAuthorizationService authorization, StorageAscRemoteAdapter remote, ISecurityAuditWriter? audit = null) : IStorageDocumentGateway
+    IAuthorizationService authorization, StorageAscRemoteAdapter remote, ISecurityAuditWriter? audit = null,
+    AscStructuredIngestionLimits? ingestionLimits = null) : IStorageDocumentGateway
 {
+    private readonly AscStructuredIngestionLimits limits = ingestionLimits ?? new();
     private static readonly ActivitySource Activities = new("Agentstration.Storage.Documents");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow };
     public async Task<StorageDocumentDescription> DescribeAsync(StorageDocumentTarget target, CancellationToken ct)
@@ -44,9 +46,17 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
         }, ct);
     public Task<StorageDocumentPublicationReference> PrepareAsync(StorageDocumentTarget target, string publicationId,
         IReadOnlyList<StorageDocumentValue> documents, string requestId, DateTimeOffset notAfter, CancellationToken ct) =>
+        PrepareCoreAsync(target, publicationId, documents, requestId, notAfter, null, ct);
+    public Task<StorageDocumentPublicationReference> PrepareWithProgressAsync(StorageDocumentTarget target, string publicationId,
+        IReadOnlyList<StorageDocumentValue> documents, string requestId, DateTimeOffset notAfter,
+        IProgress<(int Processed, int Total)> progress, CancellationToken ct) =>
+        PrepareCoreAsync(target, publicationId, documents, requestId, notAfter, new DocumentProgress(progress, documents.Count), ct);
+    private Task<StorageDocumentPublicationReference> PrepareCoreAsync(StorageDocumentTarget target, string publicationId,
+        IReadOnlyList<StorageDocumentValue> documents, string requestId, DateTimeOffset notAfter,
+        IProgress<ModelContextProtocol.ProgressNotificationValue>? progress, CancellationToken ct) =>
         ExecuteAsync(target, "prepare", async (client, token) =>
         {
-            var publication = await client.PrepareAsync(new(requestId, notAfter, publicationId, documents.Select(d => new AscDocumentInput(d.Id, d.Value)).ToArray()), token);
+            var publication = await client.PrepareAsync(new(requestId, notAfter, publicationId, documents.Select(d => new AscDocumentInput(d.Id, d.Value)).ToArray()), progress, token);
             var profile = client.Description.QueryProfiles.FirstOrDefault()
                 ?? throw new AscException("unsupported_capability", "Structured publication needs an implemented query profile.");
             return new StorageDocumentPublicationReference(target with { Publication = publication.Id }, new(publication.Id, publication.Digest, publication.Count, publication.SchemaDigest),
@@ -78,7 +88,7 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
         activity?.SetTag("storage.uid", target.Storage.StorageUid.ToString("N"));
         activity?.SetTag("collection.uid", target.CollectionUid.ToString("N"));
         activity?.SetTag("workspace.id", target.Consumer.ConsumerScopeRef.Value);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(limits.DocumentOperationTimeout);
         try
         {
             var (context, _, policy) = await ResolveAsync(target, operation, timeout.Token);
@@ -92,6 +102,7 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
             var effective = new AscDocumentContext(new(context.Reference.StorageUid.ToString("N"), context.Type.TypeUid.ToString("N"), context.Reference.BindingDigest),
                 new(target.CollectionUid.ToString("N"), target.Publication), subject,
                 AscDocumentValidation.Digest(JsonSerializer.SerializeToElement(new { context.Reference, target.Consumer, policy }, AscContract.JsonOptions)), policy);
+            AscDocumentValidation.Policy(policy, limits);
             AscDocumentValidation.Demand(effective, operation);
             var result = await remote.ExecuteDocumentsAsync(context, target, effective, execute, timeout.Token);
             if (audit is not null) await audit.WriteAsync(new(SecurityAuditActions.StorageDocumentAccessed,
@@ -100,13 +111,19 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
         }
         catch (AscException ex)
         {
-            throw new StorageException("storage_documents_" + ex.Code, "The governed document operation was refused or could not complete.", ex.Code switch
+            var isPublic = AscValidation.IsProviderDiagnostic(ex.ProviderFailure, ex.Code, ex.Message);
+            var status = ex.Code switch
             {
                 "forbidden" => 403,
-                "backend_timeout" => 504,
-                "backend_connection_refused" or "backend_unavailable" or "provider_unavailable" => 503,
+                "provider_timeout" => 504,
+                "provider_unavailable" => 503,
+                _ when isPublic && ex.ProviderFailure == AscProviderFailureKind.Timeout => 504,
+                _ when isPublic && ex.ProviderFailure == AscProviderFailureKind.Unavailable => 503,
+                _ when isPublic => 422,
                 _ => ex.Code.Contains("conflict", StringComparison.Ordinal) ? 409 : 422
-            });
+            };
+            var message = isPublic ? ex.Message : "The governed document operation was refused or could not complete.";
+            throw new StorageException("storage_documents_" + ex.Code, message, status) { IsPublicDiagnostic = isPublic };
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new StorageException("storage_documents_timeout", "The document operation timed out.", 504); }
         catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException)
@@ -148,10 +165,23 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
             Query = policy.Query && operation is "query" or "inspect",
             Publish = policy.Publish && operation is "prepare" or "seal" or "retire" or "inspect"
         };
-        return (context, collection, policy);
+        return (context, collection, limits.BoundPolicy(policy));
     }
+    internal sealed class DocumentProgress(IProgress<(int Processed, int Total)> progress, int maximum, bool requireExactTotal = true)
+        : IProgress<ModelContextProtocol.ProgressNotificationValue>
+    {
+        public void Report(ModelContextProtocol.ProgressNotificationValue value)
+        {
+            if (value.Total is { } total && total >= 0 && total <= maximum && total == Math.Truncate(total)
+                && (!requireExactTotal || total == maximum)
+                && value.Progress >= 0 && value.Progress <= total && value.Progress == Math.Truncate(value.Progress))
+                progress.Report(((int)value.Progress, (int)total));
+        }
+    }
+
     internal static AscDocumentPolicy Map(StorageDocumentPolicy p, string id) => new(id, p.Get, p.Put, p.Delete, p.Query, p.Publish,
-        p.MaximumPageSize, p.MaximumDocumentBytes, p.MaximumResultBytes, p.QueryProfiles ?? []);
+        p.MaximumPageSize, p.MaximumDocumentBytes, p.MaximumResultBytes, p.QueryProfiles ?? [])
+    { WriteModes = p.WriteModes };
     internal static StorageDocumentPolicy From(AscDocumentPolicy p) => new(p.Get, p.Put, p.Delete, p.Query, p.Publish,
         p.MaximumPageSize, p.MaximumDocumentBytes, p.MaximumResultBytes, p.QueryProfiles);
     private static StorageDocumentValue Value(AscDocument d) => new(d.Id, d.Revision, d.Value);

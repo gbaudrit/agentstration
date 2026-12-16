@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Agentstration.JsonSchemaToEdm/Agentstration.JsonSchemaToEdm.csproj" />
+  <Project Path="tests/Agentstration.JsonSchemaToEdm.Tests/Agentstration.JsonSchemaToEdm.Tests.csproj" />
+</Solution>

@@ -149,7 +149,8 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
         catch (Exception exception)
         {
             var failedAt = timeProvider.GetUtcNow();
-            var failureMessage = context.HasSensitiveArguments ? "Sensitive Tool execution failed." : exception.Message;
+            var failureMessage = context.HasSensitiveArguments ? "Sensitive Tool execution failed."
+                : context.RedactFailureDetails ? "Tool execution failed." : exception.Message;
             var failure = Failure(exception);
             if (!terminalHooksInvoked)
             {
@@ -330,6 +331,7 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
         OperationCanceledException => (ToolExecutionFailureKind.Cancelled, ToolExecutionOutcomeKind.Cancelled, null),
         ToolExecutionDeniedException denied => (ToolExecutionFailureKind.Denied, ToolExecutionOutcomeKind.Denied, denied.Code),
         ToolExecutionHookException => (ToolExecutionFailureKind.Hook, ToolExecutionOutcomeKind.Failed, "tool_execution_hook_failed"),
+        IPublicToolDiagnostic { IsPublicDiagnostic: true } diagnostic => (ToolExecutionFailureKind.Provider, ToolExecutionOutcomeKind.Failed, diagnostic.Code),
         _ => (ToolExecutionFailureKind.Provider, ToolExecutionOutcomeKind.Failed, null)
     };
 

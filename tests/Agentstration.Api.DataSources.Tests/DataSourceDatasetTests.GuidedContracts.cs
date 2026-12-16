@@ -17,10 +17,9 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    [DataRow("application/xml")]
-    [DataRow("application/rss+xml")]
-    public async Task GuidedXmlSequenceDerivesExactItemEvidenceAndUsesTheExistingEngines(string mediaType)
+    public async Task GuidedXmlSequenceDerivesExactItemEvidenceAndUsesTheExistingEngines()
     {
+        const string mediaType = "application/rss+xml";
         await using var factory = Factory();
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var transport = JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"mediaType":{"type":"string"},"content":{"type":"string"}},"required":["mediaType","content"],"additionalProperties":false}""");
@@ -50,7 +49,10 @@ public sealed partial class DataSourceDatasetTests
         var operations = factory.Services.GetRequiredService<ConnectedServiceOperationService>();
         var discoveries = factory.Services.GetRequiredService<ConnectedServiceOperationDiscoveryService>();
         var stored = (await discoveries.GetOperationAsync(Owner, ResourceNamespace.Default, fixture.Operation.Name, default))!;
-        var adopted = await operations.AdoptContentAsync(fixture.OperationReference.Operation, new(mediaType, "/content", input), stored.ETag, default);
+        var xml = await operations.AdoptContentAsync(fixture.OperationReference.Operation, new("application/xml", "/content", input), stored.ETag, default);
+        var xmlRevision = new ConnectedServiceOperationRevisionReference(fixture.OperationReference.Operation,
+            xml.Value.Uid, xml.Value.Generation, xml.Value.Definition.DefinitionDigest);
+        var adopted = await operations.AdoptContentAsync(fixture.OperationReference.Operation, new(mediaType, "/content", input), xml.ETag, default);
         Assert.IsNull((await operations.ResolveAsync(fixture.OperationReference, Owner, true, default)).Operation.Definition.AdoptedContentContract);
         var acceptedOperation = new ConnectedServiceOperationRevisionReference(fixture.OperationReference.Operation, adopted.Value.Uid, adopted.Value.Generation, adopted.Value.Definition.DefinitionDigest);
         var currentFixture = fixture with { Operation = adopted.Value, OperationReference = acceptedOperation };
@@ -97,8 +99,14 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(ConnectedServiceOperationDiscoveryState.Succeeded, discovery.Value.State, discovery.Value.ErrorMessage);
         var rediscovered = (await discoveries.GetOperationAsync(Owner, ResourceNamespace.Default, fixture.Operation.Name, default))!;
         Assert.AreEqual(next.Value.Generation, rediscovered.Value.Generation);
-        Assert.AreEqual(next.Value.Definition.AdoptedContentContract!.Schema.DefinitionHash, rediscovered.Value.Definition.AdoptedContentContract!.Schema.DefinitionHash);
+        Assert.AreEqual(mediaType, rediscovered.Value.Definition.AdoptedContentContract!.MediaType);
+        Assert.AreEqual(next.Value.Definition.AdoptedContentContract!.Schema.DefinitionHash, rediscovered.Value.Definition.AdoptedContentContract.Schema.DefinitionHash);
         Assert.AreEqual("2.0.0", rediscovered.Value.Definition.AdoptedContentContract!.Schema.Source!.Version);
         Assert.AreEqual("1.0.0", (await operations.ResolveAsync(acceptedOperation, Owner, true, default)).Operation.Definition.AdoptedContentContract!.Schema.Source!.Version);
+        var pinnedXml = (await operations.ResolveAsync(xmlRevision, Owner, true, default)).Operation.Definition.AdoptedContentContract!;
+        Assert.AreEqual("application/xml", pinnedXml.MediaType);
+        Assert.AreEqual("/content", pinnedXml.ContentPointer);
+        Assert.AreEqual(BuiltinXmlSchemaFormatHandler.Format, pinnedXml.Schema.Format);
+        Assert.AreEqual(input, pinnedXml.Schema.Source);
     }
 }

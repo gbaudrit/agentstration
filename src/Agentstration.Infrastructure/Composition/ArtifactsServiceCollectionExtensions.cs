@@ -18,6 +18,7 @@ internal static class ArtifactsServiceCollectionExtensions
         services.AddSingleton<IArtifactStore>(_ => new FileSystemArtifactStore(Path.Combine(dataDirectory, "artifacts")));
         services.AddSingleton<IArtifactContentStore>(_ => new FileSystemStagedArtifactContentStore(Path.Combine(dataDirectory, "staged-artifacts")));
         services.AddSingleton(_ => new FileSystemDurableArtifactStore(Path.Combine(dataDirectory, "durable-artifacts")));
+        services.AddSingleton(context.Options.ArtifactStorageReferences);
         services.AddSingleton<StorageMaterializedArtifactReader>();
         services.AddSingleton<WorkspaceArtifactStorage>();
         services.AddSingleton<IArtifactDurableStore>(provider => provider.GetRequiredService<WorkspaceArtifactStorage>());

@@ -1,0 +1,14 @@
+.materialization-confirmation {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .65rem 1.25rem;
+    align-items: start;
+    margin: 0;
+    padding: .65rem .75rem;
+    border: 1px solid var(--border);
+    border-radius: .55rem;
+    background: var(--surface-2);
+    overflow-wrap: anywhere;
+}
+.materialization-confirmation dt { font-size: .75rem; color: var(--muted); }
+.materialization-confirmation dd { margin: .15rem 0 0; font-size: .86rem; }

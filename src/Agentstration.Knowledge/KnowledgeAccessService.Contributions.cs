@@ -38,7 +38,7 @@ public sealed partial class KnowledgeAccessService
         var address = new ScopedResourceAddress(request.ExposureScope is null ? Consumer() : ResourceScopeRef.Parse(request.ExposureScope), source.Namespace, KnowledgeResourceKinds.KnowledgeToolExposureVersion, request.Exposure);
         var exposure = (await resources.GetExactAsync<KnowledgeToolExposureVersion>(address, ct))?.Value;
         if (exposure is null || exposure.SourceUid != source.Uid) throw Error("knowledge_exposure_not_found");
-        // Retained metadata only. No preparation, lease, provider inspection or content read.
+        // Model metadata only. No preparation, lease, publication inspection or content read.
         var view = request.SnapshotId is null
             ? await snapshots.GetActiveAsync(Id(source), ct)
             : (await snapshots.ListAsync(Id(source), ct)).SingleOrDefault(v => v.Snapshot.Name == request.SnapshotId) ?? throw Error("knowledge_access_snapshot_not_found");
@@ -56,7 +56,7 @@ public sealed partial class KnowledgeAccessService
                 && (t.Contribution.BindingName == request.Input || KnowledgeContributions.InputId(t) == request.Input))
                 .Select(t => t.Contribution!).Distinct().ToArray();
             if (matches.Length != 1)
-                throw new KnowledgeAccessException("knowledge_describe_input_not_exposed", "Use an input returned by discovery. Call describe with request: {} and copy its describeTool and describeArguments. Unknown, ambiguous or unassigned inputs cannot be described.");
+                throw new KnowledgeAccessException("knowledge_describe_input_not_exposed", "Use an exact input identifier from the source overview. Follow the overview Tool's declared argument layout. Unknown, ambiguous or unassigned inputs cannot be described.");
             selectedInput = matches[0];
         }
         var detailed = selectedInput is not null;
@@ -67,6 +67,8 @@ public sealed partial class KnowledgeAccessService
             foreach (var tool in available) presented.Add(await metadata.PresentAsync(source, tool, ct));
             available = presented.ToArray();
         }
+        var sourceDescribe = detailed ? null : operations.FirstOrDefault(o =>
+            o.Operation == KnowledgeSourceOperation.Describe && o.Proposal?.Contribution is null);
         var contributions = new List<KnowledgeContributionDescription>();
         foreach (var selection in available.Where(t => t.Contribution is not null)
             .Select(t => t.Contribution!).Distinct())
@@ -76,37 +78,64 @@ public sealed partial class KnowledgeAccessService
             var candidate = available.First(t => t.Contribution == selection);
             var business = metadata is null ? new KnowledgeBusinessDescription(candidate.BusinessDescription, "published")
                 : await metadata.DescriptionAsync(source, selection, candidate.BusinessDescription, ct);
-            var inputDescribe = operations.FirstOrDefault(o => o.Operation == KnowledgeSourceOperation.Describe && o.Proposal?.Contribution == selection);
+            var inputDescribe = detailed ? null : operations.FirstOrDefault(o =>
+                o.Operation == KnowledgeSourceOperation.Describe && o.Proposal?.Contribution == selection);
+            var describe = inputDescribe ?? sourceDescribe;
+            var publications = new List<KnowledgeQueryablePublication>();
+            if (detailed && structuredDocuments is not null)
+            {
+                foreach (var retained in artifacts.Select(artifact => artifact.Content?.DataSpace).OfType<Agentstration.Storage.Contracts.DataSpaceMaterializationReference>())
+                {
+                    var model = await DescribeRetainedModelAsync(retained, source, ct);
+                    publications.Add(new(retained.DataSpaceUid, retained.ModelRevisionUid, retained.EntitySetUid,
+                        retained.PublicationId, retained.PublicationDigest, retained.MappingDigest, retained.Members.Count,
+                        model with { SchemaSnapshot = null })
+                    { SchemaDefinitionHash = model.SchemaSnapshot?.DefinitionHash });
+                }
+                if (view is null && ContributionModel(source, selection) is { } declared)
+                {
+                    var model = await DescribeModelAsync(declared.Space, declared.Set, source, ct);
+                    publications.Add(new(declared.Space.Uid, declared.Space.ModelRevisionUid, declared.Set, null, null, null, null,
+                        model with { SchemaSnapshot = null })
+                    { SchemaDefinitionHash = model.SchemaSnapshot?.DefinitionHash });
+                }
+            }
             contributions.Add(new(selection, view is null ? "not_published" : artifacts.Length == 0 ? "no_matching_evidence" : "published",
                 detailed ? artifacts.Select(a => a.ArtifactId).ToArray() : [],
                 detailed ? artifacts.Where(a => a.DataContract?.Schema is not null).Select(a => a.DataContract!.Schema!.Value).DistinctBy(schema => schema.GetRawText()).ToArray() : [],
                 detailed ? input?.AcquisitionId : null, detailed ? input?.AcquiredAt : null)
             {
                 Input = available.Where(t => t.Contribution == selection).Select(KnowledgeContributions.InputId).FirstOrDefault(value => value is not null) ?? selection.BindingName,
-                DescribeTool = inputDescribe?.CallableName ?? operations.FirstOrDefault(o => o.Operation == KnowledgeSourceOperation.Describe && o.Proposal?.Contribution is null)?.CallableName,
+                DescribeTool = describe?.CallableName,
                 InputFixed = inputDescribe is not null,
-                FlatArguments = KnowledgeToolMetadataService.UsesFlatArguments(candidate.InputSchema),
-                RecordSchemas = detailed ? artifacts.Where(a => a.RecordContract?.Schema is not null)
-                    .Select(a => a.RecordContract!.Schema!.Value).DistinctBy(schema => schema.GetRawText()).ToArray() : [],
+                FlatArguments = KnowledgeToolMetadataService.UsesFlatArguments(describe?.Proposal?.InputSchema ?? candidate.InputSchema),
+                RecordSchemas = detailed ? publications.Select(publication => publication.Contract.Schema)
+                    .Concat(artifacts.Where(a => a.Content?.DataSpace is null && a.RecordContract?.Schema is not null)
+                        .Select(a => a.RecordContract!.Schema!.Value)).DistinctBy(schema => schema.GetRawText()).ToArray() : [],
+                Publications = publications,
                 Description = business.Description,
                 DescriptionSource = business.Origin,
                 MediaTypes = artifacts.Select(a => a.MediaType).Distinct(StringComparer.Ordinal).ToArray()
             });
         }
+        var visibleTools = detailed ? available.Where(t => t.Operation != KnowledgeSourceOperation.Describe).ToArray() : available;
+        var invocation = detailed
+            ? "This contribution is already described. Use recordSchemas to choose fields and call an assigned data Tool for this contribution."
+            : "This is the source overview. To obtain a contribution's contracts, use its describeTool and describeArguments when supplied.";
         var result = new KnowledgeStructureDescription(source.Definition.DisplayName, source.Definition.Description,
             exposure.Version, exposure.Proposal.Digest, view?.Snapshot.Name,
             !source.Definition.Enabled ? "disabled" : view is null ? "not_published" : view.LifecycleState.ToString().ToLowerInvariant(),
             view?.ContentAvailability ?? KnowledgeContentAvailability.Unknown,
-            detailed ? available : [],
-            operations.Where(o => selectedInput is null || o.Proposal?.Contribution == selectedInput)
+            detailed ? visibleTools : [],
+            operations.Where(o => !detailed || o.Operation != KnowledgeSourceOperation.Describe && o.Proposal?.Contribution == selectedInput)
                 .Select(o => o with { Proposal = null }).ToArray(), contributions)
         {
             DetailLevel = detailed ? "input" : "overview",
-            InvocationInstructions = (available.Any(tool => KnowledgeToolMetadataService.UsesFlatArguments(tool.InputSchema))
-                ? KnowledgeToolMetadataService.FlatArgumentGuidance : KnowledgeToolMetadataService.ArgumentGuidance).Trim(),
-            ToolSummaries = available.Select(t => new KnowledgeToolSummary(t.Route, t.Operation, t.DisplayName, null, t.Contribution)).ToArray()
+            InvocationInstructions = invocation + (available.Any(tool => KnowledgeToolMetadataService.UsesFlatArguments(tool.InputSchema))
+                ? KnowledgeToolMetadataService.FlatArgumentGuidance : KnowledgeToolMetadataService.ArgumentGuidance),
+            ToolSummaries = visibleTools.Select(t => new KnowledgeToolSummary(t.Route, t.Operation, t.DisplayName, null, t.Contribution)).ToArray()
         };
-        if (System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(result, Json).Length > 196608)
+        if (System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(result, Json).Length > limits.MaximumDescriptionBytes)
             throw Error("knowledge_structure_limit");
         return result;
     }

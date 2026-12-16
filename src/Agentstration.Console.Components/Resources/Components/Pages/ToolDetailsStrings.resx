@@ -92,4 +92,9 @@
   <data name="InspectionOnly"><value>This screen displays the catalog definition. Activation is controlled in the header; execution and access retain their own permissions.</value></data>
   <data name="InputContractChanged"><value>The saved tool contract has changed. Your existing inputs are retained. Reset them explicitly to use the updated contract before running.</value></data>
   <data name="ResetRunInput"><value>Reset inputs</value></data>
+  <data name="RunStatus.preparing"><value>Preparation in progress</value></data>
+  <data name="RunStatus.ready"><value>Result ready</value></data>
+  <data name="RunStatus.empty"><value>No matches</value></data>
+  <data name="RunStatus.failed"><value>Consultation failed</value></data>
+  <data name="RunPreparingHelp"><value>Retry after the stated delay with the original query and the returned preparationId.</value></data>
 </root>

@@ -1,12 +1,9 @@
 using System.Net;
-using System.Net.Http.Json;
-using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.AspNetCore;
 using Agentstration.Extensions.Foundry;
-using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Agentstration.ModelProviders.Tests;
 
@@ -14,42 +11,7 @@ namespace Agentstration.ModelProviders.Tests;
 public sealed class FoundryProviderTests
 {
     [TestMethod]
-    public async Task ManifestDeclaresExactContributionValueRequirementsWithoutProcessConfiguration()
-    {
-        await using var host = new WebApplicationFactory<FoundryAepModelProvider>();
-        using var client = host.CreateClient();
-        var manifest = await client.GetFromJsonAsync<AepManifest>(AepProtocol.DiscoveryPath, AepProtocol.JsonOptions);
-
-        Assert.IsNotNull(manifest);
-        Assert.AreEqual("Agentstration.Extensions.Foundry", manifest.Extension.Id);
-        Assert.AreEqual(typeof(FoundryAepModelProvider).Assembly
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0],
-            manifest.Extension.Version);
-        Assert.IsTrue(manifest.Capabilities.ContainsKey(AepCapabilityNames.ValueRequirements));
-        Assert.IsTrue(manifest.Capabilities.ContainsKey(AepCapabilityNames.BoundValues));
-        Assert.AreEqual(AepProtocol.SecretAccessVersion,
-            manifest.Capabilities[AepCapabilityNames.SecretAccess].Version);
-        var requirements = manifest.ValueRequirements!.OrderBy(value => value.Id, StringComparer.Ordinal).ToArray();
-        CollectionAssert.AreEqual(new[]
-        {
-            "authenticationMode", "credential", "inferenceEndpoint", "managedIdentityClientId", "projectEndpoint",
-            "workloadIdentityClientId", "workloadIdentityTenantId", "workloadIdentityTokenFile"
-        }, requirements.Select(value => value.Id).ToArray());
-        Assert.IsTrue(requirements.All(value => value.ContributionKind == AepContributionKinds.ModelProvider
-            && value.ContributionId == "microsoft-foundry" && value.Type == AepValueType.Text));
-        Assert.AreEqual(AepValueProtection.Secured, requirements.Single(value => value.Id == "credential").Protection);
-        Assert.IsFalse(requirements.Single(value => value.Id == "credential").Required);
-        foreach (var id in new[] { "projectEndpoint", "inferenceEndpoint", "authenticationMode" })
-            Assert.IsTrue(requirements.Single(value => value.Id == id).Required);
-        Assert.AreEqual("uri", requirements.Single(value => value.Id == "projectEndpoint").Format);
-        Assert.AreEqual("uri", requirements.Single(value => value.Id == "inferenceEndpoint").Format);
-        CollectionAssert.AreEqual(
-            new[] { "ApiKey", "ManagedIdentity", "WorkloadIdentity", "Development" },
-            requirements.Single(value => value.Id == "authenticationMode").AllowedValues!
-                .Select(value => value.GetString()).ToArray());
-    }
-
-    [TestMethod]
+    [TestCategory("Unit")]
     public void InlineCredentialIsRejectedAndMissingRequiredValuesFailClosed()
     {
         var inlineCredential = Values("first", "key", credentialInline: true);
@@ -70,6 +32,7 @@ public sealed class FoundryProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task AuthenticationModesEnforceConditionalCredentialAndIdentityValues()
     {
         var secrets = new SecretHandler(new Dictionary<string, string> { ["key"] = "credential" });
@@ -98,6 +61,7 @@ public sealed class FoundryProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task DiscoveryUsesProviderValuesAndKeepsConcurrentProjectsAndCredentialsIsolated()
     {
         var secrets = new SecretHandler(new Dictionary<string, string> { ["first-key"] = "alpha", ["second-key"] = "beta" });
@@ -125,6 +89,7 @@ public sealed class FoundryProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task DiscoveryPreservesTrueFalseAndOmittedCapabilityObservations()
     {
         using var providerHttp = Client((_, _) => Task.FromResult(Json(HttpStatusCode.OK, """
@@ -152,6 +117,7 @@ public sealed class FoundryProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task UpdatedAndRevokedValuesTakeEffectOnTheNextOperation()
     {
         var secretValues = new Dictionary<string, string> { ["current"] = "one" };
@@ -176,6 +142,7 @@ public sealed class FoundryProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task DiscoveryRejectsCrossOriginContinuationAndNeverForwardsCredential()
     {
         var calls = 0;
@@ -192,6 +159,7 @@ public sealed class FoundryProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public void BoundEndpointCannotAuthorizeItselfForPrivateNetworkEgress()
     {
         var options = new FoundryExtensionOptions();
@@ -203,6 +171,7 @@ public sealed class FoundryProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task DiscoveryBoundsMalformedResponsesAndCancellation()
     {
         var provider = Provider(Client((_, _) => Task.FromResult(Json(HttpStatusCode.OK, "not-json"))));

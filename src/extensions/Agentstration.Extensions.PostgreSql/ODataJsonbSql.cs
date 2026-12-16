@@ -28,10 +28,8 @@ internal sealed class ODataJsonbSql
         switch (node)
         {
             case ConstantNode constant:
-                var value = constant.Value;
-                if (value is null) return "NULL";
-                if (value is int or long or double or float) value = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
-                return Parameter(value, value is decimal ? NpgsqlDbType.Numeric : value is bool ? NpgsqlDbType.Boolean : NpgsqlDbType.Text);
+                if (constant.Value is null) return "NULL";
+                return TypedParameter(constant.Value, hint == EdmPrimitiveTypeKind.None ? Primitive(constant) : hint);
             case ConvertNode conversion:
                 return Expression(conversion.Source, json, conversion.TypeReference.PrimitiveKind());
             case BinaryOperatorNode binary:
@@ -87,6 +85,9 @@ internal sealed class ODataJsonbSql
                     EdmPrimitiveTypeKind.Decimal or EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Int64 or EdmPrimitiveTypeKind.Double =>
                         "(CASE WHEN jsonb_typeof(" + access + ") = 'number' THEN " + scalar + "::numeric END)",
                     EdmPrimitiveTypeKind.Boolean => "(CASE WHEN jsonb_typeof(" + access + ") = 'boolean' THEN " + scalar + "::boolean END)",
+                    EdmPrimitiveTypeKind.Guid => "(CASE WHEN jsonb_typeof(" + access + ") = 'string' THEN " + scalar + "::uuid END)",
+                    EdmPrimitiveTypeKind.Date => "(CASE WHEN jsonb_typeof(" + access + ") = 'string' THEN " + scalar + "::date END)",
+                    EdmPrimitiveTypeKind.DateTimeOffset => "(CASE WHEN jsonb_typeof(" + access + ") = 'string' THEN " + scalar + "::timestamptz END)",
                     EdmPrimitiveTypeKind.String => "((CASE WHEN jsonb_typeof(" + access + ") = 'string' THEN " + scalar + " END) COLLATE \"C\")",
                     EdmPrimitiveTypeKind.None => "NULLIF(" + access + ", 'null'::jsonb)",
                     _ => throw Unsupported()
@@ -96,7 +97,9 @@ internal sealed class ODataJsonbSql
     private static string? Containment(QueryNode property, QueryNode literal)
     {
         while (literal is ConvertNode convert) literal = convert.Source;
-        if (literal is not ConstantNode { Value: not null } constant || Primitive(property) == EdmPrimitiveTypeKind.None) return null;
+        if (literal is not ConstantNode { Value: not null } constant || Primitive(property) is not
+            (EdmPrimitiveTypeKind.String or EdmPrimitiveTypeKind.Boolean or EdmPrimitiveTypeKind.Decimal
+            or EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Int64 or EdmPrimitiveTypeKind.Double)) return null;
         string[] path;
         try { path = ODataDocumentQuery.Path(property); } catch (AscException) { return null; }
         if (path.Length == 0) return null;
@@ -124,8 +127,8 @@ internal sealed class ODataJsonbSql
         for (var i = 0; i < query.Sort.Count; i++)
         {
             var item = query.Sort[i]; var value = ODataDocumentQuery.Scalar(position.Values[i]);
-            var field = Expression(item.Expression); var parameter = Parameter(value,
-                value is decimal ? NpgsqlDbType.Numeric : value is bool ? NpgsqlDbType.Boolean : NpgsqlDbType.Text);
+            var field = Expression(item.Expression);
+            var parameter = TypedParameter(value, Primitive(item.Expression));
             var later = value is null ? item.Descending ? "FALSE" : field + " IS NOT NULL"
                 : item.Descending ? "(" + field + " < " + parameter + " OR " + field + " IS NULL)" : field + " > " + parameter;
             clauses.Add("(" + string.Join(" AND ", equal.Append(later)) + ")");
@@ -134,6 +137,34 @@ internal sealed class ODataJsonbSql
         clauses.Add("(" + string.Join(" AND ", equal.Append("d.id COLLATE \"C\" > " + Parameter(position.Id) + " COLLATE \"C\"")) + ")");
         return "(" + string.Join(" OR ", clauses) + ")";
     }
+    private string TypedParameter(object? value, EdmPrimitiveTypeKind kind)
+    {
+        switch (kind)
+        {
+            case EdmPrimitiveTypeKind.Decimal or EdmPrimitiveTypeKind.Int64 or EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Double:
+                return Parameter(value is null ? null : Convert.ToDecimal(value, CultureInfo.InvariantCulture), NpgsqlDbType.Numeric);
+            case EdmPrimitiveTypeKind.Boolean:
+                return Parameter(value, NpgsqlDbType.Boolean);
+            case EdmPrimitiveTypeKind.Guid:
+                return Parameter(value is string uuid ? Guid.Parse(uuid) : value, NpgsqlDbType.Uuid);
+            case EdmPrimitiveTypeKind.Date:
+                DateOnly? date = value is null ? null : DateOnly.ParseExact(value.ToString()!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+                return Parameter(date, NpgsqlDbType.Date);
+            case EdmPrimitiveTypeKind.DateTimeOffset:
+                var instant = value switch
+                {
+                    DateTimeOffset dto => dto.ToUniversalTime(),
+                    string text => DateTimeOffset.Parse(text, CultureInfo.InvariantCulture).ToUniversalTime(),
+                    _ => value
+                };
+                return Parameter(instant, NpgsqlDbType.TimestampTz);
+            case EdmPrimitiveTypeKind.String:
+                return Parameter(value, NpgsqlDbType.Text);
+            default:
+                throw Unsupported();
+        }
+    }
+
     public string Order(ODataDocumentQuery query) => string.Join(",", query.Sort.Select(s => Expression(s.Expression)
         + (s.Descending ? " DESC NULLS LAST" : " ASC NULLS FIRST")).Append("d.id COLLATE \"C\" ASC"));
     private static AscException Unsupported() => new("unsupported_query", "This OData expression is not supported by the JSONB translator.");

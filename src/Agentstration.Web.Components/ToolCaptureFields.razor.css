@@ -1,5 +1,22 @@
 .tool-capture-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
 .tool-capture-fields legend { padding: 0; font-weight: 700; }
-.tool-capture-switches { display: flex; flex-wrap: wrap; column-gap: var(--space-5); }
-.tool-capture-switches .resource-enabled-toggle { display: inline-flex; margin: 0; }
+.tool-capture-switches {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: var(--space-2);
+    margin-block: var(--space-2);
+}
+.tool-capture-switches .resource-enabled-toggle {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+}
+.tool-capture-switches .resource-enabled-toggle span { order: -1; }
+.tool-capture-switches .resource-enabled-toggle:has(input:checked) { border-color: var(--primary); }
+.tool-capture-switches .resource-enabled-toggle:has(input:disabled) { cursor: not-allowed; }
 .tool-capture-fields p { margin: 0; font-size: .8rem; }

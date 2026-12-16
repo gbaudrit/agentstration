@@ -91,7 +91,7 @@ public static partial class FlowEndpoints
         if (!validation.IsValid) throw new FlowValidationException("flow_validation_failed", "The Flow Draft contains validation errors and cannot run.");
         var scope = CurrentScope(requestContext);
         var startedBy = context.Features.Get<ResolvedPrincipalFeature>()?.DisplayName ?? scope.PrincipalId.ToString("D");
-        var stored = await runs.CreateDraftAsync(draft.Value, body.Trigger, startedBy, body.CorrelationId, body.Input, scope, token, body.PersistToolResponses, body.PersistToolArguments);
+        var stored = await runs.CreateDraftAsync(draft.Value, body.Trigger, startedBy, body.CorrelationId, body.Input, scope, token, body.PersistToolResponses, body.PersistToolArguments, body.PersistModelPrompt);
         response.Headers.Location = $"/api/flowRuns/{stored.Value.Id}";
         return Results.Accepted($"/api/flowRuns/{stored.Value.Id}", stored.Value);
     });
@@ -171,7 +171,7 @@ public static partial class FlowEndpoints
         if (!validation.IsValid) throw new FlowValidationException("flow_validation_failed", "The Flow Draft contains validation errors and cannot run.");
         var scope = CurrentScope(requestContext);
         var startedBy = context.Features.Get<ResolvedPrincipalFeature>()?.DisplayName ?? scope.PrincipalId.ToString("D");
-        var stored = await runs.CreateDraftAsync(draft.Value, body.Trigger, startedBy, body.CorrelationId, body.Input, scope, token, body.PersistToolResponses, body.PersistToolArguments);
+        var stored = await runs.CreateDraftAsync(draft.Value, body.Trigger, startedBy, body.CorrelationId, body.Input, scope, token, body.PersistToolResponses, body.PersistToolArguments, body.PersistModelPrompt);
         response.Headers.Location = $"/api/flowRuns/{stored.Value.Id}";
         return Results.Accepted($"/api/flowRuns/{stored.Value.Id}", stored.Value);
     });

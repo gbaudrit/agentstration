@@ -10,6 +10,7 @@ public sealed class ToolResponseCaptures(IRuntimeExecutionStateStore runtime, IF
 {
     private const string StateType = "tool-response";
     private const string ModelInputType = "model-tool-input";
+    private const string ModelPromptType = "model-prompt";
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
 
     public async ValueTask PublishAsync(ToolExecutionLifecycleEvent executionEvent, CancellationToken cancellationToken)
@@ -28,6 +29,13 @@ public sealed class ToolResponseCaptures(IRuntimeExecutionStateStore runtime, IF
 
     internal Task<ToolResponseCapture?> ReadModelInputAsync(ToolGovernanceAuditQuery query, Guid modelCallId, CancellationToken cancellationToken) =>
         ReadAsync(query, ModelInputType, ModelInputKey(modelCallId), cancellationToken);
+
+    internal Task StoreModelPromptAsync(ToolExecutionOwnerKind owner, ResourceScopeRef scope, string runId, Guid modelCallId,
+        ToolResponseCapture capture, DateTimeOffset timestamp, CancellationToken cancellationToken) =>
+        StoreAsync(owner, scope, runId, ModelPromptType, $"prompt-{modelCallId:N}", capture, timestamp, cancellationToken);
+
+    internal Task<ToolResponseCapture?> ReadModelPromptAsync(ToolGovernanceAuditQuery query, Guid modelCallId, CancellationToken cancellationToken) =>
+        ReadAsync(query, ModelPromptType, $"prompt-{modelCallId:N}", cancellationToken);
 
     internal Task<ToolResponseCapture?> ReadAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken) =>
         ReadAsync(query, StateType, Key(query.ToolCallId!, query.InvocationId!), cancellationToken);

@@ -18,6 +18,7 @@ public sealed class AgentRunnerModel
     public RuntimeStreamingMode Streaming { get; set; } = RuntimeStreamingMode.Automatic;
     public ToolArgumentRetentionMode ToolArgumentRetention { get; set; } = ToolArgumentRetentionMode.DoNotRetain;
     public bool PersistToolResponses { get; set; }
+    public bool PersistModelPrompt { get; set; }
     [Range(1, 600)] public int TimeoutSeconds { get; set; } = 120;
 
     public CreateRuntimeRunRequest ToRequest(AgentResource agent)
@@ -75,6 +76,7 @@ public sealed class AgentRunnerModel
                     _ => null
                 },
                 PersistToolResponses = PersistToolResponses,
+                PersistModelPrompt = PersistModelPrompt,
                 TimeoutSeconds = TimeoutSeconds,
                 Parameters = parameters
             },

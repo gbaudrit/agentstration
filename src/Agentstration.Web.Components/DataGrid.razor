@@ -1,9 +1,14 @@
 @typeparam TItem
-<div class="data-grid-wrap">
+<div class="data-grid-wrap" tabindex="@(ScrollLabel is null ? null : "0")" role="@(ScrollLabel is null ? null : "region")" aria-label="@ScrollLabel">
     <table class="data-grid">
         <thead>@Header</thead>
         <tbody>@foreach (var item in Items) { @Row(item) }</tbody>
     </table>
 </div>
-@code { [Parameter, EditorRequired] public IReadOnlyList<TItem> Items { get; set; } = []; [Parameter, EditorRequired] public RenderFragment Header { get; set; } = null!; [Parameter, EditorRequired] public RenderFragment<TItem> Row { get; set; } = null!; }
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<TItem> Items { get; set; } = [];
+    [Parameter, EditorRequired] public RenderFragment Header { get; set; } = null!;
+    [Parameter, EditorRequired] public RenderFragment<TItem> Row { get; set; } = null!;
+    [Parameter] public string? ScrollLabel { get; set; }
+}
 

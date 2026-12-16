@@ -227,7 +227,19 @@ public sealed class ToolManagementService(
         if (scopeRef.Kind != ResourceScopeKind.Workspace)
             throw new ToolResourceValidationException("Instance- and Tenant-owned Tools must be materialized by AEP discovery.");
         return await scopeOperations.WriteAsync(resource, scopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
-            await store.PutExactAsync(scopeRef, resource with { ScopeRef = scopeRef, Generation = Math.Max(1, resource.Generation), Status = new ResourceStatus { ProvisioningState = ProvisioningState.Succeeded } }, ifMatch, ifNoneMatch, token), cancellationToken);
+        {
+            var current = await GetToolExactAsync(scopeRef, resource.Name, resource.Namespace, token);
+            var generation = current is null ? Math.Max(1, resource.Generation) : current.Value.Generation;
+            if (current is not null && current.Value.Definition.Execution != resource.Definition.Execution)
+                generation = checked(generation + 1);
+            return await store.PutExactAsync(scopeRef, resource with
+            {
+                ScopeRef = scopeRef,
+                Uid = current?.Value.Uid ?? resource.Uid,
+                Generation = generation,
+                Status = new ResourceStatus { ProvisioningState = ProvisioningState.Succeeded }
+            }, ifMatch ?? current?.ETag, ifNoneMatch, token);
+        }, cancellationToken);
     }
 
     public static void ValidateProvider(ToolProviderResource resource)
@@ -258,6 +270,7 @@ public sealed class ToolManagementService(
     public static void ValidateTool(ToolResource resource)
     {
         ValidateIdentity(resource, ToolResourceKinds.Tool);
+        ToolExecutionPolicy.Validate(resource.Definition.Execution);
         if (string.IsNullOrWhiteSpace(resource.Definition.DisplayName)) throw new ToolResourceValidationException("Tool displayName is required.");
         if (resource.Definition.Provider is not null)
         {

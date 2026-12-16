@@ -78,6 +78,7 @@ public sealed record ToolResourceProperties
     public string? ExternalId { get; init; }
     public ToolDiscoveryState? Discovery { get; init; }
     public ToolSchema? Schema { get; init; }
+    public ToolExecutionPolicy Execution { get; init; } = new();
 }
 
 public sealed record ToolResource : Resource

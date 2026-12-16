@@ -44,6 +44,37 @@ public sealed class RootFlowSubmissionTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task QueuedWorkerCanCreateToolFlowBeforeSubmitterWithTheSameDeadlineAndOwner(bool deferred)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var deadline = DateTimeOffset.UnixEpoch.AddMinutes(2);
+        var owner = deferred ? new ToolInvocationOwner(Scope.ScopeRef, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), deadline) : null;
+        var command = Command("tool-flow", JsonSerializer.SerializeToElement(new { })) with
+        {
+            Origin = FlowInvocationOrigin.Agent,
+            ToolInvocationOwner = owner,
+            ToolExecutionDeadline = deadline
+        };
+        fixture.Execution.OnConfirmedAsync = async (request, token) =>
+        {
+            var runId = request.Metadata[RootFlowSubmissionService.RootRunIdMetadata];
+            var first = await fixture.Submissions.EnsureQueuedRunAsync(request, runId, request.Inputs[0].Structured!.Value, token);
+            Assert.AreEqual(owner, first.Run.ToolInvocationOwner);
+            Assert.AreEqual(deadline, first.Run.ToolExecutionDeadline);
+        };
+
+        var result = await fixture.Submissions.SubmitAsync(command, default);
+
+        Assert.HasCount(1, fixture.Runs.RunIds);
+        Assert.HasCount(2, fixture.Runs.Requests);
+        Assert.IsTrue(fixture.Runs.Requests.All(request => request.ToolInvocationOwner == owner && request.ToolExecutionDeadline == deadline));
+        Assert.AreEqual(owner, result.FlowRun.Run.ToolInvocationOwner);
+        Assert.AreEqual(deadline, result.FlowRun.Run.ToolExecutionDeadline);
+    }
+
+    [TestMethod]
     public async Task ReusingIdempotencyKeyWithDifferentInputIsRejected()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -218,9 +249,11 @@ public sealed class RootFlowSubmissionTests
     {
         private readonly Dictionary<string, RootFlowRunResult> runs = new(StringComparer.Ordinal);
         public IReadOnlyCollection<string> RunIds => runs.Keys;
+        public List<RootFlowRunRequest> Requests { get; } = [];
 
         public Task<RootFlowRunResult> EnsureAsync(RootFlowRunRequest request, CancellationToken cancellationToken)
         {
+            Requests.Add(request);
             if (!runs.TryGetValue(request.RunId, out var result))
             {
                 var version = new FlowVersion(ResourceScopeRef.Workspace(request.Scope.WorkspaceId.Value), request.Target.FlowId, request.Target.Version!, null,
@@ -239,6 +272,8 @@ public sealed class RootFlowSubmissionTests
                     CorrelationId = request.CorrelationId,
                     WorkItemResourceId = request.WorkItemId.Value.ToString("D"),
                     ParentFlowRunId = request.ParentFlowRunId,
+                    ToolInvocationOwner = request.ToolInvocationOwner,
+                    ToolExecutionDeadline = request.ToolExecutionDeadline,
                     Scope = request.Scope,
                     Input = request.Input.Clone(),
                     CreatedAt = DateTimeOffset.UtcNow,
@@ -254,6 +289,7 @@ public sealed class RootFlowSubmissionTests
     private sealed class ExecutionGateway : IWorkExecutionGateway
     {
         public WorkExecutionRequest? LastRequest { get; private set; }
+        public Func<WorkExecutionRequest, CancellationToken, Task>? OnConfirmedAsync { get; set; }
 
         public Task<WorkExecutionAccepted> RequestExecutionAsync(WorkExecutionRequest request, CancellationToken cancellationToken)
         {
@@ -261,6 +297,7 @@ public sealed class RootFlowSubmissionTests
             return Task.FromResult(new WorkExecutionAccepted(WorkExecutionId.New(), null, DateTimeOffset.UtcNow, Guid.NewGuid()));
         }
 
-        public Task ConfirmQueuedAsync(WorkExecutionAccepted accepted, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task ConfirmQueuedAsync(WorkExecutionAccepted accepted, CancellationToken cancellationToken) =>
+            OnConfirmedAsync?.Invoke(LastRequest!, cancellationToken) ?? Task.CompletedTask;
     }
 }

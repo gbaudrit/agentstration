@@ -50,13 +50,21 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
         if (succeeded.Length == 0) return;
         if (await HasActiveFlowAsync(ct)) return;
         var projections = await WorkspaceListAsync<KnowledgeProjectionResource>(KnowledgeResourceKinds.KnowledgeProjection, ct);
+        var snapshots = await WorkspaceListAsync<KnowledgeSnapshotResource>(KnowledgeResourceKinds.KnowledgeSnapshot, ct);
+        var snapshotStates = await WorkspaceListAsync<KnowledgeSnapshotObservedResource>(KnowledgeResourceKinds.KnowledgeSnapshotObservedState, ct);
+        var retiredSnapshots = snapshotStates.SelectMany(value => value.Value.RetiredSnapshots.Keys).ToHashSet();
         foreach (var candidate in succeeded.Where(value => (latest is null || value.Value.Uid != latest.Value.Uid)
             && (!policy.KeepHistory || value.Value.CompletedAt + policy.HistoryRetention <= clock.GetUtcNow())).Take(16))
         {
             var item = candidate.Value;
             if (item.ProjectionLeases.Any(pair => pair.Value > clock.GetUtcNow())
                 || projections.Any(projection => projection.Value.State == KnowledgeProjectionState.Running
-                    && projection.Value.Inputs.Any(input => input.AcquisitionUid == item.Uid))) continue;
+                    && projection.Value.Inputs.Any(input => input.AcquisitionUid == item.Uid))
+                || item.Publication?.DataSpace is { } borrowed && snapshots.Any(snapshot =>
+                    !retiredSnapshots.Contains(snapshot.Value.Uid) && snapshot.Value.Artifacts.Any(artifact =>
+                        artifact.BorrowedPublication && artifact.Content?.DataSpace is { } retained
+                        && retained.DataSpaceUid == borrowed.DataSpaceUid && retained.EntitySetUid == borrowed.EntitySetUid
+                        && retained.PublicationId == borrowed.PublicationId && retained.PublicationDigest == borrowed.PublicationDigest))) continue;
             try
             {
                 var claimed = await InWorkspaceAsync(() => resources.PutExactAsync(item.ScopeRef!.Value, item with
@@ -67,10 +75,9 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
                     { Generation = checked(claimed.Value.Generation + 1), ContentRetiringAt = null, ContentRetirementPending = true }, claimed.ETag, false, ct));
                     continue;
                 }
-                var target = DataSourceDatasetCompositionService.Target(item, consumer);
                 var retired = item.Publication is { } publication
                     ? await publications.RetireAsync(publication, ct)
-                    : await content.RetireAsync(target, item.Content!, ct);
+                    : await content.RetireAsync(DataSourceDatasetCompositionService.Target(item, consumer), item.Content!, ct);
                 _ = await InWorkspaceAsync(() => resources.PutExactAsync(item.ScopeRef!.Value, claimed.Value with
                 {
                     Generation = checked(claimed.Value.Generation + 1),
@@ -137,17 +144,14 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
         var success = true;
         foreach (var artifact in snapshot.Artifacts)
         {
+            if (artifact.BorrowedPublication) continue;
             if (artifact.Content is not { } reference) { success = false; continue; }
             if (all.Any(other => other.Uid != snapshot.Uid && !retiredIds.Contains(other.Uid)
                 && other.Artifacts.Any(item => item.Content is { } retained
                     && retained.Target.Storage.StorageUid == reference.Target.Storage.StorageUid
-                    && (StorageRecordSets.DocumentPublication(reference) is { } batch
-                        ? StorageRecordSets.DocumentPublication(retained) is { } retainedBatch
-                            && retainedBatch.Target.CollectionUid == batch.Target.CollectionUid && retainedBatch.Publication == batch.Publication
-                        : retained.Key == reference.Key && retained.Version == reference.Version)))) continue;
+                    && retained.Key == reference.Key && retained.Version == reference.Version))) continue;
             var validationTarget = reference.Target with { Consumer = reference.Target.Consumer with { ConsumerScopeRef = Consumer() } };
-            if (StorageRecordSets.DocumentPublication(reference) is null) await content.ValidateAsync(validationTarget, ct);
-            else await publications.ValidateAsync(validationTarget, ct);
+            if (reference.DataSpace is null) await content.ValidateAsync(validationTarget, ct);
             success &= await publications.RetireAsync(reference, ct);
         }
         var latest = await InWorkspaceAsync(() => resources.GetExactAsync<KnowledgeSnapshotObservedResource>(key, ct));

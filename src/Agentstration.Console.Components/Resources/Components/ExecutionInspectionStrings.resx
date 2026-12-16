@@ -16,6 +16,11 @@
   <data name="NoToolCalls" xml:space="preserve"><value>No tool calls were recorded.</value></data>
   <data name="Milliseconds" xml:space="preserve"><value>{0} ms</value></data>
   <data name="Attempt" xml:space="preserve"><value>Attempt {0}</value></data>
+  <data name="RelayTo" xml:space="preserve"><value>Relays to {0}</value></data>
+  <data name="RelayAttempt" xml:space="preserve"><value>Relay attempt</value></data>
+  <data name="RelayTarget" xml:space="preserve"><value>Target call · {0}</value></data>
+  <data name="ExecutionWaterfall" xml:space="preserve"><value>Execution timing</value></data>
+  <data name="WaterfallStartsAt" xml:space="preserve"><value>Starts at {0}</value></data>
   <data name="Governance" xml:space="preserve"><value>Inspect governance</value></data>
   <data name="NoResponse" xml:space="preserve"><value>No response was retained.</value></data>
   <data name="Arguments" xml:space="preserve"><value>Arguments</value></data>
@@ -38,7 +43,8 @@
   <data name="StepOrCall" xml:space="preserve"><value>Step or call</value></data>
   <data name="Cumulative" xml:space="preserve"><value>Cumulative</value></data>
   <data name="RunTotal" xml:space="preserve"><value>Run total</value></data>
-  <data name="OpenStep" xml:space="preserve"><value>Open step {0} in the graph</value></data>
+  <data name="OpenStep" xml:space="preserve"><value>Open in the graph ({0})</value></data>
+  <data name="OpenInGraph" xml:space="preserve"><value>Open in the graph</value></data>
   <data name="EstimatedTokens" xml:space="preserve"><value>Result estimate: ≈ {0} tokens</value></data>
   <data name="Collecting" xml:space="preserve"><value>Usage is being collected.</value></data>
   <data name="UsageUnavailable" xml:space="preserve"><value>Token usage is unavailable.</value></data>
@@ -78,4 +84,7 @@
   <data name="CopyCapture" xml:space="preserve"><value>Copy raw text</value></data>
   <data name="DownloadFailed" xml:space="preserve"><value>The capture could not be downloaded.</value></data>
   <data name="AttemptCount" xml:space="preserve"><value>{0} attempts</value></data>
+  <data name="ModelPrompt" xml:space="preserve"><value>Prompt sent to the model</value></data>
+  <data name="NoModelPrompt" xml:space="preserve"><value>No prompt was retained for this model call.</value></data>
+  <data name="ShowPrompt" xml:space="preserve"><value>View prompt</value></data>
 </root>

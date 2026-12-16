@@ -1,0 +1,28 @@
+.query-result {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--form-section-gap);
+    min-width: 0;
+}
+
+.query-result ::deep .data-grid-wrap {
+    overflow-x: auto;
+    contain: inline-size;
+}
+
+.query-result ::deep .data-grid-wrap:focus-visible {
+    outline: 2px solid var(--form-focus-color);
+    outline-offset: 2px;
+}
+
+.query-result ::deep .data-grid :is(th, td) {
+    min-width: 8rem;
+    vertical-align: top;
+}
+
+.query-result-value {
+    display: block;
+    max-width: 20rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}

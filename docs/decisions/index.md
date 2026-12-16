@@ -376,6 +376,14 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 285. [ADR-0285 — Flow input shape is independent of object contracts](0285-flow-input-shape-is-independent-of-object-contracts.md)
 
+290. [ADR-0290 — ASC structured ingress binds model and publication evidence](0290-asc-structured-ingress-binds-model-and-publication-evidence.md)
+
+291. [ADR-0291 — Defer DuckLake until an embedded workload is validated](0291-defer-ducklake-until-an-embedded-workload-is-validated.md)
+
+292. [ADR-0292 — DataSpace writes seal an exact head](0292-dataspace-writes-seal-an-exact-head.md)
+
+293. [ADR-0293 — Materializations freeze reviewed schema mappings](0293-materializations-freeze-reviewed-schema-mappings.md)
+
 294. [ADR-0294 — Resource graphs project named requirements onto pure dependency algorithms](0294-resource-graphs-project-named-requirements-onto-pure-dependency-algorithms.md)
 
 295. [ADR-0295 — Source authoring keeps contracts and raw samples separate](0295-source-authoring-keeps-contracts-and-raw-samples-separate.md)
@@ -384,4 +392,26 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 297. [ADR-0297 — Tenant administration discovers explicitly shared ancestors (proposed)](0297-tenant-administration-discovers-explicitly-shared-ancestors.md)
 
-298. [ADR-0298 — Bootstrap versions, scoped history and application provenance](0298-bootstrap-versions-scoped-history-and-application-provenance.md)
+298. [ADR-0298 — Governed Query Tools bind a reviewed result contract](0298-governed-query-tools-bind-a-reviewed-result-contract.md)
+
+299. [ADR-0299 — Knowledge Snapshot orchestration records authority-owned phases](0299-knowledge-snapshot-orchestration-records-authority-owned-phases.md)
+
+300. [ADR-0300 — Knowledge retains exact DataSpace publications (proposed)](0300-knowledge-retains-dataspace-publications.md)
+
+301. [ADR-0301 — Tool execution policy is part of publication](0301-tool-execution-policy-is-part-of-publication.md)
+
+302. [ADR-0302 — Deferred Tools suspend direct Runtime Runs](0302-deferred-tools-suspend-direct-runtime-runs.md)
+
+303. [ADR-0303 — Suspended Tool batches resume in call order](0303-suspended-tool-batches-resume-in-call-order.md)
+
+304. [ADR-0304 — Deferred Tool replay requires an explicit guarantee](0304-deferred-tool-replay-requires-an-explicit-guarantee.md)
+
+305. [ADR-0305 — Durable Tool batches gate protected calls on approval](0305-durable-tool-batches-gate-protected-calls-on-approval.md)
+
+306. [ADR-0306 — Sequential workflows resume a whole assignment](0306-sequential-workflows-resume-a-whole-assignment.md)
+
+307. [ADR-0307 — Durable Tool dispatch preserves Run authority](0307-durable-tool-dispatch-preserves-run-authority.md)
+
+308. [ADR-0308 — Experimental deferred Knowledge suspends an AWP assignment (proposed)](0308-experimental-awp-deferred-knowledge-suspends-an-assignment.md)
+
+309. [ADR-0309 — Bootstrap versions, scoped history and application provenance](0309-bootstrap-versions-scoped-history-and-application-provenance.md)

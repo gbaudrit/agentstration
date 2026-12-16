@@ -334,7 +334,7 @@ else
                     <JsonSchemaInputEditor Schema="EffectiveInputSchema" Value="runInput" ValueChanged="value => runInput = value" ValidationChanged="UpdateRunInputValidation" Disabled="runningDraft" />
                 }
             </div>
-            <ToolCaptureFields @bind-Arguments="retainToolArguments" @bind-Responses="retainToolResponses" Disabled="runningDraft" />
+            <ToolCaptureFields @bind-Arguments="retainToolArguments" @bind-Responses="retainToolResponses" @bind-Prompt="retainModelPrompt" Disabled="runningDraft" />
             @if (runError is not null) { <p class="error-panel" role="alert">@runError</p> }
             <FormActions Class="dialog-actions">
                 <button type="button" class="button-secondary" disabled="@runningDraft" @onclick="() => showRun = false">@T("Cancel")</button>

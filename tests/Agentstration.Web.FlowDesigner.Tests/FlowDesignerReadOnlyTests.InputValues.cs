@@ -46,9 +46,10 @@ public sealed partial class FlowDesignerReadOnlyTests
         var strings = context.Services.GetRequiredService<Microsoft.Extensions.Localization.IStringLocalizer<Agentstration.Web.FlowDesigner.Components.FlowDesignerStrings>>();
         page.FindAll(".designer-actions button").Single(button => button.TextContent.Trim() == strings["RunDraft"].Value).Click();
         Assert.HasCount(1, page.FindAll("dialog.flow-draft-run-dialog"));
-        Assert.HasCount(2, page.FindAll(".tool-capture-fields input[type=checkbox]"));
+        Assert.HasCount(3, page.FindAll(".tool-capture-fields input[type=checkbox]"));
         await page.InvokeAsync(() => page.FindAll(".tool-capture-fields input[type=checkbox]")[0].Change(true));
         await page.InvokeAsync(() => page.FindAll(".tool-capture-fields input[type=checkbox]")[1].Change(true));
+        await page.InvokeAsync(() => page.FindAll(".tool-capture-fields input[type=checkbox]")[2].Change(true));
         const string xml = "<rss version=\"2.0\">\n<channel>Été &amp; actualités</channel>\n</rss>";
         page.Find("[data-testid=flow-run-text-input]").Change(xml);
         Assert.IsFalse(page.Find("[data-testid=flow-designer-run-submit]").HasAttribute("disabled"));
@@ -58,6 +59,7 @@ public sealed partial class FlowDesignerReadOnlyTests
         Assert.AreEqual(xml, captured.Input.GetString());
         Assert.IsTrue(captured.PersistToolArguments);
         Assert.IsTrue(captured.PersistToolResponses);
+        Assert.IsTrue(captured.PersistModelPrompt);
         Assert.AreEqual(0, backend.SaveCount);
     }
 

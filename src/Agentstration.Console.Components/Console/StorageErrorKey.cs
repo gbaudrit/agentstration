@@ -9,9 +9,8 @@ public static class StorageErrorKey
 
     public static string ForCode(string? code, HttpStatusCode? statusCode = null) => code switch
     {
-        "storage_documents_backend_connection_refused" => "Error.BackendConnectionRefused",
-        "storage_documents_backend_timeout" or "storage_documents_timeout" => "Error.BackendTimeout",
-        "storage_documents_backend_unavailable" or "storage_documents_provider_unavailable" or "storage_documents_unavailable" => "Error.BackendUnavailable",
+        "storage_documents_provider_timeout" or "storage_documents_timeout" => "Error.BackendTimeout",
+        "storage_documents_provider_unavailable" or "storage_documents_unavailable" => "Error.BackendUnavailable",
         "storage_metadata_invalid" => "Error.Metadata",
         "storage_collection_schema_invalid" => "Error.CollectionSchema",
         "storage_documents_invalid_query" or "storage_documents_unsupported_query" => "Documents.Error.Query",
@@ -40,6 +39,8 @@ public static class StorageErrorKey
             HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed or HttpStatusCode.PreconditionRequired => "Error.Conflict",
             HttpStatusCode.NotFound => "Error.NotFound",
             HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity => "Error.Configuration",
+            HttpStatusCode.RequestTimeout or HttpStatusCode.GatewayTimeout => "Error.BackendTimeout",
+            HttpStatusCode.ServiceUnavailable => "Error.BackendUnavailable",
             _ => "Error.Generic"
         }
     };

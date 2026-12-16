@@ -222,6 +222,7 @@ public sealed partial class FlowRunService
             TransientPayloads = parent.TransientPayloads,
             PersistToolArguments = parent.PersistToolArguments,
             PersistToolResponses = parent.PersistToolResponses,
+            PersistModelPrompt = parent.PersistModelPrompt,
             ProcessOrigin = processOrigin,
             ArtifactProcessing = processingContext ?? parent.ArtifactProcessing,
             ContractContext = contractContext ?? (resolved.Graph?.ResolveInputSchema() is null ? FlowDataContracts.ChildContext(parent.DefinitionSnapshot.Graph, call.Name, parent.ContractContext) : null),

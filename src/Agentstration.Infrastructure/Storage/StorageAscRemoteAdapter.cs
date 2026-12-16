@@ -24,7 +24,7 @@ public sealed partial class StorageAscRemoteAdapter(IResourceStore resources, IS
     AepMcpTransport transport, IParameterResolver parameters,
     ISecretCapabilityService capabilities, ISecretResolver secrets, IConfiguration configuration,
     IRequestContextScopeFactory requestScopes, TimeProvider clock,
-    ICurrentRequestContext current, IAuthorizationService authorization)
+    ICurrentRequestContext current, IAuthorizationService authorization, AscStructuredIngestionLimits? ingestionLimits = null)
 {
     private sealed class Lease(McpClient connection, AscClient client, Action revoke) : IAsyncDisposable
     {

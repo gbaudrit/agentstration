@@ -14,6 +14,9 @@ namespace Agentstration.DataSources;
 public sealed class DataSourceAcquisitionException(string code, string message) : Exception(message)
 {
     public string Code { get; } = code;
+
+    internal static DataSourceAcquisitionException ForSample(string code) =>
+        new(code, "The authorized authoring sample is unavailable or exceeds its bounds.");
 }
 
 public sealed record DataSourceFlowRunRequest(
@@ -29,6 +32,7 @@ public sealed record DataSourceFlowRunRequest(
 {
     public IReadOnlyDictionary<string, ResourceScopeRef> CompositionDefinitionUseScopes { get; init; } = new Dictionary<string, ResourceScopeRef>();
     public bool TransientPayloads { get; init; }
+    public FlowRunParent? Parent { get; init; }
     public IReadOnlyDictionary<string, IReadOnlyList<FlowCompositionCall>> Compositions { get; init; } = new Dictionary<string, IReadOnlyList<FlowCompositionCall>>();
     public ResourceScopeRef? LogicalScopeRef { get; init; }
 }
@@ -136,8 +140,13 @@ public sealed class DataSourceAcquisitionService(
         string? idempotencyKey,
         string? targetName,
         CancellationToken cancellationToken) =>
+        StartAsync(sourceNamespace, sourceName, sourceScope, parameters, correlationId, idempotencyKey, targetName, null, cancellationToken);
+
+    public Task<StoredResource<DataSourceAcquisitionResource>> StartAsync(ResourceNamespace sourceNamespace, string sourceName,
+        ResourceScopeRef? sourceScope, JsonElement parameters, string? correlationId, string? idempotencyKey,
+        string? targetName, FlowRunParent? parent, CancellationToken cancellationToken) =>
         StartCoreAsync(sourceNamespace, sourceName, sourceScope, parameters, correlationId, idempotencyKey,
-            targetName, null, cancellationToken);
+            targetName, null, parent, cancellationToken);
 
     public async Task<StoredResource<DataSourceAcquisitionResource>> StartFromSuccessfulAcquisitionAsync(
         ResourceNamespace templateNamespace,
@@ -155,7 +164,7 @@ public sealed class DataSourceAcquisitionService(
             throw Error("data_source_acquisition_idempotency_key_required", "Replaying an acquisition requires an idempotency key.");
 
         return await StartCoreAsync(template.DataSourceNamespace, template.DataSourceName, template.DataSourceScopeRef,
-            template.Parameters, correlationId, idempotencyKey, template.Target?.Name, template, cancellationToken);
+            template.Parameters, correlationId, idempotencyKey, template.Target?.Name, template, null, cancellationToken);
     }
 
     private async Task<StoredResource<DataSourceAcquisitionResource>> StartCoreAsync(
@@ -167,7 +176,7 @@ public sealed class DataSourceAcquisitionService(
         string? idempotencyKey,
         string? targetName,
         DataSourceAcquisitionResource? template,
-        CancellationToken cancellationToken)
+        FlowRunParent? parent, CancellationToken cancellationToken)
     {
         var context = RequireContext();
         var logicalScope = execution.ConsumerScope;
@@ -193,7 +202,7 @@ public sealed class DataSourceAcquisitionService(
                     throw Error("data_source_acquisition_template_source_changed", "The fixed dataset composition has changed.");
                 var datasetResult = await (datasets ?? throw Error("data_source_dataset_unavailable", "Dataset acquisition is unavailable."))
                     .StartAsync(source.Value, template is null ? parameters : JsonSerializer.SerializeToElement(new { }),
-                        correlationId, idempotencyKey, cancellationToken);
+                        correlationId, idempotencyKey, parent, cancellationToken);
                 await AuditAsync(SecurityAuditActions.DataSourceAcquisitionStarted, datasetResult.Value.Name, context, cancellationToken);
                 return datasetResult;
             }
@@ -226,8 +235,7 @@ public sealed class DataSourceAcquisitionService(
                 var targetViews = await targets.ListAsync(source.Value.Namespace,
                     source.Value.Name, sourceOwnerScope, cancellationToken);
                 var view = targetViews.Single(value => value.Target.Uid == target.Uid);
-                if (view.Stale)
-                    throw Error("data_source_acquisition_target_stale", string.Join(' ', view.StalenessReasons));
+                DataSourceTargetFreshness.EnsureCurrent(view);
                 if (template?.Target is { } originalTarget
                     && (!string.Equals(target.ChoiceId, originalTarget.ChoiceId, StringComparison.Ordinal)
                         || !JsonElement.DeepEquals(target.Selector, originalTarget.Selector)))
@@ -283,7 +291,7 @@ public sealed class DataSourceAcquisitionService(
                     && string.Equals(item.Value.IdempotencyKey, idempotencyKey, StringComparison.Ordinal));
                 if (match is not null)
                 {
-                    if (!string.Equals(match.Value.RequestHash, requestHash, StringComparison.Ordinal))
+                    if (!string.Equals(match.Value.RequestHash, requestHash, StringComparison.Ordinal) || match.Value.ParentFlow != parent)
                         throw Error("data_source_acquisition_idempotency_conflict",
                             "The idempotency key is already bound to another acquisition request.");
                     return await SynchronizeAsync(match, context, cancellationToken);
@@ -303,20 +311,6 @@ public sealed class DataSourceAcquisitionService(
                 : $"acquisition-{HashText($"{context.WorkspaceId:D}:{source.Value.Uid:D}:{idempotencyKey}")[..32]}";
             var runId = $"flowrun-data-source-{acquisitionId[12..]}";
             var effectiveCorrelationId = string.IsNullOrWhiteSpace(correlationId) ? acquisitionId : correlationId.Trim();
-            var input = JsonSerializer.SerializeToElement(new DataSourceAcquisitionInput
-            {
-                DataSourceId = $"{source.Value.Namespace}/{source.Value.Name}",
-                DataSourceUid = source.Value.Uid,
-                DataSourceGeneration = source.Value.Generation,
-                Profile = composition.Profile,
-                SourceConfiguration = source.Value.Definition.Configuration.Clone(),
-                Parameters = parameters.Clone(),
-                Caller = new(context.PrincipalId, context.TenantId, context.WorkspaceId),
-                CorrelationId = effectiveCorrelationId,
-                AcquisitionId = acquisitionId
-                ,
-                Target = target
-            }, JsonSerializerOptions.Web);
             var resource = new DataSourceAcquisitionResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -343,8 +337,10 @@ public sealed class DataSourceAcquisitionService(
                 TenantId = context.TenantId,
                 WorkspaceId = context.WorkspaceId,
                 LogicalScopeRef = logicalScope,
+                ParentFlow = parent,
                 CreatedAt = timeProvider.GetUtcNow()
             };
+            var input = FlowInput(resource, context.WorkspaceId);
             var result = await execution.InWorkspaceAsync(() => scopeOperations.WriteAsync(resource, executionScope, AuthorizationPermissions.RunsExecute,
                 async token =>
                 {
@@ -354,7 +350,7 @@ public sealed class DataSourceAcquisitionService(
                         _ = await flowRuns.StartAsync(new(runId, composition.Flow, input,
                             context.PrincipalId.ToString("D"), effectiveCorrelationId, idempotencyKey,
                             context.TenantId, context.WorkspaceId, context.PrincipalId)
-                        { LogicalScopeRef = logicalScope }, token);
+                        { LogicalScopeRef = logicalScope, Parent = parent }, token);
                         return stored;
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
@@ -505,6 +501,21 @@ public sealed class DataSourceAcquisitionService(
         return result;
     }
 
+    internal static JsonElement FlowInput(DataSourceAcquisitionResource value, Guid workspaceId) =>
+        JsonSerializer.SerializeToElement(new DataSourceAcquisitionInput
+        {
+            DataSourceId = $"{value.DataSourceNamespace}/{value.DataSourceName}",
+            DataSourceUid = value.DataSourceUid,
+            DataSourceGeneration = value.DataSourceGeneration,
+            Profile = value.Composition!.Profile,
+            SourceConfiguration = value.SourceConfiguration.Clone(),
+            Parameters = value.Parameters.Clone(),
+            Caller = new(value.CreatedBy, value.TenantId, workspaceId),
+            CorrelationId = value.CorrelationId,
+            AcquisitionId = value.Name,
+            Target = value.Target
+        }, JsonSerializerOptions.Web);
+
     public async Task RecoverPendingAsync(CancellationToken cancellationToken)
     {
         var pending = (await store.ListAllAsync<DataSourceAcquisitionResource>(
@@ -550,26 +561,13 @@ public sealed class DataSourceAcquisitionService(
             }
             if (await flowRuns.GetAsync(workspaceId, value.FlowRunId, value.TenantId, value.CreatedBy,
                     cancellationToken) is not null) continue;
-            var input = JsonSerializer.SerializeToElement(new DataSourceAcquisitionInput
-            {
-                DataSourceId = $"{value.DataSourceNamespace}/{value.DataSourceName}",
-                DataSourceUid = value.DataSourceUid,
-                DataSourceGeneration = value.DataSourceGeneration,
-                Profile = value.Composition!.Profile,
-                SourceConfiguration = value.SourceConfiguration.Clone(),
-                Parameters = value.Parameters.Clone(),
-                Caller = new(value.CreatedBy, value.TenantId, workspaceId),
-                CorrelationId = value.CorrelationId,
-                AcquisitionId = value.Name
-                ,
-                Target = value.Target
-            }, JsonSerializerOptions.Web);
+            var input = FlowInput(value, workspaceId);
             try
             {
                 _ = await flowRuns.StartAsync(new(value.FlowRunId, value.Composition!.Flow, input,
                     value.CreatedBy.ToString("D"), value.CorrelationId, value.IdempotencyKey,
                     value.TenantId, workspaceId, value.CreatedBy)
-                { LogicalScopeRef = value.LogicalScopeRef }, cancellationToken);
+                { LogicalScopeRef = value.LogicalScopeRef, Parent = value.ParentFlow }, cancellationToken);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {

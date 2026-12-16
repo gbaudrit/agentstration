@@ -21,6 +21,7 @@ internal sealed class AwpTestWorker : IAsyncDisposable
     private readonly AwpWorker.RuntimeWorkerOptions options = new() { LeaseSafetyMarginSeconds = 1 };
     private readonly CancellationTokenSource shutdown = new();
     private readonly Task processing;
+    private int disposed;
 
     private AwpTestWorker(AwpWorker.AwpClientCredential credential, AwpWorker.AwpClient client)
     {
@@ -46,7 +47,8 @@ internal sealed class AwpTestWorker : IAsyncDisposable
         });
     }
 
-    public static async Task<AwpTestWorker> StartAsync(WebApplicationFactory<Program> factory)
+    public static async Task<AwpTestWorker> StartAsync(WebApplicationFactory<Program> factory,
+        Func<HttpMessageHandler, HttpMessageHandler>? configureTransport = null)
     {
         _ = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>()
             .EnsureInitializedAsync(default);
@@ -61,18 +63,19 @@ internal sealed class AwpTestWorker : IAsyncDisposable
             issued.CredentialId,
             issued.InstanceId,
             Encoding.UTF8.GetBytes(issued.Secret));
+        var transport = factory.Server.CreateHandler();
         var client = new AwpWorker.AwpClient(
             new Uri("https://localhost"),
             credential,
             new(Guid.NewGuid()),
             TimeProvider.System,
             0,
-            factory.Server.CreateHandler());
+            configureTransport?.Invoke(transport) ?? transport);
         await client.ActivateSessionAsync(default);
         _ = await client.RegisterAsync(new(
             [AwpProtocol.Version],
             new(client.WorkerId, client.SessionId, "api-test", 1,
-                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2"])])), default);
+                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.5"])])), default);
         return new AwpTestWorker(credential, client);
     }
 
@@ -105,6 +108,7 @@ internal sealed class AwpTestWorker : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         await shutdown.CancelAsync();
         try { await processing; }
         catch (OperationCanceledException) { }

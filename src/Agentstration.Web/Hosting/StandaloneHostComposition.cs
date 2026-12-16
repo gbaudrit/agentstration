@@ -99,9 +99,7 @@ internal static class StandaloneHostCompositionExtensions
         string? BuildSqliteConnectionString(string setting, string fileName)
         {
             if (storageProvider == AgentstrationStorageProvider.PostgreSql) return null;
-            var path = isTesting
-                ? Path.Combine(testingStorageDirectory!, fileName)
-                : builder.Configuration[setting] ?? Path.Combine(dataDirectory, fileName);
+            var path = builder.Configuration[setting] ?? Path.Combine(testingStorageDirectory ?? dataDirectory, fileName);
             var directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
             return $"Data Source={path}";
@@ -133,8 +131,14 @@ internal static class StandaloneHostCompositionExtensions
             LocalStorageRootDirectory = builder.Configuration[Agentstration.Infrastructure.Storage.LocalStorageOptions.ConfigurationKey],
             Ai = aiOptions,
             Storage = storageOptions,
+            ArtifactStorageReferences = builder.Configuration.GetSection(Agentstration.Artifacts.Contracts.ArtifactStorageReferenceLimits.SectionName)
+                .Get<Agentstration.Artifacts.Contracts.ArtifactStorageReferenceLimits>() ?? new(),
             StorageContent = builder.Configuration.GetSection(Agentstration.Storage.StorageContentOptions.SectionName)
                 .Get<Agentstration.Storage.StorageContentOptions>() ?? new(),
+            KnowledgeAccess = builder.Configuration.GetSection(Agentstration.Knowledge.KnowledgeAccessOptions.SectionName)
+                .Get<Agentstration.Knowledge.KnowledgeAccessOptions>() ?? new(),
+            StructuredIngestion = builder.Configuration.GetSection(Agentstration.Asc.Abstractions.AscStructuredIngestionLimits.SectionName)
+                .Get<Agentstration.Asc.Abstractions.AscStructuredIngestionLimits>() ?? new(),
             DataSourceContent = builder.Configuration.GetSection(Agentstration.DataSources.DataSourceContentOptions.SectionName)
                 .Get<Agentstration.DataSources.DataSourceContentOptions>() ?? new(),
             XmlContent = builder.Configuration.GetSection(Agentstration.Schemas.XmlContentOptions.SectionName)

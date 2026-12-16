@@ -42,20 +42,22 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     private sealed class SealedOutputInterruption(KnowledgeOutputPublisher inner) : IKnowledgeOutputPublisher
     {
         public IReadOnlyList<KnowledgeSnapshotArtifact>? SealedContent { get; private set; }
-        public async Task<IReadOnlyList<KnowledgeSnapshotArtifact>> PublishAsync(KnowledgeSourceResource source,
-            KnowledgeProjectionResource projection, KnowledgeProjectionManifest manifest, CancellationToken cancellationToken)
+        public async Task<KnowledgePublishedOutput> PublishAsync(KnowledgeSourceResource source,
+            KnowledgeProjectionResource projection, KnowledgeProjectionManifest manifest,
+            IProgress<(int Processed, int Total)>? progress, CancellationToken cancellationToken)
         {
-            var result = await inner.PublishAsync(source, projection, manifest, cancellationToken);
+            var result = await inner.PublishAsync(source, projection, manifest, progress, cancellationToken);
             if (SealedContent is null)
             {
-                SealedContent = result;
+                SealedContent = result.Artifacts;
                 throw new KnowledgeProjectionException("knowledge_projection_publication_pending", "Injected interruption after actual output sealing.");
             }
             return result;
         }
     }
 
-    private static async Task<Fixture> PrepareAsync(IServiceProvider services, bool emptyInput = false, JsonElement? operationResult = null, bool declareAcquisitionOutput = true, JsonElement? operationOutputSchema = null)
+    private static async Task<Fixture> PrepareAsync(IServiceProvider services, bool emptyInput = false, JsonElement? operationResult = null, bool declareAcquisitionOutput = true,
+        JsonElement? operationOutputSchema = null, bool discoverOperation = true)
     {
         var bootstrap = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         await services.GetRequiredService<IWorkspacePlatformResourceProvisioner>().EnsureAllAsync(default);
@@ -89,16 +91,23 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
             Version = "1.0.0",
             SchemaDigest = type.Value.Definition.Versions[0].SchemaDigest
         };
-        var discoveryFlow = await PublishAsync(services, "fixture-discover", ConnectedServiceOperationDiscoveryContracts.V1,
-            JsonSerializer.SerializeToElement(new ConnectedServiceOperationDiscoveryManifest
-            {
-                Operations =
-            [new() { ExternalId = "fixture.read", DisplayName = "Read fixture", Type = typeRef,
-                Definition = JsonSerializer.SerializeToElement(new { readOnly = true, inputSchema = input, outputSchema = operationOutputSchema ?? (operationResult is null ? input : JsonSerializer.SerializeToElement(new { type = "object" })) }) }]
-            }));
+        var operationDefinition = JsonSerializer.SerializeToElement(new
+        {
+            readOnly = true,
+            inputSchema = input,
+            outputSchema = operationOutputSchema ?? (operationResult is null ? input : JsonSerializer.SerializeToElement(new { type = "object" }))
+        });
         var serviceTypes = services.GetRequiredService<ConnectedServiceTypeManagementService>();
-        var version = new ConnectedServiceTypeVersionDescriptor("1.0.0", AepSchemaDigest.Compute(definitionSchema), definitionSchema, [], [])
-        { OperationDiscovery = new() { Flow = discoveryFlow, ProducedTypes = [typeRef] } };
+        var version = new ConnectedServiceTypeVersionDescriptor("1.0.0", AepSchemaDigest.Compute(definitionSchema), definitionSchema, [], []);
+        if (discoverOperation)
+        {
+            var discoveryFlow = await PublishAsync(services, "fixture-discover", ConnectedServiceOperationDiscoveryContracts.V1,
+                JsonSerializer.SerializeToElement(new ConnectedServiceOperationDiscoveryManifest
+                {
+                    Operations = [new() { ExternalId = "fixture.read", DisplayName = "Read fixture", Type = typeRef, Definition = operationDefinition }]
+                }));
+            version = version with { OperationDiscovery = new() { Flow = discoveryFlow, ProducedTypes = [typeRef] } };
+        }
         var serviceType = await serviceTypes.CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -126,25 +135,59 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
                 Options = Empty
             }
         }, default);
-        var discoveries = services.GetRequiredService<ConnectedServiceOperationDiscoveryService>();
-        var discovery = await discoveries.StartAsync(Owner, service.Value.Name, null, null, default);
-        for (var count = 0; count < 300; count++)
-        {
-            discovery = await discoveries.GetAsync(ResourceNamespace.Default, discovery.Value.Name, default);
-            if (discovery.Value.State == ConnectedServiceOperationDiscoveryState.Succeeded) break;
-            if (discovery.Value.ErrorCode is not null) Assert.Fail(discovery.Value.ErrorMessage ?? discovery.Value.ErrorCode);
-            await Task.Delay(20);
-        }
-        Assert.AreEqual(ConnectedServiceOperationDiscoveryState.Succeeded, discovery.Value.State, discovery.Value.ErrorMessage);
-        var operation = (await discoveries.ListOperationsAsync(Owner, service.Value.Name, default)).Single();
-        Assert.IsFalse(operation.Enabled);
-        var address = new ScopedResourceAddress(Owner, operation.Namespace, operation.Kind, operation.Name);
-        var stored = (await discoveries.GetOperationAsync(Owner, operation.Namespace, operation.Name, default))!;
-        var enabled = await services.GetRequiredService<ConnectedServiceOperationService>().SetEnabledAsync(address, true, stored.ETag, default);
+        var operation = discoverOperation
+            ? await DiscoverOperationAsync()
+            : (await services.GetRequiredService<IResourceStore>().PutExactAsync(Owner, new ConnectedServiceOperationResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ConnectedServiceResourceKinds.ConnectedServiceOperation,
+                Metadata = new() { Name = "fixture-read" },
+                ScopeRef = Owner,
+                Generation = 1,
+                Enabled = true,
+                ObservedState = new() { Availability = ConnectedServiceOperationAvailability.Available, ObservedAt = DateTimeOffset.UnixEpoch },
+                Definition = new()
+                {
+                    ExternalId = "fixture.read",
+                    DisplayName = "Read fixture",
+                    Service = new() { Service = new(service.Value.Address, Owner), ServiceUid = service.Value.Uid, Generation = service.Value.Generation },
+                    Type = typeRef,
+                    Definition = operationDefinition,
+                    DefinitionDigest = AepSchemaDigest.Compute(operationDefinition),
+                    Provenance = new()
+                    {
+                        Discovery = new(Owner, ResourceNamespace.Default, ConnectedServiceResourceKinds.ConnectedServiceOperationDiscovery, "fixture-discovery"),
+                        DiscoveryUid = Guid.NewGuid(),
+                        ManifestDigest = "fixture-manifest",
+                        DiscoveredAt = DateTimeOffset.UnixEpoch
+                    }
+                }
+            }, null, true, default)).Value;
         var storage = (await services.GetRequiredService<IResourceStore>().GetExactAsync<StorageResource>(
             new(Owner, ResourceNamespace.Default, StorageResourceKinds.Storage, LocalStorageDefaultsProvisioner.DefaultName), default))!.Value;
-        return new(context, enabled.Value, new(address, enabled.Value.Uid, enabled.Value.Generation, enabled.Value.Definition.DefinitionDigest),
+        var address = new ScopedResourceAddress(Owner, operation.Namespace, operation.Kind, operation.Name);
+        return new(context, operation, new(address, operation.Uid, operation.Generation, operation.Definition.DefinitionDigest),
             new(new(Owner, storage.Namespace, storage.Kind, storage.Name), storage.Uid, storage.Generation, storage.ObservedState!.BindingDigest!));
+
+        async Task<ConnectedServiceOperationResource> DiscoverOperationAsync()
+        {
+            var discoveries = services.GetRequiredService<ConnectedServiceOperationDiscoveryService>();
+            var discovery = await discoveries.StartAsync(Owner, service.Value.Name, null, null, default);
+            for (var count = 0; count < 300; count++)
+            {
+                discovery = await discoveries.GetAsync(ResourceNamespace.Default, discovery.Value.Name, default);
+                if (discovery.Value.State == ConnectedServiceOperationDiscoveryState.Succeeded) break;
+                if (discovery.Value.ErrorCode is not null) Assert.Fail(discovery.Value.ErrorMessage ?? discovery.Value.ErrorCode);
+                await Task.Delay(20);
+            }
+            Assert.AreEqual(ConnectedServiceOperationDiscoveryState.Succeeded, discovery.Value.State, discovery.Value.ErrorMessage);
+            var operation = (await discoveries.ListOperationsAsync(Owner, service.Value.Name, default)).Single();
+            Assert.IsFalse(operation.Enabled);
+            var address = new ScopedResourceAddress(Owner, operation.Namespace, operation.Kind, operation.Name);
+            var stored = (await discoveries.GetOperationAsync(Owner, operation.Namespace, operation.Name, default))!;
+            var enabled = await services.GetRequiredService<ConnectedServiceOperationService>().SetEnabledAsync(address, true, stored.ETag, default);
+            return enabled.Value;
+        }
     }
 
     private static DataSourceResource Source(string name, Fixture fixture, JsonElement parameters) => new()
@@ -195,13 +238,18 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         return await WaitAsync(client, (await response.Content.ReadFromJsonAsync<DataSourceAcquisitionResource>())!.Name);
     }
 
-    private static async Task<DataSourceAcquisitionResource> WaitAsync(HttpClient client, string name)
+    private static async Task<DataSourceAcquisitionResource> WaitAsync(HttpClient client, string name,
+        DataSourceAcquisitionState expected = DataSourceAcquisitionState.Succeeded)
     {
         for (var attempt = 0; attempt < 300; attempt++)
         {
             var value = (await client.GetFromJsonAsync<DataSourceAcquisitionResource>($"/api/datasourceacquisitions/{name}"))!;
-            if (value.State == DataSourceAcquisitionState.Succeeded) return value;
-            Assert.IsNull(value.ErrorCode, value.ErrorMessage);
+            if (value.State == expected) return value;
+            if (value.State is DataSourceAcquisitionState.Succeeded or DataSourceAcquisitionState.Failed
+                or DataSourceAcquisitionState.Cancelled or DataSourceAcquisitionState.TimedOut)
+                Assert.Fail($"Expected acquisition state {expected}, received {value.State} with {value.ErrorCode}. {value.ErrorMessage}");
+            if (expected == DataSourceAcquisitionState.Succeeded)
+                Assert.IsNull(value.ErrorCode, value.ErrorMessage);
             await Task.Delay(20);
         }
         throw new AssertFailedException("The offline acquisition did not complete.");

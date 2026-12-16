@@ -181,6 +181,9 @@ public sealed class ToolGovernanceAuditConsoleTests
         public Task<ToolResponseCapture> GetModelInputAsync(ToolExecutionOwnerKind ownerKind, string runId,
             ResourceScopeRef scopeRef, Guid modelCallId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        public Task<ToolResponseCapture> GetModelPromptAsync(ToolExecutionOwnerKind ownerKind, string runId,
+            ResourceScopeRef scopeRef, Guid modelCallId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public Task<ToolResponseCapture> GetResponseAsync(ToolExecutionOwnerKind ownerKind, string runId,
             ResourceScopeRef scopeRef, string toolCallId, string invocationId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
@@ -216,6 +219,9 @@ public sealed class ToolGovernanceAuditConsoleTests
     private sealed class FakeAuditClient(string? arguments = null, long? nextSequence = null) : IToolGovernanceAuditClient
     {
         public Task<ToolResponseCapture> GetModelInputAsync(ToolExecutionOwnerKind ownerKind, string runId,
+            ResourceScopeRef scopeRef, Guid modelCallId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<ToolResponseCapture> GetModelPromptAsync(ToolExecutionOwnerKind ownerKind, string runId,
             ResourceScopeRef scopeRef, Guid modelCallId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<ToolResponseCapture> GetResponseAsync(ToolExecutionOwnerKind ownerKind, string runId,

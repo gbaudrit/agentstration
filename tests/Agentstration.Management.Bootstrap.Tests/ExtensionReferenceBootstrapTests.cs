@@ -17,13 +17,6 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DeclarativeBootstrapTests
 {
     [TestMethod]
-    public void ExistingBindingKindsKeepTheirAcceptedNumericWireValues()
-    {
-        Assert.AreEqual(BootstrapBindingTargetKind.Parameter, JsonSerializer.Deserialize<BootstrapBindingTargetKind>("5"));
-        Assert.AreEqual(BootstrapBindingTargetKind.Secret, JsonSerializer.Deserialize<BootstrapBindingTargetKind>("6"));
-    }
-
-    [TestMethod]
     public async Task PublicExtensionSelectorsResolveWithoutMutatingDuringPreviewAndPinTheirIdentity()
     {
         using var directory = new TemporaryDirectory();

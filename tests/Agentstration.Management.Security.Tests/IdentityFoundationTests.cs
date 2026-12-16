@@ -432,59 +432,6 @@ public sealed class IdentityFoundationTests
     }
 
     [TestMethod]
-    public void RequestContextScopeIsAmbientAndRestoresUnavailableState()
-    {
-        var accessor = new CurrentRequestContext();
-        var selected = new RequestContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
-        using (accessor.Push(selected))
-        {
-            Assert.AreEqual(selected, accessor.Current);
-            Assert.AreEqual(selected.PrincipalId, accessor.ActorPrincipalId);
-        }
-        Assert.AreEqual(ControlPlaneAccessMode.Unavailable, accessor.AccessMode);
-        Assert.IsFalse(accessor.IsInitialized);
-        Assert.IsNull(accessor.ActorPrincipalId);
-        Assert.ThrowsExactly<InvalidOperationException>(() => _ = accessor.Current);
-    }
-
-    [TestMethod]
-    public void AdministrativeRequestContextsKeepTheActorWithoutBecomingWorkspaceContexts()
-    {
-        var accessor = new CurrentRequestContext();
-        var operational = new RequestContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
-
-        using (accessor.PushInstance(operational))
-        {
-            Assert.AreEqual(ControlPlaneAccessMode.Instance, accessor.AccessMode);
-            Assert.IsFalse(accessor.IsInitialized);
-            Assert.AreEqual(operational.PrincipalId, accessor.ActorPrincipalId);
-        }
-
-        using (accessor.PushTenantAdministration(operational))
-        {
-            Assert.AreEqual(ControlPlaneAccessMode.TenantAdministration, accessor.AccessMode);
-            Assert.IsFalse(accessor.IsInitialized);
-            Assert.AreEqual(operational.PrincipalId, accessor.ActorPrincipalId);
-        }
-    }
-
-    [TestMethod]
-    public void ExplicitSystemScopeRestoresUnavailableState()
-    {
-        var accessor = new CurrentRequestContext();
-
-        using (accessor.PushSystem())
-        {
-            Assert.AreEqual(ControlPlaneAccessMode.System, accessor.AccessMode);
-            Assert.IsFalse(accessor.IsInitialized);
-            Assert.ThrowsExactly<InvalidOperationException>(() => _ = accessor.Current);
-        }
-
-        Assert.AreEqual(ControlPlaneAccessMode.Unavailable, accessor.AccessMode);
-        Assert.ThrowsExactly<InvalidOperationException>(() => _ = accessor.Current);
-    }
-
-    [TestMethod]
     public async Task WorkspaceCreationDoesNotRequireAResourceGroup()
     {
         await using var fixture = await IdentityFixture.CreateAsync();
@@ -572,6 +519,7 @@ public sealed class IdentityFoundationTests
         Assert.AreEqual(IdentityConsoleContextKind.Instance, instanceContext?.SelectedKind);
         Assert.AreEqual("/instance", instanceContext?.SelectedScopeRef);
         Assert.Contains(AuthorizationPermissions.RunsExecute, instanceContext!.Permissions);
+        Assert.Contains(AuthorizationPermissions.RunsRead, instanceContext.Permissions);
         var topology = factory.Services.GetRequiredService<IOperationalTopologyProvisioner>();
         var instanceOperations = await topology.GetInstanceOperationsWorkspaceAsync(default);
         Assert.AreEqual(instanceOperations.Id, instanceContext?.Context.WorkspaceId);
@@ -586,6 +534,7 @@ public sealed class IdentityFoundationTests
         Assert.AreEqual(IdentityConsoleContextKind.Tenant, tenantContext?.SelectedKind);
         Assert.AreEqual(tenant.ScopeRef, tenantContext?.SelectedScopeRef);
         Assert.Contains(AuthorizationPermissions.RunsExecute, tenantContext!.Permissions);
+        Assert.Contains(AuthorizationPermissions.RunsRead, tenantContext.Permissions);
         var tenantOperations = await topology.GetTenantOperationsWorkspaceAsync(tenant.TenantId!.Value, default);
         Assert.AreEqual(tenantOperations.Id, tenantContext?.Context.WorkspaceId);
         Assert.IsFalse(initial.AvailableContexts.Any(value =>

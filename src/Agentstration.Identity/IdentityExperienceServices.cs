@@ -443,6 +443,7 @@ public sealed class IdentityExperienceService(
         [
             AuthorizationPermissions.TenantsRead,
             AuthorizationPermissions.RunsExecute,
+            AuthorizationPermissions.RunsRead,
             AuthorizationPermissions.ResourcesRead,
             AuthorizationPermissions.ResourcesWrite,
             AuthorizationPermissions.ResourcesDelete,
@@ -458,6 +459,7 @@ public sealed class IdentityExperienceService(
             AuthorizationPermissions.WorkspacesWrite,
             AuthorizationPermissions.WorkspacesDelete,
             AuthorizationPermissions.RunsExecute,
+            AuthorizationPermissions.RunsRead,
             AuthorizationPermissions.ResourcesRead,
             AuthorizationPermissions.ResourcesWrite,
             AuthorizationPermissions.ResourcesDelete,

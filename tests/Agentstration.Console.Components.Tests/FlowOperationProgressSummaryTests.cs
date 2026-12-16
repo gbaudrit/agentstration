@@ -37,4 +37,22 @@ public sealed class FlowOperationProgressSummaryTests
         public static DateTimeOffset Now { get; } = new(2026, 11, 25, 12, 0, 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => Now;
     }
+
+    [TestMethod]
+    [DataRow("en-US", "WaitingForProvider", "sample.busy", "The sample provider is busy.")]
+    [DataRow("fr-FR", "Failed", "sample.layout", "The sample provider requires a new layout.")]
+    public void PublicationProgressShowsTheProviderMessageAndTechnicalCode(string cultureName, string state, string code, string cause)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.Services.AddSingleton(TimeProvider.System);
+        var error = "data_space_provider_" + code;
+        var cut = context.Render<FlowOperationProgressSummary>(parameters => parameters
+            .Add(value => value.StepName, "publication-prepare").Add(value => value.State, state)
+            .Add(value => value.Attempt, 2).Add(value => value.ErrorCode, error).Add(value => value.ErrorMessage, cause));
+
+        Assert.Contains(cause, cut.Find("[role='status']").TextContent);
+        Assert.AreEqual(error, cut.Find("code").TextContent);
+    }
 }

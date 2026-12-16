@@ -14,6 +14,9 @@ public sealed class KnowledgeSourceResourceGraphFamily : IResourceGraphFamily
         };
         if (ResourceGraphNativeReference.Field(definition, "output") is { ValueKind: JsonValueKind.Object })
             requirements.Add(ResourceGraphNativeReference.Requirement("storage", "Storage receiving the Knowledge output.", "Storage", "definition.output.storage", ResourceGraphNativeReference.Field(definition, "output", "storage")));
+        if (ResourceGraphNativeReference.Field(definition, "structuredOutput") is { ValueKind: JsonValueKind.Object })
+            requirements.Add(ResourceGraphNativeReference.Requirement("dataSpace", "DataSpace receiving structured projection output.", "DataSpace",
+                "definition.structuredOutput.destination.address", ResourceGraphNativeReference.Field(definition, "structuredOutput", "destination", "address")));
         foreach (var field in new[] { "projectionFlow", "retrievalFlow" })
         {
             var reference = ResourceGraphNativeReference.Field(definition, field);

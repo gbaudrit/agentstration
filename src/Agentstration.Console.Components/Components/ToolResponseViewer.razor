@@ -15,14 +15,14 @@
         }
         else
         {
-            <UiIcon Name="document" />@T(ModelCallId is null ? "ShowResponse" : "ShowToolInput")
+            <UiIcon Name="document" />@T(ShowPrompt ? "ShowPrompt" : ModelCallId is null ? "ShowResponse" : "ShowToolInput")
         }
     </button>
     <ModalFrame IsOpen="isOpen" TitleId="@titleId" OnClose="Close" Class="tool-response-dialog">
         <div class="response-window">
             <header class="response-header">
                 <div>
-                    <h2 id="@titleId">@T(ModelCallId is null ? "Response" : "ModelToolInput")</h2>
+                    <h2 id="@titleId">@T(CaptureTitle)</h2>
                     @if (Call is { } call) { <code>@call.Name</code> }
                 </div>
                 <button type="button" class="icon-button" autofocus aria-label="@T("CloseCapture")" title="@T("CloseCapture")" @onclick="Close">
@@ -36,7 +36,7 @@
             else if (capture is null)
             {
                 <div class="response-feedback">
-                    <p role="status">@T("ResponseUnavailable")</p>
+                    <p role="status">@T(ShowPrompt ? "NoModelPrompt" : "ResponseUnavailable")</p>
                     <button type="button" class="button-secondary" @onclick="LoadAsync">@T("RetryCapture")</button>
                 </div>
             }
@@ -59,7 +59,7 @@
                     </div>
                 </div>
                 @if (feedback is not null) { <p class="response-feedback" role="status">@feedback</p> }
-                <pre tabindex="0" aria-label="@T(ModelCallId is null ? "ResponsePreview" : "ModelToolInput")">@(showRaw ? capture.Content : formatted ?? capture.Content)</pre>
+                <pre tabindex="0" aria-label="@T(ShowPrompt || ModelCallId is not null ? CaptureTitle : "ResponsePreview")">@(showRaw ? capture.Content : formatted ?? capture.Content)</pre>
             }
         </div>
     </ModalFrame>
@@ -68,6 +68,7 @@
 @code {
     [Parameter] public InspectionToolCall? Call { get; set; }
     [Parameter] public Guid? ModelCallId { get; set; }
+    [Parameter] public bool ShowPrompt { get; set; }
     [Parameter] public bool CompactTrigger { get; set; }
     [Parameter, EditorRequired] public ToolExecutionOwnerKind Owner { get; set; }
     [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
@@ -84,6 +85,7 @@
     private string? formatted;
     private string? feedback;
     private bool isOpen, loading, showRaw;
+    private string CaptureTitle => ShowPrompt ? "ModelPrompt" : ModelCallId is null ? "Response" : "ModelToolInput";
     private IJSObjectReference? module;
 
     private async Task OpenAsync()
@@ -100,9 +102,12 @@
         loading = true;
         try
         {
-            capture = ModelCallId is { } modelCallId
-                ? await AuditClient.GetModelInputAsync(Owner, RunId, Scope, modelCallId, lifetime.Token)
-                : await AuditClient.GetResponseAsync(Owner, RunId, Scope, Call!.CallId, Call.InvocationId, lifetime.Token);
+            capture = ModelCallId switch
+            {
+                { } id when ShowPrompt => await AuditClient.GetModelPromptAsync(Owner, RunId, Scope, id, lifetime.Token),
+                { } id => await AuditClient.GetModelInputAsync(Owner, RunId, Scope, id, lifetime.Token),
+                _ => await AuditClient.GetResponseAsync(Owner, RunId, Scope, Call!.CallId, Call.InvocationId, lifetime.Token)
+            };
             formatted = FormatJson(capture);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }

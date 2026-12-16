@@ -5,17 +5,23 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
 @inject Microsoft.Extensions.Localization.IStringLocalizer<FunctionStrings> FunctionLocalizer
 
-<section class="form-section" data-testid="flow-sequence-editor" aria-busy="@((loading || ContractsUpdating).ToString().ToLowerInvariant())" data-contract-state="@(ContractsUpdating ? "updating" : "current")" data-load-revision="@loadRevision" data-preview-state="@(replay is null ? "none" : PreviewStale ? "stale" : "current")">
+<section class="form-section @(SampleOnly ? "source-sample-only" : null)" data-testid="flow-sequence-editor" aria-busy="@((loading || ContractsUpdating).ToString().ToLowerInvariant())" data-contract-state="@(ContractsUpdating ? "updating" : "current")" data-load-revision="@loadRevision" data-preview-state="@(replay is null ? "none" : PreviewStale ? "stale" : "current")">
+    @if (!SampleOnly)
+    {
     <p class="source-sequence-help">@T("SequenceHelp")</p>
     @if (loadFailed) { <p role="status">@T("SequenceUnavailable")</p> }
     @if (!loading && !loadFailed && options.Count == 0 && functionOptions.Count == 0) { <p role="status">@T("SequenceNoPublishedFlows")</p> }
+    }
     <div class="source-sample-panel" data-testid="source-sample-status">
         <div class="source-sample-summary"><UiIcon Name="database" /><div><strong>@T(sample is null ? "Preview.SampleMissing" : "Preview.State." + sample.State)</strong>
             @if (sample is not null) { <span>@Localizer["Preview.AvailableUntil", sample.ExpiresAt.ToLocalTime().ToString("g")]</span> }
         </div></div>
     <FormActions>
         @if (SampleAcquisition is not null) { <button class="button-secondary" type="button" disabled="@(sampleBusy)" @onclick="AcquireSampleAsync" data-testid="source-sample-acquire">@T(sample is null ? "Preview.Acquire" : "Preview.ReplaceSample")</button> }
-        <button class="button-primary" type="button" disabled="@(sampleBusy || sample?.State != SourceSampleState.Ready || PreparedInputStale || SampleExpired || SampleParametersStale)" @onclick="ReplayAsync" data-testid="source-preview-recalculate">@T("Preview.Recalculate")</button>
+        @if (!SampleOnly)
+        {
+            <button class="button-primary" type="button" disabled="@(sampleBusy || sample?.State != SourceSampleState.Ready || PreparedInputStale || SampleExpired || SampleParametersStale)" @onclick="ReplayAsync" data-testid="source-preview-recalculate">@T("Preview.Recalculate")</button>
+        }
         @if (sampleBusy && sample is { State: SourceSampleState.Pending or SourceSampleState.Running }) { <button type="button" class="button-secondary" @onclick="CancelSampleAsync">@T("Preview.CancelSample")</button> }
         @if (sample is not null) { <button class="text-button" type="button" disabled="@sampleBusy" @onclick="DeleteSampleAsync">@T("Preview.DeleteSample")</button> }
     </FormActions>
@@ -53,6 +59,15 @@
     }
     @if (sample?.ErrorCode is { } sampleError) { <p role="alert"><code>@sampleError</code></p> }
     @if (authoringFailed) { <p role="alert">@T("Preview.Unavailable")</p> }
+    @if (SampleOnly)
+    {
+        @if (!SampleExpired && !SampleParametersStale && SelectedPreview is { } captured)
+        {
+            <SourceValueInspector Value="captured" MediaType="InputMediaType" PreferSource="true" />
+        }
+    }
+    else
+    {
     <div class="source-sequence-workbench"><div class="source-sequence-cards">
     <div class="source-sequence-heading"><h3>@(string.IsNullOrEmpty(Title) ? T("Preview.Sequence") : Title)</h3><span>@Localizer["Preview.StepCount", Value.Count]</span><button type="button" class="text-button" @onclick="() => SetCollapsed(true)">@T("Sequence.CollapseAll")</button><button type="button" class="text-button" @onclick="() => SetCollapsed(false)">@T("Sequence.ExpandAll")</button><button type="button" class="button-secondary" @onclick="FocusPreviewAsync" aria-label="@T("Preview.Focus")" title="@T("Preview.Focus")"><UiIcon Name="eye" /></button></div>
     <section class="source-input-card @(selectedPosition == 0 ? "source-sequence-selected" : "")" @onclick="() => selectedPosition = 0">
@@ -139,9 +154,11 @@
     {
         <FlowTransformationCreator @key="creationRevision" InputSchema="contract.InputSchema" OutputSchema="contract.OutputSchema" ReadOnly="ReadOnly" Created="LoadAsync" Close="() => showCreator = false" />
     }
+    }
 </section>
 
 @code {
+    [Parameter] public bool SampleOnly { get; set; }
     [Parameter] public string Title { get; set; } = string.Empty;
     [Parameter] public string? SampleOperationLabel { get; set; }
     [Parameter] public string? SampleContextKey { get; set; }
@@ -290,7 +307,7 @@
     private bool ContractsUpdating => analyzingKey == DraftKey;
     private async Task AnalyzeAsync()
     {
-        if (Authoring is not { } client || ResourceOwnershipContext.TryGetCurrent(Services) is not { } owner || analyzed == DraftKey || analyzingKey == DraftKey) return;
+        if (SampleOnly || Authoring is not { } client || ResourceOwnershipContext.TryGetCurrent(Services) is not { } owner || analyzed == DraftKey || analyzingKey == DraftKey) return;
         var key = DraftKey;
         analyzingKey = key;
         try { var result = await client.AnalyzeAsync(new(owner, OwnerNamespace, Value, sample?.Contract ?? InputContract ?? DeclaredInputContract, SampleAcquisition is not null, ContentInput ?? sample?.ContentContract, InputBinding), cancellation.Token); if (key == DraftKey) { analysis = result; analyzed = key; } }

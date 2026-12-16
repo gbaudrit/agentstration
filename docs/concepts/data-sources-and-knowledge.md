@@ -123,6 +123,11 @@ Publication creates a `<source>.access` ToolSet in the selected logical Instance
 Tenant or Workspace scope; content and read sessions stay in the corresponding
 operational Workspace.
 
+Newly published `read`, `search_regex`, and `query_documents` Tools require
+durable dispatch on a compatible Runtime. `describe` and `get_status` execute
+immediately. To adopt the policy for an existing exposure, publish a new ToolSet
+version and select it for the Agent.
+
 Both reading and regex search may come first. Without `snapshotId` or `cursor`,
 they select the active usable Snapshot or prepare one through the existing
 projection and acquisition pipeline. Refresh restrictions in the table above
@@ -149,12 +154,14 @@ Initialization version 12 reconciles the native nullable selector contracts.
 Previously published relay versions keep their accepted schemas and pins.
 Republish the Knowledge Tool exposure under a new version, such as `1.0.1`, and
 select that ToolSet version for the Agent to use the updated contract.
-In the Console, open the Knowledge Source's **Tools** tab. The publication form
-remains available after the first publication, shows the current version and
-suggests the next patch version. Edit the proposed version and approval choice,
-then select **Publish a new Tool version**. Existing publications remain available;
-a failed publication keeps the previous exposure visible. Inherited Sources show
-their published Tools without owner-only publication controls.
+In the Console, open the Knowledge Source's **Tools** section. The header shows
+the current version and links to the ToolSet. **Publish a new Tool version**
+opens the publication dialog with the next patch version prefilled. You can edit
+that version and choose whether each Tool requires approval. Successful
+publication opens **Published Tools** and displays a notification. A failed
+publication keeps the current exposure and the version entered in the dialog.
+Inherited Sources show their published Tools and related links, with publication
+reserved for the owning context.
 
 To read a search hit, pass its result `snapshotId`, match `documentId` and
 `readRange` as the `range` of `read`. Offsets count Unicode scalar characters,
@@ -308,8 +315,15 @@ and [ADR-0228](../decisions/0228-data-source-queries-evolve-independently-from-t
 
 ## Discover and access Knowledge contributions
 
-A Knowledge Source's **Tools** view separates the proposed access surface from
-its published exposure. **Refresh proposed Tools** calculates the list from saved
+On a Knowledge Source, **Proposed Tools** and **Published Tools** are two views
+of the same Tools section. Both views use the standard pager. Search and filters
+apply to the full Tool list before pagination. Use a row’s **Actions** menu to
+preview its contracts or open its published Tool when available. The preview
+shows the proposed contracts for proposals and the saved Tool for published
+rows. Users with execution permission can open the Tool’s execution section.
+Authorized users can navigate back to the source from a generated Tool or
+ToolSet, and a Tool can link to its ToolSet. **Refresh proposed Tools**
+calculates the list from saved
 configuration and authorized metadata, without publishing, acquiring, projecting
 or reading content. Inspect each Tool's description and input/output contract,
 and compare added, modified, removed, unchanged or unavailable operations with
@@ -330,12 +344,13 @@ query profile/model when its provider implements governed document subsets.
 Discovery is part of the same ToolSet assigned to an Agent. Calling `describe`
 with an empty request lists inputs and their business
 purpose with compact assigned Tool references. Each input exposes its `name`,
-`input` identifier and exact `describeTool`/`describeArguments`. Calling that
-input-level Tool with `{ "request": {} }` retrieves its schemas and detailed
-contracts; its input is fixed and cannot be overridden. Older exposures may use
-the source-wide describe with an exact exposed input identifier or unambiguous
-binding name. `request.snapshotId` selects exact retained Snapshot evidence. The
-system prompt lists assigned discovery Tools, guides the Agent through discovery
+`input` identifier and exact `describeTool`/`describeArguments`. Calling a
+newly published contribution Tool with `{}` retrieves its schemas and data
+Tools. The contribution's identity is fixed. Older exposures may use the
+source-wide describe with an exact exposed input identifier or unambiguous
+binding name. The optional `snapshotId` selects exact retained Snapshot
+evidence. The system prompt lists source overviews and contribution describes
+separately, guides the Agent through discovery
 before first data access, and requires consulting every available input before
 synthesis while reporting coverage gaps. Discovery alone is not data consultation.
 It reuses metadata already obtained for the same version/Snapshot. Invocation

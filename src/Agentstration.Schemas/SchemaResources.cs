@@ -14,6 +14,7 @@ public static class SchemaResourceKinds
 public static class SchemaFormatIds
 {
     public const string JsonSchema = "json-schema";
+    public const string CsdlJson = "csdl-json";
 }
 
 public sealed record SchemaProperties

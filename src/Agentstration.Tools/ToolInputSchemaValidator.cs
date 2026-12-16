@@ -194,7 +194,9 @@ public static partial class ToolInputSchemaValidator
         _ => false
     };
 
-    private static string PropertyPath(string path, string property) => $"{path}.{property}";
+    private static string PropertyPath(string path, string property) =>
+        property.Length > 0 && property.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-' or '$')
+            ? $"{path}.{property}" : $"{path}[{JsonSerializer.Serialize(property)}]";
     private static string? Text(JsonElement schema, string name) => schema.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     private static int? Integer(JsonElement schema, string name) => schema.TryGetProperty(name, out var value) && value.TryGetInt32(out var result) ? result : null;
     private static decimal? Decimal(JsonElement schema, string name) => schema.TryGetProperty(name, out var value) && value.TryGetDecimal(out var result) ? result : null;

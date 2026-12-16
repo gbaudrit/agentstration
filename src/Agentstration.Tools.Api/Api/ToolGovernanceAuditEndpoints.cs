@@ -15,6 +15,8 @@ public static class ToolGovernanceAuditEndpoints
             .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}/model-calls/{modelCallId:guid}/tool-input", GetModelInputAsync)
             .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}/model-calls/{modelCallId:guid}/prompt", GetModelPromptAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         return endpoints;
     }
 
@@ -29,6 +31,12 @@ public static class ToolGovernanceAuditEndpoints
         CancellationToken cancellationToken) =>
         ReadCaptureAsync(ownerKind, runId, scopeRef, response, requestContext, query =>
             reader.GetModelInputAsync(query, modelCallId, cancellationToken));
+
+    private static Task<IResult> GetModelPromptAsync(string ownerKind, string runId, Guid modelCallId,
+        string? scopeRef, HttpResponse response, IToolGovernanceAuditReader reader, ICurrentRequestContext requestContext,
+        CancellationToken cancellationToken) =>
+        ReadCaptureAsync(ownerKind, runId, scopeRef, response, requestContext, query =>
+            reader.GetModelPromptAsync(query, modelCallId, cancellationToken));
 
     private static async Task<IResult> ReadCaptureAsync(string ownerKind, string runId, string? scopeRef, HttpResponse response,
         ICurrentRequestContext requestContext, Func<ToolGovernanceAuditQuery, Task<ToolResponseCapture?>> read)
