@@ -19,6 +19,7 @@
     <ProjectReference Include="../extensions/Agentstration.Extensions.Utilities/Agentstration.Extensions.Utilities.csproj" />
     <ProjectReference Include="../Agentstration.Runtime.Worker.MicrosoftAgentFramework/Agentstration.Runtime.Worker.MicrosoftAgentFramework.csproj" />
     <ProjectReference Include="../extensions/Agentstration.Extensions.Crawl4AI/Agentstration.Extensions.Crawl4AI.csproj" />
+    <ProjectReference Include="../extensions/Agentstration.Extensions.Hindsight/Agentstration.Extensions.Hindsight.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting.PostgreSQL" />

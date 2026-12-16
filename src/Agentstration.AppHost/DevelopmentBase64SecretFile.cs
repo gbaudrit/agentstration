@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 
 namespace Agentstration.AppHost;
 
-public static class BffDevelopmentWorkloadCredential
+public static class DevelopmentBase64SecretFile
 {
     public static string Provision(string directory)
     {

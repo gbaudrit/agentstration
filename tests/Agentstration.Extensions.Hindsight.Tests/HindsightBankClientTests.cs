@@ -30,23 +30,44 @@ public sealed class HindsightBankClientTests
     }
 
     [TestMethod]
-    public async Task LifecycleDiscoveryRequiresAnExactProtectedBinding()
+    public void NoLlmManifestAdvertisesOnlyRecallAndKeepsItsOwnStoreTypeVersion()
+    {
+        var manifest = HindsightContracts.CreateManifest(reflectEnabled: false);
+        Assert.IsEmpty(AepDescriptorValidator.Validate(manifest));
+        Assert.AreEqual(HindsightContracts.Recall, manifest.Contributions.Tools!.Single().Id);
+        var store = manifest.Contributions.StoreTypes!.Single();
+        Assert.AreEqual(HindsightContracts.RecallStoreTypeId, store.Id);
+        Assert.AreEqual(HindsightContracts.Recall, store.Versions.Single().NativeOperations.Single().Operation);
+        var withLlm = HindsightContracts.CreateManifest(reflectEnabled: true);
+        var retained = withLlm.Contributions.StoreTypes!.Single(type => type.Id == store.Id);
+        Assert.AreEqual(AepStoreTypeProtocol.Digest(store.Versions.Single()), AepStoreTypeProtocol.Digest(retained.Versions.Single()));
+        CollectionAssert.AreEquivalent(new[] { HindsightContracts.Recall, HindsightContracts.Reflect },
+            withLlm.Contributions.Tools!.Select(tool => tool.Id).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task LifecycleDiscoveryRequiresAnExactProtectedBinding(bool reflectEnabled)
     {
         const string subject = "fixture-core";
         var options = Options.Create(new HindsightSettings { AllowedClients = [subject] });
         var caller = new ClaimsPrincipal(new ClaimsIdentity(
             [new(ClaimTypes.NameIdentifier, subject), new(AepAuthenticationDefaults.PermissionClaim, AepAuthenticationDefaults.InvokePermission)], "fixture"));
         var http = new HttpContextAccessor { HttpContext = new DefaultHttpContext() };
-        var bindings = new AscAepOperationBindings(HindsightContracts.Manifest, (_, _, _) => ValueTask.FromResult(true),
+        var manifest = HindsightContracts.CreateManifest(reflectEnabled);
+        var bindings = new AscAepOperationBindings(manifest, (_, _, _) => ValueTask.FromResult(true),
             http, TimeProvider.System);
-        var hindsight = new HindsightMcp(bindings, new(bindings, TimeProvider.System), null!, TimeProvider.System, options);
+        var hindsight = new HindsightMcp(bindings, new(bindings, TimeProvider.System), null!, TimeProvider.System, options, manifest);
         await using var peer = McpServer.Create(new StreamServerTransport(Stream.Null, Stream.Null), new());
         var listing = new RequestContext<ListToolsRequestParams>(peer, new JsonRpcRequest { Method = "tools/list" }, new()) { User = caller };
         var ordinary = await hindsight.ListAsync(listing, default);
-        Assert.IsFalse(ordinary.Tools.Any(tool => tool.Name.StartsWith("bank_", StringComparison.Ordinal)));
+        var expectedTools = reflectEnabled ? new[] { HindsightContracts.Recall, HindsightContracts.Reflect } : [HindsightContracts.Recall];
+        CollectionAssert.AreEquivalent(expectedTools, ordinary.Tools.Select(tool => tool.Name).ToArray());
 
         var request = Request();
-        var type = HindsightContracts.Store.Versions.Single();
+        var storeType = manifest.Contributions.StoreTypes!.First();
+        var type = storeType.Versions.Single();
         request = request with
         {
             Connection = [request.Connection[0], AepBoundValue.Secured("token", new(
@@ -55,7 +76,7 @@ public sealed class HindsightBankClientTests
             OperationSelection = request.OperationSelection! with
             {
                 Storage = request.OperationSelection!.Storage with { BindingDigest = "sha256:" + new string('a', 64) },
-                StoreType = new(HindsightContracts.Store.Id, type.Version, AepStoreTypeProtocol.Digest(type)),
+                StoreType = new(storeType.Id, type.Version, AepStoreTypeProtocol.Digest(type)),
                 Profile = AscStoreLifecycle.Profile,
                 ProfileVersion = "1.0.0"
             }

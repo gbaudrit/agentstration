@@ -1,0 +1,7 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata: { name: hindsight-development }
+definition:
+  displayName: Hindsight development
+  description: Local Hindsight connection and recall profile.
+  targetScope: instance

@@ -46,6 +46,8 @@ public static class HindsightProgram
                 "Paired Hindsight clients require AEP PairingCode enrollment.")
             .ValidateOnStart();
         builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 100_000);
+        var manifest = HindsightContracts.CreateManifest(builder.Configuration.GetValue("Hindsight:ReflectEnabled", true));
+        builder.Services.AddSingleton(manifest);
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddHttpClient("hindsight", client => client.Timeout = TimeSpan.FromSeconds(25)).RemoveAllLoggers()
@@ -58,15 +60,15 @@ public static class HindsightProgram
             foreach (var capability in HindsightContracts.Capabilities) options.Capabilities[capability.Key] = capability.Value;
             options.ConnectedServiceTypes.Add(HindsightContracts.Service);
             options.StorageTypes.Add(HindsightContracts.Storage);
-            options.StoreTypes.Add(HindsightContracts.Store);
-            foreach (var tool in HindsightContracts.Tools) options.Tools.Add(tool);
+            foreach (var store in manifest.Contributions.StoreTypes!) options.StoreTypes.Add(store);
+            foreach (var tool in manifest.Contributions.Tools!) options.Tools.Add(tool);
             options.McpServers.Add(new(HindsightContracts.Server, HindsightContracts.ServerPath));
         });
         builder.Services.AddAepEnrollmentAuthentication(builder.Configuration);
         builder.Services.AddSingleton(sp =>
         {
             var options = sp.GetRequiredService<IOptions<HindsightSettings>>();
-            return new AscAepOperationBindings(HindsightContracts.Manifest, (_, caller, ct) =>
+            return new AscAepOperationBindings(manifest, (_, caller, ct) =>
             {
                 ct.ThrowIfCancellationRequested();
                 return ValueTask.FromResult(options.Value.Authorizes(caller));
@@ -89,11 +91,12 @@ public static class HindsightProgram
 }
 
 internal sealed class HindsightMcp(AscAepOperationBindings bindings, AscAepBusinessOperationServer business,
-    HindsightBankClient bank, TimeProvider clock, IOptions<HindsightSettings> options)
+    HindsightBankClient bank, TimeProvider clock, IOptions<HindsightSettings> options, AepManifest manifest)
 {
     private static IReadOnlyList<AepStorageOperationBinding> Lifecycle =>
         HindsightContracts.Store.Versions.Single().Profiles.Single().Operations;
-    private static IReadOnlyList<AepStorageOperationBinding> Native => HindsightContracts.Store.Versions.Single().NativeOperations;
+    private IEnumerable<AepStorageOperationBinding> Native => HindsightContracts.Store.Versions.Single().NativeOperations
+        .Where(mapping => manifest.Contributions.Tools!.Any(tool => tool.Mcp == mapping.Mcp));
 
     public async ValueTask<ListToolsResult> ListAsync(RequestContext<ListToolsRequestParams> request, CancellationToken ct)
     {

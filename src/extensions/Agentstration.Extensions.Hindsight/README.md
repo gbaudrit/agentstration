@@ -2,6 +2,28 @@
 
 This optional extension contributes a Hindsight ConnectedServiceType, a StorageType and an independent bank StoreType. It uses the Hindsight 1.3.2 REST API.
 
+## Develop with Aspire
+
+```sh
+dotnet run --project src/Agentstration.AppHost --launch-profile https-Hindsight
+```
+
+The profile opts into managed Hindsight and shared-key enrollment. Aspire runs the Hindsight 1.3.2 API container on port `18888`, enables its built-in Bearer authentication, and starts the extension after the server passes its health check. Hindsight uses embedded PostgreSQL with `pgvector` and a named volume scoped to the AppHost instance and slot. The extension's bank identity key is stored under the slot data directory.
+
+Initial bootstrap enrolls the extension and creates the `hindsight-development` Connected Service and Storage, then publishes the `hindsight-recall` Store Profile version `1.0.0`. Use that version to provision a Store. The profile provides `recall` with local embeddings and can start without a generative model or hosted API key.
+
+| AppHost setting | Purpose |
+|---|---|
+| `Hindsight:Enabled` | Opt into Hindsight when using another Aspire launch profile. |
+| `Hindsight:Port` | Stable host port for the managed API. Set a distinct port per concurrent AppHost slot. |
+| `Hindsight:DatabaseUrl` | Optional PostgreSQL URL for the managed server, supplied as a secret. The database must support `pgvector` with the default server configuration. |
+| `Hindsight:Llm:Provider` | Managed generative LLM provider. The default `none` publishes the recall-only StoreType. A configured LLM also publishes the StoreType with `reflect`. |
+| `Hindsight:Llm:Model`, `Hindsight:Llm:BaseUrl`, `Hindsight:Llm:ApiKey` | Settings forwarded to the managed Hindsight container when a provider is configured. Use an endpoint reachable from the container and supply the key as a secret if required by the provider. |
+| `Hindsight:Provisioning=External` | Start the extension and use an existing API. Set `Hindsight:Endpoint` to its HTTPS origin or a loopback HTTP origin. Set `Hindsight:ReflectEnabled=true` when that server supports `reflect`. |
+| `Hindsight:Bootstrap` | Defaults to true in managed mode and false in external mode. External bootstrap requires `Hindsight:ApiToken`. With initial bootstrap disabled, apply the profile or configure the resources explicitly. |
+
+Use .NET user secrets or environment variables to supply secret AppHost settings. The OCI catalogue publishes the AEP extension image as `extension-hindsight`. CI builds the image and verifies authenticated discovery, restart, and enrollment with the recall-only contribution.
+
 Run the extension with `dotnet run --project src/extensions/Agentstration.Extensions.Hindsight`. Use the AEP enrollment configuration and supply the following extension settings.
 
 | Setting | Purpose |

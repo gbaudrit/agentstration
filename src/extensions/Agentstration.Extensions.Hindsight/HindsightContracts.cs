@@ -12,6 +12,7 @@ public static class HindsightContracts
     public const string Recall = "recall";
     public const string Reflect = "reflect";
     public const string StoreTypeId = "hindsight-bank";
+    public const string RecallStoreTypeId = "hindsight-bank-recall";
     public const string StorageTypeId = "hindsight";
     public const string ContributionVersion = "1.0.0";
     public const string SupportedApiVersion = "1.3.2";
@@ -48,13 +49,25 @@ public static class HindsightContracts
             Requirements.Select(r => new AepConnectedServiceExportDescriptor(r.Id, r.Type, r.Protection) { SourceInputId = r.Id }).ToArray())
     ]);
 
-    public static AepStoreTypeContribution Store { get; } = new(StoreTypeId, "Hindsight memory bank", ContributionVersion,
+    public static AepStoreTypeContribution Store { get; } =
+        CreateStore(StoreTypeId, "Hindsight memory bank", BankOptions, [Business(Recall), Business(Reflect)]);
+
+    private static AepStoreTypeContribution RecallStore { get; } = CreateStore(RecallStoreTypeId, "Hindsight recall bank",
+        JsonSerializer.SerializeToElement(new
+        {
+            type = "object",
+            additionalProperties = false,
+            properties = new { recallBudget = new { type = "string", @enum = new[] { "low", "mid", "high" } } }
+        }), [Business(Recall)]);
+
+    private static AepStoreTypeContribution CreateStore(string id, string label, JsonElement options,
+        IReadOnlyList<AepStorageOperationBinding> operations) => new(id, label, ContributionVersion,
     [
-        new(ContributionVersion, AepSchemaDigest.Compute(BankOptions), BankOptions,
+        new(ContributionVersion, AepSchemaDigest.Compute(options), options,
             [new(Storage.Id, ContributionVersion, AepStorageProtocol.Digest(Storage.Versions.Single()))],
             [new(AscStoreLifecycle.Profile, "1.0.0", AscContract.Identity, AscContract.Version,
                 [Lifecycle(AscStoreLifecycle.Ensure, "bank_ensure"), Lifecycle(AscStoreLifecycle.Inspect, "bank_inspect")])],
-            [Business(Recall), Business(Reflect)])
+            operations)
     ]);
 
     internal static IReadOnlyDictionary<string, AepCapabilityDescriptor> Capabilities { get; } =
@@ -72,8 +85,12 @@ public static class HindsightContracts
     internal static IReadOnlyList<AepToolContribution> Tools { get; } = Store.Versions.Single().NativeOperations
         .Select(mapping => new AepToolContribution(mapping.Operation, mapping.Operation == Recall ? "Recall memory" : "Reflect on memory", mapping.Mcp)).ToArray();
 
-    public static AepManifest Manifest { get; } = new(AepProtocol.Version, Identity, Capabilities,
-        new(ModelProviders: [], Tools: Tools, ConnectedServiceTypes: [Service], StorageTypes: [Storage], StoreTypes: [Store]),
+    public static AepManifest Manifest { get; } = CreateManifest(reflectEnabled: true);
+
+    public static AepManifest CreateManifest(bool reflectEnabled) => new(AepProtocol.Version, Identity, Capabilities,
+        new(ModelProviders: [], Tools: reflectEnabled ? Tools : Tools.Where(tool => tool.Id == Recall).ToArray(),
+            ConnectedServiceTypes: [Service], StorageTypes: [Storage],
+            StoreTypes: reflectEnabled ? [Store, RecallStore] : [RecallStore]),
         new([new(Server, ServerPath)]));
 
     private static AepStorageOperationBinding Lifecycle(string operation, string route) =>
