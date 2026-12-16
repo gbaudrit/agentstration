@@ -369,8 +369,9 @@ if (hindsight is not null)
     var bankIdentityKey = builder.AddParameter("hindsight-bank-identity-key", () => File.ReadAllText(keyFile).Trim(), secret: true);
     var extension = builder.AddProject<Projects.Agentstration_Extensions_Hindsight>(
             extensionName, options => options.ExcludeLaunchProfile = true)
-        .WithHttpEndpoint(name: "http")
+        .WithHttpEndpoint(port: hindsight.ExtensionPort, name: "http")
         .WithHttpHealthCheck("/health")
+        .WithDynamicHostPorts(dynamicApplicationPorts)
         .WithEnvironment("Hindsight__BankIdentityKey", bankIdentityKey)
         .WithEnvironment("Hindsight__ReflectEnabled", hindsight.ReflectEnabled ? "true" : "false")
         .WithEnvironment("Hindsight__AllowPairedClient", usePairingCode ? "true" : "false")

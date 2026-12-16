@@ -16,6 +16,8 @@ public sealed class HindsightDevelopmentOptionsTests
         Assert.IsTrue(options.Bootstrap);
         Assert.AreEqual("none", options.LlmProvider);
         Assert.IsFalse(options.ReflectEnabled);
+        Assert.AreEqual(18888, options.Port);
+        Assert.AreEqual(5191, options.ExtensionPort);
     }
 
     [TestMethod]
@@ -26,11 +28,21 @@ public sealed class HindsightDevelopmentOptionsTests
         {
             ["Hindsight:Provisioning"] = "External",
             ["Hindsight:Endpoint"] = "https://memory.example.test/",
-            ["Hindsight:ReflectEnabled"] = "true"
+            ["Hindsight:ReflectEnabled"] = "true",
+            ["Hindsight:ExtensionPort"] = "6191"
         });
         Assert.IsFalse(options.Managed);
         Assert.IsFalse(options.Bootstrap);
         Assert.IsTrue(options.ReflectEnabled);
+        Assert.AreEqual(6191, options.ExtensionPort);
+    }
+
+    [TestMethod]
+    [DataRow("0")]
+    [DataRow("65536")]
+    public void HindsightRejectsInvalidExtensionPorts(string extensionPort)
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() => Read(new() { ["Hindsight:ExtensionPort"] = extensionPort }));
     }
 
     [TestMethod]

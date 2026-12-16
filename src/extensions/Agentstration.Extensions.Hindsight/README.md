@@ -12,10 +12,15 @@ The profile opts into managed Hindsight and shared-key enrollment. Aspire runs t
 
 Initial bootstrap enrolls the extension and creates the `hindsight-development` Connected Service and Storage, then publishes the `hindsight-recall` Store Profile version `1.0.0`. Use that version to provision a Store. The profile provides `recall` with local embeddings and can start without a generative model or hosted API key.
 
+The AEP extension listens on HTTP port `5191` by default. When enabled with a launch profile using pairing codes, Aspire announces the pairing page on the extension's endpoint. Use a stable port for an enrollment that must survive AppHost restarts. `Agentstration:DynamicApplicationPorts=true` also applies to the Hindsight extension.
+
+If a pending pairing request still shows an old port, stop the AppHost and move the extension's unpaired state file `aep-pairing/hindsight-extension.json` out of the selected slot data directory. On restart, pair the newly announced instance with a fresh code. Keep the `hindsight-bank-identity` directory and the Hindsight database so existing banks keep their identity.
+
 | AppHost setting | Purpose |
 |---|---|
 | `Hindsight:Enabled` | Opt into Hindsight when using another Aspire launch profile. |
 | `Hindsight:Port` | Stable host port for the managed API. Set a distinct port per concurrent AppHost slot. |
+| `Hindsight:ExtensionPort` | Stable HTTP port for the AEP extension and its pairing page. Defaults to `5191`. |
 | `Hindsight:DatabaseUrl` | Optional PostgreSQL URL for the managed server, supplied as a secret. The database must support `pgvector` with the default server configuration. |
 | `Hindsight:Llm:Provider` | Managed generative LLM provider. The default `none` publishes the recall-only StoreType. A configured LLM also publishes the StoreType with `reflect`. |
 | `Hindsight:Llm:Model`, `Hindsight:Llm:BaseUrl`, `Hindsight:Llm:ApiKey` | Settings forwarded to the managed Hindsight container when a provider is configured. Use an endpoint reachable from the container and supply the key as a secret if required by the provider. |

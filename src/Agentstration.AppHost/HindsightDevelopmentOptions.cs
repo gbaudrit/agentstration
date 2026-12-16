@@ -2,7 +2,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace Agentstration.AppHost;
 
-public sealed record HindsightDevelopmentOptions(Uri? ExternalEndpoint, bool Bootstrap, string LlmProvider, bool ReflectEnabled, int Port)
+public sealed record HindsightDevelopmentOptions(Uri? ExternalEndpoint, bool Bootstrap, string LlmProvider, bool ReflectEnabled, int Port, int ExtensionPort)
 {
     public const string BootstrapProfile = "hindsight-development";
     public bool Managed => ExternalEndpoint is null;
@@ -34,6 +34,9 @@ public sealed record HindsightDevelopmentOptions(Uri? ExternalEndpoint, bool Boo
         var port = settings.GetValue("Port", 18888);
         if (managed && port is < 1 or > 65535)
             throw new InvalidOperationException("Hindsight:Port must be between 1 and 65535.");
-        return new(endpoint, bootstrap, llmProvider, reflectEnabled, port);
+        var extensionPort = settings.GetValue("ExtensionPort", 5191);
+        if (extensionPort is < 1 or > 65535)
+            throw new InvalidOperationException("Hindsight:ExtensionPort must be between 1 and 65535.");
+        return new(endpoint, bootstrap, llmProvider, reflectEnabled, port, extensionPort);
     }
 }
