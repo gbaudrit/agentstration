@@ -36,8 +36,11 @@ internal sealed class DataMaterializationBootstrapResourceHandler(DataMaterializ
         var declared = Parse(resource);
         var scope = DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
         var ns = resource.Metadata.Namespace;
-        if (await FindVersionAsync(declared, scope, ns, resource.Metadata.Name, ct) is not null)
+        if (await FindVersionAsync(declared, scope, ns, resource.Metadata.Name, ct) is { } existing)
+        {
+            RegisterTarget(planning, resource, declared.Version, existing.Target, existing.Mapping.TargetEntitySet);
             return new(BootstrapResourceDisposition.Skip);
+        }
         var resolver = new BootstrapPlannedSchemaBindings(bindings, planning, operation);
         var result = declared.Effective is { } effective
             ? await service.PreviewEffectiveAsync(effective, scope, ns, resolver, ct)
@@ -46,6 +49,7 @@ internal sealed class DataMaterializationBootstrapResourceHandler(DataMaterializ
             return new(BootstrapResourceDisposition.Invalid, result.Diagnostics.Select(issue => new BootstrapResourcePlanDetail(
                 Kind, resource.Metadata.Name, BootstrapResourceDisposition.Invalid, $"{issue.SchemaPointer} {issue.Code}: {issue.Message}")).ToArray());
         _ = WorkspaceBootstrapResource.Created(planning, Kind, resource.Metadata.Name, ns, resource);
+        RegisterTarget(planning, resource, declared.Version, result.Target, result.Mapping.TargetEntitySet);
         return new(BootstrapResourceDisposition.Create, [new(Kind, resource.Metadata.Name, BootstrapResourceDisposition.Create,
             JsonSerializer.Serialize(new { declared.Version, Model = result.Target.Content, result.Mapping, result.Fingerprint }, Json))]);
     }
@@ -91,6 +95,23 @@ internal sealed class DataMaterializationBootstrapResourceHandler(DataMaterializ
             ? declaration : throw new InvalidOperationException("bootstrap_materialization_required");
     }
 
+    private static void RegisterTarget(BootstrapPlanningContext planning, BootstrapResourceDocument document, string version,
+        SchemaBindingSnapshot model, string entitySet)
+    {
+        planning.Register(Publication(version), document.Metadata.Name, document.Metadata.Namespace.Value, document with
+        { Definition = JsonSerializer.SerializeToElement(new TargetEvidence(model, entitySet), Json) });
+    }
+
+    internal static TargetEvidence? PlannedTarget(BootstrapPlanningContext? planning, ScopedResourceAddress address, string version,
+        ResourceScopeRef owner) =>
+        address.ScopeRef == owner && planning is not null
+        && planning.TryGetDocument(Publication(version), address.Name, address.Namespace.Value, out var document)
+            ? document.Definition.Deserialize<TargetEvidence>(Json) : null;
+
+    private static string Publication(string version) => $"{DataMaterializationKinds.DataMaterialization}:Published:{version}";
+
+    internal sealed record TargetEvidence(SchemaBindingSnapshot Model, string EntitySet);
+
     internal sealed record Declaration(string DisplayName, string Version,
         DataMaterializationDraft? Draft = null, DataMaterializationEffectiveDefinition? Effective = null);
 }
@@ -120,9 +141,20 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
             return WorkspaceBootstrapResource.Created(planning, Kind, resource.Metadata.Name, ns, resource);
         }
         var storage = declared.Storage!.Address(StorageResourceKinds.Storage, scope, ns);
-        if (await storages.GetExactAsync(storage.ScopeRef, storage.Namespace, storage.Name, ct) is null && !Planned(planning, storage, scope))
+        var configured = (await storages.GetExactAsync(storage.ScopeRef, storage.Namespace, storage.Name, ct))?.Value;
+        if (configured is null && !Planned(planning, storage, scope))
             throw new InvalidOperationException("bootstrap_store_storage_unavailable");
         var previous = await FindAsync(scope, ns, resource.Metadata.Name, ct);
+        if (configured is not null)
+        {
+            var reference = new StorageRevisionReference(storage, configured.Uid, configured.Generation,
+                StorageDigests.Binding(configured.Definition));
+            var selected = await ChooseTypeAsync(reference, scope, ns, declared.StoreType!, ct);
+            if (previous is not null && (previous.Definition.Storage != reference
+                || previous.Definition.ProfileVersion is not { } exact
+                || (await profiles.ResolveAsync(exact, new(scope, previous.Address), ct)).Snapshot.StoreType != selected.Type))
+                throw new InvalidOperationException("bootstrap_store_binding_conflict");
+        }
         if (declared.Materialization is null)
         {
             var resolver = new BootstrapPlannedSchemaBindings(schemaBindings, planning, operation);
@@ -183,10 +215,7 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
             ?? throw new InvalidOperationException("bootstrap_store_storage_unavailable");
         var reference = new StorageRevisionReference(storage, physical.Uid, physical.Generation, StorageDigests.Binding(physical.Definition));
         var previous = await FindAsync(scope, ns, resource.Metadata.Name, ct);
-        var choices = await profiles.ListStoreTypesAsync(reference, scope, ns, ct);
-        var choice = choices.SingleOrDefault(option => option.Type.ContributionId == declared.StoreType!.Id
-            && option.Type.Version == declared.StoreType.Version)
-            ?? throw new InvalidOperationException("bootstrap_store_type_unavailable");
+        var choice = await ChooseTypeAsync(reference, scope, ns, declared.StoreType!, ct);
         var create = new CreateStoreRequest(resource.Metadata.Name, declared.DisplayName, scope, ns, declared.Description,
             declared.Collections, NewProfile: new(declared.DisplayName, reference, choice.Type,
                 JsonSerializer.SerializeToElement(new { }), choice.Operations));
@@ -206,6 +235,14 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
             SharedSchema: declared.SharedSchema), ct);
         return previous?.ModelRevisions.Any(version => version.Version == declared.ModelVersion) == true
             ? BootstrapResourceApplyResult.Skipped : BootstrapResourceApplyResult.Created;
+    }
+
+    private async Task<StoreProfileTypeOption> ChooseTypeAsync(StorageRevisionReference reference, ResourceScopeRef scope, ResourceNamespace ns,
+        StoreTypeSelection choice, CancellationToken ct)
+    {
+        var choices = await profiles.ListStoreTypesAsync(reference, scope, ns, ct);
+        return choices.SingleOrDefault(option => option.Type.ContributionId == choice.Id && option.Type.Version == choice.Version)
+            ?? throw new InvalidOperationException("bootstrap_store_type_unavailable");
     }
 
     internal static async Task<DataMaterializationReference> ResolveReferenceAsync(DataMaterializationService materializations,

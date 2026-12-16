@@ -5,6 +5,8 @@ using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.Knowledge.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
@@ -87,10 +89,12 @@ public sealed partial class DataSourceDatasetTests
             version = "1.0.0",
             draft = new { source = new { reference = new { name = "rss-2-0-json", version = "1.0.0" } }, entityType = "Entry", entitySet = "Entries" }
         });
+        var selectedType = storage.Profile("RSS entries").StoreType;
         var destination = Document(StoreResourceKinds.Store, "rss-space", new
         {
             displayName = "RSS entries",
             storage = new { name = storage.Reference.Storage.Name },
+            storeType = new { id = selectedType.ContributionId, version = selectedType.Version },
             modelVersion = "1.0.0",
             materialization = new { name = definition.Metadata.Name, version = "1.0.0" }
         });
@@ -108,13 +112,33 @@ public sealed partial class DataSourceDatasetTests
                 technicalAdaptation = new { name = "rss-2-0-mapping", version = "1.0.0", scopeRef = "/instance" }
             }
         });
-        var declarations = new[] { definition, destination, producer };
+        BootstrapResourceDocument ProducerBinding(string name, string entitySet, string kind, string targetName) => Document(
+            "StoreProducerBinding", name, new
+            {
+                store = new { name = destination.Metadata.Name },
+                producer = new { kind, name = targetName },
+                modelVersion = "1.0.0",
+                entitySet,
+                freshness = new { maximumAge = "01:00:00", refreshOnDemand = true }
+            });
+        var registered = ProducerBinding("rss-refresh", "Entries", producer.Kind, producer.Metadata.Name);
+        var declarations = new[] { definition, destination, producer, registered };
         foreach (var document in declarations)
         {
+            if (document == registered)
+            {
+                var invalid = ProducerBinding("wrong-entity-set", "OtherEntries", producer.Kind, producer.Metadata.Name);
+                var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+                    handlers[invalid.Kind].PlanAsync(invalid, operation, planning, default));
+                Assert.AreEqual("bootstrap_store_producer_entity_set_unavailable", error.Message);
+            }
             var plan = await handlers[document.Kind].PlanAsync(document, operation, planning, default);
             Assert.AreEqual(BootstrapResourceDisposition.Create, plan.Disposition,
                 string.Join(" ", plan.Details?.Select(item => item.Description) ?? []));
         }
+        var resources = services.GetRequiredService<IResourceStore>();
+        var storeAddress = new ScopedResourceAddress(Owner, ResourceNamespace.Default, destination.Kind, destination.Metadata.Name);
+        Assert.IsNull(await resources.GetExactAsync<StoreResource>(storeAddress, default));
         foreach (var schema in RssTransformationTestData.Declarations)
             await handlers[schema.Kind].ApplyAsync(schema, operation, default);
         foreach (var document in declarations)
@@ -130,6 +154,57 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(2, acquired.StructuredReceipt?.Count, acquired.ErrorCode);
         Assert.AreEqual(saved.Value.Definition.Dataset.Structured.Materialization,
             acquired.Dataset?.StructuredIngestion?.Materialization);
+        var store = (await resources.GetExactAsync<StoreResource>(storeAddress, default))!.Value;
+        var binding = store.Producers.Single();
+        Assert.AreEqual(saved.Value.Uid, binding.Configuration.Producer.Uid);
+        Assert.AreEqual(saved.Value.Generation, binding.Configuration.Producer.Generation);
+        Assert.AreEqual(saved.Value.Definition.Dataset.Structured.EntitySetUid, binding.Configuration.Scope.EntitySetUid);
+        Assert.AreEqual(saved.Value.Definition.Dataset.Structured.Materialization, binding.Configuration.Materialization);
+        Assert.IsFalse(binding.AutomaticallyReserved);
+        Assert.AreEqual(acquired.Uid, binding.Publication?.ExecutionUid);
+        var committed = await resources.GetExactAsync<StoreResource>(storeAddress, default);
+        Assert.IsNotNull(committed);
+        Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await handlers[registered.Kind].ApplyAsync(registered, operation, default));
+        Assert.AreEqual(committed.ETag, (await resources.GetExactAsync<StoreResource>(storeAddress, default))!.ETag);
+
+        var flow = await PublishAsync(services, "rss-project", KnowledgeFlowContracts.Projection, JsonSerializer.SerializeToElement(new { artifacts = Array.Empty<string>() }));
+        var projectionDestination = destination with { Metadata = destination.Metadata with { Name = "rss-projection-space" } };
+        Assert.AreEqual(BootstrapResourceApplyResult.Created,
+            await handlers[projectionDestination.Kind].ApplyAsync(projectionDestination, operation, default));
+        var projected = Document(ProjectionKinds.Projection, "rss-projection", new
+        {
+            displayName = "Structured RSS projection",
+            dataSources = new[] { new { name = "rss", dataSource = new { name = producer.Metadata.Name } } },
+            projectionFlow = new { name = flow.Flow.Name, version = flow.Version, useActiveVersion = false },
+            materializationBinding = new
+            {
+                materialization = new { name = definition.Metadata.Name, version = "1.0.0" },
+                store = new { name = projectionDestination.Metadata.Name },
+                modelVersion = "1.0.0"
+            }
+        });
+        var projectionHandler = handlers[projected.Kind];
+        Assert.AreEqual(BootstrapResourceDisposition.Create, (await projectionHandler.PlanAsync(projected, operation, new(), default)).Disposition);
+        Assert.AreEqual(BootstrapResourceApplyResult.Created, await projectionHandler.ApplyAsync(projected, operation, default));
+        Assert.AreEqual(BootstrapResourceDisposition.Skip, (await projectionHandler.PlanAsync(projected, operation, new(), default)).Disposition);
+
+        var projectionProducer = Document("StoreProducerBinding", "rss-projection-refresh", new
+        {
+            store = new { name = projectionDestination.Metadata.Name },
+            producer = new { kind = ProjectionKinds.Projection, name = projected.Metadata.Name },
+            modelVersion = "1.0.0",
+            entitySet = "Entries",
+            freshness = new { maximumAge = "01:00:00", refreshOnDemand = true }
+        });
+        Assert.AreEqual(BootstrapResourceDisposition.Create,
+            (await handlers[projectionProducer.Kind].PlanAsync(projectionProducer, operation, new(), default)).Disposition);
+        Assert.AreEqual(BootstrapResourceApplyResult.Created, await handlers[projectionProducer.Kind].ApplyAsync(projectionProducer, operation, default));
+        var target = (await resources.GetExactAsync<StoreResource>(new(Owner, ResourceNamespace.Default, destination.Kind,
+            projectionDestination.Metadata.Name), default))!.Value;
+        var configured = target.Producers.Single();
+        Assert.AreEqual(ProjectionKinds.Projection, configured.Configuration.Producer.Address.Kind);
+        Assert.AreEqual(binding.Configuration.Materialization, configured.Configuration.Materialization);
+        Assert.AreNotEqual(binding.Configuration.Scope.EntitySetUid, configured.Configuration.Scope.EntitySetUid);
     }
 
     private static BootstrapResourceDocument Document(string kind, string name, object definition) =>

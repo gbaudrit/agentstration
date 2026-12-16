@@ -40,39 +40,55 @@ public sealed class StoreProducerRegistry(StoreService stores, IResourceStore re
         var stored = await stores.GetAsync(address.ScopeRef, address.Namespace, address.Name, ct);
         if (id == Guid.Empty || etag is null || stored.ETag != etag)
             throw new StoreException("store_producer_conflict", "Refresh the Store before changing its producer bindings.", 409);
-        var fresh = input.Freshness;
-        if (fresh.MaximumAge <= TimeSpan.Zero || fresh.MaximumAge > TimeSpan.FromDays(3650)
+        var store = stored.Value;
+        return await scopes.WriteAsync(store, address.ScopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
+        {
+            var previous = await ValidateConfigurationAsync(store, id, input, applying: true, token);
+            var other = store.Producers.Where(value => value.Uid != id);
+            var binding = previous?.Configuration == input ? previous with { AutomaticallyReserved = false } : new(id, input);
+            return await resources.PutExactAsync(address.ScopeRef, store with { Producers = [.. other, binding] }, etag, false, token);
+        }, ct);
+    }
+
+    public Task<StoreProducerBinding?> PreviewConfigurationAsync(StoreResource store, Guid id, StoreProducerBindingInput input,
+        CancellationToken ct) => scopes.WriteAsync(store, store.ScopeRef!.Value, AuthorizationPermissions.ResourcesWrite,
+            token => ValidateConfigurationAsync(store, id, input, applying: false, token), ct);
+
+    public static void ValidateFreshness(StoreProducerFreshnessPolicy fresh)
+    {
+        if (fresh is null || fresh.MaximumAge <= TimeSpan.Zero || fresh.MaximumAge > TimeSpan.FromDays(3650)
             || fresh.MaximumFallbackAge is { } fallback && (fallback < fresh.MaximumAge || fallback > TimeSpan.FromDays(3650)))
             throw new StoreException("store_producer_freshness_invalid", "Choose bounded freshness and fallback durations.");
-        var store = stored.Value;
+    }
+
+    private async Task<StoreProducerBinding?> ValidateConfigurationAsync(StoreResource store, Guid id, StoreProducerBindingInput input,
+        bool applying, CancellationToken ct)
+    {
+        ValidateFreshness(input.Freshness);
         RequireReady(store);
+        var scope = store.ScopeRef!.Value;
         var other = store.Producers.Where(value => value.Uid != id).ToArray();
         if (other.Length >= 32 || other.Any(value => StoreProducerPolicy.Overlaps(value.Configuration.Scope, input.Scope)))
             throw new StoreException("store_producer_overlap", "A different producer already has this write scope.", 409);
         var previous = store.Producers.SingleOrDefault(value => value.Uid == id);
-        if (previous is { RefreshUid: not null } && previous.RetryAfter > clock.GetUtcNow())
+        if ((applying || previous?.Configuration != input) && previous is { RefreshUid: not null } && previous.RetryAfter > clock.GetUtcNow())
             throw new StoreException("store_producer_refreshing", "Wait for the current refresh before editing this binding.", 409);
-
-        return await scopes.WriteAsync(store, address.ScopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
+        await RequireProducerAsync(input.Producer, scope, ct);
+        try { await execution.ValidateDestinationAsync(store, input, ct); }
+        catch (StoreProducerException exception)
+        { throw new StoreException("store_producer_destination_invalid", exception.Message, 409); }
+        if (input.Scope.EntitySetUid is { } partition)
         {
-            await RequireProducerAsync(input.Producer, address.ScopeRef, token);
-            try { await execution.ValidateDestinationAsync(store, input, token); }
-            catch (StoreProducerException exception)
-            { throw new StoreException("store_producer_destination_invalid", exception.Message, 409); }
-            if (input.Scope.EntitySetUid is { } partition)
-            {
-                var model = store.ModelRevisions.LastOrDefault();
-                var set = model?.EntitySets.SingleOrDefault(value => value.Uid == partition);
-                if (model is null || set is null || input.Materialization is not { } exact)
-                    throw new StoreException("store_producer_partition_unverifiable", "A partition requires an adopted EntitySet and a published mapping.");
-                var version = await materializations.ResolveAsync(exact, address.ScopeRef, token);
-                if (version.Target.DefinitionHash != model.Model.DefinitionHash || version.Mapping.TargetEntitySet != set.Name)
-                    throw new StoreException("store_producer_mapping_incompatible", "The published mapping targets a different model or EntitySet.");
-                await provider.CheckAsync(new(store, model, set), new(address.ScopeRef, store.Address), token);
-            }
-            var binding = previous?.Configuration == input ? previous with { AutomaticallyReserved = false } : new(id, input);
-            return await resources.PutExactAsync(address.ScopeRef, store with { Producers = [.. other, binding] }, etag, false, token);
-        }, ct);
+            var model = store.ModelRevisions.LastOrDefault();
+            var set = model?.EntitySets.SingleOrDefault(value => value.Uid == partition);
+            if (model is null || set is null || input.Materialization is not { } exact)
+                throw new StoreException("store_producer_partition_unverifiable", "A partition requires an adopted EntitySet and a published mapping.");
+            var version = await materializations.ResolveAsync(exact, scope, ct);
+            if (version.Target.DefinitionHash != model.Model.DefinitionHash || version.Mapping.TargetEntitySet != set.Name)
+                throw new StoreException("store_producer_mapping_incompatible", "The published mapping targets a different model or EntitySet.");
+            await provider.CheckAsync(new(store, model, set), new(scope, store.Address), ct);
+        }
+        return previous;
     }
 
     public async Task<StoredResource<StoreResource>> DetachAsync(ScopedResourceAddress address, Guid id, string? etag, CancellationToken ct)

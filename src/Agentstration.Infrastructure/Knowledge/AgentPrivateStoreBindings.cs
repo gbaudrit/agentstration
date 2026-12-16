@@ -50,8 +50,7 @@ internal sealed class AgentPrivateStoreBindings(StoreProfileManagementService pr
                 var operations = new List<PlannedPrivateStoreTool>();
                 foreach (var operation in requirement.Operations)
                 {
-                    var qualified = requirement.KnowledgeKey is { } associated ? $"{associated}_{requirement.Key}" : requirement.Key;
-                    var alias = $"{qualified}_{Canonical(operation.Operation)}";
+                    var alias = ToolAlias(requirement.Key, requirement.KnowledgeKey, operation.Operation);
                     if (!ValidName(alias) || !aliases.Add(alias))
                         throw new AgentDefinitionValidationException("agent_tool_name_collision",
                             "A private Store Tool name conflicts with another callable Tool or exceeds its length limit.");
@@ -85,11 +84,17 @@ internal sealed class AgentPrivateStoreBindings(StoreProfileManagementService pr
         return decision.Allowed ? exact : throw Invalid();
     }
 
-    private static bool ValidPolicy(StoreBindingPolicy policy) => policy is { Visibility: StoreVisibility.Private }
+    internal static bool ValidPolicy(StoreBindingPolicy policy) => policy is { Visibility: StoreVisibility.Private }
         && Enum.IsDefined(policy.Lifetime) && Enum.IsDefined(policy.Isolation) && Enum.IsDefined(policy.MinimumRemoval)
         && (policy.Lifetime == StoreLifetime.Contextual) == (policy.ContextScope is not null)
         && (policy.ContextScope is null || Enum.IsDefined(policy.ContextScope.Value))
         && (!policy.RetireOnExpiry || policy.RetainUntil is not null && policy.MinimumRemoval != StoreDeletionGuarantee.None);
+
+    internal static string ToolAlias(string requirement, string? knowledge, string operation)
+    {
+        var qualified = knowledge is null ? requirement : $"{knowledge}_{requirement}";
+        return $"{qualified}_{Canonical(operation)}";
+    }
 
     private static string Canonical(string value) => string.Concat(value.Select(character =>
         char.IsAsciiLetterOrDigit(character) ? char.ToLowerInvariant(character) : '_'));

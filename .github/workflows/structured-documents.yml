@@ -16,6 +16,7 @@ on:
       - 'tests/ExtensionTestFixtures/PostgreSqlDocumentFixture.cs'
       - 'tests/Agentstration.Api.Resources.Tests/**'
       - 'tests/Agentstration.Api.DataSources.Tests/**'
+      - 'tests/Agentstration.Api.DataSources.Rss.Tests/**'
       - 'tests/ApiResourceTestFixtures/**'
       - 'Directory.*.props'
       - '.github/workflows/structured-documents.yml'
@@ -53,6 +54,8 @@ jobs:
       # The mixed-toolset case checks Instance execution and Workspace rejection in one test.
       - name: V2 and V3 through product AEP, MCP, Tools and Snapshots
         run: dotnet test --project tests/Agentstration.Api.DataSources.Tests --configuration Release --filter 'FullyQualifiedName~StructuredSnapshotKeepsArrivingDocumentsUpToThePublicationLimit|FullyQualifiedName~AcquiredJsonProjectsToImmutableStructuredKnowledge|FullyQualifiedName~PostgreSqlJsonExplodePublishesIndependentRecords|FullyQualifiedName~KnowledgeRetainsDistinctStoreContracts|FullyQualifiedName~MixedContributionToolsetPreviews|FullyQualifiedName~AcquiredResponseEnvelopePublishes|FullyQualifiedName~KnowledgePublicationFailurePreservesTheActiveSnapshot|FullyQualifiedName~StructuredStoreReceiptRetainsZeroOrManyMembers|FullyQualifiedName~OversizedStructuredReceiptDoesNotPrepare|FullyQualifiedName~KnowledgeArtifactReferenceLimitGuardsSnapshotPublication|FullyQualifiedName~ConfigurableDocumentLimitsSurviveProductAndPostgreSqlBoundaries|FullyQualifiedName~NamedQueriesEvolveWithoutRepublishingToolsOrFlowsAndPreserveExactVersions|FullyQualifiedName~AcquisitionQueriesAndToolsDistinguishLatestAndExactStorePublications|FullyQualifiedName~RefreshingProjectionPublishesExactPostgreSqlReceiptForBoundStoreQuery|FullyQualifiedName~FailedRegistrationAfterPostgreSqlSealCannotReplaceTheBoundStorePublication|FullyQualifiedName~ContextPreparationReacquiresAtSourceExpiryWhileOrdinaryQueriesReadRetainedData' --minimum-expected-tests 23
+      - name: Bootstrap Store producer bindings on PostgreSQL
+        run: dotnet test --project tests/Agentstration.Api.DataSources.Rss.Tests --configuration Release --filter 'FullyQualifiedName~BootstrapMaterializationAndStoreCanBePlannedAndReappliedBeforeRssAcquisition' --minimum-expected-tests 1
       - name: Publish independent provider
         run: dotnet publish src/extensions/Agentstration.Extensions.PostgreSql --configuration Release --output artifacts/postgresql-documents
       - uses: actions/upload-artifact@v7

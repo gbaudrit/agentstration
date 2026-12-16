@@ -16,7 +16,7 @@ definition:
         description: Common reference material
         required: true
         requirements:
-          operations: []
+          operations: [{ operation: list, profile: asc.content/1, profileVersion: 1.0.0 }]
       - key: observations
         description: Material retained for an individual investigation
         required: true

@@ -33,6 +33,9 @@ public sealed class ProjectionManagementService(IResourceStore resources, IResou
         }, ct);
     }
 
+    public Task<ProjectionResource> PreviewAsync(ScopedResourceAddress address, ProjectionDefinition definition, CancellationToken ct) =>
+        CompileAsync(Candidate(address, definition), ct);
+
     public static void ValidateStructure(ScopedResourceAddress address, ProjectionDefinition definition) =>
         KnowledgeSourceManagementService.ValidateStructure(ExecutionSource(Candidate(address, definition)));
 

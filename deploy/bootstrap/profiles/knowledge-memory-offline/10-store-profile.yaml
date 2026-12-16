@@ -17,4 +17,7 @@ definition:
     - operation: store.inspect
       profile: asc.store/1
       profileVersion: 1.0.0
+    - operation: list
+      profile: asc.content/1
+      profileVersion: 1.0.0
   publish: 1.0.0

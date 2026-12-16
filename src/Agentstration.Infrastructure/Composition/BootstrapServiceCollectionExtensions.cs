@@ -44,6 +44,7 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<IBootstrapResourceHandler, RuntimeProfileBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, ModelProfileBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, ToolSetBootstrapResourceHandler>();
+        services.AddScoped<AgentBootstrapInformationBindings>();
         services.AddScoped<IBootstrapResourceHandler, AgentBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, FlowBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, DataSourceProfileBootstrapResourceHandler>();
@@ -54,6 +55,8 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<IBootstrapResourceHandler, DataSourceBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, DataSourceQueryExposureBootstrapHandler>();
         services.AddScoped<IBootstrapResourceHandler, KnowledgeSourceBootstrapResourceHandler>();
+        services.AddScoped<IBootstrapResourceHandler, ProjectionBootstrapResourceHandler>();
+        services.AddScoped<IBootstrapResourceHandler, StoreProducerBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, KnowledgeDefinitionBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, KnowledgeBindingBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, KnowledgeSourceToolExposureBootstrapResourceHandler>();

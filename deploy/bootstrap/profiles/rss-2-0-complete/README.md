@@ -11,10 +11,11 @@ Knowledge Source in one application.
 | `nantes-metropole-alertes` | Nantes Métropole OpenAPI. Its materialization writes one record per entry in `results` to `NantesAlerts`. |
 | `nantes-metropole-knowledge` | The Knowledge Source retains the two sealed acquisitions as separate contributions in each Snapshot. |
 
-Both Stores share one PostgreSQL JSONB Storage. Bootstrap
-publishes the `get` Query against each adopted model and exposes it as a
-Tool in the source's managed ToolSet. Feed retrieval and Knowledge projection
-run when requested.
+Both Stores share one PostgreSQL JSONB Storage. Bootstrap publishes the
+`get` Query against each adopted model and exposes it as a Tool in the source's
+managed ToolSet. Each producer binding reserves its EntitySet and configures a
+one-hour freshness window with on-demand refresh. Feed retrieval and Knowledge
+projection run when requested.
 
 ## Inputs
 

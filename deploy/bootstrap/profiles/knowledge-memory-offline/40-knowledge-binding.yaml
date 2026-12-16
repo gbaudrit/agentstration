@@ -10,13 +10,16 @@ definition:
     visibility: shared
     lifetime: durable
     isolation: perInitiatorRun
+  toolOffers:
+    - unit: documentation
+      operation: { operation: list, profile: asc.content/1, profileVersion: 1.0.0 }
   units:
     - unit: reference-feed
       operations: [{ operation: acquire }]
       dataSource:
         name: investigation-reference
     - unit: documentation
-      operations: []
+      operations: [{ operation: list, profile: asc.content/1, profileVersion: 1.0.0 }]
       existingStore:
         name: common-documentation
       storePolicy:

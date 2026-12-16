@@ -74,7 +74,7 @@ internal sealed class AgentKnowledgeBindings(KnowledgeBindingService bindings, I
                     if (operation is null) throw Invalid("Select operations by their exact unit and reviewed name.");
                     var declared = offer.Operations.SingleOrDefault(item => item.UnitUid == operation.UnitUid && item.Name == operation.Name)
                         ?? throw Invalid("The selected operation does not belong to the approved Knowledge offer.");
-                    var alias = $"{requirement.Key}_{Canonical(declared.UnitKey)}_{declared.Name}";
+                    var alias = ToolAlias(requirement.Key, declared.UnitKey, declared.Name);
                     if (!ValidName(alias) || !names.Add(alias))
                         throw new AgentDefinitionValidationException("agent_tool_name_collision",
                             "A Knowledge Tool name conflicts with another callable Tool or exceeds its length limit.");
@@ -95,6 +95,9 @@ internal sealed class AgentKnowledgeBindings(KnowledgeBindingService bindings, I
         }
         return result;
     }
+
+    internal static string ToolAlias(string requirement, string unit, string operation) =>
+        $"{requirement}_{Canonical(unit)}_{operation}";
 
     private static string Canonical(string value) => string.Concat(value.Select(character =>
         char.IsAsciiLetterOrDigit(character) ? char.ToLowerInvariant(character) : '_'));

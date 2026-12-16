@@ -1000,8 +1000,67 @@ For local content Stores, `activeData` requires `local-content` version `1.1.0`
 and the `store.delete` operation alongside `store.ensure`. If preview cannot verify
 a required removal guarantee, resolve the Storage dependency before applying the binding.
 
+An Agent can select a published Knowledge binding by resource name and Knowledge
+version. Each operation selection names the Knowledge unit key and the approved
+offer name. Declare the Agent after the binding and its `toolOffers`. Optional
+requirements can omit their binding and selections. `contextProviders` selects
+already published providers by name on the same binding.
+
+```yaml
+knowledgeRequirements:
+  - key: investigation
+    required: true
+    binding: { name: investigations-local }
+    version: 1.0.0
+    operations: [{ unit: documentation, name: list }]
+privateStoreRequirements:
+  - key: notes
+    knowledgeKey: investigation
+    profile: { name: investigation-content }
+    version: 1.0.0
+    policy:
+      visibility: private
+      lifetime: contextual
+      contextScope: runtimeRun
+      isolation: perInitiatorRun
+    operations: [{ operation: list, profile: asc.content/1, profileVersion: 1.0.0 }]
+```
+
+Relative references resolve in the Agent's scope and namespace. Use an explicit
+`scopeRef` and namespace to select an existing authorized resource elsewhere.
+The Agent pins the resolved publication, binding, unit identifiers, Tool offer
+and Store profile. Bootstrap preserves the binding identifiers on reapplication.
+Admission resolves the Store once it has the required context and origin.
+
+A `Projection` names its Data Sources and published Flow. For a structured output,
+give it the same `materializationBinding` declaration used by a structured Data
+Source. Select the destination Store and adopted `modelVersion` alongside the
+named materialization and its publication version. The mapping determines the
+target EntitySet. Declare any new destination and mapping before the Projection.
+
+Add a `StoreProducerBinding` after the structured Data Source or Projection to
+configure refresh and reserve the producer's EntitySet.
+
+```yaml
+apiVersion: agentstration.io/v1
+kind: StoreProducerBinding
+metadata: { name: rss-articles-producer }
+definition:
+  store: { name: rss-2-0-articles }
+  producer: { kind: DataSource, name: rss-2-0-actualites }
+  modelVersion: 1.0.0
+  entitySet: RssItems
+  freshness: { maximumAge: '01:00:00', refreshOnDemand: true }
+```
+
+The Store belongs to the Bootstrap target scope. The producer's compiled
+destination and mapping must match the adopted model and declared EntitySet.
+Bootstrap checks overlapping write scopes and preserves the existing receipt on
+reapplication. Change existing configurations through the corresponding resource
+management service.
+
 The [Nantes RSS, OpenAPI and Knowledge profile](https://github.com/gbaudrit/agentstration/blob/main/deploy/bootstrap/profiles/rss-2-0-complete/README.md)
-materializes both sources in separate Data Spaces backed by PostgreSQL JSONB and
+materializes both sources in separate Stores backed by PostgreSQL JSONB and
 projects their acquisitions into one Knowledge Source.
 
 A `DataSourceQueryExposure` declares the initial exposure of the default `get`
