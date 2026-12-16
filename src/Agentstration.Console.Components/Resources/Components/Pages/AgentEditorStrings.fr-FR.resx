@@ -153,4 +153,6 @@
   <data name="Knowledge.Remove" xml:space="preserve"><value>Retirer le besoin</value></data>
   <data name="Knowledge.Add" xml:space="preserve"><value>Ajouter un besoin de connaissances</value></data>
   <data name="Knowledge.Preview" xml:space="preserve"><value>Prévisualiser les Tools</value></data>
+  <data name="Knowledge.Loading" xml:space="preserve"><value>Chargement des liaisons de connaissances…</value></data>
+  <data name="Knowledge.Empty" xml:space="preserve"><value>Aucune connaissance configurée.</value></data>
 </root>

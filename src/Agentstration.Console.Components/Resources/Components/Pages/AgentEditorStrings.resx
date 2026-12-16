@@ -153,4 +153,6 @@
   <data name="Knowledge.Remove" xml:space="preserve"><value>Remove requirement</value></data>
   <data name="Knowledge.Add" xml:space="preserve"><value>Add Knowledge requirement</value></data>
   <data name="Knowledge.Preview" xml:space="preserve"><value>Preview Tools</value></data>
+  <data name="Knowledge.Loading" xml:space="preserve"><value>Loading Knowledge bindings…</value></data>
+  <data name="Knowledge.Empty" xml:space="preserve"><value>No Knowledge configured.</value></data>
 </root>

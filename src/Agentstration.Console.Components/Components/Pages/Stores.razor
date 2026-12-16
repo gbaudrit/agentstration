@@ -31,16 +31,12 @@
     private RenderFragment? CreateAction => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
         ? @<div class="form-actions">
             <a class="button-primary" href="@ResourceOwnershipContext.PreserveNavigation("/stores/new", Services)">@T("Store.Create")</a>
-            <a class="button-secondary" href="@ResourceOwnershipContext.PreserveNavigation("/stores/bind", Services)">@T("Store.Binding.Title")</a>
+            <a class="button-secondary" href="@ResourceOwnershipContext.PreserveNavigation("/stores/provision", Services)">@T("Store.Binding.Title")</a>
         </div>
         : null;
 
     private RenderFragment<StoreResource> Actions => item => @<CollectionActions ResourceName="@item.Definition.DisplayName">
         <a href="@(Link(item) + "#overview")"><UiIcon Name="arrow-up-right" />@Forms["OpenItem"]</a>
-        @if (Context.HasPermission(AuthorizationPermissions.ResourcesWrite) && ResourceOwnershipContext.CanManage(item.ScopeRef, Services))
-        {
-            <a href="@(Link(item) + "#definition/configuration")"><UiIcon Name="pencil" />@Forms["EditDefinition"]</a>
-        }
     </CollectionActions>;
 
     private CollectionColumn<StoreResource> Identity => new("identity", T("Store"),

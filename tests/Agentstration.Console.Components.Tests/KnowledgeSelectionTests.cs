@@ -8,6 +8,7 @@ using Agentstration.Stores;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Console;
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Web.Tests;
@@ -25,24 +26,24 @@ public sealed class KnowledgeSelectionTests
         using var locale = new TestCultureScope("en-US");
         using var api = new KnowledgeApi();
         using var context = Console(api);
-        var page = context.Render<KnowledgeDefinitionsPage>();
-        await page.Find("select").ChangeAsync(new() { Value = api.Alpha.Uid.ToString() });
-        Assert.IsNotEmpty(page.FindAll("button.button-primary"));
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo($"/knowledge/definitions/{api.Alpha.Name}?uid={api.Alpha.Uid:D}#versions");
+        var page = context.Render<KnowledgeDefinitionDetails>(parameters => parameters.Add(c => c.Name, api.Alpha.Name));
         await page.FindAll("button").Single(button => button.TextContent == "Read version").ClickAsync(new());
         Assert.HasCount(1, page.FindComponents<KnowledgeLocalBindings>());
 
         api.BravoResponse = Task.FromResult(status is HttpStatusCode.OK
             ? Reply(api.Bravo with { Uid = Guid.NewGuid() })
             : new HttpResponseMessage(status) { Content = JsonContent.Create(new { title = "Unavailable" }) });
-        await page.Find("select").ChangeAsync(new() { Value = api.Bravo.Uid.ToString() });
-        Assert.IsNotEmpty(page.FindAll("[role=alert]"));
+        navigation.NavigateTo($"/knowledge/definitions/{api.Bravo.Name}?uid={api.Bravo.Uid:D}#overview");
+        page.Render(parameters => parameters.Add(c => c.Name, api.Bravo.Name));
         Assert.IsEmpty(page.FindComponents<KnowledgeLocalBindings>());
-        Assert.IsEmpty(page.FindAll("input[type=text],button.button-primary"));
+        Assert.IsEmpty(page.FindAll("#knowledge-definition-form"));
         Assert.IsEmpty(api.Writes);
 
-        await page.Find("select").ChangeAsync(new() { Value = api.Alpha.Uid.ToString() });
-        Assert.IsEmpty(page.FindAll("[role=alert]"));
-        Assert.IsNotEmpty(page.FindAll("button.button-primary"));
+        navigation.NavigateTo($"/knowledge/definitions/{api.Alpha.Name}?uid={api.Alpha.Uid:D}#definition/configuration");
+        page.Render(parameters => parameters.Add(c => c.Name, api.Alpha.Name));
+        Assert.IsNotEmpty(page.FindAll("#knowledge-definition-form"));
     }
 
     [TestMethod]
@@ -51,17 +52,32 @@ public sealed class KnowledgeSelectionTests
         var pending = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var api = new KnowledgeApi { BravoResponse = pending.Task };
         using var context = Console(api);
-        var page = context.Render<KnowledgeDefinitionsPage>();
-        var first = page.Find("select").ChangeAsync(new() { Value = api.Bravo.Uid.ToString() });
-        page.WaitForAssertion(() => Assert.IsEmpty(page.FindAll("button.button-primary")));
-        await page.Find("select").ChangeAsync(new() { Value = api.Alpha.Uid.ToString() });
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("/knowledge/definitions/bravo#overview");
+        var page = context.Render<KnowledgeDefinitionDetails>(parameters => parameters.Add(c => c.Name, api.Bravo.Name));
+        Assert.IsEmpty(page.FindAll("#knowledge-definition-form"));
+        navigation.NavigateTo("/knowledge/definitions/alpha#definition/configuration");
+        page.Render(parameters => parameters.Add(c => c.Name, api.Alpha.Name));
         var renders = page.RenderCount;
         pending.SetResult(Reply(api.Bravo, "bravo"));
-        await first;
         page.WaitForAssertion(() => Assert.IsGreaterThan(renders, page.RenderCount));
-        await page.FindAll("input[type=text]")[3].InputAsync(new() { Value = "Edited unit" });
-        await page.Find("button.button-primary").ClickAsync(new());
+        await page.Find("[data-testid=knowledge-unit-description]").InputAsync(new() { Value = "Edited unit" });
+        await page.Find("#knowledge-definition-form").SubmitAsync(new());
         Assert.AreEqual(("/api/knowledge/alpha", "\"alpha\""), api.Writes.Single());
+    }
+
+    [TestMethod]
+    public void ListLinksToTheExactKnowledgeDefinition()
+    {
+        using var locale = new TestCultureScope("en-US");
+        using var api = new KnowledgeApi();
+        using var context = Console(api);
+        var page = context.Render<KnowledgeDefinitionsPage>();
+
+        var link = page.FindAll("a").Single(anchor => anchor.TextContent.Trim() == "alpha");
+        StringAssert.Contains(link.GetAttribute("href")!, "/knowledge/definitions/alpha?");
+        StringAssert.Contains(link.GetAttribute("href")!, api.Alpha.Uid.ToString("D"));
+        Assert.IsEmpty(page.FindAll("#knowledge-definition-form, #knowledge-create-form"));
     }
 
     [TestMethod]
@@ -128,6 +144,7 @@ public sealed class KnowledgeSelectionTests
     private static BunitContext Console(KnowledgeApi api)
     {
         var context = new BunitContext().WithCollectionPresentation().WithResourceListContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
         var http = new HttpClient(api, disposeHandler: false) { BaseAddress = new("https://agentstration.test/") };
         context.Services.AddSingleton(_ => http);
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");

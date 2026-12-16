@@ -1,3 +1,4 @@
+@page "/stores/provision"
 @page "/stores/bind"
 @using Agentstration.Api.Contracts
 @using Agentstration.Stores
@@ -7,80 +8,77 @@
 @inject NavigationManager Navigation
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<StorageStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Forms
 
 <PageTitle>@T("Store.Binding.Title") · Agentstration</PageTitle>
-<FormSection Title="@T("Store.Binding.Title")">
-    @if (loading)
-    {
-        <p role="status">@T("Store.Binding.Loading")</p>
-    }
-    @if (failure is not null)
-    {
-        <p role="alert">@failure</p>
-    }
-    @if (!loading && Context.HasPermission(AuthorizationPermissions.ResourcesWrite))
-    {
-        <FormGrid>
-            <FormField Label="@T("Store.Binding.Selection")" Id="store-binding-selection">
-                <ClearableSelect TValue="string" @bind-Value="mode" @bind-Value:after="Invalidate" Disabled="@busy">
-                    <option value="existing">@T("Store.Binding.Existing")</option>
-                    <option value="published">@T("Store.Binding.Published")</option>
-                </ClearableSelect>
-            </FormField>
-            @if (mode == "existing")
-            {
-                <FormField Label="@T("Store")" Id="store-binding-target">
-                    <ClearableSelect TValue="Guid?" @bind-Value="storeUid" @bind-Value:after="Invalidate" Disabled="@busy" data-testid="store-binding-target">
-                        <option value="">@T("Store.Select")</option>
-                        @foreach (var store in stores)
-                        {
-                            <option value="@store.Uid">@store.Definition.DisplayName · @store.Namespace/@store.Name</option>
-                        }
-                    </ClearableSelect>
-                </FormField>
-            }
-            else
-            {
-                <FormField Label="@T("Store.Binding.Published")" Id="store-binding-profile">
-                    <ClearableSelect TValue="Guid?" @bind-Value="profileUid" @bind-Value:after="Invalidate" Disabled="@busy">
-                        <option value="">@T("Store.Select")</option>
-                        @foreach (var profile in profiles)
-                        {
-                            <option value="@profile.Uid">@profile.Definition.DisplayName · @profile.Namespace/@profile.Name</option>
-                        }
-                    </ClearableSelect>
-                </FormField>
-                <FormField Label="@T("Store.Binding.Version")" Id="store-binding-version">
-                    <ClearableText @bind-Value="version" @bind-Value:after="Invalidate" Disabled="@busy" />
-                </FormField>
-                <FormField Label="@T("Store.DisplayName")" Id="store-binding-description">
-                    <ClearableText @bind-Value="displayName" @bind-Value:after="Invalidate" Disabled="@busy" />
-                </FormField>
-            }
-        </FormGrid>
-        <button type="button" class="button-secondary" disabled="@(!CanPreview)" @onclick="PreviewAsync" data-testid="store-binding-preview">@T("Store.Binding.Preview")</button>
-        @if (preview is { } reviewed)
-        {
-            <p role="status">@T(reviewed.Borrows ? "Store.Binding.BorrowPreview" : "Store.Binding.ProvisionPreview") <code>@reviewed.Target.Namespace/@reviewed.Target.Name</code></p>
-            <button type="button" class="button-primary" disabled="@busy" @onclick="ApplyAsync" data-testid="store-binding-apply">@T("Store.Binding.Apply")</button>
-        }
-    }
-</FormSection>
+<PageHeader CollectionHref="@ResourceOwnershipContext.PreserveNavigation("/stores", Services)" CollectionLabel="@T("Stores")" Title="@T("Store.Binding.Title")" />
+@if (loading)
+{
+    <p role="status">@T("Store.Binding.Loading")</p>
+}
+@if (failure is not null)
+{
+    <p role="alert" class="field-error">@failure</p>
+}
+@if (!loading && Context.HasPermission(AuthorizationPermissions.ResourcesWrite))
+{
+    <ResourceDefinitionForm Id="store-provision-form" EditContext="editContext" FieldLabels="FieldLabels" Busy="busy">
+        <CreationWizard Steps="Steps" OnStepChanging="ReviewAsync" OnFinish="ProvisionAsync" Busy="busy" CanFinish="@(preview is not null)"
+            FinishLabel="@T("Store.Binding.Apply")" FinishTestId="store-binding-apply" />
+    </ResourceDefinitionForm>
+}
 
 @code {
     [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeQuery { get; set; }
     private readonly CancellationTokenSource cancellation = new();
-    private IReadOnlyList<StoreResource> stores = [];
     private IReadOnlyList<StoreProfileDefinitionResource> profiles = [];
     private ManualStoreBindingRequest? request;
     private StoreBindingPreview? preview;
-    private Guid? storeUid, profileUid;
-    private string mode = "existing", version = "", displayName = "";
+    private Guid? profileUid;
+    private string version = "", displayName = "";
     private string? failure;
     private bool loading = true, busy;
     private string T(string key) => Localizer[key].Value;
-    private bool CanPreview => !busy && (mode == "existing" ? storeUid is not null
-        : profileUid is not null && !string.IsNullOrWhiteSpace(version) && !string.IsNullOrWhiteSpace(displayName));
+    private readonly EditContext editContext = new(new object());
+    private static readonly IReadOnlyDictionary<string, string> FieldLabels = new Dictionary<string, string>();
+    private ResourceScopeRef Scope => ResourceScopeRef.Parse(ScopeQuery ?? Context.Current?.SelectedScopeRef ?? ResourceScopeRef.Instance.Value);
+    private bool Complete => profileUid is not null && !string.IsNullOrWhiteSpace(version) && !string.IsNullOrWhiteSpace(displayName);
+    private IReadOnlyList<CreationWizardStep> Steps =>
+    [
+        new("profile", T("Store.Binding.Published"), ProfileFields) { IsComplete = Complete },
+        new("review", Forms["Verification"], Review) { IsComplete = preview is not null }
+    ];
+
+    private RenderFragment ProfileFields => @<FormSection Title="@T("Store.Binding.Published")">
+        <FormGrid>
+            <FormField Label="@T("Store.Binding.Published")" Required="true" Id="store-binding-profile">
+                <ClearableSelect TValue="Guid?" @bind-Value="profileUid" @bind-Value:after="Invalidate" Disabled="@busy">
+                    <option value="">@T("Store.Select")</option>
+                    @foreach (var profile in profiles)
+                    {
+                        <option value="@profile.Uid">@profile.Definition.DisplayName · @profile.Namespace/@profile.Name</option>
+                    }
+                </ClearableSelect>
+            </FormField>
+            <FormField Label="@T("Store.Binding.Version")" Required="true" Id="store-binding-version">
+                <ClearableText @bind-Value="version" @bind-Value:after="Invalidate" Disabled="@busy" />
+            </FormField>
+            <FormField Label="@T("Store.DisplayName")" Required="true" Id="store-binding-description">
+                <ClearableText @bind-Value="displayName" @bind-Value:after="Invalidate" Disabled="@busy" />
+            </FormField>
+        </FormGrid>
+    </FormSection>;
+
+    private RenderFragment Review => @<FormSection Title="@Forms["Verification"]">
+        @if (preview is { } reviewed)
+        {
+            <p>@T("Store.Binding.ProvisionPreview") <code>@reviewed.Target.Namespace/@reviewed.Target.Name</code></p>
+            <dl class="resource-details">
+                <dt>@T("Store.DisplayName")</dt><dd>@displayName</dd>
+                <dt>@Forms["Scope"]</dt><dd><ResourceScopeBadge ScopeRef="reviewed.Target.ScopeRef" /></dd>
+            </dl>
+        }
+    </FormSection>;
 
     protected override async Task OnInitializedAsync()
     {
@@ -88,7 +86,6 @@
         {
             await Context.EnsureLoadedAsync(cancellation.Token);
             if (!Context.HasPermission(AuthorizationPermissions.ResourcesWrite)) return;
-            stores = await ListAsync(Client.ListAsync);
             profiles = await ListAsync(Client.ListProfilesAsync);
         });
         loading = false;
@@ -105,25 +102,33 @@
         }
     }
 
-    private Task PreviewAsync() => RunAsync(async () =>
+    private async Task ReviewAsync(CreationWizardStepChange step)
     {
-        var scope = ResourceScopeRef.Parse(ScopeQuery ?? Context.Current?.SelectedScopeRef ?? ResourceScopeRef.Instance.Value);
-        if (request?.ScopeRef != scope) request = null;
-        if (request is null && mode == "existing" && stores.SingleOrDefault(item => item.Uid == storeUid) is { } store)
-            request = new(Guid.NewGuid(), store.Definition.DisplayName, Existing: new(
-                new(store.ScopeRef!.Value, store.Namespace, store.Kind, store.Name), store.Uid), ScopeRef: scope);
-        else if (request is null && mode == "published" && profiles.SingleOrDefault(item => item.Uid == profileUid) is { } profile)
+        if (step.To != "review") return;
+        var scope = Scope;
+        preview = null;
+        await RunAsync(async () =>
         {
-            var exact = await Client.GetProfileVersionAsync(new(profile.ScopeRef!.Value, profile.Namespace, profile.Kind, profile.Name),
-                version.Trim(), cancellation.Token);
-            request = new(Guid.NewGuid(), displayName.Trim(), Profile: StoreProfileManagementService.Reference(exact), ScopeRef: scope);
-        }
-        if (request is not null) preview = await Client.PreviewBindingAsync(request, cancellation.Token);
-    });
+            if (request?.ScopeRef != scope) request = null;
+            if (request is null && profiles.SingleOrDefault(item => item.Uid == profileUid) is { } profile)
+            {
+                var exact = await Client.GetProfileVersionAsync(new(profile.ScopeRef!.Value, profile.Namespace, profile.Kind, profile.Name),
+                    version.Trim(), cancellation.Token);
+                request = new(Guid.NewGuid(), displayName.Trim(), Profile: StoreProfileManagementService.Reference(exact), ScopeRef: scope);
+            }
+            if (request is not null) preview = await Client.PreviewBindingAsync(request, cancellation.Token);
+        });
+        step.Cancel = preview is null;
+    }
 
-    private Task ApplyAsync() => RunAsync(async () =>
+    private Task ProvisionAsync(CreationWizardFinish finish) => RunAsync(async () =>
     {
-        if (request is null) return;
+        if (request is null || preview is null || request.ScopeRef != Scope)
+        {
+            Invalidate();
+            finish.ReturnToStepId = "profile";
+            return;
+        }
         var store = await Client.ApplyBindingAsync(request, cancellation.Token);
         if (store.Status.ProvisioningState == ProvisioningState.Succeeded)
             Navigation.NavigateTo(ResourceOwnershipContext.Resource(Services, "/stores", store.Name, store.Namespace, store.ScopeRef));

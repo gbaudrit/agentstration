@@ -12,7 +12,7 @@
                             Query="query" QueryChanged="ChangeQueryAsync" Pagination="Pagination" LoadState="loadState" Disabled="@(!interactive)"
                             SearchEnabled SearchLabel="@Shared["Search"]" SearchPlaceholder="@Shared["Search"]"
                             EmptyTitle="@T("EmptyTitle")" EmptyMessage="@T("EmptyMessage")" PrimaryActions="CreateAction" EmptyActions="CreateAction" OnRefresh="LoadAsync" OnRetry="RetryAsync">
-    <Actions><a class="button-secondary" href="@Navigate("/knowledge/definitions")">@T("Definitions.Title")</a><a class="button-secondary" href="@Navigate("/artifacts")">@T("OpenArtifacts")</a><a class="button-secondary" href="@Navigate("/tools/sets")">@T("OpenToolSets")</a></Actions>
+    <Actions><a class="button-secondary" href="@Navigate("/knowledge")">@T("Definitions.Title")</a><a class="button-secondary" href="@Navigate("/artifacts")">@T("OpenArtifacts")</a><a class="button-secondary" href="@Navigate("/tools/sets")">@T("OpenToolSets")</a></Actions>
     <ItemActions Context="item"><CollectionActions ResourceName="@item.Name">
         <a href="@(DetailsUrl(item) + "#overview")"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a>
         @if (CanPreviewEdit(item)) { <a href="@(DetailsUrl(item) + "#definition/configuration")"><UiIcon Name="pencil" />@Shared["EditDefinition"]</a> }

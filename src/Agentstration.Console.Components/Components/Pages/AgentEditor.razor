@@ -148,12 +148,14 @@ else
         </FormSection></div>; } }
     private RenderFragment ToolsFields { get { return @<div class="resource-editor-view">            <AgentToolSetConfiguration Versions="VisibleToolSetVersions" Selected="SelectedToolSets" SelectedChanged="UpdateSelectedToolSets" />
             <AgentToolConfiguration Tools="VisibleTools" Providers="VisibleProviders" Categories="VisibleCategories" SelectedToolIds="SelectedToolIds" ToolSetGrantedTools="ToolSetGrantedTools" SelectedToolIdsChanged="UpdateSelectedTools" />
-            @if (model is { } draft)
-            {
-                <AgentKnowledgeConfiguration Model="draft" Scope="@(selectedScope ?? ResourceScopeRef.Instance)" ReadOnly="@(!CanManage)"
-                    Changed="@(() => FormContext.NotifyFieldChanged(new(draft, nameof(AgentEditorModel.Knowledge))))" />
-            }
         </div>; } }
+    private RenderFragment KnowledgeFields => @<text>
+        @if (model is { } draft)
+        {
+            <AgentKnowledgeConfiguration @key="(draft, selectedScope)" Model="draft" Scope="@(selectedScope ?? ResourceScopeRef.Instance)" ReadOnly="@(!CanManage)"
+                Changed="@(() => FormContext.NotifyFieldChanged(new(draft, nameof(AgentEditorModel.Knowledge))))" />
+        }
+    </text>;
     private RenderFragment ContractsFields { get { var model = this.model!; return @<div class="resource-editor-view">            <FormSection Title="@T("InvocationContracts")" Eyebrow="@T("Contracts")" Description="@T("InvocationContractsHelp")" TestId="agent-contracts-section"><ChildContent>
                 <ContractDirectionTabs Label="@T("InvocationContracts")" InputLabel="@T("InputContract")"
                     OutputLabel="@T("OutputContract")" TestId="agent-contract">
@@ -178,6 +180,7 @@ else
                 </ContractDirectionTabs>
             </ChildContent></FormSection></div>; } }
     private RenderFragment CreationTools => @<div>@if (ToolsVisited) { @ToolsFields }</div>;
+    private RenderFragment CreationKnowledge => @<div>@if (sectionState.HasVisited("definition/knowledge")) { @KnowledgeFields }</div>;
     private RenderFragment CreationContracts => @<div>@if (ContractsVisited) { @ContractsFields }</div>;
     private RenderFragment CreationReview => @<FormSection Title="@Shared["Verification"]"><ChildContent><dl class="resource-details"><dt>@T("Identity")</dt><dd>@model!.DisplayName<br /><code>@model.Namespace/@model.Name</code></dd><dt>@Shared["Scope"]</dt><dd><ResourceScopeBadge ScopeRef="selectedScope" /></dd><dt>@T("Instructions")</dt><dd class="configuration-value">@model.Instructions</dd><dt>@T("ModelProfile")</dt><dd>@model.ModelProfileNamespace/@model.ModelProfileName</dd><dt>@T("RuntimeProfile")</dt><dd>@model.RuntimeProfileNamespace/@model.RuntimeProfileName</dd><dt>@T("Tools")</dt><dd>@string.Join(", ", SelectedToolIds)</dd><dt>@T("GovernedToolSets")</dt><dd>@string.Join(", ", model.ToolSets.Select(t => t.ToolSet.Name))</dd></dl></ChildContent></FormSection>;
     private ResourceDefinitionForm? definitionForm;
@@ -187,6 +190,7 @@ else
         "definition/configuration" => ConfigurationFields,
         "definition/model-execution" => ExecutionFields,
         "definition/tools" => ToolsFields,
+        "definition/knowledge" => KnowledgeFields,
         "definition/contracts" => ContractsFields,
         _ => throw new ArgumentOutOfRangeException(nameof(path))
     };
@@ -217,10 +221,11 @@ else
         new("configuration", T("Configuration"), ConfigurationFields) { IsComplete = CreationConfigurationComplete },
         new("model-execution", T("ModelAndExecution"), ExecutionFields) { IsComplete = CreationExecutionComplete },
         new("tools", T("Tools"), CreationTools),
+        new("knowledge", T("Knowledge.Title"), CreationKnowledge),
         new("contracts", T("Contracts"), CreationContracts),
         new("review", Shared["Verification"], CreationReview) { IsComplete = CreationIdentityComplete && CreationConfigurationComplete && CreationExecutionComplete }
     ];
-    private void CreationStepChanging(CreationWizardStepChange step) { if (step.To is "tools" or "contracts") sectionState.Visit("definition/" + step.To); }
+    private void CreationStepChanging(CreationWizardStepChange step) { if (step.To is "tools" or "knowledge" or "contracts") sectionState.Visit("definition/" + step.To); }
     private async Task FinishCreationAsync(CreationWizardFinish finish)
     {
         var valid = FormContext.Validate();
@@ -581,11 +586,12 @@ else
     }
 
     private void MarkDirty(EventArgs _) { }
-    private string CurrentSectionLabel => sectionState.CurrentPath switch { "overview" => T("Overview"), "yaml" => T("Yaml"), "definition/tools" => T("Tools"), "definition/contracts" => T("Contracts"), "access" => T("Access"), "definition/model-execution" => T("ModelAndExecution"), _ => T("Configuration") };
+    private string CurrentSectionLabel => sectionState.CurrentPath switch { "overview" => T("Overview"), "yaml" => T("Yaml"), "definition/tools" => T("Tools"), "definition/knowledge" => T("Knowledge.Title"), "definition/contracts" => T("Contracts"), "access" => T("Access"), "definition/model-execution" => T("ModelAndExecution"), _ => T("Configuration") };
     private IReadOnlyList<ResourceNavigationItem> AgentDefinitionSections =>
     [
         new("definition/model-execution", T("ModelAndExecution"), "server"),
         new("definition/tools", T("Tools"), "tool"),
+        new("definition/knowledge", T("Knowledge.Title"), "brain"),
         new("definition/contracts", T("Contracts"), "file-text")
     ];
     private IReadOnlyDictionary<string, ResourceSectionPresentation> AgentSectionPresentations(RenderFragment? yamlActions) =>
@@ -594,7 +600,8 @@ else
             ["definition/identity"] = new() { HasRequiredFields = true, ReadOnly = !CanManage, Fields = [nameof(AgentEditorModel.DisplayName), nameof(AgentEditorModel.Name), nameof(AgentEditorModel.Namespace), nameof(AgentEditorModel.Description), nameof(AgentEditorModel.Tags)] },
             ["definition/configuration"] = new() { HasRequiredFields = true, ReadOnly = !CanManage, Fields = [nameof(AgentEditorModel.Handler), nameof(AgentEditorModel.Instructions)] },
             ["definition/model-execution"] = new() { HasRequiredFields = true, ReadOnly = !CanManage, Fields = [nameof(AgentEditorModel.ModelProfileName), nameof(AgentEditorModel.ModelProfileNamespace), nameof(AgentEditorModel.RuntimeProfileName), nameof(AgentEditorModel.RuntimeProfileNamespace)] },
-            ["definition/tools"] = new() { ReadOnly = !CanManage, Fields = [nameof(AgentEditorModel.ToolNames), nameof(AgentEditorModel.ToolSets), nameof(AgentEditorModel.Knowledge)] },
+            ["definition/tools"] = new() { ReadOnly = !CanManage, Fields = [nameof(AgentEditorModel.ToolNames), nameof(AgentEditorModel.ToolSets)] },
+            ["definition/knowledge"] = new() { ReadOnly = !CanManage, Fields = [nameof(AgentEditorModel.Knowledge)] },
             ["definition/contracts"] = new() { ReadOnly = !CanManage, Fields = [nameof(AgentEditorModel.InputSchema), nameof(AgentEditorModel.InputSchemaBinding), nameof(AgentEditorModel.OutputSchema), nameof(AgentEditorModel.OutputSchemaBinding), nameof(AgentEditorModel.OutputContract)] },
             ["yaml"] = new() { ReadOnly = !CanEditRaw, ReadOnlyMessage = invalidInput || rawUsesSavedDefinition ? T("YamlFormInvalid") : null, Actions = CanManage ? yamlActions : null, ReadOnlyActions = CanManage && (invalidInput || rawUsesSavedDefinition) ? YamlReadOnlyActions : null }
         };

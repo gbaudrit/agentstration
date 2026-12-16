@@ -304,4 +304,8 @@
   <data name="Definitions.InvalidOperation" xml:space="preserve"><value>Saisissez un nom natif ou un profil, une version et une opération.</value></data>
   <data name="Bindings.BindingChanged" xml:space="preserve"><value>La liaison a changé. Rechargez-la avant de vérifier ses Tools.</value></data>
   <data name="Bindings.PublicationMismatch" xml:space="preserve"><value>Cette liaison ne correspond pas à la publication de connaissances sélectionnée. Vérifiez le nom et la version de la liaison.</value></data>
+  <data name="Definitions.Identity" xml:space="preserve"><value>Définition de connaissances</value></data>
+  <data name="Definitions.Empty" xml:space="preserve"><value>Aucune définition de connaissances</value></data>
+  <data name="Definitions.Units" xml:space="preserve"><value>Unités</value></data>
+  <data name="Definitions.Versions" xml:space="preserve"><value>Versions et liaisons</value></data>
 </root>

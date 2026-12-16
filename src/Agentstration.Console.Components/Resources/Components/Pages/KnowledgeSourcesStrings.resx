@@ -304,4 +304,8 @@
   <data name="Definitions.InvalidOperation" xml:space="preserve"><value>Enter a native operation name or a complete profile, version and operation.</value></data>
   <data name="Bindings.BindingChanged" xml:space="preserve"><value>The binding changed. Reload it before reviewing its Tools.</value></data>
   <data name="Bindings.PublicationMismatch" xml:space="preserve"><value>This binding does not match the selected Knowledge publication. Check the binding name and version.</value></data>
+  <data name="Definitions.Identity" xml:space="preserve"><value>Knowledge definition</value></data>
+  <data name="Definitions.Empty" xml:space="preserve"><value>No knowledge definitions</value></data>
+  <data name="Definitions.Units" xml:space="preserve"><value>Units</value></data>
+  <data name="Definitions.Versions" xml:space="preserve"><value>Versions and bindings</value></data>
 </root>

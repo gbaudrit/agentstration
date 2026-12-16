@@ -1,263 +1,127 @@
+@page "/knowledge"
 @page "/knowledge/definitions"
 @using Agentstration.Knowledge.Contracts
-@using Agentstration.Stores
 @implements IDisposable
 @inject KnowledgeDefinitionsApiClient Client
 @inject ConsoleContextState Context
+@inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Forms
 
 <PageTitle>@T("Title") · Agentstration</PageTitle>
-<FormSection Title="@T("Title")">
-    @if (error is not null) { <p role="alert">@error</p> }
-    @if (Context.HasPermission(AuthorizationPermissions.ResourcesRead))
-    {
-        <FormField Label="@T("Select")">
-            <ClearableSelect TValue="Guid?" Value="selection" ValueChanged="LoadSelectedAsync" Disabled="@busy">
-                <option value="">@T("New")</option>
-                @foreach (var definition in definitions)
-                {
-                    <option value="@definition.Uid">@definition.Definition.DisplayName · @definition.Namespace/@definition.Name</option>
-                }
-            </ClearableSelect>
-        </FormField>
-        @if (CanEdit)
-        {
-            <fieldset disabled="@busy">
-                <ResourceIdentityFields @key="selection" @bind-DisplayName="displayName" @bind-DisplayName:after="Changed"
-                    @bind-TechnicalName="name" @bind-TechnicalName:after="Changed" IsNew="@(saved is null)" />
-            </fieldset>
-            @foreach (var unit in units)
-            {
-                <FormSection @key="unit" Title="@T("Unit")">
-                    <FormGrid>
-                        <FormField Label="@T("UnitKey")">
-                            <ClearableText @bind-Value="unit.Key" @bind-Value:after="Changed" Disabled="@(busy || unit.Existing)" />
-                        </FormField>
-                        <FormField Label="@T("UnitDescription")">
-                            <ClearableText @bind-Value="unit.Description" @bind-Value:after="Changed" Disabled="@busy" />
-                        </FormField>
-                        <FormField Label="@T("Operations")" Help="@T("OperationFormat")">
-                            <ChildContent>
-                                <ClearableText @bind-Value="unit.Operations" @bind-Value:after="Changed" Disabled="@busy"
-                                               aria-invalid="@(unit.ParsedOperations is null ? "true" : null)" />
-                            </ChildContent>
-                            <Validation>
-                                @if (unit.ParsedOperations is null) { <span class="validation-message">@T("InvalidOperation")</span> }
-                            </Validation>
-                        </FormField>
-                        <label><input type="checkbox" @bind="unit.Required" @bind:after="Changed" disabled="@busy" /> @T("UnitRequired")</label>
-                    </FormGrid>
-                    <button type="button" class="button-secondary" disabled="@(busy || units.Count == 1)" @onclick="() => Remove(unit)">@T("RemoveUnit")</button>
-                </FormSection>
-            }
-            <FormActions>
-                <button type="button" class="button-secondary" disabled="@busy" @onclick="Add">@T("AddUnit")</button>
-                <button type="button" class="button-primary" disabled="@(busy || !dirty || !Complete)" @onclick="SaveAsync">@T("Save")</button>
-            </FormActions>
-        }
-        @if (saved is not null)
-        {
-            <FormField Label="@T("Version")"><ClearableText @bind-Value="version" @bind-Value:after="ClearPublication" Disabled="@busy" /></FormField>
-            <FormActions>
-                <button type="button" class="button-secondary" disabled="@(busy || string.IsNullOrWhiteSpace(version))" @onclick="ReadVersionAsync">@T("ReadVersion")</button>
-                @if (CanEdit)
-                {
-                    <button type="button" class="button-primary" disabled="@(busy || dirty || string.IsNullOrWhiteSpace(version))" @onclick="PublishAsync">@T("Publish")</button>
-                }
-            </FormActions>
-        }
-        @if (publication is { } published)
-        {
-            <FormSection Title="@published.DisplayName">
-                <p><code>@published.Version</code> · <code>@published.Digest</code></p>
-                <ul>
-                    @foreach (var unit in published.Units) { <li><strong>@unit.Definition.Key</strong> · @unit.Definition.Description</li> }
-                </ul>
-            </FormSection>
-            <KnowledgeLocalBindings @key="(published.Uid, Owner)" Publication="published" Owner="Owner"
-                CanEdit="@Context.HasPermission(AuthorizationPermissions.ResourcesWrite)" />
-        }
-    }
-</FormSection>
+<ResourceCollectionTemplate TItem="KnowledgeResource" Title="@T("Title")" TestId="knowledge-list"
+    IdentityColumn="Identity" Columns="Columns" Items="items" ContextKey="@context"
+    LoadState="load" Query="query" QueryChanged="LoadAsync" OnRefresh="RefreshAsync" OnRetry="RefreshAsync"
+    Pagination="pagination" EmptyTitle="@T("Empty")" ItemActions="Actions" PrimaryActions="CreateAction" EmptyActions="CreateAction" />
 
 @code {
-    [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeQuery { get; set; }
     private readonly CancellationTokenSource cancellation = new();
-    private IReadOnlyList<KnowledgeResource> definitions = [];
-    private List<UnitDraft> units = [new()];
-    private ResourceSnapshot<KnowledgeResource>? saved;
-    private KnowledgeVersionResource? publication;
-    private Guid? selection;
-    private int selectionRevision;
-    private string name = "", displayName = "", version = "1.0.0";
-    private string? error;
-    private bool busy, dirty = true;
-    private bool CanEdit => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
-        && selection == saved?.Value.Uid
-        && (saved is null || saved.Value.ScopeRef == Owner);
-    private bool Complete => !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(displayName)
-        && units.All(unit => !string.IsNullOrWhiteSpace(unit.Key) && !string.IsNullOrWhiteSpace(unit.Description)
-            && unit.ParsedOperations is not null);
-    private ResourceScopeRef Owner => ResourceScopeRef.Parse(ScopeQuery ?? Context.Current?.SelectedScopeRef ?? ResourceScopeRef.Instance.Value);
+    private IReadOnlyList<KnowledgeResource> items = [];
+    private CollectionQuery query = new();
+    private CollectionPagination? pagination;
+    private ResourceLoadState load = new(ResourceLoadStatus.Loading);
+    private string? context;
+    private int revision;
+    private bool disposed;
     private string T(string key) => Localizer["Definitions." + key].Value;
+    private string Link(KnowledgeResource space) => ResourceOwnershipContext.Resource(Services, "/knowledge/definitions", space.Name, space.Namespace, space.ScopeRef) + $"&uid={space.Uid:D}";
+    private string? ContextKey => Context.Current is { } current
+        ? $"{current.UserId:D}|{current.SelectedScopeRef}|{Context.HasPermission(AuthorizationPermissions.ResourcesRead)}"
+        : null;
 
-    protected override Task OnInitializedAsync() => ExecuteAsync(async () =>
+    private RenderFragment? CreateAction => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
+        ? @<a class="button-primary" href="@ResourceOwnershipContext.PreserveNavigation("/knowledge/definitions/new", Services)">@T("New")</a>
+        : null;
+
+    private RenderFragment<KnowledgeResource> Actions => item => @<CollectionActions ResourceName="@item.Definition.DisplayName">
+        <a href="@(Link(item) + "#overview")"><UiIcon Name="arrow-up-right" />@Forms["OpenItem"]</a>
+        @if (Context.HasPermission(AuthorizationPermissions.ResourcesWrite) && ResourceOwnershipContext.CanManage(item.ScopeRef, Services))
+        {
+            <a href="@(Link(item) + "#definition/configuration")"><UiIcon Name="pencil" />@Forms["EditDefinition"]</a>
+        }
+    </CollectionActions>;
+
+    private CollectionColumn<KnowledgeResource> Identity => new("identity", T("Identity"),
+        item => @<CollectionIdentity DisplayName="@item.Definition.DisplayName" Name="@item.Name" Namespace="@item.Namespace.Value" Href="@(Link(item) + "#overview")" IconName="brain">
+            <IconBadges><ResourceScopeBadge ScopeRef="item.ScopeRef" IconOnly /></IconBadges>
+        </CollectionIdentity>);
+    private IReadOnlyList<CollectionColumn<KnowledgeResource>> Columns =>
+    [
+        new("units", T("Units"), item => @<text>@item.Definition.Units.Count</text>)
+    ];
+
+    protected override async Task OnInitializedAsync()
     {
         await Context.EnsureLoadedAsync(cancellation.Token);
-        if (Context.HasPermission(AuthorizationPermissions.ResourcesRead)) await LoadListAsync();
-    });
-
-    private async Task LoadListAsync()
-    {
-        var result = new List<KnowledgeResource>();
-        for (var skip = 0; ; skip += 100)
-        {
-            var page = await Client.ListAsync(skip, 100, cancellation.Token);
-            result.AddRange(page.Value);
-            if (page.NextLink is null || page.Value.Count == 0) break;
-        }
-        definitions = result;
+        if (disposed) return;
+        context = ContextKey;
+        Context.Changed += ContextChanged;
+        await RefreshAsync();
     }
 
-    private async Task LoadSelectedAsync(Guid? uid)
-    {
-        if (busy) return;
-        var revision = ++selectionRevision;
-        selection = uid;
-        saved = null;
-        publication = null;
-        error = null;
-        displayName = name = "";
-        units = [new()];
-        dirty = true;
-        if (uid is null) return;
+    private Task RefreshAsync() => LoadAsync(query);
 
-        var selected = definitions.SingleOrDefault(value => value.Uid == uid);
-        if (selected is null)
+    private async Task LoadAsync(CollectionQuery requested)
+    {
+        query = requested;
+        var request = ++revision;
+        load = pagination is null ? new(ResourceLoadStatus.Loading) : new(ResourceLoadStatus.Refreshing) { HasContent = true };
+        if (!Context.HasPermission(AuthorizationPermissions.ResourcesRead))
         {
-            error = T("Error");
+            items = [];
+            pagination = null;
+            load = new(ResourceLoadStatus.Forbidden);
             return;
         }
         try
         {
-            var address = Address(selected);
-            var loaded = await Client.GetAsync(address, cancellation.Token);
-            if (revision != selectionRevision) return;
-            if (loaded.Value.Uid != uid || loaded.Value.ScopeRef != address.ScopeRef || loaded.Value.Address != address.Address)
+            var result = await Client.ListAsync(checked((requested.Page - 1) * requested.PageSize), requested.PageSize, cancellation.Token);
+            if (request != revision) return;
+            if (requested.Page > 1 && result.Value.Count == 0)
             {
-                error = T("Error");
-                return;
+                requested = requested with { Page = 1 };
+                query = requested;
+                result = await Client.ListAsync(0, requested.PageSize, cancellation.Token);
+                if (request != revision) return;
             }
-            saved = loaded;
-            displayName = loaded.Value.Definition.DisplayName;
-            name = loaded.Value.Name;
-            units = loaded.Value.Definition.Units.Select(unit => new UnitDraft
-            {
-                Key = unit.Key, Description = unit.Description, Required = unit.Required,
-                Existing = true, Requirements = unit.Requirements,
-                Operations = string.Join(", ", unit.Requirements.Operations.Select(FormatOperation))
-            }).ToList();
-            dirty = false;
+            items = result.Value;
+            pagination = new(requested.Page, requested.PageSize, result.NextLink is not null);
+            load = new(ResourceLoadStatus.Ready);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception exception) when (IsRequestFailure(exception))
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or OperationCanceledException)
         {
-            if (revision == selectionRevision) error = T("Error");
+            if (request != revision) return;
+            if (exception is AgentstrationApiException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized })
+            {
+                items = [];
+                pagination = null;
+                load = new(ResourceLoadStatus.Forbidden);
+            }
+            else load = new(ResourceLoadStatus.Failed) { HasContent = pagination is not null };
         }
     }
 
-    private Task SaveAsync() => ExecuteAsync(async () =>
+    private void ContextChanged()
     {
-        if (!CanEdit || !Complete) return;
-        var definitions = units.Select(unit => new KnowledgeUnitDefinition(unit.Key.Trim(), unit.Description.Trim(), unit.Required,
-            unit.Requirements with { Operations = unit.ParsedOperations! })).ToArray();
-        saved = await Client.SaveAsync(new(name, new(displayName, definitions, saved?.Value.Definition.Description,
-            saved?.Value.Definition.Enabled ?? true), Owner), saved is null ? null : Address(saved.Value), saved?.ETag, cancellation.Token);
-        selection = saved.Value.Uid;
-        foreach (var unit in units) unit.Existing = true;
-        dirty = false;
-        await LoadListAsync();
-    });
-
-    private static string FormatOperation(StoreOperationRequirement operation) =>
-        operation.Profile is null ? operation.Operation : $"{operation.Profile}@{operation.ProfileVersion}:{operation.Operation}";
-
-    private static IReadOnlyList<StoreOperationRequirement>? ParseOperations(string input)
-    {
-        var result = new List<StoreOperationRequirement>();
-        foreach (var value in input.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        _ = InvokeAsync(async () =>
         {
-            if (!value.Contains(':') && !value.Contains('@'))
-            {
-                result.Add(new(value));
-                continue;
-            }
-
-            var parts = value.Split(['@', ':'], StringSplitOptions.TrimEntries);
-            if (parts.Length != 3 || parts.Any(string.IsNullOrEmpty) || value.IndexOf('@') < 0
-                || value.IndexOf(':') < value.IndexOf('@'))
-                return null;
-            result.Add(new(parts[2], parts[0], parts[1]));
-        }
-        return result;
+            var current = ContextKey;
+            if (disposed || context == current) return;
+            context = current;
+            items = [];
+            pagination = null;
+            await LoadAsync(new());
+            StateHasChanged();
+        });
     }
 
-    private void ClearPublication() => publication = null;
-    private Task PublishAsync() => LoadPublicationAsync(publish: true);
-    private Task ReadVersionAsync() => LoadPublicationAsync(publish: false);
-
-    private Task LoadPublicationAsync(bool publish) => ExecuteAsync(async () =>
+    public void Dispose()
     {
-        if (saved is null || saved.Value.Uid != selection || publish && (!CanEdit || dirty)) return;
-        publication = null;
-        var address = Address(saved.Value);
-        var result = publish
-            ? await Client.PublishAsync(address, version.Trim(), saved.ETag, cancellation.Token)
-            : await Client.ReadVersionAsync(address, version.Trim(), cancellation.Token);
-        if (result.Value.KnowledgeUid != selection || result.Value.Knowledge != address || result.Value.Version != version.Trim())
-            error = T("Error");
-        else
-            publication = result.Value;
-    });
-
-    private async Task ExecuteAsync(Func<Task> action)
-    {
-        if (busy) return;
-        busy = true;
-        error = null;
-        try { await action(); }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception exception) when (IsRequestFailure(exception))
-        { error = T("Error"); }
-        finally { busy = false; }
-    }
-
-    private static bool IsRequestFailure(Exception exception) => exception is HttpRequestException or AgentstrationApiException
-        or ArgumentException or OperationCanceledException or InvalidOperationException or System.Text.Json.JsonException;
-
-    private void Changed() => dirty = true;
-    private void Add() { units.Add(new()); Changed(); }
-    private void Remove(UnitDraft unit) { units.Remove(unit); Changed(); }
-    private static ScopedResourceAddress Address(KnowledgeResource resource) =>
-        new(resource.ScopeRef!.Value, resource.Namespace, resource.Kind, resource.Name);
-    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
-
-    private sealed class UnitDraft
-    {
-        public string Key { get; set; } = "";
-        public string Description { get; set; } = "";
-        public IReadOnlyList<StoreOperationRequirement>? ParsedOperations { get; private set; } = [];
-        public string Operations
-        {
-            get;
-            set
-            {
-                field = value;
-                ParsedOperations = ParseOperations(value);
-            }
-        } = "";
-        public bool Required { get; set; } = true;
-        public bool Existing { get; set; }
-        public KnowledgeUnitRequirements Requirements { get; init; } = new([]);
+        disposed = true;
+        revision++;
+        Context.Changed -= ContextChanged;
+        cancellation.Cancel();
+        cancellation.Dispose();
     }
 }

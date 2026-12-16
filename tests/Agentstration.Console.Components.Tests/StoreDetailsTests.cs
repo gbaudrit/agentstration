@@ -61,18 +61,22 @@ public sealed class StoreDetailsTests
         using var api = new StoreApi();
         using var context = Console(api);
         var navigation = context.Services.GetRequiredService<NavigationManager>();
-        navigation.NavigateTo("/stores/bind?context=%2Finstance");
+        navigation.NavigateTo("/stores/provision?context=%2Finstance");
         var page = context.Render<StoreBindingPage>();
-        var target = page.FindAll("select")[1];
-        var option = target.QuerySelector("option:not([value=''])")!;
-        target.Change(option.GetAttribute("value"));
-        page.FindAll("button").Single(button => button.TextContent == "Preview binding").Click();
+        var option = page.Find("#store-binding-profile option:not([value=''])");
+        page.Find("#store-binding-profile").Change(option.GetAttribute("value"));
+        page.Find("#store-binding-version").Input("1.0.0");
+        page.Find("#store-binding-description").Input("Articles");
+        page.Find("[data-testid=creation-wizard-next]").Click();
         Assert.IsNotNull(api.BindingPreview);
         Assert.IsNull(api.AppliedBinding);
         var reviewed = api.BindingPreview;
-        page.FindAll("button").Single(button => button.TextContent == "Preview binding").Click();
+        Assert.AreEqual("article-store-v1", reviewed.Profile?.Address.Name);
+        Assert.IsNull(reviewed.Existing);
+        page.Find("[data-testid=creation-wizard-previous]").Click();
+        page.Find("[data-testid=creation-wizard-next]").Click();
         Assert.AreEqual(reviewed.BindingUid, api.BindingPreview.BindingUid);
-        page.FindAll("button").Single(button => button.TextContent == "Apply binding").Click();
+        page.Find("[data-testid=store-binding-apply]").Click();
         Assert.AreEqual(reviewed, api.AppliedBinding);
         Assert.AreEqual("/stores/page-1", new Uri(navigation.Uri).AbsolutePath);
     }
@@ -345,6 +349,35 @@ public sealed class StoreDetailsTests
             Generation = 1,
             Definition = new() { DisplayName = "Articles", Format = SchemaFormatIds.CsdlJson, Dialect = "4.01", Content = Csdl(true) }
         };
+        private readonly Guid profileUid = Guid.NewGuid();
+        private readonly Guid profileVersionUid = Guid.NewGuid();
+        private StoreProfileDefinitionResource Profile => new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = StoreProfileKinds.Definition,
+            Uid = profileUid,
+            ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "article-store" },
+            Definition = new("Articles", ResourceForPage(1).Definition.Storage, new("fixture-documents", "1.0.0", "digest"), Empty, [])
+        };
+
+        private StoreProfileVersionResource Version => new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = StoreProfileKinds.Version,
+            Uid = profileVersionUid,
+            ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "article-store-v1" },
+            Definition = new(ResourceScopeRef.Instance, Profile.Namespace, Profile.Kind, Profile.Name),
+            DefinitionUid = profileUid,
+            Version = "1.0.0",
+            Digest = "fixture-digest",
+            PublishedAt = DateTimeOffset.UnixEpoch,
+            Snapshot = new(Profile.Definition.Storage, Profile.Definition.StoreType, Empty,
+                new(new() { Type = new("postgresql"), TypeUid = Storage.Uid, Version = "1.0.0", SchemaDigest = "schema", ContractDigest = "contract" },
+                    null, "schema", []), null, StoreDeletionGuarantee.None)
+        };
+
         public List<int> Offsets { get; } = [];
         public CreateStoreRequest? Created { get; private set; }
         public ManualStoreBindingRequest? BindingPreview { get; private set; }
@@ -385,13 +418,13 @@ public sealed class StoreDetailsTests
                         storages.Add(Storage with { Metadata = new() { Name = "other" }, Uid = Guid.NewGuid() });
                     return Reply(new { value = storages });
                 case "/api/store-profiles":
-                    return Reply(new { value = Array.Empty<StoreProfileDefinitionResource>() });
+                    return Reply(new { value = new[] { Profile } });
+                case "/api/store-profiles/article-store/versions/1.0.0":
+                    return Reply(Version);
                 case "/api/stores/bindings/preview":
                     BindingPreview = await request.Content!.ReadFromJsonAsync<ManualStoreBindingRequest>(cancellationToken);
-                    var target = BindingPreview!.Existing!;
-                    return Reply(new StoreBindingPreview(target.Address, target.Uid, true,
-                        new(new(ResourceScopeRef.Instance, ResourceNamespace.Default, StoreProfileKinds.Version, "fixture"),
-                            Guid.NewGuid(), "fixture-digest")));
+                    var target = new ScopedResourceAddress(ResourceScopeRef.Instance, ResourceNamespace.Default, StoreResourceKinds.Store, "page-1");
+                    return Reply(new StoreBindingPreview(target, null, false, StoreProfileManagementService.Reference(Version)));
                 case "/api/stores/bindings":
                     AppliedBinding = await request.Content!.ReadFromJsonAsync<ManualStoreBindingRequest>(cancellationToken);
                     return Reply(ResourceForPage(1) with { Status = new() { ProvisioningState = ProvisioningState.Succeeded } });

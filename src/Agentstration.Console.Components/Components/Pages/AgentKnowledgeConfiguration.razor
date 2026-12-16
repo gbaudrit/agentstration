@@ -4,9 +4,10 @@
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<AgentEditorStrings> Localizer
 
-<FormSection Title="@T("Title")">
+<FormSection Title="@T("Title")" TestId="agent-knowledge-configuration">
     @if (error) { <p role="alert">@T("Error")</p> }
-    @if (!loaded)
+    @if (busy && !loaded) { <p role="status">@T("Loading")</p> }
+    @if (error && !loaded)
     {
         <button type="button" class="button-secondary" disabled="@busy" @onclick="LoadAsync">@T("Load")</button>
     }
@@ -94,6 +95,8 @@
     private bool loaded, busy, error;
     private KnowledgeDefinitionsApiClient? Client => Services.GetService(typeof(KnowledgeDefinitionsApiClient)) as KnowledgeDefinitionsApiClient;
     private string T(string key) => Localizer["Knowledge." + key].Value;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
 
     private Task LoadAsync() => ExecuteAsync(async (client, ct) =>
     {

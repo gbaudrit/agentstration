@@ -7599,6 +7599,29 @@
       }
     },
     {
+      "id": "knowledge-definitions-collection",
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionsPage.razor",
+      "line": 12,
+      "host": "console",
+      "routes": [
+        "/knowledge",
+        "/knowledge/definitions"
+      ],
+      "renderer": "ResourceCollectionTemplate",
+      "itemType": "KnowledgeResource",
+      "scope": true,
+      "state": false,
+      "actions": true,
+      "informationKeys": [],
+      "validation": "source-adopted-current-validation-pending",
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / collection-ui.test.ts",
+        "routeEvidence": [],
+        "interpretation": "Lists visible Knowledge definitions with server continuation and links to the exact scoped resource."
+      }
+    },
+    {
       "id": "stores-collection",
       "source": "src/Agentstration.Console.Components/Components/Pages/Stores.razor",
       "line": 11,
@@ -18342,9 +18365,9 @@
     },
     {
       "id": "knowledge-published-units",
-      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionsPage.razor",
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionDetails.razor",
       "host": "console",
-      "routes": ["/knowledge/definitions"],
+      "routes": ["/knowledge/definitions/{Name}"],
       "renderer": "native-specialized",
       "adaptation": "Lists stable keys and descriptions in the selected Knowledge publication. Browser coverage is tracked in #1608.",
       "validation": "source-reviewed-current-validation-pending"
@@ -18353,7 +18376,7 @@
       "id": "knowledge-unit-bindings",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeLocalBindings.razor",
       "host": "console",
-      "routes": ["/knowledge/definitions"],
+      "routes": ["/knowledge/definitions/{Name}"],
       "renderer": "native-specialized",
       "adaptation": "Groups target selection, available operations and readiness by published unit. Browser coverage is tracked in #1611.",
       "validation": "source-reviewed-current-validation-pending"
@@ -18362,7 +18385,7 @@
       "id": "knowledge-unit-tool-offers",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeLocalBindings.razor",
       "host": "console",
-      "routes": ["/knowledge/definitions"],
+      "routes": ["/knowledge/definitions/{Name}"],
       "renderer": "native-specialized",
       "adaptation": "Shows unavailable operations and Tool offers with published unit identities, input schemas and approval requirements. Browser coverage is tracked in #1612.",
       "validation": "source-reviewed-current-validation-pending"
