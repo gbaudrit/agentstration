@@ -44,7 +44,7 @@ public sealed class RegistrationContractTests
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = (1, ServiceLifetime.Singleton),
             [typeof(Agentstration.Stores.IStoreCollectionSchemaValidator)] = (1, ServiceLifetime.Singleton),
             [typeof(IBootstrapContributionResourceResolver)] = (4, ServiceLifetime.Singleton),
-            [typeof(IBootstrapResourceHandler)] = (37, ServiceLifetime.Scoped),
+            [typeof(IBootstrapResourceHandler)] = (39, ServiceLifetime.Scoped),
             [typeof(NativeFunctionCatalogEntry)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (4, ServiceLifetime.Singleton),
@@ -77,6 +77,11 @@ public sealed class RegistrationContractTests
             .Select(group => $"{group.Key.FullName}: {group.Count()}")
             .ToArray();
         Assert.HasCount(0, accidentalDuplicates, string.Join(Environment.NewLine, accidentalDuplicates));
+        var bootstrapHandlers = services.Where(descriptor => descriptor.ServiceType == typeof(IBootstrapResourceHandler)).ToArray();
+        Assert.IsTrue(bootstrapHandlers.Any(descriptor => descriptor.ImplementationType == typeof(ProjectionBootstrapResourceHandler)));
+        Assert.IsTrue(bootstrapHandlers.Any(descriptor => descriptor.ImplementationType == typeof(StoreProducerBootstrapResourceHandler)));
+        Assert.AreEqual(ServiceLifetime.Scoped,
+            services.Single(descriptor => descriptor.ServiceType == typeof(AgentBootstrapInformationBindings)).Lifetime);
         AssertSingleton<IRuntimeRunExecutionScope>(services, typeof(WorkspaceRuntimeRunExecutionScope));
         AssertSingleton<ConnectedServiceAcquisitionExecutor>(services);
         AssertSingleton<DataMaterializationService>(services);
