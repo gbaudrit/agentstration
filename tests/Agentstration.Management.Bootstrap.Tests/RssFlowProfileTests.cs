@@ -22,7 +22,7 @@ public sealed partial class DeclarativeBootstrapTests
         CollectionAssert.AreEqual(new[] { "Schema", "Schema", "Schema", "Schema", "Vault", "Secret", "ConnectedService",
             "Storage", "DataMaterialization", "Store", "ConnectedService", "ConnectedServiceOperationDiscovery", "DataSource",
             "ConnectedService", "ConnectedServiceOperationDiscovery", "DataMaterialization", "Store", "DataSource",
-            "DataSourceQueryExposure", "DataSourceQueryExposure", "KnowledgeSource" },
+            "DataSourceQueryExposure", "DataSourceQueryExposure", "StoreProducerBinding", "StoreProducerBinding", "KnowledgeSource" },
             resources.Select(resource => resource.Kind).ToArray());
 
         var storage = Named("Storage", "rss-2-0-postgresql");
@@ -31,10 +31,10 @@ public sealed partial class DeclarativeBootstrapTests
         Assert.IsFalse(knowledge.Definition.TryGetProperty("output", out _));
         Assert.IsEmpty(resources.Where(resource => resource.Kind == "Storage" && resource.Definition.TryGetProperty("collections", out _)));
         var inputs = knowledge.Definition.GetProperty("dataSources").EnumerateArray().ToArray();
-        foreach (var (sourceName, spaceName, mappingName, discoveryName, pointer) in new[]
+        foreach (var (sourceName, spaceName, mappingName, discoveryName, pointer, producerName, entitySet) in new[]
         {
-            ("rss-2-0-actualites", "rss-2-0-articles", "rss-items-mapping", "rss-2-0-google-news-operations", "/items"),
-            ("nantes-metropole-alertes", "nantes-metropole-alertes", "nantes-metropole-alertes-mapping", "nantes-metropole-operations", "/results")
+            ("rss-2-0-actualites", "rss-2-0-articles", "rss-items-mapping", "rss-2-0-google-news-operations", "/items", "rss-articles-producer", "RssItems"),
+            ("nantes-metropole-alertes", "nantes-metropole-alertes", "nantes-metropole-alertes-mapping", "nantes-metropole-operations", "/results", "nantes-alerts-producer", "NantesAlerts")
         })
         {
             var source = Named("DataSource", sourceName);
@@ -49,6 +49,12 @@ public sealed partial class DeclarativeBootstrapTests
             Assert.AreEqual(pointer, materialization.Definition.GetProperty("draft").GetProperty("selection").GetProperty("sourcePointer").GetString());
             Assert.AreEqual(discovery.Metadata.Name, source.Definition.GetProperty("dataset").GetProperty("acquisition")
                 .GetProperty("operation").GetProperty("resourceRef").GetProperty("name").GetString());
+            var producer = Named("StoreProducerBinding", producerName);
+            Assert.AreEqual(sourceName, producer.Definition.GetProperty("producer").GetProperty("name").GetString());
+            Assert.AreEqual(spaceName, producer.Definition.GetProperty("store").GetProperty("name").GetString());
+            Assert.AreEqual(entitySet, producer.Definition.GetProperty("entitySet").GetString());
+            Assert.IsTrue(Array.IndexOf(resources, space) < Array.IndexOf(resources, producer));
+            Assert.IsTrue(Array.IndexOf(resources, source) < Array.IndexOf(resources, producer));
             Assert.IsTrue(Array.IndexOf(resources, source) < Array.IndexOf(resources, exposure));
             Assert.IsTrue(Array.IndexOf(resources, source) < Array.IndexOf(resources, knowledge));
             Assert.IsTrue(inputs.Any(input => input.GetProperty("dataSource").GetProperty("name").GetString() == sourceName));
