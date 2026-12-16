@@ -244,19 +244,16 @@ if (openApiEnabled)
     developmentExtensions.Add(new DevelopmentAepExtension(
         "Agentstration.Extensions.OpenApi", "openapi-extension", openApiExtension));
 }
+var extensionHostingStartupExclusions = DevelopmentHostingStartup.ExcludeApiEndpointDiscovery(
+    builder.Configuration[DevelopmentHostingStartup.ExclusionsKey]);
 if (openDalEnabled)
 {
-    const string hostingStartupExclusionsKey = "ASPNETCORE_HOSTINGSTARTUPEXCLUDEASSEMBLIES";
-    var hostingStartupExclusions = (builder.Configuration[hostingStartupExclusionsKey] ?? string.Empty)
-        .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-        .Append("Microsoft.WebTools.ApiEndpointDiscovery")
-        .Distinct(StringComparer.OrdinalIgnoreCase);
     var openDalExtension = builder.AddProject<Projects.Agentstration_Extensions_OpenDal>(
             "opendal-extension", options => options.ExcludeLaunchProfile = true)
         .WithHttpEndpoint(port: 5189, name: "http")
         .WithHttpHealthCheck("/health")
         .WithDynamicHostPorts(dynamicApplicationPorts)
-        .WithEnvironment(hostingStartupExclusionsKey, string.Join(';', hostingStartupExclusions))
+        .WithEnvironment(DevelopmentHostingStartup.ExclusionsKey, extensionHostingStartupExclusions)
         .WithEnvironment("OpenDal__RootDirectory", Path.Combine(slotDataPath, "opendal-data"))
         .WithEnvironment("OpenDal__AllowPairedClient", usePairingCode ? "true" : "false");
     if (!usePairingCode)
@@ -372,6 +369,7 @@ if (hindsight is not null)
         .WithHttpEndpoint(port: hindsight.ExtensionPort, name: "http")
         .WithHttpHealthCheck("/health")
         .WithDynamicHostPorts(dynamicApplicationPorts)
+        .WithEnvironment(DevelopmentHostingStartup.ExclusionsKey, extensionHostingStartupExclusions)
         .WithEnvironment("Hindsight__BankIdentityKey", bankIdentityKey)
         .WithEnvironment("Hindsight__ReflectEnabled", hindsight.ReflectEnabled ? "true" : "false")
         .WithEnvironment("Hindsight__AllowPairedClient", usePairingCode ? "true" : "false")
