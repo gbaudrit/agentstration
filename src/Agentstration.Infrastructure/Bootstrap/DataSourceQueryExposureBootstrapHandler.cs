@@ -11,7 +11,8 @@ public sealed class DataSourceQueryExposureBootstrapHandler(
     DataSourceManagementService sources, DataSourceQueryService queries, DataSourceQueryToolService tools,
     IResourceStore resources, IOperationalTopologyProvisioner topology, IRequestContextScopeFactory scopes) : IBootstrapResourceHandler
 {
-    public string Kind => "DataSourceQueryExposure";
+    internal const string ResourceKind = "DataSourceQueryExposure";
+    public string Kind => ResourceKind;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
     public bool SupportsProfileScope(BootstrapProfileScope profileScope) => true;
 

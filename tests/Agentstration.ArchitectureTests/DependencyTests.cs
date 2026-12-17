@@ -1810,9 +1810,9 @@ public sealed class DependencyTests
             var enabled = variables.TryGetProperty("Agentstration__Lan__Enabled", out var lan)
                 && bool.Parse(lan.GetString()!);
             Assert.AreEqual(profile.Name is "https-LAN" or "https-LAN-NoBootstrap", enabled);
-            Assert.AreEqual(profile.Name is "https" or "https-LAN" or "https-BootstrapExtensions" or "https-BootstrapOllama" or "https-Hindsight",
+            Assert.AreEqual(profile.Name is "https" or "https-LAN" or "https-BootstrapExtensions" or "https-BootstrapOllama" or "https-Hindsight" or "https-Nantes",
                 bool.Parse(variables.GetProperty("Agentstration__Bootstrap__InitialBootstrapEnabled").GetString()!));
-            Assert.AreEqual(profile.Name == "https-Hindsight",
+            Assert.AreEqual(profile.Name is "https-Hindsight" or "https-Nantes",
                 variables.TryGetProperty("Hindsight__Enabled", out var hindsight) && bool.Parse(hindsight.GetString()!));
 
             foreach (var key in new[] { "ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL", "ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL" })
@@ -1823,6 +1823,14 @@ public sealed class DependencyTests
 
         Assert.IsTrue(profiles.TryGetProperty("https-LAN", out _));
         Assert.IsTrue(profiles.TryGetProperty("https-LAN-NoBootstrap", out _));
+        var nantes = profiles.GetProperty("https-Nantes").GetProperty("environmentVariables");
+        Assert.AreEqual("development", nantes.GetProperty("Agentstration__Bootstrap__InitialProfiles__0").GetString());
+        Assert.IsFalse(nantes.TryGetProperty("Agentstration__Bootstrap__InitialProfiles__1", out _));
+        Assert.AreEqual("SharedKeyFile", nantes.GetProperty("Agentstration__Aep__EnrollmentMode").GetString());
+        Assert.AreEqual("true", nantes.GetProperty("OpenApi__Enabled").GetString());
+        Assert.AreEqual("data.nantesmetropole.fr", nantes.GetProperty("OpenApi__AllowedDomains__0").GetString());
+        Assert.AreEqual("true", nantes.GetProperty("PostgreSqlDocuments__Enabled").GetString());
+
         using var webSettings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(
             Path.Combine(repositoryRoot, "src", "Agentstration.Web", "Properties", "launchSettings.json")));
         foreach (var profile in webSettings.RootElement.GetProperty("profiles").EnumerateObject())

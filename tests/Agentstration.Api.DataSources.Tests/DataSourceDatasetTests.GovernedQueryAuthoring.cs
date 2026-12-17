@@ -4,6 +4,7 @@ using System.Text.Json;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -127,7 +128,48 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(revised.ContractDigest, updatedTool.ContractDigest);
         Assert.AreNotEqual(exposure.Tool, updatedTool.Tool);
 
+        var operation = new BootstrapResourceOperationContext("knowledge-query", ".", BootstrapProfileScope.Instance);
+        var handlers = factory.Services.GetServices<IBootstrapResourceHandler>().ToDictionary(handler => handler.Kind);
+        var knowledge = new BootstrapResourceDocument
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeKinds.Knowledge,
+            Metadata = new() { Name = "query-knowledge" },
+            Definition = StructuredStorageFixture.Json("""
+                {"publish":"1.0.0","content":{"displayName":"Query Knowledge","units":[
+                  {"key":"titles","description":"Feed titles","required":true,"requirements":{"operations":[{"operation":"query"}]}}]}}
+                """)
+        };
+        var binding = new BootstrapResourceDocument
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeKinds.Binding,
+            Metadata = new() { Name = "query-knowledge-local" },
+            Definition = StructuredStorageFixture.Json("""
+                {"knowledge":{"name":"query-knowledge"},"version":"1.0.0",
+                  "policy":{"visibility":"shared","lifetime":"durable","isolation":"none"},
+                  "units":[{"unit":"titles","dataSource":{"name":"direct-query-source"},
+                            "operations":[{"operation":"query"}],"useDefaultQueryTool":true}],
+                  "toolOffers":[{"unit":"titles","operation":{"operation":"query"},"name":"query"}]}
+                """)
+        };
+        Assert.AreEqual(BootstrapResourceApplyResult.Created, await handlers[knowledge.Kind].ApplyAsync(knowledge, operation, default));
+        var bindingHandler = handlers[binding.Kind];
+        var planning = new BootstrapPlanningContext();
+        var missing = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+            bindingHandler.PlanAsync(binding, operation, planning, default));
+        Assert.AreEqual("bootstrap_knowledge_binding_default_query_tool_unavailable", missing.Message);
+        planning.Register("DataSourceQueryExposure", source.Name, source.Namespace.Value);
+        Assert.AreEqual(BootstrapResourceDisposition.Create, (await bindingHandler.PlanAsync(binding, operation, planning, default)).Disposition);
         var defaultTool = await tools.SetExposureAsync(defaultQuery, true, null, default);
+        Assert.AreEqual(BootstrapResourceApplyResult.Created, await bindingHandler.ApplyAsync(binding, operation, default));
+        var bound = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<KnowledgeBindingResource>(
+            new(Owner, ResourceNamespace.Default, KnowledgeKinds.Binding, binding.Metadata.Name), default))!.Value;
+        Assert.AreEqual(defaultTool.Tool, bound.Definition.Units.Single().PublishedQueryTool);
+        Assert.AreNotEqual(updatedTool.Tool, bound.Definition.Units.Single().PublishedQueryTool);
+        Assert.AreEqual("query", bound.ToolOfferPublications.Single().Operations.Single().Name);
+        Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await bindingHandler.ApplyAsync(binding, operation, default));
+
         var setPath = $"/api/datasourcequeries/tools/set?scopeRef=/instance&sourceUid={source.Uid}";
         var set = (await client.GetFromJsonAsync<ResourceReference>(setPath))!;
         var shared = (await toolSets.GetExactAsync(Owner, source.Namespace, set.Name, default))!.Value;

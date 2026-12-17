@@ -299,7 +299,7 @@ public sealed class KnowledgeBindingSafetyTests
     public async Task BootstrapRejectsInvalidOrCollidingUnitAliasesBeforeCreatingABinding(string alias)
     {
         var fixture = new Fixture();
-        var handler = new KnowledgeBindingBootstrapResourceHandler(fixture.Definitions, fixture.Bindings, null!, fixture.Profiles, fixture.Resources);
+        var handler = new KnowledgeBindingBootstrapResourceHandler(fixture.Definitions, fixture.Bindings, null!, fixture.Profiles, fixture.Resources, null!);
         var read = new StoreOperationRequirement("read_text", "asc.content/1", "1.0.0");
         var list = new StoreOperationRequirement("list", "asc.content/1", "1.0.0");
         var document = new BootstrapResourceDocument

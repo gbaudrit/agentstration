@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
@@ -13,7 +14,8 @@ using Agentstration.Stores;
 namespace Agentstration.Infrastructure.Bootstrap;
 
 internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefinitionService definitions, KnowledgeBindingService bindings,
-    KnowledgeToolOfferService offers, StoreProfileManagementService profiles, IResourceStore resources) : IBootstrapResourceHandler
+    KnowledgeToolOfferService offers, StoreProfileManagementService profiles, IResourceStore resources,
+    DataSourceQueryToolService queryTools) : IBootstrapResourceHandler
 {
     public string Kind => KnowledgeKinds.Binding;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
@@ -145,9 +147,30 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                 var target = Address(owner, dataSource, DataSourceResourceKinds.DataSource);
                 var local = (await resources.GetExactAsync<DataSourceResource>(target, ct))?.Value;
                 pending |= MissingDependency(local, target, owner, planned);
+                var queryTool = selection.PublishedQueryTool;
+                if (selection.UseDefaultQueryTool)
+                {
+                    if (local is not null)
+                    {
+                        var query = await resources.GetExactAsync<DataSourceQueryResource>(target with
+                        {
+                            Kind = DataSourceResourceKinds.DataSourceQuery,
+                            Name = DataSourceQueryService.DefaultName(local.Uid)
+                        }, ct);
+                        if (query is not null && await queryTools.ExposureAsync(query.Value, ct) is { Enabled: true, Tool: { } tool })
+                            queryTool = tool;
+                    }
+                    if (queryTool is null)
+                    {
+                        var exposure = target with { Kind = DataSourceQueryExposureBootstrapHandler.ResourceKind };
+                        if (planned is null || !StoreBootstrapResourceHandler.Planned(planned, exposure, owner.ScopeRef))
+                            throw Invalid("default_query_tool_unavailable");
+                        pending = true;
+                    }
+                }
                 if (local is not null)
                     selected.Add(new(unitUid, selection.Operations, DataSource: new(target, local.Uid, local.Generation),
-                        PublishedQueryTool: selection.PublishedQueryTool));
+                        PublishedQueryTool: queryTool));
             }
             else if (selection.ExistingStore is { } existingStore)
             {
@@ -223,7 +246,9 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
             || value.Units.Select(unit => unit.Unit).Distinct(StringComparer.Ordinal).Count() != value.Units.Count
             || value.Units.Any(unit => string.IsNullOrWhiteSpace(unit.Unit) || unit.Operations is null
                 || (unit.DataSource is null ? 0 : 1) + (unit.ExistingStore is null ? 0 : 1) + (unit.StoreProfile is null ? 0 : 1) != 1
-                || (unit.DataSource is null) != (unit.StorePolicy is not null)))
+                || (unit.DataSource is null) != (unit.StorePolicy is not null)
+                || unit.UseDefaultQueryTool && (unit.DataSource is null || unit.PublishedQueryTool is not null
+                    || !unit.Operations.Contains(new StoreOperationRequirement("query")))))
             throw Invalid("definition_invalid");
         SchemaManagementService.ValidatePublicationVersion(value.Version);
         foreach (var unit in value.Units)
@@ -265,5 +290,5 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
     internal sealed record Profile(ResourceReference Definition, string Version);
     internal sealed record UnitDeclaration(string Unit, IReadOnlyList<StoreOperationRequirement> Operations, ResourceReference? DataSource = null,
         ResourceReference? ExistingStore = null, Profile? StoreProfile = null, StoreBindingPolicy? StorePolicy = null,
-        ResourceReference? PublishedQueryTool = null);
+        ResourceReference? PublishedQueryTool = null, bool UseDefaultQueryTool = false);
 }

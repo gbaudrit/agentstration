@@ -1032,6 +1032,13 @@ The Agent pins the resolved publication, binding, unit identifiers, Tool offer
 and Store profile. Bootstrap preserves the binding identifiers on reapplication.
 Admission resolves the Store once it has the required context and origin.
 
+For a Data Source unit, `useDefaultQueryTool: true` selects the exact exposed
+default Query Tool for that source. Declare the unit with the native `query`
+operation and place `DataSourceQueryExposure` before the Knowledge binding.
+Preview can defer resolution until that exposure is applied. Bootstrap records
+the resolved Tool reference in the binding and compares it on reapplication.
+Use `publishedQueryTool` to select an explicitly published custom Tool.
+
 A `Projection` names its Data Sources and published Flow. For a structured output,
 give it the same `materializationBinding` declaration used by a structured Data
 Source. Select the destination Store and adopted `modelVersion` alongside the
@@ -1060,8 +1067,9 @@ reapplication. Change existing configurations through the corresponding resource
 management service.
 
 The [Nantes RSS, OpenAPI and Knowledge profile](https://github.com/gbaudrit/agentstration/blob/main/deploy/bootstrap/profiles/rss-2-0-complete/README.md)
-materializes both sources in separate Stores backed by PostgreSQL JSONB and
-projects their acquisitions into one Knowledge Source.
+materializes both sources in separate Stores backed by PostgreSQL JSONB. It
+publishes a Knowledge definition with one unit per source and an Agent using
+both query offers, a local Ollama model and the installed Hindsight recall profile.
 
 A `DataSourceQueryExposure` declares the initial exposure of the default `get`
 Query as a Tool. Its metadata name and namespace identify the Data Source in

@@ -22,19 +22,39 @@ public sealed partial class DeclarativeBootstrapTests
         CollectionAssert.AreEqual(new[] { "Schema", "Schema", "Schema", "Schema", "Vault", "Secret", "ConnectedService",
             "Storage", "DataMaterialization", "Store", "ConnectedService", "ConnectedServiceOperationDiscovery", "DataSource",
             "ConnectedService", "ConnectedServiceOperationDiscovery", "DataMaterialization", "Store", "DataSource",
-            "DataSourceQueryExposure", "DataSourceQueryExposure", "StoreProducerBinding", "StoreProducerBinding", "KnowledgeSource" },
+            "DataSourceQueryExposure", "DataSourceQueryExposure", "StoreProducerBinding", "StoreProducerBinding", "Knowledge",
+            "KnowledgeBinding", "ModelProvider", "ModelProfile", "Agent" },
             resources.Select(resource => resource.Kind).ToArray());
 
         var storage = Named("Storage", "rss-2-0-postgresql");
-        var knowledge = Named("KnowledgeSource", "nantes-metropole-knowledge");
+        var knowledge = Named("Knowledge", "nantes-metropole-knowledge");
+        var knowledgeBinding = Named("KnowledgeBinding", "nantes-metropole-knowledge-local");
+        var agent = Named("Agent", "nantes-veille");
+        var model = Named("ModelProfile", "nantes-ollama-chat");
+        var provider = Named("ModelProvider", "nantes-ollama");
+        Assert.AreEqual("Agentstration.Extensions.Ollama", provider.Definition.GetProperty("extension").GetProperty("id").GetString());
+        Assert.AreEqual("nantes-ollama", model.Definition.GetProperty("provider").GetProperty("name").GetString());
+        Assert.AreEqual("qwen3:1.7b", model.Definition.GetProperty("model").GetProperty("name").GetProperty("valueFrom").GetProperty("default").GetString());
+        Assert.AreEqual("nantes-ollama-chat", agent.Definition.GetProperty("modelProfile").GetProperty("name").GetString());
+        var shared = agent.Definition.GetProperty("knowledgeRequirements").EnumerateArray().Single();
+        Assert.AreEqual(knowledgeBinding.Metadata.Name, shared.GetProperty("binding").GetProperty("name").GetString());
+        Assert.AreEqual(knowledge.Definition.GetProperty("publish").GetString(), shared.GetProperty("version").GetString());
+        var selectedOperations = shared.GetProperty("operations").EnumerateArray().ToArray();
+        var privateMemory = agent.Definition.GetProperty("privateStoreRequirements").EnumerateArray().Single();
+        Assert.AreEqual(shared.GetProperty("key").GetString(), privateMemory.GetProperty("knowledgeKey").GetString());
+        Assert.AreEqual("hindsight-recall", privateMemory.GetProperty("profile").GetProperty("name").GetString());
+        Assert.AreEqual("1.0.0", privateMemory.GetProperty("version").GetString());
+        Assert.AreEqual("perInitiatorIdentity", privateMemory.GetProperty("policy").GetProperty("isolation").GetString());
+        Assert.AreEqual("recall", privateMemory.GetProperty("operations").EnumerateArray().Single().GetProperty("operation").GetString());
         Assert.AreEqual("postgresql.jsonb", storage.Definition.GetProperty("type").GetProperty("extensionContribution").GetProperty("contributionId").GetString());
-        Assert.IsFalse(knowledge.Definition.TryGetProperty("output", out _));
         Assert.IsEmpty(resources.Where(resource => resource.Kind == "Storage" && resource.Definition.TryGetProperty("collections", out _)));
-        var inputs = knowledge.Definition.GetProperty("dataSources").EnumerateArray().ToArray();
-        foreach (var (sourceName, spaceName, mappingName, discoveryName, pointer, producerName, entitySet) in new[]
+        var units = knowledge.Definition.GetProperty("content").GetProperty("units").EnumerateArray().ToArray();
+        var inputs = knowledgeBinding.Definition.GetProperty("units").EnumerateArray().ToArray();
+        var offers = knowledgeBinding.Definition.GetProperty("toolOffers").EnumerateArray().ToArray();
+        foreach (var (sourceName, spaceName, mappingName, discoveryName, pointer, producerName, entitySet, unit) in new[]
         {
-            ("rss-2-0-actualites", "rss-2-0-articles", "rss-items-mapping", "rss-2-0-google-news-operations", "/items", "rss-articles-producer", "RssItems"),
-            ("nantes-metropole-alertes", "nantes-metropole-alertes", "nantes-metropole-alertes-mapping", "nantes-metropole-operations", "/results", "nantes-alerts-producer", "NantesAlerts")
+            ("rss-2-0-actualites", "rss-2-0-articles", "rss-items-mapping", "rss-2-0-google-news-operations", "/items", "rss-articles-producer", "RssItems", "actualites"),
+            ("nantes-metropole-alertes", "nantes-metropole-alertes", "nantes-metropole-alertes-mapping", "nantes-metropole-operations", "/results", "nantes-alerts-producer", "NantesAlerts", "alertes")
         })
         {
             var source = Named("DataSource", sourceName);
@@ -56,8 +76,14 @@ public sealed partial class DeclarativeBootstrapTests
             Assert.IsTrue(Array.IndexOf(resources, space) < Array.IndexOf(resources, producer));
             Assert.IsTrue(Array.IndexOf(resources, source) < Array.IndexOf(resources, producer));
             Assert.IsTrue(Array.IndexOf(resources, source) < Array.IndexOf(resources, exposure));
-            Assert.IsTrue(Array.IndexOf(resources, source) < Array.IndexOf(resources, knowledge));
-            Assert.IsTrue(inputs.Any(input => input.GetProperty("dataSource").GetProperty("name").GetString() == sourceName));
+            Assert.IsTrue(Array.IndexOf(resources, exposure) < Array.IndexOf(resources, knowledgeBinding));
+            Assert.IsTrue(units.Any(input => input.GetProperty("key").GetString() == unit));
+            var selected = inputs.Single(input => input.GetProperty("unit").GetString() == unit);
+            Assert.AreEqual(sourceName, selected.GetProperty("dataSource").GetProperty("name").GetString());
+            Assert.IsTrue(selected.GetProperty("useDefaultQueryTool").GetBoolean());
+            var offer = offers.Single(item => item.GetProperty("unit").GetString() == unit);
+            Assert.AreEqual(offer.GetProperty("name").GetString(),
+                selectedOperations.Single(item => item.GetProperty("unit").GetString() == unit).GetProperty("name").GetString());
         }
 
         BootstrapResourceDocument Named(string kind, string name) =>
