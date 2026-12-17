@@ -220,7 +220,14 @@ public sealed partial class DeclarativeBootstrapTests
             var store = scope.ServiceProvider.GetRequiredService<IResourceStore>();
             var original = (await store.GetExactAsync<ConnectedServiceResource>(new(ResourceScopeRef.Instance, ResourceNamespace.Default, "ConnectedService", "binding-http"), default))!.Value;
             var foreign = ResourceScopeRef.Workspace(actor.WorkspaceId);
-            await store.PutExactAsync(foreign, original with { Metadata = new() { Name = "foreign-http" }, ScopeRef = foreign, Uid = Guid.Empty, ETag = null }, null, true, default);
+            await store.PutExactAsync(foreign, original with
+            {
+                Metadata = new() { Name = "foreign-http" },
+                ScopeRef = foreign,
+                Uid = Guid.Empty,
+                ETag = null,
+                Governance = ResourceGovernance.User
+            }, null, true, default);
         }
         var preview = await management.PreviewAsync(new(["binding-consumer"], Bindings:
             [new("binding-consumer", "database", new("foreign-http", ResourceScopeRef.Workspace(actor.WorkspaceId)))]), actor.PrincipalId, default);

@@ -71,7 +71,7 @@ Resolve each exact source once. Expand its uses into the participant's Tool
 list. Qualify public names by requirement and unit. Check the complete list
 against independent Tools, ToolSet members, execution-specific Tools and
 model limits. Reject collisions before allocation. Resolve ready targets or
-provision eligible Stores through [ADR-0309](0309-asc-store-governs-automatic-store-instance-provisioning.md).
+provision eligible Stores through [ADR-0317](0317-asc-store-governs-automatic-store-instance-provisioning.md).
 
 | Model-visible call | Exposure | Unit binding | Protected source call |
 |---|---|---|---|

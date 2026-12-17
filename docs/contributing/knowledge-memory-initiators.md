@@ -119,7 +119,7 @@ cleanup remains a separate authorized operation.
    target reject unresolved or incompatible admission. An optional omission
    must be explicit and cannot redirect the request. Hold execution pending
    until required targets are ready. Retry partial provisioning under the same
-   reservations per [ADR-0309](../decisions/0309-asc-store-governs-automatic-store-instance-provisioning.md).
+   reservations per [ADR-0317](../decisions/0317-asc-store-governs-automatic-store-instance-provisioning.md).
 4. **Propagate through the authority.** Use existing internal Work commands,
    Flow and Runtime records and operation adapters. For a child, reload the
    authorized source in its exact scope, verify the parent operation and

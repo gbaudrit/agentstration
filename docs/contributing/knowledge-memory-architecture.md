@@ -10,14 +10,14 @@ describes the running product. The decisions below guide implementation.
 
 | Question | Decision |
 |---|---|
-| Who owns a space? | [ADR-0309](../decisions/0309-asc-store-governs-automatic-store-instance-provisioning.md) assigns logical identity, retention and recovery to Core. The provider materializes the allocation. Development and test state can be reseeded. |
+| Who owns a space? | [ADR-0317](../decisions/0317-asc-store-governs-automatic-store-instance-provisioning.md) assigns logical identity, retention and recovery to Core. The provider materializes the allocation. Development and test state can be reseeded. |
 | Which execution can reuse it? | [ADR-0310](../decisions/0310-initiators-isolate-knowledge-and-store-instances.md) puts visibility, lifetime, context selection and initiator isolation on each requesting binding. The [admission review](knowledge-memory-initiators.md) distinguishes verified paths from gaps. |
 | Who selects the backend? | [ADR-0311](../decisions/0311-store-profiles-select-storage-and-store-type.md) moves Store operations to the independently versioned StoreType. A locally configured StoreProfileDefinition selects a Storage and a compatible StoreType before publication. |
 | Which Tools may the Agent call? | [ADR-0312](../decisions/0312-agents-bind-tool-exposures-at-admission.md) records the approved offer and selection per unit. Core resolves a participant's effective Tools and protects their exact targets at admission. |
 | What must happen before the first model call? | [ADR-0313](../decisions/0313-store-producers-govern-context-freshness.md) requires all selected contributions. Producer policy governs freshness. Approval suspends preparation before the protected effect. |
 | What survives a change of Worker? | [ADR-0314](../decisions/0314-core-preserves-instance-identity-and-delegation.md) requires versioned AWP delivery of both verified origin values. Core preserves identity and enforces current delegation limits. |
 
-In ADR-0309 the words `Store`, `StoreVersion` and `StoreInstance` referred
+In ADR-0317 the words `Store`, `StoreVersion` and `StoreInstance` referred
 respectively to today's target `StoreProfileDefinition`,
 `StoreProfileVersion` and `Store`. These are three roles. No fourth resource
 called StoreProfile or StoreZone is needed. This change leaves the accepted

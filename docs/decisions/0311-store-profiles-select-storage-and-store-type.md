@@ -9,8 +9,8 @@ Approved on 2026-12-14 for
 updates the [milestone 22 design](../contributing/knowledge-memory-architecture.md).
 It supersedes the placement of Store operations on `StorageType` in
 [ADR-0264](0264-storage-contract-identity-and-mcp-exposure.md) and
-[ADR-0309](0309-asc-store-governs-automatic-store-instance-provisioning.md),
-and the Store terminology and point of Storage selection in ADR-0309. The
+[ADR-0317](0317-asc-store-governs-automatic-store-instance-provisioning.md),
+and the Store terminology and point of Storage selection in ADR-0317. The
 contract, transport, authorization and lifecycle guarantees remain in force.
 
 ## Context
@@ -38,7 +38,7 @@ must retain the exact configuration it adopted when the profile changes.
 | `StoreProfileVersion` | Persist an immutable publication of those choices with its own identity, version and digest. |
 | `Store` | Own one scoped logical space with a stable UID, an exact adopted StoreProfileVersion, lifecycle state and any adopted model. |
 
-ADR-0309 called the last three resources `Store`, `StoreVersion` and
+ADR-0317 called the last three resources `Store`, `StoreVersion` and
 `StoreInstance`, respectively. The definition itself holds the two selections.
 There is no intermediate `StoreProfile` resource or separately managed binding
 between a profile and its type.
@@ -69,7 +69,7 @@ Automatic provisioning requires `asc.store/1` with `store.ensure`.
 guarantee before accepting a policy that requires physical cleanup. Only Core
 may invoke lifecycle operations. Preserve the durable reservation before
 dispatch, idempotent recovery from a lost reply and protection against late
-effects after retirement from ADR-0309. Business operations use separate
+effects after retirement from ADR-0317. Business operations use separate
 authority under [ADR-0312](0312-agents-bind-tool-exposures-at-admission.md).
 
 ### Publish before provisioning
@@ -133,7 +133,7 @@ arguments. Sharing a third Store requires an explicit authorized reference.
 - Packs carry portable requirements. Resolve a local Storage selection and
   verify the StoreType **before** publishing the local profile. Reapplying
   Bootstrap cannot rewrite a publication or substitute a new Storage under
-  the same name. Use the clean reseed from ADR-0309 without migrating data.
+  the same name. Use the clean reseed from ADR-0317 without migrating data.
 - Multiple versions of a contract can coexist in one extension. An optional
   operation can be a minor addition. A new mandatory operation requires a
   major version. [#1603](https://github.com/gbaudrit/agentstration/issues/1603)

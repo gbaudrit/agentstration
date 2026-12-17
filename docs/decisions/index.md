@@ -414,7 +414,7 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 308. [ADR-0308 — Experimental deferred Knowledge suspends an AWP assignment (proposed)](0308-experimental-awp-deferred-knowledge-suspends-an-assignment.md)
 
-309. [ADR-0309 — ASC Store governs automatic StoreInstance provisioning](0309-asc-store-governs-automatic-store-instance-provisioning.md)
+309. [ADR-0309 — Bootstrap versions, scoped history and application provenance](0309-bootstrap-versions-scoped-history-and-application-provenance.md)
 
 310. [ADR-0310 — Initiators isolate Knowledge and Store instances](0310-initiators-isolate-knowledge-and-store-instances.md)
 
@@ -429,3 +429,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 315. [ADR-0315 — Governed Store reads and Projection output retirement](0315-governed-store-reads-and-projection-output-retirement.md)
 
 316. [ADR-0316 — Namespace and Storage revision in Store resolution](0316-namespace-and-storage-revision-in-store-resolution.md)
+
+317. [ADR-0317 — ASC Store governs automatic StoreInstance provisioning](0317-asc-store-governs-automatic-store-instance-provisioning.md)

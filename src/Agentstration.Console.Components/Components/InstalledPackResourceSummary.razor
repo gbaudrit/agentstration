@@ -15,7 +15,7 @@
             ResourceUid="Resource.Uid" Version="@Resource.Definition.Version" Description="@Resource.Definition.Description" Labels="Resource.Metadata.Tags" CopyFacts Collapsible="true" InitiallyCollapsed="false" TestId="pack-identity-summary">
             <Scope><ResourceScopeBadge ScopeRef="Resource.ScopeRef" /></Scope>
             <Badges><ManagedResourceBadge IsManaged="Resource.Governance.IsManaged" IsReadOnly="ReadOnly" /></Badges>
-            <AdditionalContent>@if (Resource.ScopeRef is { } owner) { <ExtensionManagedResourcePanel Governance="Resource.Governance" ScopeRef="owner" Namespace="Resource.Namespace" Kind="@Resource.Kind" Name="@Resource.Name" Uid="Resource.Uid" Embedded /> }</AdditionalContent>
+            <AdditionalContent>@if (Resource.ScopeRef is { } owner) { <ExtensionManagedResourcePanel Governance="Resource.Governance" ScopeRef="owner" Namespace="Resource.Namespace" Kind="@Resource.Kind" Name="@Resource.Name" Uid="Resource.Uid" Embedded /> }<BootstrapResourceProvenance AppliedBy="Resource.Governance.AppliedBy" Origin="Resource.Governance.Origin" /></AdditionalContent>
         </ResourceIdentitySummary>
     }
     }

@@ -1,4 +1,4 @@
-# ADR-0309: ASC Store governs automatic StoreInstance provisioning
+# ADR-0317: ASC Store governs automatic StoreInstance provisioning
 
 ## Status
 

@@ -6,7 +6,7 @@ Accepted
 
 On 2026-12-14 the maintainer confirmed the functional isolation rules for
 [#1570](https://github.com/gbaudrit/agentstration/issues/1570). This decision
-complements [ADR-0309](0309-asc-store-governs-automatic-store-instance-provisioning.md).
+complements [ADR-0317](0317-asc-store-governs-automatic-store-instance-provisioning.md).
 It uses the operational `Store` of
 [ADR-0311](0311-store-profiles-select-storage-and-store-type.md) and governs
 the targets exposed under
@@ -148,7 +148,7 @@ actor of a retry or approval separately. Core verifies the origin and binds
 each authorized Tool exposure to its exact target. A Worker needs only the
 permitted operation view and references. No new AWP fields are assumed.
 
-Core retains ownership, reference tracking and disposal under ADR-0309.
+Core retains ownership, reference tracking and disposal under ADR-0317.
 A durable `PerInitiatorRun` space survives completion until its explicit policy
 permits disposal. Context closure alone cannot destroy a borrowed Store or
 invalidate a legitimate suspended use. Providers receive the authorized scoped
