@@ -10,6 +10,9 @@ public static class HindsightContracts
     public const string Server = "memory";
     public const string ServerPath = "/mcp";
     public const string Recall = "recall";
+    public const string Retain = "retain";
+    public const string MemoryStoreTypeId = "hindsight-bank-memory";
+    public const string BankCreationHeader = "X-Agentstration-Bank-Create";
     public const string Reflect = "reflect";
     public const string StoreTypeId = "hindsight-bank";
     public const string RecallStoreTypeId = "hindsight-bank-recall";
@@ -52,6 +55,9 @@ public static class HindsightContracts
     public static AepStoreTypeContribution Store { get; } =
         CreateStore(StoreTypeId, "Hindsight memory bank", BankOptions, [Business(Recall), Business(Reflect)]);
 
+    private static AepStoreTypeContribution MemoryStore { get; } =
+        CreateStore(MemoryStoreTypeId, "Hindsight read and write bank", BankOptions, [Business(Recall), Retention()]);
+
     private static AepStoreTypeContribution RecallStore { get; } = CreateStore(RecallStoreTypeId, "Hindsight recall bank",
         JsonSerializer.SerializeToElement(new
         {
@@ -83,20 +89,57 @@ public static class HindsightContracts
 
     internal static AepExtensionIdentity Identity { get; } = new(Id, "Hindsight memory", "0.1.0");
     internal static IReadOnlyList<AepToolContribution> Tools { get; } = Store.Versions.Single().NativeOperations
-        .Select(mapping => new AepToolContribution(mapping.Operation, mapping.Operation == Recall ? "Recall memory" : "Reflect on memory", mapping.Mcp)).ToArray();
+        .Concat(MemoryStore.Versions.Single().NativeOperations).DistinctBy(mapping => mapping.Operation)
+        .Select(mapping => new AepToolContribution(mapping.Operation, mapping.Operation switch
+        {
+            Recall => "Recall relevant memories",
+            Retain => "Remember a fact or preference for future runs",
+            _ => "Reflect on memory"
+        }, mapping.Mcp)).ToArray();
+
+    internal static IReadOnlyList<AepStorageOperationBinding> NativeOperations(AepManifest manifest) =>
+        manifest.Contributions.StoreTypes!.SelectMany(type => type.Versions)
+            .SelectMany(version => version.NativeOperations).DistinctBy(mapping => mapping.Mcp).ToArray();
 
     public static AepManifest Manifest { get; } = CreateManifest(reflectEnabled: true);
 
-    public static AepManifest CreateManifest(bool reflectEnabled) => new(AepProtocol.Version, Identity, Capabilities,
-        new(ModelProviders: [], Tools: reflectEnabled ? Tools : Tools.Where(tool => tool.Id == Recall).ToArray(),
-            ConnectedServiceTypes: [Service], StorageTypes: [Storage],
-            StoreTypes: reflectEnabled ? [Store, RecallStore] : [RecallStore]),
-        new([new(Server, ServerPath)]));
+    public static AepManifest CreateManifest(bool reflectEnabled, bool retainEnabled = false)
+    {
+        var types = new List<AepStoreTypeContribution> { RecallStore };
+        if (reflectEnabled) types.Add(Store);
+        if (retainEnabled) types.Add(MemoryStore);
+        return new(AepProtocol.Version, Identity, Capabilities,
+            new(ModelProviders: [], Tools: Tools.Where(tool => tool.Id == Recall
+                || reflectEnabled && tool.Id == Reflect || retainEnabled && tool.Id == Retain).ToArray(),
+                ConnectedServiceTypes: [Service], StorageTypes: [Storage], StoreTypes: types),
+            new([new(Server, ServerPath)]));
+    }
 
     private static AepStorageOperationBinding Lifecycle(string operation, string route) =>
         new(operation, new(Server, route), AepStorageProtocol.McpProtocolVersion,
             AepStorageOperationSchema.From(AscSchemas.StoreLifecycleInput(operation)),
             AepStorageOperationSchema.From(AscSchemas.StoreLifecycleOutput(operation)), []);
+
+    private static AepStorageOperationBinding Retention() =>
+        new(Retain, new(Server, Retain), AepStorageProtocol.McpProtocolVersion,
+            AepStorageOperationSchema.From(JsonSerializer.SerializeToElement(new
+            {
+                type = "object",
+                additionalProperties = false,
+                required = new[] { "storeUid", "text" },
+                properties = new
+                {
+                    storeUid = new { type = "string", format = "uuid" },
+                    text = new { type = "string", minLength = 1, maxLength = 4096 }
+                }
+            })),
+            AepStorageOperationSchema.From(JsonSerializer.SerializeToElement(new
+            {
+                type = "object",
+                additionalProperties = false,
+                required = new[] { "status" },
+                properties = new { status = new { type = "string", @enum = new[] { "stored", "queued" } } }
+            })), [new("/storeUid", "target", "Store")]);
 
     private static AepStorageOperationBinding Business(string operation) =>
         new(operation, new(Server, operation), AepStorageProtocol.McpProtocolVersion,

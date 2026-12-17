@@ -29,7 +29,7 @@ public sealed partial class DeclarativeBootstrapTests
         var storage = Named("Storage", "rss-2-0-postgresql");
         var knowledge = Named("Knowledge", "nantes-metropole-knowledge");
         var knowledgeBinding = Named("KnowledgeBinding", "nantes-metropole-knowledge-local");
-        var agent = Named("Agent", "nantes-veille");
+        var agent = Named("Agent", "nantes-veille-memoire");
         var model = Named("ModelProfile", "nantes-ollama-chat");
         var provider = Named("ModelProvider", "nantes-ollama");
         Assert.AreEqual("Agentstration.Extensions.Ollama", provider.Definition.GetProperty("extension").GetProperty("id").GetString());
@@ -43,10 +43,15 @@ public sealed partial class DeclarativeBootstrapTests
         var selectedOperations = shared.GetProperty("operations").EnumerateArray().ToArray();
         var privateMemory = agent.Definition.GetProperty("privateStoreRequirements").EnumerateArray().Single();
         Assert.AreEqual(shared.GetProperty("key").GetString(), privateMemory.GetProperty("knowledgeKey").GetString());
-        Assert.AreEqual("hindsight-recall", privateMemory.GetProperty("profile").GetProperty("name").GetString());
+        Assert.AreEqual("hindsight-memory", privateMemory.GetProperty("profile").GetProperty("name").GetString());
         Assert.AreEqual("1.0.0", privateMemory.GetProperty("version").GetString());
         Assert.AreEqual("perInitiatorIdentity", privateMemory.GetProperty("policy").GetProperty("isolation").GetString());
-        Assert.AreEqual("recall", privateMemory.GetProperty("operations").EnumerateArray().Single().GetProperty("operation").GetString());
+        CollectionAssert.AreEqual(new[] { "recall", "retain" }, privateMemory.GetProperty("operations").EnumerateArray()
+            .Select(operation => operation.GetProperty("operation").GetString()).ToArray());
+        var rssMapping = Named("DataMaterialization", "rss-items-mapping");
+        CollectionAssert.AreEqual(new[] { "title", "description", "link", "publishedAt" }, rssMapping.Definition
+            .GetProperty("draft").GetProperty("selection").GetProperty("properties").EnumerateArray()
+            .Select(property => property.GetProperty("sourceName").GetString()).ToArray());
         Assert.AreEqual("postgresql.jsonb", storage.Definition.GetProperty("type").GetProperty("extensionContribution").GetProperty("contributionId").GetString());
         Assert.IsEmpty(resources.Where(resource => resource.Kind == "Storage" && resource.Definition.TryGetProperty("collections", out _)));
         var units = knowledge.Definition.GetProperty("content").GetProperty("units").EnumerateArray().ToArray();

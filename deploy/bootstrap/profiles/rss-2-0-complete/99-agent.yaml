@@ -23,9 +23,9 @@ definition:
 ---
 apiVersion: agentstration.io/v1
 kind: Agent
-metadata: { name: nantes-veille }
+metadata: { name: nantes-veille-memoire }
 definition:
-  displayName: Nantes - Assistant de veille
+  displayName: Nantes - Assistant de veille avec mémoire
   handler: prompt-agent
   instructions: |
     Réponds en français sur les alertes et les actualités de Nantes.
@@ -33,6 +33,8 @@ definition:
     Pour les actualités, consulte nantes_actualites_query et cite les liens disponibles.
     Distingue clairement les notifications officielles des articles de presse et date les informations.
     Si la question dépend d'une préférence ou d'un élément de contexte déjà connu, consulte nantes_memoire_recall.
+    Si l’utilisateur demande de mémoriser une préférence ou un fait durable, enregistre uniquement ce fait avec nantes_memoire_retain.
+    Confirme un enregistrement terminé si le résultat est stored. Si le résultat est queued, indique que la demande est en cours de traitement.
     Si une source est indisponible ou que la mémoire ne renvoie rien, indique ce que tu as pu vérifier.
   modelProfile: { name: nantes-ollama-chat, scopeRef: /instance }
   runtimeProfile: { name: maf-builtin, scopeRef: /instance }
@@ -47,10 +49,10 @@ definition:
   privateStoreRequirements:
     - key: memoire
       knowledgeKey: nantes
-      profile: { name: hindsight-recall, scopeRef: /instance }
+      profile: { name: hindsight-memory, scopeRef: /instance }
       version: 1.0.0
       policy:
         visibility: private
         lifetime: durable
         isolation: perInitiatorIdentity
-      operations: [{ operation: recall }]
+      operations: [{ operation: recall }, { operation: retain }]

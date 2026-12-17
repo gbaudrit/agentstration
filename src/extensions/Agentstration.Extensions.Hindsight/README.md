@@ -55,3 +55,14 @@ Preserve the bank identity key across extension restarts and restoration. Only t
 The current contribution offers `recall` and `reflect` as governed reads. The Hindsight retain endpoint can create a missing bank and the server API has no retirement fence for a pending write. Policies requiring managed deletion therefore fail capability validation before allocation. The bank locator is held in protected allocation evidence.
 
 The in-process conformance tests exercise the defined REST requests with a deterministic HTTP boundary. Live-provider qualification uses a disposable dedicated Hindsight deployment. See the [provider integration issue](https://github.com/gbaudrit/agentstration/issues/1592).
+
+Managed development also publishes `hindsight-bank-memory@1.0.0` and the
+`hindsight-memory@1.0.0` Store Profile. The retain operation accepts bounded
+text and uses the protected Core operation UID for Hindsight's asynchronous
+submission and document identity. It reports whether Hindsight stored the
+text or accepted it for processing. The AppHost enables an operation validator
+on Hindsight that requires a lifecycle proof to create an Agentstration bank.
+Missing banks therefore cannot be created by an ordinary write. Keep
+`Hindsight:RetainEnabled` disabled on standalone extensions unless the
+Hindsight server enforces the same bank creation policy. Managed deletion is
+outside this profile.

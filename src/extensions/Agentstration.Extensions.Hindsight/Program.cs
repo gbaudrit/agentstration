@@ -46,7 +46,8 @@ public static class HindsightProgram
                 "Paired Hindsight clients require AEP PairingCode enrollment.")
             .ValidateOnStart();
         builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 100_000);
-        var manifest = HindsightContracts.CreateManifest(builder.Configuration.GetValue("Hindsight:ReflectEnabled", true));
+        var manifest = HindsightContracts.CreateManifest(builder.Configuration.GetValue("Hindsight:ReflectEnabled", true),
+            builder.Configuration.GetValue("Hindsight:RetainEnabled", false));
         builder.Services.AddSingleton(manifest);
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddHttpContextAccessor();
@@ -95,8 +96,7 @@ internal sealed class HindsightMcp(AscAepOperationBindings bindings, AscAepBusin
 {
     private static IReadOnlyList<AepStorageOperationBinding> Lifecycle =>
         HindsightContracts.Store.Versions.Single().Profiles.Single().Operations;
-    private IEnumerable<AepStorageOperationBinding> Native => HindsightContracts.Store.Versions.Single().NativeOperations
-        .Where(mapping => manifest.Contributions.Tools!.Any(tool => tool.Mcp == mapping.Mcp));
+    private readonly IReadOnlyList<AepStorageOperationBinding> native = HindsightContracts.NativeOperations(manifest);
 
     public async ValueTask<ListToolsResult> ListAsync(RequestContext<ListToolsRequestParams> request, CancellationToken ct)
     {
@@ -104,7 +104,7 @@ internal sealed class HindsightMcp(AscAepOperationBindings bindings, AscAepBusin
             return new() { Tools = [] };
         var grant = await bindings.FindGrantedOperationAsync(caller, HindsightContracts.Server, ct);
         var routes = grant?.Request.OperationSelection?.Use == AepStorageOperationUse.StoreLifecycle
-            ? Lifecycle.Where(mapping => mapping.Mcp == grant.Mapping.Mcp) : Native;
+            ? Lifecycle.Where(mapping => mapping.Mcp == grant.Mapping.Mcp) : native;
         return new()
         {
             Tools = routes.Select(mapping => new Tool
@@ -122,7 +122,9 @@ internal sealed class HindsightMcp(AscAepOperationBindings bindings, AscAepBusin
         if (Lifecycle.Any(mapping => mapping.Mcp.Tool == request.Params?.Name))
             return LifecycleServer(request).CallToolAsync(request, ct);
         return business.CallToolAsync(request, HindsightContracts.Server, AepStorageOperationUse.StoreUse,
-            (authorized, arguments, token) => bank.ReadAsync(authorized.Request, arguments, token), ct);
+            (authorized, arguments, token) => authorized.Mapping.Operation == HindsightContracts.Retain
+                ? bank.RetainAsync(authorized.Request, arguments, token)
+                : bank.ReadAsync(authorized.Request, arguments, token), ct);
     }
 
     private AscStoreLifecycleServer LifecycleServer(RequestContext<CallToolRequestParams> request)

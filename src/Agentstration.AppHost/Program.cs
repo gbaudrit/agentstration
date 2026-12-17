@@ -372,6 +372,7 @@ if (hindsight is not null)
         .WithEnvironment(DevelopmentHostingStartup.ExclusionsKey, extensionHostingStartupExclusions)
         .WithEnvironment("Hindsight__BankIdentityKey", bankIdentityKey)
         .WithEnvironment("Hindsight__ReflectEnabled", hindsight.ReflectEnabled ? "true" : "false")
+        .WithEnvironment("Hindsight__RetainEnabled", hindsight.Managed ? "true" : "false")
         .WithEnvironment("Hindsight__AllowPairedClient", usePairingCode ? "true" : "false")
         .WithEnvironment("Hindsight__AllowLoopbackWithoutTls", hindsight.ExternalEndpoint?.Scheme == "https" ? "false" : "true")
         .WithEnvironment("Hindsight__AllowedHosts__0", hindsight.ExternalEndpoint?.IdnHost ?? "localhost");
@@ -391,7 +392,12 @@ if (hindsight is not null)
             .WithDeveloperCertificateTrust(false)
             .WithEnvironment("HINDSIGHT_API_TENANT_EXTENSION", "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension")
             .WithEnvironment("HINDSIGHT_API_TENANT_API_KEY", hindsightApiToken)
-            .WithEnvironment("HINDSIGHT_API_LLM_PROVIDER", hindsight.LlmProvider);
+            .WithEnvironment("HINDSIGHT_API_LLM_PROVIDER", hindsight.LlmProvider)
+            .WithBindMount(Path.Combine(builder.AppHostDirectory, "Hindsight", "bank_guard.py"), "/agentstration/bank_guard.py", isReadOnly: true)
+            .WithEnvironment("PYTHONPATH", "/agentstration")
+            .WithEnvironment("HINDSIGHT_API_OPERATION_VALIDATOR_EXTENSION", "bank_guard:AgentstrationBankGuard")
+            .WithEnvironment("HINDSIGHT_API_EXTENSION_PASSTHROUGH_HEADERS", "x-agentstration-bank-create")
+            .WithEnvironment("AGENTSTRATION_HINDSIGHT_BANK_KEY", bankIdentityKey);
         if (string.IsNullOrWhiteSpace(databaseUrl))
             server.WithVolume($"agentstration-hindsight-{instanceId}-{slot}", "/home/hindsight/.pg0");
         else
@@ -512,6 +518,9 @@ if (hindsight is { Bootstrap: true })
     console.WithEnvironment("Agentstration__Bootstrap__Secrets__HindsightApiToken", hindsightApiToken!);
     if (initialBootstrapEnabled && !initialBootstrapProfiles.Contains(HindsightDevelopmentOptions.BootstrapProfile, StringComparer.Ordinal))
         initialBootstrapProfiles = [.. initialBootstrapProfiles, HindsightDevelopmentOptions.BootstrapProfile];
+    if (initialBootstrapEnabled && hindsight.Managed
+        && !initialBootstrapProfiles.Contains(HindsightDevelopmentOptions.MemoryBootstrapProfile, StringComparer.Ordinal))
+        initialBootstrapProfiles = [.. initialBootstrapProfiles, HindsightDevelopmentOptions.MemoryBootstrapProfile];
 }
 for (var index = 0; index < initialBootstrapProfiles.Length; index++)
     console.WithEnvironment($"Agentstration__Bootstrap__InitialProfiles__{index}", initialBootstrapProfiles[index]);

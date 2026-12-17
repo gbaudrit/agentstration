@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Asc.Abstractions;
@@ -138,8 +139,10 @@ internal sealed class StoreBoundToolInvoker(IResourceStore resources, IResourceA
                 var target = await allocation.ReadReadyTargetAsync(await installation.ReadAsync(call.Token), store, profile, call.Token);
                 var type = profile.StoreType;
                 var operation = described.Operation;
+                var operationUid = new Guid(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+                    new { target.InstallationUid, target.StoreUid, context.BoundInvocationId, context.ToolCallId, operation })).AsSpan(0, 16));
                 result = await remote.InvokeStoreOperationAsync(profile.Storage, consumer, new(type.ContributionId, type.Version, type.Digest),
-                    target, operation.Operation, operation.Profile, operation.ProfileVersion, described.MappingDigest, arguments, call.Token);
+                    target, operation.Operation, operation.Profile, operation.ProfileVersion, described.MappingDigest, arguments, call.Token, operationUid);
             }
             completed = true;
             return result;

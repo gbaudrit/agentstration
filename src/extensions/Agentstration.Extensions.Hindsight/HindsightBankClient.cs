@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 
 namespace Agentstration.Extensions.Hindsight;
 
-public sealed class HindsightBankClient(IHttpClientFactory clients, IOptions<HindsightSettings> options)
+public sealed class HindsightBankClient(IHttpClientFactory clients, IOptions<HindsightSettings> options, TimeProvider? clock = null)
 {
     private const int MaximumResponseBytes = 128 * 1024;
     private static readonly JsonElement EmptyBank = JsonSerializer.SerializeToElement(new { });
@@ -30,7 +30,8 @@ public sealed class HindsightBankClient(IHttpClientFactory clients, IOptions<Hin
             return new(existing);
         // A body without profile fields uses the server's create-if-missing path.
         // Hindsight 1.3.2 inserts the bank with ON CONFLICT DO NOTHING. No profile fields are updated.
-        var created = await SendAsync(session, HttpMethod.Put, BankPath(id), EmptyBank, ct);
+        var creationProof = Sign("agentstration:ensure:" + id);
+        var created = await SendAsync(session, HttpMethod.Put, BankPath(id), EmptyBank, ct, creationProof);
         if (created is not { } result || !HasId(result, id))
             return new(AscStoreLifecycleStatus.Uncertain);
         var observed = await ReadBankAsync(session, id, ct);
@@ -71,11 +72,61 @@ public sealed class HindsightBankClient(IHttpClientFactory clients, IOptions<Hin
         return JsonSerializer.SerializeToElement(new { text });
     }
 
+    public async ValueTask<JsonElement> RetainAsync(AepStorageBindingRequest request, JsonElement arguments, CancellationToken ct)
+    {
+        if (request.OperationSelection?.OperationUid is not { } operationUid || operationUid == Guid.Empty)
+            throw new AscException("hindsight_retain_identity_required", "Retaining memory requires a protected operation identity.");
+        var text = arguments.GetProperty("text").GetString();
+        if (string.IsNullOrWhiteSpace(text) || Encoding.UTF8.GetByteCount(text) > 16_384)
+            throw new AscException("hindsight_retain_text_invalid", "Enter a nonempty memory within the size limit.");
+        using var session = await ConnectAsync(request, ct);
+        var target = Target(request);
+        var id = BankId(target.InstallationUid, target.OwningScope, target.StoreUid);
+        if (!string.Equals(target.Locator, id, StringComparison.Ordinal)
+            || await ReadBankAsync(session, id, ct) != AscStoreLifecycleStatus.Ready)
+            throw Unavailable();
+
+        var operation = operationUid.ToString("D");
+        var result = await SendAsync(session, HttpMethod.Post, BankPath(id) + "/memories",
+            JsonSerializer.SerializeToElement(new { items = new[] { new { content = text, document_id = operation } },
+                @async = true, operation_id = operation }), ct);
+        if (result is not { } accepted || !HasId(accepted, id)
+            || !accepted.TryGetProperty("success", out var success) || success.ValueKind != JsonValueKind.True
+            || !accepted.TryGetProperty("operation_id", out var acknowledged) || !acknowledged.TryGetGuid(out var received)
+            || received != operationUid)
+            throw Unavailable();
+
+        var time = clock ?? TimeProvider.System;
+        var expires = time.GetUtcNow().AddSeconds(8);
+        do
+        {
+            var observed = await SendAsync(session, HttpMethod.Get, BankPath(id) + "/operations/" + operation, null, ct);
+            if (observed is not { } status || !status.TryGetProperty("status", out var state)
+                || state.ValueKind != JsonValueKind.String)
+                throw Unavailable();
+            switch (state.GetString())
+            {
+                case "completed": return JsonSerializer.SerializeToElement(new { status = "stored" });
+                case "pending" or "processing": break;
+                default: throw new AscException("hindsight_retain_failed", "Hindsight did not complete the memory write.");
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(250), time, ct);
+        } while (time.GetUtcNow() < expires);
+        return JsonSerializer.SerializeToElement(new { status = "queued" });
+    }
+
     public string BankId(Guid installationUid, string scope, Guid storeUid)
     {
         var coordinates = JsonSerializer.SerializeToUtf8Bytes(new { installationUid, scope, storeUid });
+        return "agentstration-" + Sign(coordinates)[..40];
+    }
+
+    private string Sign(string value) => Sign(Encoding.UTF8.GetBytes(value));
+
+    private string Sign(byte[] value)
+    {
         var key = Convert.FromBase64String(options.Value.BankIdentityKey);
-        try { return "agentstration-" + Convert.ToHexStringLower(HMACSHA256.HashData(key, coordinates))[..40]; }
+        try { return Convert.ToHexStringLower(HMACSHA256.HashData(key, value)); }
         finally { CryptographicOperations.ZeroMemory(key); }
     }
 
@@ -131,12 +182,13 @@ public sealed class HindsightBankClient(IHttpClientFactory clients, IOptions<Hin
         result.ValueKind == JsonValueKind.Object && result.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String
         ? text.GetString()! : throw Unavailable();
 
-    private static async Task<JsonElement?> SendAsync(Session session, HttpMethod method, string path, JsonElement? body, CancellationToken ct)
+    private static async Task<JsonElement?> SendAsync(Session session, HttpMethod method, string path, JsonElement? body, CancellationToken ct, string? creationProof = null)
     {
         try
         {
             using var message = new HttpRequestMessage(method, new Uri(session.Endpoint, path));
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.Token);
+            if (creationProof is not null) message.Headers.Add(HindsightContracts.BankCreationHeader, creationProof);
             if (body is { } content) message.Content = JsonContent.Create(content);
             using var response = await session.Http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
             if (response.StatusCode == HttpStatusCode.NotFound) return null;

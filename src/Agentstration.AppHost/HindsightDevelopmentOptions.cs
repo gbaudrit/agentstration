@@ -5,6 +5,7 @@ namespace Agentstration.AppHost;
 public sealed record HindsightDevelopmentOptions(Uri? ExternalEndpoint, bool Bootstrap, string LlmProvider, bool ReflectEnabled, int Port, int ExtensionPort)
 {
     public const string BootstrapProfile = "hindsight-development";
+    public const string MemoryBootstrapProfile = "hindsight-memory-development";
     public bool Managed => ExternalEndpoint is null;
 
     public static HindsightDevelopmentOptions? Read(IConfiguration configuration)

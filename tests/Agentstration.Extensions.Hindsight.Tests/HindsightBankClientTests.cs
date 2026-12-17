@@ -122,6 +122,78 @@ public sealed class HindsightBankClientTests
         Assert.AreEqual(before, remote.BankRequests);
     }
 
+    [TestMethod]
+    public void ManagedRetainAddsAStoreTypeWithoutChangingTheRecallContract()
+    {
+        var baseline = HindsightContracts.CreateManifest(reflectEnabled: false);
+        var managed = HindsightContracts.CreateManifest(reflectEnabled: false, retainEnabled: true);
+        Assert.IsEmpty(AepDescriptorValidator.Validate(managed));
+        var recall = baseline.Contributions.StoreTypes!.Single();
+        var retained = managed.Contributions.StoreTypes!.Single(type => type.Id == recall.Id);
+        Assert.AreEqual(AepStoreTypeProtocol.Digest(recall.Versions.Single()), AepStoreTypeProtocol.Digest(retained.Versions.Single()));
+        var memory = managed.Contributions.StoreTypes!.Single(type => type.Id != recall.Id).Versions.Single();
+        CollectionAssert.AreEquivalent(new[] { HindsightContracts.Recall, HindsightContracts.Retain },
+            memory.NativeOperations.Select(operation => operation.Operation).ToArray());
+    }
+
+    [TestMethod]
+    public async Task ReplayedRetainUsesOneDocumentInTheSameBankThatRecallReads()
+    {
+        using var remote = new ProviderStub { LoseFirstRetainResponse = true };
+        var client = Client(remote);
+        var target = Request();
+        var ready = await client.EnsureAsync(target, default);
+        var request = Select(target, HindsightContracts.Retain, ready.Locator, Guid.NewGuid());
+        var arguments = JsonSerializer.SerializeToElement(new { text = "A persistent test preference" });
+
+        await Assert.ThrowsExactlyAsync<AscException>(() => client.RetainAsync(request, arguments, default).AsTask());
+        var result = await Client(remote).RetainAsync(request, arguments, default);
+        Assert.AreEqual("stored", result.GetProperty("status").GetString());
+        Assert.AreEqual(1, result.EnumerateObject().Count());
+        Assert.AreEqual(1, remote.Documents);
+        Assert.AreEqual(2, remote.RetainRequests);
+
+        var query = JsonSerializer.SerializeToElement(new { query = "preference" });
+        var recall = await client.ReadAsync(Select(target, HindsightContracts.Recall, ready.Locator), query, default);
+        Assert.AreEqual("A persistent test preference", recall.GetProperty("text").GetString());
+        var other = Request();
+        var otherBank = await client.EnsureAsync(other, default);
+        var isolated = await client.ReadAsync(Select(other, HindsightContracts.Recall, otherBank.Locator), query, default);
+        Assert.AreEqual("", isolated.GetProperty("text").GetString());
+    }
+
+    [TestMethod]
+    public async Task RetainRequiresAnOperationIdentityAndNeverCreatesAMissingBank()
+    {
+        using var remote = new ProviderStub();
+        var client = Client(remote);
+        var target = Request();
+        var coordinates = target.OperationSelection!.Target!;
+        var locator = client.BankId(coordinates.InstallationUid, coordinates.OwningScope, coordinates.StoreUid);
+        var arguments = JsonSerializer.SerializeToElement(new { text = "Test" });
+
+        await Assert.ThrowsExactlyAsync<AscException>(() =>
+            client.RetainAsync(Select(target, HindsightContracts.Retain, locator), arguments, default).AsTask());
+        Assert.AreEqual(0, remote.BankRequests);
+        await Assert.ThrowsExactlyAsync<AscException>(() =>
+            client.RetainAsync(Select(target, HindsightContracts.Retain, locator, Guid.NewGuid()), arguments, default).AsTask());
+        Assert.AreEqual(0, remote.Creations);
+        Assert.AreEqual(0, remote.RetainRequests);
+    }
+
+    private static AepStorageBindingRequest Select(AepStorageBindingRequest request, string operation, string? locator,
+        Guid? operationUid = null) =>
+        request with
+        {
+            OperationSelection = request.OperationSelection! with
+            {
+                Use = AepStorageOperationUse.StoreUse,
+                Operation = operation,
+                Target = request.OperationSelection.Target! with { Locator = locator },
+                OperationUid = operationUid
+            }
+        };
+
     private static HindsightBankClient Client(ProviderStub remote) =>
         new(new RecordingHttpClientFactory(remote), Options.Create(new HindsightSettings
         {
@@ -152,11 +224,16 @@ public sealed class HindsightBankClientTests
     private sealed class ProviderStub : HttpMessageHandler
     {
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> allocations = new(StringComparer.Ordinal);
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Bank, Guid Document), string> documents = new();
         private int bankRequests;
+        private int retainRequests;
         public int Creations => allocations.Count;
+        public int Documents => documents.Count;
+        public int RetainRequests => Volatile.Read(ref retainRequests);
         public int BankRequests => Volatile.Read(ref bankRequests);
         public string Version { get; set; } = HindsightContracts.SupportedApiVersion;
         public bool LoseFirstCreateResponse { get; init; }
+        public bool LoseFirstRetainResponse { get; init; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -169,8 +246,32 @@ public sealed class HindsightBankClientTests
             if (request.Method == HttpMethod.Put)
             {
                 Assert.AreEqual("{}", await request.Content!.ReadAsStringAsync(ct));
+                Assert.AreEqual(64, request.Headers.GetValues(HindsightContracts.BankCreationHeader).Single().Length);
                 if (allocations.TryAdd(bankId, 0) && LoseFirstCreateResponse) throw new HttpRequestException("Response was lost.");
             }
+            if (request.Method == HttpMethod.Post && segments.Length == 5 && segments[4] == "memories")
+            {
+                Assert.IsTrue(allocations.ContainsKey(bankId));
+                Assert.IsFalse(request.Headers.Contains(HindsightContracts.BankCreationHeader));
+                var number = Interlocked.Increment(ref retainRequests);
+                var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                var operation = body.GetProperty("operation_id").GetGuid();
+                var item = body.GetProperty("items").EnumerateArray().Single();
+                Assert.AreEqual(operation, item.GetProperty("document_id").GetGuid());
+                Assert.IsTrue(body.GetProperty("async").GetBoolean());
+                documents.TryAdd((bankId, operation), item.GetProperty("content").GetString()!);
+                if (number == 1 && LoseFirstRetainResponse) throw new HttpRequestException("Response was lost.");
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { bank_id = bankId, success = true, operation_id = operation }) };
+            }
+            if (segments.Length == 6 && segments[4] == "operations")
+                return documents.ContainsKey((bankId, Guid.Parse(segments[5])))
+                    ? new(HttpStatusCode.OK) { Content = JsonContent.Create(new { status = "completed" }) }
+                    : new(HttpStatusCode.NotFound);
+            if (segments.Length == 6 && segments[5] == "recall")
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new
+                {
+                    results = documents.Where(item => item.Key.Bank == bankId).Select(item => new { text = item.Value }).ToArray()
+                }) };
             return allocations.ContainsKey(bankId)
                 ? new(HttpStatusCode.OK) { Content = JsonContent.Create(new { bank_id = bankId, overrides = new { } }) }
                 : new(HttpStatusCode.NotFound);

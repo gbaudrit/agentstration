@@ -3,7 +3,7 @@
 Apply **Nantes - RSS, OpenAPI and Knowledge** (`rss-2-0-complete`) at Instance
 scope in **System → Bootstrap profiles**. The profile installs both Data Sources,
 their Stores and Queries, the **Nantes - Alertes et actualités** Knowledge
-definition and its local binding, and the **Nantes - Assistant de veille** Agent.
+definition and its local binding, and the **Nantes - Assistant de veille avec mémoire** Agent.
 
 ## Start the development services
 
@@ -24,8 +24,12 @@ dotnet run --project src/Agentstration.AppHost --launch-profile https-Nantes
 This opt-in Development profile enables Hindsight, OpenAPI and PostgreSQL
 document support. It authorizes the Nantes OpenAPI host and enrolls the local
 extensions at Instance scope over SharedKeyFile. It also starts a Worker and
-publishes `hindsight-recall@1.0.0`. Wait for the PostgreSQL, OpenAPI and Ollama
-extensions to finish enrollment before applying the Nantes profile.
+publishes `hindsight-recall@1.0.0` and `hindsight-memory@1.0.0`. Wait for PostgreSQL,
+OpenAPI and Ollama enrollment before applying the Nantes profile. If the
+installation already completed initial Bootstrap, apply `hindsight-development`
+and then `hindsight-memory-development` in the Instance context before reapplying
+`rss-2-0-complete`. Use the managed Hindsight server from the updated AppHost so the
+bank creation validator is active.
 
 For this Development profile, the PostgreSQL role needs permission to create
 the `asc_jsonb` layout. It allows plain PostgreSQL connections on loopback.
@@ -45,17 +49,23 @@ for your environment.
 2. Run an acquisition for **Actualités RSS 2.0** and **Nantes - Alertes
    Métropole**. Their records are published in separate PostgreSQL Stores, in
    `RssItems` and `NantesAlerts` respectively. The producer bindings configure
-   a one-hour freshness window and on-demand refresh.
+   a one-hour freshness window and on-demand refresh. RSS stores only `title`,
+   `description`, `link` and `publishedAt`.
 3. In **Connaissances**, open **Nantes - Alertes et actualités** and its
    `1.0.0` publication. The local binding selects the published `get` Query
    Tool for each unit. The Agent receives `nantes_alertes_query` and
    `nantes_actualites_query` through that binding.
-4. In the Instance context, open **Agents → Nantes - Assistant de veille → Run**.
+4. In the Instance context, open **Agents → Nantes - Assistant de veille avec mémoire → Run**.
    Ask for recent official alerts or news. The first run also resolves a durable
    private Hindsight Store for the current initiator. Subsequent runs by that
-   initiator reuse the Store. The Agent can consult it via
-   `nantes_memoire_recall`. A new bank starts empty. The Hindsight profile
-   exposes recall as a governed read.
+   initiator reuse the Store. Ask the Agent to remember a preference with
+   `nantes_memoire_retain`, then ask for it in another run using
+   `nantes_memoire_recall`. A queued write becomes available after Hindsight processes it.
+
+On reapplication, the profile reuses the PostgreSQL Stores, Data Sources, Knowledge
+and binding. It creates `nantes-veille-memoire` if missing. The earlier
+`nantes-veille` and its read-only bank remain available under their existing
+identity. A write-enabled Store profile is a separate immutable publication.
 
 The Console configuration under `Agentstration:Bootstrap:Parameters` overrides
 these defaults before the first application.

@@ -45,7 +45,7 @@ public sealed partial class StorageAscRemoteAdapter
 
     internal Task<JsonElement> InvokeStoreOperationAsync(StorageRevisionReference storage, StorageResolutionContext consumer,
         AepStoreTypePin type, AepStoreOperationTarget readyTarget, string operation, string? profile, string? profileVersion,
-        string expectedMappingDigest, JsonElement arguments, CancellationToken cancellationToken)
+        string expectedMappingDigest, JsonElement arguments, CancellationToken cancellationToken, Guid? operationUid = null)
     {
         AscValidation.Require(!AscStoreLifecycle.IsOperation(operation) && profile != AscStoreLifecycle.Profile,
             "forbidden", "The operation requires Core lifecycle authority.");
@@ -55,7 +55,7 @@ public sealed partial class StorageAscRemoteAdapter
                 AscValidation.Require(AepStoreTypeDescriptorValidator.DigestOperation(profile, mapping) == expectedMappingDigest,
                     "provider_stale", "The admitted Store operation has changed.");
                 return CallNativeAsync(mcp, mapping, arguments, ct);
-            }, cancellationToken);
+            }, cancellationToken, operationUid);
     }
 
     private static async Task<JsonElement> CallNativeAsync(McpClient mcp, AepStorageOperationBinding mapping,
@@ -81,7 +81,8 @@ public sealed partial class StorageAscRemoteAdapter
 
     private async Task<T> InvokeProtectedOperationAsync<T>(StorageRevisionReference storage, StorageResolutionContext consumer,
         string operation, AepStoreTypePin? storeType, AepStoreOperationTarget? target, string? profile, string? profileVersion,
-        Func<McpClient, AepStorageOperationBinding, CancellationToken, Task<T>> invoke, CancellationToken cancellationToken)
+        Func<McpClient, AepStorageOperationBinding, CancellationToken, Task<T>> invoke, CancellationToken cancellationToken,
+        Guid? operationUid = null)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30), clock);
         using var call = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
@@ -134,7 +135,7 @@ public sealed partial class StorageAscRemoteAdapter
         var selection = new AepStorageOperationSelection(use,
             new(storage.Storage.ScopeRef.Value, storage.StorageUid, storage.Generation, storage.BindingDigest),
             operation, mapping.Mcp.Server, mapping.Mcp.Tool, storeType, target,
-            profile, profileVersion);
+            profile, profileVersion) { OperationUid = operationUid };
         var handles = new List<SecretCapabilityHandle>();
         AepStorageBindingLease? lease = null;
         using var http = transport.CreateConfigurationClient(extension);

@@ -25,5 +25,8 @@ public sealed record AepStorageOperationSelection(AepStorageOperationUse Use, Ae
     string Operation, string Server, string Tool, AepStoreTypePin? StoreType = null,
     AepStoreOperationTarget? Target = null, string? Profile = null, string? ProfileVersion = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? OperationUid { get; init; }
+
     public override string ToString() => "[REDACTED]";
 }
