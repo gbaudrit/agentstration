@@ -270,6 +270,12 @@ else
 
     private async Task CreateAsync(CreationWizardFinish finish)
     {
+        if (!editContext.Validate())
+        {
+            finish.ReturnToStepId = "identity";
+            return;
+        }
+
         await SaveAsync();
         if (saved is null) finish.ReturnToStepId = "units";
     }
