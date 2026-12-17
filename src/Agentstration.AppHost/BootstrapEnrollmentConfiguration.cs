@@ -12,7 +12,9 @@ public static class BootstrapEnrollmentConfiguration
             "Agentstration:Bootstrap",
             "Agentstration:Aep:Enrollment:PairingCodeAllowed",
             "Agentstration:Aep:Enrollment:SharedKeyFileAllowed",
-            "Agentstration:Aep:Enrollment:AutoEnrollmentLevel"
+            "Agentstration:Aep:Enrollment:AutoEnrollmentLevel",
+            "Agentstration:StoreProfileDiscovery:Timeout",
+            "Agentstration:StoreProfileDiscovery:RetryCount"
         })
             foreach (var value in configuration.GetSection(root).AsEnumerable())
                 if (value.Value is not null && !value.Key.StartsWith("Agentstration:Bootstrap:Secrets:", StringComparison.OrdinalIgnoreCase))

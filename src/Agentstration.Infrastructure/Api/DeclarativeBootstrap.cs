@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Agentstration.Aep.Client;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Infrastructure.Bootstrap;
@@ -54,7 +55,7 @@ public sealed partial class DeclarativeBootstrapService(
 
     private async Task<BootstrapCompositionPreview> PreviewPhaseAsync(
         BootstrapProfileSelection selection, BootstrapStartupPhase phase, CancellationToken cancellationToken,
-        IReadOnlyList<string>? startupPaths = null, Guid? actorPrincipalId = null)
+        IReadOnlyList<string>? startupPaths = null, Guid? actorPrincipalId = null, string? startupTargetLevel = null)
     {
         ArgumentNullException.ThrowIfNull(selection);
         BootstrapInputSelectionValidation.Validate(selection.Inputs);
@@ -123,6 +124,14 @@ public sealed partial class DeclarativeBootstrapService(
                         plan.Disposition, deferred ? "bootstrap_validation_after_dependencies" : null, Details: plan.Details)
                     { ValidationDeferred = deferred || resource.Kind == "ConnectedServiceOperationDiscovery" && plan.Disposition == BootstrapResourceDisposition.Create });
                 }
+                catch (AepProtocolException exception) when (startupTargetLevel is not null && exception.Code == "aep_discovery_timeout")
+                {
+                    var id = BootstrapStartupState.ResourceId(startupTargetLevel, profile.Summary.Name, source.Location);
+                    startup?.ObserveOperation(id, "resource_validation", "failed");
+                    startup?.FinishResource(id, "failed", BootstrapFailureDiagnostics.Describe(exception));
+                    startup?.ObserveResource(resource.Kind, resource.Metadata.Name, "failed");
+                    throw;
+                }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
                     resources.Add(new(profile.Summary.Name, source.Location, resource.Kind, resource.Metadata.Name,
@@ -162,7 +171,7 @@ public sealed partial class DeclarativeBootstrapService(
         string? startupTargetLevel = null, bool waitForDependencies = false, Guid? actorPrincipalId = null,
         IReadOnlyList<string>? startupPaths = null)
     {
-        var preview = await PreviewPhaseAsync(selection, phase, cancellationToken, startupPaths, actorPrincipalId);
+        var preview = await PreviewPhaseAsync(selection, phase, cancellationToken, startupPaths, actorPrincipalId, startupTargetLevel);
         if (expectedProfileDigests is not null && !preview.Profiles.Select(profile => profile.Digest)
             .SequenceEqual(expectedProfileDigests, StringComparer.Ordinal))
             return new(preview, [], "The Bootstrap catalog changed after structural preparation.");

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Agentstration.Aep.Client;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Infrastructure;
 
@@ -8,6 +9,20 @@ namespace Agentstration.Web.Tests;
 [TestCategory("Unit")]
 public sealed class BootstrapStartupResourceStateTests
 {
+    [TestMethod]
+    public void AepDescriptorTimeoutIsReportedAsDependencyTimeout()
+    {
+        var state = new BootstrapStartupState();
+        state.Begin();
+        state.MoveTo("resources");
+        state.Fail(new AepProtocolException("aep_discovery_timeout", "Discovery timed out."));
+
+        var failure = state.Read().Failure;
+        Assert.IsNotNull(failure);
+        Assert.AreEqual("timeout", failure.Category);
+        Assert.AreEqual("aep_discovery_timeout", failure.Code);
+    }
+
     [TestMethod]
     public void LaterContributionWaitsKeepTheirReasonsWithoutReplacingTheFirstBlockingResource()
     {

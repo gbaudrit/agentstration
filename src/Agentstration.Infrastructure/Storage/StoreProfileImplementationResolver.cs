@@ -13,7 +13,7 @@ using Agentstration.Tools.Mcp;
 namespace Agentstration.Infrastructure.Storage;
 
 internal sealed class StoreProfileImplementationResolver(IResourceStore resources, IRequestContextScopeFactory scopes,
-    ISecretResolver secrets, AepMcpTransport transport) : IStoreProfileImplementationResolver
+    ISecretResolver secrets, AepMcpTransport transport, StoreProfileDiscoveryOptions discovery) : IStoreProfileImplementationResolver
 {
     private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false });
     private static readonly StoreOperationRequirement[] LocalOperations =
@@ -159,7 +159,8 @@ internal sealed class StoreProfileImplementationResolver(IResourceStore resource
             || !registration.Definition.Enabled || registration.Definition.ExpectedExtensionId != storageType.Governance.Origin.Reference)
             throw new StoreException("store_profile_provider_stale", "The exact Store extension registration is unavailable.", 409);
         var extension = new ResolvedAepExtension(registration, AepExtensionCredentials.Create(registration, secrets));
-        var manifest = await transport.DiscoverAsync(extension, registration.Definition.ExpectedExtensionId, ct);
+        var manifest = await transport.DiscoverAsync(extension, registration.Definition.ExpectedExtensionId, ct,
+            discovery.Timeout, discovery.RetryCount);
         var declared = manifest.Contributions.StorageTypes?.SingleOrDefault(type => type.Id == evidence.ContributionId)?
             .Versions.SingleOrDefault(version => version.Version == evidence.Version);
         if (declared is null || AepStorageProtocol.Digest(declared) != evidence.Digest)

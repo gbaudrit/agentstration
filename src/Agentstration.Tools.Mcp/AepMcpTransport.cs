@@ -21,6 +21,7 @@ public sealed partial class AepMcpTransport(
         ResolvedAepExtension extension,
         string? expectedExtensionId,
         TimeSpan timeout,
+        int timeoutRetryCount,
         CancellationToken cancellationToken)
     {
         if (configurationSynchronizer is not null) await configurationSynchronizer.EnsureAsync(extension.Registration, cancellationToken);
@@ -29,14 +30,26 @@ public sealed partial class AepMcpTransport(
             extension.Registration.Definition.Endpoint,
             extension.AccessTokenProvider,
             timeout);
-        var descriptor = await new AepClient(
+        var client = new AepClient(
             http,
             extension.AccessTokenProvider,
-            expectedExtensionId: expectedExtensionId).DiscoverAsync(cancellationToken);
-        var errors = AepDescriptorValidator.Validate(descriptor);
-        if (errors.Count > 0)
-            throw new AepProtocolException("aep_descriptor_invalid", string.Join(" ", errors));
-        return descriptor;
+            expectedExtensionId: expectedExtensionId);
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                var descriptor = await client.DiscoverAsync(cancellationToken);
+                var errors = AepDescriptorValidator.Validate(descriptor);
+                if (errors.Count > 0)
+                    throw new AepProtocolException("aep_descriptor_invalid", string.Join(" ", errors));
+                return descriptor;
+            }
+            catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && exception.InnerException is TimeoutException)
+            {
+                if (attempt >= timeoutRetryCount)
+                    throw new AepProtocolException("aep_discovery_timeout", "Discovery of the extension's AEP descriptor timed out.", innerException: exception);
+            }
+        }
     }
 
     public async Task<McpClient> ConnectAsync(ResolvedAepExtension extension, AepMcpServerDescriptor server,
