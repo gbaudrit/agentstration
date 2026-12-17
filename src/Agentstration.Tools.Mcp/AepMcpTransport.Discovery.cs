@@ -28,7 +28,7 @@ public sealed partial class AepMcpTransport
         CancellationToken cancellationToken, TimeSpan? timeout = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var effectiveTimeout = descriptorDiscovery?.ResolveTimeout(timeout) ?? timeout ?? AepDiscoveryOptions.DefaultTimeout;
+        var effectiveTimeout = toolDiscovery?.ResolveTimeout(timeout) ?? timeout ?? AepDiscoveryOptions.DefaultTimeout;
         var operation = discoveryOperation.Value;
         if (operation is null || operation.IsDisposed)
             return DiscoverCoreAsync(extension, expectedExtensionId, effectiveTimeout, cancellationToken);

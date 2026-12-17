@@ -22,6 +22,9 @@ public sealed class AepDiscoveryOptions
 /// <summary>Applies an independent per-attempt deadline to read-only AEP descriptor discovery.</summary>
 public sealed class AepDescriptorDiscovery(Func<HttpClient> createClient, AepDiscoveryOptions options)
 {
+    /// <summary>Keeps the discovery policy and uses the caller's HTTP transport.</summary>
+    public AepDescriptorDiscovery WithClientFactory(Func<HttpClient> factory) => new(factory, options);
+
     public TimeSpan ResolveTimeout(TimeSpan? fallback = null) => options.Timeout ?? fallback ?? AepDiscoveryOptions.DefaultTimeout;
 
     public async Task<AepManifest> DiscoverAsync(Uri? endpoint, IAepAccessTokenProvider? credentials,

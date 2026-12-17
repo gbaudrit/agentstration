@@ -83,7 +83,8 @@ public sealed class McpToolCatalogTests
         var registration = Registration();
         var extension = new ResolvedAepExtension(registration, null);
         using var handler = new DescriptorTransport(registration.Definition.ExpectedExtensionId!, timeouts);
-        var policy = new AepDescriptorDiscovery(() => new HttpClient(handler, disposeHandler: false), new() { RetryCount = retries });
+        var policy = new AepDescriptorDiscovery(() => throw new AssertFailedException("Use the Tool transport for discovery."),
+            new() { RetryCount = retries });
         var transport = new AepMcpTransport(handler, NullLoggerFactory.Instance, descriptorDiscovery: policy);
         using var discovery = transport.BeginDiscoveryOperation(default);
 

@@ -14,6 +14,9 @@ public sealed partial class AepMcpTransport(
     ICurrentRequestContext? requestContext = null, IExtensionConfigurationSynchronizer? configurationSynchronizer = null,
     AepDescriptorDiscovery? descriptorDiscovery = null)
 {
+    private readonly AepDescriptorDiscovery? toolDiscovery = descriptorDiscovery?.WithClientFactory(() =>
+        new HttpClient(httpMessageHandlerFactory.CreateHandler(McpToolServiceCollectionExtensions.AepClientName), disposeHandler: false));
+
     public HttpClient CreateConfigurationClient(ResolvedAepExtension extension, TimeSpan? timeout = null) => CreateHttpClient(
         McpToolServiceCollectionExtensions.AepClientName, extension.Registration.Definition.Endpoint,
         extension.AccessTokenProvider, timeout ?? TimeSpan.FromSeconds(30));
@@ -27,9 +30,9 @@ public sealed partial class AepMcpTransport(
         if (configurationSynchronizer is not null) await configurationSynchronizer.EnsureAsync(extension.Registration, cancellationToken);
         var endpoint = extension.Registration.Definition.Endpoint;
         AepManifest descriptor;
-        if (descriptorDiscovery is not null)
+        if (toolDiscovery is not null)
         {
-            descriptor = await descriptorDiscovery.DiscoverAsync(endpoint, extension.AccessTokenProvider, null,
+            descriptor = await toolDiscovery.DiscoverAsync(endpoint, extension.AccessTokenProvider, null,
                 expectedExtensionId, cancellationToken, timeout);
         }
         else
