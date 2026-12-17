@@ -23,10 +23,15 @@ namespace Agentstration.Management.Tests;
 public sealed partial class AepEnrollmentTests
 {
     [TestMethod]
-    public async Task HindsightBootstrapActivatesRecallBeforeValidatingAnAgentsPrivateMemory()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task HindsightBootstrapActivatesTheOperationsRequiredByPrivateMemory(bool managedMemory)
     {
         const string extensionId = "agentstration.extensions.hindsight";
         const string profile = "hindsight-development";
+        const string memoryProfile = "hindsight-memory-development";
+        var profileNames = managedMemory ? new[] { profile, memoryProfile } : [profile];
+        var operations = managedMemory ? new[] { "recall", "retain" } : ["recall"];
         const string registration = "hindsight-extension";
         var catalog = Directory.CreateTempSubdirectory("agentstration-hindsight-bootstrap-");
         try
@@ -35,7 +40,7 @@ public sealed partial class AepEnrollmentTests
             while (repository is not null && !File.Exists(Path.Combine(repository.FullName, "Agentstration.slnx")))
                 repository = repository.Parent;
             Assert.IsNotNull(repository);
-            foreach (var name in new[] { "development", profile })
+            foreach (var name in profileNames.Prepend("development"))
             {
                 var target = catalog.CreateSubdirectory(name);
                 foreach (var file in Directory.EnumerateFiles(Path.Combine(repository.FullName, "deploy", "bootstrap", "profiles", name), "*.yaml"))
@@ -50,7 +55,8 @@ public sealed partial class AepEnrollmentTests
                 .UseSetting("Hindsight:AllowedClients:0", "agentstration-development")
                 .UseSetting("Hindsight:AllowedHosts:0", "hindsight-provider.example")
                 .UseSetting("Hindsight:BankIdentityKey", Convert.ToBase64String(new byte[32]))
-                .UseSetting("Hindsight:ReflectEnabled", "false"));
+                .UseSetting("Hindsight:ReflectEnabled", "false")
+                .UseSetting("Hindsight:RetainEnabled", managedMemory ? "true" : "false"));
             await using var core = EnrollmentFactory(observeStartup: true).WithWebHostBuilder(builder =>
             {
                 builder.UseSetting("Agentstration:Authentication:Mode", "Local");
@@ -60,6 +66,7 @@ public sealed partial class AepEnrollmentTests
                 builder.UseSetting("Agentstration:Bootstrap:Path", catalog.FullName);
                 builder.UseSetting("Agentstration:Bootstrap:InitialBootstrapEnabled", "true");
                 builder.UseSetting("Agentstration:Bootstrap:InitialProfiles:0", "development");
+                if (managedMemory) builder.UseSetting("Agentstration:Bootstrap:InitialProfiles:2", memoryProfile);
                 builder.UseSetting("Agentstration:Bootstrap:InitialProfiles:1", profile);
                 builder.UseSetting("Agentstration:Bootstrap:ExtensionDependencyTimeout", "00:00:45");
                 builder.UseSetting("Agentstration:Bootstrap:Parameters:HindsightEndpoint", "https://hindsight-provider.example/");
@@ -87,14 +94,17 @@ public sealed partial class AepEnrollmentTests
 
             using var system = services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
             var store = services.GetRequiredService<IResourceStore>();
-            var tool = await store.GetExactAsync<ToolResource>(new(ResourceScopeRef.Instance, ResourceNamespace.Default,
-                ToolResourceKinds.Tool, ToolManagementService.ToolResourceName(registration, "recall")), deadline.Token);
-            Assert.IsNotNull(tool);
-            Assert.IsTrue(tool.Value.Definition.Enabled);
-            Assert.AreEqual(2L, tool.Value.Generation);
+            foreach (var operation in operations)
+            {
+                var tool = await store.GetExactAsync<ToolResource>(new(ResourceScopeRef.Instance, ResourceNamespace.Default,
+                    ToolResourceKinds.Tool, ToolManagementService.ToolResourceName(registration, operation)), deadline.Token);
+                Assert.IsNotNull(tool);
+                Assert.IsTrue(tool.Value.Definition.Enabled);
+                Assert.AreEqual(2L, tool.Value.Generation);
+            }
             var profiles = services.GetRequiredService<StoreProfileManagementService>();
             var version = await profiles.GetVersionAsync(ResourceScopeRef.Instance, ResourceNamespace.Default,
-                "hindsight-recall", "1.0.0", deadline.Token);
+                managedMemory ? "hindsight-memory" : "hindsight-recall", "1.0.0", deadline.Token);
             var agent = new AgentResource
             {
                 ApiVersion = "agentstration.io/v1",
@@ -106,17 +116,21 @@ public sealed partial class AepEnrollmentTests
                     Instructions = "Consult memory when needed.",
                     ModelProfile = new("reasoning-default"),
                     PrivateStores = [new(Guid.NewGuid(), "memory", new(null, StoreProfileManagementService.Reference(version.Value),
-                        new(StoreVisibility.Private, StoreLifetime.Durable, InitiatorIsolationMode.PerInitiatorIdentity)), [new("recall")])]
+                        new(StoreVisibility.Private, StoreLifetime.Durable, InitiatorIsolationMode.PerInitiatorIdentity)),
+                        operations.Select(operation => new StoreOperationRequirement(operation)).ToArray())]
                 }
             };
             var actor = await GetBootstrapContextAsync(core);
             var preview = await services.GetRequiredService<IAgentKnowledgeBindingValidator>()
                 .PreviewAsync(agent, ResourceScopeRef.Instance, [], deadline.Token);
-            Assert.AreEqual("memory_recall", preview.KnowledgeTools.Single().Name);
+            CollectionAssert.AreEquivalent(operations.Select(operation => "memory_" + operation).ToArray(),
+                preview.KnowledgeTools.Select(tool => tool.Name).ToArray());
             var bootstrap = services.GetRequiredService<IBootstrapProfileApiService>();
-            var replay = await bootstrap.PreviewAsync(new([profile]), actor.PrincipalId, deadline.Token);
+            var replay = await bootstrap.PreviewAsync(new(profileNames), actor.PrincipalId, deadline.Token);
             Assert.IsTrue(replay.CanApply, string.Join("\n", replay.Resources.Select(item => item.Message)));
-            Assert.AreEqual(BootstrapResourceDisposition.Skip, replay.Resources.Single(item => item.Kind == "StoreToolActivation").Disposition);
+            var activations = replay.Resources.Where(item => item.Kind == "StoreToolActivation").ToArray();
+            Assert.HasCount(operations.Length, activations);
+            Assert.IsTrue(activations.All(item => item.Disposition == BootstrapResourceDisposition.Skip));
         }
         finally { catalog.Delete(recursive: true); }
     }
