@@ -88,8 +88,12 @@ public sealed class HindsightBankClient(IHttpClientFactory clients, IOptions<Hin
 
         var operation = operationUid.ToString("D");
         var result = await SendAsync(session, HttpMethod.Post, BankPath(id) + "/memories",
-            JsonSerializer.SerializeToElement(new { items = new[] { new { content = text, document_id = operation } },
-                @async = true, operation_id = operation }), ct);
+            JsonSerializer.SerializeToElement(new
+            {
+                items = new[] { new { content = text, document_id = operation } },
+                @async = true,
+                operation_id = operation
+            }), ct);
         if (result is not { } accepted || !HasId(accepted, id)
             || !accepted.TryGetProperty("success", out var success) || success.ValueKind != JsonValueKind.True
             || !accepted.TryGetProperty("operation_id", out var acknowledged) || !acknowledged.TryGetGuid(out var received)

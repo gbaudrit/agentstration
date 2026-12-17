@@ -1,6 +1,6 @@
 # Nantes — RSS, OpenAPI and Knowledge
 
-Apply **Nantes - RSS, OpenAPI and Knowledge** (`rss-2-0-complete`) at Instance
+Apply **Nantes - RSS, OpenAPI and Knowledge** (`rss-2-0-complete@1.1.0`) at Instance
 scope in **System → Bootstrap profiles**. The profile installs both Data Sources,
 their Stores and Queries, the **Nantes - Alertes et actualités** Knowledge
 definition and its local binding, and the **Nantes - Assistant de veille avec mémoire** Agent.

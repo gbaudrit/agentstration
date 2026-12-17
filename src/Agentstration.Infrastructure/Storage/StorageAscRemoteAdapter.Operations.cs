@@ -135,7 +135,8 @@ public sealed partial class StorageAscRemoteAdapter
         var selection = new AepStorageOperationSelection(use,
             new(storage.Storage.ScopeRef.Value, storage.StorageUid, storage.Generation, storage.BindingDigest),
             operation, mapping.Mcp.Server, mapping.Mcp.Tool, storeType, target,
-            profile, profileVersion) { OperationUid = operationUid };
+            profile, profileVersion)
+        { OperationUid = operationUid };
         var handles = new List<SecretCapabilityHandle>();
         AepStorageBindingLease? lease = null;
         using var http = transport.CreateConfigurationClient(extension);

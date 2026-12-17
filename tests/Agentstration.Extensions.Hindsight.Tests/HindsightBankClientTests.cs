@@ -268,10 +268,13 @@ public sealed class HindsightBankClientTests
                     ? new(HttpStatusCode.OK) { Content = JsonContent.Create(new { status = "completed" }) }
                     : new(HttpStatusCode.NotFound);
             if (segments.Length == 6 && segments[5] == "recall")
-                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new
+                return new(HttpStatusCode.OK)
                 {
-                    results = documents.Where(item => item.Key.Bank == bankId).Select(item => new { text = item.Value }).ToArray()
-                }) };
+                    Content = JsonContent.Create(new
+                    {
+                        results = documents.Where(item => item.Key.Bank == bankId).Select(item => new { text = item.Value }).ToArray()
+                    })
+                };
             return allocations.ContainsKey(bankId)
                 ? new(HttpStatusCode.OK) { Content = JsonContent.Create(new { bank_id = bankId, overrides = new { } }) }
                 : new(HttpStatusCode.NotFound);
