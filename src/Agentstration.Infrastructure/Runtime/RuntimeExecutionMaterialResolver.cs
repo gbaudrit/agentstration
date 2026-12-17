@@ -1,8 +1,10 @@
 using System.Text.Json;
 using Agentstration.Agents;
+using Agentstration.DataSources;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Knowledge;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -114,8 +116,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         using var scope = runtimeScopes.Enter(operating);
         var resolved = await ResolveAgentAsync(stored.Value.Properties.Agent, cancellationToken);
         var agent = await CreateAgentMaterialAsync("agent", resolved, cancellationToken);
-        if (knowledge is not null)
-            agent = await knowledge.ResolveAsync(assignment, stored.Value.Id, operating.AccessScopeRef, agent, origin, cancellationToken);
+        agent = await ResolveKnowledgeAsync(assignment, stored.Value.Id, operating.AccessScopeRef, agent, origin, cancellationToken);
         var directOutput = FlowDataContracts.AgentOutput(null, agent.ParticipantId, assignment.TargetRunId,
             $"agent:{agent.AgentNamespace}/{agent.AgentName}@{agent.Generation}/output", agent.OutputSchema, agent.OutputContract, null, agent.InputSchema);
         agent = agent with { Instructions = FlowDataContracts.AgentInstructions(agent.Instructions, agent.InputSchema, directOutput, null) };
@@ -246,8 +247,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         for (var index = 0; index < resolvedAgents.Count; index++)
         {
             var material = resolvedAgents[index];
-            if (knowledge is not null)
-                material = await knowledge.ResolveAsync(assignment, run.Id, operating.AccessScopeRef, material, run.VerifiedOrigin, cancellationToken);
+            material = await ResolveKnowledgeAsync(assignment, run.Id, operating.AccessScopeRef, material, run.VerifiedOrigin, cancellationToken);
             ResolvedDataContract? responseContract = null;
             try
             {
@@ -451,6 +451,30 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         catch (RuntimeAgentResolutionException exception)
         {
             throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+        }
+    }
+
+    private async Task<RuntimeExecutionAgentMaterial> ResolveKnowledgeAsync(RuntimeWorkerAssignment assignment, string runId,
+        ResourceScopeRef consumer, RuntimeExecutionAgentMaterial agent, ExecutionOriginEvidence? origin, CancellationToken cancellationToken)
+    {
+        if (knowledge is null) return agent;
+        try
+        {
+            return await knowledge.ResolveAsync(assignment, runId, consumer, agent, origin, cancellationToken);
+        }
+        catch (DataSourceAcquisitionException exception) when (exception.Code == "data_source_context_required")
+        {
+            throw new RuntimeExecutionMaterialException(exception.Code,
+                "The agent cannot prepare its data source because this execution has no operational workspace.");
+        }
+        catch (AgentDefinitionValidationException exception)
+        {
+            throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+        }
+        catch (Exception exception) when (exception is AuthorizationDeniedException or ResourceScopeAccessDeniedException)
+        {
+            throw new RuntimeRunValidationException("runtime_run_authorization_denied",
+                "The principal is no longer authorized to access the information required by this execution.");
         }
     }
 

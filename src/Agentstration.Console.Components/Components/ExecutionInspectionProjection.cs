@@ -294,6 +294,8 @@ public static class ExecutionInspectionProjection
         JsonElement? payload = null;
         if (entry.ModelCall is { } model) payload = JsonSerializer.SerializeToElement(model, ActivityJson);
         else if (entry.ToolCall is { } tool) payload = JsonSerializer.SerializeToElement(new { ToolName = tool.Name, tool.AgentName });
+        else if (type == FlowRunEventType.FlowRunFailed && run.Status.ErrorCode is { Length: > 0 } code)
+            payload = JsonSerializer.SerializeToElement(new { errorCode = code, message = run.Status.Error ?? entry.Content }, ActivityJson);
         else if ((entry.Content ?? (entry.Kind == RuntimeRunEventKind.RunCompleted ? run.Status.Error : null)) is { } content)
             payload = JsonSerializer.SerializeToElement(content);
         return new FlowRunEvent(entry.ScopeRef, entry.RunId, entry.Sequence, type.Value, run.Properties.Agent.ResourceId, payload, entry.Timestamp);

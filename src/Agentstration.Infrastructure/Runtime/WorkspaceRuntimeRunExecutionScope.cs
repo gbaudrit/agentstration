@@ -52,12 +52,15 @@ public sealed class WorkspaceRuntimeRunExecutionScope(
 
     public IDisposable Enter(RuntimeRunScope scope)
     {
+        var operational = new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value,
+            ExecutionDelegationPolicy.Restriction(scope.Delegation));
         return scope.AccessScopeRef.Kind switch
         {
+            ResourceScopeKind.Instance when scope.ScopeRef.Kind == ResourceScopeKind.Workspace => scopeFactory.PushInstance(operational),
+            ResourceScopeKind.Tenant when scope.ScopeRef.Kind == ResourceScopeKind.Workspace => scopeFactory.PushTenantAdministration(operational),
             ResourceScopeKind.Instance => scopeFactory.PushSystem(),
             ResourceScopeKind.Tenant => scopeFactory.PushTenant(scope.PrincipalId, scope.TenantId),
-            ResourceScopeKind.Workspace => scopeFactory.Push(new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value,
-                ExecutionDelegationPolicy.Restriction(scope.Delegation))),
+            ResourceScopeKind.Workspace => scopeFactory.Push(operational),
             _ => throw Denied()
         };
     }
