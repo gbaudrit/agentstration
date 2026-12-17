@@ -24,6 +24,10 @@ public sealed class KnowledgeDefinitionsApiClient(HttpClient http)
     public Task<ResourceSnapshot<KnowledgeVersionResource>> PublishAsync(ScopedResourceAddress address, string version, string etag,
         CancellationToken ct) => SendAsync<KnowledgeVersionResource>(HttpMethod.Post, Path(address, version), null, etag, ct);
 
+    public Task<PagedResponse<KnowledgeVersionResource>> ListVersionsAsync(ScopedResourceAddress address, int skip, int take,
+        CancellationToken ct) => ApiResponse.ReadAsync<PagedResponse<KnowledgeVersionResource>>(http,
+            $"api/knowledge/{Uri.EscapeDataString(address.Name)}/versions?scopeRef={Uri.EscapeDataString(address.ScopeRef.Value)}&resourceNamespace={Uri.EscapeDataString(address.Namespace.Value)}&skip={skip}&take={take}", ct);
+
     public Task<ResourceSnapshot<KnowledgeVersionResource>> ReadVersionAsync(ScopedResourceAddress address, string version, CancellationToken ct) =>
         SendAsync<KnowledgeVersionResource>(HttpMethod.Get, Path(address, version), null, null, ct);
 

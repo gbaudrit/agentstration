@@ -18,7 +18,10 @@ public sealed record KnowledgeUnitDefinition(string Key, string Description, boo
 public sealed record KnowledgeDefinition(string DisplayName, IReadOnlyList<KnowledgeUnitDefinition> Units, string? Description = null, bool Enabled = true);
 public sealed record KnowledgeUnit(Guid Uid, KnowledgeUnitDefinition Definition);
 public sealed record CreateKnowledgeRequest(string Name, KnowledgeDefinition Definition, ResourceScopeRef? ScopeRef = null,
-    ResourceNamespace? Namespace = null);
+    ResourceNamespace? Namespace = null)
+{
+    public IReadOnlyDictionary<string, string>? Tags { get; init; }
+}
 
 public sealed record KnowledgeResource : Resource
 {

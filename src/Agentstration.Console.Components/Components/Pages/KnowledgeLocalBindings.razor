@@ -6,12 +6,15 @@
 @inject KnowledgeDefinitionsApiClient Client
 @inject IStoresClient Stores
 @inject IDataSourcesClient Sources
+@inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Localizer
 
 <FormSection Title="@T("Title")">
     @if (error is not null) { <p role="alert">@error</p> }
-    <FormField Label="@T("Name")"><ClearableText @bind-Value="name" @bind-Value:after="Reset" Disabled="@busy" /></FormField>
-    <button type="button" class="button-secondary" disabled="@(busy || string.IsNullOrWhiteSpace(name))" @onclick="ReadAsync">@T("Read")</button>
+    @if (Existing is null)
+    {
+        <FormField Label="@T("Name")" Required><ClearableText @bind-Value="name" @bind-Value:after="Reset" Disabled="@busy" /></FormField>
+    }
     <FormGrid>
         <FormField Label="@T("Isolation")">
             <ClearableSelect TValue="InitiatorIsolationMode" @bind-Value="isolation" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)">
@@ -35,13 +38,29 @@
     {
         <FormSection @key="draft.Unit.Uid" Title="@draft.Unit.Definition.Key">
             <p>@draft.Unit.Definition.Description</p>
+            @if (draft.Saved?.DataSource is { } sourceReference)
+            {
+                <a class="resource-name-link" href="@ResourceLink("/data-sources", sourceReference.Address)">@sourceReference.Address.Name</a>
+            }
+            @if (draft.Saved?.ExistingStore is { } storeReference)
+            {
+                <a class="resource-name-link" href="@ResourceLink("/stores", storeReference.Address)">@storeReference.Address.Name</a>
+            }
             <FormGrid>
                 <FormField Label="@T("Target")">
                     <ClearableSelect TValue="Guid?" @bind-Value="draft.Target" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)">
                         <option value="">@T("Unbound")</option>
                         @if (draft.Saved?.StoreProfile is { } retained)
                         {
-                            <option value="@retained.Uid">@T("RetainedProfile")</option>
+                            <option value="@retained.Uid">@T("RetainedProfile") · @retained.Address.Name</option>
+                        }
+                        @if (draft.Saved?.DataSource is { } currentSource && !sources.Any(source => source.Uid == currentSource.Uid))
+                        {
+                            <option value="@currentSource.Uid">@T("DataSource") · @currentSource.Address.Name</option>
+                        }
+                        @if (draft.Saved?.ExistingStore is { } currentStore && !stores.Any(store => store.Uid == currentStore.Uid))
+                        {
+                            <option value="@currentStore.Uid">@T("Store") · @currentStore.Address.Name</option>
                         }
                         @foreach (var source in sources)
                         {
@@ -70,10 +89,8 @@
             {
                 @foreach (var operation in draft.Unit.Definition.Requirements.Operations)
                 {
-                    <label class="inline-field">
-                        <input type="checkbox" checked="@draft.Operations.Contains(operation)" disabled="@(busy || !CanEdit)"
-                            @onchange="args => Select(draft, operation, (bool)args.Value!)" /> @operation.Operation
-                    </label>
+                    <ResourceActivationToggle Label="@operation.Operation" Enabled="@draft.Operations.Contains(operation)"
+                        EnabledChanged="value => Select(draft, operation, value)" Disabled="@(busy || !CanEdit)" />
                 }
             }
             @if (status?.Units.SingleOrDefault(unit => unit.UnitUid == draft.Unit.Uid) is { } unitStatus)
@@ -100,7 +117,7 @@
             @foreach (var draft in offer)
             {
                 <FormSection @key="draft" Title="@(draft.Operation.UnitKey + " · " + draft.Operation.Contract.Label)">
-                    <label class="inline-field"><input type="checkbox" @bind="draft.Selected" disabled="@(busy || !CanEdit)" /> @T("IncludeTool")</label>
+                    <ResourceActivationToggle Label="@T("IncludeTool")" @bind-Enabled="draft.Selected" Disabled="@(busy || !CanEdit)" />
                     <FormField Label="@T("ToolName")"><ClearableText @bind-Value="draft.Name" Disabled="@(busy || !CanEdit)" /></FormField>
                     <FormField Label="@T("ToolDescription")"><ClearableText @bind-Value="draft.Description" Disabled="@(busy || !CanEdit)" /></FormField>
                     @if (draft.Operation.Contract.RequiresApproval) { <p>@T("RequiresApproval")</p> }
@@ -123,6 +140,8 @@
     [Parameter, EditorRequired] public KnowledgeVersionResource Publication { get; set; } = null!;
     [Parameter, EditorRequired] public ResourceScopeRef Owner { get; set; }
     [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public KnowledgeBindingResource? Existing { get; set; }
+    [Parameter] public EventCallback<KnowledgeBindingResource> Saved { get; set; }
     private readonly CancellationTokenSource cancellation = new();
     private IReadOnlyList<DataSourceResource> sources = [];
     private IReadOnlyList<StoreResource> stores = [];
@@ -138,21 +157,27 @@
     private bool busy, dirty, rejected;
     private string? error;
     private string T(string key) => Localizer["Bindings." + key].Value;
-    private ScopedResourceAddress Address => new(Owner, Publication.Namespace, KnowledgeKinds.Binding, name.Trim());
+    private string ResourceLink(string collection, ScopedResourceAddress target) =>
+        ResourceOwnershipContext.Resource(Services, collection, target.Name, target.Namespace, target.ScopeRef);
+    private ScopedResourceAddress Address => Existing is { } binding ? Exact(binding) : new(Owner, Publication.Namespace, KnowledgeKinds.Binding, name.Trim());
     private KnowledgeVersionReference Version => new(Exact(Publication), Publication.Uid, Publication.Digest);
 
     protected override Task OnInitializedAsync() => ExecuteAsync(async ct =>
     {
         drafts = Publication.Units.Select(unit => new UnitDraft(unit)).ToArray();
+        if (Existing is { } existing)
+        {
+            name = existing.Name;
+            await ReadAsync(ct);
+        }
         sources = (await Sources.GetAsync(ct)).Where(source => source.Definition.Enabled).ToArray();
         stores = (await LoadAllAsync(Stores.ListAsync, ct)).Where(store => store.Definition.Enabled
             && store.Status.ProvisioningState == ProvisioningState.Succeeded && store.Provisioning?.Policy?.Visibility != StoreVisibility.Private).ToArray();
         profiles = (await LoadAllAsync(Stores.ListProfilesAsync, ct)).Where(profile => profile.Definition.Enabled).ToArray();
     });
 
-    private Task ReadAsync() => ExecuteAsync(async ct =>
+    private async Task ReadAsync(CancellationToken ct)
     {
-        Reset();
         var found = await Client.GetBindingAsync(Address, ct);
         if (!AcceptBinding(found)) return;
         var definition = found.Value.Definition;
@@ -160,12 +185,12 @@
         contextScope = definition.Policy.ContextScope;
         drafts = Publication.Units.Select(unit => new UnitDraft(unit, definition.Units.SingleOrDefault(item => item.UnitUid == unit.Uid))).ToArray();
         status = await Client.GetBindingStatusAsync(Address, ct);
-    });
+    }
 
     private bool AcceptBinding(ResourceSnapshot<KnowledgeBindingResource> found)
     {
         if (found.Value.Definition.Version != Version || Exact(found.Value) != Address
-            || saved is not null && found.Value.Uid != saved.Value.Uid)
+            || (saved?.Value.Uid ?? Existing?.Uid) is { } uid && found.Value.Uid != uid)
         {
             Reject("PublicationMismatch");
             return false;
@@ -198,7 +223,8 @@
                     with { MinimumRemoval = draft.Unit.Definition.Requirements.MinimumRemoval };
                 units.Add(new(draft.Unit.Uid, operations, StoreProfile: new(Exact(published), published.Uid, published.Digest), StorePolicy: policy));
             }
-            else if (draft.Saved is { } existing && existing.StoreProfile?.Uid == target)
+            else if (draft.Saved is { } existing &&
+                (existing.StoreProfile?.Uid == target || existing.DataSource?.Uid == target || existing.ExistingStore?.Uid == target))
                 units.Add(existing with { Operations = operations });
             else throw new InvalidOperationException("The selected unit target is unavailable.");
         }
@@ -207,6 +233,7 @@
             saved is null ? null : Address, saved?.ETag, ct);
         if (!AcceptBinding(updated)) return;
         status = await Client.GetBindingStatusAsync(Address, ct);
+        await Saved.InvokeAsync(updated.Value);
     });
 
     private Task ReviewAsync() => ExecuteAsync(async ct =>

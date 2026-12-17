@@ -155,4 +155,7 @@
   <data name="Knowledge.Preview" xml:space="preserve"><value>Prévisualiser les Tools</value></data>
   <data name="Knowledge.Loading" xml:space="preserve"><value>Chargement des liaisons de connaissances…</value></data>
   <data name="Knowledge.Empty" xml:space="preserve"><value>Aucune connaissance configurée.</value></data>
+  <data name="Knowledge.Operations" xml:space="preserve"><value>Opérations exposées</value></data>
+  <data name="Knowledge.ChooseOperation" xml:space="preserve"><value>Sélectionner une opération</value></data>
+  <data name="Knowledge.RemoveOperation" xml:space="preserve"><value>Retirer l’opération</value></data>
 </root>

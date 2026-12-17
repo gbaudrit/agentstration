@@ -25,13 +25,22 @@ public sealed partial class KnowledgeDefinitionService(IResourceStore resources,
     {
         ArgumentNullException.ThrowIfNull(request);
         ValidateDefinition(request.Definition);
+        if (request.Tags is { } tags && (tags.Count > 64 || tags.Any(pair =>
+                string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length > 128 || pair.Key.IndexOfAny(['=', '\r', '\n']) >= 0
+                || string.IsNullOrWhiteSpace(pair.Value) || pair.Value.Length > 1024 || pair.Value.IndexOfAny(['\r', '\n']) >= 0)))
+            throw new KnowledgeProjectionException("knowledge_labels_invalid", "Choose valid label keys and values.");
         var target = request.ScopeRef ?? scopes.DefaultScopeRef(KnowledgeKinds.Knowledge);
         var resource = new KnowledgeResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = KnowledgeKinds.Knowledge,
             ScopeRef = target,
-            Metadata = new() { Name = request.Name, Namespace = request.Namespace ?? ResourceNamespace.Default },
+            Metadata = new()
+            {
+                Name = request.Name,
+                Namespace = request.Namespace ?? ResourceNamespace.Default,
+                Tags = request.Tags ?? new Dictionary<string, string>()
+            },
             Definition = request.Definition,
             Generation = 1,
             UnitIdentities = IdentityMap(request.Definition, [])
@@ -99,6 +108,18 @@ public sealed partial class KnowledgeDefinitionService(IResourceStore resources,
                 return Same(previous, publication.Digest);
             }
         }, ct);
+    }
+
+    public async Task<IReadOnlyList<KnowledgeVersionResource>> ListVersionsAsync(
+        ScopedResourceAddress address, int skip, int take, CancellationToken ct)
+    {
+        var definition = (await GetAsync(address, ct)).Value;
+        var versions = await resources.ListExactAsync<KnowledgeVersionResource>(
+            address.ScopeRef, KnowledgeKinds.Version, 0, int.MaxValue, ct);
+        return versions.Select(item => item.Value)
+            .Where(item => item.Knowledge == address && item.KnowledgeUid == definition.Uid)
+            .OrderByDescending(item => item.PublishedAt).ThenBy(item => item.Version, StringComparer.Ordinal)
+            .Skip(skip).Take(take).ToArray();
     }
 
     public async Task<StoredResource<KnowledgeVersionResource>> GetVersionAsync(ScopedResourceAddress address, string version, CancellationToken ct)

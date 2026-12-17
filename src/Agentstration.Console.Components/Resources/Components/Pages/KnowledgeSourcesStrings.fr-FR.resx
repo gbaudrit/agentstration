@@ -253,7 +253,7 @@
   <data name="Definitions.Unit" xml:space="preserve"><value>Unité de connaissance</value></data>
   <data name="Definitions.UnitKey" xml:space="preserve"><value>Clé de l’unité</value></data>
   <data name="Definitions.UnitDescription" xml:space="preserve"><value>Description de l’unité</value></data>
-  <data name="Definitions.Operations" xml:space="preserve"><value>Opérations autorisées, séparées par une virgule</value></data>
+  <data name="Definitions.Operations" xml:space="preserve"><value>Opérations autorisées</value></data>
   <data name="Definitions.UnitRequired" xml:space="preserve"><value>Unité requise</value></data>
   <data name="Definitions.RemoveUnit" xml:space="preserve"><value>Retirer l’unité</value></data>
   <data name="Definitions.AddUnit" xml:space="preserve"><value>Ajouter une unité</value></data>
@@ -308,4 +308,24 @@
   <data name="Definitions.Empty" xml:space="preserve"><value>Aucune définition de connaissances</value></data>
   <data name="Definitions.Units" xml:space="preserve"><value>Unités</value></data>
   <data name="Definitions.Versions" xml:space="preserve"><value>Versions et liaisons</value></data>
+  <data name="Definitions.Review" xml:space="preserve"><value>Vérification</value></data>
+  <data name="Definitions.Required" xml:space="preserve"><value>Requise</value></data>
+  <data name="Definitions.Optional" xml:space="preserve"><value>Facultative</value></data>
+  <data name="Definitions.ChooseOperation" xml:space="preserve"><value>Choisir une opération</value></data>
+  <data name="Definitions.CustomOperation" xml:space="preserve"><value>Opération personnalisée</value></data>
+  <data name="Definitions.AddOperation" xml:space="preserve"><value>Ajouter l’opération</value></data>
+  <data name="Definitions.RemoveOperation" xml:space="preserve"><value>Retirer l’opération</value></data>
+  <data name="Definitions.Operation.query" xml:space="preserve"><value>Interroger les données</value></data>
+  <data name="Definitions.Operation.acquire" xml:space="preserve"><value>Acquérir les données</value></data>
+  <data name="Definitions.Operation.recall" xml:space="preserve"><value>Rechercher des souvenirs</value></data>
+  <data name="Definitions.Operation.retain" xml:space="preserve"><value>Mémoriser une information</value></data>
+  <data name="Definitions.Operation.reflect" xml:space="preserve"><value>Analyser les souvenirs</value></data>
+  <data name="Definitions.PublishedAt" xml:space="preserve"><value>Publication</value></data>
+  <data name="Definitions.Digest" xml:space="preserve"><value>Empreinte</value></data>
+  <data name="Definitions.RefreshVersions" xml:space="preserve"><value>Recharger les versions</value></data>
+  <data name="Definitions.NoVersions" xml:space="preserve"><value>Aucune version publiée</value></data>
+  <data name="Definitions.NoBindings" xml:space="preserve"><value>Aucune liaison pour cette version</value></data>
+  <data name="Definitions.CloseDetails" xml:space="preserve"><value>Fermer les détails</value></data>
+  <data name="Definitions.ReadBinding" xml:space="preserve"><value>Consulter la liaison</value></data>
+  <data name="Definitions.AddBinding" xml:space="preserve"><value>Ajouter une liaison</value></data>
 </root>

@@ -37,6 +37,20 @@ internal static class KnowledgeDefinitionEndpoints
                     http.Request.Headers.IfMatch.FirstOrDefault(), ct), http.Response)))
             .Produces<KnowledgeResource>().WithSummary("Edit a Knowledge definition")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapGet("/{name}/versions", (string scopeRef, string? resourceNamespace, string name, int? skip, int? take,
+            HttpRequest http, KnowledgeDefinitionService service, CancellationToken ct) => KnowledgeProjectionEndpoints.ExecuteAsync(async () =>
+            {
+                var offset = skip ?? 0;
+                var limit = take ?? 50;
+                if (offset < 0 || limit is < 1 or > 100)
+                    throw new KnowledgeProjectionException("knowledge_page_invalid", "The requested Knowledge version page is invalid.");
+                var page = await service.ListVersionsAsync(Address(scopeRef, resourceNamespace, name), offset, limit + 1, ct);
+                var next = page.Count > limit
+                    ? $"{http.Path}?scopeRef={Uri.EscapeDataString(scopeRef)}&resourceNamespace={Uri.EscapeDataString(ResourceNamespace.Parse(resourceNamespace).Value)}&skip={checked(offset + limit)}&take={limit}"
+                    : null;
+                return Results.Ok(new PagedResponse<KnowledgeVersionResource>(page.Take(limit).ToArray(), next));
+            })).Produces<PagedResponse<KnowledgeVersionResource>>().WithSummary("List publications of an exact Knowledge definition")
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPost("/{name}/versions/{version}", (string scopeRef, string? resourceNamespace, string name, string version,
             HttpContext http, KnowledgeDefinitionService service, CancellationToken ct) => KnowledgeProjectionEndpoints.ExecuteAsync(async () =>
                 Result(await service.PublishAsync(Address(scopeRef, resourceNamespace, name), version,

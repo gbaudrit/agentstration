@@ -253,7 +253,7 @@
   <data name="Definitions.Unit" xml:space="preserve"><value>Knowledge unit</value></data>
   <data name="Definitions.UnitKey" xml:space="preserve"><value>Unit key</value></data>
   <data name="Definitions.UnitDescription" xml:space="preserve"><value>Unit description</value></data>
-  <data name="Definitions.Operations" xml:space="preserve"><value>Allowed operations, comma separated</value></data>
+  <data name="Definitions.Operations" xml:space="preserve"><value>Allowed operations</value></data>
   <data name="Definitions.UnitRequired" xml:space="preserve"><value>Required unit</value></data>
   <data name="Definitions.RemoveUnit" xml:space="preserve"><value>Remove unit</value></data>
   <data name="Definitions.AddUnit" xml:space="preserve"><value>Add a unit</value></data>
@@ -308,4 +308,24 @@
   <data name="Definitions.Empty" xml:space="preserve"><value>No knowledge definitions</value></data>
   <data name="Definitions.Units" xml:space="preserve"><value>Units</value></data>
   <data name="Definitions.Versions" xml:space="preserve"><value>Versions and bindings</value></data>
+  <data name="Definitions.Review" xml:space="preserve"><value>Review</value></data>
+  <data name="Definitions.Required" xml:space="preserve"><value>Required</value></data>
+  <data name="Definitions.Optional" xml:space="preserve"><value>Optional</value></data>
+  <data name="Definitions.ChooseOperation" xml:space="preserve"><value>Choose an operation</value></data>
+  <data name="Definitions.CustomOperation" xml:space="preserve"><value>Custom operation</value></data>
+  <data name="Definitions.AddOperation" xml:space="preserve"><value>Add operation</value></data>
+  <data name="Definitions.RemoveOperation" xml:space="preserve"><value>Remove operation</value></data>
+  <data name="Definitions.Operation.query" xml:space="preserve"><value>Query data</value></data>
+  <data name="Definitions.Operation.acquire" xml:space="preserve"><value>Acquire data</value></data>
+  <data name="Definitions.Operation.recall" xml:space="preserve"><value>Recall memories</value></data>
+  <data name="Definitions.Operation.retain" xml:space="preserve"><value>Remember information</value></data>
+  <data name="Definitions.Operation.reflect" xml:space="preserve"><value>Reflect on memories</value></data>
+  <data name="Definitions.PublishedAt" xml:space="preserve"><value>Published</value></data>
+  <data name="Definitions.Digest" xml:space="preserve"><value>Digest</value></data>
+  <data name="Definitions.RefreshVersions" xml:space="preserve"><value>Reload versions</value></data>
+  <data name="Definitions.NoVersions" xml:space="preserve"><value>No published versions</value></data>
+  <data name="Definitions.NoBindings" xml:space="preserve"><value>No bindings for this version</value></data>
+  <data name="Definitions.CloseDetails" xml:space="preserve"><value>Close details</value></data>
+  <data name="Definitions.ReadBinding" xml:space="preserve"><value>Open binding</value></data>
+  <data name="Definitions.AddBinding" xml:space="preserve"><value>Add binding</value></data>
 </root>

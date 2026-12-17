@@ -29,7 +29,7 @@ public sealed class KnowledgeSelectionTests
         var navigation = context.Services.GetRequiredService<NavigationManager>();
         navigation.NavigateTo($"/knowledge/definitions/{api.Alpha.Name}?uid={api.Alpha.Uid:D}#versions");
         var page = context.Render<KnowledgeDefinitionDetails>(parameters => parameters.Add(c => c.Name, api.Alpha.Name));
-        await page.FindAll("button").Single(button => button.TextContent == "Read version").ClickAsync(new());
+        await page.FindAll("button").Single(button => button.TextContent == "Open binding").ClickAsync(new());
         Assert.HasCount(1, page.FindComponents<KnowledgeLocalBindings>());
 
         api.BravoResponse = Task.FromResult(status is HttpStatusCode.OK
@@ -84,23 +84,21 @@ public sealed class KnowledgeSelectionTests
     [DataRow("address", "en-US", "does not match")]
     [DataRow("uid", "fr-FR", "ne correspond pas")]
     [DataRow("digest", "en-US", "does not match")]
-    public async Task OnlyTheExactPublicationCanSupplyBindingReadinessAndToolOffers(string difference, string culture, string message)
+    public void OnlyTheExactPublicationCanSupplyBindingReadinessAndToolOffers(string difference, string culture, string message)
     {
         using var locale = new TestCultureScope(culture);
         using var api = new KnowledgeApi();
         using var context = Console(api);
-        var component = RenderBindings(context, api);
         api.BindingVersion = difference switch
         {
             "address" => api.Version with { Address = api.Version.Address with { Name = "bravo-v1" } },
             "uid" => api.Version with { Uid = Guid.NewGuid() },
             _ => api.Version with { Digest = "other-digest" }
         };
-        await ReadBindingAsync(component);
+        var component = RenderBindings(context, api);
         StringAssert.Contains(component.Find("[role=alert]").TextContent, message);
         Assert.IsEmpty(component.FindAll("[role=status]"));
         Assert.AreEqual(0, api.StatusReads);
-        Assert.HasCount(1, component.FindAll("button.button-secondary"));
         Assert.IsTrue(component.Find("button.button-primary").HasAttribute("disabled"));
         Assert.IsEmpty(api.Writes);
     }
@@ -112,7 +110,6 @@ public sealed class KnowledgeSelectionTests
         using var api = new KnowledgeApi();
         using var context = Console(api);
         var component = RenderBindings(context, api);
-        await ReadBindingAsync(component);
         await component.FindAll("button").Single(item => item.TextContent == "Review Tool offer").ClickAsync(new());
         Assert.Contains("Publish Tool offer", component.Markup);
         api.OtherPreview = true;
@@ -129,7 +126,6 @@ public sealed class KnowledgeSelectionTests
         using var api = new KnowledgeApi();
         using var context = Console(api);
         var component = RenderBindings(context, api);
-        await ReadBindingAsync(component);
         await component.FindAll("button").Single(item => item.TextContent == "Review Tool offer").ClickAsync(new());
         await component.FindAll("button").Single(item => item.TextContent == "Publish Tool offer").ClickAsync(new());
         Assert.AreEqual(("/api/knowledge-bindings/local/tool-offers", "\"binding\""), api.Writes.Single());
@@ -156,13 +152,7 @@ public sealed class KnowledgeSelectionTests
 
     private static IRenderedComponent<KnowledgeLocalBindings> RenderBindings(BunitContext context, KnowledgeApi api) =>
         context.Render<KnowledgeLocalBindings>(p => p.Add(v => v.Owner, ResourceScopeRef.Instance)
-            .Add(v => v.CanEdit, true).Add(v => v.Publication, api.Publication));
-
-    private static async Task ReadBindingAsync(IRenderedComponent<KnowledgeLocalBindings> component)
-    {
-        await component.Find("input[type=text]").InputAsync(new() { Value = "local" });
-        await component.Find("button.button-secondary").ClickAsync(new());
-    }
+            .Add(v => v.CanEdit, true).Add(v => v.Publication, api.Publication).Add(v => v.Existing, api.VisibleBinding));
 
     private static HttpResponseMessage Reply<T>(T value, string etag = "binding") => new(HttpStatusCode.OK)
     {
@@ -198,6 +188,17 @@ public sealed class KnowledgeSelectionTests
             Units = [new(Guid.NewGuid(), Alpha.Definition.Units.Single())]
         };
 
+        public KnowledgeBindingResource VisibleBinding => new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeKinds.Binding,
+            Uid = bindingUid,
+            Metadata = new() { Name = "local" },
+            ScopeRef = ResourceScopeRef.Instance,
+            Generation = 1,
+            Definition = new(Version, new(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.None), [])
+        };
+
         private static KnowledgeResource Definition(string name) => new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -218,19 +219,15 @@ public sealed class KnowledgeSelectionTests
             {
                 "/api/knowledge" => Reply(new PagedResponse<KnowledgeResource>([Alpha, Bravo], null)),
                 "/api/knowledge/alpha" => Reply(Alpha, "alpha"),
+                "/api/knowledge/alpha/versions" => Reply(new PagedResponse<KnowledgeVersionResource>([Publication], null)),
                 "/api/knowledge/alpha/versions/1.0.0" => Reply(Publication),
                 "/api/datasources" => Reply(Array.Empty<DataSourceResource>()),
                 "/api/stores" => Reply(new PagedResponse<StoreResource>([], null)),
                 "/api/store-profiles" => Reply(new PagedResponse<StoreProfileDefinitionResource>([], null)),
-                "/api/knowledge-bindings/local" => Reply(new KnowledgeBindingResource
+                "/api/knowledge-bindings" => Reply(new PagedResponse<KnowledgeBindingResource>([VisibleBinding], null)),
+                "/api/knowledge-bindings/local" => Reply(VisibleBinding with
                 {
-                    ApiVersion = ResourceApiVersions.CoreV1,
-                    Kind = KnowledgeKinds.Binding,
-                    Uid = bindingUid,
-                    Metadata = new() { Name = "local" },
-                    ScopeRef = ResourceScopeRef.Instance,
-                    Generation = 1,
-                    Definition = new(BindingVersion ?? Version, new(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.None), [])
+                    Definition = VisibleBinding.Definition with { Version = BindingVersion ?? Version }
                 }),
                 "/api/knowledge-bindings/local/readiness" => Reply(new KnowledgeBindingStatus(true, [])),
                 "/api/knowledge-bindings/local/tool-offers/preview" => Reply(new KnowledgeToolOfferProposal(

@@ -29,19 +29,44 @@
                         @foreach (var value in available) { <option value="@value.Uid">@value.Namespace/@value.Name</option> }
                     </ClearableSelect>
                 </FormField>
-                <label class="inline-field"><input type="checkbox" checked="@requirement.Required" disabled="@(ReadOnly || busy)"
-                    @onchange="args => ChangeAsync(position, requirement with { Required = (bool)args.Value! })" /> @T("Required")</label>
+                <ResourceActivationToggle Label="@T("Required")" Enabled="requirement.Required" Disabled="@(ReadOnly || busy)"
+                    EnabledChanged="value => ChangeAsync(position, requirement with { Required = value })" />
             </FormGrid>
             @if (offer is not null)
             {
-                @foreach (var operation in offer.Operations)
+                @foreach (var group in offer.Operations.GroupBy(operation => operation.UnitKey, StringComparer.Ordinal))
                 {
-                    var selection = new RuntimeKnowledgeOperationSelection(operation.UnitUid, operation.Name);
-                    <label class="inline-field">
-                        <input type="checkbox" checked="@(requirement.Operations?.Contains(selection) == true)" disabled="@(ReadOnly || busy)"
-                            @onchange="args => SelectToolAsync(position, requirement, selection, (bool)args.Value!)" />
-                        @operation.UnitKey · @operation.Name
-                    </label>
+                    var operations = group.ToArray();
+                    var selected = operations.Where(operation => IsSelected(requirement, operation)).ToArray();
+                    <FormSection @key="group.Key" Title="@group.Key">
+                        @if (!ReadOnly)
+                        {
+                            <FormField Label="@T("Operations")">
+                                <ClearableSelect TValue="string" Value="@string.Empty" Disabled="@busy"
+                                    ValueChanged="value => SelectOfferAsync(position, requirement, operations, value)">
+                                    <option value="">@T("ChooseOperation")</option>
+                                    @foreach (var operation in operations.Where(operation => !IsSelected(requirement, operation)))
+                                    {
+                                        <option value="@operation.Name">@operation.Name</option>
+                                    }
+                                </ClearableSelect>
+                            </FormField>
+                        }
+                        @if (selected.Length > 0)
+                        {
+                            <CollectionView TItem="KnowledgeUnitToolOffer" Items="selected" Compact ShowViewSwitch="false" IdentityLabel="@T("Operations")" InformationLabels="@(Array.Empty<string>())">
+                                <Identity Context="operation"><code>@operation.Name</code></Identity>
+                                <Information Context="operation">@string.Empty</Information>
+                                <Actions Context="operation">
+                                    @if (!ReadOnly)
+                                    {
+                                        <button type="button" class="button-secondary" disabled="@busy"
+                                            @onclick="() => SelectToolAsync(position, requirement, Selection(operation), false)">@T("RemoveOperation")</button>
+                                    }
+                                </Actions>
+                            </CollectionView>
+                        }
+                    </FormSection>
                 }
             }
             @if (binding is not null)
@@ -51,17 +76,14 @@
                     .SelectMany(group => group.Where(item => requirement.ContextProviders?.Contains(item.Digest) == true)
                         .Append(group.MaxBy(item => item.PublishedAt)!).DistinctBy(item => item.Digest)))
                 {
-                    <label class="inline-field">
-                        <input type="checkbox" checked="@(requirement.ContextProviders?.Contains(provider.Digest) == true)" disabled="@(ReadOnly || busy)"
-                            @onchange="args => SelectProviderAsync(position, requirement, provider, (bool)args.Value!)" />
-                        @provider.Definition.Name · @provider.PublishedAt.ToLocalTime().ToString("g") · @T("MandatoryContext")
-                        @if (provider.Source.RequiresApproval) { <span> · @T("Approval")</span> }
-                    </label>
+                    <ResourceActivationToggle Label="@($"{provider.Definition.Name} · {T("MandatoryContext")}{(provider.Source.RequiresApproval ? $" · {T("Approval")}" : "")}")"
+                        Enabled="@(requirement.ContextProviders?.Contains(provider.Digest) == true)" Disabled="@(ReadOnly || busy)"
+                        EnabledChanged="value => SelectProviderAsync(position, requirement, provider, value)" />
                 }
             }
             @if (!ReadOnly)
             {
-                <button type="button" class="button-secondary" disabled="@busy" @onclick="() => RemoveAsync(position)">@T("Remove")</button>
+                <FormActions><button type="button" class="button-secondary" disabled="@busy" @onclick="() => RemoveAsync(position)">@T("Remove")</button></FormActions>
             }
         </FormSection>
     }
@@ -121,6 +143,17 @@
             ToolOfferDigest = chosen?.ActiveToolOffer, Operations = [], ContextProviders = []
         });
     }
+
+    private static RuntimeKnowledgeOperationSelection Selection(KnowledgeUnitToolOffer operation) =>
+        new(operation.UnitUid, operation.Name);
+
+    private static bool IsSelected(RuntimeKnowledgeRequirement requirement, KnowledgeUnitToolOffer operation) =>
+        requirement.Operations?.Contains(Selection(operation)) == true;
+
+    private Task SelectOfferAsync(int index, RuntimeKnowledgeRequirement requirement,
+        IReadOnlyList<KnowledgeUnitToolOffer> operations, string value) =>
+        operations.SingleOrDefault(operation => operation.Name == value) is { } selected
+            ? SelectToolAsync(index, requirement, Selection(selected), true) : Task.CompletedTask;
 
     private Task SelectToolAsync(int index, RuntimeKnowledgeRequirement requirement, RuntimeKnowledgeOperationSelection selected, bool include)
     {

@@ -137,7 +137,7 @@ public sealed class AgentEditorModel
         SourceDefinition = request.Definition
     };
 
-    private static IReadOnlyDictionary<string, string> ParseMap(string value, string label)
+    internal static IReadOnlyDictionary<string, string> ParseMap(string value, string label)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var line in Lines(value))
