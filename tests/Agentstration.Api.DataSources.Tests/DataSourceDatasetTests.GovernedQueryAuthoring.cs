@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Agentstration.Bootstrap.Contracts;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
@@ -10,6 +11,7 @@ using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Tools;
 using Agentstration.Tools.Contracts;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -17,6 +19,86 @@ namespace Agentstration.Management.Tests;
 
 public sealed partial class DataSourceDatasetTests
 {
+    [TestMethod]
+    public async Task InstanceBootstrapPublishesAndReusesKnowledgeQueryOffer()
+    {
+        var catalog = Directory.CreateTempSubdirectory("agentstration-knowledge-query-bootstrap-");
+        try
+        {
+            var profile = catalog.CreateSubdirectory("query-knowledge");
+            await File.WriteAllTextAsync(Path.Combine(profile.FullName, "profile.yaml"), """
+                apiVersion: agentstration.io/v1
+                kind: BootstrapProfile
+                metadata: { name: query-knowledge }
+                definition: { displayName: Query Knowledge, targetScope: instance }
+                """);
+            await File.WriteAllTextAsync(Path.Combine(profile.FullName, "10-knowledge.yaml"), """
+                apiVersion: agentstration.io/v1
+                kind: DataSourceQueryExposure
+                metadata: { name: bootstrap-query-source }
+                definition: {}
+                ---
+                apiVersion: agentstration.io/v1
+                kind: Knowledge
+                metadata: { name: query-knowledge }
+                definition:
+                  publish: 1.0.0
+                  content:
+                    displayName: Query Knowledge
+                    units:
+                      - key: feed
+                        description: Published feed
+                        required: true
+                        requirements: { operations: [{ operation: query }] }
+                ---
+                apiVersion: agentstration.io/v1
+                kind: KnowledgeBinding
+                metadata: { name: query-knowledge-local }
+                definition:
+                  knowledge: { name: query-knowledge }
+                  version: 1.0.0
+                  policy: { visibility: shared, lifetime: durable, isolation: none }
+                  units:
+                    - unit: feed
+                      dataSource: { name: bootstrap-query-source }
+                      operations: [{ operation: query }]
+                      useDefaultQueryTool: true
+                  toolOffers: [{ unit: feed, operation: { operation: query }, name: query }]
+                """);
+            await using var factory = Factory().WithWebHostBuilder(builder =>
+                builder.UseSetting("Agentstration:Bootstrap:Path", catalog.FullName));
+            var services = factory.Services;
+            var fixture = await PrepareAsync(services, emptyInput: true, discoverOperation: false,
+                operationOutputSchema: StructuredStorageFixture.Json("""
+                    {"type":"array","items":{"type":"object","properties":{"title":{"type":"string"}}}}
+                    """));
+            var desired = Source("bootstrap-query-source", fixture, Empty);
+            using (services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context))
+                _ = await services.GetRequiredService<DataSourceManagementService>().CreateAsync(desired with
+                {
+                    Definition = desired.Definition with
+                    { Dataset = desired.Definition.Dataset! with { Storage = null, Lifecycle = new() { AllowDirect = true } } }
+                }, default);
+
+            var bootstrap = services.GetRequiredService<IBootstrapProfileApiService>();
+            var selection = new BootstrapProfileSelection(["query-knowledge"]);
+            var actor = fixture.Context.PrincipalId;
+            var preview = await bootstrap.PreviewAsync(selection, actor, default);
+            Assert.IsTrue(preview.CanApply, string.Join("\n", preview.Resources.Select(item => item.Message)));
+            var applied = await bootstrap.ApplyAsync(selection, preview.Digest, actor, default);
+            Assert.AreEqual(BootstrapApplicationStatus.Succeeded, applied.Definition.Status, applied.Definition.Error);
+            Assert.AreEqual(BootstrapResourceDisposition.Create,
+                applied.Definition.Resources.Single(item => item.Kind == KnowledgeKinds.Binding).Disposition);
+
+            var replay = await bootstrap.PreviewAsync(selection, actor, default);
+            Assert.IsTrue(replay.CanApply, string.Join("\n", replay.Resources.Select(item => item.Message)));
+            Assert.IsTrue(replay.Resources.All(item => item.Disposition == BootstrapResourceDisposition.Skip));
+            var reapplied = await bootstrap.ApplyAsync(selection, replay.Digest, actor, default);
+            Assert.AreEqual(BootstrapApplicationStatus.Succeeded, reapplied.Definition.Status, reapplied.Definition.Error);
+        }
+        finally { catalog.Delete(recursive: true); }
+    }
+
     [TestMethod]
     public async Task DirectQueryPaginatesTheSameAcquisitionAndExposesOnlyItsProjectedContract()
     {

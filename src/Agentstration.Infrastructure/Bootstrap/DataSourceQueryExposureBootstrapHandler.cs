@@ -50,14 +50,8 @@ public sealed class DataSourceQueryExposureBootstrapHandler(
 
         if (operation.ActorPrincipalId is not { } actor)
             throw new InvalidOperationException("bootstrap_data_source_query_actor_required");
-        var workspace = operation.ProfileScope == BootstrapProfileScope.Instance
-            ? await topology.GetInstanceOperationsWorkspaceAsync(ct)
-            : operation.ProfileScope == BootstrapProfileScope.Tenant
-                ? await topology.GetTenantOperationsWorkspaceAsync(operation.Target!.TenantId!.Value, ct) : null;
-        var context = new RequestContext(actor, workspace?.TenantId ?? operation.Target!.TenantId!.Value,
-            workspace?.Id ?? operation.Target!.WorkspaceId!.Value);
-        using var execution = operation.ProfileScope == BootstrapProfileScope.Instance ? scopes.PushInstance(context)
-            : operation.ProfileScope == BootstrapProfileScope.Tenant ? scopes.PushTenantAdministration(context) : scopes.Push(context);
+        var context = await BootstrapOperationalScope.ResolveAsync(operation, actor, topology, ct);
+        using var execution = BootstrapOperationalScope.Push(scopes, operation.ProfileScope, context);
 
         var query = await queries.EnsureDefaultAsync(scope, new(name, scope, ns), source.Uid, ct)
             ?? throw new InvalidOperationException("bootstrap_data_source_query_unavailable");

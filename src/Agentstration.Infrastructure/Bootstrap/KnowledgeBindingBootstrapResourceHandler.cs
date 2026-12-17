@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
+using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
@@ -15,7 +16,7 @@ namespace Agentstration.Infrastructure.Bootstrap;
 
 internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefinitionService definitions, KnowledgeBindingService bindings,
     KnowledgeToolOfferService offers, StoreProfileManagementService profiles, IResourceStore resources,
-    DataSourceQueryToolService queryTools) : IBootstrapResourceHandler
+    DataSourceQueryToolService queryTools, IOperationalTopologyProvisioner topology, IRequestContextScopeFactory scopes) : IBootstrapResourceHandler
 {
     public string Kind => KnowledgeKinds.Binding;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
@@ -25,6 +26,8 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
         BootstrapResourceOperationContext operation, BootstrapPlanningContext planning, CancellationToken ct)
     {
         var (owner, declaration) = Read(resource, operation);
+        var context = await ResolveQueryReviewContextAsync(declaration, operation, ct);
+        using var execution = context is null ? null : BootstrapOperationalScope.Push(scopes, operation.ProfileScope, context);
         var definition = await ResolveAsync(owner, declaration, planning, ct);
         var existing = await resources.GetExactAsync<KnowledgeBindingResource>(owner, ct);
         if (definition is not null)
@@ -59,6 +62,8 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
         BootstrapResourceOperationContext operation, CancellationToken ct)
     {
         var (owner, declaration) = Read(resource, operation);
+        var context = await ResolveQueryReviewContextAsync(declaration, operation, ct);
+        using var execution = context is null ? null : BootstrapOperationalScope.Push(scopes, operation.ProfileScope, context);
         var definition = await ResolveAsync(owner, declaration, null, ct) ?? throw Invalid("dependency_missing");
         var candidate = CreateCandidate(owner, definition);
         var (_, status) = await bindings.ValidateAsync(candidate, ct);
@@ -80,6 +85,14 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
             }
         }
         return existing is null ? BootstrapResourceApplyResult.Created : BootstrapResourceApplyResult.Skipped;
+    }
+
+    private async Task<RequestContext?> ResolveQueryReviewContextAsync(Declaration declaration, BootstrapResourceOperationContext operation, CancellationToken ct)
+    {
+        // A Bootstrap application normally runs in system scope. Query Tool review uses the actor's operational context.
+        return operation.ActorPrincipalId is { } actor && declaration.ToolOffers is { Count: > 0 }
+            && declaration.Units.Any(unit => unit.DataSource is not null)
+            ? await BootstrapOperationalScope.ResolveAsync(operation, actor, topology, ct) : null;
     }
 
     private async Task<(KnowledgeToolOfferProposal Proposal, IReadOnlyList<KnowledgeToolOfferChoice> Choices)> ReviewOfferAsync(

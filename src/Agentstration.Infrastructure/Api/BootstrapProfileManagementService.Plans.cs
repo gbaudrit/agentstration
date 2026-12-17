@@ -141,7 +141,7 @@ public sealed partial class BootstrapProfileManagementService
                 try
                 {
                     preview = await bootstrap.PreviewAsync(new([item.Application.Profile], item.ResolvedTarget, await ResolvePlanBindingsAsync(item.Application, plan, token),
-                        Inputs: selection.Inputs?.Where(input => input.Profile == item.Application.Profile).ToArray()), token);
+                        Inputs: selection.Inputs?.Where(input => input.Profile == item.Application.Profile).ToArray()), token, actor);
                     inputs.AddRange(preview.Inputs);
                     deferred = predecessorCreates && !preview.CanApply;
                 }

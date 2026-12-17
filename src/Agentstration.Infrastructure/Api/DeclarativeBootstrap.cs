@@ -48,12 +48,13 @@ public sealed partial class DeclarativeBootstrapService(
         return execution.Resources.Count;
     }
 
-    public Task<BootstrapCompositionPreview> PreviewAsync(BootstrapProfileSelection selection, CancellationToken cancellationToken) =>
-        PreviewPhaseAsync(selection, BootstrapStartupPhase.All, cancellationToken);
+    public Task<BootstrapCompositionPreview> PreviewAsync(BootstrapProfileSelection selection, CancellationToken cancellationToken,
+        Guid? actorPrincipalId = null) =>
+        PreviewPhaseAsync(selection, BootstrapStartupPhase.All, cancellationToken, actorPrincipalId: actorPrincipalId);
 
     private async Task<BootstrapCompositionPreview> PreviewPhaseAsync(
         BootstrapProfileSelection selection, BootstrapStartupPhase phase, CancellationToken cancellationToken,
-        IReadOnlyList<string>? startupPaths = null)
+        IReadOnlyList<string>? startupPaths = null, Guid? actorPrincipalId = null)
     {
         ArgumentNullException.ThrowIfNull(selection);
         BootstrapInputSelectionValidation.Validate(selection.Inputs);
@@ -80,7 +81,7 @@ public sealed partial class DeclarativeBootstrapService(
         foreach (var profile in profiles)
         {
             var operation = new BootstrapResourceOperationContext(profile.Summary.Name, profile.DirectoryPath, profile.Summary.Scope, selection.Target)
-            { Inputs = selection.Inputs ?? [] };
+            { Inputs = selection.Inputs ?? [], ActorPrincipalId = actorPrincipalId };
             foreach (var source in profile.Resources)
             {
                 BootstrapResourceDocument resource;
@@ -161,7 +162,7 @@ public sealed partial class DeclarativeBootstrapService(
         string? startupTargetLevel = null, bool waitForDependencies = false, Guid? actorPrincipalId = null,
         IReadOnlyList<string>? startupPaths = null)
     {
-        var preview = await PreviewPhaseAsync(selection, phase, cancellationToken, startupPaths);
+        var preview = await PreviewPhaseAsync(selection, phase, cancellationToken, startupPaths, actorPrincipalId);
         if (expectedProfileDigests is not null && !preview.Profiles.Select(profile => profile.Digest)
             .SequenceEqual(expectedProfileDigests, StringComparer.Ordinal))
             return new(preview, [], "The Bootstrap catalog changed after structural preparation.");
