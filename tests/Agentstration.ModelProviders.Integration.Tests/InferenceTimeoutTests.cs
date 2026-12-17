@@ -141,6 +141,7 @@ public sealed class InferenceTimeoutTests
         var services = new ServiceCollection();
         services.AddAgentstrationModelProviders(Configuration(AepInferenceOptions.SectionName, timeout));
         services.AddHttpClient(AepInferenceOptions.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => extension.Server.CreateHandler());
+        services.AddHttpClient("agentstration-aep").ConfigurePrimaryHttpMessageHandler(() => extension.Server.CreateHandler());
         return services.BuildServiceProvider();
     }
 

@@ -19,7 +19,8 @@ public sealed class ExtensionConfigurationService(
     IResourceStore store, IResourceScopeOperations scopeOperations, ICurrentRequestContext current,
     IRequestContextScopeFactory requestScopes, IHttpClientFactory clients, ISecretResolver secrets,
     IParameterResolver parameters, ISecretCapabilityService capabilities, IConfiguration configuration,
-    AepTransportSecurityOptions transportOptions, ISecurityAuditWriter audit) : IExtensionConfigurationService, IExtensionConfigurationSynchronizer, IDisposable
+    AepTransportSecurityOptions transportOptions, ISecurityAuditWriter audit, AepDescriptorDiscovery? descriptorDiscovery = null)
+    : IExtensionConfigurationService, IExtensionConfigurationSynchronizer, IDisposable
 {
     // Bounded stripes serialize saves, refreshes and observed-state updates for an installation.
     private readonly SemaphoreSlim[] gates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
@@ -283,7 +284,8 @@ public sealed class ExtensionConfigurationService(
         return http;
     }
     private AepClient Client(HttpClient http, ExtensionRegistrationResource registration) => new(http,
-        new ConfigurationAccessTokenProvider(registration, secrets, requestScopes), transportOptions, registration.Definition.ExpectedExtensionId);
+        new ConfigurationAccessTokenProvider(registration, secrets, requestScopes), transportOptions,
+        registration.Definition.ExpectedExtensionId, descriptorDiscovery);
 
     private static ExtensionConfigurationView View(StoredResource<ExtensionConfigurationResource>? saved, AepOperationalConfigurationState? state)
     {

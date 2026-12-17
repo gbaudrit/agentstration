@@ -25,18 +25,6 @@ public sealed class StoreAllocationTests
     ];
 
     [TestMethod]
-    [DataRow(0, 1, false)]
-    [DataRow(15, -1, false)]
-    [DataRow(30, 0, true)]
-    [DataRow(30, 2, true)]
-    public void StoreProfileDiscoveryRequiresAFiniteTimeoutAndNonNegativeRetryCount(int seconds, int retries, bool valid)
-    {
-        var options = new StoreProfileDiscoveryOptions { Timeout = TimeSpan.FromSeconds(seconds), RetryCount = retries };
-        if (valid) options.Validate();
-        else Assert.ThrowsExactly<InvalidOperationException>(options.Validate);
-    }
-
-    [TestMethod]
     public async Task ReorderedOptionsPreserveTheAllocationDigestAcrossExplicitAdoption()
     {
         var fixture = new Fixture();

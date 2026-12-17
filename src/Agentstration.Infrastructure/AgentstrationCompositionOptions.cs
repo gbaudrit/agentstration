@@ -1,6 +1,5 @@
 using Agentstration.Infrastructure.Agents;
 using Agentstration.Infrastructure.Sources;
-using Agentstration.Infrastructure.Storage;
 using Agentstration.Runtime.Core;
 
 namespace Agentstration.Infrastructure;
@@ -15,7 +14,6 @@ public sealed record AgentstrationCompositionOptions
     public Agentstration.Asc.Abstractions.AscStructuredIngestionLimits StructuredIngestion { get; init; } = new();
     public Agentstration.Artifacts.Contracts.ArtifactStorageReferenceLimits ArtifactStorageReferences { get; init; } = new();
     public Agentstration.Storage.StorageContentOptions StorageContent { get; init; } = new();
-    public StoreProfileDiscoveryOptions StoreProfileDiscovery { get; init; } = new();
     public Agentstration.Knowledge.KnowledgeAccessOptions KnowledgeAccess { get; init; } = new();
     public Agentstration.DataSources.DataSourceContentOptions DataSourceContent { get; init; } = new();
     public Agentstration.Schemas.XmlContentOptions XmlContent { get; init; } = new();

@@ -24,8 +24,6 @@ internal static class StorageServiceCollectionExtensions
         var storageProvider = context.StorageProvider;
         services.AddSingleton(storageOptions);
         services.AddSingleton(context.Options.StorageContent);
-        context.Options.StoreProfileDiscovery.Validate();
-        services.AddSingleton(context.Options.StoreProfileDiscovery);
         services.AddSingleton(context.Options.StructuredIngestion);
         services.AddSingleton<InstanceInitializationOptions>();
         services.AddSingleton<BootstrapStartupState>();

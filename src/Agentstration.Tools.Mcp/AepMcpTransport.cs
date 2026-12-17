@@ -11,7 +11,8 @@ namespace Agentstration.Tools.Mcp;
 public sealed partial class AepMcpTransport(
     IHttpMessageHandlerFactory httpMessageHandlerFactory,
     ILoggerFactory loggerFactory,
-    ICurrentRequestContext? requestContext = null, IExtensionConfigurationSynchronizer? configurationSynchronizer = null)
+    ICurrentRequestContext? requestContext = null, IExtensionConfigurationSynchronizer? configurationSynchronizer = null,
+    AepDescriptorDiscovery? descriptorDiscovery = null)
 {
     public HttpClient CreateConfigurationClient(ResolvedAepExtension extension, TimeSpan? timeout = null) => CreateHttpClient(
         McpToolServiceCollectionExtensions.AepClientName, extension.Registration.Definition.Endpoint,
@@ -21,35 +22,26 @@ public sealed partial class AepMcpTransport(
         ResolvedAepExtension extension,
         string? expectedExtensionId,
         TimeSpan timeout,
-        int timeoutRetryCount,
         CancellationToken cancellationToken)
     {
         if (configurationSynchronizer is not null) await configurationSynchronizer.EnsureAsync(extension.Registration, cancellationToken);
-        using var http = CreateHttpClient(
-            McpToolServiceCollectionExtensions.AepClientName,
-            extension.Registration.Definition.Endpoint,
-            extension.AccessTokenProvider,
-            timeout);
-        var client = new AepClient(
-            http,
-            extension.AccessTokenProvider,
-            expectedExtensionId: expectedExtensionId);
-        for (var attempt = 0; ; attempt++)
+        var endpoint = extension.Registration.Definition.Endpoint;
+        AepManifest descriptor;
+        if (descriptorDiscovery is not null)
         {
-            try
-            {
-                var descriptor = await client.DiscoverAsync(cancellationToken);
-                var errors = AepDescriptorValidator.Validate(descriptor);
-                if (errors.Count > 0)
-                    throw new AepProtocolException("aep_descriptor_invalid", string.Join(" ", errors));
-                return descriptor;
-            }
-            catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && exception.InnerException is TimeoutException)
-            {
-                if (attempt >= timeoutRetryCount)
-                    throw new AepProtocolException("aep_discovery_timeout", "Discovery of the extension's AEP descriptor timed out.", innerException: exception);
-            }
+            descriptor = await descriptorDiscovery.DiscoverAsync(endpoint, extension.AccessTokenProvider, null,
+                expectedExtensionId, cancellationToken, timeout);
         }
+        else
+        {
+            using var http = CreateHttpClient(McpToolServiceCollectionExtensions.AepClientName, endpoint, extension.AccessTokenProvider, timeout);
+            descriptor = await new AepClient(http, extension.AccessTokenProvider, expectedExtensionId: expectedExtensionId)
+                .DiscoverAsync(cancellationToken);
+        }
+        var errors = AepDescriptorValidator.Validate(descriptor);
+        if (errors.Count > 0)
+            throw new AepProtocolException("aep_descriptor_invalid", string.Join(" ", errors));
+        return descriptor;
     }
 
     public async Task<McpClient> ConnectAsync(ResolvedAepExtension extension, AepMcpServerDescriptor server,

@@ -475,7 +475,7 @@ existing `https` and `https-NoBootstrap` profiles retain their PairingCode/manua
 settings. For a separately managed external extension, configure trust explicitly
 and select SharedKeyFile mode rather than relying on those default profiles.
 
-AppHost forwards dependency timeouts, ordered scoped `InitialApplications`,
+AppHost forwards dependency timeouts, AEP descriptor discovery settings, ordered scoped `InitialApplications`,
 effective enrollment mode gates, `AutoEnrollmentLevel`, and external extension
 trust metadata. Its launch profile still owns catalog path resolution and initial
 activation, and its generated key files remain authoritative for bundled
@@ -496,6 +496,7 @@ variables use double underscores in place of colons):
     "Aep": {
       "EnrollmentMode": "SharedKeyFile",
       "Enrollment": { "AutoEnrollmentLevel": "/instance" },
+      "Discovery": { "Timeout": "00:00:15", "RetryCount": 1 },
       "Transport": {
         "AllowedHttpHosts": ["localhost"],
         "AllowedPrivateNetworkHosts": ["localhost"]

@@ -83,18 +83,19 @@ public sealed class McpToolCatalogTests
         var registration = Registration();
         var extension = new ResolvedAepExtension(registration, null);
         using var handler = new DescriptorTransport(registration.Definition.ExpectedExtensionId!, timeouts);
-        var transport = new AepMcpTransport(handler, NullLoggerFactory.Instance);
+        var policy = new AepDescriptorDiscovery(() => new HttpClient(handler, disposeHandler: false), new() { RetryCount = retries });
+        var transport = new AepMcpTransport(handler, NullLoggerFactory.Instance, descriptorDiscovery: policy);
         using var discovery = transport.BeginDiscoveryOperation(default);
 
         if (timeouts < expectedRequests)
         {
-            var manifest = await transport.DiscoverAsync(extension, registration.Definition.ExpectedExtensionId, default, timeoutRetryCount: retries);
+            var manifest = await transport.DiscoverAsync(extension, registration.Definition.ExpectedExtensionId, default);
             Assert.AreEqual(registration.Definition.ExpectedExtensionId, manifest.Extension.Id);
         }
         else
         {
             var error = await Assert.ThrowsExactlyAsync<AepProtocolException>(() =>
-                transport.DiscoverAsync(extension, registration.Definition.ExpectedExtensionId, default, timeoutRetryCount: retries));
+                transport.DiscoverAsync(extension, registration.Definition.ExpectedExtensionId, default));
             Assert.AreEqual("aep_discovery_timeout", error.Code);
         }
         Assert.AreEqual(expectedRequests, handler.Requests);
@@ -105,11 +106,12 @@ public sealed class McpToolCatalogTests
     {
         var registration = Registration();
         using var handler = new DescriptorTransport(registration.Definition.ExpectedExtensionId!, 0, waitForTimeout: true);
-        var transport = new AepMcpTransport(handler, NullLoggerFactory.Instance);
+        var policy = new AepDescriptorDiscovery(() => new HttpClient(handler, disposeHandler: false), new() { Timeout = TimeSpan.FromMilliseconds(25) });
+        var transport = new AepMcpTransport(handler, NullLoggerFactory.Instance, descriptorDiscovery: policy);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
 
         var error = await Assert.ThrowsExactlyAsync<AepProtocolException>(() => transport.DiscoverAsync(new(registration, null),
-            registration.Definition.ExpectedExtensionId, deadline.Token, TimeSpan.FromMilliseconds(25), timeoutRetryCount: 1));
+            registration.Definition.ExpectedExtensionId, deadline.Token, TimeSpan.FromSeconds(90)));
         Assert.AreEqual("aep_discovery_timeout", error.Code);
         Assert.AreEqual(2, handler.Requests);
     }
@@ -120,10 +122,11 @@ public sealed class McpToolCatalogTests
         var registration = Registration();
         using var cancellation = new CancellationTokenSource();
         using var handler = new DescriptorTransport(registration.Definition.ExpectedExtensionId!, 1, cancellation.Cancel);
-        var transport = new AepMcpTransport(handler, NullLoggerFactory.Instance);
+        var policy = new AepDescriptorDiscovery(() => new HttpClient(handler, disposeHandler: false), new());
+        var transport = new AepMcpTransport(handler, NullLoggerFactory.Instance, descriptorDiscovery: policy);
 
         await Assert.ThrowsAsync<OperationCanceledException>(() => transport.DiscoverAsync(new(registration, null),
-            registration.Definition.ExpectedExtensionId, cancellation.Token, timeoutRetryCount: 1));
+            registration.Definition.ExpectedExtensionId, cancellation.Token));
         Assert.AreEqual(1, handler.Requests);
     }
 

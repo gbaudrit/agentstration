@@ -12,12 +12,12 @@ The profile opts into managed Hindsight and shared-key enrollment. Aspire runs t
 
 Initial bootstrap enrolls the extension and creates the `hindsight-development` Connected Service and Storage, then publishes the `hindsight-recall` Store Profile version `1.0.0`. Use that version to provision a Store. The profile provides `recall` with local embeddings and can start without a generative model or hosted API key.
 
-`Agentstration:Bootstrap:ExtensionDependencyTimeout` bounds the wait for enrollment and required contributions and defaults to ten minutes. Store Profile validation uses separate settings that can be configured on AppHost or directly on the Console.
+`Agentstration:Bootstrap:ExtensionDependencyTimeout` bounds the wait for enrollment and required contributions and defaults to ten minutes. The Console uses the following settings for AEP descriptor discovery across extensions. Configure them on AppHost or directly on the Console.
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `Agentstration:StoreProfileDiscovery:Timeout` | `00:00:15` | Timeout for each AEP descriptor request. |
-| `Agentstration:StoreProfileDiscovery:RetryCount` | `1` | Additional attempts after an HTTP timeout. Set `0` for a single attempt. |
+| `Agentstration:Aep:Discovery:Timeout` | `00:00:15` | Timeout for each AEP descriptor request. |
+| `Agentstration:Aep:Discovery:RetryCount` | `1` | Additional attempts after an HTTP timeout. Set `0` for a single attempt. |
 
 If `aep_discovery_timeout` persists, check the Hindsight extension and restart AppHost on the same slot to reuse completed Bootstrap resources.
 

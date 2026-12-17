@@ -44,7 +44,7 @@ For a process environment override, use keys such as `Agentstration__StructuredI
 | `MaximumCursorCharacters` / `DocumentCursorLifetime` | 4096 / 5 minutes | ASC document cursor size and validity. |
 | `DocumentRequestValidity` | 5 minutes | Maximum future deadline for an ASC document mutation and its idempotent retry. |
 | `DocumentOperationTimeout` | 30 seconds | ASC document operation, binding HTTP call and MCP transport and handshake deadline. |
-| `DocumentDiscoveryTimeout` | 15 seconds | HTTP deadline for discovery of the Storage extension contribution. |
+| `DocumentDiscoveryTimeout` | 15 seconds | Fallback HTTP deadline for discovery of the Storage extension contribution when `Agentstration:Aep:Discovery:Timeout` is unset. |
 | `MaximumDocumentBindingReplyBytes` | 4096 | Maximum protected binding response size. |
 | `DocumentBindingLifetime` / `MaximumDocumentBindings` | 30 seconds / 1024 | Protected lease validity and concurrent document bindings in the extension. |
 
