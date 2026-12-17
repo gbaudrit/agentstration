@@ -11,7 +11,7 @@ kind: ModelProfile
 metadata: { name: nantes-ollama-chat }
 definition:
   displayName: Nantes - Modèle Ollama
-  provider: { name: nantes-ollama }
+  provider: { name: nantes-ollama, scopeRef: /instance }
   model:
     name:
       valueFrom:

@@ -34,6 +34,7 @@ public sealed partial class DeclarativeBootstrapTests
         var provider = Named("ModelProvider", "nantes-ollama");
         Assert.AreEqual("Agentstration.Extensions.Ollama", provider.Definition.GetProperty("extension").GetProperty("id").GetString());
         Assert.AreEqual("nantes-ollama", model.Definition.GetProperty("provider").GetProperty("name").GetString());
+        Assert.AreEqual("/instance", model.Definition.GetProperty("provider").GetProperty("scopeRef").GetString());
         Assert.AreEqual("qwen3:1.7b", model.Definition.GetProperty("model").GetProperty("name").GetProperty("valueFrom").GetProperty("default").GetString());
         Assert.AreEqual("nantes-ollama-chat", agent.Definition.GetProperty("modelProfile").GetProperty("name").GetString());
         var shared = agent.Definition.GetProperty("knowledgeRequirements").EnumerateArray().Single();
