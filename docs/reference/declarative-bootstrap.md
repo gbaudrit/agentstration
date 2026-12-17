@@ -1072,6 +1072,12 @@ materializes both sources in separate Stores backed by PostgreSQL JSONB. It
 publishes a Knowledge definition with one unit per source and an Agent using
 both query offers, a local Ollama model and the installed Hindsight recall profile.
 
+A `StoreToolActivation` document can enable a discovered extension Tool
+for an operation of an exact published Instance Store Profile. Declare it after
+the Store Profile publication. Bootstrap verifies the operation mapping, Tool
+schema, and ownership by the profile's extension before enabling the Tool.
+An already enabled Tool is skipped. Calls still require an admitted Store binding.
+
 A `DataSourceQueryExposure` declares the initial exposure of the default `get`
 Query as a Tool. Its metadata name and namespace identify the Data Source in
 the application target. Declare it after the enabled, queryable Data Source.

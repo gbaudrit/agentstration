@@ -10,7 +10,7 @@ dotnet run --project src/Agentstration.AppHost --launch-profile https-Hindsight
 
 The profile opts into managed Hindsight and shared-key enrollment. Aspire runs the Hindsight 1.3.2 API container on port `18888`, enables its built-in Bearer authentication, and starts the extension after the server passes its health check. Hindsight uses embedded PostgreSQL with `pgvector` and a named volume scoped to the AppHost instance and slot. The extension's bank identity key is stored under the slot data directory.
 
-Initial bootstrap enrolls the extension and creates the `hindsight-development` Connected Service and Storage, then publishes the `hindsight-recall` Store Profile version `1.0.0`. Use that version to provision a Store. The profile provides `recall` with local embeddings and can start without a generative model or hosted API key.
+Initial bootstrap enrolls the extension and creates the `hindsight-development` Connected Service and Storage, then publishes the `hindsight-recall` Store Profile version `1.0.0` and enables its governed `recall` Tool. Use that version to provision a Store. The profile provides local embeddings and can start without a generative model or hosted API key.
 
 `Agentstration:Bootstrap:ExtensionDependencyTimeout` bounds the wait for enrollment and required contributions and defaults to ten minutes. The Console uses the following settings for AEP descriptor discovery across extensions. Configure them on AppHost or directly on the Console.
 

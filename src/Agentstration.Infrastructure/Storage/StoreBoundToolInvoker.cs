@@ -22,8 +22,11 @@ internal sealed class StoreBoundToolInvoker(IResourceStore resources, IResourceA
     internal Task<StoreToolContract> DescribeAsync(StoreProfileVersionReference profile, StoreOperationRequirement operation,
         StorageResolutionContext consumer, CancellationToken ct) => DescribeAsync(profile, operation, consumer, null, ct);
 
+    internal Task<StoreToolContract> DescribeForActivationAsync(StoreProfileVersionReference profile, StoreOperationRequirement operation,
+        StorageResolutionContext consumer, CancellationToken ct) => DescribeAsync(profile, operation, consumer, null, ct, requireEnabled: false);
+
     private async Task<StoreToolContract> DescribeAsync(StoreProfileVersionReference profile, StoreOperationRequirement operation,
-        StorageResolutionContext consumer, ResourceScopeRef? approvedToolScope, CancellationToken ct)
+        StorageResolutionContext consumer, ResourceScopeRef? approvedToolScope, CancellationToken ct, bool requireEnabled = true)
     {
         if (AscStoreLifecycle.IsOperation(operation.Operation) || operation.Profile == AscStoreLifecycle.Profile)
             throw Unavailable("store_lifecycle_forbidden");
@@ -66,7 +69,7 @@ internal sealed class StoreBoundToolInvoker(IResourceStore resources, IResourceA
         var toolAddress = new ScopedResourceAddress(exact.Provider.ScopeRef, exact.Provider.Namespace, ToolResourceKinds.Tool,
             ToolManagementService.ToolResourceName(provider.Name, declared.Id));
         var tool = (await resources.GetExactAsync<ToolResource>(toolAddress, ct))?.Value;
-        if (tool is null || !tool.Definition.Enabled || tool.Definition.Discovery?.Available != true || tool.Definition.ExternalId != declared.Id
+        if (tool is null || (requireEnabled && !tool.Definition.Enabled) || tool.Definition.Discovery?.Available != true || tool.Definition.ExternalId != declared.Id
             || tool.Definition.Provider != new ResourceReference(provider.Name, provider.ScopeRef, provider.Namespace)
             || tool.Definition.Schema is not { Output: { } output } schema || !JsonElement.DeepEquals(schema.Input, mapping.Input.Schema)
             || !JsonElement.DeepEquals(output, mapping.Output.Schema))
