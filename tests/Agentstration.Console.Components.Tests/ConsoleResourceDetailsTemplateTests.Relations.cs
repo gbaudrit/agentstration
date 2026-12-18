@@ -67,7 +67,7 @@ public sealed partial class ConsoleResourceDetailsTemplateTests
         Assert.AreNotEqual(resource.ScopeRef, relations.Parameters.Get(p => p.Context));
         Assert.AreEqual(resource.Namespace, relations.Parameters.Get(p => p.Namespace));
         Assert.AreEqual(SystemGraphIds.Definition(resource.Uid), relations.Parameters.Get(p => p.Root));
-        var expectedDepth = kind == "Knowledge" ? 5 : kind is "Agent" or "AgentRevision" ? 4 : 1;
+        var expectedDepth = kind switch { "Knowledge" => 6, "Agent" or "AgentRevision" => 5, "DataSource" => 2, _ => 1 };
         Assert.AreEqual(expectedDepth, relations.Parameters.Get(p => p.InitialDepth));
     }
 

@@ -6,6 +6,7 @@ using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Tools;
 
 namespace Agentstration.Management.Tests;
@@ -14,7 +15,8 @@ internal sealed record SystemGraphChainFixture(AgentResource Agent, AgentRevisio
     ToolProviderResource Provider, ToolSetResource ToolSet, ToolDefinitionVersionResource Relay,
     KnowledgeSourceResource Knowledge, DataSourceResource DataSource, ConnectedServiceResource Service)
 {
-    internal static async Task<SystemGraphChainFixture> SeedAsync(IResourceStore store, ResourceScopeRef owner, ResourceNamespace ns, CancellationToken ct)
+    internal static async Task<SystemGraphChainFixture> SeedAsync(IResourceStore store, ResourceScopeRef owner, ResourceNamespace ns, CancellationToken ct,
+        StructuredIngestionDesign? structured = null)
     {
         var shared = new ResourceNamespace(ns.Value + "-shared");
         static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value);
@@ -64,6 +66,7 @@ internal sealed record SystemGraphChainFixture(AgentResource Agent, AgentRevisio
                 DisplayName = "Source data",
                 Dataset = new(null, new StorageContentPolicy(),
                     new(new(new(owner, shared, operation.Kind, operation.Name), operation.Uid, operation.Generation, operation.Definition.DefinitionDigest), Json(new { })))
+                { Structured = structured }
             }
         });
         var knowledge = await Save(new KnowledgeSourceResource

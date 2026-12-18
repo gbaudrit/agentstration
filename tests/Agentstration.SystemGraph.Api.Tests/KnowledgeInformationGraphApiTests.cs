@@ -54,6 +54,8 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
         KnowledgeBindingResource otherBinding;
         StoreResource store;
         StorageResource storage;
+        StoreResource acquisitionStore;
+        StorageResource acquisitionStorage;
         StoreProfileVersionResource profile;
         AgentResource agent;
         AgentRevision revision;
@@ -61,7 +63,6 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
         SystemGraphChainFixture fixture;
         using (scopes.PushSystem())
         {
-            fixture = await SystemGraphChainFixture.SeedAsync(resources, owner, ns, ct);
             storage = await Save(new StorageResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -106,6 +107,21 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
                 Definition = new("Content store", storagePin) { ProfileVersion = profilePin },
                 Status = new() { ProvisioningState = ProvisioningState.Succeeded }
             });
+            acquisitionStorage = await Save(storage with
+            {
+                Uid = Guid.Empty,
+                Metadata = new() { Name = "acquisition-storage", Namespace = ns }
+            });
+            var acquisitionStoragePin = new StorageRevisionReference(Address(acquisitionStorage), acquisitionStorage.Uid, acquisitionStorage.Generation, "acquisition-binding");
+            acquisitionStore = await Save(new StoreResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = StoreResourceKinds.Store,
+                Metadata = new() { Name = "acquisition-store", Namespace = ns },
+                Definition = new("Acquisition store", acquisitionStoragePin)
+            });
+            fixture = await SystemGraphChainFixture.SeedAsync(resources, owner, ns, ct,
+                new(new(Address(acquisitionStore), acquisitionStore.Uid, Guid.NewGuid()), Guid.NewGuid()));
             knowledge = await Save(new KnowledgeResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -215,7 +231,7 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
             return (frames.SelectMany(frame => frame.Nodes).ToArray(), frames.SelectMany(frame => frame.Relations).ToArray());
         }
 
-        var full = await Read(knowledge, 5);
+        var full = await Read(knowledge, 7);
         var units = full.Nodes.Where(node => node.PartKind == "KnowledgeBoundUnit" && node.Identity.ResourceUid == binding.Uid).ToArray();
         CollectionAssert.AreEquivalent(new[] { "content", "archive", "history" }, units.Select(node => node.DisplayName).ToArray());
         var boundContent = units.Single(node => node.DisplayName == "content");
@@ -230,12 +246,22 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
         Assert.IsTrue(full.Edges.Any(edge => edge.Source == boundArchive.Id && edge.Target == Id(store)));
         Assert.IsTrue(full.Edges.Any(edge => edge.Source == boundHistory.Id && edge.Target == Id(profile) && edge.ExpectedHash == profile.Digest));
         Assert.IsTrue(full.Edges.Any(edge => edge.Source == Id(store) && edge.Target == SystemGraphIds.Generation(storage.Uid, storage.Generation)));
+        void AssertAcquisitionStoragePath(SystemGraphRelation[] edges)
+        {
+            Assert.IsTrue(edges.Any(edge => edge.Source == Id(fixture.DataSource) && edge.Target == Id(acquisitionStore)
+                && edge.Kind == "store-producer-output" && edge.SourceField == "definition.dataset.structured.destination"));
+            Assert.IsTrue(edges.Any(edge => edge.Source == Id(acquisitionStore)
+                && edge.Target == SystemGraphIds.Generation(acquisitionStorage.Uid, acquisitionStorage.Generation)));
+        }
+        AssertAcquisitionStoragePath(full.Edges);
+        AssertAcquisitionStoragePath((await Read(fixture.DataSource, 2)).Edges);
         Assert.IsTrue(full.Edges.Any(edge => edge.Kind == "knowledge-tool-offer" && edge.Label == "unselected"));
 
         foreach (var root in new Resource[] { agent, revision })
         {
-            var focused = await Read(root, 4);
+            var focused = await Read(root, 6);
             Assert.IsTrue(focused.Nodes.Any(node => node.Identity.ResourceUid == storage.Uid));
+            AssertAcquisitionStoragePath(focused.Edges);
             Assert.IsFalse(focused.Nodes.Any(node => node.Identity.ResourceUid == otherBinding.Uid));
             Assert.IsFalse(focused.Edges.Any(edge => edge.Kind == "knowledge-tool-offer"));
             var toolId = SystemGraphIds.Generation(fixture.Tool.Uid, fixture.Tool.Generation);

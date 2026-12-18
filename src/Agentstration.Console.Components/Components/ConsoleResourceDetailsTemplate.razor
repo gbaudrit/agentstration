@@ -132,7 +132,7 @@
     private RenderFragment RenderAdditionalSection(string path) => path == "relations"
         ? @<ConsoleResourceRelations @key="@((EffectiveIdentity, RelationsContext, Resource!.Generation, Resource.ETag))"
             Context="RelationsContext!.Value" Namespace="Resource!.Namespace" Root="@SystemGraphIds.Definition(Resource!.Uid)"
-            InitialDepth="@(Resource!.Kind == "Knowledge" ? 5 : Resource.Kind is "Agent" or "AgentRevision" ? 4 : 1)" />
+            InitialDepth="@(Resource!.Kind switch { "Knowledge" => 6, "Agent" or "AgentRevision" => 5, "DataSource" => 2, _ => 1 })" />
         : AdditionalContent!(path);
     private string EffectiveIdentity => Resource is null ? $"{ResourceIdentity}|pending" : $"{ResourceIdentity}|{Resource.Uid}|{Resource.ScopeRef}|{Resource.Namespace}|{Resource.Kind}|{Resource.Name}";
     private ResourceLoadState? EffectiveLoadState => LoadState is null ? null : LoadState with { HasContent = Resource is not null && LoadState.HasContent };

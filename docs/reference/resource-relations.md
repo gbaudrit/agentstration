@@ -103,7 +103,9 @@ A Knowledge definition shows its units and exact published versions. For a given
 publication, the diagram uses one card for a unit and its visible local bindings.
 The card links to the publication and the bindings and shows their recorded Data
 Sources, borrowed Stores or provisioning profiles, and any active reviewed Tool
-offer. The link inspector retains the binding that provides each target. A Store leads to its configured Storage generation. A saved
+offer. The link inspector retains the binding that provides each target. A
+structured Data Source leads to its configured destination Store through
+**Writes to Store**. A Store leads to its configured Storage generation. A saved
 Knowledge instance shows the targets of its ready units. Select **Usages** on a
 Knowledge definition to trace its versions and bindings to the Agents that reference
 them.
@@ -122,9 +124,9 @@ profile. The graph derives these aliases from saved Agent requirements and the
 exact Store profile publication. The provider Tool and the concrete invocation
 target are resolved at admission.
 
-On initial load, Knowledge displays five levels and Agents display four so that
-the Storage behind a bound unit is visible when authorized. Other resource
-relationships open at one level.
+On initial load, Knowledge displays six levels, Agents display five and Data
+Sources display two so that Storage behind a structured acquisition is visible
+when authorized. Other resource relationships open at one level.
 
 ## Relationship workspace
 

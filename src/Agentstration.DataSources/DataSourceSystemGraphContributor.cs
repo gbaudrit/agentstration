@@ -3,6 +3,7 @@ using System.Text.Json;
 using Agentstration.DataSources.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Stores;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
 
@@ -12,7 +13,7 @@ public sealed class DataSourceSystemGraphContributor(IResourceStore resources, I
     DataSourceQueryService queries) : ISystemGraphContributor
 {
     public string Family => "data-sources-and-queries";
-    public SystemGraphContributorCoverage Coverage => new(Family, ["profile-tool-provider-generations", "dataset-operation-storage-pins", "query-publications-contract-digests", "query-latest-published-at-selection", "query-managed-latest-compatible-at-selection", "composition-flow-function-uids"], ["historical-profile-flows-without-uids", "operational-acquisitions-not-publication-closure"]);
+    public SystemGraphContributorCoverage Coverage => new(Family, ["profile-tool-provider-generations", "dataset-operation-storage-pins", "structured-dataset-store-destinations", "query-publications-contract-digests", "query-latest-published-at-selection", "query-managed-latest-compatible-at-selection", "composition-flow-function-uids"], ["historical-profile-flows-without-uids", "operational-acquisitions-not-publication-closure"]);
 
     public async IAsyncEnumerable<SystemGraphContribution> ReadAsync(ResourceScopeRef scope, [EnumeratorCancellation] CancellationToken ct)
     {
@@ -39,7 +40,11 @@ public sealed class DataSourceSystemGraphContributor(IResourceStore resources, I
             if (value.Definition.Dataset is { } dataset)
             {
                 await builder.PinAsync(dataset.Acquisition.Operation.OperationUid, "definition.dataset.acquisition.operation", ct, dataset.Acquisition.Operation.Generation);
-                if (dataset.Storage is { } storage) await builder.PinAsync(storage.StorageUid, "definition.dataset.storage", ct, storage.Generation);
+                if (dataset.Storage is { } storage)
+                    await builder.PinAsync(storage.StorageUid, "definition.dataset.storage", ct, storage.Generation, address: storage.Storage);
+                if (dataset.Structured?.Destination is { Address.Kind: StoreResourceKinds.Store } destination)
+                    await builder.PinAsync(destination.Uid, "definition.dataset.structured.destination", ct,
+                        kind: "store-producer-output", address: destination.Address);
                 if (dataset.OutputSchemaSnapshot is { SchemaUid: { } schemaUid, Source: { } schema })
                     await builder.PinAsync(schemaUid, "definition.dataset.outputSchema", ct, version: schema.Version, targetField: schema.SchemaPath,
                         expectedHash: dataset.OutputSchemaSnapshot.DefinitionHash, parentHash: dataset.OutputSchemaSnapshot.ParentDefinitionHash);
