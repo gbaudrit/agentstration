@@ -214,6 +214,7 @@ export const TestIds = {
     toolDetails: 'resource-tool-details',
     toolProviders: 'resource-tool-providers',
     toolProviderEditor: 'resource-tool-provider-editor',
+    toolProviderTools: 'provider-tools-panel',
     toolDefinitions: 'resource-tool-definitions',
     toolDefinitionEditor: 'resource-tool-definition-editor',
     toolGovernanceAudit: 'resource-tool-governance-audit',

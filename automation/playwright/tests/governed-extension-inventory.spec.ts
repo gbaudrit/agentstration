@@ -17,6 +17,10 @@ for (const locale of ['en-US', 'fr-FR'] as const) {
           await checkpoint.page.screenshot({ path, fullPage: true });
           await testInfo.attach(checkpoint.name, { path, contentType: 'image/png' });
         } }, { locale, ...credentials });
+        if (!process.env.AGENTSTRATION_CONSOLE_URL) {
+          await pages.ensureTheme(mobile ? 'light' : 'dark');
+          await pages.governedExtensionInventory.verifyToolActivation(product.consoleUrl, locale);
+        }
         for (const theme of ['dark', 'light'] as const) {
           await pages.ensureTheme(theme);
           await pages.distribution.inspectDirectEnrollmentActions(product.consoleUrl);

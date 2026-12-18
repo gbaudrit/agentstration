@@ -12,7 +12,7 @@
 @{ var presentations = Presentations; }
 <ConsoleResourceDetailsTemplate Resource="tool" Name="@(tool?.Definition.DisplayName ?? Name)" ResourceType="@T("Tool")" Domain="tool" IconName="wrench" Description="@tool?.Definition.Description" CollectionHref="@ResourceOwnershipContext.PreserveNavigation("/tools", Services)" CollectionLabel="@ToolLabels["Title"]"
     StatusText="@(tool?.Definition.Discovery is { } discovery ? AvailabilityLabel(discovery.Available) : null)" Status="@(tool?.Definition.Discovery?.Available == true ? UiStatus.Success : tool?.Definition.Discovery is null ? UiStatus.Neutral : UiStatus.Warning)"
-    Enabled="tool?.Definition.Enabled" EnabledChanged="ToggleAsync" EnabledDisabled="@(!CanWrite || tool?.Governance.IsManaged != false || toggling || refreshing)" EnabledTestId="tool-enabled-toggle"
+    Enabled="tool?.Definition.Enabled" EnabledChanged="ToggleAsync" EnabledDisabled="@(!CanChangeActivation || toggling || refreshing)" EnabledTestId="tool-enabled-toggle" AllowActivationWhenDefinitionReadOnly
     ResourceIdentity="@(loadedKey ?? Name)" SectionState="sectionState" SectionPresentations="presentations" AdditionalSections="AdditionalSections" SelectionChanged="SelectSection"
     LoadState="loadState" OnRetry="RetryAsync" OnRefresh="RefreshAsync" Busy="@(toggling || submitting)" Yaml="@SavedYaml" TestId="resource-tool-details" SectionTestIdPrefix="tool">
     <Actions>@if (CanWrite) { <a class="button-secondary" href="@NewDefinitionUrl">@T("NewDefinition")</a> }</Actions>
@@ -184,6 +184,7 @@
     private bool CanManage => tool is not null && tool.ScopeRef is { } owner && ResourceOwnershipContext.CanManage(owner, Services);
     private bool HasPermission(string permission) => Services.GetService<ConsoleContextState>()?.HasPermission(permission) ?? true;
     private bool CanWrite => CanManage && HasPermission("resources/write");
+    private bool CanChangeActivation => CanWrite && tool?.SupportsActivation == true;
     private string NewDefinitionUrl
     {
         get
@@ -303,13 +304,13 @@
 
     private async Task ToggleAsync(bool enabled)
     {
-        if (!CanWrite || tool!.Governance.IsManaged || toggling || refreshing) return;
+        if (!CanChangeActivation || toggling || refreshing || tool is not { ScopeRef: { } owner } current) return;
         toggling = true; commandError = null; var request = loadVersion;
         try
         {
-            var value = await Client.SetEnabledAsync(tool.Namespace, tool.Name, enabled, etag, cancellation.Token);
+            var value = await Client.SetEnabledAsync(owner, current.Namespace, current.Name, enabled, etag, cancellation.Token);
             if (request != loadVersion) return;
-            if (value.Value.Uid != tool.Uid || value.Value.ScopeRef != tool.ScopeRef || value.Value.Address != tool.Address) { Clear(); loadState = new(ResourceLoadStatus.NotFound); return; }
+            if (value.Value.Uid != current.Uid || value.Value.ScopeRef != owner || value.Value.Address != current.Address) { Clear(); loadState = new(ResourceLoadStatus.NotFound); return; }
             Apply(value);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }

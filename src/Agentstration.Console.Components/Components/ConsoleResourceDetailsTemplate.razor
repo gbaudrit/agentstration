@@ -10,7 +10,7 @@
                          TechnicalName="@(Resource?.Name ?? RequestedAddress?.Name)" Namespace="@(Resource?.Namespace.Value ?? RequestedAddress?.Namespace.Value)" ScopeRef="@(PresentationScopeRef ?? Resource?.ScopeRef)" Description="@Description"
                          Version="@Version" VersionDescription="@VersionDescription" StatusText="@StatusText" Status="Status" Metadata="@Metadata" PrimaryActions="@PrimaryActions" Actions="@Actions" MoreActions="@MoreActions"
                          CollectionHref="@CollectionHref" CollectionLabel="@CollectionLabel" ShowRefreshAction="ShowRefreshAction"
-                         Enabled="Enabled" EnabledChanged="EnabledChanged" EnabledDisabled="EnabledDisabled" EnabledTestId="@EnabledTestId"
+                         Enabled="Enabled" EnabledChanged="EnabledChanged" EnabledDisabled="EnabledDisabled" EnabledTestId="@EnabledTestId" AllowActivationWhenDefinitionReadOnly="AllowActivationWhenDefinitionReadOnly"
                          Feedback="@Feedback" State="@State" LoadState="EffectiveLoadState" OnRetry="OnRetry" OnRefresh="OnRefresh" HasDraft="HasDraft" DraftActions="@DraftActions" Busy="Busy"
                          DefinitionReadOnlyReason="EffectiveReadOnlyReason" ReadOnlyContextActions="@(EffectiveReadOnlyReason == ResourceReadOnlyReason.Inherited ? OwnerContextAction : null)"
                          ReadOnlyTestId="@(EffectiveReadOnlyReason == ResourceReadOnlyReason.Inherited ? "inherited-resource-notice" : null)"
@@ -49,6 +49,7 @@
     [Parameter] public bool? Enabled { get; set; }
     [Parameter] public EventCallback<bool> EnabledChanged { get; set; }
     [Parameter] public bool EnabledDisabled { get; set; }
+    [Parameter] public bool AllowActivationWhenDefinitionReadOnly { get; set; }
     [Parameter] public string? EnabledTestId { get; set; }
     [Parameter] public RenderFragment? Feedback { get; set; }
     [Parameter] public RenderFragment? State { get; set; }

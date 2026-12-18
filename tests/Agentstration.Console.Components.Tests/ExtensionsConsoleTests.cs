@@ -629,14 +629,19 @@ public sealed partial class ExtensionsConsoleTests
         using var context = new BunitContext().WithCollectionPresentation();
         context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/dialog.js").Mode = JSRuntimeMode.Loose;
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
-        var client = new BundleToolsClient(managedProvider: managed);
+        var tool = BundleToolsClient.Tool("web.crawl") with
+        {
+            Governance = managed ? ResourceGovernance.Extension("registration:crawl4ai", "Crawl4AI", "1.0.0") : ResourceGovernance.User,
+            ETag = "\"initial-etag\""
+        };
+        var client = new BundleToolsClient(managedProvider: managed) { Catalog = [tool] };
         context.Services.AddSingleton<IToolsClient>(client);
         context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>()
             .NavigateTo("/tools/providers/crawl4ai?namespace=default&scopeRef=%2Finstance&context=%2Finstance");
         var navigationModule = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
         navigationModule.Mode = JSRuntimeMode.Loose;
         var providerUri = context.Services.GetRequiredService<NavigationManager>().Uri;
-        foreach (var section in new[] { "overview", "definition/identity" })
+        foreach (var section in new[] { "overview", "definition/identity", "tools" })
         {
             navigationModule.Setup<string>("navigate", invocation => invocation.Arguments[0] is string target
                 && target.EndsWith("#" + section, StringComparison.Ordinal)).SetResult(providerUri + "#" + section);
@@ -660,6 +665,12 @@ public sealed partial class ExtensionsConsoleTests
             Assert.AreEqual(managed, identity.HasAttribute("disabled"));
             Assert.IsEmpty(rendered.FindAll(".unsaved-changes-bar"));
         });
+        await rendered.InvokeAsync(() => rendered.FindComponent<ResourceNavigation>().Instance.NavigateSection("tools"));
+        var activation = rendered.Find("[data-testid=provider-tools-panel] input[role=switch]");
+        Assert.IsFalse(activation.HasAttribute("disabled"));
+        await activation.ChangeAsync(false);
+        Assert.AreEqual((ResourceScopeRef.Instance, ResourceNamespace.Default, tool.Name, tool.ETag), client.ActivationRequest!.Value);
+        Assert.IsFalse(rendered.Find("[data-testid=provider-tools-panel] input[role=switch]").HasAttribute("checked"));
     }
 
     [TestMethod]
@@ -870,6 +881,15 @@ public sealed partial class ExtensionsConsoleTests
         }
         public Task<ResourceSnapshot<ToolResource>> GetToolAsync(string name, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(string name, bool enabled, string? etag, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public (ResourceScopeRef Scope, ResourceNamespace Namespace, string Name, string? ETag)? ActivationRequest { get; private set; }
+        public Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, bool enabled, string? etag, CancellationToken cancellationToken)
+        {
+            ActivationRequest = (scopeRef, @namespace, name, etag);
+            var tool = Values.Single(value => value.ScopeRef == scopeRef && value.Namespace == @namespace && value.Name == name);
+            var updated = tool with { ETag = "\"updated-etag\"", Definition = tool.Definition with { Enabled = enabled } };
+            Catalog = Values.Select(value => value == tool ? updated : value).ToArray();
+            return Task.FromResult(new ResourceSnapshot<ToolResource>(updated, updated.ETag!));
+        }
 
         public static ToolResource Tool(string externalId) => new()
         {

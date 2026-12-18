@@ -437,7 +437,10 @@ public sealed partial class AepEnrollmentTests
     }
 
     [TestMethod]
-    public async Task PairingAutomaticallyMaterializesExactScopedToolsAndRetryPreservesIdentity()
+    [DataRow(ResourceScopeKind.Instance)]
+    [DataRow(ResourceScopeKind.Tenant)]
+    [DataRow(ResourceScopeKind.Workspace)]
+    public async Task PairingMaterializesToolsAndPreservesAuthorizedActivationOnRetry(ResourceScopeKind scopeKind)
     {
         var handler = new EnrollmentLifecycleHandler("extension.materialization-test", advertiseTool: true);
         await using var factory = EnrollmentFactory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
@@ -451,20 +454,25 @@ public sealed partial class AepEnrollmentTests
         var enrollment = factory.Services.GetRequiredService<AepEnrollmentService>();
         var tools = factory.Services.GetRequiredService<ToolManagementService>();
         var instanceId = Guid.NewGuid();
-        var target = ResourceScopeRef.Workspace(context.WorkspaceId);
+        var target = scopeKind switch
+        {
+            ResourceScopeKind.Instance => ResourceScopeRef.Instance,
+            ResourceScopeKind.Tenant => ResourceScopeRef.Tenant(context.TenantId),
+            _ => ResourceScopeRef.Workspace(context.WorkspaceId)
+        };
         var registrationName = $"paired-{instanceId:N}";
         _ = await enrollment.AnnounceAsync(new(
             instanceId,
             new AepExtensionIdentity("extension.materialization-test", "Materialization test", "1.0.0"),
             new Uri("https://materialization.example/"),
             new Uri("https://materialization.example/aep/enrollment/pair")), default);
+        using var ownerScope = PushOwnerScope(factory, context, target);
         await enrollment.AssignAsync(context, instanceId, target, default);
         var code = await enrollment.RotateAsync(context, instanceId, default);
         var credential = await enrollment.ClaimAsync(new(instanceId, instanceId, code.Code), default);
 
         _ = await enrollment.ReadyAsync(new(instanceId, instanceId, credential.CompletionToken), default);
 
-        using var systemScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
         var firstProvider = await tools.GetProviderExactAsync(target, registrationName, ResourceNamespace.Default, default);
         var firstTool = (await tools.ListToolsAsync(default)).Single(value => value.Value.ScopeRef == target
             && value.Value.Definition.Provider?.Name == registrationName);
@@ -479,6 +487,27 @@ public sealed partial class AepEnrollmentTests
         Assert.AreEqual(ResourceManagementAuthorityKind.ExtensionInstallation, firstProvider.Value.Governance.ManagedBy?.Kind);
         Assert.AreEqual(firstProvider.Value.Governance, firstTool.Value.Governance);
 
+        if (scopeKind != ResourceScopeKind.Workspace)
+        {
+            var workspaceScope = ResourceScopeRef.Workspace(context.WorkspaceId);
+            var policies = factory.Services.GetRequiredService<IResourceAccessPolicyService>();
+            _ = await policies.PutAsync(new ResourceAccessPolicy(
+                new(firstTool.Value.Uid, target, firstTool.Value.Namespace, ToolResourceKinds.Tool, firstTool.Value.Generation),
+                [new(workspaceScope, [ResourceAccessAction.Discover])]), null, default);
+            using var workspace = PushOwnerScope(factory, context, workspaceScope);
+            await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() =>
+                tools.SetToolEnabledAsync(firstTool.Value.Name, firstTool.Value.Namespace, true, firstTool.ETag, default, target));
+        }
+
+        var activated = await tools.SetToolEnabledAsync(firstTool.Value.Name, firstTool.Value.Namespace,
+            true, firstTool.ETag, default, target);
+        Assert.AreEqual(JsonSerializer.Serialize(firstTool.Value.Definition with { Enabled = true }),
+            JsonSerializer.Serialize(activated.Value.Definition));
+        Assert.AreEqual(firstTool.Value.Uid, activated.Value.Uid);
+        Assert.AreEqual(firstTool.Value.Governance, activated.Value.Governance);
+        await Assert.ThrowsExactlyAsync<ResourceConcurrencyException>(() =>
+            tools.SetToolEnabledAsync(firstTool.Value.Name, firstTool.Value.Namespace, false, firstTool.ETag, default, target));
+
         var registration = await factory.Services.GetRequiredService<ExtensionRegistrationManagementService>()
             .GetExactAsync(target, ResourceNamespace.Default, registrationName, default);
         var manifest = handler.Manifest();
@@ -490,8 +519,13 @@ public sealed partial class AepEnrollmentTests
 
         Assert.AreEqual(firstProvider.Value.Uid, secondProvider!.Value.Uid);
         Assert.AreEqual(firstProvider.Value.Generation, secondProvider.Value.Generation);
-        Assert.AreEqual(firstTool.Value.Uid, secondTool.Value.Uid);
-        Assert.AreEqual(firstTool.Value.Generation, secondTool.Value.Generation);
+        Assert.AreEqual(activated.Value.Uid, secondTool.Value.Uid);
+        Assert.AreEqual(activated.Value.Generation, secondTool.Value.Generation);
+        Assert.IsTrue(secondTool.Value.Definition.Enabled);
+        var deactivated = await tools.SetToolEnabledAsync(secondTool.Value.Name, secondTool.Value.Namespace,
+            false, secondTool.ETag, default, target);
+        Assert.IsFalse(deactivated.Value.Definition.Enabled);
+        Assert.IsTrue(deactivated.Value.Definition.Discovery!.Available);
     }
 
     [TestMethod]
@@ -627,6 +661,22 @@ public sealed partial class AepEnrollmentTests
         var registration = await store.GetExactAsync<ExtensionRegistrationResource>(ScopedResourceAddress.Create(
             target, ResourceNamespace.Default, ExtensionKinds.ExtensionRegistration, registrationName), default);
         Assert.IsNotNull(registration);
+        if (scopeKind == ResourceScopeKind.Instance && drift == "none")
+        {
+            var tools = factory.Services.GetRequiredService<ToolManagementService>();
+            var binding = installation.Definition.ToolBindings.Values.First();
+            var requiredTool = await tools.GetToolExactAsync(target, binding.Name, binding.Namespace ?? ResourceNamespace.Default, default);
+            Assert.IsNotNull(requiredTool);
+            Assert.IsTrue(requiredTool.Value.Definition.Enabled);
+            var disabled = await tools.SetToolEnabledAsync(requiredTool.Value.Name, requiredTool.Value.Namespace,
+                false, requiredTool.ETag, default, target);
+            await factory.Services.GetServices<IAepEnrollmentResourceProvisioner>().OfType<AepEnrollmentToolProvisioner>()
+                .Single().ProvisionAsync(registration.Value, handler.Manifest(), default);
+            var reconciled = await tools.GetToolExactAsync(target, disabled.Value.Name, disabled.Value.Namespace, default);
+            Assert.IsNotNull(reconciled);
+            Assert.IsFalse(reconciled.Value.Definition.Enabled);
+            Assert.AreEqual(disabled.ETag, reconciled.ETag);
+        }
         await factory.Services.GetServices<IAepEnrollmentResourceProvisioner>()
             .OfType<AepEnrollmentBundleProvisioner>().Single()
             .ProvisionAsync(registration.Value, handler.Manifest(), default);

@@ -83,6 +83,15 @@ public sealed record ToolResourceProperties
 public sealed record ToolResource : Resource
 {
     public ToolResourceProperties Definition { get; init; } = null!;
+
+    [JsonIgnore]
+    public bool SupportsActivation => !Governance.IsManaged
+        || Governance.ManagedBy?.Kind == ResourceManagementAuthorityKind.ExtensionInstallation
+        && Definition.Discovery?.Discovered == true
+        && Definition.Provider is { Name: not AgentstrationToolProvider.Name } provider
+        && (provider.ScopeRef ?? ScopeRef) == ScopeRef
+        && (provider.Namespace ?? Namespace) == Namespace
+        && !string.IsNullOrWhiteSpace(Definition.ExternalId);
 }
 
 public sealed record ToolCategoryProperties
