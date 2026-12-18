@@ -11,6 +11,7 @@ using Agentstration.Reconciliation;
 using Agentstration.Reconciliation.Contracts;
 using Agentstration.Schemas;
 using Agentstration.Storage;
+using Agentstration.Stores;
 using Agentstration.SystemGraph;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.SystemOperations;
@@ -27,6 +28,7 @@ internal static class SystemGraphServiceCollectionExtensions
     internal static IServiceCollection AddAgentstrationSystemGraph(this IServiceCollection services)
     {
         services.AddSingleton<ISystemGraphContributor, AgentSystemGraphContributor>();
+        services.AddSingleton<ISystemGraphContributor, AgentInformationGraphContributor>();
         services.AddSingleton<AgentDeploymentAssignmentService>();
         services.AddSingleton<ISystemGraphContributor, ModelSystemGraphContributor>();
         services.AddSingleton<ISystemGraphContributor, FlowSystemGraphContributor>();
@@ -35,6 +37,7 @@ internal static class SystemGraphServiceCollectionExtensions
         services.AddSingleton<ISystemGraphContributor, SchemaSystemGraphContributor>();
         services.AddSingleton<ISystemGraphContributor, ConnectedServiceSystemGraphContributor>();
         services.AddSingleton<ISystemGraphContributor, StorageSystemGraphContributor>();
+        services.AddSingleton<ISystemGraphContributor, StoreSystemGraphContributor>();
         services.AddSingleton<ISystemGraphContributor, KnowledgeSystemGraphContributor>();
         services.AddSingleton<ISystemGraphContributor, FunctionSystemGraphContributor>();
         services.AddSingleton<ISystemGraphContributor, TriggerSystemGraphContributor>();

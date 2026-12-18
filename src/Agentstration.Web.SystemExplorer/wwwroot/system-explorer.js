@@ -92448,6 +92448,16 @@ const Nde = { forSpecification(e) {
   ToolSet: "package",
   ToolProvider: "plug-connected",
   KnowledgeSource: "book",
+  Knowledge: "book",
+  KnowledgeVersion: "book",
+  KnowledgeUnit: "book",
+  KnowledgeBoundUnit: "plug-connected",
+  KnowledgeBinding: "link",
+  KnowledgeInstance: "database",
+  Store: "database",
+  StoreProfileDefinition: "database",
+  StoreProfileVersion: "database",
+  Projection: "route",
   DataSource: "database",
   DataSourceQuery: "search",
   DataSourceProfile: "database",
@@ -92479,7 +92489,9 @@ function wst(e, n = {}, r = {}, o) {
   let a = Nde.specification({ elements: { resource: {} } });
   for (const c of [...e.nodes].sort((u, f) => u.id < f.id ? -1 : u.id > f.id ? 1 : 0)) {
     if (i.has(Qs(c.id))) throw new Error("explorer_duplicate_identity");
-    i.set(Qs(c.id), c.id), a = a.model(({ resource: u }, f) => f(u(Qs(c.id), { title: (c.displayName ?? c.identity.name).replace(/[\x00-\x1f]/g, " ").slice(0, 200), ...c.externalService ? { icon: dY("ExternalService"), shape: "browser", color: "gray", style: { border: "dashed", iconPosition: "top", iconSize: "sm" } } : o?.mode === "resource" ? { icon: dY(c.identity.kind), shape: "rectangle", color: c.id === o.root ? "sky" : "blue", style: { iconPosition: "top", iconSize: "sm" } } : {}, description: (n["kind:" + (c.externalService ? "ExternalService" : c.identity.kind)] ?? (c.externalService ? "External service" : c.identity.kind)) + (c.externalService ? `
+    i.set(Qs(c.id), c.id);
+    const u = c.externalService ? "ExternalService" : c.partKind ?? c.identity.kind;
+    a = a.model(({ resource: f }, h) => h(f(Qs(c.id), { title: (c.displayName ?? c.identity.name).replace(/[\x00-\x1f]/g, " ").slice(0, 200), ...c.externalService ? { icon: dY("ExternalService"), shape: "browser", color: "gray", style: { border: "dashed", iconPosition: "top", iconSize: "sm" } } : o?.mode === "resource" ? { icon: dY(u), shape: "rectangle", color: c.id === o.root ? "sky" : "blue", style: { iconPosition: "top", iconSize: "sm" } } : {}, description: (n["kind:" + u] ?? (c.externalService ? "External service" : u)) + (c.externalService ? `
 ` + c.externalService.origin.replace(/[\x00-\x1f]/g, " ").slice(0, 300) : "") + (Object.hasOwn(r, c.id) && typeof r[c.id] == "string" ? `
 ` + r[c.id].replace(/[\x00-\x1f]/g, " ").slice(0, 300) : "") })));
   }

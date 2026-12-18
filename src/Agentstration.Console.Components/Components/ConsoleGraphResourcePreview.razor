@@ -1,5 +1,7 @@
 @namespace Agentstration.Web.Components
 @using Agentstration.SystemGraph.Contracts
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SystemExplorerStrings> Localizer
 
 @if (Definition is { } node)
 {
@@ -7,7 +9,14 @@
         Address="@ScopedResourceAddress.Create(node.Identity.OwnerScope, node.Identity.Namespace, node.Identity.Kind, node.Identity.Name)"
         Expectation="@(new ResourcePreviewExpectation(Context, node.Identity.ResourceUid, node.Evidence?.Generation, node.Evidence?.ETag))" />
 }
-else { @ChildContent }
+else
+{
+    @ChildContent
+    @if (FallbackHref is { } href)
+    {
+        <a class="button-secondary" href="@href">@Localizer["OpenDetails"]</a>
+    }
+}
 
 @code {
     [Parameter, EditorRequired] public SystemGraphNode Node { get; set; } = null!;
@@ -15,11 +24,34 @@ else { @ChildContent }
     [Parameter] public IReadOnlyList<SystemGraphNode> RepresentedNodes { get; set; } = [];
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
-    private SystemGraphNode? Definition => !ConsoleResourcePreview.SupportsKind(Node.Identity.Kind) || Node.ExternalService is not null ? null
-        : IsDefinition(Node) ? Node
+    private SystemGraphNode? Definition => ConsoleResourcePreview.SupportsKind(Node.Identity.Kind) ? CurrentDefinition : null;
+
+    private SystemGraphNode? CurrentDefinition => IsDefinition(Node) ? Node
         : Node.State == "recorded-generation" && Node.Evidence?.Generation is { } generation
             ? RepresentedNodes.FirstOrDefault(node => IsDefinition(node) && node.Identity == Node.Identity && node.Evidence?.Generation == generation)
             : null;
+    private string? FallbackHref
+    {
+        get
+        {
+            if (CurrentDefinition is not { } definition) return null;
+            var identity = definition.Identity;
+            var prefix = identity.Kind switch
+            {
+                "Knowledge" => "/knowledge/definitions/",
+                "Store" => "/stores/",
+                _ => null
+            };
+            return prefix is null ? null : Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
+                prefix + Uri.EscapeDataString(identity.Name), new Dictionary<string, string?>
+                {
+                    ["namespace"] = identity.Namespace.Value,
+                    ["scopeRef"] = identity.OwnerScope.Value,
+                    ["context"] = Context.Value
+                });
+        }
+    }
+
     private static bool IsDefinition(SystemGraphNode node) => node.State == "definition" && node.Identity.ResourceUid != Guid.Empty
         && node.Id == SystemGraphIds.Definition(node.Identity.ResourceUid);
 }

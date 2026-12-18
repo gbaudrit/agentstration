@@ -375,4 +375,28 @@
   <data name="TechnicalResourcesHelp" xml:space="preserve"><value>Includes storage and service types, function kinds, providers and extensions.</value></data>
   <data name="TechnicalResourcesHidden" xml:space="preserve"><value>Technical resources hidden: {0}</value></data>
   <data name="TechnicalResourcesVia" xml:space="preserve"><value>Via technical resources</value></data>
+  <data name="RelationsKind.Knowledge" xml:space="preserve"><value>Knowledge</value></data>
+  <data name="RelationsKind.KnowledgeVersion" xml:space="preserve"><value>Knowledge publication</value></data>
+  <data name="RelationsKind.KnowledgeUnit" xml:space="preserve"><value>Knowledge unit</value></data>
+  <data name="RelationsKind.KnowledgeBoundUnit" xml:space="preserve"><value>Bound unit</value></data>
+  <data name="RelationsKind.KnowledgeBinding" xml:space="preserve"><value>Knowledge binding</value></data>
+  <data name="RelationsKind.KnowledgeInstance" xml:space="preserve"><value>Knowledge instance</value></data>
+  <data name="RelationsKind.Store" xml:space="preserve"><value>Store</value></data>
+  <data name="RelationsKind.StoreProfileDefinition" xml:space="preserve"><value>Store profile</value></data>
+  <data name="RelationsKind.StoreProfileVersion" xml:space="preserve"><value>Store profile publication</value></data>
+  <data name="RelationsKind.Projection" xml:space="preserve"><value>Projection</value></data>
+  <data name="Relation.knowledge-publication" xml:space="preserve"><value>Published version</value></data>
+  <data name="Relation.knowledge-local-binding" xml:space="preserve"><value>Local binding</value></data>
+  <data name="Relation.knowledge-unit" xml:space="preserve"><value>Contains unit</value></data>
+  <data name="Relation.knowledge-instance-version" xml:space="preserve"><value>Adopted version</value></data>
+  <data name="Relation.knowledge-binding-instance" xml:space="preserve"><value>Resolved instance</value></data>
+  <data name="Relation.agent-knowledge-binding" xml:space="preserve"><value>Binds Knowledge</value></data>
+  <data name="Relation.agent-knowledge-version" xml:space="preserve"><value>Selected Knowledge publication</value></data>
+  <data name="Relation.knowledge-tool-selection" xml:space="preserve"><value>Selected Knowledge Tool</value></data>
+  <data name="Relation.agent-private-store" xml:space="preserve"><value>Private memory</value></data>
+  <data name="Relation.agent-private-store-profile" xml:space="preserve"><value>Private memory profile</value></data>
+  <data name="Relation.store-provisioning-profile" xml:space="preserve"><value>Provisions from profile</value></data>
+  <data name="Relation.store-producer-output" xml:space="preserve"><value>Writes to Store</value></data>
+  <data name="Relation.store-producer" xml:space="preserve"><value>Fed by producer</value></data>
+  <data name="Relation.knowledge-tool-offer" xml:space="preserve"><value>Approved Tool offer</value></data>
 </root>

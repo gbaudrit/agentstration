@@ -14,6 +14,7 @@ public partial class ResourceRelations
     [Parameter, EditorRequired] public ResourceScopeRef Context { get; set; }
     [Parameter, EditorRequired] public ResourceNamespace Namespace { get; set; } = ResourceNamespace.Default;
     [Parameter, EditorRequired] public string Root { get; set; } = string.Empty;
+    [Parameter] public int InitialDepth { get; set; } = 1;
     [Parameter] public SystemGraphDirection InitialDirection { get; set; } = SystemGraphDirection.Dependencies;
     [Parameter] public EventCallback<SystemGraphNode> SelectedChanged { get; set; }
     [Parameter] public RenderFragment<ResourceRelationsSelection>? SelectedResourceContent { get; set; }
@@ -49,19 +50,21 @@ public partial class ResourceRelations
         ?? node.Identity.Name;
     private static string Serialize(object value) => JsonSerializer.Serialize(value, JsonOptions);
 
-    private string KindLabel(SystemGraphNode node) => KindLabel(node.ExternalService is null ? node.Identity.Kind : "ExternalService");
+    private string KindLabel(SystemGraphNode node) => KindLabel(node.DisplayKind);
     private string KindLabel(string kind)
     {
         var label = Localizer["RelationsKind." + kind];
         return label.ResourceNotFound ? kind : label.Value;
     }
-    private static string KindIcon(SystemGraphNode node) => (node.ExternalService is null ? node.Identity.Kind : "ExternalService") switch
+    private static string KindIcon(SystemGraphNode node) => node.DisplayKind switch
     {
         "ExternalService" => "cloud",
         "Agent" or "AgentRevision" => "robot",
         "Tool" or "ToolDefinition" => "tool",
         "ToolSet" => "package",
-        "KnowledgeSource" => "book",
+        "KnowledgeSource" or "Knowledge" or "KnowledgeVersion" or "KnowledgeUnit" => "book",
+        "KnowledgeBoundUnit" or "KnowledgeBinding" => "link",
+        "Store" or "StoreProfileVersion" or "StoreProfileDefinition" => "database",
         "DataSource" => "database",
         "ConnectedService" or "ToolProvider" => "plug-connected",
         "ModelProfile" or "ModelProvider" => "cpu",
@@ -107,7 +110,7 @@ public partial class ResourceRelations
         maximized = false; fullscreenLocation = null; hiddenKinds.Clear(); filtersOpen = false; showTechnicalResources = false;
         cancellation?.Cancel(); ++requestVersion;
         focusRoot = Root; focusNamespace = Namespace;
-        direction = InitialDirection; depth = 1;
+        direction = InitialDirection; depth = Math.Clamp(InitialDepth, 1, ResourceRelationsPresentation.MaximumDepth);
         Clear(); reload = true;
     }
     protected override Task OnAfterRenderAsync(bool firstRender)
@@ -164,7 +167,7 @@ public partial class ResourceRelations
         if (observation is null) { view = null; return; }
         var next = ResourceRelationsPresentation.Create(observation, focusRoot, direction, depth, hiddenKinds, showTechnicalResources);
         var labels = next.Summary.Links.ToDictionary(link => link.Id, LinkTitle, StringComparer.Ordinal);
-        foreach (var node in next.Summary.Graph.Nodes) labels["kind:" + (node.ExternalService is null ? node.Identity.Kind : "ExternalService")] = KindLabel(node);
+        foreach (var node in next.Summary.Graph.Nodes) labels["kind:" + node.DisplayKind] = KindLabel(node);
         // Heartbeats and arrivals outside the displayed neighborhood never restart layout.
         if (view is null || !view.Summary.Graph.Nodes.SequenceEqual(next.Summary.Graph.Nodes)
             || !view.Summary.Graph.Relations.SequenceEqual(next.Summary.Graph.Relations)
@@ -183,7 +186,12 @@ public partial class ResourceRelations
         selectedLink = next.Summary.Links.FirstOrDefault(link => link.Id == selectedLink?.Id);
     }
     private string LinkTitle(SystemExplorerLink link) => SystemExplorerLinkLabels.Title(link, Localizer, Name);
-    private Task ChangeDirectionAsync(SystemGraphDirection value) { direction = value; depth = 1; return LoadAsync(); }
+    private Task ChangeDirectionAsync(SystemGraphDirection value)
+    {
+        direction = value;
+        depth = focusRoot == Root ? Math.Clamp(InitialDepth, 1, ResourceRelationsPresentation.MaximumDepth) : 1;
+        return LoadAsync();
+    }
     private void ChangeDepth(int value) { depth = Math.Clamp(value, 1, ResourceRelationsPresentation.MaximumDepth); RefreshView(); }
     private void Expand() => ChangeDepth(depth + 1);
     private void ChangeKind(string kind, bool visible)
@@ -213,7 +221,7 @@ public partial class ResourceRelations
     }
     private Task ResetFocusAsync()
     {
-        focusRoot = Root; focusNamespace = Namespace; depth = 1;
+        focusRoot = Root; focusNamespace = Namespace; depth = Math.Clamp(InitialDepth, 1, ResourceRelationsPresentation.MaximumDepth);
         return LoadAsync();
     }
     public void Dispose()

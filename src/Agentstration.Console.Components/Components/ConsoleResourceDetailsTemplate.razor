@@ -123,6 +123,7 @@
         or "Schema" or "ConnectedServiceType" or "ConnectedServiceOperationType"
         or "ConnectedService" or "ConnectedServiceOperation" or "StorageType" or "Storage"
         or "DataSourceProfile" or "DataSource" or "DataSourceQuery" or "KnowledgeSource"
+        or "Knowledge" or "KnowledgeBinding" or "KnowledgeInstance" or "Store" or "StoreProfileDefinition" or "Projection"
         or "FunctionKind" or "TransformationFunction" or "Trigger" or "System";
     private IReadOnlyList<ResourceNavigationItem> ComposedSections => HasRelations
         ? [.. AdditionalSections, new("relations", Ui["ResourceSection.Relations"], "hierarchy")]
@@ -130,7 +131,8 @@
     private RenderFragment<string>? ComposedContent => HasRelations ? RenderAdditionalSection : AdditionalContent;
     private RenderFragment RenderAdditionalSection(string path) => path == "relations"
         ? @<ConsoleResourceRelations @key="@((EffectiveIdentity, RelationsContext, Resource!.Generation, Resource.ETag))"
-            Context="RelationsContext!.Value" Namespace="Resource!.Namespace" Root="@SystemGraphIds.Definition(Resource!.Uid)" />
+            Context="RelationsContext!.Value" Namespace="Resource!.Namespace" Root="@SystemGraphIds.Definition(Resource!.Uid)"
+            InitialDepth="@(Resource!.Kind == "Knowledge" ? 5 : Resource.Kind is "Agent" or "AgentRevision" ? 4 : 1)" />
         : AdditionalContent!(path);
     private string EffectiveIdentity => Resource is null ? $"{ResourceIdentity}|pending" : $"{ResourceIdentity}|{Resource.Uid}|{Resource.ScopeRef}|{Resource.Namespace}|{Resource.Kind}|{Resource.Name}";
     private ResourceLoadState? EffectiveLoadState => LoadState is null ? null : LoadState with { HasContent = Resource is not null && LoadState.HasContent };

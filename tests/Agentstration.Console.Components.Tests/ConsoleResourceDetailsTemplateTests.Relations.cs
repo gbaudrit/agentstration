@@ -35,6 +35,12 @@ public sealed partial class ConsoleResourceDetailsTemplateTests
     [DataRow("DataSource")]
     [DataRow("DataSourceQuery")]
     [DataRow("KnowledgeSource")]
+    [DataRow("Knowledge")]
+    [DataRow("KnowledgeBinding")]
+    [DataRow("KnowledgeInstance")]
+    [DataRow("Store")]
+    [DataRow("StoreProfileDefinition")]
+    [DataRow("Projection")]
     [DataRow("FunctionKind")]
     [DataRow("TransformationFunction")]
     [DataRow("Trigger")]
@@ -61,6 +67,8 @@ public sealed partial class ConsoleResourceDetailsTemplateTests
         Assert.AreNotEqual(resource.ScopeRef, relations.Parameters.Get(p => p.Context));
         Assert.AreEqual(resource.Namespace, relations.Parameters.Get(p => p.Namespace));
         Assert.AreEqual(SystemGraphIds.Definition(resource.Uid), relations.Parameters.Get(p => p.Root));
+        var expectedDepth = kind == "Knowledge" ? 5 : kind is "Agent" or "AgentRevision" ? 4 : 1;
+        Assert.AreEqual(expectedDepth, relations.Parameters.Get(p => p.InitialDepth));
     }
 
     [TestMethod]

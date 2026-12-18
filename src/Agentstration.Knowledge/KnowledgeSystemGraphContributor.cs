@@ -8,12 +8,13 @@ using Agentstration.Tools;
 
 namespace Agentstration.Knowledge;
 
-public sealed class KnowledgeSystemGraphContributor(IResourceStore resources, IResourceIdentityCatalog identities) : ISystemGraphContributor
+public sealed partial class KnowledgeSystemGraphContributor(IResourceStore resources, IResourceIdentityCatalog identities) : ISystemGraphContributor
 {
     public string Family => "knowledge";
-    public SystemGraphContributorCoverage Coverage => new(Family, ["source-composition-input-pins", "knowledge-access-relay-source-identities", "snapshot-input-output-storage-generations", "snapshot-storage-type-connected-service-pins"], ["historical-flow-bindings-without-uids", "proposal-refresh-unavailable"]);
+    public SystemGraphContributorCoverage Coverage => new(Family, ["source-composition-input-pins", "knowledge-access-relay-source-identities", "snapshot-input-output-storage-generations", "snapshot-storage-type-connected-service-pins", "knowledge-publications-and-units", "exact-knowledge-bindings-and-ready-units", "projection-pins"], ["historical-flow-bindings-without-uids", "proposal-refresh-unavailable"]);
     public async IAsyncEnumerable<SystemGraphContribution> ReadAsync(ResourceScopeRef scope, [EnumeratorCancellation] CancellationToken ct)
     {
+        await foreach (var contribution in ReadInformationAsync(scope, ct)) yield return contribution;
         await foreach (var stored in ResourceSystemGraph.ReadAsync<KnowledgeSourceResource>(resources, scope, KnowledgeResourceKinds.KnowledgeSource, ct))
         {
             var value = stored.Value;

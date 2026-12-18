@@ -130,7 +130,7 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = 4,
             [typeof(Agentstration.Secrets.ISecretUsageProvider)] = 2,
             [typeof(Agentstration.Reconciliation.Contracts.IReconciliationPreviewService)] = 1,
-            [typeof(ISystemGraphContributor)] = 12,
+            [typeof(ISystemGraphContributor)] = 14,
             [typeof(ISecretVaultProvider)] = 2,
             [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = 4,
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = 1,

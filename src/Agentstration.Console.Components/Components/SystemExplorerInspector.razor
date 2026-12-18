@@ -52,7 +52,7 @@
                 {
                     <h3>@Name(node)</h3><p><code>@node.Id</code></p>
                     <dl class="explorer-link-facts"><dt>@T("Kind")</dt><dd>@KindLabel(node)</dd><dt>@T("Namespace")</dt><dd>@node.Identity.Namespace.Value</dd><dt>@T("Evidence")</dt><dd>@(node.Evidence?.Publication ?? node.Evidence?.Generation?.ToString() ?? "—")</dd></dl>
-                    @if (DetailsHref is not null) { <a class="button-secondary" href="@DetailsHref">@T("OpenDetails")</a> }
+                    @if (DetailsHref is not null && node.Identity.Kind is not ("Knowledge" or "Store")) { <a class="button-secondary" href="@DetailsHref">@T("OpenDetails")</a> }
                 }
             </ConsoleGraphResourcePreview>
             @ChildContent
@@ -81,7 +81,7 @@
     private string? selection;
     private bool disposed;
     private string T(string key) => Localizer[key];
-    private string KindLabel(SystemGraphNode node) { var label = Localizer["RelationsKind." + (node.ExternalService is null ? node.Identity.Kind : "ExternalService")]; return label.ResourceNotFound ? node.Identity.Kind : label.Value; }
+    private string KindLabel(SystemGraphNode node) { var label = Localizer["RelationsKind." + node.DisplayKind]; return label.ResourceNotFound ? node.Identity.Kind : label.Value; }
     private string Resolution(string? value) => value switch { "recorded-pin" => T("WorkspaceRecordedPin"), "current-declaration" => T("WorkspaceCurrentDeclaration"), _ => T("WorkspaceReceivedReference") };
     private RenderFragment Endpoint(SystemGraphNode node, string label) => @<button type="button" class="explorer-endpoint" @onclick="() => NodeSelected.InvokeAsync(node.Id)"><small>@T(label)</small><strong><TablerIcon Name="@(node.ExternalService is null ? "cube" : "cloud")" />@Name(node)</strong><span>@KindLabel(node)</span></button>;
     protected override async Task OnAfterRenderAsync(bool firstRender)

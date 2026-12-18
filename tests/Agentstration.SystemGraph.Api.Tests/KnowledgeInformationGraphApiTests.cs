@@ -1,0 +1,224 @@
+using System.Net;
+using System.Text.Json;
+using Agentstration.Agents;
+using Agentstration.Identity.Contracts;
+using Agentstration.Knowledge.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
+using Agentstration.SystemGraph.Contracts;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Agentstration.Management.Tests;
+
+[TestClass]
+public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBase
+{
+    [TestMethod]
+    public async Task KnowledgeAndAgentGraphsFollowSavedUnitBindingsAndOnlySelectedTools()
+    {
+        await using var factory = Factory();
+        var current = await GetBootstrapContextAsync(factory);
+        var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        var resources = factory.Services.GetRequiredService<IResourceStore>();
+        var owner = ResourceScopeRef.Workspace(current.WorkspaceId);
+        var ns = new ResourceNamespace("information-graph");
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        var ct = lifetime.Token;
+
+        async Task<T> Save<T>(T resource) where T : Resource
+        {
+            resource = resource with { ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = owner, Generation = 1 };
+            return resource is IImmutableResource or AgentRevision
+                ? (await resources.CreateImmutableAsync(resource, ct)).Value
+                : (await resources.PutExactAsync(owner, resource, null, true, ct)).Value;
+        }
+
+        static string Id(Resource resource) => SystemGraphIds.Definition(resource.Uid);
+        ScopedResourceAddress Address(Resource resource) => new(owner, resource.Namespace, resource.Kind, resource.Name);
+        var query = new StoreOperationRequirement("query");
+        var acquire = new StoreOperationRequirement("acquire");
+        var content = new KnowledgeUnit(Guid.NewGuid(), new("content", "Lookup content", true, new([query, acquire])));
+        var archive = new KnowledgeUnit(Guid.NewGuid(), new("archive", "Archived content", false, new([])));
+        var history = new KnowledgeUnit(Guid.NewGuid(), new("history", "Historical content", false, new([])));
+        var policy = new StoreBindingPolicy(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.None);
+        var json = JsonSerializer.SerializeToElement(new { });
+        KnowledgeResource knowledge;
+        KnowledgeVersionResource version;
+        KnowledgeBindingResource binding;
+        KnowledgeBindingResource otherBinding;
+        StoreResource store;
+        StorageResource storage;
+        StoreProfileVersionResource profile;
+        AgentResource agent;
+        AgentRevision revision;
+        AgentResource stale;
+        SystemGraphChainFixture fixture;
+        using (scopes.PushSystem())
+        {
+            fixture = await SystemGraphChainFixture.SeedAsync(resources, owner, ns, ct);
+            storage = await Save(new StorageResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = StorageResourceKinds.Storage,
+                Metadata = new() { Name = "document-storage", Namespace = ns },
+                Definition = new()
+                {
+                    DisplayName = "Document storage",
+                    Type = new() { Type = new("test-type", owner, ns), TypeUid = Guid.NewGuid(), Version = "1.0.0", SchemaDigest = "type-schema", ContractDigest = "type-contract" },
+                    Configuration = JsonSerializer.SerializeToElement(new { token = "private-storage-value" }),
+                    Envelope = json
+                }
+            });
+            var storagePin = new StorageRevisionReference(Address(storage), storage.Uid, storage.Generation, "storage-binding");
+            var storeType = new StoreTypeVersionReference("fixture-store", "1.0.0", "store-type");
+            var ensure = new StoreOperationRequirement("store.ensure", "asc.store/1", "1.0.0");
+            var profileDefinition = await Save(new StoreProfileDefinitionResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = StoreProfileKinds.Definition,
+                Metadata = new() { Name = "memory-profile", Namespace = ns },
+                Definition = new("Memory profile", storagePin, storeType, json, [])
+            });
+            profile = await Save(new StoreProfileVersionResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = StoreProfileKinds.Version,
+                Metadata = new() { Name = "memory-profile-v1", Namespace = ns },
+                Definition = Address(profileDefinition), DefinitionUid = profileDefinition.Uid, Version = "1.0.0", Digest = "profile-v1",
+                Snapshot = new(storagePin, storeType, json, new(storage.Definition.Type, null, "options", [ensure]), null, StoreDeletionGuarantee.None),
+                PublishedAt = DateTimeOffset.UnixEpoch
+            });
+            var profilePin = new StoreProfileVersionReference(Address(profile), profile.Uid, profile.Digest);
+            store = await Save(new StoreResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = StoreResourceKinds.Store,
+                Metadata = new() { Name = "content-store", Namespace = ns },
+                Definition = new("Content store", storagePin) { ProfileVersion = profilePin },
+                Status = new() { ProvisioningState = ProvisioningState.Succeeded }
+            });
+            knowledge = await Save(new KnowledgeResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = KnowledgeKinds.Knowledge,
+                Metadata = new() { Name = "city-knowledge", Namespace = ns },
+                Definition = new("City knowledge", [content.Definition, archive.Definition, history.Definition]),
+                UnitIdentities = new Dictionary<string, Guid> { ["content"] = content.Uid, ["archive"] = archive.Uid, ["history"] = history.Uid }
+            });
+            version = await Save(new KnowledgeVersionResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = KnowledgeKinds.Version,
+                Metadata = new() { Name = "city-knowledge-v1", Namespace = ns },
+                Knowledge = Address(knowledge), KnowledgeUid = knowledge.Uid,
+                Version = "1.0.0", Digest = "knowledge-v1", DisplayName = knowledge.Definition.DisplayName,
+                Units = [content, archive, history], PublishedAt = DateTimeOffset.UnixEpoch
+            });
+            var publication = new KnowledgeVersionReference(Address(version), version.Uid, version.Digest);
+            var tool = new KnowledgeOperationToolReference(Address(fixture.Tool), fixture.Tool.Uid, fixture.Tool.Generation,
+                Address(fixture.Provider), fixture.Provider.Uid, fixture.Provider.Generation, "read");
+            var contract = new KnowledgeUnitToolContract(tool, "mapping", json, null, "Read", null, false, null,
+                new(false, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2)));
+            var offered = new KnowledgeUnitToolOffer(content.Uid, "content", query, "lookup", null, contract);
+            binding = await Save(new KnowledgeBindingResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = KnowledgeKinds.Binding,
+                Metadata = new() { Name = "city-knowledge-local", Namespace = ns },
+                Definition = new(publication, policy,
+                [
+                    new(content.Uid, [query, acquire], new(Address(fixture.DataSource), fixture.DataSource.Uid, fixture.DataSource.Generation)),
+                    new(archive.Uid, [], ExistingStore: new(Address(store), store.Uid), StorePolicy: policy),
+                    new(history.Uid, [], StoreProfile: profilePin, StorePolicy: policy)
+                ]),
+                ActiveToolOffer = "reviewed",
+                ToolOfferPublications = [new("reviewed", 1, publication, DateTimeOffset.UnixEpoch, [offered, offered with { Name = "unselected", Operation = acquire }])]
+            });
+            otherBinding = await Save(binding with
+            {
+                Uid = Guid.Empty,
+                Metadata = new() { Name = "other-local-binding", Namespace = ns }
+            });
+            var requirement = new RuntimeKnowledgeRequirement("city", true, new(Address(binding), binding.Uid),
+                Version: new(publication.Address, publication.Uid, publication.Digest),
+                ToolOfferDigest: "reviewed", Operations: [new(content.Uid, "lookup")]);
+            agent = await Save(fixture.Agent with
+            {
+                Uid = Guid.Empty, Metadata = new() { Name = "knowledge-agent", Namespace = ns },
+                Definition = fixture.Agent.Definition with
+                {
+                    Tools = [], ToolSets = [], Knowledge = [requirement],
+                    PrivateStores = [new(Guid.NewGuid(), "memory", new(null, profilePin, policy with { Visibility = StoreVisibility.Private }), [])]
+                }
+            });
+            revision = await Save(fixture.Revision with
+            {
+                Uid = Guid.Empty, Metadata = new() { Name = "knowledge-agent-v1", Namespace = ns },
+                AgentUid = agent.Uid, AgentName = agent.Name,
+                Definition = fixture.Revision.Definition with { AgentId = agent.Uid, AgentKey = agent.Name, ToolPins = [], ToolSetAssignments = [], Knowledge = [requirement] }
+            });
+            stale = await Save(agent with
+            {
+                Uid = Guid.Empty, Metadata = new() { Name = "stale-knowledge-agent", Namespace = ns },
+                Definition = agent.Definition with { Knowledge = [requirement with { Version = requirement.Version! with { Digest = "stale" } }] }
+            });
+        }
+
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, owner);
+        async Task<(SystemGraphNode[] Nodes, SystemGraphRelation[] Edges)> Read(Resource root, int depth, string direction = "dependencies")
+        {
+            using var response = await client.GetAsync($"/api/system-graph/stream?namespace={ns.Value}&root={Uri.EscapeDataString(Id(root))}&direction={direction}&maximumDepth={depth}",
+                HttpCompletionOption.ResponseHeadersRead, ct);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            await using var body = await response.Content.ReadAsStreamAsync(ct);
+            using var reader = new StreamReader(body);
+            var frames = new List<SystemGraphStreamFrame>();
+            while (await reader.ReadLineAsync(ct) is { } line)
+            {
+                Assert.DoesNotContain("private-storage-value", line, StringComparison.Ordinal);
+                frames.Add(JsonSerializer.Deserialize<SystemGraphStreamFrame>(line, JsonSerializerOptions.Web)!);
+            }
+            Assert.AreEqual("complete", frames[^1].Kind);
+            Assert.IsFalse(frames[^1].Truncated);
+            return (frames.SelectMany(frame => frame.Nodes).ToArray(), frames.SelectMany(frame => frame.Relations).ToArray());
+        }
+
+        var full = await Read(knowledge, 5);
+        var units = full.Nodes.Where(node => node.PartKind == "KnowledgeBoundUnit" && node.Identity.ResourceUid == binding.Uid).ToArray();
+        CollectionAssert.AreEquivalent(new[] { "content", "archive", "history" }, units.Select(node => node.DisplayName).ToArray());
+        var boundContent = units.Single(node => node.DisplayName == "content");
+        Assert.IsTrue(full.Edges.Any(edge => edge.Source == Id(knowledge) && edge.Target == Id(version)));
+        Assert.IsTrue(full.Edges.Any(edge => edge.Source == boundContent.Id && edge.Target == SystemGraphIds.Generation(fixture.DataSource.Uid, fixture.DataSource.Generation)));
+        var boundArchive = units.Single(unit => unit.DisplayName == "archive");
+        var boundHistory = units.Single(unit => unit.DisplayName == "history");
+        Assert.IsTrue(full.Edges.Any(edge => edge.Source == boundArchive.Id && edge.Target == Id(store)));
+        Assert.IsTrue(full.Edges.Any(edge => edge.Source == boundHistory.Id && edge.Target == Id(profile) && edge.ExpectedHash == profile.Digest));
+        Assert.IsTrue(full.Edges.Any(edge => edge.Source == Id(store) && edge.Target == SystemGraphIds.Generation(storage.Uid, storage.Generation)));
+        Assert.IsTrue(full.Edges.Any(edge => edge.Kind == "knowledge-tool-offer" && edge.Label == "unselected"));
+
+        foreach (var root in new Resource[] { agent, revision })
+        {
+            var focused = await Read(root, 4);
+            Assert.IsTrue(focused.Nodes.Any(node => node.Identity.ResourceUid == storage.Uid));
+            Assert.IsFalse(focused.Nodes.Any(node => node.Identity.ResourceUid == otherBinding.Uid));
+            Assert.IsFalse(focused.Edges.Any(edge => edge.Kind == "knowledge-tool-offer"));
+            var selected = focused.Edges.Single(edge => edge.Kind == "knowledge-tool-selection");
+            Assert.AreEqual(Id(root), selected.Source);
+            Assert.AreEqual(Id(binding), selected.ViaNodeId);
+            Assert.AreEqual(SystemGraphIds.Generation(fixture.Tool.Uid, fixture.Tool.Generation), selected.Target);
+            Assert.AreEqual("city_content_lookup", selected.Label);
+        }
+
+        var memory = await Read(agent, 1);
+        Assert.IsTrue(memory.Edges.Any(edge => edge.Source == Id(agent) && edge.Target == Id(profile)
+            && edge.Kind == "agent-private-store-profile" && edge.Label == "memory"));
+
+        var usages = await Read(knowledge, 3, "usages");
+        Assert.IsTrue(usages.Nodes.Any(node => node.Id == Id(agent)));
+        Assert.IsFalse(usages.Nodes.Any(node => node.Id == Id(stale)));
+    }
+}

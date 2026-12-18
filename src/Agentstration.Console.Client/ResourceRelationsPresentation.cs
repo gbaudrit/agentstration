@@ -24,16 +24,22 @@ public static class ResourceRelationsPresentation
         if (depth is < 1 or > MaximumDepth) throw new ArgumentOutOfRangeException(nameof(depth));
         var summary = SystemExplorerSummaries.Create(observation, observation, root,
             restrictAgentAccess: direction == SystemGraphDirection.Dependencies);
-        var outgoing = summary.Graph.Relations.ToLookup(edge => direction == SystemGraphDirection.Usages ? edge.Target : edge.Source);
+        var forwardLinks = summary.Links
+            .Where(link => link.Paths.Any(path => path.Steps.Any(step => step.Kind is "knowledge-publication" or "knowledge-local-binding")))
+            .Select(link => link.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        bool Reverse(SystemGraphRelation edge) => direction == SystemGraphDirection.Usages && !forwardLinks.Contains(edge.Kind);
+        var outgoing = summary.Graph.Relations.ToLookup(edge => Reverse(edge) ? edge.Target : edge.Source);
+        string Next(SystemGraphRelation edge) => Reverse(edge) ? edge.Source : edge.Target;
         var selected = new HashSet<string>(StringComparer.Ordinal);
         var order = new List<string>();
         var queue = new Queue<(string Id, int Depth)>();
         if (summary.Graph.Nodes.Any(node => node.Id == root)) { selected.Add(root); order.Add(root); queue.Enqueue((root, 0)); }
         var expandable = false;
         while (queue.TryDequeue(out var current))
-            foreach (var edge in outgoing[current.Id].OrderBy(edge => direction == SystemGraphDirection.Usages ? edge.Source : edge.Target, StringComparer.Ordinal))
+            foreach (var edge in outgoing[current.Id].OrderBy(Next, StringComparer.Ordinal))
             {
-                var next = direction == SystemGraphDirection.Usages ? edge.Source : edge.Target;
+                var next = Next(edge);
                 if (selected.Contains(next)) continue;
                 if (current.Depth == depth) { expandable = true; continue; }
                 selected.Add(next); order.Add(next); queue.Enqueue((next, current.Depth + 1));
@@ -52,7 +58,7 @@ public static class ResourceRelationsPresentation
             Links = summary.Links.Where(link => neighborhood.Contains(link.Source.Id) && neighborhood.Contains(link.Target.Id)).ToArray()
         }, showTechnicalResources, root);
         order = summary.Graph.Nodes.Select(node => node.Id).ToList();
-        var filtered = order.Where(id => id == root || hiddenKinds?.Contains((nodes[id].ExternalService is null ? nodes[id].Identity.Kind : "ExternalService")) != true).ToArray();
+        var filtered = order.Where(id => id == root || hiddenKinds?.Contains(nodes[id].DisplayKind) != true).ToArray();
         var limited = filtered.Length > NodeLimit;
         order = filtered.Take(NodeLimit).ToList();
         selected = order.ToHashSet(StringComparer.Ordinal);
@@ -70,7 +76,7 @@ public static class ResourceRelationsPresentation
         }, expandable && depth < MaximumDepth && !limited, limited)
         {
             TechnicalHiddenCount = technicalHiddenCount,
-            Kinds = summary.Graph.Nodes.Select(node => node.ExternalService is null ? node.Identity.Kind : "ExternalService").Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
+            Kinds = summary.Graph.Nodes.Select(node => node.DisplayKind).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
             TotalCount = totalCount,
             HiddenCount = totalCount - filtered.Length
         };

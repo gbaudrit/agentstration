@@ -122,6 +122,9 @@ public sealed partial class SystemGraphQueryService
         {
             if (query.Direction == SystemGraphDirection.Context) return false;
             if (edge.Kind is "publication" or "system-membership" or "deployment-configuration") return true;
+            if (query.Direction == SystemGraphDirection.Dependencies && query.Root is { } root
+                && nodes.TryGetValue(root, out var focus) && focus.Identity.Kind is ("Agent" or "AgentRevision" or "AgentDeployment")
+                && edge.Kind is ("knowledge-local-binding" or "knowledge-binding-instance" or "knowledge-tool-offer")) return true;
             var from = query.Direction == SystemGraphDirection.Usages ? edge.Target : edge.Source;
             // A selected-member access edge is the evidence connecting an Agent to a Tool.
             // Traversing through arbitrary ToolSet membership would invent unselected access.
@@ -139,8 +142,9 @@ public sealed partial class SystemGraphQueryService
                 // membership are not usage/dependency grants; exact publication roots stay exact.
                 if (ExcludedFromFocus(edge)) return false;
                 if (query.Direction == SystemGraphDirection.Context && edge.Target == root) related.Add(edge.Source);
-                var from = query.Direction == SystemGraphDirection.Usages ? edge.Target : edge.Source;
-                var to = query.Direction == SystemGraphDirection.Usages ? edge.Source : edge.Target;
+                var reverse = query.Direction == SystemGraphDirection.Usages && edge.Kind is not ("knowledge-publication" or "knowledge-local-binding");
+                var from = reverse ? edge.Target : edge.Source;
+                var to = reverse ? edge.Source : edge.Target;
                 if (depths.TryGetValue(from, out var depth) && depth < query.MaximumDepth
                     && (!depths.TryGetValue(to, out var previous) || previous > depth + 1))
                 {

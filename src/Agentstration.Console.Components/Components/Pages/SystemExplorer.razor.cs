@@ -1,3 +1,4 @@
+using Agentstration.Web.Components.ResourceRelations;
 using System.Text.Json;
 using Agentstration.Resources;
 using Agentstration.SystemGraph.Contracts;
@@ -255,6 +256,8 @@ public partial class SystemExplorer
             "DataSource" => "/data-sources/",
             "DataSourceProfile" => "/data-source-profiles/",
             "KnowledgeSource" => "/knowledge-sources/",
+            "Knowledge" => "/knowledge/definitions/",
+            "Store" => "/stores/",
             "ConnectedService" => "/connected-services/",
             "ConnectedServiceOperation" => "/connected-service-operations/",
             "ModelProvider" => "/modelproviders/",
@@ -279,13 +282,13 @@ public partial class SystemExplorer
     {
         get
         {
-            var labels = new[] { "system-membership", "exact-dependency", "dynamic-dependency", "generation-of", "publication", "relationship", "deployment-configuration", "deployed-revision", "toolset-access", "declared-external-service" }.ToDictionary(kind => kind, RelationKind);
+            var labels = new[] { "system-membership", "exact-dependency", "dynamic-dependency", "generation-of", "publication", "relationship", "deployment-configuration", "deployed-revision", "toolset-access", "declared-external-service" }.Concat(SystemExplorerLinkLabels.InformationKinds).ToDictionary(kind => kind, RelationKind);
             labels["runtime-awp-worker"] = T("DeploymentRuntime_awp-worker");
             labels["runtime-agentstration-server"] = T("DeploymentRuntime_agentstration-server");
             labels["runtime-remote-runtime"] = T("DeploymentRuntime_remote-runtime");
             labels["deployment-environment"] = T("C4Environment"); labels["deployment-desired"] = T("DeploymentDesired");
             labels["worker"] = T("C4Worker"); labels["recorded-generations"] = T("RecordedGenerations"); labels["current-generation"] = T("CurrentGeneration");
-            foreach (var kind in page?.Nodes.Select(node => node.Identity.Kind).Distinct(StringComparer.Ordinal) ?? [])
+            foreach (var kind in page?.Nodes.Select(node => node.DisplayKind).Distinct(StringComparer.Ordinal) ?? [])
             {
                 var label = Localizer["RelationsKind." + kind];
                 labels["kind:" + kind] = label.ResourceNotFound ? kind : label.Value;
@@ -296,6 +299,7 @@ public partial class SystemExplorer
         }
     }
     private string NodeState(string value) => T(value switch { "draft" => "Draft", "definition" => "Definition", "publication" => "Published", "published" => "Published", "recorded-generation" => "RecordedGeneration", "reference-identity" => "ReferenceIdentity", "recorded-deployment-configuration" => "DeploymentConfigurationState", "declared-external-service" => "WorkspaceExternalState", _ => "Metadata" });
-    private string RelationKind(string value) => T(value switch { "system-membership" => "Membership", "exact-dependency" => "Dependency", "dynamic-dependency" => "DynamicDependency", "generation-of" => "GenerationOf", "publication" => "Publication", "deployment-configuration" => "DeploymentConfigurationRelation", "deployed-revision" => "DeployedRevisionRelation", "toolset-access" => "SummaryToolSetAccess", "declared-external-service" => "ExternalDeclaredRelation", _ => "Relation" });
+    private string RelationKind(string value) => SystemExplorerLinkLabels.InformationKinds.Contains(value)
+        ? T("Relation." + value) : T(value switch { "system-membership" => "Membership", "exact-dependency" => "Dependency", "dynamic-dependency" => "DynamicDependency", "generation-of" => "GenerationOf", "publication" => "Publication", "deployment-configuration" => "DeploymentConfigurationRelation", "deployed-revision" => "DeployedRevisionRelation", "toolset-access" => "SummaryToolSetAccess", "declared-external-service" => "ExternalDeclaredRelation", _ => "Relation" });
     public void Dispose() { ++revision; cancellation?.Cancel(); cancellation?.Dispose(); GC.SuppressFinalize(this); }
 }

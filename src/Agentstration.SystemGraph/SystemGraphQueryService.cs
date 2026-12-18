@@ -201,7 +201,8 @@ public sealed partial class SystemGraphQueryService(
             .ThenBy(edge => edge.Assessment, StringComparer.Ordinal).ThenBy(edge => edge.SelectedPublication, StringComparer.Ordinal)
             .ThenBy(edge => edge.TargetField, StringComparer.Ordinal).ThenBy(edge => edge.ExpectedHash, StringComparer.Ordinal)
             .ThenBy(edge => edge.ParentHash, StringComparer.Ordinal).ThenBy(edge => edge.BindingHash, StringComparer.Ordinal)
-            .ThenBy(edge => edge.CapabilityHash, StringComparer.Ordinal).ThenBy(edge => edge.ViaNodeId, StringComparer.Ordinal).ToArray();
+            .ThenBy(edge => edge.CapabilityHash, StringComparer.Ordinal).ThenBy(edge => edge.ViaNodeId, StringComparer.Ordinal)
+            .ThenBy(edge => edge.Label, StringComparer.Ordinal).ToArray();
         return new(ordered, edges, Digest(JsonSerializer.Serialize(new { Nodes = ordered, Relations = edges }, JsonOptions)));
     }
 

@@ -43,7 +43,7 @@ public sealed class RegistrationContractTests
             [typeof(Agentstration.SystemOperations.Contracts.ISystemOperationsAccess)] = (1, ServiceLifetime.Singleton),
             [typeof(Agentstration.SystemOperations.Contracts.ISystemOperationsEvidenceReader)] = (1, ServiceLifetime.Singleton),
             [typeof(Agentstration.Reconciliation.Contracts.IReconciliationPreviewService)] = (1, ServiceLifetime.Singleton),
-            [typeof(ISystemGraphContributor)] = (12, ServiceLifetime.Singleton),
+            [typeof(ISystemGraphContributor)] = (14, ServiceLifetime.Singleton),
             [typeof(ISecretVaultProvider)] = (2, ServiceLifetime.Singleton),
             [typeof(Agentstration.Secrets.ISecretUsageProvider)] = (2, ServiceLifetime.Singleton),
             [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = (4, ServiceLifetime.Singleton),

@@ -34,7 +34,7 @@ public static class SystemExplorerSummaries
         var representatives = new Dictionary<string, string>(StringComparer.Ordinal);
         var represented = new Dictionary<string, IReadOnlyList<SystemGraphNode>>(StringComparer.Ordinal);
         static bool Intermediate(SystemGraphNode node) => node.Identity.Kind is "ToolSet" or "ToolDefinition";
-        static string GroupKey(SystemGraphNode node) => node.Deployment is not null || node.ExternalService is not null || node.State == "publication" ? node.Id : node.Identity.ResourceUid.ToString("D");
+        static string GroupKey(SystemGraphNode node) => node.Deployment is not null || node.ExternalService is not null || node.PartKind is not null || node.State == "publication" ? node.Id : node.Identity.ResourceUid.ToString("D");
         var completeGroups = observation.Nodes.ToLookup(GroupKey);
         foreach (var group in window.Nodes.GroupBy(GroupKey))
         {
@@ -57,8 +57,11 @@ public static class SystemExplorerSummaries
             if (!paths.TryGetValue((from, to), out var list)) paths[(from, to)] = list = [];
             if (!list.Any(previous => previous.Kind == path.Kind && previous.Via?.Id == path.Via?.Id && previous.Steps.SequenceEqual(path.Steps))) list.Add(path);
         }
+        var agentFocus = restrictAgentAccess && root is not null && all.TryGetValue(root, out var focus)
+            && focus.Identity.Kind is "Agent" or "AgentRevision" or "AgentDeployment";
         foreach (var edge in observation.Relations)
         {
+            if (agentFocus && edge.Kind is ("knowledge-local-binding" or "knowledge-binding-instance" or "knowledge-tool-offer")) continue;
             if (edge.Kind == "toolset-access")
             {
                 if (edge.ViaNodeId is not { } via || !all.TryGetValue(via, out var toolSet)) continue;
@@ -69,7 +72,9 @@ public static class SystemExplorerSummaries
                 var direct = all.TryGetValue(edge.Source, out var source) && source.Identity.Kind is "Agent" or "AgentRevision"
                     && all.TryGetValue(edge.Target, out var target) && target.Identity.Kind == "Tool"
                     && edge.Kind == "declared-reference" && edge.SourceField?.StartsWith("definition.tools[", StringComparison.Ordinal) == true;
-                Add(edge.Source, edge.Target, new(direct ? "direct" : edge.Kind, null, [edge]));
+                var origin = edge.Kind == "knowledge-tool-selection" && edge.ViaNodeId is { } bindingId
+                    ? all.GetValueOrDefault(bindingId) : null;
+                Add(edge.Source, edge.Target, new(direct ? "direct" : edge.Kind, origin, [edge]));
             }
         }
         // ToolDefinition nodes are provenance. Follow their typed outgoing metadata edges,

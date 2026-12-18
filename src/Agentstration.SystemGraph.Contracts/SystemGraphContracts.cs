@@ -35,6 +35,10 @@ public sealed record SystemGraphNode(
     SystemGraphEvidence? Evidence = null)
 {
     public string? DisplayName { get; init; }
+    public string? PartKind { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string DisplayKind => ExternalService is not null ? "ExternalService" : PartKind ?? Identity.Kind;
     public SystemGraphDeployment? Deployment { get; init; }
     public SystemGraphExternalService? ExternalService { get; init; }
 }
@@ -56,6 +60,7 @@ public sealed record SystemGraphRelation(
     // An additional semantic endpoint, authorized together with source and target.
     public string? ViaNodeId { get; init; }
     public string? Assessment { get; init; }
+    public string? Label { get; init; }
     public string? SelectedPublication { get; init; }
     public string? TargetField { get; init; }
     public string? ExpectedHash { get; init; }

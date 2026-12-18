@@ -71,7 +71,8 @@ Covered canonical roots are `Agent`, `AgentRevision`, `AgentDeployment`, `Flow`,
 `Tool`, `ToolSet`, `Schema`, `ConnectedServiceType`, `ConnectedServiceOperationType`,
 `ConnectedService`, `ConnectedServiceOperation`, `StorageType`, `Storage`,
 `DataSourceProfile`, `DataSource`, `DataSourceQuery`, `KnowledgeSource`,
-`FunctionKind`, `TransformationFunction`, `Trigger` and `System`.
+`Knowledge`, `KnowledgeBinding`, `KnowledgeInstance`, `Store`, `StoreProfileDefinition`,
+`Projection`, `FunctionKind`, `TransformationFunction`, `Trigger` and `System`.
 
 The list follows resources independently inventoried as `resource:<uid>` roots
 by the authorized family contributors. DataSpaces, materializations, observed
@@ -95,6 +96,26 @@ observation using saved metadata; typing in a form does not refresh the graph.
 The component retains its own direction/expansion/refresh and stale-response
 protections. Direct fragment navigation retains owner, namespace and actor query
 coordinates. Display-only scope badges do not affect graph authorization.
+
+## Knowledge and memory
+
+A Knowledge definition shows its units and exact published versions. Each version
+shows its authorized local bindings. The binding shows each configured unit with
+its recorded Data Source, borrowed Store or provisioning profile, and any active
+reviewed Tool offer. A Store leads to its configured Storage generation. A saved
+Knowledge instance shows the targets of its ready units. Select **Usages** on a
+Knowledge definition to trace its versions and bindings to the Agents that reference
+them.
+
+Agent definitions and revisions show the chosen binding, its exact Knowledge
+publication, and the Tool operations selected from the recorded reviewed offer.
+The Tool edge carries the callable alias. Private memory requirements show their
+chosen Store or provisioning profile. These edges describe saved configuration and
+recorded resource identities. Invocation-specific targets are outside this view.
+
+On initial load, Knowledge displays five levels and Agents display four so that
+the Storage behind a bound unit is visible when authorized. Other resource
+relationships open at one level.
 
 ## Relationship workspace
 

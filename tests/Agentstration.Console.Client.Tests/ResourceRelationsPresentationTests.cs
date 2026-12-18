@@ -75,4 +75,29 @@ public sealed class ResourceRelationsPresentationTests
         Assert.AreEqual(serialized, JsonSerializer.Serialize(input));
     }
 
+    [TestMethod]
+    public void KnowledgeUsagesFollowPublicationsAndBindingsToAgentsAndKeepUnitsDistinct()
+    {
+        var knowledge = Node("Knowledge");
+        var version = Node("KnowledgeVersion") with { State = "publication" };
+        var binding = Node("KnowledgeBinding");
+        var agent = Node("Agent");
+        var data = Node("DataSource");
+        var tool = Node("Tool");
+        var part = binding with { Id = "bound-unit", State = "recorded-knowledge-unit", PartKind = "KnowledgeBoundUnit" };
+        var input = Page([knowledge, version, binding, agent, data, tool, part],
+            [new(knowledge.Id, version.Id, "knowledge-publication"), new(version.Id, binding.Id, "knowledge-local-binding"),
+             new(agent.Id, binding.Id, "agent-knowledge-binding"), new(binding.Id, part.Id, "knowledge-unit"),
+             new(part.Id, data.Id, "exact-dependency"), new(part.Id, tool.Id, "knowledge-tool-offer")]);
+
+        var usages = ResourceRelationsPresentation.Create(input, knowledge.Id, SystemGraphDirection.Usages, 3);
+        CollectionAssert.AreEquivalent(new[] { knowledge.Id, version.Id, binding.Id, agent.Id },
+            usages.Summary.Graph.Nodes.Select(node => node.Id).ToArray());
+
+        var dependencies = ResourceRelationsPresentation.Create(input, agent.Id, SystemGraphDirection.Dependencies, 3);
+        CollectionAssert.AreEquivalent(new[] { agent.Id, binding.Id, part.Id, data.Id },
+            dependencies.Summary.Graph.Nodes.Select(node => node.Id).ToArray());
+        Assert.IsTrue(dependencies.Kinds.Contains("KnowledgeBoundUnit"));
+    }
+
 }

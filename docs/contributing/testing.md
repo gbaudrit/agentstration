@@ -148,7 +148,7 @@ The Management budgets below use Release runs on Windows 11 10.0.26200 with .NET
 | `Agentstration.Management.Api.Tests` | Historical consolidated baseline: 1784.1 | 1920 | 2560 | 117 |
 | `Agentstration.Knowledge.Integration.Tests` | Pending CI baseline after split | 1920 | 2560 | 4 |
 | `Agentstration.Stores.Integration.Tests` | Pending CI baseline after split | 1920 | 2560 | 9 |
-| `Agentstration.SystemGraph.Api.Tests` | Pending CI baseline after Explorer split | 1920 | 2560 | 33 |
+| `Agentstration.SystemGraph.Api.Tests` | Pending CI baseline after Explorer split | 1920 | 2560 | 34 |
 | `Agentstration.Management.Models.Api.Tests` | Pending CI baseline after split | 1920 | 2560 | 39 |
 | `Agentstration.Management.Bootstrap.Tests` | 355.3 | 500 | 700 | 31 |
 | `Agentstration.Management.Bootstrap.Startup.Tests` | Pending | 500 | 700 | 22 |
