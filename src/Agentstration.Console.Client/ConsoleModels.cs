@@ -145,6 +145,7 @@ public static class ConsoleResourceUrls
 }
 public sealed record ExecutionSummary(string Id, string Agent, string? Flow, Guid? WorkItemId, string Status, DateTimeOffset StartedAt, TimeSpan? Duration, string? Result, string? Error)
 {
+    public long? TotalTokens { get; init; }
     public string? Version { get; init; }
 }
 public sealed record ManagementSummary(int Agents, int Configurations, int Revisions, int Policies, string DesiredState);

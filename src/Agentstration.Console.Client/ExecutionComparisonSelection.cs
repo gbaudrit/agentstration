@@ -3,7 +3,7 @@ using Agentstration.Web.Components.State;
 
 namespace Agentstration.Web.Console;
 
-public sealed record ComparisonRunOption(ExecutionComparisonReference Reference, string Name, string? Version, DateTimeOffset CreatedAt);
+public sealed record ComparisonRunOption(ExecutionComparisonReference Reference, string Name, string? Version, DateTimeOffset CreatedAt, long? TotalTokens = null, bool TokensPartial = false);
 
 public sealed class ExecutionComparisonSelection
 {

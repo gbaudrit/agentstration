@@ -108,9 +108,36 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
                 prep.PriorObservations.OrderBy(item => item.Run.RunId, StringComparer.Ordinal).ThenBy(item => item.Kind)
                     .Select(item => new ComparedPriorPreparation(PublicReference(item.Run, direct.LogicalScope),
                         item.Kind.ToString(), Tokens(item.ObservedDirectTokens))).ToArray()),
-            new(tools.ObservedCalls, tools.ObservedAttempts, tools.Coverage.ToString(), tools.EstimatedResultTokens, tools.AttemptsWithResultEstimate),
+            ProjectTools(tools),
             metrics.HasIncompleteEvidence || row.LimitReached, metrics.HasUnknownToolConsumption, row.LimitReached,
             Evidence(direct), baseline is null ? null : Deltas(row, baseline));
+    }
+
+    private static ComparedTools ProjectTools(ExecutionToolMetrics metrics)
+    {
+        var tools = metrics.Attempts.Where(attempt => !string.IsNullOrWhiteSpace(attempt.ToolId) || !string.IsNullOrWhiteSpace(attempt.Name))
+            .GroupBy(attempt => (Id: string.IsNullOrWhiteSpace(attempt.ToolId) ? attempt.Name : attempt.ToolId,
+                Namespace: attempt.ToolNamespace is null or "" or ResourceNamespace.DefaultValue ? null : attempt.ToolNamespace))
+            .OrderBy(group => group.Key.Namespace, StringComparer.Ordinal).ThenBy(group => group.Key.Id, StringComparer.Ordinal)
+            .Select(group =>
+            {
+                var totals = group.Select(attempt => attempt.FollowingModelCall).OfType<ExecutionModelObservation>()
+                    .DistinctBy(call => call.Id).Select(call => KnownCount(call.Tokens.Total)).OfType<long>().ToArray();
+                var attempts = group.OrderBy(attempt => attempt.ObservedAt).ThenBy(attempt => attempt.Sequence)
+                    .Select(attempt => new ComparedToolAttempt(attempt.Outcome, attempt.EstimatedResultTokens,
+                        attempt.FollowingModelCall is { } call
+                            ? new(KnownCount(call.Tokens.Input), KnownCount(call.Tokens.Output), KnownCount(call.Tokens.Total)) : null,
+                        attempt.FollowingModelCall?.ReceivedToolCallIds.Distinct().Skip(1).Any() == true));
+                return new ComparedTool(group.Key.Id, group.Key.Namespace,
+                    group.Select(attempt => attempt.Name).FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? group.Key.Id,
+                    group.Select(attempt => attempt.CallId).Distinct(StringComparer.Ordinal).Count(),
+                    totals.Length == 0 ? null : totals.Sum(), Bounded(attempts));
+            });
+        return new(metrics.ObservedCalls, metrics.ObservedAttempts, metrics.Coverage.ToString(),
+            metrics.EstimatedResultTokens, metrics.AttemptsWithResultEstimate)
+        { Tools = Bounded(tools) };
+
+        static long? KnownCount(long? count) => count is >= 0 ? count : null;
     }
 
     private static ComparedDirectEvidence Evidence(ExecutionDirectMetrics direct)

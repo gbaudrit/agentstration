@@ -14,10 +14,24 @@ public sealed record ExecutionModelUsage(string? Model, string? ProviderContribu
 
 public sealed record ExecutionModelObservation(Guid Id, string? Model, string? ProviderContribution, string? ModelProfile,
     string AgentName, Guid? AgentRevisionUid, string? ParticipantId, string? StepName, Guid? StepExecutionId, Guid? TurnId,
-    Guid? TurnAttemptId, DateTimeOffset StartedAt, DateTimeOffset CompletedAt, bool Succeeded, ExecutionTokenCounts Tokens);
+    Guid? TurnAttemptId, DateTimeOffset StartedAt, DateTimeOffset CompletedAt, bool Succeeded, ExecutionTokenCounts Tokens)
+{
+    internal long Sequence { get; init; }
+    internal IReadOnlyList<Guid> ReceivedToolCallIds { get; init; } = [];
+}
 
 public sealed record ExecutionToolMetrics(int ObservedCalls, int ObservedAttempts, ExecutionMetricCoverage Coverage,
-    long? EstimatedResultTokens, int AttemptsWithResultEstimate);
+    long? EstimatedResultTokens, int AttemptsWithResultEstimate)
+{
+    internal IReadOnlyList<ExecutionToolAttempt> Attempts { get; init; } = [];
+}
+
+internal sealed record ExecutionToolAttempt(string ToolId, string? ToolNamespace, string Name, string CallId, string InvocationId,
+    string? StepName, DateTimeOffset ObservedAt, bool Terminal, long Sequence, string? Outcome, int? EstimatedResultTokens)
+{
+    public Guid? StepExecutionId { get; init; }
+    public ExecutionModelObservation? FollowingModelCall { get; init; }
+}
 
 public sealed record ExecutionDirectMetrics(ExecutionRunReference Reference, ResourceScopeRef LogicalScope,
     ExecutedDefinition Definition, string Status, ExecutionMetricsState State, DateTimeOffset CreatedAt, DateTimeOffset? StartedAt,

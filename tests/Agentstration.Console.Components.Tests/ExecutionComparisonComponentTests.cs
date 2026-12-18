@@ -14,10 +14,10 @@ namespace Agentstration.Web.Tests;
 public sealed class ExecutionComparisonComponentTests
 {
     [TestMethod]
-    [DataRow("en-US", "Partial", "Unavailable", "Failed")]
-    [DataRow("fr-FR", "Partiel", "Indisponible", "Échec")]
+    [DataRow("en-US", "Partial", "Not measured", "Failed", "No calls")]
+    [DataRow("fr-FR", "Partiel", "Non mesuré", "Échec", "Aucun appel")]
     public void RendersMixedSelectionWithLocalizedCoverageAndRecalculatesTheReference(string cultureName, string partial,
-        string unavailable, string failed)
+        string unavailable, string failed, string noCalls)
     {
         using var culture = new CultureScope(cultureName);
         using var context = new BunitContext();
@@ -36,11 +36,13 @@ public sealed class ExecutionComparisonComponentTests
             Assert.AreEqual("/runs/agent-one?scopeRef=" + Uri.EscapeDataString(scope), cut.FindAll("thead th a")[0].GetAttribute("href"));
             Assert.AreEqual("/flow-runs/flow-one?scopeRef=" + Uri.EscapeDataString(scope), cut.FindAll("thead th a")[1].GetAttribute("href"));
             StringAssert.Contains(cut.Find("tbody").TextContent, partial);
-            StringAssert.Contains(cut.Find("tbody").TextContent, unavailable);
-            StringAssert.Contains(cut.Find("tbody").TextContent, failed);
+            Assert.IsTrue(cut.FindAll("td span[title]").Any(cell => cell.GetAttribute("title") == unavailable && cell.TextContent == "0"));
+            Assert.IsTrue(cut.FindAll("tbody").Any(body => body.TextContent.Contains(failed, StringComparison.Ordinal)));
+            Assert.HasCount(3, cut.FindAll("thead .comparison-remove"));
+            Assert.IsTrue(cut.FindAll("td").Any(cell => cell.TextContent.Trim() == noCalls));
         });
         Assert.AreEqual(0, client.Last?.BaselineIndex);
-        cut.Find("[data-testid=execution-comparison-baseline]").Change("1");
+        cut.FindAll("thead th")[2].QuerySelector("[data-testid=execution-comparison-set-baseline]")!.Click();
         cut.WaitForAssertion(() => Assert.AreEqual(1, client.Last?.BaselineIndex));
 
         cut.FindAll(".comparison-remove")[1].Click();
@@ -48,12 +50,67 @@ public sealed class ExecutionComparisonComponentTests
         Assert.AreEqual(0, client.Last?.BaselineIndex);
 
         client.Denied = true;
-        cut.Find("[data-testid=execution-comparison-baseline]").Change("1");
+        cut.FindAll("thead th")[2].QuerySelector("[data-testid=execution-comparison-set-baseline]")!.Click();
         cut.WaitForAssertion(() =>
         {
-            Assert.HasCount(0, cut.FindAll("table"));
+            Assert.HasCount(0, cut.FindAll("table tbody"));
+            Assert.HasCount(2, cut.FindAll("thead .comparison-remove"));
             Assert.HasCount(1, cut.FindAll("[role=alert]"));
         });
+    }
+
+    [TestMethod]
+    public void ExpandsToolRowsWithSharesAndAnExplicitMissingCell()
+    {
+        using var culture = new CultureScope("en-US");
+        using var context = new BunitContext();
+        var provider = new ComparisonContext();
+        var selection = Configure(context, provider, new ComparisonClient());
+        var scope = provider.Snapshot.SelectedScopeRef;
+        selection.Add(Option("AgentRun", scope, "agent-one"));
+        selection.Add(Option("FlowRun", scope, "flow-one"));
+
+        var cut = context.Render<ExecutionComparisonPage>();
+        cut.WaitForAssertion(() => Assert.IsNotNull(cut.Find(".comparison-tool-toggle")));
+        Assert.AreEqual("false", cut.Find(".comparison-tool-toggle").GetAttribute("aria-expanded"));
+        Assert.HasCount(0, cut.FindAll(".comparison-tool-row"));
+        cut.Find(".comparison-tool-toggle").Click();
+        var row = cut.Find(".comparison-tool-row");
+        StringAssert.Contains(row.TextContent, "Search");
+        StringAssert.Contains(row.TextContent, "8 tokens");
+        StringAssert.Contains(row.TextContent, "47.1%");
+        StringAssert.Contains(row.QuerySelector(".comparison-tool-absent")!.TextContent, "Not observed");
+        StringAssert.Contains(row.QuerySelector("details ol")!.TextContent, "Tool response estimate: 5 tokens");
+        StringAssert.Contains(row.QuerySelector("details ol")!.TextContent, "includes responses from multiple Tools");
+        cut.Find(".comparison-tool-toggle").Click();
+        Assert.HasCount(0, cut.FindAll(".comparison-tool-row"));
+    }
+
+    [TestMethod]
+    public void ShowsAnAbsoluteIncreaseWithoutAPercentageWhenTheBaselineIsZero()
+    {
+        using var culture = new CultureScope("fr-FR");
+        using var context = new BunitContext();
+        var provider = new ComparisonContext();
+        var client = new ComparisonClient { ZeroBaseline = true };
+        var selection = Configure(context, provider, client);
+        var scope = provider.Snapshot.SelectedScopeRef;
+        selection.Add(Option("AgentRun", scope, "agent-one"));
+        selection.Add(Option("FlowRun", scope, "flow-one"));
+
+        var cut = context.Render<ExecutionComparisonPage>();
+        cut.WaitForAssertion(() =>
+        {
+            var cells = cut.FindAll(".comparison-total td");
+            Assert.HasCount(2, cells);
+            Assert.AreEqual("0", cells[0].TextContent.Trim());
+            var delta = cells[1].QuerySelector(".comparison-delta")!;
+            Assert.DoesNotContain("%", delta.TextContent);
+            Assert.DoesNotContain("∞", delta.TextContent);
+            StringAssert.Contains(delta.TextContent, "+1");
+            StringAssert.Contains(delta.GetAttribute("title"), "La référence vaut zéro");
+        });
+        StringAssert.Contains(cut.Find("tbody tr .comparison-delta").TextContent, "0");
     }
 
     [TestMethod]
@@ -138,24 +195,49 @@ public sealed class ExecutionComparisonComponentTests
     {
         public ExecutionComparisonRequest? Last { get; private set; }
         public bool Denied { get; set; }
+        public bool ZeroBaseline { get; set; }
 
         public Task<ExecutionComparison> CompareAsync(ExecutionComparisonRequest request, CancellationToken token)
         {
             Last = request;
             if (Denied) throw new AgentstrationApiException("missing", "comparison-fixture", HttpStatusCode.NotFound);
             return Task.FromResult(new ExecutionComparison("agentstration.io/v1", request.BaselineIndex!.Value,
-                request.Runs.Select(reference => Row(reference!)).ToArray(), []));
+                request.Runs.Select((reference, index) => Row(reference!, ZeroBaseline, index == request.BaselineIndex)).ToArray(), []));
         }
 
-        private static ComparedExecution Row(ExecutionComparisonReference reference)
+        private static ComparedExecution Row(ExecutionComparisonReference reference, bool zeroBaseline, bool baseline)
         {
             var tokens = new ExecutionComparisonTokens(new(12, "Partial", ["ModelCalls"], 1), new(null, "Unavailable", [], 0),
                 new(17, "Complete", ["ModelCalls"], 1), 1, "Complete");
+            var tools = reference.Kind == "AgentRun"
+                ? new ComparedTools(1, 1, "Partial", 5, 1)
+                {
+                    Tools = new(1, [new("search", null, "Search", 1, 8,
+                        new(1, [new("succeeded", 5, new(7, 1, 8), true)]))])
+                }
+                : new ComparedTools(0, 0, "Unavailable", null, 0);
+            ExecutionComparisonDeltas? deltas = null;
+            if (zeroBaseline)
+            {
+                tokens = tokens with
+                {
+                    Input = tokens.Input with { Value = 0, Coverage = "Complete" },
+                    ProviderTotal = tokens.ProviderTotal with { Value = baseline ? 0 : 1000 }
+                };
+                if (!baseline)
+                {
+                    var unchanged = new ExecutionMetricDelta(0, null, "zero_baseline");
+                    var increase = new ExecutionMetricDelta(1000, null, "zero_baseline");
+                    var usage = new ComparedUsageDeltas(unchanged, unchanged, increase, unchanged, "same_observed", "unverified");
+                    deltas = new(usage, usage, usage, unchanged, unchanged, unchanged);
+                }
+            }
+
             return new(reference, "", new(reference.RunId, "1.0", "default", null, null, null, null, null), "Failed",
                 DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 0,
                 tokens, tokens, "Final", new(tokens, "Complete", false, false, false, []),
-                new(0, 0, "Unavailable", null, 0), false, false, false,
-                new(true, new(0, []), new(0, []), new(0, []), new(0, [])), null);
+                tools, false, false, false,
+                new(true, new(0, []), new(0, []), new(0, []), new(0, [])), deltas);
         }
     }
 }

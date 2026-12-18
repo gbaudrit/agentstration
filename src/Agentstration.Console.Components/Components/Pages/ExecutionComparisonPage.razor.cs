@@ -27,6 +27,7 @@ public partial class ExecutionComparisonPage
     private bool ready;
     private bool disposed;
     private bool comparing;
+    private bool toolsExpanded;
     private bool pickerOpen;
     private bool pickerLoading;
     private bool hasMore;
@@ -190,7 +191,7 @@ public partial class ExecutionComparisonPage
                 var response = await Runtime.GetExecutionsPageAsync(scope, checked(page * PageSize), PageSize, token);
                 if (!Current(context, token)) return;
                 candidates = response.Items.Where(item => Enum.TryParse<RuntimeRunState>(item.Status, out var status) && status.IsTerminal())
-                    .Select(item => new ComparisonRunOption(new("AgentRun", scope.Value, item.Id), item.Agent, item.Version, item.StartedAt)).ToArray();
+                    .Select(item => new ComparisonRunOption(new("AgentRun", scope.Value, item.Id), item.Agent, item.Version, item.StartedAt, item.TotalTokens)).ToArray();
                 hasMore = response.HasMore;
             }
             else
@@ -215,11 +216,12 @@ public partial class ExecutionComparisonPage
     private static ComparisonRunOption? AgentOption(RuntimeRun run, ResourceScopeRef scope) =>
         run.Status.State.IsTerminal() && run.Scope.AccessScopeRef == scope
             ? new(new("AgentRun", scope.Value, run.Id), run.Properties.Agent.ResourceId,
-                run.Properties.Agent.Version.ToString(CultureInfo.InvariantCulture), run.Status.StartedAt ?? run.Status.CreatedAt) : null;
+                run.Properties.Agent.Version.ToString(CultureInfo.InvariantCulture), run.Status.StartedAt ?? run.Status.CreatedAt, run.Status.TotalTokens) : null;
 
     private static ComparisonRunOption? FlowOption(FlowRun run, ResourceScopeRef scope) =>
         run.Status.IsTerminal() && run.Scope.AccessScopeRef == scope
-            ? new(new("FlowRun", scope.Value, run.Id), run.FlowId.ToString(), run.FlowVersion, run.StartedAt ?? run.CreatedAt) : null;
+            ? new(new("FlowRun", scope.Value, run.Id), run.FlowId.ToString(), run.FlowVersion, run.StartedAt ?? run.CreatedAt,
+                run.TokenUsage.Inclusive.TotalTokens, run.TokenUsage.Inclusive.Coverage == FlowRunTokenUsageCoverage.Partial) : null;
 
     private async Task AddPickedAsync()
     {
@@ -246,9 +248,10 @@ public partial class ExecutionComparisonPage
         await CompareAsync();
     }
 
-    private async Task BaselineChangedAsync(int index)
+    private async Task SetBaselineAsync(ExecutionComparisonReference reference)
     {
-        if (!CanRead) return;
+        if (!CanRead || reference == Selection.Baseline) return;
+        var index = Selection.Runs.ToList().FindIndex(option => option.Reference == reference);
         Selection.SetBaseline(index);
         await CompareAsync();
     }
@@ -267,8 +270,46 @@ public partial class ExecutionComparisonPage
         _ => row.Deltas?.Preparation
     };
 
+    private string PickerLabel(ComparisonRunOption option)
+    {
+        var tokens = option.TotalTokens is >= 0 and { } value
+            ? T(option.TokensPartial ? "PickerTokensPartial" : "PickerTokens", value.ToString("N0", CultureInfo.CurrentCulture))
+            : T("PickerTokensUnavailable");
+        return T("PickerOption", tokens, OptionLabel(option));
+    }
+
+    private static (string? Namespace, string Id) ToolKey(ComparedTool tool) => (tool.Namespace, tool.Id);
+
+    private static IEnumerable<ComparedTool> ToolRows(ExecutionComparison comparison) => comparison.Runs
+        .SelectMany(run => run.DirectTools.Tools.Items).DistinctBy(ToolKey)
+        .OrderBy(tool => tool.Name, StringComparer.CurrentCulture).ThenBy(tool => tool.Id, StringComparer.Ordinal);
+
+    private string TokenValue(long? value) => value?.ToString("N0", CultureInfo.CurrentCulture) ?? T("Unavailable");
+
+    private bool HasUnmeasuredCounters(ComparedExecution row)
+    {
+        var usage = Usage(row);
+        return usage.Input.Value is null || usage.Output.Value is null || usage.ProviderTotal.Value is null
+            || usage.ModelCallCoverage == "Unavailable" || row.DirectTools.Coverage == "Unavailable";
+    }
+
+    private string? TokenShare(ComparedExecution row, ComparedTool tool)
+    {
+        var total = Usage(row).ProviderTotal;
+        if (view == UsageView.Preparation || total.Value is not (> 0 and { } denominator)
+            || tool.FollowingModelTotalTokens is not { } tokens || tokens > denominator) return null;
+        return T(total.Coverage == "Complete" ? "TokenShare" : "TokenShareObserved",
+            (tokens / (decimal)denominator).ToString("P1", CultureInfo.CurrentCulture));
+    }
+
+    private static bool MissingToolDetails(ComparedTools tools) =>
+        tools.Tools.ObservedCount > tools.Tools.Items.Count
+        || tools.Tools.Items.Sum(tool => tool.Attempts.ObservedCount) < tools.ObservedAttempts;
+
     private string OptionLabel(ComparisonRunOption option) =>
-        T("OptionLabel", option.Name, option.Version ?? T("Unknown"), option.CreatedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), ShortId(option.Reference.RunId));
+        T("OptionLabel", option.Name, option.Version ?? T("Unknown"), OptionDate(option), ShortId(option.Reference.RunId));
+
+    private static string OptionDate(ComparisonRunOption option) => option.CreatedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
 
     private static string ShortId(string id) => id.Length > 10 ? $"…{id[^10..]}" : id;
 
@@ -279,8 +320,8 @@ public partial class ExecutionComparisonPage
     {
         var absolute = ((duration ? delta.Absolute / 1000 : delta.Absolute) ?? 0).ToString("+#,0.##;-#,0.##;0", CultureInfo.CurrentCulture);
         var value = duration ? T("Seconds", absolute) : absolute;
-        return delta.RelativePercent is { } relative
-            ? T("DeltaWithPercent", value, (relative / 100).ToString("+0.#%;-0.#%;0%", CultureInfo.CurrentCulture)) : value;
+        var relative = delta.RelativePercent ?? (delta.Reason == "zero_baseline" && delta.Absolute == 0 ? 0m : null);
+        return relative is { } percent ? T("DeltaWithPercent", value, (percent / 100).ToString("+0.#%;-0.#%;0%", CultureInfo.CurrentCulture)) : value;
     }
 
     private static string ErrorKey(Exception exception) => (exception as AgentstrationApiException)?.StatusCode switch

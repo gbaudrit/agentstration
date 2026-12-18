@@ -26,52 +26,34 @@
     {
         <section class="comparison-selection" aria-label="@T("Selection")">
             <div class="comparison-toolbar">
-                <h2>@T("Selection")</h2>
                 @if (Selection.Runs.Count > 0)
                 {
-                    <button class="button-secondary" type="button" @onclick="ClearAsync">@T("Clear")</button>
-                }
-                <button class="button-primary comparison-add" type="button" aria-expanded="@(pickerOpen ? "true" : "false")"
-                        aria-controls="comparison-picker" disabled="@(AtLimit && !pickerOpen)" @onclick="TogglePickerAsync">
-                    <UiIcon Name="plus" /> @T(pickerOpen ? "ClosePicker" : "AddRun")
-                </button>
-            </div>
-            @if (Selection.Runs.Count > 0)
-            {
-                <ul class="comparison-runs">
-                    @for (var index = 0; index < Selection.Runs.Count; index++)
-                    {
-                        var option = Selection.Runs[index];
-                        <li @key="option.Reference" class="comparison-run" data-series="@(index % 4)">
-                            <span class="comparison-marker" aria-hidden="true">@((char)('A' + index))</span>
-                            <a class="comparison-identity" href="@DetailsHref(option.Reference)" title="@option.Reference.RunId">
-                                <strong>@option.Name</strong>
-                                <small>@T(option.Reference.Kind) · @ShortId(option.Reference.RunId)</small>
-                            </a>
-                            <button type="button" class="comparison-remove" aria-label="@T("Remove", OptionLabel(option))"
-                                    @onclick="() => RemoveAsync(option.Reference)"><UiIcon Name="close" /></button>
-                        </li>
-                    }
-                </ul>
-                <div class="comparison-controls form-grid">
-                    <FormField Label="@T("Baseline")">
-                        <ClearableSelect TValue="int" AllowClear="false" data-testid="execution-comparison-baseline"
-                                         Value="@BaselineIndex" ValueChanged="BaselineChangedAsync">
-                            @for (var index = 0; index < Selection.Runs.Count; index++)
+                    <div class="comparison-view">
+                        <div class="comparison-view-group" role="group" aria-label="@T("UsageView")">
+                            @foreach (var option in Enum.GetValues<UsageView>())
                             {
-                                <option value="@index">@OptionLabel(Selection.Runs[index])</option>
+                                <button type="button" aria-pressed="@(option == view ? "true" : "false")"
+                                        @onclick="() => view = option">@T($"View.{option}")</button>
                             }
-                        </ClearableSelect>
-                    </FormField>
-                    <FormField Label="@T("UsageView")">
-                        <ClearableSelect TValue="UsageView" AllowClear="false" @bind-Value="view">
-                            <option value="@UsageView.Inclusive">@T("Inclusive")</option>
-                            <option value="@UsageView.Direct">@T("Direct")</option>
-                            <option value="@UsageView.Preparation">@T("Preparation")</option>
-                        </ClearableSelect>
-                    </FormField>
+                        </div>
+                        <p class="comparison-view-note">@T($"ViewHelp.{view}")</p>
+                    </div>
+                }
+                else
+                {
+                    <h2>@T("Selection")</h2>
+                }
+                <div class="comparison-toolbar-actions">
+                    @if (Selection.Runs.Count > 0)
+                    {
+                        <button class="button-secondary" type="button" @onclick="ClearAsync">@T("Clear")</button>
+                    }
+                    <button class="button-primary comparison-add" type="button" aria-expanded="@(pickerOpen ? "true" : "false")"
+                            aria-controls="comparison-picker" disabled="@(AtLimit && !pickerOpen)" @onclick="TogglePickerAsync">
+                        <UiIcon Name="plus" /> @T(pickerOpen ? "ClosePicker" : "AddRun")
+                    </button>
                 </div>
-            }
+            </div>
             @if (AtLimit)
             {
                 <p class="comparison-note" role="status">@T("SelectionLimit")</p>
@@ -91,7 +73,7 @@
                                 <option value="">@T("ChooseRun")</option>
                                 @foreach (var option in candidates)
                                 {
-                                    <option value="@option.Reference.RunId" disabled="@Selection.Runs.Any(run => run.Reference == option.Reference)">@OptionLabel(option)</option>
+                                    <option value="@option.Reference.RunId" disabled="@Selection.Runs.Any(run => run.Reference == option.Reference)">@PickerLabel(option)</option>
                                 }
                             </ClearableSelect>
                         </FormField>
@@ -124,6 +106,210 @@
         {
             <p class="comparison-notice" role="alert">@T(entryError)</p>
         }
+        @if (Selection.Runs.Count > 0)
+        {
+            <div class="comparison-table-frame" role="region" aria-label="@T("Title")" tabindex="0">
+                <table class="comparison-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">@T("Metric")</th>
+                            @for (var index = 0; index < Selection.Runs.Count; index++)
+                            {
+                                var option = Selection.Runs[index];
+                                <th scope="col" @key="option.Reference" data-series="@(index % 4)">
+                                    <div class="comparison-heading">
+                                        <span class="comparison-marker" aria-hidden="true">@((char)('A' + index))</span>
+                                        <div>
+                                            <a href="@DetailsHref(option.Reference)" title="@option.Reference.RunId">@option.Name</a>
+                                            <small>@T(option.Reference.Kind) · @T("Version", option.Version ?? T("Unknown"))</small>
+                                            <small>@OptionDate(option) · @ShortId(option.Reference.RunId)</small>
+                                            @{ var isBaseline = option.Reference == Selection.Baseline; }
+                                            <button type="button" class="@(isBaseline ? "comparison-baseline" : "comparison-set-baseline")"
+                                                    data-testid="execution-comparison-set-baseline" aria-pressed="@(isBaseline ? "true" : "false")"
+                                                    aria-label="@T(isBaseline ? "CurrentBaselineFor" : "SetBaselineFor", OptionLabel(option))"
+                                                    @onclick="() => SetBaselineAsync(option.Reference)">@T(isBaseline ? "Baseline" : "SetBaseline")</button>
+                                        </div>
+                                        <button type="button" class="comparison-remove" aria-label="@T("Remove", OptionLabel(option))"
+                                                @onclick="() => RemoveAsync(option.Reference)"><UiIcon Name="close" /></button>
+                                    </div>
+                                </th>
+                            }
+                        </tr>
+                    </thead>
+                    @if (result is { } comparison)
+                    {
+                        <tbody>
+                            @TokenRow("Input", data => data.Input, deltas => deltas.Input)
+                            @TokenRow("Output", data => data.Output, deltas => deltas.Output)
+                            @TokenRow("Total", data => data.ProviderTotal, deltas => deltas.ProviderTotal, highlight: true)
+                            <tr><th scope="row">@T("ModelCalls")</th>
+                                @foreach (var row in comparison.Runs)
+                                {
+                                    <td>@Number(Usage(row).ObservedModelCalls, Usage(row).ModelCallCoverage, UsageDeltas(row)?.ModelCalls)</td>
+                                }
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    <button type="button" class="comparison-tool-toggle" aria-expanded="@(toolsExpanded ? "true" : "false")"
+                                            aria-controls="comparison-tool-breakdown" @onclick="() => toolsExpanded = !toolsExpanded">
+                                        <UiIcon Name="@(toolsExpanded ? "chevron-down" : "chevron-right")" /> @T("ToolCalls")
+                                    </button>
+                                </th>
+                                @foreach (var row in comparison.Runs)
+                                {
+                                    <td>@Number(row.DirectTools.ObservedCalls, row.DirectTools.Coverage, row.Deltas?.DirectToolCalls)</td>
+                                }
+                            </tr>
+                        </tbody>
+                        <tbody id="comparison-tool-breakdown" hidden="@(!toolsExpanded)">
+                            @if (toolsExpanded)
+                            {
+                                <tr>
+                                    <th scope="row">@T("ToolAttempts")</th>
+                                    @foreach (var row in comparison.Runs)
+                                    {
+                                        <td>@Number(row.DirectTools.ObservedAttempts, row.DirectTools.Coverage, row.Deltas?.DirectToolAttempts)</td>
+                                    }
+                                </tr>
+                                var toolRows = ToolRows(comparison).ToArray();
+                                @foreach (var tool in toolRows)
+                                {
+                                    <tr class="comparison-tool-row" @key="ToolKey(tool)">
+                                        <th scope="row" title="@tool.Id">
+                                            @tool.Name
+                                            @if (tool.Namespace is not null)
+                                            {
+                                                <small class="comparison-quality">@tool.Namespace</small>
+                                            }
+                                        </th>
+                                        @foreach (var row in comparison.Runs)
+                                        {
+                                            var item = row.DirectTools.Tools.Items.FirstOrDefault(candidate => ToolKey(candidate) == ToolKey(tool));
+                                            @if (item is null)
+                                            {
+                                                <td class="comparison-tool-absent">@T(row.DirectTools.Coverage == "Complete" && !MissingToolDetails(row.DirectTools)
+                                                    ? "ToolNotCalled" : "ToolNotObserved")</td>
+                                            }
+                                            else
+                                            {
+                                                <td>
+                                                    <details class="comparison-tool-details">
+                                                        <summary>
+                                                            @T("ObservedToolCalls", item.ObservedCalls)
+                                                            @if (item.FollowingModelTotalTokens is { } total)
+                                                            {
+                                                                <strong>@T("TokenCount", total)</strong>
+                                                                @if (TokenShare(row, item) is { } share)
+                                                                {
+                                                                    <small class="comparison-quality">@share</small>
+                                                                }
+                                                            }
+                                                            else
+                                                            {
+                                                                <small class="comparison-quality" title="@T("Unmeasured")">@T("TokenCount", 0)</small>
+                                                            }
+                                                        </summary>
+                                                        <ol>
+                                                            @foreach (var attempt in item.Attempts.Items)
+                                                            {
+                                                                <li>
+                                                                    @if (attempt.Outcome is "succeeded" or "failed" or "cancelled" or "timedout" or "denied")
+                                                                    {
+                                                                        <strong>@T($"ToolOutcome.{attempt.Outcome}")</strong>
+                                                                    }
+                                                                    @if (attempt.EstimatedResultTokens is { } estimate)
+                                                                    {
+                                                                        <span>@T("ToolResponseEstimate", estimate)</span>
+                                                                    }
+                                                                    @if (attempt.FollowingModelTokens is { } usage)
+                                                                    {
+                                                                        <span>@T("FollowingModelUsage", TokenValue(usage.Input), TokenValue(usage.Output), TokenValue(usage.Total))</span>
+                                                                        @if (attempt.SharedModelCall)
+                                                                        {
+                                                                            <small class="comparison-quality">@T("SharedToolModelCall")</small>
+                                                                        }
+                                                                    }
+                                                                    else
+                                                                    {
+                                                                        <span>@T("FollowingModelUnavailable")</span>
+                                                                    }
+                                                                </li>
+                                                            }
+                                                        </ol>
+                                                        @if (item.Attempts.ObservedCount > item.Attempts.Items.Count)
+                                                        {
+                                                            <small class="comparison-quality">@T("OtherToolAttempts", item.Attempts.ObservedCount - item.Attempts.Items.Count)</small>
+                                                        }
+                                                    </details>
+                                                </td>
+                                            }
+                                        }
+                                    </tr>
+                                }
+                                <tr class="comparison-tool-note">
+                                    <td colspan="@(comparison.Runs.Count + 1)">
+                                        @(toolRows.Length == 0 ? T("NoObservedTools") : T("ToolsUsageNote"))
+                                        @if (comparison.Runs.Any(row => MissingToolDetails(row.DirectTools)))
+                                        {
+                                            <small>@T("ToolDetailsIncomplete")</small>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                        <tbody>
+                            <tr><th scope="row">@T("Duration")</th>
+                                @foreach (var row in comparison.Runs)
+                                {
+                                    <td>
+                                        @if (row.DurationMilliseconds is { } elapsed)
+                                        {
+                                            @T("Seconds", (elapsed / 1000).ToString("0.##"))
+                                        }
+                                        else
+                                        {
+                                            <span class="comparison-quality" title="@T("Unmeasured")">—</span>
+                                        }
+                                        @Delta(row.Deltas?.DurationMilliseconds, duration: true)
+                                    </td>
+                                }
+                            </tr>
+                            <tr><th scope="row">@T("Status")</th>
+                                @foreach (var row in comparison.Runs)
+                                {
+                                    <td><StatusBadge Text="@StatusLocalizer[$"RunState.{row.Status}"].Value" Status="@PlatformDashboardService.ToStatus(row.Status)" /></td>
+                                }
+                            </tr>
+                            <tr><th scope="row">@T("Models")</th>
+                                @foreach (var row in comparison.Runs)
+                                {
+                                    var models = row.DirectEvidence.Models;
+                                    <td>
+                                        @if (models.ObservedCount == 0)
+                                        {
+                                            <span title="@(row.Direct.ModelCallCoverage == "Complete" ? null : T("NoModelsRecorded"))">@T("NoModels")</span>
+                                        }
+                                        else
+                                        {
+                                            <ul class="comparison-models">
+                                                @foreach (var model in models.Items.Take(3))
+                                                {
+                                                    <li>@(model.Model ?? T("Unknown")) <small>@model.ProviderContribution</small></li>
+                                                }
+                                            </ul>
+                                            @if (models.ObservedCount > 3)
+                                            {
+                                                <small>@T("MoreModels", models.ObservedCount - 3)</small>
+                                            }
+                                        }
+                                    </td>
+                                }
+                            </tr>
+                        </tbody>
+                    }
+                </table>
+            </div>
+        }
         @if (comparing)
         {
             <LoadingState Message="@T("Loading")" />
@@ -141,98 +327,14 @@
         }
         else
         {
-            <div class="comparison-table-frame" role="region" aria-label="@T("Title")" tabindex="0">
-                <table class="comparison-table">
-                    <thead>
-                        <tr>
-                            <th scope="col">@T("Metric")</th>
-                            @for (var index = 0; index < comparison.Runs.Count; index++)
-                            {
-                                var row = comparison.Runs[index];
-                                <th scope="col" data-series="@(index % 4)">
-                                    <div class="comparison-heading">
-                                        <span class="comparison-marker" aria-hidden="true">@((char)('A' + index))</span>
-                                        <div>
-                                            <a href="@DetailsHref(row.Reference)" title="@row.Reference.RunId">@row.Definition.Id</a>
-                                            <small>@T(row.Reference.Kind) · @T("Version", row.Definition.Version ?? T("Unknown")) · @ShortId(row.Reference.RunId)</small>
-                                            @if (index == comparison.BaselineIndex)
-                                            {
-                                                <small class="comparison-baseline">@T("Baseline")</small>
-                                            }
-                                        </div>
-                                    </div>
-                                </th>
-                            }
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @TokenRow("Input", data => data.Input, deltas => deltas.Input)
-                        @TokenRow("Output", data => data.Output, deltas => deltas.Output)
-                        @TokenRow("Total", data => data.ProviderTotal, deltas => deltas.ProviderTotal, highlight: true)
-                        <tr><th scope="row">@T("ModelCalls")</th>
-                            @foreach (var row in comparison.Runs)
-                            {
-                                <td>@Number(Usage(row).ObservedModelCalls, Usage(row).ModelCallCoverage, UsageDeltas(row)?.ModelCalls)</td>
-                            }
-                        </tr>
-                        <tr><th scope="row">@T("ToolCalls")</th>
-                            @foreach (var row in comparison.Runs)
-                            {
-                                <td>@Number(row.DirectTools.ObservedCalls, row.DirectTools.Coverage, row.Deltas?.DirectToolCalls)</td>
-                            }
-                        </tr>
-                        <tr><th scope="row">@T("ToolAttempts")</th>
-                            @foreach (var row in comparison.Runs)
-                            {
-                                <td>@Number(row.DirectTools.ObservedAttempts, row.DirectTools.Coverage, row.Deltas?.DirectToolAttempts)</td>
-                            }
-                        </tr>
-                        <tr><th scope="row">@T("Duration")</th>
-                            @foreach (var row in comparison.Runs)
-                            {
-                                <td>
-                                    @(row.DurationMilliseconds is { } elapsed ? T("Seconds", (elapsed / 1000).ToString("0.##")) : T("Unavailable"))
-                                    @Delta(row.Deltas?.DurationMilliseconds, duration: true)
-                                </td>
-                            }
-                        </tr>
-                        <tr><th scope="row">@T("Status")</th>
-                            @foreach (var row in comparison.Runs)
-                            {
-                                <td><StatusBadge Text="@StatusLocalizer[$"RunState.{row.Status}"].Value" Status="@PlatformDashboardService.ToStatus(row.Status)" /></td>
-                            }
-                        </tr>
-                        <tr><th scope="row">@T("Models")</th>
-                            @foreach (var row in comparison.Runs)
-                            {
-                                var models = row.DirectEvidence.Models;
-                                <td>
-                                    @if (models.ObservedCount == 0)
-                                    {
-                                        @(row.Direct.ModelCallCoverage == "Complete" ? T("NoModels") : T("Unavailable"))
-                                    }
-                                    else
-                                    {
-                                        <ul class="comparison-models">
-                                            @foreach (var model in models.Items.Take(3))
-                                            {
-                                                <li>@(model.Model ?? T("Unknown")) <small>@model.ProviderContribution</small></li>
-                                            }
-                                        </ul>
-                                        @if (models.ObservedCount > 3)
-                                        {
-                                            <small>@T("MoreModels", models.ObservedCount - 3)</small>
-                                        }
-                                    }
-                                </td>
-                            }
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-            @if (comparison.Runs.Any(row => UsageDeltas(row)?.ModelBasis is "different" or "different_observed" or "unverified"))
+            @if (comparison.Runs.Any(row => Usage(row).ObservedModelCalls > 0) &&
+                 comparison.Runs.Any(row => UsageDeltas(row)?.ModelBasis is "different" or "different_observed" or "unverified"))
             {
                 <p class="comparison-notice"><UiIcon Name="info-circle" /> @T("ModelWarning")</p>
+            }
+            @if (comparison.Runs.Any(HasUnmeasuredCounters))
+            {
+                <p class="comparison-note">@T("ZeroDisplayNote")</p>
             }
             @if (comparison.Overlaps.Count != 0 && view != UsageView.Direct)
             {
@@ -260,7 +362,7 @@
     private RenderFragment Number(long? value, string coverage, ExecutionMetricDelta? delta) => @<text>
         @if (value is null || coverage == "Unavailable")
         {
-            <span class="comparison-quality">@T("Unavailable")</span>
+            <span class="comparison-quality" title="@T("Unmeasured")">0</span>
         }
         else
         {
@@ -276,7 +378,7 @@
     private RenderFragment Delta(ExecutionMetricDelta? delta, bool duration = false) => @<text>
         @if (delta?.Absolute is not null)
         {
-            <small class="comparison-delta">@FormatDelta(delta, duration)</small>
+            <small class="comparison-delta" title="@(delta.Reason == "zero_baseline" ? T("ZeroBaselineExplanation") : null)">@FormatDelta(delta, duration)</small>
         }
     </text>;
 }

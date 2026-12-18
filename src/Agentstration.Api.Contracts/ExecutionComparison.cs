@@ -31,7 +31,16 @@ public sealed record ExecutionComparisonTokens(ComparedTokenMetric Input, Compar
 public sealed record ComparedTokenMetric(long? Value, string Coverage, IReadOnlyList<string> Provenance, int ReportingModelCalls);
 
 public sealed record ComparedTools(int ObservedCalls, int ObservedAttempts, string Coverage,
-    long? EstimatedResultTokens, int AttemptsWithResultEstimate);
+    long? EstimatedResultTokens, int AttemptsWithResultEstimate)
+{
+    public ExecutionEvidencePage<ComparedTool> Tools { get; init; } = new(0, []);
+}
+
+public sealed record ComparedTool(string Id, string? Namespace, string Name, int ObservedCalls,
+    long? FollowingModelTotalTokens, ExecutionEvidencePage<ComparedToolAttempt> Attempts);
+
+public sealed record ComparedToolAttempt(string? Outcome, int? EstimatedResultTokens, ComparedCallTokens? FollowingModelTokens,
+    bool SharedModelCall);
 
 public sealed record ComparedPreparation(ExecutionComparisonTokens Attributed, string EvidenceCoverage,
     bool ObservedReusedPublication, bool ObservedSharedPreparation, bool HasUnknownAttribution,

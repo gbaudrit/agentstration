@@ -79,21 +79,23 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             var call = entry.ModelCall!;
             return new ExecutionModelObservation(call.Id, call.Model, call.Provider, call.ModelProfile ?? run.Status.ModelProfile,
                 call.AgentName, call.AgentRevisionUid ?? run.Properties.Agent.RevisionUid, call.ParticipantId, null, call.StepExecutionId,
-                call.TurnId, call.TurnAttemptId, call.StartedAt, entry.Timestamp, call.Succeeded, RuntimeRunUsageMetrics.Counts(call.Usage));
+                call.TurnId, call.TurnAttemptId, call.StartedAt, entry.Timestamp, call.Succeeded, RuntimeRunUsageMetrics.Counts(call.Usage))
+            { Sequence = entry.Sequence, ReceivedToolCallIds = call.ReceivedToolCallIds };
         }).ToArray();
-        var tools = events.Select(entry => entry.ToolCall).OfType<RuntimeToolCall>().Concat(run.Status.ToolCalls)
-            .Select(call => new ToolAttempt(call.Id, call.InvocationId, call.EstimatedResultTokens));
+        var tools = run.Status.ToolCalls.Select(call => ReadRuntimeTool(call, sequence: 0))
+            .Concat(events.Where(entry => entry.ToolCall is not null).Select(entry => ReadRuntimeTool(entry.ToolCall!, entry.Sequence)))
+            .ToArray();
         var agent = run.Properties.Agent;
         var definition = new ExecutedDefinition(agent.ResourceId, agent.Version.ToString(CultureInfo.InvariantCulture), agent.Namespace.Value,
             agent.RevisionUid, agent.DefinitionHash, ResourceUid: agent.ResourceUid);
         var metrics = Build(reference, scope, definition, run.Status.State.ToString(), stable && run.Status.State.IsTerminal(), run.Status.CreatedAt,
-            run.Status.StartedAt, run.Status.CompletedAt, fullyRead && stable, direct, observations, ReadTools(tools, noTools: false));
+            run.Status.StartedAt, run.Status.CompletedAt, fullyRead && stable, direct, observations, ExecutionToolEvidence.Project(tools, observations, noTools: false, assignment?.Value, run.Id));
         var facts = events.Where(entry => entry.Kind == RuntimeRunEventKind.ExecutionDependencyObserved)
             .Select(entry => entry.CausalEvidence).OfType<ExecutionCausalEvidence>();
         var legacyAcquisitions = events.Where(entry => entry.Kind == RuntimeRunEventKind.ToolCallAcquisitionStarted)
             .Select(entry => entry.ToolCall?.InvocationId).OfType<string>();
         return UsageNode(metrics, RecordedScope(run.ExecutionScopeRef, run.Scope.PrincipalId, run.Scope.TenantId, run.Scope.WorkspaceId),
-            null, facts, legacyAcquisitions, tools.Select(tool => tool.Invocation)) with
+            null, facts, legacyAcquisitions, tools.Select(tool => tool.InvocationId)) with
         { DeferredToolRuns = DeferredToolRuns(assignment?.Value, run.Id) };
     }
 
@@ -115,24 +117,25 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             var call = item.Call;
             return new ExecutionModelObservation(call.Id, call.Model, call.Provider, call.ModelProfile, call.AgentName,
                 call.AgentRevisionUid, call.ParticipantId, item.StepName, call.StepExecutionId, call.TurnId, call.TurnAttemptId,
-                call.StartedAt, item.CompletedAt, call.Succeeded, call.Usage.ToTokenCounts());
+                call.StartedAt, item.CompletedAt, call.Succeeded, call.Usage.ToTokenCounts())
+            { Sequence = item.Sequence, ReceivedToolCallIds = call.ReceivedToolCallIds };
         }).ToArray();
         var tools = events.Where(entry => entry.Type is FlowRunEventType.ToolCallStarted or FlowRunEventType.ToolCallCompleted
                 or FlowRunEventType.ToolCallFailed or FlowRunEventType.ToolCallGovernanceEvaluated)
-            .Select(entry => ReadFlowTool(entry.Payload)).OfType<ToolAttempt>();
+            .Select(ReadFlowTool).OfType<ExecutionToolAttempt>().ToArray();
+        var assignment = includeCausality ? await assignments.GetByTargetExactAsync(reference.Scope, RuntimeAssignmentTargetKind.FlowRun,
+            run.RootFlowRunId ?? run.Id, token) : null;
         var definition = new ExecutedDefinition(run.FlowId.ToString(), run.FlowVersion, run.FlowId.Namespace.Value, null,
             run.DefinitionHash, run.DefinitionSnapshotId, run.DraftRevision);
         var metrics = Build(reference, scope, definition, run.Status.ToString(), stable && run.Status.IsTerminal(), run.CreatedAt,
             run.StartedAt, run.CompletedAt, fullyRead && stable, direct, observations,
-            ReadTools(tools, fullyRead && stable && FlowRunUsageMetrics.IsDeterministic(run)));
+            ExecutionToolEvidence.Project(tools, observations, fullyRead && stable && FlowRunUsageMetrics.IsDeterministic(run), assignment?.Value, run.Id));
         var facts = events.Where(entry => entry.Type == FlowRunEventType.ExecutionDependencyObserved)
             .Select(entry => entry.CausalEvidence).OfType<ExecutionCausalEvidence>();
         var legacyAcquisitions = events.Where(entry => entry.Type == FlowRunEventType.ToolCallAcquisitionStarted)
-            .Select(entry => ReadFlowTool(entry.Payload)?.Invocation).OfType<string>();
-        var assignment = includeCausality ? await assignments.GetByTargetExactAsync(reference.Scope, RuntimeAssignmentTargetKind.FlowRun,
-            run.RootFlowRunId ?? run.Id, token) : null;
+            .Select(entry => ReadFlowTool(entry)?.InvocationId).OfType<string>();
         return UsageNode(metrics, RecordedScope(run.ExecutionScopeRef, run.Scope.PrincipalId, run.Scope.TenantId, run.Scope.WorkspaceId),
-            run, facts, legacyAcquisitions, tools.Select(tool => tool.Invocation)) with
+            run, facts, legacyAcquisitions, tools.Select(tool => tool.InvocationId)) with
         { DeferredToolRuns = DeferredToolRuns(assignment?.Value, run.Id) };
     }
 
@@ -185,29 +188,27 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         return (events, false);
     }
 
-    private sealed record ToolAttempt(string Call, string Invocation, int? Estimate);
+    private static ExecutionToolAttempt ReadRuntimeTool(RuntimeToolCall call, long sequence) =>
+        new(call.ToolId, null, call.Name, call.Id, call.InvocationId, null, call.CompletedAt ?? call.StartedAt,
+            call.State.IsTerminal() && call.CompletedAt is not null, sequence, call.State.ToString().ToLowerInvariant(), call.EstimatedResultTokens);
 
-    private static ToolAttempt? ReadFlowTool(JsonElement? payload)
+    private static ExecutionToolAttempt? ReadFlowTool(FlowRunEvent entry)
     {
-        if (payload is not { ValueKind: JsonValueKind.Object } entry) return null;
+        if (entry.Payload is not { ValueKind: JsonValueKind.Object } payload) return null;
         var call = Text("ToolCallId");
         var invocation = Text("InvocationId");
         if (call is null || invocation is null) return null;
-        var estimate = entry.TryGetProperty("EstimatedResultTokens", out var value) && value.ValueKind == JsonValueKind.Number
+        var estimate = payload.TryGetProperty("EstimatedResultTokens", out var value) && value.ValueKind == JsonValueKind.Number
             && value.TryGetInt32(out var count) && count >= 0 ? count : (int?)null;
-        return new(call, invocation, estimate);
+        var terminal = entry.Type is FlowRunEventType.ToolCallCompleted or FlowRunEventType.ToolCallFailed;
+        var outcome = Text("Outcome") ?? (entry.Type == FlowRunEventType.ToolCallCompleted ? "succeeded"
+            : entry.Type == FlowRunEventType.ToolCallFailed ? "failed" : "running");
+        return new(Text("ToolId") ?? "", Text("ToolNamespace"), Text("ToolName") ?? "", call, invocation, entry.StepId,
+            entry.Timestamp, terminal, entry.Sequence, outcome, estimate)
+        { StepExecutionId = entry.StepExecutionId ?? (Guid.TryParse(Text("FlowStepId"), out var step) ? step : null) };
 
-        string? Text(string name) => entry.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.String
+        string? Text(string name) => payload.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.String
             ? property.GetString() : null;
-    }
-
-    private static ExecutionToolMetrics ReadTools(IEnumerable<ToolAttempt> tools, bool noTools)
-    {
-        var attempts = tools.GroupBy(tool => (tool.Call, tool.Invocation)).ToArray();
-        var estimates = attempts.Select(group => group.LastOrDefault(tool => tool.Estimate is >= 0)?.Estimate).OfType<int>().ToArray();
-        return new(attempts.Select(group => group.Key.Call).Distinct().Count(), attempts.Length,
-            attempts.Length > 0 ? ExecutionMetricCoverage.Partial : noTools ? ExecutionMetricCoverage.Complete : ExecutionMetricCoverage.Unavailable,
-            estimates.Length == 0 ? null : estimates.Sum(value => (long)value), estimates.Length);
     }
 
     private static UnauthorizedAccessException ScopeDenied() => new("The requested execution scope is not authorized.");

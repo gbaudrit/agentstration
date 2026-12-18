@@ -99,6 +99,8 @@ public sealed record FlowModelCall(
     public bool HasToolInput { get; init; }
     public bool HasPrompt { get; init; }
 
+    public IReadOnlyList<Guid> ReceivedToolCallIds { get; init; } = [];
+
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
 
     public static FlowModelCall? Read(FlowRunEvent entry) =>

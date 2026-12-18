@@ -134,6 +134,123 @@ public sealed partial class FlowTests
     }
 
     [TestMethod]
+    public async Task ExecutionComparisonShowsToolAttemptsAndOnlyLinksTheFirstModelWithRecordedResults()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        using var client = factory.CreateClient();
+        var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
+        var runs = factory.Services.GetRequiredService<IRuntimeRunStore>();
+        var flows = factory.Services.GetRequiredService<IFlowRepository>();
+        const string privateContent = "sensitive-tool-response";
+        var firstId = Guid.NewGuid();
+        var secondId = Guid.NewGuid();
+        var agent = ComparisonAgent(caller, "tool-agent", RuntimeRunState.Succeeded);
+        var first = new RuntimeToolCall
+        {
+            Id = firstId.ToString("D"),
+            InvocationId = "search-attempt",
+            ToolId = "search",
+            Name = "Search",
+            State = RuntimeRunState.Succeeded,
+            StartedAt = Now,
+            CompletedAt = Now.AddMilliseconds(10),
+            EstimatedResultTokens = 9,
+            HasResponse = true,
+            Result = privateContent
+        };
+        var second = first with { Id = secondId.ToString("D"), InvocationId = "details-attempt", ToolId = "details", Name = "Details" };
+        await runs.CreateAsync(agent with { Status = agent.Status with { ToolCalls = [first, second] } }, default);
+        await AppendAgentModel(Now, 111);
+        foreach (var tool in new[] { first, second })
+        {
+            await runs.AppendEventAsync(new()
+            {
+                ScopeRef = scope,
+                RunId = agent.Id,
+                Kind = RuntimeRunEventKind.ToolCallStarted,
+                EventId = Guid.NewGuid(),
+                Timestamp = Now,
+                ToolCall = tool with { CompletedAt = null, State = RuntimeRunState.Running }
+            }, default);
+            await runs.AppendEventAsync(new()
+            {
+                ScopeRef = scope,
+                RunId = agent.Id,
+                Kind = RuntimeRunEventKind.ToolCallCompleted,
+                EventId = Guid.NewGuid(),
+                Timestamp = tool.CompletedAt!.Value,
+                ToolCall = tool
+            }, default);
+        }
+        await AppendAgentModel(Now.AddMilliseconds(20), 30);
+        await AppendAgentModel(Now.AddMilliseconds(40), 90);
+
+        var flowStep = Guid.NewGuid();
+        var flowCall = Guid.NewGuid();
+        var flow = ComparisonFlow(caller, "tool-flow",
+            [AgentStep("collect", FlowStepRunStatus.Succeeded, null) with { UsageStepExecutionId = flowStep }]);
+        await flows.CreateRunAsync(flow, default);
+        foreach (var step in new[] { flowStep, Guid.NewGuid() })
+        {
+            await flows.AppendRunEventAsync(new(scope, flow.Id, 0, FlowRunEventType.ToolCallCompleted, "collect",
+                JsonSerializer.SerializeToElement(new
+                {
+                    ToolCallId = flowCall.ToString("D"),
+                    InvocationId = step,
+                    ToolId = "flow-search",
+                    ToolName = "Flow Search",
+                    EstimatedResultTokens = 4,
+                    Result = privateContent
+                }), Now.AddMilliseconds(10)), default);
+        }
+        var model = new FlowModelCall(Guid.NewGuid(), "comparison-agent", null, Now.AddMilliseconds(20), true,
+            false, true, new(13, 2, 15))
+        { StepExecutionId = flowStep, ReceivedToolCallIds = [flowCall] };
+        await flows.AppendRunEventAsync(new(scope, flow.Id, 0, FlowRunEventType.ModelCallCompleted, "collect",
+            JsonSerializer.SerializeToElement(model, JsonOptions), Now.AddMilliseconds(21)), default);
+
+        using var response = await client.PostAsJsonAsync(ComparisonPath, new ExecutionComparisonRequest(
+            [new("AgentRun", scope.Value, agent.Id), new("FlowRun", scope.Value, flow.Id)], 0));
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, body);
+        Assert.DoesNotContain(privateContent, body);
+        var comparison = JsonSerializer.Deserialize<ExecutionComparison>(body, JsonOptions)!;
+        var agentTools = comparison.Runs[0].DirectTools;
+        Assert.AreEqual(2, agentTools.ObservedAttempts);
+        Assert.HasCount(2, agentTools.Tools.Items);
+        foreach (var tool in agentTools.Tools.Items)
+        {
+            Assert.AreEqual(30L, tool.FollowingModelTotalTokens);
+            var attempt = tool.Attempts.Items.Single();
+            Assert.AreEqual(9, attempt.EstimatedResultTokens);
+            Assert.AreEqual(30L, attempt.FollowingModelTokens!.Total);
+            Assert.IsTrue(attempt.SharedModelCall);
+        }
+
+        var flowTool = comparison.Runs[1].DirectTools.Tools.Items.Single();
+        Assert.AreEqual(15L, flowTool.FollowingModelTotalTokens);
+        Assert.HasCount(2, flowTool.Attempts.Items);
+        Assert.HasCount(1, flowTool.Attempts.Items.Where(attempt => attempt.FollowingModelTokens is null).ToArray());
+
+        async Task AppendAgentModel(DateTimeOffset startedAt, int total)
+        {
+            var call = new RuntimeModelCall(Guid.NewGuid(), "qualified-agent", Guid.NewGuid(), startedAt,
+                true, false, true, new(total - 2, 2, total))
+            { ReceivedToolCallIds = [firstId, secondId] };
+            await runs.AppendEventAsync(new()
+            {
+                ScopeRef = scope,
+                RunId = agent.Id,
+                Kind = RuntimeRunEventKind.ModelCallCompleted,
+                EventId = call.Id,
+                Timestamp = startedAt.AddMilliseconds(1),
+                ModelCall = call
+            }, default);
+        }
+    }
+
+    [TestMethod]
     public async Task ExecutionComparisonBoundsCallEvidenceAndDistinguishesZeroUnknownAndDifferentModelBases()
     {
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));

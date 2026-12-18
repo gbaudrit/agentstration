@@ -2,14 +2,17 @@ using Agentstration.Resources;
 
 namespace Agentstration.Flows;
 
-public sealed record FlowModelObservation(string? StepName, FlowModelCall Call, DateTimeOffset CompletedAt);
+public sealed record FlowModelObservation(string? StepName, FlowModelCall Call, DateTimeOffset CompletedAt)
+{
+    public long Sequence { get; init; }
+}
 
 public static class FlowRunUsageMetrics
 {
     public static FlowModelObservation[] ReadModelCalls(IEnumerable<FlowRunEvent> events) => events
-        .Select(entry => (entry.StepId, Call: FlowModelCall.Read(entry), entry.Timestamp))
+        .Select(entry => (entry.StepId, Call: FlowModelCall.Read(entry), entry.Timestamp, entry.Sequence))
         .Where(entry => entry.Call is not null).DistinctBy(entry => entry.Call!.Id)
-        .Select(entry => new FlowModelObservation(entry.StepId, entry.Call!, entry.Timestamp)).ToArray();
+        .Select(entry => new FlowModelObservation(entry.StepId, entry.Call!, entry.Timestamp) { Sequence = entry.Sequence }).ToArray();
 
     public static ExecutionTokenMetrics Project(FlowRun run, IReadOnlyList<FlowRunEvent> events,
         IReadOnlyList<FlowModelObservation> observations, bool journalFullyRead = true)
