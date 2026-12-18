@@ -162,7 +162,9 @@ public sealed partial class SystemGraphQueryService
                 if (ExcludedFromFocus(edge)) return false;
                 if (IsRootPublication(edge)) rootPublications.Add(edge.Target);
                 var traversable = edge.Kind != SystemGraphRelationKinds.KnowledgeUnitCorrespondence;
-                if (traversable && query.Direction == SystemGraphDirection.Context && edge.Target == root) related.Add(edge.Source);
+                if (traversable && query.Direction == SystemGraphDirection.Context
+                    && (edge.Target == root || rootPublications.Contains(edge.Target)))
+                    expanded |= related.Add(edge.Source);
                 var reverse = Reverse(edge);
                 var from = reverse ? edge.Target : edge.Source;
                 var to = reverse ? edge.Source : edge.Target;

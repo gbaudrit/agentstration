@@ -93,6 +93,26 @@ public sealed partial class SystemGraphStreamTests
     }
 
     [TestMethod]
+    public async Task ContextCanIncludeDirectConsumersOfTheRootPublications()
+    {
+        var root = Node("agent");
+        var revision = Node("agent-revision") with { State = "publication" };
+        var caller = Node("caller") with { State = "publication" };
+        var unrelated = Node("unrelated");
+        var call = new SystemGraphRelation(caller.Id, revision.Id, "exact-dependency");
+        var service = new SystemGraphQueryService([new Source([new([root, revision, caller, unrelated],
+        [
+            call, new(caller.Id, unrelated.Id, "exact-dependency"), new(root.Id, revision.Id, "publication")
+        ])])], new Access(), TimeProvider.System);
+
+        var query = new SystemGraphStreamQuery(Root: root.Id);
+        Assert.IsFalse((await Collect(service, query)).SelectMany(frame => frame.Relations).Contains(call));
+        var expanded = await Collect(service, query with { IncludeRootPublications = true });
+        Assert.IsTrue(expanded.SelectMany(frame => frame.Relations).Contains(call));
+        Assert.IsFalse(expanded.SelectMany(frame => frame.Nodes).Any(node => node.Id == unrelated.Id));
+    }
+
+    [TestMethod]
     public async Task DirectionalCyclesTerminateAndRevocationStillInvalidatesTheObservation()
     {
         var a = Node("a"); var b = Node("b");

@@ -3,6 +3,7 @@
 @using Agentstration.Web.Components.Pages
 @using Agentstration.SystemGraph.Contracts
 @using Agentstration.Web.Components.ResourceRelations
+@using Agentstration.Web.Console
 @inject IServiceProvider Services
 @inject NavigationManager Navigation
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedUiStrings> Ui
@@ -22,6 +23,7 @@
                          ResourceIdentity="@EffectiveIdentity" SectionState="SectionState" SelectionChanged="SelectionChanged" SectionPresentations="SectionPresentations"
                          DefinitionSections="DefinitionSections" AdditionalSections="ComposedSections" AdditionalContent="@ComposedContent"
                          OverviewMetrics="@OverviewMetrics" IdentityDetails="@IdentityDetails" IdentityContent="@Provenance" IdentityLabels="Resource?.Metadata.Tags" ResourceUid="Resource?.Uid" OverviewConfiguration="@OverviewConfiguration" OverviewContent="@OverviewContent" OverviewSummary="@OverviewSummary"
+                         OverviewSupplement="@OverviewRelationshipMap"
                          DefinitionContent="@DefinitionContent" AccessContent="@(Resource is null ? null : AccessContent ?? (CanManageAccess ? AccessPanel : null))" YamlContent="@YamlEditor"
                          YamlTitle="@YamlTitle" YamlDescription="@YamlDescription"
                          ExpandNavigationGroups="ExpandNavigationGroups" NavigationLabel="@NavigationLabel" NavigationTestId="@NavigationTestId"
@@ -129,6 +131,12 @@
         ? [.. AdditionalSections, new("relations", Ui["ResourceSection.Relations"], "hierarchy")]
         : AdditionalSections;
     private RenderFragment<string>? ComposedContent => HasRelations ? RenderAdditionalSection : AdditionalContent;
+    private RenderFragment? OverviewRelationshipMap => Resource is { Kind: "Agent" } saved && HasRelations
+        && Services.GetService(typeof(ISystemGraphStreamClient)) is ISystemGraphStreamClient client
+        ? @<ResourceRelationshipMapCard @key="@((EffectiveIdentity, RelationsContext, saved.Generation, saved.ETag))"
+            Client="client" Context="RelationsContext!.Value" Namespace="saved.Namespace" Root="@SystemGraphIds.Definition(saved.Uid)"
+            RelationsHref="@(Navigation.Uri.Split('#')[0] + "#relations")" />
+        : null;
     private RenderFragment RenderAdditionalSection(string path) => path == "relations"
         ? @<ConsoleResourceRelations @key="@((EffectiveIdentity, RelationsContext, Resource!.Generation, Resource.ETag))"
             Context="RelationsContext!.Value" Namespace="Resource!.Namespace" Root="@SystemGraphIds.Definition(Resource!.Uid)"

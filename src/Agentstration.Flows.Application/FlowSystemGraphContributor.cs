@@ -22,7 +22,8 @@ public sealed class FlowSystemGraphContributor(IFlowRepository flows, IFlowToolC
             {
                 var flow = stored.Value;
                 var identity = new SystemGraphIdentity(flow.Uid, scope, flow.Id.Namespace, FlowResourceKinds.Flow, flow.Id.Value);
-                var definition = new SystemGraphNode(SystemGraphIds.Definition(flow.Uid), identity, "definition", new(ETag: stored.ETag, OriginKind: flow.Governance.Origin.Kind.ToString()));
+                var definition = new SystemGraphNode(SystemGraphIds.Definition(flow.Uid), identity, "definition", new(ETag: stored.ETag, OriginKind: flow.Governance.Origin.Kind.ToString()))
+                { DisplayName = flow.DisplayName };
                 yield return new([definition], []);
                 for (var versionOffset = 0; ; versionOffset += pageSize)
                 {
@@ -33,7 +34,8 @@ public sealed class FlowSystemGraphContributor(IFlowRepository flows, IFlowToolC
                         var version = publication.Value;
                         if (version.ResourceUid is { } attested && attested != flow.Uid) continue;
                         var node = new SystemGraphNode(SystemGraphIds.Publication(flow.Uid, version.Version), identity, "publication",
-                            new(ETag: publication.ETag, Publication: version.Version, Hash: version.DefinitionHash, OriginKind: version.Governance.Origin.Kind.ToString()) { PublishedAt = version.PublishedAt });
+                            new(ETag: publication.ETag, Publication: version.Version, Hash: version.DefinitionHash, OriginKind: version.Governance.Origin.Kind.ToString()) { PublishedAt = version.PublishedAt })
+                        { DisplayName = flow.DisplayName };
                         var edges = new List<SystemGraphRelation> { new(definition.Id, node.Id, "publication") };
                         var nodes = new List<SystemGraphNode> { node };
                         edges.AddRange(SchemaReferences(version, node.Id));

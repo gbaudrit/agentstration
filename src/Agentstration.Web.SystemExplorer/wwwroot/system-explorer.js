@@ -92487,27 +92487,27 @@ function Qs(e) {
 }
 function wst(e, n = {}, r = {}, o) {
   if (e.nodes.length > 100) throw new Error("explorer_page_limit");
-  const i = /* @__PURE__ */ new Map();
-  let a = Nde.specification({ elements: { resource: {} } });
-  for (const c of [...e.nodes].sort((u, f) => u.id < f.id ? -1 : u.id > f.id ? 1 : 0)) {
-    if (i.has(Qs(c.id))) throw new Error("explorer_duplicate_identity");
-    i.set(Qs(c.id), c.id);
-    const u = c.externalService ? "ExternalService" : c.partKind ?? c.identity.kind;
-    a = a.model(({ resource: f }, h) => h(f(Qs(c.id), { title: (c.displayName ?? c.identity.name).replace(/[\x00-\x1f]/g, " ").slice(0, 200), ...c.externalService ? { icon: dY("ExternalService"), shape: "browser", color: "gray", style: { border: "dashed", iconPosition: "top", iconSize: "sm" } } : o?.mode === "resource" ? { icon: dY(u), shape: "rectangle", color: c.id === o.root ? "sky" : "blue", style: { iconPosition: "top", iconSize: "sm" } } : {}, description: (n["kind:" + u] ?? (c.externalService ? "External service" : u)) + (c.externalService ? `
-` + c.externalService.origin.replace(/[\x00-\x1f]/g, " ").slice(0, 300) : "") + (Object.hasOwn(r, c.id) && typeof r[c.id] == "string" ? `
-` + r[c.id].replace(/[\x00-\x1f]/g, " ").slice(0, 300) : "") })));
+  const i = o?.mode === "overview", a = o?.mode === "resource" || i, s = /* @__PURE__ */ new Map();
+  let l = Nde.specification({ elements: { resource: {} } });
+  for (const f of [...e.nodes].sort((h, m) => h.id < m.id ? -1 : h.id > m.id ? 1 : 0)) {
+    if (s.has(Qs(f.id))) throw new Error("explorer_duplicate_identity");
+    s.set(Qs(f.id), f.id);
+    const h = f.externalService ? "ExternalService" : f.partKind ?? f.identity.kind;
+    l = l.model(({ resource: m }, g) => g(m(Qs(f.id), { title: (f.displayName ?? f.identity.name).replace(/[\x00-\x1f]/g, " ").slice(0, 200), ...f.externalService ? { icon: dY("ExternalService"), shape: "browser", color: "gray", style: { border: "dashed", iconPosition: "top", iconSize: "sm" } } : a ? { icon: dY(h), shape: "rectangle", color: f.id === o?.root ? "sky" : i ? "gray" : "blue", style: { iconPosition: "top", iconSize: "sm" } } : {}, description: (n["kind:" + h] ?? (f.externalService ? "External service" : h)) + (f.externalService ? `
+` + f.externalService.origin.replace(/[\x00-\x1f]/g, " ").slice(0, 300) : "") + (Object.hasOwn(r, f.id) && typeof r[f.id] == "string" ? `
+` + r[f.id].replace(/[\x00-\x1f]/g, " ").slice(0, 300) : "") })));
   }
-  for (const c of e.relations) {
-    const u = Qs(c.source), f = Qs(c.target);
-    i.has(u) && i.has(f) && u !== f && (a = a.model(({ rel: h }, m) => m(h(u, f, { title: (n[c.kind] ?? n.relationship ?? c.kind).replace(/[\x00-\x1f]/g, " ").slice(0, 300), metadata: { explorerLink: c.kind.startsWith("summary:") ? c.kind : "" } }))));
+  for (const f of e.relations) {
+    const h = Qs(f.source), m = Qs(f.target);
+    s.has(h) && s.has(m) && h !== m && (l = l.model(({ rel: g }, v) => v(g(h, m, { title: (n[f.kind] ?? n.relationship ?? f.kind).replace(/[\x00-\x1f]/g, " ").slice(0, 300), metadata: { explorerLink: f.kind.startsWith("summary:") ? f.kind : "" } }))));
   }
-  a = a.views(({ view: c, $include: u, $autoLayout: f }, h) => h(c("topology").with(u("*"), ...o?.mode === "resource" ? [f("LR")] : [])));
-  const s = a.toLikeC4Model(), l = /* @__PURE__ */ new Map();
-  for (const c of s.relationships()) {
-    const u = c.metadata.explorerLink;
-    typeof u == "string" && u.startsWith("summary:") && l.set(c.id, u);
+  l = l.views(({ view: f, $include: h, $autoLayout: m }, g) => g(f("topology").with(h("*"), ...a ? [m("LR")] : [])));
+  const c = l.toLikeC4Model(), u = /* @__PURE__ */ new Map();
+  for (const f of c.relationships()) {
+    const h = f.metadata.explorerLink;
+    typeof h == "string" && h.startsWith("summary:") && u.set(f.id, h);
   }
-  return { model: s, ids: i, links: l };
+  return { model: c, ids: s, links: u };
 }
 function xst(e, n, r, o = 0.5) {
   if (![e, n, r.x, r.y, r.width, r.height].every(Number.isFinite) || e <= 48 || n <= 48 || r.width <= 0 || r.height <= 0) return null;
@@ -92605,42 +92605,42 @@ function Est({ element: e, children: n, revision: r, fit: o }) {
 }
 const Ma = /* @__PURE__ */ new WeakMap();
 async function Cst(e, n, r, o) {
-  const i = r.options?.mode === "deployment" || r.options?.mode === "observed" ? Sst(r.page, r.labels, r.options) : wst(r.page, r.labels, r.notes, r.options), a = ++n.revision, s = r.options?.mode === "resource" ? () => {
+  const i = r.options?.mode === "deployment" || r.options?.mode === "observed" ? Sst(r.page, r.labels, r.options) : wst(r.page, r.labels, r.notes, r.options), a = ++n.revision, s = r.options?.mode === "overview", l = r.options?.mode === "resource" || s ? () => {
     o() && Ma.get(e) === n && n.revision === a && Promise.resolve(n.viewport?.initial()).catch(() => {
     });
-  } : void 0, { model: l, ids: c } = i, u = "links" in i && i.links instanceof Map ? i.links : /* @__PURE__ */ new Map(), f = await lst(l, { graphviz: n.graphviz, concurrency: 1, timeout: 2e4, throwOnTimeout: !0 });
-  return !o() || Ma.get(e) !== n || (n.focusRoot = r.options?.root ? Qs(r.options.root) : void 0, n.focusAnchor = r.options?.root ? kst(r.options.root, r.page.relations) : 0.5, n.root.render(/* @__PURE__ */ y.jsx(unt, { likec4model: f, children: /* @__PURE__ */ y.jsx(Est, { element: e, revision: f, fit: s, children: (h) => /* @__PURE__ */ y.jsx(_nt, { colorScheme: h, onInitialized: ({ xyflow: m }) => {
+  } : void 0, { model: c, ids: u } = i, f = "links" in i && i.links instanceof Map ? i.links : /* @__PURE__ */ new Map(), h = await lst(c, { graphviz: n.graphviz, concurrency: 1, timeout: 2e4, throwOnTimeout: !0 });
+  return !o() || Ma.get(e) !== n || (n.focusRoot = r.options?.root ? Qs(r.options.root) : void 0, n.focusAnchor = r.options?.root ? kst(r.options.root, r.page.relations) : 0.5, n.root.render(/* @__PURE__ */ y.jsx(unt, { likec4model: h, children: /* @__PURE__ */ y.jsx(Est, { element: e, revision: h, fit: l, children: (m) => /* @__PURE__ */ y.jsx(_nt, { colorScheme: m, onInitialized: ({ xyflow: g }) => {
     if (!o() || Ma.get(e) !== n) return;
-    const g = (v) => {
-      if (Ma.get(e) !== n || !(v ?? n.focusRoot)) return;
-      const x = v ?? n.focusRoot, w = m.getNode(x);
-      if (!w) return;
-      n.pendingFocus === x && (n.pendingFocus = void 0);
-      const _ = e.getBoundingClientRect(), S = xst(_.width, _.height, m.getNodesBounds([w]), v ? 0.5 : n.focusAnchor);
-      if (S) return m.setViewport(S, { duration: 150 });
+    const v = (x) => {
+      if (Ma.get(e) !== n || !(x ?? n.focusRoot)) return;
+      const w = x ?? n.focusRoot, _ = g.getNode(w);
+      if (!_) return;
+      n.pendingFocus === w && (n.pendingFocus = void 0);
+      const S = e.getBoundingClientRect(), E = xst(S.width, S.height, g.getNodesBounds([_]), x ? 0.5 : n.focusAnchor);
+      if (E) return g.setViewport(E, { duration: 150 });
     };
     n.viewport = {
-      zoomIn: () => m.zoomIn({ duration: 150 }),
-      zoomOut: () => m.zoomOut({ duration: 150 }),
-      fit: () => m.fitView({ duration: 150 }),
-      focus: g,
+      zoomIn: () => g.zoomIn({ duration: 150 }),
+      zoomOut: () => g.zoomOut({ duration: 150 }),
+      fit: () => g.fitView({ duration: 150 }),
+      focus: v,
       initial: async () => {
-        const v = n.revision;
-        await m.fitView({ duration: 0, maxZoom: 1 }), Ma.get(e) === n && n.revision === v && (n.pendingFocus ? await g(n.pendingFocus) : m.getZoom() < 0.6 && await g());
+        const x = n.revision;
+        await g.fitView({ duration: 0, maxZoom: 1 }), Ma.get(e) === n && n.revision === x && (n.pendingFocus ? await v(n.pendingFocus) : !s && g.getZoom() < 0.6 && await v());
       }
     };
-  }, viewId: "topology", injectFontCss: !1, controls: !1, enableSearch: !1, enableFocusMode: !1, enableElementDetails: !1, enableRelationshipDetails: !1, enableNotations: !1, showNavigationButtons: !1, nodesSelectable: !0, onEdgeClick: (m) => {
+  }, viewId: "topology", injectFontCss: !1, controls: !1, enableSearch: !1, enableFocusMode: !1, enableElementDetails: !1, enableRelationshipDetails: !1, enableNotations: !1, showNavigationButtons: !1, nodesSelectable: !0, onEdgeClick: (g) => {
     if (!(!o() || Ma.get(e) !== n))
-      for (const g of m.relations) {
-        const v = u.get(g);
-        if (v) {
-          r.selectLink?.(v);
+      for (const v of g.relations) {
+        const x = f.get(v);
+        if (x) {
+          r.selectLink?.(x);
           break;
         }
       }
-  }, onNodeClick: (m) => {
-    const g = c.get(m.id);
-    g && o() && Ma.get(e) === n && r.select(g);
+  }, onNodeClick: (g) => {
+    const v = u.get(g.id);
+    v && o() && Ma.get(e) === n && r.select(v);
   }, style: { height: "100%", width: "100%" } }) }) }))), !0;
 }
 function Ost(e, n, r, o, i = null, a) {

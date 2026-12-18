@@ -32,7 +32,8 @@ async function apply(element:HTMLElement,mount:Mount,input:DiagramRenderInput,cu
   ?buildDeploymentModel(input.page,input.labels,input.options)
   :buildModel(input.page,input.labels,input.notes,input.options);
  const revision=++mount.revision;
- const fit=input.options?.mode==='resource'?()=>{
+ const overview=input.options?.mode==='overview';
+ const fit=input.options?.mode==='resource'||overview?()=>{
   if(current()&&mounts.get(element)===mount&&mount.revision===revision)void Promise.resolve(mount.viewport?.initial()).catch(()=>{});
  }:undefined;
  const {model,ids}=built;
@@ -52,7 +53,7 @@ async function apply(element:HTMLElement,mount:Mount,input:DiagramRenderInput,cu
    if(camera)return xyflow.setViewport(camera,{duration:150});
   };
   mount.viewport={zoomIn:()=>xyflow.zoomIn({duration:150}),zoomOut:()=>xyflow.zoomOut({duration:150}),fit:()=>xyflow.fitView({duration:150}),focus,
-   initial:async()=>{const revision=mount.revision;await xyflow.fitView({duration:0,maxZoom:1});if(mounts.get(element)===mount&&mount.revision===revision){if(mount.pendingFocus)await focus(mount.pendingFocus);else if(xyflow.getZoom()<.6)await focus();}}};
+   initial:async()=>{const revision=mount.revision;await xyflow.fitView({duration:0,maxZoom:1});if(mounts.get(element)===mount&&mount.revision===revision){if(mount.pendingFocus)await focus(mount.pendingFocus);else if(!overview&&xyflow.getZoom()<.6)await focus();}}};
  }} viewId="topology" injectFontCss={false} controls={false} enableSearch={false} enableFocusMode={false} enableElementDetails={false} enableRelationshipDetails={false} enableNotations={false} showNavigationButtons={false} nodesSelectable onEdgeClick={(edge)=>{if(!current()||mounts.get(element)!==mount)return;for(const relation of edge.relations){const id=links.get(relation);if(id){input.selectLink?.(id);break;}}}} onNodeClick={(node)=>{const id=ids.get(node.id);if(id&&current()&&mounts.get(element)===mount)input.select(id);}} style={{height:'100%',width:'100%'}} />}</ThemedDiagram></LikeC4ModelProvider>);
  return true;
 }

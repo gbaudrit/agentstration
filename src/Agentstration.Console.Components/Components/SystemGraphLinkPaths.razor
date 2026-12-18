@@ -5,12 +5,23 @@
 
 @if (paths.Count > 0)
 {
-    <section class="graph-link-paths" aria-label="@Localizer["SummaryAccessPaths"]">
+    <section class="graph-link-paths @(Cards ? "has-cards" : null)" aria-label="@Localizer["SummaryAccessPaths"]">
         <h4>@Localizer["SummaryAccessPaths"]</h4>
         <ul>
             @foreach (var path in paths)
             {
-                <li><strong title="@Name(path.Source)">@path.Label</strong> → @Name(path.Target)</li>
+                <li>
+                    @if (Cards)
+                    {
+                        <div class="graph-path-endpoint"><TablerIcon Name="@Icon(path.Source)" /><div><strong>@Name(path.Source)</strong><code>@path.Label</code></div></div>
+                        <span class="graph-path-connection">@Localizer["OverviewMap.GrantsAccess"] <span aria-hidden="true">→</span></span>
+                        <div class="graph-path-endpoint"><TablerIcon Name="@Icon(path.Target)" /><div><strong>@Name(path.Target)</strong><small>@Kind(path.Target)</small></div></div>
+                    }
+                    else
+                    {
+                        <strong title="@Name(path.Source)">@path.Label</strong><text> → @Name(path.Target)</text>
+                    }
+                </li>
             }
         </ul>
     </section>
@@ -20,6 +31,20 @@
     [Parameter, EditorRequired] public SystemExplorerLink Link { get; set; } = null!;
     [Parameter, EditorRequired] public IReadOnlyList<SystemGraphNode> Observation { get; set; } = [];
     [Parameter, EditorRequired] public Func<SystemGraphNode, string> Name { get; set; } = null!;
+    [Parameter] public bool Cards { get; set; }
+
+    private static string Icon(SystemGraphNode node) => node.DisplayKind switch
+    {
+        "Tool" => "tool",
+        "KnowledgeUnit" or "KnowledgeBoundUnit" => "book",
+        _ => "cube"
+    };
+
+    private string Kind(SystemGraphNode node)
+    {
+        var value = Localizer["RelationsKind." + node.DisplayKind];
+        return value.ResourceNotFound ? node.DisplayKind : value.Value;
+    }
 
     private readonly List<(SystemGraphNode Source, SystemGraphNode Target, string Label)> paths = [];
 

@@ -183,6 +183,6 @@ public static class SystemExplorerSummaries
         }, links, represented);
     }
 
-    private static string LinkId(string source, string target) =>
+    internal static string LinkId(string source, string target) =>
         "summary:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(source + "\n" + target)));
 }

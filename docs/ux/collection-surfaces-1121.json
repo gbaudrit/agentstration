@@ -18716,6 +18716,23 @@
       }
     },
     {
+      "id": "resource-overview-relationship-links",
+      "source": "src/Agentstration.Console.Components/Components/ResourceRelationshipMapCard.razor",
+      "host": "console",
+      "routes": [
+        "/agents/{Name}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "The resource overview provides an accessible link list and expands the observed Tool-to-unit paths. The diagram and list share selection state.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1201,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Component coverage verifies selection and the expanded link. The reusable browser scenario remains gated under #1201."
+      }
+    },
+    {
       "id": "system-graph-supporting-link-paths",
       "source": "src/Agentstration.Console.Components/Components/SystemGraphLinkPaths.razor",
       "host": "console",
@@ -19921,6 +19938,11 @@
       "source": "src/Agentstration.Console.Components/Components/SystemExplorerInspector.razor",
       "classification": "inventoried",
       "reason": "The native selected-link evidence list retains path and step provenance rather than presenting an independent resource catalog."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/ResourceRelationshipMapCard.razor",
+      "classification": "inventoried",
+      "reason": "The shared overview renders the accessible link list and exact link evidence."
     },
     {
       "source": "src/Agentstration.Console.Components/Components/SystemGraphLinkPaths.razor",

@@ -12,3 +12,45 @@
     margin: 0 0 .75rem;
     padding-inline-start: 1.25rem;
 }
+
+.has-cards ul {
+    padding: 0;
+    list-style: none;
+}
+
+.has-cards li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: .65rem;
+    align-items: center;
+}
+
+.graph-path-endpoint {
+    display: flex;
+    align-items: flex-start;
+    gap: .65rem;
+    padding: .65rem;
+    border: 1px solid var(--border, #d6e0ef);
+    border-radius: .5rem;
+}
+
+.graph-path-endpoint code, .graph-path-endpoint small {
+    display: block;
+}
+
+.has-cards .graph-path-endpoint:first-child {
+    background: var(--surface-alt, #eef5ff);
+}
+
+.graph-path-connection {
+    font-size: .85rem;
+    text-align: center;
+}
+
+@media (max-width: 600px) {
+    .has-cards li {
+        grid-template-columns: minmax(0, 1fr);
+        border-block-end: 1px solid var(--border, #d6e0ef);
+        padding-block-end: .65rem;
+    }
+}

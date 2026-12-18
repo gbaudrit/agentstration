@@ -128,6 +128,23 @@ On initial load, Knowledge displays six levels, Agents display five and Data
 Sources display two so that Storage behind a structured acquisition is visible
 when authorized. Other resource relationships open at one level.
 
+## Overview relationship map
+
+The shared Console details layout shows a compact relationship map in saved
+Agent overviews. The map uses the authorized SystemGraph stream and the same
+diagram renderer as Relations. A published Flow appears as a caller when a
+recorded call targets a revision of the Agent. Its link retains the exact call
+evidence. The outgoing map follows the saved Knowledge publication, its selected
+local binding, and the Data Source, Store and backing Storage each unit uses.
+Shared targets appear once. Select a Knowledge link to expand the authorized
+Tool-to-unit cards. The accessible link list opens the same detail, and
+**View all relationships** switches to the Relations section of the same resource.
+
+The projection defines the included kinds and transitions in one place. The
+layout currently activates it for Agents. Flow callers and the downstream
+neighborhood have separate selection bounds, and the interface marks a limited
+observation.
+
 ## Relationship workspace
 
 Use **Definition and versions** to select the definition and any combination of

@@ -411,4 +411,15 @@
   <data name="RelationsAllRepresentations" xml:space="preserve"><value>Show all representations</value></data>
   <data name="RelationsNoRepresentations" xml:space="preserve"><value>No selected representation to display</value></data>
   <data name="RelationsDefinitionOnly" xml:space="preserve"><value>Definition only</value></data>
+  <data name="OverviewMap.Title" xml:space="preserve"><value>Relationship map</value></data>
+  <data name="OverviewMap.Open" xml:space="preserve"><value>View all relationships</value></data>
+  <data name="OverviewMap.Calls" xml:space="preserve"><value>Calls</value></data>
+  <data name="OverviewMap.Publishes" xml:space="preserve"><value>Publishes</value></data>
+  <data name="OverviewMap.UsesData" xml:space="preserve"><value>Uses data from</value></data>
+  <data name="OverviewMap.Feeds" xml:space="preserve"><value>Feeds</value></data>
+  <data name="OverviewMap.UsesStorage" xml:space="preserve"><value>Uses storage</value></data>
+  <data name="OverviewMap.OneTool" xml:space="preserve"><value>Uses through 1 tool</value></data>
+  <data name="OverviewMap.Tools" xml:space="preserve"><value>Uses through {0} tools</value></data>
+  <data name="OverviewMap.GrantsAccess" xml:space="preserve"><value>Gives access to</value></data>
+  <data name="OverviewMap.Partial" xml:space="preserve"><value>Some relationships are outside this view.</value></data>
 </root>
