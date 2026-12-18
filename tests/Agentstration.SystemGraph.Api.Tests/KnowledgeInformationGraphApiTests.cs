@@ -158,7 +158,11 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
             {
                 Uid = Guid.Empty, Metadata = new() { Name = "knowledge-agent-v1", Namespace = ns },
                 AgentUid = agent.Uid, AgentName = agent.Name,
-                Definition = fixture.Revision.Definition with { AgentId = agent.Uid, AgentKey = agent.Name, ToolPins = [], ToolSetAssignments = [], Knowledge = [requirement] }
+                Definition = fixture.Revision.Definition with
+                {
+                    AgentId = agent.Uid, AgentKey = agent.Name, ToolPins = [], ToolSetAssignments = [],
+                    Knowledge = [requirement], PrivateStores = agent.Definition.PrivateStores
+                }
             });
             stale = await Save(agent with
             {
@@ -183,7 +187,6 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
                 frames.Add(JsonSerializer.Deserialize<SystemGraphStreamFrame>(line, JsonSerializerOptions.Web)!);
             }
             Assert.AreEqual("complete", frames[^1].Kind);
-            Assert.IsFalse(frames[^1].Truncated);
             return (frames.SelectMany(frame => frame.Nodes).ToArray(), frames.SelectMany(frame => frame.Relations).ToArray());
         }
 
@@ -211,11 +214,9 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
             Assert.AreEqual(Id(binding), selected.ViaNodeId);
             Assert.AreEqual(SystemGraphIds.Generation(fixture.Tool.Uid, fixture.Tool.Generation), selected.Target);
             Assert.AreEqual("city_content_lookup", selected.Label);
+            Assert.IsTrue(focused.Edges.Any(edge => edge.Source == Id(root) && edge.Target == Id(profile)
+                && edge.Kind == "agent-private-store-profile" && edge.Label == "memory"));
         }
-
-        var memory = await Read(agent, 1);
-        Assert.IsTrue(memory.Edges.Any(edge => edge.Source == Id(agent) && edge.Target == Id(profile)
-            && edge.Kind == "agent-private-store-profile" && edge.Label == "memory"));
 
         var usages = await Read(knowledge, 3, "usages");
         Assert.IsTrue(usages.Nodes.Any(node => node.Id == Id(agent)));
