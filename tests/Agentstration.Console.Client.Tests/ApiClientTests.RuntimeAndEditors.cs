@@ -180,6 +180,27 @@ public sealed partial class ApiClientTests
     }
 
     [TestMethod]
+    public async Task RuntimeClientKeepsReportedTokenTotalsInExecutionList()
+    {
+        var measured = CreateRun("run-with-tokens");
+        var zero = CreateRun("run-with-zero");
+        var unmeasured = CreateRun("run-without-tokens");
+        var page = new RuntimeRunPageResponse([
+            measured with { Status = measured.Status with { TotalTokens = 1000 } },
+            zero with { Status = zero.Status with { TotalTokens = 0 } },
+            unmeasured
+        ]);
+        using var httpClient = new HttpClient(new StubHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(page) }))
+        { BaseAddress = new Uri("http://localhost/") };
+        var client = new RuntimeApiClient(httpClient);
+
+        var actual = await client.GetExecutionsPageAsync(ResourceScopeRef.Instance, 0, 20, default);
+
+        CollectionAssert.AreEqual(new long?[] { 1000, 0, null }, actual.Items.Select(run => run.TotalTokens).ToArray());
+    }
+
+    [TestMethod]
     public async Task RuntimeClientReadsPersistedEventHistoryAfterTheRequestedSequence()
     {
         Uri? requested = null;

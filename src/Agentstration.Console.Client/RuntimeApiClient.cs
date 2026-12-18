@@ -44,7 +44,10 @@ public sealed class RuntimeApiClient(HttpClient httpClient) : IRuntimeApiClient,
         run.Status.CompletedAt is { } completed ? completed - (run.Status.StartedAt ?? run.Status.CreatedAt) : null,
         run.Status.Response,
         run.Status.Error)
-    { Version = run.Properties.Agent.Version.ToString(CultureInfo.InvariantCulture) };
+    {
+        TotalTokens = run.Status.TotalTokens,
+        Version = run.Properties.Agent.Version.ToString(CultureInfo.InvariantCulture)
+    };
 
     public async Task<RuntimeRun> CreateRunAsync(CreateRuntimeRunRequest request, CancellationToken cancellationToken)
     {
