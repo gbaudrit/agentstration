@@ -168,7 +168,7 @@ the optional `Web.SystemExplorer` island has no application authority. Both host
 also expose the scoped `ISystemGraphStreamClient` alias of that same client for
 `ResourceRelations`; actor context and authenticated HTTP delegation are retained.
 There is no graph database or hosted collector.
-See [Semantic SystemGraph](../data/system-graph.md) and ADR-0318/0319/0320.
+See [Semantic SystemGraph](../data/system-graph.md) and ADR-0327, ADR-0328 and ADR-0320.
 
 `AddAgentstrationSystemGraph` also composes one `IReconciliationPreviewService`
 owned by `Reconciliation`. It uses only neutral graph/authorization ports and has

@@ -7,7 +7,7 @@ Proposed
 ## Context
 
 [#1198](https://github.com/gbaudrit/agentstration/issues/1198) adds Console exploration
-to ADR-0318/0319. A grouping needs a durable source owner; the rebuildable graph
+to ADR-0327 and ADR-0328. A grouping needs a durable source owner; the rebuildable graph
 and a visual library cannot become authoring or authorization authorities.
 
 ## Decision
