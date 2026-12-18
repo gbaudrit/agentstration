@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildModel,rendererId,GraphPage,OverviewGraphvizAdapter} from './model';
-import {layoutLikeC4Model,GraphvizWasmAdapter} from '@likec4/layouts';
+import {buildModel,rendererId,GraphPage} from './model';
+import {OverviewGraphvizAdapter, scoreOverviewRoutes} from './overview-layout';
+import {layoutLikeC4Model,GraphvizWasmAdapter,type DotSource} from '@likec4/layouts';
 import {resourceIcon} from './resource-icons';
 import {resourceIcons} from './resource-icons.generated';
 const node=(id:string,name='same-name')=>({id,identity:{kind:'Agent',name},state:'draft'});
@@ -100,5 +101,51 @@ test('overview routes solid right-angle connectors and retains their selection I
     assert.ok(detail.model.view('topology').$view.edges.every(edge => edge.line !== 'solid'));
   } finally {
     graphviz.dispose();
+  }
+});
+
+test('overview layout removes an avoidable crossing between a direct link and a shared storage branch', async () => {
+  const edges = [
+    ['agent', 'know'], ['flow-11', 'agent'], ['flow-22', 'agent'],
+    ['know', 'source-a'], ['know', 'store-b'], ['know', 'source-b'],
+    ['source-b', 'store-b'], ['source-a', 'store-a'], ['store-a', 'storage'], ['store-b', 'storage']
+  ];
+  const input: GraphPage = {
+    nodes: [...new Set(edges.flat())].map(id => node(id, id)),
+    relations: edges.map(([source, target], index) => ({ source, target, kind: `summary:${index}` }))
+  };
+  const labels = Object.fromEntries(input.relations.map(edge => [edge.kind, 'Données partagées']));
+  const { model, links } = buildModel(input, labels, {}, { mode: 'overview', root: 'agent' });
+  let baseline = { crossings: 0, overlaps: 0 };
+  class BaselineAdapter extends GraphvizWasmAdapter {
+    override async layoutJson(source: DotSource) {
+      const result = await super.layoutJson(source.replace('splines=spline', 'splines=ortho') as DotSource);
+      baseline = scoreOverviewRoutes(result);
+      return result;
+    }
+  }
+  let best = baseline;
+  class MeasuredAdapter extends OverviewGraphvizAdapter {
+    override async layoutJson(source: DotSource) {
+      const result = await super.layoutJson(source);
+      best = scoreOverviewRoutes(result);
+      return result;
+    }
+  }
+  const reference = new BaselineAdapter();
+  const measured = new MeasuredAdapter();
+  try {
+    await layoutLikeC4Model(model, { graphviz: reference });
+    const view = (await layoutLikeC4Model(model, { graphviz: measured })).view('topology').$view;
+    assert.ok(baseline.crossings > 0);
+    assert.deepEqual(best, { crossings: 0, overlaps: 0 });
+    assert.equal(view.nodes.find(item => item.id === rendererId('agent'))?.style.size, 'sm');
+    assert.deepEqual(
+      new Set(view.edges.flatMap(edge => edge.relations.map(id => links.get(id)))),
+      new Set(input.relations.map(edge => edge.kind))
+    );
+  } finally {
+    reference.dispose();
+    measured.dispose();
   }
 });

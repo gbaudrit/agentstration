@@ -1,6 +1,5 @@
 import { Builder } from '@likec4/core/builder';
 import type { ThemeColor } from '@likec4/core/types';
-import { GraphvizWasmAdapter, type DotSource } from '@likec4/layouts';
 import {resourceIcon} from './resource-icons';
 export interface GraphNode { id:string; identity:{kind:string; name:string;resourceUid?:string}; displayName?:string|null; partKind?:string|null; state:string;
  evidence?:{generation?:number|null;publication?:string|null}|null;
@@ -16,14 +15,6 @@ const overviewColors: Readonly<Record<string, ThemeColor>> = {
   Store: 'blue',
   Storage: 'slate'
 };
-export class OverviewGraphvizAdapter extends GraphvizWasmAdapter {
-  override layoutJson(source: DotSource) {
-    // Change the graph attribute written by LikeC4. Resource titles are in separate node labels.
-    const orthogonal = source.replace(/^(\s*splines\s*=\s*)spline\b/m, '$1ortho') as DotSource;
-    return super.layoutJson(orthogonal);
-  }
-}
-
 // User names never enter LikeC4 expressions; the identity mapping is collision-free.
 export function rendererId(id:string):string { return 'n'+Array.from(new TextEncoder().encode(id),n=>n.toString(16).padStart(2,'0')).join(''); }
 function graphText(value: string, limit: number): string {
@@ -65,7 +56,7 @@ export function buildModel(page:GraphPage, labels:Record<string,string> = {}, ov
         icon: resourceIcon(kind),
         shape: 'rectangle',
         color: node.id === options?.root ? 'sky' : color,
-        style: overview ? { size: 'xs', padding: 'sm', iconPosition: 'left', iconSize: 'sm' }
+        style: overview ? { size: 'sm', padding: 'sm', iconPosition: 'left', iconSize: 'sm' }
           : { iconPosition: 'top', iconSize: 'sm' }
       };
     }
@@ -87,7 +78,7 @@ export function buildModel(page:GraphPage, labels:Record<string,string> = {}, ov
     }))) as unknown as Builder.Any;
   }
   builder = builder.views(({ view, $include, $autoLayout }, _) => _(
-    view('topology').with($include('*'), ...(resourceView ? [$autoLayout('LR', overview ? { rank: 94, node: 62 } : undefined)] : []))
+    view('topology').with($include('*'), ...(resourceView ? [$autoLayout('LR', overview ? { rank: 84, node: 72 } : undefined)] : []))
   )) as unknown as Builder.Any;
   const model=builder.toLikeC4Model();
   const links=new Map<string,string>();

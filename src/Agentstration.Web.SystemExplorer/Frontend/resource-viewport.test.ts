@@ -35,3 +35,10 @@ test('directional framing leaves room for authorized dependency or usage branche
  const mobile=focusedResourceViewport(200,300,root,.25)!;
  assert.ok(root.x*mobile.zoom+mobile.x>=24-1e-6);
 });
+
+test('overview reading zoom remains bounded by the space around the focused card', () => {
+  const root = { x: 120, y: 200, width: 280, height: 160 };
+  const readingZoom = .45;
+  assert.equal(focusedResourceViewport(400, 280, root, .5, readingZoom)?.zoom, readingZoom);
+  assert.equal(focusedResourceViewport(160, 280, root, .5, readingZoom)?.zoom, .4);
+});

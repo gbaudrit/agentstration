@@ -30,8 +30,8 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 12px;
-  padding: 14px;
+  gap: 14px;
+  padding: 16px;
   border: 2px solid var(--overview-border);
   border-radius: 17px;
   background: var(--overview-card);
@@ -55,15 +55,15 @@
 .overview-node-icon {
   display: grid;
   place-items: center;
-  flex: 0 0 38px;
-  height: 38px;
+  flex: 0 0 44px;
+  height: 44px;
   border-radius: 11px;
   background: color-mix(in srgb, var(--overview-accent) 11%, var(--overview-card));
 }
 
 .overview-node-icon > span {
-  width: 23px;
-  height: 23px;
+  width: 26px;
+  height: 26px;
   background-color: var(--overview-accent);
   mask-position: center;
   mask-repeat: no-repeat;
@@ -79,8 +79,8 @@
   overflow-wrap: anywhere;
 }
 
-.overview-node-title { -webkit-line-clamp: 2; font-size: 21px; font-weight: 700; line-height: 1.14; }
-.overview-node-type { -webkit-line-clamp: 1; margin-block-end: 4px; color: var(--overview-muted); font-size: 14px; font-weight: 600; }
+.overview-node-title { -webkit-line-clamp: 2; font-size: 24px; font-weight: 700; line-height: 1.14; }
+.overview-node-type { -webkit-line-clamp: 1; margin-block-end: 4px; color: var(--overview-muted); font-size: 15px; font-weight: 600; }
 
 .react-flow__edge .react-flow__edge-path[marker-end] { stroke: var(--overview-link); stroke-width: 3px; }
 .react-flow__edge [data-likec4-color="blue"] .react-flow__edge-path[marker-end],

@@ -2,7 +2,8 @@ import React,{useEffect,useState} from 'react';
 import {createRoot,Root} from 'react-dom/client';
 import {LikeC4ModelProvider,ReactLikeC4} from '@likec4/diagram';
 import {layoutLikeC4Model,GraphvizWasmAdapter} from '@likec4/layouts';
-import {buildModel,GraphPage,OverviewGraphvizAdapter,rendererId} from './model';
+import {buildModel,GraphPage,rendererId} from './model';
+import {OverviewGraphvizAdapter} from './overview-layout';
 import {focusedResourceViewport,resourceViewportAnchor} from './resource-viewport';
 import {DiagramRenderQueue,DiagramRenderInput} from './render-queue';
 import {buildDeploymentModel,DeploymentOptions} from './deployment-model';
@@ -28,6 +29,7 @@ function ThemedDiagram({element,children,revision,fit}:{element:HTMLElement;chil
  return children(scheme);
 }
 const mounts=new WeakMap<HTMLElement,Mount>();
+const overviewReadingZoom = .45;
 async function apply(element:HTMLElement,mount:Mount,input:DiagramRenderInput,current:()=>boolean):Promise<boolean>{
  const built=input.options?.mode==='deployment'||input.options?.mode==='observed'
   ?buildDeploymentModel(input.page,input.labels,input.options)
@@ -48,16 +50,23 @@ async function apply(element:HTMLElement,mount:Mount,input:DiagramRenderInput,cu
   {...overview && {renderNodes: overviewNodes, background: 'solid'}}
   onInitialized={({xyflow})=>{
   if(!current()||mounts.get(element)!==mount)return;
-  const focus=(id?:string)=>{
+  const focus=(id?:string, maximumZoom?:number)=>{
    if(mounts.get(element)!==mount||!(id??mount.focusRoot))return;
    const target=id??mount.focusRoot!;const node=xyflow.getNode(target);if(!node)return;
    if(mount.pendingFocus===target)mount.pendingFocus=undefined;
    const bounds=element.getBoundingClientRect();
-   const camera=focusedResourceViewport(bounds.width,bounds.height,xyflow.getNodesBounds([node]),id ? .5 : mount.focusAnchor);
+   const camera=focusedResourceViewport(bounds.width,bounds.height,xyflow.getNodesBounds([node]),id ? .5 : mount.focusAnchor, maximumZoom);
    if(camera)return xyflow.setViewport(camera,{duration:150});
   };
   mount.viewport={zoomIn:()=>xyflow.zoomIn({duration:150}),zoomOut:()=>xyflow.zoomOut({duration:150}),fit:()=>xyflow.fitView({duration:150}),focus,
-   initial:async()=>{const revision=mount.revision;await xyflow.fitView({duration:0,maxZoom:1});if(mounts.get(element)===mount&&mount.revision===revision){if(mount.pendingFocus)await focus(mount.pendingFocus);else if(!overview&&xyflow.getZoom()<.6)await focus();}}};
+   initial:async()=>{
+    const revision=mount.revision;
+    await xyflow.fitView({duration:0,maxZoom:1});
+    if(mounts.get(element)!==mount || mount.revision!==revision) return;
+    if(mount.pendingFocus) await focus(mount.pendingFocus);
+    else if(overview && xyflow.getZoom()<overviewReadingZoom) await focus(undefined,overviewReadingZoom);
+    else if(!overview && xyflow.getZoom()<.6) await focus();
+   }};
  }} viewId="topology" injectFontCss={false} controls={false} enableSearch={false} enableFocusMode={false} enableElementDetails={false} enableRelationshipDetails={false} enableNotations={false} showNavigationButtons={false} nodesSelectable onEdgeClick={(edge)=>{if(!current()||mounts.get(element)!==mount)return;for(const relation of edge.relations){const id=links.get(relation);if(id){input.selectLink?.(id);break;}}}} onNodeClick={(node)=>{const id=ids.get(node.id);if(id&&current()&&mounts.get(element)===mount)input.select(id);}} style={{height:'100%',width:'100%'}}>
   {overview && <style>{overviewStyles}</style>}
  </ReactLikeC4>}</ThemedDiagram></LikeC4ModelProvider>);

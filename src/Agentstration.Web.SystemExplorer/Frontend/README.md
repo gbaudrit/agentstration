@@ -39,9 +39,12 @@ left-to-right layout. Host theme updates need no relayout; localized viewport
 controls use native XYFlow. These decorations never change semantic identities or
 invent container/deployment boundaries.
 
-The resource overview uses smaller cards, local icons and orthogonal, solid
-connectors. It emphasizes relationships incident on the focused resource and
-shows other captions on the diagram during interaction. The Console link list
+The resource overview uses cards with local icons and orthogonal, solid
+connectors. If the initial routing crosses or overlaps, up to two Graphviz
+ordering alternatives are compared and the result with the fewest conflicts
+is displayed. Dense maps open at a readable scale around the main resource when
+the viewport allows it. Fit to view still frames the full map. The map emphasizes
+relationships incident on the focused resource and shows other captions during interaction. The Console link list
 continues to expose every caption. Layout and selection still use Graphviz and
 LikeC4, and the detailed dependency renderer keeps its original presentation.
 
