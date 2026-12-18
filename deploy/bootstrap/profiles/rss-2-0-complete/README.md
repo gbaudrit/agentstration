@@ -54,8 +54,11 @@ for your environment.
 3. In **Connaissances**, open **Nantes - Alertes et actualités** and its
    `1.0.0` publication. The local binding selects the published `get` Query
    Tool for each unit. The Agent receives `nantes_alertes_query` and
-   `nantes_actualites_query` through that binding.
-4. In the Instance context, open **Agents → Nantes - Assistant de veille avec mémoire → Run**.
+   `nantes_actualites_query` through that binding. **Review Tool offer** loads
+   the published selection and call names.
+4. In the Instance context, open **Agents → Nantes - Assistant de veille avec mémoire**.
+   In **Tools**, check the two query Tools and the two private memory Tools
+   under **Knowledge and private memory tools**. Then open **Run**.
    Ask for recent official alerts or news. The first run also resolves a durable
    private Hindsight Store for the current initiator. Subsequent runs by that
    initiator reuse the Store. Ask the Agent to remember a preference with

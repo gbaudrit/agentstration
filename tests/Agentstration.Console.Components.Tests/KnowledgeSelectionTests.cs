@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Agentstration.Api.Contracts;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Knowledge.Contracts;
@@ -137,6 +138,37 @@ public sealed class KnowledgeSelectionTests
         Assert.IsEmpty(component.FindAll("[role=status]"));
     }
 
+    [TestMethod]
+    public async Task ReviewingAPublishedOfferPreservesItsInclusionAndNamesAndCanChangeTheSelection()
+    {
+        using var locale = new TestCultureScope("en-US");
+        using var api = new KnowledgeApi { WithOfferOperations = true };
+        using var context = Console(api);
+        var component = RenderBindings(context, api);
+
+        await component.FindAll("button").Single(button => button.TextContent == "Review Tool offer").ClickAsync(new());
+        var switches = component.FindAll("input[role=switch][aria-label='Include in offer']");
+        Assert.HasCount(2, switches);
+        Assert.IsTrue(switches[0].HasAttribute("checked"));
+        Assert.IsFalse(switches[0].HasAttribute("disabled"));
+        Assert.IsFalse(switches[1].HasAttribute("checked"));
+        Assert.Contains("published_query", component.Markup);
+        Assert.Contains("Published description", component.Markup);
+
+        await switches[0].ChangeAsync(false);
+        await component.FindAll("input[role=switch][aria-label='Include in offer']")[1].ChangeAsync(true);
+        await component.FindAll("button").Single(button => button.TextContent == "Publish Tool offer").ClickAsync(new());
+        var selected = api.Review?.Operations.Single();
+        Assert.IsNotNull(selected);
+        Assert.AreEqual("recall", selected.Operation.Operation);
+        Assert.AreEqual("recall", selected.Name);
+
+        await component.FindAll("button").Single(button => button.TextContent == "Review Tool offer").ClickAsync(new());
+        switches = component.FindAll("input[role=switch][aria-label='Include in offer']");
+        Assert.IsFalse(switches[0].HasAttribute("checked"));
+        Assert.IsTrue(switches[1].HasAttribute("checked"));
+    }
+
     private static BunitContext Console(KnowledgeApi api)
     {
         var context = new BunitContext().WithCollectionPresentation().WithResourceListContext();
@@ -168,7 +200,13 @@ public sealed class KnowledgeSelectionTests
         public List<(string Path, string ETag)> Writes { get; } = [];
         public int StatusReads { get; private set; }
         public bool OtherPreview { get; set; }
+        public bool WithOfferOperations { get; init; }
+        public KnowledgeToolOfferReview? Review { get; private set; }
+        private KnowledgeToolOfferPublication? publication;
         private readonly Guid bindingUid = Guid.NewGuid();
+        private readonly Guid unitUid = Guid.NewGuid();
+        private readonly Guid toolUid = Guid.NewGuid();
+        private readonly Guid providerUid = Guid.NewGuid();
         public KnowledgeVersionReference Version { get; } = new(
             new(ResourceScopeRef.Instance, ResourceNamespace.Default, KnowledgeKinds.Version, "alpha-v1"), Guid.NewGuid(), "digest");
         public KnowledgeVersionReference? BindingVersion { get; set; }
@@ -185,8 +223,26 @@ public sealed class KnowledgeSelectionTests
             KnowledgeUid = Alpha.Uid,
             DisplayName = Alpha.Name,
             PublishedAt = DateTimeOffset.UnixEpoch,
-            Units = [new(Guid.NewGuid(), Alpha.Definition.Units.Single())]
+            Units = [new(unitUid, Alpha.Definition.Units.Single())]
         };
+
+        private IReadOnlyList<KnowledgeUnitToolOffer> Offered => WithOfferOperations
+            ? [Operation("query"), Operation("recall")] : [];
+
+        private KnowledgeUnitToolOffer Operation(string name)
+        {
+            var tool = new ScopedResourceAddress(ResourceScopeRef.Instance, ResourceNamespace.Default, "Tool", name);
+            var provider = new ScopedResourceAddress(ResourceScopeRef.Instance, ResourceNamespace.Default, "ToolProvider", "provider");
+            var source = new KnowledgeOperationToolReference(tool, toolUid, 1, provider, providerUid, 1, name);
+            return new(unitUid, "alpha", new(name), name, "Proposed description",
+                new(source, "mapping", JsonSerializer.SerializeToElement(new { type = "object" }), null,
+                    name, "Proposed description", false, null, new(false, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5))));
+        }
+
+        private KnowledgeToolOfferPublication? ActiveOffer => publication ?? (WithOfferOperations
+            ? new("offer", 1, Version, DateTimeOffset.UnixEpoch, [Operation("query") with
+                { Name = "published_query", Description = "Published description" }])
+            : null);
 
         public KnowledgeBindingResource VisibleBinding => new()
         {
@@ -196,6 +252,8 @@ public sealed class KnowledgeSelectionTests
             Metadata = new() { Name = "local" },
             ScopeRef = ResourceScopeRef.Instance,
             Generation = 1,
+            ActiveToolOffer = ActiveOffer?.Digest,
+            ToolOfferPublications = ActiveOffer is { } offer ? [offer] : [],
             Definition = new(Version, new(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.None), [])
         };
 
@@ -209,13 +267,25 @@ public sealed class KnowledgeSelectionTests
             Definition = new(name, [new(name, "Unit", false, new([]))])
         };
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             var path = request.RequestUri!.AbsolutePath;
             if (request.Method != HttpMethod.Get) Writes.Add((path, request.Headers.IfMatch.Single().Tag));
-            if (path == "/api/knowledge/bravo" && BravoResponse is not null) return BravoResponse;
+            if (path == "/api/knowledge/bravo" && BravoResponse is not null) return await BravoResponse;
+            if (path == "/api/knowledge-bindings/local/tool-offers")
+            {
+                Review = await request.Content!.ReadFromJsonAsync<KnowledgeToolOfferReview>(token);
+                Assert.IsNotNull(Review);
+                var operations = Review.Operations.Select(choice => Operation(choice.Operation.Operation) with
+                {
+                    Name = choice.Name!,
+                    Description = choice.Description
+                }).ToArray();
+                publication = new("updated-offer", 1, Version, DateTimeOffset.UnixEpoch, operations);
+                return Reply(publication);
+            }
             if (path == "/api/knowledge-bindings/local/readiness") StatusReads++;
-            return Task.FromResult(path switch
+            return path switch
             {
                 "/api/knowledge" => Reply(new PagedResponse<KnowledgeResource>([Alpha, Bravo], null)),
                 "/api/knowledge/alpha" => Reply(Alpha, "alpha"),
@@ -231,10 +301,9 @@ public sealed class KnowledgeSelectionTests
                 }),
                 "/api/knowledge-bindings/local/readiness" => Reply(new KnowledgeBindingStatus(true, [])),
                 "/api/knowledge-bindings/local/tool-offers/preview" => Reply(new KnowledgeToolOfferProposal(
-                    OtherPreview ? Guid.NewGuid() : bindingUid, 1, Version, "proposal", [], [])),
-                "/api/knowledge-bindings/local/tool-offers" => Reply(new KnowledgeToolOfferPublication("offer", 1, Version, DateTimeOffset.UnixEpoch, [])),
+                    OtherPreview ? Guid.NewGuid() : bindingUid, 1, Version, "proposal", Offered, [])),
                 _ => throw new AssertFailedException(path)
-            });
+            };
         }
     }
 }

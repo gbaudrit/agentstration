@@ -155,6 +155,10 @@
   <data name="Knowledge.Preview" xml:space="preserve"><value>Preview Tools</value></data>
   <data name="Knowledge.Loading" xml:space="preserve"><value>Loading Knowledge bindings…</value></data>
   <data name="Knowledge.Empty" xml:space="preserve"><value>No Knowledge configured.</value></data>
+  <data name="Knowledge.BoundTools" xml:space="preserve"><value>Knowledge and private memory tools</value></data>
+  <data name="Knowledge.BoundToolsHelp" xml:space="preserve"><value>Tools from the saved configuration that are resolved when the agent starts a run.</value></data>
+  <data name="Knowledge.BoundToolName" xml:space="preserve"><value>Callable name</value></data>
+  <data name="Knowledge.NoBoundTools" xml:space="preserve"><value>The saved configuration currently resolves no Knowledge or private memory tools.</value></data>
   <data name="Knowledge.Operations" xml:space="preserve"><value>Exposed operations</value></data>
   <data name="Knowledge.ChooseOperation" xml:space="preserve"><value>Select an operation</value></data>
   <data name="Knowledge.RemoveOperation" xml:space="preserve"><value>Remove operation</value></data>

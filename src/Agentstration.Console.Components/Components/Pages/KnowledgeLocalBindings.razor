@@ -117,7 +117,8 @@
             @foreach (var draft in offer)
             {
                 <FormSection @key="draft" Title="@(draft.Operation.UnitKey + " · " + draft.Operation.Contract.Label)">
-                    <ResourceActivationToggle Label="@T("IncludeTool")" @bind-Enabled="draft.Selected" Disabled="@(busy || !CanEdit)" />
+                    <ResourceActivationToggle Label="@T("IncludeTool")" Enabled="@draft.Selected"
+                        EnabledChanged="value => draft.Selected = value" Disabled="@(busy || !CanEdit)" />
                     <FormField Label="@T("ToolName")"><ClearableText @bind-Value="draft.Name" Disabled="@(busy || !CanEdit)" /></FormField>
                     <FormField Label="@T("ToolDescription")"><ClearableText @bind-Value="draft.Description" Disabled="@(busy || !CanEdit)" /></FormField>
                     @if (draft.Operation.Contract.RequiresApproval) { <p>@T("RequiresApproval")</p> }
@@ -254,7 +255,12 @@
             return;
         }
         proposal = reviewed;
-        offer = proposal.Operations.Select(operation => new ToolDraft(operation)).ToArray();
+        var binding = latest.Value;
+        var published = binding.ToolOfferPublications.SingleOrDefault(item =>
+            item.Digest == binding.ActiveToolOffer && item.BindingGeneration == binding.Generation && item.Version == reviewed.Version);
+        offer = reviewed.Operations.Select(operation => new ToolDraft(operation, published?.Operations.SingleOrDefault(item =>
+            item.UnitUid == operation.UnitUid && item.Operation == operation.Operation
+            && item.Contract.Source == operation.Contract.Source && item.Contract.MappingDigest == operation.Contract.MappingDigest))).ToArray();
     });
 
     private bool MatchesBinding(KnowledgeToolOfferProposal review) =>
@@ -267,9 +273,10 @@
         var choices = offer.Where(draft => draft.Selected).Select(draft => new KnowledgeToolOfferChoice(
             draft.Operation.UnitUid, draft.Operation.Operation, draft.Name, draft.Description)).ToArray();
         var review = new KnowledgeToolOfferReview(proposal.Digest, choices);
-        ClearOffer();
         _ = await Client.PublishToolsAsync(Address, review, saved.ETag, ct);
-        AcceptBinding(await Client.GetBindingAsync(Address, ct));
+        ClearOffer();
+        var updated = await Client.GetBindingAsync(Address, ct);
+        if (AcceptBinding(updated)) await Saved.InvokeAsync(updated.Value);
     });
 
     private void ClearOffer()
@@ -351,11 +358,11 @@
         public HashSet<StoreOperationRequirement> Operations { get; } = new(saved?.Operations ?? []);
     }
 
-    private sealed class ToolDraft(KnowledgeUnitToolOffer operation)
+    private sealed class ToolDraft(KnowledgeUnitToolOffer operation, KnowledgeUnitToolOffer? published)
     {
         public KnowledgeUnitToolOffer Operation { get; } = operation;
-        public bool Selected { get; set; }
-        public string Name { get; set; } = operation.Name;
-        public string Description { get; set; } = operation.Description ?? "";
+        public bool Selected { get; set; } = published is not null;
+        public string Name { get; set; } = published?.Name ?? operation.Name;
+        public string Description { get; set; } = published?.Description ?? operation.Description ?? "";
     }
 }

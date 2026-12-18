@@ -155,6 +155,10 @@
   <data name="Knowledge.Preview" xml:space="preserve"><value>Prévisualiser les Tools</value></data>
   <data name="Knowledge.Loading" xml:space="preserve"><value>Chargement des liaisons de connaissances…</value></data>
   <data name="Knowledge.Empty" xml:space="preserve"><value>Aucune connaissance configurée.</value></data>
+  <data name="Knowledge.BoundTools" xml:space="preserve"><value>Outils des connaissances et de la mémoire privée</value></data>
+  <data name="Knowledge.BoundToolsHelp" xml:space="preserve"><value>Outils de la configuration enregistrée, résolus au démarrage d’une exécution de l’agent.</value></data>
+  <data name="Knowledge.BoundToolName" xml:space="preserve"><value>Nom d’appel</value></data>
+  <data name="Knowledge.NoBoundTools" xml:space="preserve"><value>La configuration enregistrée ne fournit actuellement aucun outil de connaissances ni de mémoire privée.</value></data>
   <data name="Knowledge.Operations" xml:space="preserve"><value>Opérations exposées</value></data>
   <data name="Knowledge.ChooseOperation" xml:space="preserve"><value>Sélectionner une opération</value></data>
   <data name="Knowledge.RemoveOperation" xml:space="preserve"><value>Retirer l’opération</value></data>

@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Agents.Contracts;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Web.Components;
 using Agentstration.Web.Components.ModelProfiles;
 using Agentstration.Web.Components.Models;
@@ -19,6 +21,30 @@ namespace Agentstration.Web.Tests;
 [TestClass]
 public sealed class AgentResourceTemplateTests
 {
+    [TestMethod]
+    public async Task ToolSectionShowsSavedKnowledgeAndMemoryAliasesFromThePreviewApi()
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var handler = new AgentHandler();
+        var binding = new ScopedResourceAddress(ResourceScopeRef.Instance, ResourceNamespace.Default, "KnowledgeBinding", "nantes");
+        var requirement = new RuntimeKnowledgeRequirement("nantes", true, new(binding, Guid.NewGuid()),
+            ToolOfferDigest: "offer", Operations: [new(Guid.NewGuid(), "query")]);
+        handler.Current = handler.Current with { Definition = handler.Current.Definition with { Knowledge = [requirement] } };
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = Context(http);
+        var page = context.Render<AgentEditor>(p => p.Add(c => c.Name, "welcome"));
+
+        await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/tools"));
+
+        var section = page.Find("[data-testid=agent-bound-tools]");
+        StringAssert.Contains(section.TextContent, "nantes_alertes_query");
+        StringAssert.Contains(section.TextContent, "nantes_memoire_retain");
+        StringAssert.EndsWith(section.QuerySelector("a")!.GetAttribute("href")!, "#definition/knowledge");
+        Assert.AreEqual(requirement.ToolOfferDigest, handler.PreviewRequest?.Definition.Knowledge.Single().ToolOfferDigest);
+        Assert.AreEqual(ResourceScopeRef.Instance, handler.PreviewRequest?.ScopeRef);
+        Assert.IsNull(handler.LastRequest);
+    }
+
     [TestMethod]
     [DataRow("en-US", "Identity", "Labels")]
     [DataRow("fr-FR", "Identité", "Étiquettes")]
@@ -628,6 +654,7 @@ public sealed class AgentResourceTemplateTests
         context.Services.AddSingleton<IToolsClient>(new ToolsApiClient(http));
         context.Services.AddSingleton<IToolSetsClient>(new ToolSetsApiClient(http));
         context.Services.AddSingleton<IToolCategoriesClient>(new ToolCategoriesApiClient(http));
+        context.Services.AddSingleton(new KnowledgeDefinitionsApiClient(http));
         context.ComponentFactories.AddStub<ModelProfilePicker>();
         context.ComponentFactories.AddStub<ResourceScopeFormField>();
         context.ComponentFactories.AddStub<ResourceAccessPanel>();
@@ -668,6 +695,7 @@ public sealed class AgentResourceTemplateTests
         };
         public string? LastEtag { get; private set; }
         public AgentResourceRequest? LastRequest { get; private set; }
+        public AgentResourceRequest? PreviewRequest { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -680,6 +708,18 @@ public sealed class AgentResourceTemplateTests
             {
                 Preparations++;
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(new Agentstration.Runtime.Contracts.PrepareAgentRuntimeResponse("new-agent", Current.Generation, "deployment", "revision", "Ready")) };
+            }
+            if (path == "/api/agents/knowledge-preview")
+            {
+                PreviewRequest = await request.Content!.ReadFromJsonAsync<AgentResourceRequest>(cancellationToken);
+                var schema = JsonSerializer.SerializeToElement(new { type = "object" });
+                return new(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new AgentKnowledgePreview([], [
+                        new("nantes_alertes_query", "Alerts", schema, null, false),
+                        new("nantes_memoire_retain", "Private memory", schema, null, false)
+                    ], []))
+                };
             }
             if (path is "/api/agents/welcome" or "/api/agents/new-agent")
             {

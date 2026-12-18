@@ -146,9 +146,18 @@ else
         <FormSection Title="@T("Execution")" TestId="agent-runtime-section">
                 <FormField Required="true" Label="@T("RuntimeProfile")" Class="form-span-2"><ChildContent><ClearableSelect TValue="string" Value="@RuntimeProfileValue" ValueChanged="value => RuntimeProfileChanged(new ChangeEventArgs { Value = value })" ValueExpression="() => model.RuntimeProfileName" data-testid="agent-runtime-profile"><option value="">@Shared["NoSelection"]</option>@foreach (var profile in runtimeProfiles) { <option value="@RuntimeProfileValueFor(profile)">@profile.Properties.DisplayName — @(profile.ScopeRef?.Value ?? "?") · @profile.Namespace/@profile.Name</option> }</ClearableSelect><small>@T("RuntimeProfileHelp")</small></ChildContent><Validation><ValidationMessage For="() => model.RuntimeProfileName" /></Validation></FormField>
         </FormSection></div>; } }
-    private RenderFragment ToolsFields { get { return @<div class="resource-editor-view">            <AgentToolSetConfiguration Versions="VisibleToolSetVersions" Selected="SelectedToolSets" SelectedChanged="UpdateSelectedToolSets" />
-            <AgentToolConfiguration Tools="VisibleTools" Providers="VisibleProviders" Categories="VisibleCategories" SelectedToolIds="SelectedToolIds" ToolSetGrantedTools="ToolSetGrantedTools" SelectedToolIdsChanged="UpdateSelectedTools" />
-        </div>; } }
+    private RenderFragment ToolsFields => @<div class="resource-editor-view">
+        @if (savedResource is { ScopeRef: { } owner } saved
+            && (saved.Definition.Knowledge.Any(requirement => requirement.Operations is { Count: > 0 })
+                || saved.Definition.PrivateStores.Any(requirement => requirement.Operations.Count > 0)))
+        {
+            <AgentBoundTools @key="saved" Request="SavedRequest()" Scope="owner"
+                KnowledgeHref="@(Navigation.Uri.Split('#')[0] + "#definition/knowledge")" />
+        }
+        <AgentToolSetConfiguration Versions="VisibleToolSetVersions" Selected="SelectedToolSets" SelectedChanged="UpdateSelectedToolSets" />
+        <AgentToolConfiguration Tools="VisibleTools" Providers="VisibleProviders" Categories="VisibleCategories" SelectedToolIds="SelectedToolIds"
+            ToolSetGrantedTools="ToolSetGrantedTools" SelectedToolIdsChanged="UpdateSelectedTools" />
+    </div>;
     private RenderFragment KnowledgeFields => @<text>
         @if (model is { } draft)
         {
